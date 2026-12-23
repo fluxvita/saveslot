@@ -6,6 +6,7 @@
 
 import type { HealthBody } from "@fluxvita/saveslot-server";
 import type {
+  DeletionInProgress as DeletionInProgressText,
   DeletionPreview as DeletionPreviewText,
   DeletionStatus as DeletionStatusText,
   HandleKeyFileError,
@@ -171,6 +172,23 @@ const restoreOtherBackup = (beforeWriting: boolean): string =>
   beforeWriting
     ? "Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore"
     : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`;
+
+/** Where a deletion not done and not withdrawn is, with why it waits and whether it is overdue. */
+const deletionState = (d: DeletionInProgressText): string => {
+  const state =
+    d.state === "deleting"
+      ? "in its grace period"
+      : d.state === "purging"
+        ? "being carried out"
+        : `waiting to be confirmed (${d.reason ?? "freeze_missing"}: ${
+            d.reason === "database_missing"
+              ? "the tenant's database is not there; an operator is to see to it"
+              : d.reason === "withdrawal_pending"
+                ? "the withdrawal is recorded; the servers finish it"
+                : "start it again to carry it out"
+          })`;
+  return `${state}${d.overdue ? ", overdue" : ""}`;
+};
 
 export const TEXTS = {
   initDone: (home: string) =>
@@ -472,6 +490,8 @@ export const TEXTS = {
       `Disabled the account ${subject} of ${issuer}: every credential of its tenant is refused until it is enabled again; nothing was revoked`,
     externalEnabled: (issuer: string, subject: string) =>
       `Enabled the account ${subject} of ${issuer}: its credentials authenticate again as they were`,
+    externalTenantDeleting: (issuer: string, subject: string) =>
+      `error: the tenant of the account ${subject} of ${issuer} is being deleted: withdraw the deletion first (saveslot server tenant delete --cancel <deletion>); nothing was done`,
     externalUnknown: (issuer: string, subject: string) =>
       `error: there is no account ${subject} of ${issuer} (it has not signed in here yet, or the issuer is another). Nothing was done`,
     noPasswordSource:
@@ -492,7 +512,7 @@ export const TEXTS = {
     /** What a refusal says was left: nothing, or (`init --user`, after its tables) the account only. */
     nothingDone: "nothing was done",
     tenantUsage:
-      "usage: saveslot server tenant delete --tenant <tenant> | --user <name> | --subject <account ID> [--issuer <issuer>] [--preview] [--grace <seconds>] [--yes] [--database-missing] | --cancel <deletion> | --status <deletion or tenant>; --grace is 0 to 1814400",
+      "usage: saveslot server tenant delete --tenant <tenant> | --user <name> | --subject <account ID> [--issuer <issuer>] [--preview] [--grace <seconds>] [--yes] [--database-missing] | --cancel <deletion> | --status <deletion or tenant> | --list; --grace is 0 to 1814400",
     tenantUserExternal:
       "error: with the external login configured, there are no local account names: name the account with --subject <account ID> [--issuer <issuer>], or the tenant with --tenant; nothing was done",
     tenantLockHeld:
@@ -570,6 +590,9 @@ export const TEXTS = {
         "Export first if the data is wanted: it cannot be exported in the grace period.",
         "Not deleted: copies outside saveslot (files the user exported, connectors and other systems, the account system's own records, your backups). Copies in backups go when the backups' retention period ends.",
       ].join("\n"),
+    tenantNoDeletions: "No tenant is being deleted.",
+    tenantListed: (d: DeletionInProgressText) =>
+      `${d.deletion}  ${d.tenant}  ${deletionState(d)}  started ${d.startedAt}  due ${d.dueAt}`,
     tenantStatus: (s: DeletionStatusText): string => {
       switch (s.state) {
         case "completed":
@@ -585,19 +608,7 @@ export const TEXTS = {
           return `Deletion ${s.deletion} of tenant ${s.tenant}: withdrawn at ${s.withdrawnAt}`;
         default:
           return [
-            `Deletion ${s.deletion} of tenant ${s.tenant}: ${
-              s.state === "deleting"
-                ? "in its grace period"
-                : s.state === "purging"
-                  ? "being carried out"
-                  : `waiting to be confirmed (${s.reason ?? "freeze_missing"}: ${
-                      s.reason === "database_missing"
-                        ? "the tenant's database is not there; an operator is to see to it"
-                        : s.reason === "withdrawal_pending"
-                          ? "the withdrawal is recorded; the servers finish it"
-                          : "start it again to carry it out"
-                    })`
-            }${s.overdue ? ", overdue" : ""}`,
+            `Deletion ${s.deletion} of tenant ${s.tenant}: ${deletionState(s)}`,
             `Started: ${s.startedAt}; due: ${s.dueAt}`,
           ].join("\n");
       }
@@ -617,6 +628,7 @@ export const TEXTS = {
           bad_password: "the password is not one an account can have: 8 to 1024 characters",
           name_taken: `an account named ${JSON.stringify(name)} is there already`,
           unknown_user: `there is no account named ${JSON.stringify(name)}`,
+          tenant_deleting: `the tenant of the account ${JSON.stringify(name)} is being deleted: withdraw the deletion first (saveslot server tenant delete --cancel <deletion>)`,
         }[code] ?? "the account operation was refused"
       }; ${after}`,
     userAdded: (name: string, tenant: string) => `Added the account ${name} · tenant ${tenant}`,

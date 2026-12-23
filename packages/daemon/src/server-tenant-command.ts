@@ -10,8 +10,11 @@
 //   `SAVESLOT_TENANT_DELETION_GRACE`; 0 carries it out at once, what is left to the servers' scans.
 //   `--database-missing` starts it on a tenant whose database the operator confirmed will not come
 //   back.
-// - `--cancel <deletion>` withdraws one; `--status <deletion or tenant>` reads the control database
-//   only. Neither takes the object or another option.
+// - `--cancel <deletion>` withdraws one; `--status <deletion or tenant>` and `--list` (every one not
+//   done and not withdrawn) read the control database only. None takes the object or another option.
+//
+// A start and a withdrawal are each an event line on stderr, by ID only (02-architecture §9 «The
+// service log»): what the deployment keeps of it is the one record outside the control database.
 //
 // The control database's groups of tables are checked first (none upgraded here); then the
 // "server is running" lock is taken shared: a restore or an upgrade holding it alone refuses this
@@ -24,15 +27,22 @@ import {
   DEFAULT_DELETION_GRACE_S,
   type DeletionPreview,
   type DeletionStatus,
+  DeletionStepFailed,
   type DeletionTarget,
+  errorKind,
   ServerTenantError,
+  sqlStateOf,
   TableFormatError,
   TenantDeletionError,
   type TenantDeletions,
   type TenantId,
   tableFormats,
 } from "@fluxvita/saveslot-service";
-import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
+import {
+  type ControlDatabase,
+  openControlDatabase,
+  outOfReach,
+} from "@fluxvita/saveslot-store-postgres";
 import { cellBackend, cellDiscarder, cellIdentityOf } from "./run-server.ts";
 import { logLine, type ServerRestoreIO } from "./server-command-io.ts";
 import { graceSeconds, type ServerConfig } from "./server-config.ts";
@@ -55,7 +65,8 @@ export type TenantDeleteTarget =
       readonly databaseMissing: boolean;
     }
   | { readonly op: "cancel"; readonly deletion: string }
-  | { readonly op: "status"; readonly of: string };
+  | { readonly op: "status"; readonly of: string }
+  | { readonly op: "list" };
 
 /** The request, from `tenant`'s arguments; a number is the exit code of a usage error. */
 export function tenantTarget(
@@ -84,6 +95,7 @@ export function tenantTarget(
         "database-missing": { type: "boolean", multiple: true },
         cancel: { type: "string", multiple: true },
         status: { type: "string", multiple: true },
+        list: { type: "boolean", multiple: true },
       },
       strict: true,
       allowPositionals: false,
@@ -102,6 +114,7 @@ export function tenantTarget(
     const v = list(op)[0] as string;
     return op === "cancel" ? { op, deletion: v } : { op, of: v };
   }
+  if (list("list").length > 0) return given.length === 1 ? { op: "list" } : usage();
   const objects = ["tenant", "user", "subject"].filter((k) => list(k).length > 0);
   if (objects.length !== 1) return usage();
   if (list("issuer").length > 0 && objects[0] !== "subject") return usage();
@@ -189,6 +202,10 @@ export async function serverTenant(
         io.err(TEXTS.server.tenantDeleteRefused("unavailable", "busy"));
         return 7;
       }
+      if (outOfReach(e)) {
+        io.err(TEXTS.server.controlUnreachable);
+        return 7;
+      }
       throw e;
     } finally {
       await releaseSharedServerLock(db).catch(() => {});
@@ -204,12 +221,20 @@ async function run(
   target: TenantDeleteTarget,
   io: ServerRestoreIO,
 ): Promise<number> {
+  const warn = logLine(io);
   if (target.op === "status") {
     io.out(statusText(await deletions.status(target.of)));
     return 0;
   }
+  if (target.op === "list") {
+    const all = await deletions.list();
+    if (all.length === 0) io.out(TEXTS.server.tenantNoDeletions);
+    for (const d of all) io.out(TEXTS.server.tenantListed(d));
+    return 0;
+  }
   if (target.op === "cancel") {
     const r = await deletions.withdraw(target.deletion);
+    warn("tenant_deletion_withdrawn", { tenant: r.tenant, deletion: r.deletion });
     io.out(
       r.kind === "withdrawn"
         ? TEXTS.server.tenantWithdrawn(r.deletion, r.tenant)
@@ -262,10 +287,26 @@ async function run(
     io.out(TEXTS.server.tenantInProgress(r.deletion, r.dueAt, target.graceS !== undefined));
     return 0;
   }
+  warn("tenant_deletion_started", { tenant: r.tenant, deletion: r.deletion });
   io.out(TEXTS.server.tenantStarted(r.deletion, r.dueAt, r.replaced));
   // A grace of 0: carried out now, as far as it goes; what is left, the servers' scans do.
   if (graceS === 0) {
-    const done = await deletions.carryOut(r.tenant);
+    // An unexpected error too is left to them: named by its step and kind, never by its text.
+    const done = await deletions.carryOut(r.tenant).catch((e: unknown) => {
+      if (!(e instanceof DeletionStepFailed)) {
+        if (outOfReach(e)) return "retry" as const;
+        throw e;
+      }
+      const sqlState = sqlStateOf(e.cause);
+      warn("tenant_deletion_failed", {
+        tenant: r.tenant,
+        deletion: r.deletion,
+        step: e.step,
+        error: errorKind(e.cause),
+        ...(sqlState === undefined ? {} : { sql_state: sqlState }),
+      });
+      return "retry" as const;
+    });
     io.out(
       typeof done === "object"
         ? TEXTS.server.tenantCarriedOut(r.deletion, done.residue)

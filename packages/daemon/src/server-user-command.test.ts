@@ -380,6 +380,180 @@ describe("saveslot server user add and list", () => {
 });
 
 describe("saveslot server tenant delete: preview, start, status and withdrawal", () => {
+  /** The event lines on stderr. */
+  const events = (r: { err: string }) =>
+    r.err
+      .split("\n")
+      .filter((l) => l.startsWith("{"))
+      .map((l) => JSON.parse(l) as Record<string, string>);
+  const added = async (d: Deployment, name: string) => {
+    const r = await d.run(["user", "add", name, "--password-file", passwordFile(FIRST)]);
+    expect(r.code).toBe(0);
+    return /tenant (tn_\w+)/.exec(r.out)?.[1] as string;
+  };
+  const del = (d: Deployment, args: string[], over: Partial<ServerRestoreIO> = {}) =>
+    d.run(["tenant", "delete", ...args], over);
+
+  it(
+    "with no server running: started, listed, withdrawn at once, each an event line by ID only; what cannot be done, its exit code",
+    async () => {
+      const d = await deployment();
+      expect(await del(d, ["--list"])).toEqual({
+        code: 0,
+        out: "No tenant is being deleted.\n",
+        err: "",
+      });
+      const blair = await added(d, "blair");
+      const casey = await added(d, "casey");
+      const started = await del(d, ["--user", "blair", "--grace", "3600", "--yes"]);
+      expect(started.code).toBe(0);
+      const [, id, due] = /Started deletion (td_\w+), due at (\S+)\. Keep/.exec(started.out) ?? [];
+      expect(events(started)).toEqual([
+        { warning: "tenant_deletion_started", tenant: blair, deletion: id },
+      ]);
+      // Again: the one in progress, no second event.
+      const again = await del(d, ["--tenant", blair, "--grace", "60", "--yes"]);
+      expect(again).toMatchObject({ code: 0, err: "" });
+      expect(again.out).toContain(`A deletion is in progress already: ${id}, due at ${due}`);
+
+      const other = await del(d, ["--tenant", casey, "--grace", "7200", "--yes"]);
+      const second = /Started deletion (td_\w+)/.exec(other.out)?.[1];
+      const list = await del(d, ["--list"]);
+      expect(list).toMatchObject({ code: 0, err: "" });
+      const lines = list.out.trimEnd().split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(
+        new RegExp(`^${id}  ${blair}  in its grace period  started \\S+Z  due ${due}$`),
+      );
+      expect(lines[1]).toContain(`${second}  ${casey}  in its grace period`);
+
+      const withdrawn = await del(d, ["--cancel", id as string]);
+      expect(withdrawn.code).toBe(0);
+      expect(withdrawn.out).toContain(`Withdrew deletion ${id}`);
+      expect(events(withdrawn)).toEqual([
+        { warning: "tenant_deletion_withdrawn", tenant: blair, deletion: id },
+      ]);
+      const states = await d.store.read((tx) =>
+        tx.query<{ state: string }>("SELECT state FROM tenants WHERE id = $1", [blair]),
+      );
+      expect(states.rows).toEqual([{ state: "active" }]);
+      expect((await del(d, ["--list"])).out).not.toContain(blair);
+      expect(await del(d, ["--cancel", id as string])).toMatchObject({ code: 5, out: "" });
+      expect((await del(d, ["--cancel", `td_${"0".repeat(26)}`])).code).toBe(4);
+      expect((await del(d, ["--status", `td_${"0".repeat(26)}`])).code).toBe(4);
+      expect((await del(d, ["--user", "drew", "--preview"])).code).toBe(4);
+      for (const bad of [
+        ["--list", "--user", "blair"],
+        ["--list", "--status", id as string],
+        ["--list", "--list"],
+        ["--list", "--yes"],
+      ])
+        expect((await del(d, bad)).code, bad.join(" ")).toBe(2);
+      // The tenant's database out of reach: a start does nothing, a withdrawal is recorded.
+      const away = {
+        backend: {
+          open: async () => {
+            throw Object.assign(new Error("no route"), { code: "connection_failed" });
+          },
+        },
+      };
+      const refused = await del(d, ["--user", "blair", "--yes"], away);
+      expect(refused).toMatchObject({ code: 7 });
+      expect(events(refused)).toEqual([]);
+      const pending = await del(d, ["--cancel", second as string], away);
+      expect(pending.code).toBe(0);
+      expect(pending.out).toContain("it will not be carried out");
+      expect(events(pending)).toHaveLength(1);
+      expect((await del(d, ["--list"])).out).toContain(
+        `${second}  ${casey}  waiting to be confirmed (withdrawal_pending: `,
+      );
+    },
+    T,
+  );
+
+  it(
+    "asked on the terminal: no, nothing started (8); yes, started",
+    async () => {
+      const d = await deployment();
+      await added(d, "blair");
+      const no = fakeTerminal(["n"]);
+      const refused = await del(d, ["--user", "blair"], { terminal: () => no });
+      expect(refused.code).toBe(8);
+      expect(refused.out).toContain("export it first");
+      expect(no.closed).toBe(1);
+      expect((await del(d, ["--list"])).out).toBe("No tenant is being deleted.\n");
+      const yes = fakeTerminal(["y"]);
+      const ok = await del(d, ["--user", "blair"], { terminal: () => yes });
+      expect(ok.code).toBe(0);
+      expect(ok.out).toContain("Started deletion");
+    },
+    T,
+  );
+
+  it(
+    "a grace of 0 whose carrying out meets an unexpected error: 0, left to the servers, the error by its step and kind, never its text",
+    async () => {
+      const d = await deployment();
+      const blair = await added(d, "blair");
+      const failing: ControlDatabase = {
+        ...d.db,
+        write: (fn) =>
+          d.db.write((tx) =>
+            fn({
+              exec: (sql) => tx.exec(sql),
+              query: async (sql, params) => {
+                if (sql.startsWith("DELETE FROM credentials")) {
+                  throw Object.assign(new Error("no space left on /var/lib/private"), {
+                    code: "query_failed",
+                    sqlState: "53100",
+                  });
+                }
+                return tx.query(sql, params);
+              },
+            }),
+          ),
+      };
+      const r = await del(d, ["--user", "blair", "--grace", "0", "--yes"], {
+        openControl: async () => failing,
+      });
+      expect(r.code).toBe(0);
+      const id = /Started deletion (td_\w+)/.exec(r.out)?.[1];
+      expect(r.out).toContain("the running servers finish what is left");
+      expect(r.out + r.err).not.toContain("/var/lib");
+      expect(events(r)).toEqual([
+        { warning: "tenant_deletion_started", tenant: blair, deletion: id },
+        {
+          warning: "tenant_deletion_failed",
+          tenant: blair,
+          deletion: id,
+          step: "credentials",
+          error: "query_failed",
+          sql_state: "53100",
+        },
+      ]);
+      const status = await del(d, ["--status", id as string]);
+      expect(status.out).toContain("being carried out");
+      expect((await del(d, ["--cancel", id as string])).code).toBe(5);
+    },
+    T,
+  );
+
+  it(
+    "an account whose tenant was being made when its deletion started: user add 5, nothing made",
+    async () => {
+      const d = await deployment();
+      const blair = await added(d, "blair");
+      await d.store.write((tx) =>
+        tx.query("UPDATE tenants SET state = 'creating' WHERE id = $1", [blair]),
+      );
+      expect((await del(d, ["--user", "blair", "--grace", "3600", "--yes"])).code).toBe(0);
+      const r = await d.run(["user", "add", "blair", "--password-file", passwordFile(SECOND)]);
+      expect(r.code).toBe(5);
+      expect(r.err).toContain('the tenant of the account "blair" is being deleted');
+    },
+    T,
+  );
+
   it(
     "a preview starts nothing; a start freezes the tenant (no sign-in, no enable) and gives its number; status; withdrawn, as before",
     async () => {
@@ -822,6 +996,29 @@ describe("with the external login configured: disable and enable an account by i
         expect((await slots(s, session)).status).toBe(200);
         expect((await slots(s, connection)).status).toBe(200);
         expect(typeof (await refresh())).toBe("string");
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "its tenant being deleted: not enabled, 5, and started, listed and withdrawn by its subject",
+    async () => {
+      const { s, run } = await signedIn("acct_casey");
+      try {
+        const by = ["tenant", "delete", "--subject", "acct_casey"];
+        const started = await run([...by, "--grace", "3600", "--yes"]);
+        expect(started.code).toBe(0);
+        const id = /Started deletion (td_\w+)/.exec(started.out)?.[1] as string;
+        expect((await run(["tenant", "delete", "--list"])).out).toContain(`${id}  tn_`);
+        expect((await run(["user", "disable", "--subject", "acct_casey"])).code).toBe(0);
+        const on = await run(["user", "enable", "--subject", "acct_casey"]);
+        expect(on.code).toBe(5);
+        expect(on.err).toContain("withdraw the deletion first");
+        expect((await run(["tenant", "delete", "--cancel", id])).code).toBe(0);
+        expect((await run(["user", "enable", "--subject", "acct_casey"])).code).toBe(0);
       } finally {
         await s.close();
       }

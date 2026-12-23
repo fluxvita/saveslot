@@ -41,6 +41,7 @@ import {
   openExternalLogin,
   openLocalAccounts,
   type ServerControlPlane,
+  ServerTenantError,
   setLocalPassword,
   TableFormatError,
   tableFormats,
@@ -258,7 +259,7 @@ export function accountRefused(
  * lock (02-architecture §5 «Creating a tenant»): a whole tenant's deletion dropping a database holds
  * it, so a tenant is not made again in a database just dropped.
  */
-export function addUser(
+export async function addUser(
   config: ServerConfig,
   opened: {
     readonly db: ControlDatabase;
@@ -270,7 +271,7 @@ export function addUser(
   io: Pick<ServerRestoreIO, "backend" | "now" | "err" | "formatUpgrade" | "openControl">,
 ) {
   const openControl = io.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
-  return addLocalUser(opened.accounts, {
+  return await addLocalUser(opened.accounts, {
     control: opened.control,
     holders: controlImportHolders({ db: opened.db, open: () => openControl(config.control) }),
     backend: io.backend ?? cellBackend(config, logLine(io), io.formatUpgrade),
@@ -279,6 +280,12 @@ export function addUser(
     cell: config.cellName,
     cells: new Set([config.cellName]),
     now: (io.now ?? (() => new Date().toISOString()))(),
+  }).catch((e: unknown) => {
+    // The account is there, its tenant being deleted before it was ever finished.
+    if (e instanceof ServerTenantError && e.code === "tenant_frozen") {
+      throw new LocalAccountsError("tenant_deleting", "the account's tenant is being deleted");
+    }
+    throw e;
   });
 }
 
@@ -430,6 +437,10 @@ async function externalUser(
     if (e.code === "unknown_user") {
       io.err(TEXTS.server.externalUnknown(account.issuer, account.subject));
       return 4;
+    }
+    if (e.code === "tenant_deleting") {
+      io.err(TEXTS.server.externalTenantDeleting(account.issuer, account.subject));
+      return 5;
     }
     if (e.code === "external_not_initialized") {
       io.err(TEXTS.server.startRefused("external", "not_initialized"));
