@@ -665,6 +665,21 @@ describe("a deletion due whose server cannot be known at ①", () => {
               why: "identity_unreadable",
             },
           ]);
+          // Another reason within the day is told too, each once.
+          cell.unknown = "other_server";
+          for (let i = 0; i < 3; i++) {
+            if (i === 2) cell.unknown = "identity_unreadable";
+            await d.scan(
+              (e) => {
+                if (e.tenant === one.a.tenant) told.push(e);
+              },
+              () => {},
+            );
+          }
+          expect(told.map((e) => e.kind === "waiting" && e.why)).toEqual([
+            "identity_unreadable",
+            "other_server",
+          ]);
         } finally {
           for (const x of [one, two]) missing.delete(dbOf(x.a.entry));
           delete cell.unknown;

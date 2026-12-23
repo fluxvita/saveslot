@@ -1594,8 +1594,9 @@ export class TenantDeletions {
         return last === undefined || nowMs - last >= OVERDUE_AFTER_MS;
       };
       if (d.state !== "unconfirmed") {
-        if (d.waiting !== undefined && due(`${d.id}:w`)) {
-          this.#logged.set(`${d.id}:w`, nowMs);
+        // By its reason: another one is something else for the operator to do.
+        if (d.waiting !== undefined && due(`${d.id}:w:${d.waiting}`)) {
+          this.#logged.set(`${d.id}:w:${d.waiting}`, nowMs);
           report({ kind: "waiting", tenant: e.id, deletion: d.id, why: d.waiting });
         }
         if (Date.parse(d.dueAt) + OVERDUE_AFTER_MS <= nowMs && due(d.id)) {
