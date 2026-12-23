@@ -19,7 +19,11 @@ import {
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { dropTestStorage, testBackend } from "../../test-backend/src/index.fixture.ts";
+import {
+  dropTestStorage,
+  TEST_BACKEND,
+  testBackend,
+} from "../../test-backend/src/index.fixture.ts";
 import type { Outcome } from "./contract-suite.fixture.ts";
 import { httpDriver, httpRequest, type Target } from "./http-driver.fixture.ts";
 import { mcpClient, mcpDriver, observer, textOnly } from "./mcp-driver.fixture.ts";
@@ -163,10 +167,13 @@ const result = (o: Outcome): Loose => {
   return o.result;
 };
 
-describe.each([
-  ["the local service", localHost],
-  ["the server", serverHost],
-])("a whole slot's deletion on %s", (_, open) => {
+// The local service keeps its store on PGlite only: a run on PostgreSQL is the server's.
+describe.each(
+  [
+    { name: "the local service", open: localHost, on: TEST_BACKEND === "pglite" },
+    { name: "the server", open: serverHost, on: true },
+  ].filter((h) => h.on),
+)("a whole slot's deletion on $name", ({ open }) => {
   let host: Host;
   beforeAll(async () => {
     host = await open();
