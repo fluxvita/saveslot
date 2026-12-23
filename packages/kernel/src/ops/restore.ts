@@ -37,7 +37,7 @@ import {
   type ReappliedState,
   reapplyConnectionState,
 } from "./connection-state.ts";
-import { OpsError } from "./errors.ts";
+import { OpsError, RestoreRefusal } from "./errors.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
@@ -80,7 +80,7 @@ export type RestoreErrorCode =
   /** The storage has no log: there is nothing to restore into. */
   | "log_empty";
 
-export class RestoreError extends Error {
+export class RestoreError extends RestoreRefusal {
   readonly code: RestoreErrorCode;
   /** The deletions the refusal is about, for the codes of the registry. */
   readonly deletions: readonly string[];
@@ -89,11 +89,6 @@ export class RestoreError extends Error {
    * `registry_log_impossible`, the case where it has a name (`block_past_upto`).
    */
   readonly kind: string | undefined;
-  /**
-   * Refused by the checks before the restore writes anything: nothing was changed. False only when
-   * step 4 stopped the flow after `tenant.restored` was appended; the marker stays then.
-   */
-  readonly beforeWriting: boolean;
   /**
    * For a refusal of step 4's trial run: how many orders the group of the deletion named tried past
    * its own registry's order, whether it stopped at its bound before trying every order it allows,
@@ -110,7 +105,6 @@ export class RestoreError extends Error {
     message: string,
     deletions: readonly string[] = [],
     kind?: string,
-    beforeWriting = true,
     search?: { readonly tried: number; readonly bound: boolean; readonly limit: number },
   ) {
     super(message);
@@ -118,7 +112,6 @@ export class RestoreError extends Error {
     this.code = code;
     this.deletions = deletions;
     this.kind = kind;
-    this.beforeWriting = beforeWriting;
     this.search = search;
   }
 }
@@ -192,10 +185,27 @@ async function restoredEventOf(
 
 /** Runs the flow, or takes up the one the marker says was begun. */
 export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
+  // Not known until the marker is read.
+  const progress = { beforeWriting: false };
+  try {
+    return await runFlow(o, progress);
+  } catch (e) {
+    if (e instanceof RestoreRefusal) e.beforeWriting = progress.beforeWriting;
+    throw e;
+  }
+}
+
+/** The flow; `progress` is kept to whether anything of this restore is written, by any run. */
+async function runFlow(
+  o: RestoreInput,
+  progress: { beforeWriting: boolean },
+): Promise<RestoreResult> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
   const before = await o.anchor.read(o.tenant);
+  const resumed = before.restoreInProgress !== undefined;
+  progress.beforeWriting = !resumed;
   if (before.importInProgress !== undefined) {
     throw new RestoreError("import_in_progress", "an import is in progress; it re-enters first");
   }
@@ -242,7 +252,6 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
           "the deletion registry and the restored log have a combination no timeline leaves",
           [refused.deletion],
           undefined,
-          true,
           search,
         )
       : refused.kind === "positions_not_cleared"
@@ -251,7 +260,6 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
             "an executed deletion's content is in the restored log",
             [refused.deletion],
             undefined,
-            true,
             search,
           )
         : new RestoreError(
@@ -259,12 +267,10 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
             `confirming, withdrawing or carrying out a deletion again on the restored log is not implemented for this shape (${refused.kind}), in the registry's order or in any of the ${search.tried} other orders tried${search.bound ? `, the most this version tries for a group of steps (${search.limit})` : ""}`,
             [refused.deletion],
             refused.kind,
-            true,
             search,
           );
   }
 
-  const resumed = before.restoreInProgress !== undefined;
   const restore = before.restoreInProgress ?? o.ids?.restore ?? newRestoreId();
   // A restore that is done (its event in the log, no marker): asked again by its ID, it is
   // answered as it is, and the anchor is not touched (`beginRestore` would raise the count again).
@@ -286,6 +292,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   }
   // Step 1. A marker already set is left as it is: `beginRestore` returns the anchor unchanged
   // then, so the restore count is raised once for a restore however often it is taken up.
+  progress.beforeWriting = false;
   const a = await o.anchor.beginRestore(o.tenant, restore);
 
   // Step 2.
@@ -340,7 +347,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {
-      throw new RestoreError(e.code, e.message, e.deletions, e.kind, false);
+      throw new RestoreError(e.code, e.message, e.deletions, e.kind);
     }
     throw e;
   });

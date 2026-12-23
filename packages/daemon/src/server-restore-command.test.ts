@@ -15,6 +15,7 @@ import {
   initLocalAccounts,
   type LocalAccounts,
   RestoreError,
+  type RestoreErrorCode,
   type ServerControlPlane,
   serverGeneration,
   type TenantId,
@@ -295,7 +296,7 @@ describe("saveslot server restore", () => {
     (code) => {
       const at = { tried: 8, bound: true, limit: 8 };
       const told = restoreRefusal(
-        new RestoreError(code, "refused", ["pi_0000000000000001"], "items_restored", true, at),
+        new RestoreError(code, "refused", ["pi_0000000000000001"], "items_restored", at),
       );
       expect(told).toContain("reached its bound");
       expect(told).toContain(
@@ -304,19 +305,51 @@ describe("saveslot server restore", () => {
       expect(told).toContain("pi_0000000000000001");
       for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
         const plain = restoreRefusal(
-          new RestoreError(
-            code,
-            "refused",
-            ["pi_0000000000000001"],
-            "items_restored",
-            true,
-            search,
-          ),
+          new RestoreError(code, "refused", ["pi_0000000000000001"], "items_restored", search),
         );
         expect(plain).not.toContain("bound");
       }
     },
   );
+
+  describe("whether anything was written, told by every refusal of the flow", () => {
+    const codes: Record<RestoreErrorCode, true> = {
+      deletion_again_not_implemented: true,
+      deletion_backfill_not_implemented: true,
+      registry_log_impossible: true,
+      positions_not_cleared: true,
+      log_empty: true,
+      import_in_progress: true,
+    };
+    const untouched = /nothing was (done|changed)/i;
+    const begun = "This restore has begun and is not finished";
+    const told = (code: RestoreErrorCode | "connections", beforeWriting: boolean) =>
+      code === "connections"
+        ? TEXTS.server.restoreConnectionStateImpossible(["ci_1"], beforeWriting)
+        : restoreRefusal(
+            Object.assign(new RestoreError(code, "refused", ["pi_0000000000000001"]), {
+              beforeWriting,
+            }),
+          );
+    // An import and a restore are never in progress together: `beginImport` refuses a tenant with
+    // the restore's marker, and the flow one with the import's before it sets its own.
+    const all = (Object.keys(codes) as RestoreErrorCode[]).filter(
+      (c) => c !== "import_in_progress",
+    );
+    it.each([...all, "connections"] as const)("%s", (code) => {
+      expect(told(code, true)).toMatch(untouched);
+      expect(told(code, true)).not.toContain(begun);
+      expect(told(code, false)).not.toMatch(untouched);
+      expect(told(code, false)).toContain(begun);
+      // What to do next, in both.
+      expect(told(code, false)).toMatch(/run this command again|report it/);
+    });
+    it("where another backup is the way on, the restore begun is carried on by the same command", () => {
+      expect(told("deletion_again_not_implemented", false)).toContain(
+        "Put back a newer backup of this tenant, or the database it had before the restore, and run this command again",
+      );
+    });
+  });
 
   it("the deletions carried out again are listed under their own heading", () => {
     const tenant = "tn_00000000000000000000000001";
@@ -455,7 +488,15 @@ describe("saveslot server restore", () => {
       const r = await restore(["--tenant", id], { db: c.db });
       expect(r.code).toBe(5);
       expect(r.err).toContain("has no log");
+      expect(r.err).toContain("Nothing was done");
       expect(await cp.anchors.read(id)).toMatchObject({ restoreCount: 0 });
+      // The same with a restore an earlier run began: 5 still, not said to be untouched.
+      await cp.anchors.beginRestore(id, `rs_${"7".repeat(16)}`);
+      const again = await restore(["--tenant", id], { db: c.db });
+      expect(again.code).toBe(5);
+      expect(again.err).toContain("This restore has begun and is not finished");
+      expect(again.err).toContain("run this command again");
+      expect(again.err).not.toMatch(/nothing was/i);
     },
     T,
   );

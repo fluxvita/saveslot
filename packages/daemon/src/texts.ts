@@ -144,6 +144,19 @@ export function madeUp(
   return `${id} (whole slot ${w.slotId})${more.length > 0 ? `: ${more.join("; ")}` : ""}`;
 }
 
+/**
+ * A refused restore of which something is written, by this run or an earlier one that stopped
+ * partway (`RestoreRefusal.beforeWriting` false): what stands instead of "nothing was changed".
+ */
+const RESTORE_BEGUN =
+  "This restore has begun and is not finished: what it wrote so far stays, and the tenant does not serve until it is finished";
+
+/** The way on where the restored database is one this saveslot cannot make the deletions up on. */
+const restoreOtherBackup = (beforeWriting: boolean): string =>
+  beforeWriting
+    ? "Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore"
+    : `${RESTORE_BEGUN}. Put back a newer backup of this tenant, or the database it had before the restore, and run this command again: it carries the restore on to the end`;
+
 export const TEXTS = {
   initDone: (home: string) =>
     [
@@ -619,15 +632,14 @@ export const TEXTS = {
       ({
         deletion_again_not_implemented:
           search?.bound === true
-            ? `error: putting back what the deletion registry has for ${deletions.join(", ")}, the restore reached its bound on the orders it tries: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps) and found none it can carry out on the restored database (refused as ${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`
-            : `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
-        deletion_backfill_not_implemented: `error: a whole slot's deletion is in the restored database or in the deletion registry: ${deletions.join(", ")}. This saveslot's deletion registry does not take a whole slot's deletion yet; nothing was done`,
-        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore stopped there"} and the tenant does not serve; report it`,
-        positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore did not go on"} and the tenant does not serve; report it`,
+            ? `error: putting back what the deletion registry has for ${deletions.join(", ")}, the restore reached its bound on the orders it tries: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps) and found none it can carry out on the restored database (refused as ${kind ?? "not implemented"}). ${restoreOtherBackup(beforeWriting)}`
+            : `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). ${restoreOtherBackup(beforeWriting)}`,
+        deletion_backfill_not_implemented: `error: a whole slot's deletion is in the restored database or in the deletion registry: ${deletions.join(", ")}. This saveslot's deletion registry does not take a whole slot's deletion yet. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}; report it`}`,
+        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve" : RESTORE_BEGUN}; report it`,
+        positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve" : RESTORE_BEGUN}; report it`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
-        log_empty:
-          "error: the tenant's database has no log: put back the backup first. Nothing was done",
+        log_empty: `error: the tenant's database has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. With the backup put back, run this command again: it carries the restore on to the end`}`,
       })[code],
     /**
      * `restoreFlowRefusedBase`, and where the search on orders stopped at its bound with another
@@ -645,8 +657,8 @@ export const TEXTS = {
       (search?.bound === true && code !== "deletion_again_not_implemented"
         ? ` The restore's search on the order of the deletions' steps reached its bound: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps).`
         : ""),
-    restoreConnectionStateImpossible: (connections: readonly string[]) =>
-      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
+    restoreConnectionStateImpossible: (connections: readonly string[], beforeWriting: boolean) =>
+      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. ${beforeWriting ? "Nothing was changed" : RESTORE_BEGUN}. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
     restored: (
       tenant: string,
       r: {

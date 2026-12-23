@@ -20,6 +20,7 @@ import { appendOperation, type NewEvent } from "../log/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
 import type { AnchorStore, PrincipalEntry, TenantId } from "../store/anchor.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
+import { RestoreRefusal } from "./errors.ts";
 import { stateEntry } from "./principals.ts";
 
 /** A connection as the restored or current log has it. */
@@ -120,7 +121,7 @@ export interface ReappliedState {
 }
 
 /** Why the restore flow cannot put the connection state back. */
-export class ConnectionStateError extends Error {
+export class ConnectionStateError extends RestoreRefusal {
   readonly code = "connection_state_impossible";
   /** The connections the anchor has disabled and the restored log has active. */
   readonly connections: readonly string[];

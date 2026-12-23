@@ -415,6 +415,22 @@ describe("restoreTenant", () => {
   );
 
   it(
+    "a refusal once this run has written: not before writing, whatever threw it",
+    async () => {
+      const e = await restoreTenant(
+        input({
+          revokedCleanup: async () => {
+            throw new RestoreError("positions_not_cleared", "refused after step 2");
+          },
+        }),
+      ).catch((x: unknown) => x);
+      expect(e).toMatchObject({ code: "positions_not_cleared", beforeWriting: false });
+      expect(await restoredEvents()).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
     "a restore that is done, asked again by its ID: answered as it is, the anchor untouched",
     async () => {
       const first = await restoreTenant(input());

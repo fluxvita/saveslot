@@ -500,9 +500,20 @@ describe("the restore flow", () => {
       );
       expect(e).toBeInstanceOf(ConnectionStateError);
       expect((e as ConnectionStateError).connections).toEqual([phone]);
+      expect((e as ConnectionStateError).beforeWriting).toBe(true);
       // No `tenant.restored`, no marker, the restore count as it was.
       expect(await tail(restored)).toBe(end);
       expect(await anchor.read(TENANT)).toEqual(before);
+      // Refused so when taking up a restore an earlier run began: not before writing.
+      await anchor.beginRestore(TENANT, `rs_${"7".repeat(16)}`);
+      const again = await restoreTenant({
+        store: restored,
+        anchor,
+        tenant: TENANT,
+        now: NOW,
+      }).catch((x: unknown) => x);
+      expect(again).toBeInstanceOf(ConnectionStateError);
+      expect((again as ConnectionStateError).beforeWriting).toBe(false);
     },
     T,
   );
