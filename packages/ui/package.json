@@ -59,7 +59,36 @@
     "node": ">=24.22.1 <25 || >=26.12.1"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/types/index.d.ts",
+        "default": "./dist/lib/index.js"
+      },
+      "./i18n": {
+        "types": "./dist/types/i18n.d.ts",
+        "default": "./dist/lib/i18n.js"
+      },
+      "./chart-theme": {
+        "types": "./dist/types/blocks/chart-theme.d.ts",
+        "default": "./dist/lib/chart-theme.js"
+      },
+      "./icons": {
+        "types": "./dist/types/icons.d.ts",
+        "default": "./dist/lib/icons.js"
+      },
+      "./layout-patch": {
+        "types": "./dist/types/layout-patch.d.ts",
+        "default": "./dist/lib/layout-patch.js"
+      },
+      "./version": {
+        "types": "./dist/types/version.d.ts",
+        "default": "./dist/lib/version.js"
+      },
+      "./styles.css": {
+        "default": "./dist/lib/styles.css"
+      }
+    }
   },
   "peerDependencies": {
     "react": "^19.3.1",
