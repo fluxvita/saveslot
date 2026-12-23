@@ -63,6 +63,9 @@
 - **日志里有**：成员 ID、scope、slot 范围、是否有效。这些以日志为准。
 - **只在控制面有**：（租户，成员 ID）→ 用户。它不能由日志重建，丢了要重新邀请，与连接实例令牌的哈希相同。
 - **标签**：属主给成员起的名字，规则与连接实例的名字相同（不在隐私删除的级联里，删除预览如实列出）。不自动填邮箱或账户名；界面可以在旁边显示控制面给的账户名，它不进日志。
+  - **同一个租户里，成员与连接实例合在一起不重名**：历史与证据里按名字写「谁写的」，一个名字只能指一个主体。照现有规则（契约 types §8.1），已撤回、已停用的名字仍然占用，按码点比较；重名报 `duplicate_name`。
+  - 所以同一个人离开后再被邀请，要起另一个标签；确认页照授权页现在的做法预填「乙 (2)」。
+  - 规则落在内核登记与改名的操作里，在写事务内判，`apply` 不判：与连接实例现在相同。转让时给旧属主登记 `mb_旧`，标签在发起时定，写日志之前再判一次，重名就停下。
 
 不用全局用户 ID 的理由：
 
@@ -126,7 +129,7 @@
 | 宽限期内被删的内容 | 看不到，与任何调用方相同 |
 | 删除预览 | 拒绝：他不能确认删除，预览对他没有用处。不是为了藏影响范围：已确认的删除在待处理事项的详情里照样列出影响 |
 | `activity`（谁在什么时候写了什么） | 看得到，限范围内的 slot；`exclude_actor` 收成员 ID；不能要主体的变化（`include_principals`） |
-| 读取记录 | 只有自己与自己的连接实例的；`history` 的读者一栏、`as_of: {read}` 同样只限自己的 |
+| 读取记录 | 只有自己与自己的连接实例的，而且只列现在范围内的 slot；`history` 的读者一栏、`as_of: {read}` 同样只限自己的 |
 | 连接实例 | 只有自己签发的 |
 | 其他成员的名单 | 看不到 |
 | 外部只读表 | 看得到表名与说明，读取被拒（4.5） |
@@ -134,7 +137,7 @@
 
 不做「只给当前值、不给历史与证据」：源数据按 slot 归属，不按表也不按字段，切开它要先答 #417 的问题。
 
-**已知的泄露，接受并写明**：`ver` 带操作号，`activity` 的位置是 `seq`，都是整个租户共用的序号。只看得到一个 slot 的人，能从跳号看出别的 slot 有写入，看不出是哪个、写了什么。
+**已知的泄露，接受并写明**：`ver` 带操作号，`activity` 的位置是 `seq`，都是整个租户共用的序号。只看得到一个 slot 的人，能从跳号看出别的 slot 有写入，看不出是哪个、写了什么。成员给自己的连接实例起名时撞上 `duplicate_name`，能知道这个名字在租户里有人用；报错不说是成员还是连接实例，也不说是谁。
 
 ### 4.5 外部只读表
 
@@ -362,7 +365,7 @@
 
 只限共享租户，个人租户由控制面拒绝：内核不区分两者。新属主必须是现有的有效成员。与邀请一样分三步：
 
-1. **发起**：旧属主选一个成员，重新验证。控制面在租户目录行上记下**标记**：这次转让的编号、双方的用户 ID、走到哪里、期限。一个租户同时只有一次。
+1. **发起**：旧属主选一个成员，定自己转让之后的角色与标签（或不留下），重新验证。控制面在租户目录行上记下**标记**：这次转让的编号、双方的用户 ID、走到哪里、期限。一个租户同时只有一次。
 2. **接受**：对方登录后接受，重新验证。页面列出他将承担什么，以及 `mb_新` 签发过的连接实例：它们改由属主负责之后，会从现在收窄后的权限回到各自登记时的范围，他可以先吊销。
 3. **完成**：旧属主再重新验证一次，写入日志。
 
@@ -524,6 +527,8 @@ isRestricted(id): boolean                                        // 不是 user�
 | `kernel/src/log/actors.ts`、`kernel/src/pending/actors.ts`，与 `write/receipt.ts`、`write/resolve.ts`、`write/premise-affected.ts`、`read/rows.ts`、`read/deletion-item.ts`、`read/pending.ts`、`ops/deletion.ts` 里查不到时的缺省 | 标成用户 | 按 `principalKind` 标 |
 | `service/src/oauth-server.ts` 兑换授权码时登记连接实例 | actor 固定是用户 | 成员授权的以成员 ID 为 actor，否则 `begin` 会拒绝 |
 | `kernel/src/read/activity.ts` 的 `exclude_actor` 与名字 | 只收三种；只给连接实例带名字 | 收成员 ID；成员带标签 |
+| `kernel/src/ops/principals.ts` 的 `nameTaken`、`service/src/oauth-server.ts` 的 `connectionNameTaken` | 只在连接实例之间判重名 | 成员与连接实例合在一起判（4.1）；两处合用一个查询。报错的文字不再说「另一个连接实例」 |
+| `kernel/src/ops/principals.ts` 列连接实例 | 列出全部连接实例 | 仍只列连接实例；成员来列时只给他负责的。成员另有自己的列表操作，只给属主 |
 | `kernel/src/ops/slot-deletion.ts` 的 `scopedConnectionsOf` | 只列连接实例 | 整个 slot 的删除预览也列受影响的成员 |
 
 **不改就会放行的**，每处都要有「成员被拒」的用例：
@@ -539,6 +544,7 @@ isRestricted(id): boolean                                        // 不是 user�
 | `service/src/operations.ts` 的 `runOperation` | 网页会话一律不记读取 | 只有租户自己的用户不记；成员的照记（第 5 节） |
 | `service/src/channels.ts` | 范围是全部就放行 | 成员与他的连接实例一律拒绝 |
 | `service/src/calls.ts` 的 `deletion_preview` | 有 `saveslot.read` 就放行 | 只读成员与他的连接实例拒绝 |
+| `server/src/mcp/instructions.ts` 列出的 slot 名（`service/src/slot-list.ts` 的 `byUser`） | 租户的用户建的 slot，名字按可信文本给 | 读的是成员的连接实例时，一律按不可信文本标出：对他来说那是别人写的（第 5 节） |
 | 外部只读表的读取 | 由连接器按调用方判 | 进通道之前在内核拒绝（4.5）。这是第一道；第二道是交给连接器的调用方：成员与他的连接实例一律是 `"connection"`，漏拦了一处，`readPolicy` 也按受限的调用方走，不会整份都给。两道各有用例 |
 | `service/src/activity-waits.ts` 的名额 | 分用户与连接实例，成员两边都不计入 | 成员与连接实例共用一份总额，另按人限；给属主留的份额不被占 |
 
@@ -549,10 +555,25 @@ isRestricted(id): boolean                                        // 不是 user�
 | `service/src/calls.ts` 的 `operationAllowed`；`kernel/src/ops/management.ts` 的 `begin` | 成员能签发（要 `saveslot.connect`）、列出、吊销自己的连接实例。`begin` 本身不放宽，这三个操作各用自己的检查；其余管理操作照旧拒绝 |
 | `service/src/auth.ts` 的 `principalFromRow` | 会话解析到成员时收下，只给登记的 scope 与范围 |
 | `kernel/src/ops/principals.ts` 的 `revoker` | 成员能吊销自己与自己签发的连接实例 |
-| `kernel/src/read/reads-list.ts` | 成员只列自己与自己的连接实例的读取 |
+| `kernel/src/read/reads-list.ts` | 成员只列自己与自己的连接实例的读取，`per_connection` 同样；slot 与表的名字、过滤与结果都按他现在的范围，现在是全部 |
+| 同上，按读取方过滤 | 加参数 `member`（成员 ID 或标签）：那个成员本人与他现在负责的连接实例的读取。属主能查任何成员；成员给别人的，与不存在相同。`connection` 仍只认连接实例，两个同时给报 `mutually_exclusive` |
 | `server/src/api.ts` 的打开查看界面、`server/src/oauth/web-page.ts` | 成员能打开，进的是选定的租户 |
 | `server/src/oauth/consent.ts`、`device-page.ts` | 授权页能选自己当成员的租户，现在只进自己的 |
 | 事项里的 `confirm_url`（`server/src/oauth/confirm-page.ts` 只认属主） | 确认页不放宽；给成员的事项里不带这个链接 |
+
+**SQL 里按 `principals.kind` 判的**，扫描用例要加上这一类（SQL 文本里 `kind` 与种类的比较）。现有的 13 处都有归属：
+
+| 位置 | 归属 |
+|---|---|
+| `apply.ts` 的改名、吊销、改范围 | 上面「先认得成员」 |
+| `connection-state.ts` | 上面「不改就会放行的」 |
+| `slot-deletion.ts` 的 `scopedConnectionsOf`；`principals.ts` 的 `nameTaken` 与列连接实例；`oauth-server.ts` 的 `connectionNameTaken` | 上面「先认得成员」 |
+| `reads-list.ts` 的 `connection` 过滤 | 不改，另加 `member`（上面「不改就会误拦的」） |
+| `apply.ts` 导入时的停用（`kind <> 'system'`） | 不改：成员本来就该一并停用（8.3）。补一条用例 |
+| `apply.ts` 导入者的登记、`deletion.ts` 的 `planWithDerived` | 不改：只认用户 |
+| `service/src/local-connections.ts` 的 `pruneCredentials` | 不改：只在本机模式用，见下 |
+
+**成员的凭证放在哪里**：成员没有自己的一种凭证。他用自己账户的会话，会话记的是用户，解析到租户时才得到成员 ID（第 5 节）；他签发的连接实例，凭证与别的连接实例一样，在控制面库里，种类是 `connection`。**本机模式没有成员**：不能登记，也没有对应关系；导入一份带成员的日志，他们是停用的，没有凭证。所以 `pruneCredentials` 遇不到成员的凭证，清不掉什么。
 
 不用改的：导入、求值时钟、整个 slot 的删除、日志校验、导出、策略，都只认有效的用户主体，成员被拒正合适，用例由第 14 节的操作表生成。命令行、MCP 与网页里写明主体的地方只特别对待 `system`，其余显示名字，成员会显示他的标签；写着「这个连接实例」的提示，命令行要给成员会话另配一句。
 
@@ -582,7 +603,7 @@ isRestricted(id): boolean                                        // 不是 user�
 
 - 01-positioning「后续规划」；02-architecture §3（K2 的细则）、§5（解析流程、控制面的表）、§8（恢复、控制面升级）、§9（「共享 slot」与「由租户目录管理」两句）。
 - 03-data-model：01-objects（主体、标识）、03-deletion（谁能删、连接状态）、04-write-and-read（可见范围）、02-integrity-and-records（读取记录）。
-- 04-contract 第 12、17 节与 types：成员管理的操作、`Actor.kind`、`caller.kind`、请求里的租户。
+- 04-contract 第 12、17 节与 types：成员管理的操作、`reads.list` 的 `member`、名字的唯一范围（§8.1 的 `name`）、`Actor.kind`、`caller.kind`、请求里的租户。
 - 05-surfaces、06-cli、13-web-viewer/02-sessions 与 04-host-components（页面框架归宿主页面，「某某的数据，只读」只能约束查看界面自己）；09-event-format §1.4、§1.6、§5.3；08-open-questions「数据权限」。
 - 讲解：共享给别人之前要知道的事（全部历史、收不回副本）。
 
@@ -634,6 +655,8 @@ isRestricted(id): boolean                                        // 不是 user�
 - **没有有效属主**：成员与连接实例都被拒，错误说法与账户停用、租户不存在都不同；运维指定之后恢复服务，日志里有这次指定。租户有有效属主（含只是停用）、指定的账户在删除中：命令拒绝。恢复没有因属主被拒时给了指定属主的选项：拒绝。
 - **记录者的删除**：4.3 表里四种情形各一条，确认页都单列。用别人预览出的句柄确认，拒绝。转让前后各写一条，旧属主只能删后一条。
 - **中途停下**：登记、撤回、注销、转让的每两步之间停一次，再接着做，结果相同；停在中间时没有多出访问。转让停在 `intent`、原来的租户打不开时恢复，恢复拒绝、什么都不改；给出指定的属主之后做完。
+- **名字**：成员与连接实例互相重名、与已撤回的重名，登记、改名、授权页、转让时登记 `mb_旧` 都拒绝；两个同时登记同一个名字，只成一个。
+- **本机模式**：登记成员被拒；导入带成员的日志，成员停用，启动时的凭证清理不删任何在用的。
 - **重放**：带成员的日志重放到空存储，与线上逐行一致（K12）。
 
 ## 15. 没选的做法
