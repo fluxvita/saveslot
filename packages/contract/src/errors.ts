@@ -105,7 +105,9 @@ export interface ErrorDetails {
    * `not_in_this_version` (a write that missed deletions, refused in one of the three cases of
    * 07-scope-v1 §3.4: a deletion that changed its target carried out: those deletions; an operation
    * on the target judged again by a replay: every deletion listing the target; a missed event's
-   * change no longer told: that event's deletion).
+   * change no longer told: that event's deletion; a cancellation refused with `kind`
+   * `cancellation_opens_item` or `items_restored`: the row's later pending deletions, in the order
+   * in which to cancel them first).
    */
   deletions?: ItemId[];
 

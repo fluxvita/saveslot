@@ -11,7 +11,7 @@
 // alone: each back awaiting in its successor (restored when D2 superseded it), or W2 in no item as
 // 0.5.x left it, nothing opened. Fictional data.
 
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import {
   cancelSlotDeletion,
   confirmSlotDeletion,
@@ -1379,6 +1379,91 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
     },
   },
 };
+
+describe("a refused cancellation names the row's later pending deletions to cancel first (07-scope-v1 «Cancellations in this version»)", () => {
+  const FIRST = (ids: readonly string[]) =>
+    `. Later deletions of the same row are still pending: cancelling them first, in this order, and then this one may go through: ${ids.join(", ")}. What they delete comes back: delete it again afterwards if it should still go`;
+  /** Every order of some of `xs`, none among them. */
+  const orders = <X>(xs: readonly X[]): X[][] => [
+    [],
+    ...xs.flatMap((x, i) => orders([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])),
+  ];
+
+  for (const shape of shapes) {
+    const old = shape.name.includes("0.5.x");
+    it(
+      `${shape.name}: ${old ? "none named" : "named where cancellations went from the last back, and that way goes through"}`,
+      async () => {
+        const n = (await shape.setup()).length;
+        const seen: string[] = [];
+        for (let k = 0; k < n; k++) {
+          for (const before of orders([...Array(n).keys()].filter((i) => i !== k))) {
+            await h.reset();
+            const ds = await shape.setup();
+            const d = ds[k] as Named;
+            // A refusal writes nothing: only the orders all of which went through are new.
+            let reached = true;
+            for (const i of before)
+              reached &&= (await h.refused(ds[i]?.id as string)) === undefined;
+            if (!reached) continue;
+            const e = await h.refused(d.id);
+            if (e === undefined) continue;
+            const at = `${[...before.map((i) => ds[i]?.name), d.name].join(", ")}: ${e.detail?.kind}`;
+            // Those still pending confirmed after it, the last first; none once one was cancelled
+            // before another confirmed after it, still pending.
+            const left = [...ds.keys()].filter((i) => !before.includes(i)).reverse();
+            const outOfOrder = before.some((i) => left.some((j) => i < j));
+            const others = (outOfOrder ? [] : left.filter((i) => i > k)).map((i) => ds[i] as Named);
+            if (old || others.length === 0) {
+              expect({ at, named: e.detail?.deletions }).toEqual({ at, named: undefined });
+              expect(e.message).not.toContain("may go through");
+              seen.push(`${at}, none named`);
+              continue;
+            }
+            const ids = others.map((x) => x.id);
+            expect({ at, named: e.detail?.deletions }).toEqual({ at, named: ids });
+            expect(e.message.endsWith(FIRST(ids))).toBe(true);
+            for (const x of others)
+              expect({ at, first: x.name, refused: await h.refused(x.id) }).toEqual({
+                at,
+                first: x.name,
+                refused: undefined,
+              });
+            expect({ at, after: await h.refused(d.id) }).toEqual({ at, after: undefined });
+            // What they deleted can be deleted again.
+            for (const x of [...others].reverse())
+              await deleteSaid(h.deletedBy.get(x.id) as Said, `${x.name} again`);
+            expect(await replaysTheSame()).toEqual([]);
+            seen.push(`${at}, ${others.map((x) => x.name).join(" then ")} first`);
+          }
+        }
+        if (process.env["WAY_FILE"] !== undefined)
+          appendFileSync(process.env["WAY_FILE"], `${JSON.stringify([shape.name, seen])}\n`);
+      },
+      T * 4,
+    );
+  }
+});
+
+it(
+  "an earlier deletion cancelled first: the two left are each refused for the other, and none is named (07-scope-v1 «Cancellations in this version»)",
+  async () => {
+    await history(true);
+    const first = await deleteSaid("nine early", "D1");
+    const five = await deleteSaid("five", "D2");
+    const three = await deleteSaid("three", "D3");
+    await cancel(first.id);
+    for (const [d, kind] of [
+      [five, "items_restored"],
+      [three, "cancellation_opens_item"],
+    ] as const) {
+      const e = await h.refused(d.id);
+      expect([e?.detail?.kind, e?.detail?.deletions]).toEqual([kind, undefined]);
+      expect(e?.message).not.toContain("may go through");
+    }
+  },
+  T,
+);
 
 describe("cancellations in every order, and a backup restored from before each (03-deletion «In the restore procedure the register is authoritative and fills in the log»)", () => {
   for (const shape of shapes) {

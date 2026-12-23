@@ -642,6 +642,8 @@ describe("an item a cancellation put back, for the deletions and cancellations a
         "items_restored",
         item,
       ]);
+      // B, still pending on the same row, is named to be cancelled first.
+      expect(e?.detail?.deletions).toEqual([b.deletion.id]);
       expect(await tail()).toBe(at);
       expect(await registryState(a.deletion.id)).toBe("pending");
       expect(await openItems()).toEqual([]);
@@ -652,6 +654,25 @@ describe("an item a cancellation put back, for the deletions and cancellations a
       expect(await openItems()).toEqual([item]);
       expect(await amounts()).toEqual(["35"]);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "the row written after the refusal: refused for that write then, and no deletion named to cancel first",
+    async () => {
+      const { row } = await conflict();
+      const a = await deleteWords("no, lunch was 35");
+      await deleteWords("lunch was 45");
+      expect((await thrown(() => cancel(a.deletion.id)))?.detail?.kind).toBe("items_restored");
+      const now: Any = await query(s.store, ctx(), { table: "lunches" });
+      await w(
+        [{ intent: "correct", table: "lunches", row, ver: now.rows[0].ver, set: { amount: "31" } }],
+        "make it 31",
+      );
+      const e = await thrown(() => cancel(a.deletion.id));
+      expect(e?.detail?.kind).toBe("ops_after_deletion");
+      expect(e?.detail?.deletions).toBeUndefined();
     },
     T,
   );
@@ -724,6 +745,8 @@ describe("an item a cancellation put back, for the deletions and cancellations a
         "items_restored",
         item,
       ]);
+      // B, still pending on the same row, is named to be cancelled first.
+      expect(e?.detail?.deletions).toEqual([b.deletion.id]);
       expect(await tail()).toBe(at);
       await cancel(b.deletion.id);
       const first = await cancel(a.deletion.id);

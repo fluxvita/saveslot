@@ -5230,6 +5230,16 @@ function ownNext(error: R): Part[] | undefined {
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
   if (c === "not_in_this_version" && reason === "not_implemented") {
     const ids = arr(error["deletions"]);
+    // A cancellation refused, with the row's later pending deletions to cancel before it.
+    if (
+      ids.length > 0 &&
+      (error["kind"] === "cancellation_opens_item" || error["kind"] === "items_restored")
+    ) {
+      return t`Nothing was cancelled. Tell the user: the same record has later deletions still in their grace period. Cancelling ${ids.length === 1 ? t`it` : t`them`} first (${join(
+        ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
+        t`, then `,
+      )}) and then this one again may go through. It brings back what ${ids.length === 1 ? t`that one` : t`those`} removed, to be deleted again if it should still go: do it only if the user asks.`;
+    }
     if (ids.length > 0) {
       const one = ids.length === 1;
       const which = join(ids.map(idOf), t`, `);
