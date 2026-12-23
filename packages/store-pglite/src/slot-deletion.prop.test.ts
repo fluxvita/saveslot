@@ -1147,11 +1147,21 @@ async function runRestore(sc: RestoreScenario) {
       )
     ).rows.map((x) => [x.id, x.state]),
   );
+  // Made up in a log without S: its tombstone, and those it lists, marked unless carried out live.
+  const tombstone = sc.late && wholes.some((x) => x.state !== "cancelled");
+  const carriedOut = new Set(
+    [...wholes, ...privacy].filter((x) => x.state === "executed").map((x) => x.id),
+  );
   for (const e of want.anchor.deletions) {
+    if (tombstone && e.state === "executed")
+      expect({ id: e.deletion, marked: e.absentAtRestore !== undefined }).toEqual({
+        id: e.deletion,
+        marked: !carriedOut.has(e.deletion),
+      });
     if (e.absentAtRestore !== undefined) {
       expect({ id: e.deletion, log: logged.get(e.deletion) }).toEqual({
         id: e.deletion,
-        log: undefined,
+        log: tombstone && e.state === "executed" ? "executed" : undefined,
       });
       continue;
     }
@@ -1320,6 +1330,22 @@ describe("a whole slot's deletion made up at a restore, by the register", () => 
           late: true,
           intent: false,
           stop: 1,
+        },
+        // The same really carried out, a privacy deletion before the slot and one with it: no mark.
+        {
+          actions: [
+            A("write"),
+            A("write"),
+            A("privacy", 0),
+            A("privacy", 0),
+            A("executePrivacy", 0),
+            A("whole"),
+            A("executeWhole"),
+          ],
+          cut: 0,
+          late: true,
+          intent: false,
+          stop: 2,
         },
         // Privacy deletions listed by a whole-slot deletion, all withdrawn after the backup cut in
         // its grace period: its withdrawal first.
