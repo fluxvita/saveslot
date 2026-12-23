@@ -11,7 +11,12 @@ export async function toFormat7InTx(tx: Tx): Promise<void> {
   await tx.query("DROP TABLE table_activity");
   await tx.query("DROP TABLE activity_last_seen");
   await tx.query("ALTER TABLE principals DROP COLUMN scope_seq");
-  for (const i of ["log_events_head_slot", "log_events_head_unslotted", "log_events_head_deletion"])
+  for (const i of [
+    "log_events_head_slot",
+    "log_events_head_unslotted",
+    "log_events_head_deletion",
+    "log_events_head_actor",
+  ])
     await tx.query(`DROP INDEX ${i}`);
   await tx.query("UPDATE meta SET value = '7' WHERE key = $1", [META_KEYS.storageFormat]);
 }

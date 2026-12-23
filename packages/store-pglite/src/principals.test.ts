@@ -292,6 +292,7 @@ describe("connections.list and log.verify (04-contract §17)", () => {
       "registered_seq",
       "created_at",
       "revoked_at",
+      "last_used_at",
     ];
     for (const c of r.connections)
       expect(Object.keys(c).filter((k) => !allowed.includes(k))).toEqual([]);

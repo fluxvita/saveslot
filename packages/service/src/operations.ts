@@ -311,6 +311,8 @@ export function connectionOut(
     ...(c.client !== undefined ? { client: c.client } : {}),
     created_at: c.created_at,
     ...(c.state !== "active" ? { state: c.state } : {}),
+    // Its last use, worked out by `connections.list` only; not given when it has none (04-contract §17).
+    ...(c.last_used_at !== undefined ? { last_used_at: c.last_used_at } : {}),
     // The moment it last called activity; not given when it never has (04-contract §17).
     ...seenAt(lastSeen, c.id),
     ...(c.revoked_at !== undefined ? { revoked_at: c.revoked_at } : {}),

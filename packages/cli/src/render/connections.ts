@@ -214,7 +214,10 @@ export function connectFinish(host: Host, body: readonly Static[]): Line[] {
   ];
 }
 
-/** `saveslot connection list` (06 §4.9): name, ID, scopes, range, when issued, revoked or not. */
+/**
+ * `saveslot connection list` (06 §4.9): name, ID, scopes, range, when issued, last used, last
+ * activity, revoked or not.
+ */
 export function connectionsList(r: unknown): Line[] {
   const x = obj(r);
   const cs = arr(x["connections"]);
@@ -228,13 +231,17 @@ export function connectionsList(r: unknown): Line[] {
         : e["state"] === "disabled"
           ? t`  ${words(TEXTS.disabled)}`
           : [];
-    // The moment it last called `activity` (06 §4.9), only once it has.
+    // Its last use, and the moment it last called `activity` (06 §4.9), each only once there is one.
+    const used =
+      typeof e["last_used_at"] === "string"
+        ? t`  ${words(TEXTS.lastUsed)} ${time(e["last_used_at"])}`
+        : [];
     const last =
       typeof e["last_activity_at"] === "string"
         ? t`  ${words(TEXTS.lastActivity)} ${time(e["last_activity_at"])}`
         : [];
     out.push(
-      t`${untrusted(String(e["name"] ?? ""))}  ${id(String(e["id"] ?? ""))}  ${scopesOf(e["scopes"])}  ${range}  ${words(TEXTS.issuedAt)} ${time(String(e["created_at"] ?? ""))}${last}${state}`,
+      t`${untrusted(String(e["name"] ?? ""))}  ${id(String(e["id"] ?? ""))}  ${scopesOf(e["scopes"])}  ${range}  ${words(TEXTS.issuedAt)} ${time(String(e["created_at"] ?? ""))}${used}${last}${state}`,
     );
   }
   const next = str(x["next_cursor"]);

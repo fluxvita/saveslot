@@ -2451,7 +2451,9 @@ interface Connection {
   client?: string;               // via: oauth 时的客户端标识
   created_at: Instant;
   /** 最近一次使用：它最后追加进日志的那次操作的记录时刻与它最后一次读取记录的时刻，取较晚的；查询时得出，认证的路径上不写任何东西。
-   *  只算写入与读取，不算失败的请求、MCP 的 tools/list 这类不读数据的调用。从没用过时不给。 */
+   *  只算写入与读取，不算失败的请求、MCP 的 tools/list 这类不读数据的调用。它追加的每次操作都算，不论事件类型，只有它吊销自己的那一次不算；为 Artifact 做的读取（求值与保存时的试运行，12-artifacts/03-evaluation）是读取记录，也算。saveslot connect 的自检（06-cli）不算：它发生在宿主使用这个连接实例之前。
+   *  activity 不算，见 last_activity_at。本机模式只算已经落盘的读取记录：它可能落后最近一次读取至多一个落盘间隔（02-architecture「read_log 的持久性」）。
+   *  只算还留着的读取记录：执行整个 slot 的删除会清掉这个 slot 的读取记录，导入之后读取记录从空开始，所以这个值可能变早或不再给出。没有这样的操作、也没有这样的读取记录时不给，这不等于从没用过。由 connections.list 给出，已吊销与已停用的也给（它们此前最后一次使用的时刻）。 */
   last_used_at?: Instant;
   last_activity_at?: Instant;    // 最近一次调用 activity 的时刻；没调用过时不给（data-model「读取记录」）
   /** 与 Actor.state 一致：已吊销（revoked）或因导入而停用（disabled）时给；有效时不给。 */

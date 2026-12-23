@@ -84,12 +84,15 @@ export const ACTIVITY_LAST_SEEN_DDL = `CREATE TABLE activity_last_seen (
 
 /**
  * The head events' partial indexes of `log_events` (§8 «The index columns of `log_events`», from
- * format 8): those with a slot, those with none, and the deletions', each by `seq` within.
+ * format 8): those with a slot, those with none, and the deletions', each by `seq` within; and
+ * every head by its actor, for a principal's last operation (`Connection.last_used_at`: an
+ * operation's member events have its head's actor and recorded instant).
  */
 export const LOG_EVENTS_HEAD_INDEXES: readonly string[] = [
   "CREATE INDEX log_events_head_slot ON log_events (slot, seq) WHERE seq = op AND slot IS NOT NULL;",
   "CREATE INDEX log_events_head_unslotted ON log_events (seq) WHERE seq = op AND slot IS NULL;",
   "CREATE INDEX log_events_head_deletion ON log_events (slot, seq) WHERE seq = op AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed');",
+  "CREATE INDEX log_events_head_actor ON log_events (actor, seq) WHERE seq = op;",
 ];
 
 export const ERASED_STRETCHES_DDL = `CREATE TABLE erased_stretches (

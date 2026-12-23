@@ -261,18 +261,22 @@ describe("activity list --follow", () => {
 });
 
 describe("connection list", () => {
-  it("the moment a connection last called activity, only once it has", async () => {
-    const c = (id: string, last?: string) => ({
+  it("a connection's last use and the moment it last called activity, each only once there is one", async () => {
+    const c = (id: string, last?: string, used?: string) => ({
       id,
       name: "Laptop · Codex",
       scopes: ["saveslot.read"],
       via: "connect",
       created_at: "2026-12-01T09:00:00.000Z",
+      ...(used !== undefined ? { last_used_at: used } : {}),
       ...(last !== undefined ? { last_activity_at: last } : {}),
     });
     answers = [
       json(200, {
-        connections: [c(CONN, "2026-12-18T09:30:00.000Z"), c(`ci_${"3".repeat(26)}`)],
+        connections: [
+          c(CONN, "2026-12-18T09:30:00.000Z", "2026-12-18T10:15:00.000Z"),
+          c(`ci_${"3".repeat(26)}`),
+        ],
       }),
     ];
     // A user session's command (06-cli §8.3).
@@ -293,8 +297,11 @@ describe("connection list", () => {
     );
     expect(code).toBe(0);
     const lines = out.trimEnd().split("\n");
-    expect(lines[1]).toContain("last activity 2026-12-18T09:30:00.000Z");
+    expect(lines[1]).toContain(
+      "last used 2026-12-18T10:15:00.000Z  last activity 2026-12-18T09:30:00.000Z",
+    );
     expect(lines[2]).not.toContain("last activity");
+    expect(lines[2]).not.toContain("last used");
   });
 });
 
