@@ -146,12 +146,33 @@ describe("reconcileDeletions", () => {
     const plan = (e: DeletionEntry, log: "executed" | undefined) =>
       reconcileDeletions(
         [e],
-        log === undefined ? [] : [{ deletion: id(1), state: log }],
+        log === undefined ? [] : [{ deletion: id(1), state: log, slotId: `sl_${"1".repeat(26)}` }],
         new Set([1, 2]),
       );
     expect(plan(whole("executed"), undefined)).toEqual({ actions: [], needsRestore: true });
     expect(plan(whole("executed"), "executed")).toEqual({ actions: [], needsRestore: false });
     expect(plan(whole("cancelled"), undefined)).toEqual({ actions: [], needsRestore: false });
+    // Withdrawn since: only the tombstone made up in the log without its slot stands beside it.
+    expect(plan(whole("cancelled"), "executed")).toEqual({ actions: [], needsRestore: true });
+    const madeUp = (e: DeletionEntry, counts: number[]) =>
+      reconcileDeletions(
+        [e],
+        [{ deletion: id(1), state: "executed", madeUpAbsent: true }],
+        new Set(counts),
+      ).needsRestore;
+    expect(madeUp(whole("cancelled"), [2])).toBe(false);
+    expect(madeUp(marked(1, "cancelled", 2), [2])).toBe(false);
+    expect(madeUp(whole("cancelled"), [1])).toBe(true);
+    expect(madeUp(entry(1, "cancelled"), [2])).toBe(true);
+    // Another deletion's tombstone of the same slot stands for it; another slot's does not.
+    const beside = (slotId: string) =>
+      reconcileDeletions(
+        [whole("executed"), { ...whole("cancelled"), deletion: id(2) }],
+        [{ deletion: id(2), state: "executed", slotId, madeUpAbsent: true }],
+        new Set([2]),
+      ).needsRestore;
+    expect(beside(`sl_${"1".repeat(26)}`)).toBe(false);
+    expect(beside(`sl_${"2".repeat(26)}`)).toBe(true);
   });
 
   it("marked at a restore the log does not have (it went back to before it): restore", () => {

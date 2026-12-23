@@ -59,7 +59,7 @@ import { appendDeletion, GRACE_MS, planWithDerived } from "./deletion.ts";
 import { appendCancellation, deletionRow, planCancellation } from "./deletion-cancel.ts";
 import { appendTombstone, type ExecutionReason } from "./deletion-execute.ts";
 import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
-import { entryFromLog, loggedDeletions } from "./deletion-registry.ts";
+import { entryFromLog, loggedDeletions, slotInRestoredLog } from "./deletion-registry.ts";
 import { randomCrockford } from "./ids.ts";
 import { failMigrationsOf } from "./migration-build.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
@@ -173,8 +173,13 @@ export type SlotRestoreStep =
   | { readonly kind: "confirm"; readonly origin: "restored_unconfirmed" | "restored_pending" }
   /** The withdrawal appended (`restore_cancel`). */
   | { readonly kind: "cancel" }
-  /** `cancelled` × none: no event, the "absent at restore" mark, whether or not the slot is there. */
-  | { readonly kind: "mark"; readonly state: "cancelled" }
+  /**
+   * No event, the "absent at restore" mark. `cancelled`: with none in the log, whether or not the slot
+   * is there, or with a tombstone made up in a log without the slot (`madeUpAbsent`). `executed`: none
+   * in the log, whose slot another deletion's tombstone made up so has already; a slot is deleted
+   * whole once, and there is nothing of it to delete (`restoreRowsOf`).
+   */
+  | { readonly kind: "mark"; readonly state: "cancelled" | "executed" }
   /** The tombstone appended (`restore_backfill`), its `upto` the confirmation's in the log. */
   | { readonly kind: "tombstone" }
   /**
@@ -233,18 +238,6 @@ export function slotRestoreStep(
   }
 }
 
-/**
- * Whether the restored log has slot `slot` at all: some event header's `slot` is it (03-deletion
- * «An entry for a whole-slot deletion», "The restored log has no such slot at all").
- */
-export async function slotInRestoredLog(tx: ReadTx, slot: string): Promise<boolean> {
-  const r = await tx.query<{ one: unknown }>(
-    "SELECT 1 AS one FROM log_events WHERE slot = $1 LIMIT 1",
-    [slot],
-  );
-  return r.rows.length > 0;
-}
-
 /** What step 4 made up of one whole slot's deletion (`DeletionsReapplied.slots`). */
 export interface SlotReapplied {
   readonly deletion: DeletionId;
@@ -253,7 +246,7 @@ export interface SlotReapplied {
   /**
    * What was made up: `confirmed` (the confirmation worked out again, the deletion pending again),
    * `executed` (a tombstone, or the confirmation and a tombstone), `cancelled` (`restore_cancel`),
-   * `marked` (a `cancelled` entry with nothing of it in the restored log). The deletion is also in
+   * `marked` (nothing of it in the restored log to delete or withdraw). The deletion is also in
    * the list of `DeletionsReapplied` of the same name.
    */
   readonly did: "confirmed" | "executed" | "cancelled" | "marked";
@@ -753,8 +746,9 @@ const notCarriedOut = (e: DeletionEntry): boolean =>
  * The deletions the restored log has `executed` though they were not carried out: a whole slot's
  * that an earlier run or restore made up in a log without the slot (`erase`, `slotInLog` false: the
  * log has no event of the slot but those of deletions), and the deletions it lists that were not
- * carried out before it. Their entries are `executed` with the mark (03-deletion «The restored log
- * has no such slot at all»).
+ * carried out before it. Their entries are `executed` with the mark, or `cancelled` where they were
+ * withdrawn since, on a log that had the slot (03-deletion «The restored log has no such slot at
+ * all»).
  */
 async function madeUpAbsent(
   tx: ReadTx,
@@ -764,20 +758,10 @@ async function madeUpAbsent(
   const whole = entries.filter(
     (e) => e.slotId !== undefined && notCarriedOut(e) && logged.get(e.deletion) === "executed",
   );
-  if (whole.length === 0) return new Set();
-  const there = new Set(
-    (
-      await tx.query<{ slot: string }>(
-        `SELECT DISTINCT slot FROM log_events WHERE slot = ANY($1)
-         AND type NOT IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')`,
-        [whole.map((e) => e.slotId)] as never,
-      )
-    ).rows.map((x) => x.slot),
-  );
   const byId = new Map(entries.map((e) => [e.deletion as string, e]));
   const out = new Set<string>();
   for (const w of whole) {
-    if (there.has(w.slotId as string)) continue;
+    if (await slotInRestoredLog(tx, w.slotId as string)) continue;
     out.add(w.deletion);
     for (const d of w.deletions ?? []) {
       const e = byId.get(d.deletion);
@@ -822,6 +806,15 @@ export async function restoreRowsOf(
     const slotWide = new Set(all.filter((d) => d.kind === "slot").map((d) => d.id));
     const slotOfLog = await wholeSlotsOf(tx);
     const confirmedAt = new Map(all.map((d) => [d.id, d.confirmedSeq]));
+    // The slots the log has a whole-slot tombstone of: no other deletion of one is made up there.
+    const deletedWhole = new Set(
+      all
+        .filter((d) => d.kind === "slot" && d.state === "executed")
+        .flatMap((d) => slotOfLog.get(d.id) ?? []),
+    );
+    /** Withdrawn, and carried out in the log only as made up without its slot: marked, no event. */
+    const keptWithdrawn = (e: DeletionEntry): boolean =>
+      e.state === "cancelled" && absent.has(e.deletion);
     let rows: RestoreRow[] = [];
     for (const e of entries) {
       const log = logged.get(e.deletion) ?? "none";
@@ -835,14 +828,20 @@ export async function restoreRowsOf(
           step:
             slotId === undefined
               ? { kind: "impossible" }
-              : slotRestoreStep(e.state, log, await slotInRestoredLog(tx, slotId)),
+              : keptWithdrawn(e)
+                ? { kind: "mark", state: "cancelled" }
+                : log === "none" && deletedWhole.has(slotId)
+                  ? { kind: "mark", state: e.state === "cancelled" ? "cancelled" : "executed" }
+                  : slotRestoreStep(e.state, log, await slotInRestoredLog(tx, slotId)),
           ...(slotId !== undefined ? { slotId } : {}),
           ...(absent.has(e.deletion) ? { madeUpAbsent: true as const } : {}),
         });
         continue;
       }
       const sources = (await sourcesInLog(tx, e.sources)).length > 0 ? "some" : "none";
-      const step = restoreStep(e.state, log, sources);
+      const step: RestoreStep = keptWithdrawn(e)
+        ? { kind: "mark", state: "cancelled" }
+        : restoreStep(e.state, log, sources);
       // An erasure stopped between its two steps (`stepsOf`): the tombstone left is its second.
       const second =
         step.kind === "tombstone" &&
@@ -1172,7 +1171,7 @@ function isSlotBackfill(step: RestoreStep): step is SlotBackfillStep {
     step.kind === "cancel" ||
     step.kind === "tombstone" ||
     step.kind === "erase" ||
-    (step.kind === "mark" && step.state === "cancelled")
+    step.kind === "mark"
   );
 }
 

@@ -36,6 +36,7 @@ import { WriteError } from "../write/errors.ts";
 import { correctConnectionState } from "./connection-state.ts";
 import {
   checkedAtRestore,
+  deletedSlotsOf,
   type LogDeletion,
   type LogDeletionState,
   type ReconcileAction,
@@ -190,6 +191,48 @@ async function listOfTombstone(
   return undefined;
 }
 
+/**
+ * Whether the restored log has slot `slot` at all: the header of some event but a deletion's names it
+ * (03-deletion «An entry for a whole-slot deletion», "The restored log has no such slot at all"). A
+ * restore makes a whole slot's deletion up in a log without the slot too: the log then has the slot
+ * in the headers of that deletion's events alone.
+ */
+export async function slotInRestoredLog(tx: ReadTx, slot: string): Promise<boolean> {
+  const r = await tx.query<{ one: unknown }>(
+    `SELECT 1 AS one FROM log_events WHERE slot = $1
+     AND type NOT IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed') LIMIT 1`,
+    [slot],
+  );
+  return r.rows.length > 0;
+}
+
+/**
+ * The deletions `log` has `executed` by a whole-slot tombstone made up when it lacked the slot: the
+ * whole slot's and those the tombstone lists (`LogDeletion.madeUpAbsent`). Read only when an entry
+ * `cancelled` with the mark has one `executed`, which nothing else explains.
+ */
+async function madeUpAbsentIn(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+  log: readonly LogDeletion[],
+): Promise<Set<string>> {
+  const executed = log.filter((d) => d.state === "executed");
+  const ids = new Set(executed.map((d) => d.deletion as string));
+  const out = new Set<string>();
+  if (
+    !entries.some(
+      (e) => e.state === "cancelled" && e.absentAtRestore !== undefined && ids.has(e.deletion),
+    )
+  )
+    return out;
+  for (const d of executed) {
+    if (d.slotId === undefined || (await slotInRestoredLog(tx, d.slotId))) continue;
+    out.add(d.deletion);
+    for (const x of (await listOfTombstone(tx, d.slotId, d.deletion)) ?? []) out.add(x.deletion);
+  }
+  return out;
+}
+
 /** The log's whole slots' deletions, by ID: their slots. */
 async function wholeSlotsInLog(tx: ReadTx): Promise<Map<string, string>> {
   const r = await tx.query<{ id: string; slot_id: string | null }>(
@@ -202,8 +245,26 @@ async function wholeSlotsInLog(tx: ReadTx): Promise<Map<string, string>> {
 async function registryPlan(tx: ReadTx, entries: readonly DeletionEntry[]) {
   const logged = await loggedDeletions(tx);
   const restoreCounts = await restoreCountsInLog(tx, entries);
-  const log = logged.map((d): LogDeletion => ({ deletion: d.id as DeletionId, state: d.state }));
-  return { plan: reconcileDeletions(entries, log, restoreCounts), logged, restoreCounts };
+  const slotOf = logged.some((d) => d.kind === "slot")
+    ? await wholeSlotsInLog(tx)
+    : new Map<string, string>();
+  const plain = logged.map((d): LogDeletion => {
+    const slotId = slotOf.get(d.id);
+    return {
+      deletion: d.id as DeletionId,
+      state: d.state,
+      ...(slotId !== undefined ? { slotId } : {}),
+    };
+  });
+  const absent = await madeUpAbsentIn(tx, entries, plain);
+  const log = plain.map((d) => (absent.has(d.deletion) ? { ...d, madeUpAbsent: true } : d));
+  return {
+    plan: reconcileDeletions(entries, log, restoreCounts),
+    absent,
+    logged,
+    restoreCounts,
+    deletedSlots: deletedSlotsOf(log),
+  };
 }
 
 /**
@@ -235,7 +296,7 @@ export async function reconcileRegistryIn(
   | Extract<RegistryReconciled, { kind: "log_behind_registry" }>
 > {
   const entries = (await anchor.read(tenant)).deletions;
-  const { plan, logged, restoreCounts } = await registryPlan(tx, entries);
+  const { plan, logged, restoreCounts, deletedSlots, absent } = await registryPlan(tx, entries);
   if (plan.needsRestore) {
     const entryOf = new Map(entries.map((e) => [e.deletion as string, e]));
     const logOf = new Map(logged.map((d) => [d.id, d]));
@@ -246,7 +307,12 @@ export async function reconcileRegistryIn(
       const registry = entry?.state ?? "absent";
       const state = logOf.get(id)?.state ?? "none";
       if (
-        reconcileStep(registry, state, checkedAtRestore(entry, restoreCounts)).kind !== "impossible"
+        reconcileStep(
+          registry,
+          state,
+          checkedAtRestore(entry, restoreCounts, deletedSlots),
+          absent.has(id),
+        ).kind !== "impossible"
       )
         return [];
       const kind = (entry?.kind ?? logOf.get(id)?.kind ?? "privacy") as DeletionKind;

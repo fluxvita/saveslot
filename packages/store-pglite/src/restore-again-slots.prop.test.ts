@@ -1,6 +1,6 @@
 // Restores one after another, with whole slots' deletions (03-deletion «An entry for a whole-slot
 // deletion», «Absent at restore»): a random history of slots made, sentences, deletions of a sentence
-// and of a whole slot, confirmed and withdrawn, and backups, with two or three restores in it, each to
+// and of a whole slot, confirmed and withdrawn, and backups, with two to four restores in it, each to
 // any backup taken so far, of whichever timeline, one from before a slot among them. The clock only
 // goes forward. After each restore, and the due scan its opening runs, each slot and sentence the
 // backup had is judged by the clock alone:
@@ -88,7 +88,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   { weight: 2, arbitrary: picked("delete") },
   { weight: 1, arbitrary: picked("cancel") },
   { weight: 4, arbitrary: picked("delete_slot") },
-  { weight: 1, arbitrary: picked("cancel_slot") },
+  { weight: 3, arbitrary: picked("cancel_slot") },
   {
     weight: 2,
     arbitrary: fc.record({
@@ -98,15 +98,15 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   },
 );
 const steps = fc.array(step, { minLength: 2, maxLength: 8 });
-/** Two or three restores, each after some steps of its own; the first backup has no slot. */
+/** Two to four restores, each after some steps, a backup after each; the first backup has no slot. */
 const history = fc
-  .array(fc.tuple(steps, picked("restore")), { minLength: 2, maxLength: 3 })
+  .array(fc.tuple(steps, picked("restore")), { minLength: 2, maxLength: 4 })
   .map((parts): Step[] => [
     { do: "backup" },
     { do: "slot" },
     { do: "say", pick: 0 },
     { do: "backup" },
-    ...parts.flatMap(([xs, r]) => [...xs, r]),
+    ...parts.flatMap(([xs, r]): Step[] => [...xs, r, { do: "backup" }]),
   ]);
 
 interface Known {
