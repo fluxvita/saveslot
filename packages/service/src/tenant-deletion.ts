@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import {
   META_KEYS,
+  type ReadTx,
   randomCrockford,
   type StorageBackend,
   type TenantStore,
@@ -36,6 +37,7 @@ import {
   tenantEntry,
 } from "./server-control-plane.ts";
 import { finishAbandonedImport } from "./tenant-pool.ts";
+import { tokenHash } from "./tokens.ts";
 
 /** The longest grace period a deletion may be given: 21 days, in seconds (§9). */
 export const MAX_DELETION_GRACE_S = 21 * 24 * 60 * 60;
@@ -127,9 +129,12 @@ export interface TenantDeletionDeps {
   readonly identity: DeletionIdentity;
   /**
    * Whether the server the cell is on is the one the deployment records (its configuration
-   * fingerprint's): only then is a database refused as not existing taken for not there.
+   * fingerprint's): only then is a database refused as not existing taken for not there. `tx` is the
+   * control database's transaction the probe runs in, when it runs in one: what is recorded is read
+   * through it, since the control database runs one transaction at a time and another would wait
+   * for this one for good.
    */
-  readonly sameServer: (cell: string) => Promise<boolean>;
+  readonly sameServer: (cell: string, tx?: ReadTx) => Promise<boolean>;
   /** Step ③: drops the tenant's databases (its own, staging, scratch), each not there as dropped. */
   readonly dropDatabases: (entry: TenantEntry) => Promise<void>;
   /** Step ③'s instance step of the residue clean-up on the cell; or what it is missing. */
@@ -332,10 +337,10 @@ export class TenantDeletions {
     return r.rows[0];
   }
 
-  async #wasDeleted(tenant: string): Promise<boolean> {
-    const r = await this.#d.db.read((tx) =>
-      tx.query("SELECT 1 FROM deleted_tenants WHERE tenant = $1", [tenant]),
-    );
+  /** Read through `tx`, the control database's transaction it is asked in, when there is one. */
+  async #wasDeleted(tenant: string, tx?: ReadTx): Promise<boolean> {
+    const ask = (t: ReadTx) => t.query("SELECT 1 FROM deleted_tenants WHERE tenant = $1", [tenant]);
+    const r = await (tx === undefined ? this.#d.db.read(ask) : ask(tx));
     return r.rows.length > 0;
   }
 
@@ -368,7 +373,7 @@ export class TenantDeletions {
   // ---- the tenant's storage ------------------------------------------------------------------------
 
   /** Opens the tenant's storage, as §9 «A tenant database that cannot be reached and one that is not there» tells its outcomes apart. */
-  async #probe(entry: TenantEntry): Promise<Probe> {
+  async #probe(entry: TenantEntry, tx?: ReadTx): Promise<Probe> {
     let store: TenantStore;
     try {
       store = await this.#d.backend.open(entry.ref, {});
@@ -378,7 +383,7 @@ export class TenantDeletions {
         if (sqlStateOf(e) !== "3D000") return { kind: "no_meta" };
         if (
           entry.ref.kind === "postgres" &&
-          (await this.#d.sameServer(entry.ref.cell).catch(() => false))
+          (await this.#d.sameServer(entry.ref.cell, tx).catch(() => false))
         ) {
           return { kind: "missing" };
         }
@@ -437,9 +442,9 @@ export class TenantDeletions {
     }
   }
 
-  /** Runs `fn` with the probe, the store closed after. */
-  async #withProbe<T>(entry: TenantEntry, fn: (p: Probe) => Promise<T>): Promise<T> {
-    const p = await this.#probe(entry);
+  /** Runs `fn` with the probe, the store closed after; `tx`, the control transaction it is run in. */
+  async #withProbe<T>(entry: TenantEntry, fn: (p: Probe) => Promise<T>, tx?: ReadTx): Promise<T> {
+    const p = await this.#probe(entry, tx);
     try {
       return await fn(p);
     } finally {
@@ -593,7 +598,7 @@ export class TenantDeletions {
       );
       const row = r.rows[0];
       if (row === undefined) {
-        if (await this.#wasDeleted(tenant)) throw refused("deleted", "the tenant was deleted");
+        if (await this.#wasDeleted(tenant, tx)) throw refused("deleted", "the tenant was deleted");
         throw notFound("no such tenant");
       }
       const e = tenantEntry(row);
@@ -608,31 +613,35 @@ export class TenantDeletions {
       }
       const now = await dbNow(tx);
       const dueAt = addMs(now, o.graceS * 1000);
-      const noMeta = await this.#withProbe(e, async (p) => {
-        if (o.databaseMissing === true) {
-          if (p.kind === "missing") return true;
+      const noMeta = await this.#withProbe(
+        e,
+        async (p) => {
+          if (o.databaseMissing === true) {
+            if (p.kind === "missing") return true;
+            if (p.kind === "unreachable")
+              throw unavailable("unreachable", "the tenant's database is out of reach");
+            throw refused("database_present", "the tenant's database is there");
+          }
           if (p.kind === "unreachable")
             throw unavailable("unreachable", "the tenant's database is out of reach");
-          throw refused("database_present", "the tenant's database is there");
-        }
-        if (p.kind === "unreachable")
-          throw unavailable("unreachable", "the tenant's database is out of reach");
-        if (p.kind === "missing") {
-          if (e.state === "creating") return true;
-          throw refused("database_missing", "the tenant's database is not there");
-        }
-        if (p.kind === "no_meta") {
-          if (e.state === "creating") return true;
-          throw unavailable("unreachable", "the tenant's database holds no storage");
-        }
-        await this.#writeMeta(
-          p.store,
-          "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-          [META_KEYS.deletionFreeze, deletion],
-          true,
-        );
-        return false;
-      });
+          if (p.kind === "missing") {
+            if (e.state === "creating") return true;
+            throw refused("database_missing", "the tenant's database is not there");
+          }
+          if (p.kind === "no_meta") {
+            if (e.state === "creating") return true;
+            throw unavailable("unreachable", "the tenant's database holds no storage");
+          }
+          await this.#writeMeta(
+            p.store,
+            "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            [META_KEYS.deletionFreeze, deletion],
+            true,
+          );
+          return false;
+        },
+        tx,
+      );
       const replaced = e.deletion?.state === "unconfirmed" ? e.deletion.id : undefined;
       await tx.query(
         `UPDATE tenants SET state = 'deleting', deletion = $2, deletion_started_at = $3,
@@ -712,8 +721,14 @@ export class TenantDeletions {
     );
     if (logins.rows.length > 0 && (await this.#has(tx, "web_forms"))) {
       await tx.query(
-        `DELETE FROM web_forms WHERE split_part(bound_to, ' ', 1) = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
-        [JSON.stringify(logins.rows.map((l) => l.id))],
+        `DELETE FROM web_forms WHERE split_part(bound_to, ' ', 1) = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
+           OR (split_part(bound_to, ' ', 1) = 'reauth'
+             AND split_part(bound_to, ' ', 2) = ANY (ARRAY(SELECT jsonb_array_elements_text($2::jsonb))))`,
+        // A page's form is bound to the login; the marker of a sign-in asked for again, to its hash.
+        [
+          JSON.stringify(logins.rows.map((l) => l.id)),
+          JSON.stringify(logins.rows.map((l) => tokenHash(l.id))),
+        ],
       );
     }
     await tx.query(`DELETE FROM ${table} WHERE user_id = $1`, [user]);
@@ -891,8 +906,8 @@ export class TenantDeletions {
     try {
       const first = await this.#row("id", tenant);
       if (first === undefined) return "done";
-      // Each step's error: expected (out of reach; ③'s database still connected to; ④'s deadlock
-      // or foreign key, §12 «Lock order») waits for the next pass, unlogged; any other is the step's.
+      // Each step's error: expected (out of reach; ③'s database still connected to; ④'s deadlock,
+      // §12 «Lock order») waits for the next pass, unlogged; any other is the step's.
       const step = async <T>(
         name: DeletionStep,
         deletion: string,
@@ -972,6 +987,7 @@ export class TenantDeletions {
             if (p.kind === "no_meta") return "freeze_missing";
             return (await this.#freezeOf(p.store)) === d.id ? "ok" : "freeze_missing";
           },
+          tx,
         );
         if (check === "retry") throw new RetryLater();
         if (check !== "ok") {

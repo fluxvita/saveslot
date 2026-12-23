@@ -17,12 +17,18 @@ import {
 import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { oneTransaction } from "../../test-backend/src/one-transaction.fixture.ts";
+import { recordedCellItem } from "./config-fingerprint.ts";
 import { isFrozen, type TenantEntry, type TenantId } from "./control-plane.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import { addLocalUser, initLocalAccounts, type LocalAccounts } from "./local-accounts.ts";
 import { useScryptForTests } from "./local-passwords.ts";
 import { initOAuthTables } from "./oauth-store.ts";
-import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
+import {
+  type ControlDb,
+  initControlPlane,
+  type ServerControlPlane,
+} from "./server-control-plane.ts";
 import {
   DELETION_ID,
   type DeletionStepFailed,
@@ -32,6 +38,7 @@ import {
   TenantDeletionError,
   TenantDeletions,
 } from "./tenant-deletion.ts";
+import { tokenHash } from "./tokens.ts";
 import { initWebTables } from "./web-sessions.ts";
 
 const T = 120_000;
@@ -99,13 +106,21 @@ interface Cell {
   residue?: { done: true } | { missing: readonly string[] };
 }
 
-function deletions(cell: Cell = { dropped: [], residues: 0 }): TenantDeletions {
+/** The deletions over the control database, one transaction at a time as the server's runs them. */
+function deletions(
+  cell: Cell = { dropped: [], residues: 0 },
+  db: ControlDb = oneTransaction(control),
+): TenantDeletions {
   const deps: TenantDeletionDeps = {
-    db: control,
+    db,
     holders,
     backend,
     identity: { kind: "local" },
-    sameServer: async (c) => c === CELL,
+    // Reads what is recorded, as the server does; a read it may not make here fails, and says no.
+    sameServer: async (c, tx) => {
+      await recordedCellItem(db, tx);
+      return c === CELL;
+    },
     dropDatabases: async (e) => {
       if (cell.dropFails !== undefined) throw cell.dropFails;
       if (e.ref.kind === "postgres") cell.dropped.push(e.ref.database);
@@ -328,6 +343,33 @@ describe("starting and withdrawing", () => {
       );
       expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
       expect(await freezeOf(a.entry)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "refuses, as deleted, a start whose tenant's deletion was completed between its look and its lock",
+    async () => {
+      const a = await account();
+      const other = deletions();
+      const db = oneTransaction(control);
+      let done = false;
+      const d = deletions(undefined, {
+        read: db.read,
+        write: async (fn) => {
+          if (!done) {
+            done = true;
+            await other.start({ tenant: a.tenant }, { graceS: 0 });
+            await other.carryOut(a.tenant);
+          }
+          return db.write(fn);
+        },
+      });
+      await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+        code: "refused",
+        why: "deleted",
+      });
+      expect(done).toBe(true);
     },
     T,
   );
@@ -618,6 +660,41 @@ describe("carrying it out", () => {
              VALUES ($1, $2, 'l1', $3, $4, $5, $5)`,
           [`s_${a.tenant}`, o, a.name, `c_${a.tenant}`, NOW],
         );
+        // A web login, the page form bound to it, and the marker of a sign-in asked for again,
+        // bound to its hash; the same of a login that is not this tenant's, which stay.
+        await tx.query(
+          "INSERT INTO web_logins (id, cookie_hash, user_id, expires_at) VALUES ($1, $1, $2, $3)",
+          [`l_${a.tenant}`, o, NOW],
+        );
+        for (const login of [`l_${a.tenant}`, `other_${a.tenant}`]) {
+          await tx.query(
+            "INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ($1, $2, $5), ($3, $4, $5)",
+            [`f_${login}`, `${login} q`, `m_${login}`, `reauth ${tokenHash(login)} q`, NOW],
+          );
+        }
+        // Remote authorization: a grant with its refresh token, a code, a device code.
+        await tx.query(
+          `INSERT INTO oauth_grants (id, kind, tenant, client_id, resource, created_at)
+             VALUES ($1, 'connection', $2, 'c1', 'r', $3)`,
+          [`g_${a.tenant}`, a.tenant, NOW],
+        );
+        await tx.query(
+          `INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at)
+             VALUES ($1, $2, $3, $3)`,
+          [`t_${a.tenant}`, `g_${a.tenant}`, NOW],
+        );
+        await tx.query(
+          `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
+             login, tenant, scopes, expires_at)
+             VALUES ($1, 'c1', 'u', 'c', 'r', $2, 'l1', $3, 'saveslot.read', $4)`,
+          [`o_${a.tenant}`, o, a.tenant, NOW],
+        );
+        await tx.query(
+          `INSERT INTO oauth_device_codes (device_hash, user_code, client_id, resource, state, user_id,
+             login, tenant, expires_at, interval_s)
+             VALUES ($1, $1, 'c1', 'r', 'approved', $2, 'l1', $3, $4, 5)`,
+          [`d_${a.tenant}`, o, a.tenant, NOW],
+        );
       });
       const d = deletions();
       const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
@@ -635,14 +712,42 @@ describe("carrying it out", () => {
           ["credentials", "tenant", a.tenant],
           ["web_codes", "user_id", o],
           ["web_sessions", "user_id", o],
+          ["web_logins", "user_id", o],
+          ["web_forms", "hash", `f_l_${a.tenant}`],
+          ["web_forms", "hash", `m_l_${a.tenant}`],
+          ["oauth_grants", "tenant", a.tenant],
+          ["oauth_refresh_tokens", "hash", `t_${a.tenant}`],
+          ["oauth_codes", "tenant", a.tenant],
+          ["oauth_device_codes", "tenant", a.tenant],
+          ["accounts", "id", o],
           ["tenants", "id", a.tenant],
         ] as const) {
           const r = await tx.query(`SELECT 1 FROM ${table} WHERE ${col} = $1`, [v]);
-          n[table] = r.rows.length;
+          n[table] = (n[table] ?? 0) + r.rows.length;
         }
         return n;
       });
       expect(Object.entries(left).filter(([, n]) => n > 0)).toEqual([]);
+      const others = await control.read((tx) =>
+        tx.query("SELECT 1 FROM web_forms WHERE hash IN ($1, $2)", [
+          `f_other_${a.tenant}`,
+          `m_other_${a.tenant}`,
+        ]),
+      );
+      expect(others.rows).toHaveLength(2);
+      // Every table with a tenant or a user of its own is among those looked at, but the records
+      // kept of a deletion: a table added later fails here until ④ deletes from it.
+      const owned = await control.read((tx) =>
+        tx.query<{ t: string }>(
+          `SELECT DISTINCT table_name AS t FROM information_schema.columns
+             WHERE table_schema = current_schema()
+               AND column_name IN ('tenant', 'tenant_id', 'user_id')`,
+        ),
+      );
+      const kept = ["deleted_tenants", "tenant_deletion_keys", "unknown_child"];
+      expect(owned.rows.map((r) => r.t).filter((t) => !(t in left) && !kept.includes(t))).toEqual(
+        [],
+      );
       expect(await d.status(s.deletion)).toMatchObject({ state: "completed" });
     },
     T,

@@ -10,6 +10,7 @@
 // pointed at two clusters do, and the refusal says the ways differ.
 
 import { createHash } from "node:crypto";
+import type { ReadTx } from "@fluxvita/saveslot-kernel";
 import { DEFAULT_APP_ROLE } from "./app-storage.ts";
 import type { ControlDb } from "./server-control-plane.ts";
 
@@ -114,10 +115,10 @@ export const cellItem = (c: CellIdentity): string => `${c.by}:${sha256(c.value)}
  * is not of its form. A whole tenant's deletion takes a database refused as not existing for not
  * there only on the server this names (02-architecture §9 «Deleting a whole tenant (server mode)»).
  */
-export async function recordedCellItem(db: ControlDb): Promise<string | undefined> {
-  const r = await db.read((tx) =>
-    tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = $1", [KEY]),
-  );
+export async function recordedCellItem(db: ControlDb, tx?: ReadTx): Promise<string | undefined> {
+  const ask = (t: ReadTx) =>
+    t.query<{ value: string }>("SELECT value FROM control_meta WHERE key = $1", [KEY]);
+  const r = await (tx === undefined ? db.read(ask) : ask(tx));
   const text = r.rows[0]?.value;
   return text === undefined ? undefined : parseFingerprint(text)?.items.cell;
 }

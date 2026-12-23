@@ -50,9 +50,9 @@ export function cellDeletions(o: {
     identity: { kind: o.external ? "external" : "local" },
     // The server the cell is on, told apart as the configuration fingerprint tells it: only the one
     // the deployment records (06-cli §4.1 «Settings every process shares»).
-    sameServer: async (cell) => {
+    sameServer: async (cell, tx) => {
       if (cell !== config.cellName || !(o.backend instanceof PostgresBackend)) return false;
-      const recorded = await recordedCellItem(o.db);
+      const recorded = await recordedCellItem(o.db, tx);
       return recorded !== undefined && recorded === cellItem(await o.cellIdentity());
     },
     dropDatabases: async (entry) => {

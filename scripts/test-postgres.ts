@@ -79,6 +79,8 @@ export const TESTED = [
   "packages/daemon/src/server-commands.test.ts",
   // `saveslot server user`, and the tenant's holder lock it takes.
   "packages/daemon/src/server-user-command.test.ts",
+  // A whole tenant's deletion whose database was dropped, on the real control connection.
+  "packages/daemon/src/server-deletions.test.ts",
   // `saveslot server start`: the process, and the contract tests over it.
   "packages/daemon/src/run-server.test.ts",
   "packages/daemon/src/server-contract.test.ts",
