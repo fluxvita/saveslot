@@ -646,7 +646,9 @@ function standing(found: Seen, now: SlotState | undefined): Standing {
 }
 
 /** Thrown out of an evaluation whose slot came `back`: the call starts again (`onSlotAsItIs`). */
-class SlotBack extends Error {}
+class SlotBack extends Error {
+  override readonly name = "SlotBack";
+}
 
 /**
  * Runs `f`, a call from its first read on, again when the slot was frozen and its deletion
