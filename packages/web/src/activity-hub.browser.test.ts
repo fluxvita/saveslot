@@ -1,5 +1,5 @@
 // The browser's one long poll of `activity` (./activity-hub.ts; 13-web-viewer/02-sessions
-// «One long poll a browser»), held in a real browser (Chromium): pages of one browser, each the
+// «One long poll a browser»), held in a real browser: pages of one browser, each the
 // page ../browser/main.ts, served with the mock of /web/… (./mock/handler.ts) behind them.
 // - However many pages are open, one of them polls: the mock has one waiter.
 // - Every page hears the entries that page reads.
@@ -21,7 +21,14 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ActivityEntry } from "@fluxvita/saveslot-contract";
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
+import {
+  type Browser,
+  type BrowserContext,
+  chromium,
+  firefox,
+  type Page,
+  webkit,
+} from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
@@ -36,6 +43,11 @@ import {
 const T = 120_000;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REQUIRED = process.env["SAVESLOT_TEST_BROWSER_REQUIRED"] === "1";
+/** The browser (SAVESLOT_TEST_BROWSER): Chromium by default; the nightly soak runs the others. */
+const ENGINE = { chromium, firefox, webkit }[process.env["SAVESLOT_TEST_BROWSER"] ?? "chromium"];
+if (ENGINE === undefined) throw new Error("SAVESLOT_TEST_BROWSER: chromium, firefox or webkit");
+/** The pages' language, which the viewer follows: WebKit otherwise takes the machine's own. */
+const ENGLISH = { locale: "en-US" };
 const SLOT = `sl_${"3".repeat(16)}` as ActivityEntry["slot_id"];
 const TABLE = `t_${"a".repeat(16)}` as ActivityEntry["tables"][number]["table_id"];
 /** The mock's Artifact that evaluates (src/mock/fixtures.ts), in SLOT. */
@@ -96,7 +108,7 @@ const walk = (dir: string): string[] =>
 
 beforeAll(async () => {
   try {
-    browser = await chromium.launch();
+    browser = await ENGINE.launch();
   } catch (e) {
     if (REQUIRED) throw e;
     skip = true;
@@ -199,7 +211,7 @@ describe("the activity hub in a browser", () => {
     "several pages hold one long poll; when its page closes, another takes over and misses nothing",
     async (ctx) => {
       if (skip) return ctx.skip();
-      const context = await (browser as Browser).newContext();
+      const context = await (browser as Browser).newContext(ENGLISH);
       const errors: string[] = [];
       const pages: Page[] = [];
       for (let i = 0; i < 3; i++) {
@@ -273,7 +285,7 @@ describe("the activity hub in a browser", () => {
       scenario.store = createMockStore();
       const appStore = scenario.store;
       evaluations.length = 0;
-      const context = await (browser as Browser).newContext();
+      const context = await (browser as Browser).newContext(ENGLISH);
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -366,7 +378,7 @@ describe("the activity hub in a browser", () => {
       if (skip) return ctx.skip();
       scenario.store = createMockStore();
       const appStore = scenario.store;
-      const context = await (browser as Browser).newContext();
+      const context = await (browser as Browser).newContext(ENGLISH);
       await context.clock.install();
       const errors: string[] = [];
       const same = [
@@ -462,7 +474,7 @@ describe("the activity hub in a browser", () => {
       if (skip) return ctx.skip();
       scenario.store = createMockStore();
       const appStore = scenario.store;
-      const context = await (browser as Browser).newContext();
+      const context = await (browser as Browser).newContext(ENGLISH);
       await context.clock.install();
       const errors: string[] = [];
       const page = await openArtifact(context, errors);
@@ -518,7 +530,7 @@ describe("the activity hub in a browser", () => {
   /** One page on the Artifact, polling, its opening evaluation more than 30 seconds ago. */
   const ready = async (mode: "local" | "server" = "local") => {
     Object.assign(scenario, { mode, store: createMockStore() });
-    const context = await (browser as Browser).newContext();
+    const context = await (browser as Browser).newContext(ENGLISH);
     await context.clock.install();
     const errors: string[] = [];
     const page = await openArtifact(context, errors);
@@ -800,7 +812,7 @@ describe("the activity hub in a browser", () => {
     Object.assign(scenario, { mode: "server", store: createMockStore() });
     Object.assign(other, { mode: "server", store: createMockStore() });
     for (const a of other.store?.artifacts ?? []) a.summary.title = `Of blair: ${a.summary.title}`;
-    const context = await (browser as Browser).newContext();
+    const context = await (browser as Browser).newContext(ENGLISH);
     const page = await context.newPage();
     await page.goto(`${origin}${path}`);
     await page.locator(".wv-user-pill").waitFor({ timeout: 30_000 });
@@ -915,7 +927,7 @@ describe("the activity hub in a browser", () => {
       );
       const asked = evaluations.length;
       await page
-        .getByRole("button", { name: /^(refresh|刷新)/i })
+        .getByRole("button", { name: /^refresh/i })
         .first()
         .click();
       await until(
@@ -978,7 +990,7 @@ describe("the activity hub in a browser", () => {
       await context.clock.runFor(1_000);
       const asked = evaluations.length;
       await second
-        .getByRole("button", { name: /^(refresh|刷新)/i })
+        .getByRole("button", { name: /^refresh/i })
         .first()
         .click();
       await until(
@@ -1224,7 +1236,7 @@ describe("the activity hub in a browser", () => {
   const deletionDialog = async (width: number, height: number) => {
     Object.assign(scenario, { mode: "server", store: createMockStore() });
     const context = await (browser as Browser).newContext({
-      locale: "en-US",
+      ...ENGLISH,
       viewport: { width, height },
     });
     const page = await context.newPage();
