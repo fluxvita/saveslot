@@ -2447,9 +2447,9 @@ interface Connection {
   client?: string;               // the client identifier when via: oauth
   created_at: Instant;
   /** The most recent use: the later of the recorded instant of the last operation it appended to the log and the instant of its last read record; worked out at query time, nothing is written on the authentication path.
-   *  Only writes and reads count, not failed requests or calls that read no data, such as MCP's tools/list. Every operation it appended counts, whatever its events' types; the reads made for an Artifact (its evaluation and the trial run at save time, 12-artifacts/03-evaluation) are read records and count.
+   *  Only writes and reads count, not failed requests or calls that read no data, such as MCP's tools/list. Every operation it appended counts, whatever its events' types, except its own revocation; the reads made for an Artifact (its evaluation and the trial run at save time, 12-artifacts/03-evaluation) are read records and count. The self-check of saveslot connect (06-cli) does not count: it is made before any host uses the connection.
    *  activity does not count; see last_activity_at. In local mode only the read records already flushed count: it can lag the last read by up to one flush interval (02-architecture "Durability of read_log").
-   *  Not given when never used. Given by connections.list, to revoked and disabled ones too (their last use before that). */
+   *  Only read records still kept count: executing a whole slot's deletion removes the slot's read records, and an import starts with none, so the value can go back or no longer be given. Not given when there is no such operation and no such read record, which does not mean that the connection was never used. Given by connections.list, to revoked and disabled ones too (their last use before that). */
   last_used_at?: Instant;
   last_activity_at?: Instant;    // the moment it last called activity; not given when it never has (data model "Read records")
   /** Consistent with Actor.state: given when revoked (revoked) or disabled because of an import (disabled); not given when valid. */
