@@ -286,6 +286,39 @@ describe("a deletion the log has and the register entry's list never had", () =>
   );
 });
 
+describe("the register lost, and a backup taken while a withdrawn whole-slot deletion was pending", () => {
+  it(
+    "the restore is refused, nothing written; a backup from before that deletion, or from after its withdrawal, restores",
+    async () => {
+      const before = await h.backup();
+      const w1 = (await h.whole("diary")).id;
+      const during = await h.backup();
+      await h.withdrawWhole(w1);
+      const after = await h.backup();
+      const w2 = (await h.whole("diary")).id;
+      await h.restore(before);
+      // The register lost: built again from the log, which has the later deletion only.
+      for (const id of [w1, w2]) await h.anchor.removeDeletion(TENANT as never, id as never);
+      await h.reconciled();
+      expect(await h.registered()).toEqual({ [w2]: "pending" });
+      const kept = await h.register();
+      await expect(h.restore(during)).rejects.toMatchObject({
+        code: "registry_log_impossible",
+        beforeWriting: true,
+      });
+      expect(await h.register()).toEqual(kept);
+      await h.restore(before);
+      expect(await h.logged()).toEqual({ [w2]: "pending" });
+      await h.consistent();
+      await h.restore(after);
+      expect(await h.logged()).toEqual({ [w1]: "cancelled", [w2]: "pending" });
+      await h.consistent();
+      await carriedOut(w2, { [w1]: "cancelled" });
+    },
+    T,
+  );
+});
+
 describe("an entry built from the log, its list", () => {
   it(
     "the register lost after a restore made a tombstone up past the event's list: the entries come back from the tombstone, the withdrawn whole-slot deletion's with its slot, though its confirmation is not in the log; the file of that log imports",
