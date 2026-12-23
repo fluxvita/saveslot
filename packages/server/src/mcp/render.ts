@@ -162,6 +162,17 @@ function inZone(x: unknown, zone: unknown): Part {
   }
 }
 
+/**
+ * What an op is called, one and many: a record of `record_upsert`'s is "record n", by its index in
+ * the call's `records`, the number its error path gives (05 §6 «Writing by source key», §7).
+ */
+interface Unit {
+  readonly one: Part[];
+  readonly many: Part[];
+}
+const OP: Unit = { one: t`op`, many: t`ops` };
+const RECORD: Unit = { one: t`record`, many: t`records` };
+
 /** An operation number. */
 const op = (x: unknown): Part[] =>
   t`#${int(x) !== undefined ? num(int(x) as number) : untrusted(String(x))}`;
@@ -626,7 +637,7 @@ function originOf(w: R): Part[] {
  * A warning with what it carries (05 §4.3), for the codes this version gives; undefined for the
  * others, which are said by WARNINGS alone.
  */
-function warningDetail(w: R): Part[] | undefined {
+function warningDetail(w: R, unit: Unit = OP): Part[] | undefined {
   const c = w["code"];
   if (c === "evidence_not_stored") {
     // The request's segments and each op's own (04-contract-types §7), by index: all of them when
@@ -636,7 +647,7 @@ function warningDetail(w: R): Part[] | undefined {
     if (request.length > 0) parts.push(t`segments ${join(request, t`, `)}`);
     for (const e of arr(w["op_evidence"]).map(obj)) {
       const own = arr(e["evidence"]).map((i) => [num(int(i) ?? 0)]);
-      parts.push(t`op ${num(int(e["op"]) ?? 0)}'s own segments ${join(own, t`, `)}`);
+      parts.push(t`${unit.one} ${num(int(e["op"]) ?? 0)}'s own segments ${join(own, t`, `)}`);
     }
     return parts.length > 0
       ? t`evidence not stored, as nothing it backs was recorded: ${join(parts, t`; `)}`
@@ -645,7 +656,7 @@ function warningDetail(w: R): Part[] | undefined {
   if (c === "external_key_skipped") {
     const ops = arr(w["ops"]).map((i) => [num(int(i) ?? 0)]);
     return ops.length > 0
-      ? t`${one(ops.length, t`op`, t`ops`)} ${join(ops, t`, `)} skipped; each says why above`
+      ? t`${one(ops.length, unit.one, unit.many)} ${join(ops, t`, `)} skipped; each says why above`
       : undefined;
   }
   if (c === "unit_converted") {
@@ -798,7 +809,11 @@ const OPS_NAMED = 5;
  * line for each op. The line gives their detail when it is the same for all of them; otherwise the
  * code's own sentence and the field, so that no one warning's values stand for the others'.
  */
-function remindersOf(r: R, now: Date): Line[] {
+/**
+ * The warnings and notices. `unit` is what an op is called: "record" for `record_upsert`'s
+ * (05 §6 «Writing by source key»).
+ */
+function remindersOf(r: R, now: Date, unit: Unit = OP): Line[] {
   const out: Line[] = [];
   const groups = new Map<string, R[]>();
   for (const w of arr(r["warnings"]).map(obj)) {
@@ -827,9 +842,9 @@ function remindersOf(r: R, now: Date): Line[] {
     }
     if (ws.length === 1) {
       const at = int(first["op"]);
-      const text = warningDetail(first) ?? (said(WARNINGS, c) as Part[]);
+      const text = warningDetail(first, unit) ?? (said(WARNINGS, c) as Part[]);
       out.push(
-        t`Note (${codeIn(c, keysOf(WARNINGS))}${at !== undefined ? t`, op ${num(at)}` : []}${typeof first["path"] === "string" ? t`, at ${untrusted(first["path"])}` : []}): ${text}`,
+        t`Note (${codeIn(c, keysOf(WARNINGS))}${at !== undefined ? t`, ${unit.one} ${num(at)}` : []}${typeof first["path"] === "string" ? t`, at ${untrusted(first["path"])}` : []}): ${text}`,
       );
       continue;
     }
@@ -2930,7 +2945,12 @@ function resolvedLines(x: R): Line[] {
   );
 }
 
-function receiptOps(r: R): Line[] {
+/**
+ * Each op's lines. `record_upsert`'s are its records, called "record n" by their index in the
+ * call's `records` (05 §6 «Writing by source key»), the number the error path gives.
+ */
+function receiptOps(r: R, tool?: ToolName): Line[] {
+  const unit = tool === "record_upsert" ? RECORD : OP;
   const out: Line[] = [];
   const cut = partDeleted(r);
   if (cut && !isObj(r["original_deleted"])) {
@@ -2943,7 +2963,7 @@ function receiptOps(r: R): Line[] {
     if (!Object.hasOwn(x, "target")) {
       // A replay's op by source key that entered no event (05 §6 «Replay»).
       out.push(
-        t`op ${count(x["op_index"])}: unchanged or skipped then; its details were not recorded`,
+        t`${unit.one} ${count(x["op_index"])}: unchanged or skipped then; its details were not recorded`,
       );
       continue;
     }
@@ -2951,7 +2971,7 @@ function receiptOps(r: R): Line[] {
     // says why.
     if (x["outcome"] === "unchanged") continue;
     if (x["outcome"] === "skipped") {
-      out.push(t`op ${num(at)} skipped: ${skipReasonOf(x)}`);
+      out.push(t`${unit.one} ${num(at)} skipped: ${skipReasonOf(x, unit)}`);
       continue;
     }
     // A receipt shortened to fit has no field results: that is not "no change".
@@ -3023,7 +3043,9 @@ function receiptOps(r: R): Line[] {
   }
   const more = int(r["ops_omitted"]);
   if (more !== undefined && more > 0) {
-    out.push(t`${num(more)} more ops are left out of this receipt: history_changes shows them`);
+    out.push(
+      t`${num(more)} more ${unit.many} are left out of this receipt: history_changes shows them`,
+    );
   }
   return out;
 }
@@ -3032,14 +3054,14 @@ function receiptOps(r: R): Line[] {
 const OUTCOMES: ReadonlySet<string> = new Set(["created", "updated", "pending"]);
 
 /** Why an op by source key was skipped (04-contract-types §5.1 `skip_reason`; 05 §6). */
-function skipReasonOf(x: R): Part[] {
+function skipReasonOf(x: R, unit: Unit): Part[] {
   switch (x["skip_reason"]) {
     case "revoked":
       return t`its row was revoked in ${op(x["revoked_by"])}`;
     case "pending_deletion":
       return t`its source key has a deletion that can still be undone (${idOf(x["deletion"])})`;
     case "ref_skipped":
-      return t`op ${num(int(x["ref_op"]) ?? 0)}, which it refers to, was skipped`;
+      return t`${unit.one} ${num(int(x["ref_op"]) ?? 0)}, which it refers to, was skipped`;
     default:
       need(false);
       return [];
@@ -3173,7 +3195,7 @@ function itemsSaid(r: R): Set<unknown> {
   return said;
 }
 
-function receiptTail(r: R, now: Date): Line[] {
+function receiptTail(r: R, now: Date, unit: Unit = OP): Line[] {
   // Right after the derived values (05 §6).
   const out: Line[] = [...derivedLines(r), ...premiseAffectedLines(r)];
   const said = itemsSaid(r);
@@ -3219,7 +3241,7 @@ function receiptTail(r: R, now: Date): Line[] {
   if (isObj(r["affected_reads"])) {
     out.push(t`Earlier reads used the old value: ${stored(JSON.stringify(r["affected_reads"]))}`);
   }
-  return [...out, ...remindersOf(r, now), ...shortened(r)];
+  return [...out, ...remindersOf(r, now, unit), ...shortened(r)];
 }
 
 /** A receipt shortened to fit the budget says so (05 §3), and only what its status says. */
@@ -3349,7 +3371,11 @@ function write(r: R, now: Date, _who?: RenderFor, tool?: ToolName): Line[] {
       t`By source key: created ${n("created")} · updated ${n("updated")}${unchanged} · pending ${n("pending")}${skipped}`,
     );
   }
-  return [...out, ...receiptOps(r), ...receiptTail(r, now)];
+  return [
+    ...out,
+    ...receiptOps(r, tool),
+    ...receiptTail(r, now, tool === "record_upsert" ? RECORD : OP),
+  ];
 }
 
 function resolve(r: R, now: Date): Line[] {
@@ -5326,6 +5352,8 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
     );
   }
   const details = arr(error["details"]);
+  // Which op a detail is of: a record of record_upsert's by its index in `records` (05 §7).
+  const unit = byRecord(takes) ? RECORD : OP;
   for (const d of details.slice(0, DETAILS_SHOWN)) {
     const x = obj(d);
     // What the detail says of how to put it right (04-contract-types §9 ValidationDetail): the
@@ -5361,7 +5389,7 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
     lines.push(
       // Whatever the detail gives of where (04-contract-types §9 ValidationDetail): the op, the
       // table, the field, the stretch.
-      t`  ${x["op"] !== undefined ? t`op ${count(x["op"])} ` : []}${x["path"] !== undefined ? t`${pathOf(x["path"])}: ` : []}${x["table"] !== undefined ? t`${tableOf(x["table"])} ` : []}${x["field"] !== undefined ? t`${fieldOf(x["field"])}: ` : []}${codeIn(x["code"], DETAIL_CODES)}${x["valid"] !== undefined ? t`, ${periodOf(x["valid"])}` : []}${how.length > 0 ? t` (${join(how, t`; `)})` : []}`,
+      t`  ${x["op"] !== undefined ? t`${unit.one} ${count(x["op"])} ` : []}${x["path"] !== undefined ? t`${pathOf(x["path"])}: ` : []}${x["table"] !== undefined ? t`${tableOf(x["table"])} ` : []}${x["field"] !== undefined ? t`${fieldOf(x["field"])}: ` : []}${codeIn(x["code"], DETAIL_CODES)}${x["valid"] !== undefined ? t`, ${periodOf(x["valid"])}` : []}${how.length > 0 ? t` (${join(how, t`; `)})` : []}`,
     );
     // A fix the service worked out from what the caller wrote: inside the boundary.
     if (x["suggestion"] !== undefined) {
@@ -5415,6 +5443,14 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
     lines.push(t`Incident ${untrusted(String(error["incident"]))}`);
   }
   lines.push(...paramGuide(error));
+  // A write tool given a slot and no table (05 §2 «Forms written without the schema in view»): the
+  // slot's tables, each as the table is given.
+  const slotTables = arr(error["slot_tables"]);
+  if (slotTables.length > 0) {
+    lines.push(
+      t`The slot's tables: ${join(slotTables.map(tableOf), t`, `)}. Give table as one of them.`,
+    );
+  }
   const why = c === "invalid_argument" ? said(REASON_NEXT, error["reason"]) : undefined;
   if (why !== undefined) lines.push(why);
   // One next step: a reason's own line is it, and the code's general one would contradict it
@@ -5424,7 +5460,7 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
       ? undefined
       : c === "read_first"
         ? readFirstNext(error, takes)
-        : (ownNext(error) ?? said(NEXT, c));
+        : (ownNext(error, takes) ?? said(NEXT, c));
   if (next !== undefined) lines.push(next);
   // The refusal is measured as the text sent, the new preview in it included (05 §3 «Result budget»):
   // over the budget, as a preview over it is refused, the new preview's totals only, and no
@@ -5480,7 +5516,7 @@ const NOT_TAKEN_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
  * a derived table's base tables, the bound a request passed, a slot not found, why a page handle
  * no longer holds. Numbers as the service gives them; names as names, or inside the boundary.
  */
-function ownNext(error: R): Part[] | undefined {
+function ownNext(error: R, takes: Takes): Part[] | undefined {
   const c = error["code"];
   const reason = error["reason"];
   // A Spec string handed back as MCP showed it in part (05 §3 «Writing such a value back»).
@@ -5683,7 +5719,7 @@ function ownNext(error: R): Part[] | undefined {
   if (c === "invalid_argument") {
     const ops = arr(error["ops"]);
     if (reason === "duplicate_external_key" && ops.length === 2) {
-      return t`Ops ${count(ops[0])} and ${count(ops[1])} have the same source key: remove one of them, and send the request again.`;
+      return t`${byRecord(takes) ? t`Records` : t`Ops`} ${count(ops[0])} and ${count(ops[1])} have the same source key: remove one of them, and send the request again.`;
     }
     if (reason === "external_key_in_use") {
       const deletions = arr(error["deletions"]);
@@ -5828,6 +5864,12 @@ function readFirstNext(error: R, takes: Takes): Part[] {
 
 /** Whether the tool called takes a parameter: every one, when the tool is not known. */
 export type Takes = (param: string) => boolean;
+
+/**
+ * Whether the tool refused takes `records`, not `ops` (`record_upsert`): its ops are called
+ * "record n" (05 §6 «Writing by source key», §7).
+ */
+const byRecord = (takes: Takes): boolean => takes("records") && !takes("ops");
 
 /**
  * Whether the tool takes the parameter a `read_first` names: by its first segment, the tool's own

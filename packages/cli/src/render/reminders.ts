@@ -26,9 +26,16 @@ const NAMED = 10;
 
 /** A slot's name: checked by its shape. */
 const slotOf = (x: unknown): Part => name(String(x ?? ""));
+/** What an op is called: a record of `record upsert` is "record n", by its index in `records` (05 §6). */
+export interface OpUnit {
+  readonly one: Part[];
+  readonly many: Part[];
+}
+export const OP: OpUnit = { one: t`op`, many: t`ops` };
+export const RECORD: OpUnit = { one: t`record`, many: t`records` };
 /** `op 2: `, when the warning is about one op. */
-const opPrefix = (w: R): Part[] =>
-  int(w["op"]) !== undefined ? t`op ${num(int(w["op"]) as number)}: ` : [];
+const opPrefix = (w: R, unit: OpUnit): Part[] =>
+  int(w["op"]) !== undefined ? t`${unit.one} ${num(int(w["op"]) as number)}: ` : [];
 /** `one` or `many` by how many there are: `1 row`, `2 rows`. */
 const plural = (x: unknown, one: Part[], many: Part[]): Part[] =>
   (Array.isArray(x) ? x.length : int(x)) === 1 ? one : many;
@@ -71,93 +78,98 @@ function localWhere(w: R): Part[] {
  * Each warning's sentence, by its code. Written `satisfies Record<code, …>`: a code the contract
  * adds fails to compile here until it has one.
  */
-const WARNINGS = {
-  unit_converted: (w) =>
-    t`${opPrefix(w)}${fieldOf(w["field"])} converted to the field's unit: ${fieldValue(w["from"])} → ${fieldValue(w["to"])}`,
-  rounded: (w) =>
-    t`${opPrefix(w)}${fieldOf(w["field"])} rounded to ${count(w["scale"])} decimal ${plural(w["scale"], t`place`, t`places`)}: ${untrusted(String(w["from"] ?? ""))} → ${untrusted(String(w["to"] ?? ""))}`,
-  timezone_assumed: (w) => {
-    const where =
-      w["field"] !== undefined
-        ? t`${fieldOf(w["field"])}: `
-        : w["param"] !== undefined
-          ? t`${untrusted(String(w["param"]))}: `
-          : [];
-    return t`${opPrefix(w)}${where}a moment without a time zone was taken in ${untrusted(String(w["timezone"] ?? ""))}${w["to"] !== undefined ? t`: ${untrusted(String(w["to"]))}` : []}`;
-  },
-  time_truncated: (w) =>
-    t`${opPrefix(w)}${untrusted(String(w["param"] ?? ""))}: the table records by day; ${time(String(w["from"] ?? ""))} was taken as ${untrusted(String(w["to"] ?? ""))}`,
-  // A local time its zone skips or shows twice (04-contract-types §1.3): the caller's
-  // text and what it was taken as, both inside the boundary.
-  local_time_shifted: (w) =>
-    t`${opPrefix(w)}${localWhere(w)}${untrusted(String(w["from"] ?? ""))} does not exist in its time zone (the clock skips it); taken as ${untrusted(String(w["to"] ?? ""))}`,
-  local_time_ambiguous: (w) =>
-    t`${opPrefix(w)}${localWhere(w)}${untrusted(String(w["from"] ?? ""))} occurs twice in its time zone (the clock goes back); the earlier was taken: ${untrusted(String(w["to"] ?? ""))}`,
-  ver_fallback: (w) =>
-    t`${opPrefix(w)}no ver was given; ${idOf(w["ver"])} was used, ${originOf(w)}`,
-  sv_fallback: (w) => t`no sv was given; schema v${count(w["sv"])} was used, ${originOf(w)}`,
-  item_ver_fallback: (w) =>
-    t`no item_ver was given; ${idOf(w["item_ver"])} was used, ${originOf(w)}`,
-  renamed: (w) =>
-    t`${opPrefix(w)}${w["table"] !== undefined ? t`${table(String(w["table"]))}: ` : []}${untrusted(String(w["from"] ?? ""))} was renamed to ${untrusted(String(w["to"] ?? ""))}`,
-  multi_segment_unmapped: (w) =>
-    t`${opPrefix(w)}the op cites several evidence segments, so ${join(
-      arr(w["fields"]).map((f) => fieldOf(f)),
-      t`, `,
-    )} take them all as their source`,
-  evidence_unreferenced: (w) =>
-    t`evidence ${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])} ${plural(w["evidence"], t`is`, t`are`)} cited by no op: stored as source data, but no value comes from ${plural(w["evidence"], t`it`, t`them`)}`,
-  overwrote_corroborated: (w) =>
-    t`${opPrefix(w)}${fieldOf(w["field"])} (${periodOf(w["valid"])}) was overwritten, though other source data backed it: ${named(arr(w["sources"]), (s) => [idOf(s)])}`,
-  pending_deletion_on_target: (w) =>
-    t`${opPrefix(w)}the target has a deletion that can still be undone (${idOf(w["item"])}): saveslot pending show ${idOf(w["item"])}`,
-  clock_behind_log: (w) =>
-    t`the service's clock is ${behindBy(w["behind_seconds"])} behind the log's end; the time recorded is the log's end`,
-  premise_ver_fallback: (w) =>
-    t`${opPrefix(w)}premise ${count(w["premise"])} has no ver; ${idOf(w["ver"])} was used, ${originOf(w)}`,
-  premise_already_changed: (w) =>
-    t`${opPrefix(w)}premise ${count(w["premise"])} had changed since it was read (${op(w["since"])}); the row is marked "premise changed"`,
-  evidence_not_stored: (w) => {
-    const parts: Part[][] = [];
-    if (arr(w["evidence"]).length > 0) {
-      parts.push(t`${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])}`);
-    }
-    for (const e of arr(w["op_evidence"]).map(obj)) {
-      parts.push(
-        t`op ${count(e["op"])}'s own ${plural(e["evidence"], t`segment`, t`segments`)} ${indexes(e["evidence"])}`,
-      );
-    }
-    return t`evidence not stored, as nothing it backs was recorded${parts.length > 0 ? t`: ${join(parts, t`; `)}` : []}`;
-  },
-  external_key_skipped: (w) =>
-    arr(w["ops"]).length === 1
-      ? t`op ${indexes(w["ops"])} was skipped; it says why above`
-      : t`ops ${indexes(w["ops"])} were skipped; each says why above`,
-  external_key_resync: (w) =>
-    t`${count(w["rows_total"])} ${plural(w["rows_total"], t`row loses its`, t`rows lose their`)} source key, so a connector syncing the same record again adds another row: ${named(arr(w["rows"]), targetOf)}`,
-  single_field_external_key: (w) =>
-    t`${table(String(w["table"] ?? ""))}: the source key has one field, so IDs from several source systems may collide`,
-  group_key_free_text: (w) =>
-    t`${table(String(w["table"] ?? ""))}: a derived table groups by a free-text field, so deleting it clears the whole group`,
-  // The caller's expression and what it was read as (11-restricted-sql «Time»), both inside the
-  // boundary: the first is the caller's own text.
-  sql_rewritten: (w) =>
-    t`${int(w["line"]) !== undefined ? t`line ${count(w["line"])}: ` : []}${untrusted(String(w["from"] ?? ""))} was read as ${untrusted(String(w["to"] ?? ""))}`,
-  // Saving an Artifact (12-artifacts/01-spec-format «Warnings»): where in the Spec, as a pointer.
-  query_empty: (w) =>
-    t`${untrusted(String(w["path"] ?? ""))}: the query returned no rows in the trial run`,
-  scalar_missing: (w) =>
-    t`${untrusted(String(w["path"] ?? ""))}: the value is null in the trial run`,
-  query_unused: (w) => t`${untrusted(String(w["path"] ?? ""))}: no block uses this query`,
-  derived_candidate: (w) =>
-    t`${untrusted(String(w["path"] ?? ""))}: the aggregate matches a derived table${w["table"] !== undefined ? t` (${table(String(w["table"]))})` : []}, or recurs in other Artifacts of the slot: a derived table can hold it`,
-  insight_literal_number: (w) =>
-    t`${untrusted(String(w["path"] ?? ""))}: a number outside {{…}}; refer to it as {{query.column}} instead`,
-  period_not_applied: (w) =>
-    t`${table(String(w["table"] ?? ""))} has no date, so the period was not applied: all of it is given`,
-  group_by_unavailable: (w) =>
-    t`${table(String(w["table"] ?? ""))} cannot be grouped by period in this version: only the summary is given`,
-} satisfies Record<Warning["code"], (w: R) => Part[]>;
+const warningsFor = (unit: OpUnit) =>
+  ({
+    unit_converted: (w) =>
+      t`${opPrefix(w, unit)}${fieldOf(w["field"])} converted to the field's unit: ${fieldValue(w["from"])} → ${fieldValue(w["to"])}`,
+    rounded: (w) =>
+      t`${opPrefix(w, unit)}${fieldOf(w["field"])} rounded to ${count(w["scale"])} decimal ${plural(w["scale"], t`place`, t`places`)}: ${untrusted(String(w["from"] ?? ""))} → ${untrusted(String(w["to"] ?? ""))}`,
+    timezone_assumed: (w) => {
+      const where =
+        w["field"] !== undefined
+          ? t`${fieldOf(w["field"])}: `
+          : w["param"] !== undefined
+            ? t`${untrusted(String(w["param"]))}: `
+            : [];
+      return t`${opPrefix(w, unit)}${where}a moment without a time zone was taken in ${untrusted(String(w["timezone"] ?? ""))}${w["to"] !== undefined ? t`: ${untrusted(String(w["to"]))}` : []}`;
+    },
+    time_truncated: (w) =>
+      t`${opPrefix(w, unit)}${untrusted(String(w["param"] ?? ""))}: the table records by day; ${time(String(w["from"] ?? ""))} was taken as ${untrusted(String(w["to"] ?? ""))}`,
+    // A local time its zone skips or shows twice (04-contract-types §1.3): the caller's
+    // text and what it was taken as, both inside the boundary.
+    local_time_shifted: (w) =>
+      t`${opPrefix(w, unit)}${localWhere(w)}${untrusted(String(w["from"] ?? ""))} does not exist in its time zone (the clock skips it); taken as ${untrusted(String(w["to"] ?? ""))}`,
+    local_time_ambiguous: (w) =>
+      t`${opPrefix(w, unit)}${localWhere(w)}${untrusted(String(w["from"] ?? ""))} occurs twice in its time zone (the clock goes back); the earlier was taken: ${untrusted(String(w["to"] ?? ""))}`,
+    ver_fallback: (w) =>
+      t`${opPrefix(w, unit)}no ver was given; ${idOf(w["ver"])} was used, ${originOf(w)}`,
+    sv_fallback: (w) => t`no sv was given; schema v${count(w["sv"])} was used, ${originOf(w)}`,
+    item_ver_fallback: (w) =>
+      t`no item_ver was given; ${idOf(w["item_ver"])} was used, ${originOf(w)}`,
+    renamed: (w) =>
+      t`${opPrefix(w, unit)}${w["table"] !== undefined ? t`${table(String(w["table"]))}: ` : []}${untrusted(String(w["from"] ?? ""))} was renamed to ${untrusted(String(w["to"] ?? ""))}`,
+    multi_segment_unmapped: (w) =>
+      t`${opPrefix(w, unit)}the op cites several evidence segments, so ${join(
+        arr(w["fields"]).map((f) => fieldOf(f)),
+        t`, `,
+      )} take them all as their source`,
+    evidence_unreferenced: (w) =>
+      t`evidence ${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])} ${plural(w["evidence"], t`is`, t`are`)} cited by no op: stored as source data, but no value comes from ${plural(w["evidence"], t`it`, t`them`)}`,
+    overwrote_corroborated: (w) =>
+      t`${opPrefix(w, unit)}${fieldOf(w["field"])} (${periodOf(w["valid"])}) was overwritten, though other source data backed it: ${named(arr(w["sources"]), (s) => [idOf(s)])}`,
+    pending_deletion_on_target: (w) =>
+      t`${opPrefix(w, unit)}the target has a deletion that can still be undone (${idOf(w["item"])}): saveslot pending show ${idOf(w["item"])}`,
+    clock_behind_log: (w) =>
+      t`the service's clock is ${behindBy(w["behind_seconds"])} behind the log's end; the time recorded is the log's end`,
+    premise_ver_fallback: (w) =>
+      t`${opPrefix(w, unit)}premise ${count(w["premise"])} has no ver; ${idOf(w["ver"])} was used, ${originOf(w)}`,
+    premise_already_changed: (w) =>
+      t`${opPrefix(w, unit)}premise ${count(w["premise"])} had changed since it was read (${op(w["since"])}); the row is marked "premise changed"`,
+    evidence_not_stored: (w) => {
+      const parts: Part[][] = [];
+      if (arr(w["evidence"]).length > 0) {
+        parts.push(t`${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])}`);
+      }
+      for (const e of arr(w["op_evidence"]).map(obj)) {
+        parts.push(
+          t`${unit.one} ${count(e["op"])}'s own ${plural(e["evidence"], t`segment`, t`segments`)} ${indexes(e["evidence"])}`,
+        );
+      }
+      return t`evidence not stored, as nothing it backs was recorded${parts.length > 0 ? t`: ${join(parts, t`; `)}` : []}`;
+    },
+    external_key_skipped: (w) =>
+      arr(w["ops"]).length === 1
+        ? t`${unit.one} ${indexes(w["ops"])} was skipped; it says why above`
+        : t`${unit.many} ${indexes(w["ops"])} were skipped; each says why above`,
+    external_key_resync: (w) =>
+      t`${count(w["rows_total"])} ${plural(w["rows_total"], t`row loses its`, t`rows lose their`)} source key, so a connector syncing the same record again adds another row: ${named(arr(w["rows"]), targetOf)}`,
+    single_field_external_key: (w) =>
+      t`${table(String(w["table"] ?? ""))}: the source key has one field, so IDs from several source systems may collide`,
+    group_key_free_text: (w) =>
+      t`${table(String(w["table"] ?? ""))}: a derived table groups by a free-text field, so deleting it clears the whole group`,
+    // The caller's expression and what it was read as (11-restricted-sql «Time»), both inside the
+    // boundary: the first is the caller's own text.
+    sql_rewritten: (w) =>
+      t`${int(w["line"]) !== undefined ? t`line ${count(w["line"])}: ` : []}${untrusted(String(w["from"] ?? ""))} was read as ${untrusted(String(w["to"] ?? ""))}`,
+    // Saving an Artifact (12-artifacts/01-spec-format «Warnings»): where in the Spec, as a pointer.
+    query_empty: (w) =>
+      t`${untrusted(String(w["path"] ?? ""))}: the query returned no rows in the trial run`,
+    scalar_missing: (w) =>
+      t`${untrusted(String(w["path"] ?? ""))}: the value is null in the trial run`,
+    query_unused: (w) => t`${untrusted(String(w["path"] ?? ""))}: no block uses this query`,
+    derived_candidate: (w) =>
+      t`${untrusted(String(w["path"] ?? ""))}: the aggregate matches a derived table${w["table"] !== undefined ? t` (${table(String(w["table"]))})` : []}, or recurs in other Artifacts of the slot: a derived table can hold it`,
+    insight_literal_number: (w) =>
+      t`${untrusted(String(w["path"] ?? ""))}: a number outside {{…}}; refer to it as {{query.column}} instead`,
+    period_not_applied: (w) =>
+      t`${table(String(w["table"] ?? ""))} has no date, so the period was not applied: all of it is given`,
+    group_by_unavailable: (w) =>
+      t`${table(String(w["table"] ?? ""))} cannot be grouped by period in this version: only the summary is given`,
+  }) satisfies Record<Warning["code"], (w: R) => Part[]>;
+const WARNINGS_OF = new Map([
+  [OP, warningsFor(OP)],
+  [RECORD, warningsFor(RECORD)],
+]);
 
 /** Each notice's sentence and the command that shows more (05 §4.3; here a CLI command). */
 const NOTICES = {
@@ -217,7 +229,8 @@ const NEEDS: Readonly<Record<Warning["code"] | Notice["code"], readonly string[]
 };
 
 /** A warning's sentence; undefined for a code the contract does not have, or a field missing. */
-export const warningText = (w: unknown): Part[] | undefined => sentence(WARNINGS, w);
+export const warningText = (w: unknown, unit: OpUnit = OP): Part[] | undefined =>
+  sentence(WARNINGS_OF.get(unit) ?? warningsFor(unit), w);
 /** A notice's sentence; undefined for a code the contract does not have, or a field missing. */
 export const noticeText = (n: unknown): Part[] | undefined => sentence(NOTICES, n);
 

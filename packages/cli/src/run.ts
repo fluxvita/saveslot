@@ -2101,7 +2101,7 @@ const writeCommand = (tool: WriteToolName): Command => ({
         ...(typeof task === "string" ? { task } : {}),
         ...(typeof idempotencyKey === "string" ? { idempotency_key: idempotencyKey } : {}),
       });
-      return { json: r, lines: writeReceipt(r) };
+      return { json: r, lines: writeReceipt(r, tool) };
     } catch (e) {
       // The parameter and the details' paths as the tool names them (`ops/0/revert/undo` is
       // `undo`), as MCP names them.

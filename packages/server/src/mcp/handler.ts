@@ -42,6 +42,7 @@ import {
   runOperation,
   type ServedTenant,
   slotList,
+  slotTableNames,
 } from "@fluxvita/saveslot-service";
 import {
   type CallToolResult,
@@ -244,6 +245,33 @@ export function renderForOf(principal: Principal, tenant: ServedTenant): RenderF
 }
 
 /**
+ * What the text of a write tool given a slot and no table says besides the error (05 §2 «Forms
+ * written without the schema in view»): the names of that slot's tables the caller can see, looked
+ * up, not read. For the text only. Nothing when the refusal is another, the caller sees no slot of
+ * that name (one outside its range is told as one that is not there), or they cannot be looked up.
+ */
+export async function slotTablesOf(
+  { principal, tenant }: Pick<Caller, "principal" | "tenant">,
+  refused: ContractError,
+): Promise<Record<string, unknown>> {
+  const slot = refused.detail["slot"];
+  if (
+    refused.code !== "invalid_argument" ||
+    refused.detail["reason"] !== "missing" ||
+    refused.detail["param"] !== "table" ||
+    typeof slot !== "string"
+  ) {
+    return {};
+  }
+  try {
+    const names = await slotTableNames(tenant, principal.visibility, slot);
+    return names !== undefined && names.length > 0 ? { slot_tables: names } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
  * What the text of a decision refused for needing the user in person says besides the error
  * (05-surfaces §7 `insufficient_scope`): the item and the decision, the item's type, and in server
  * mode the address of its confirmation page, for the item as it is now (looked up, not read: nothing
@@ -437,13 +465,16 @@ async function call(
   if ("error" in outcome) {
     const inPerson =
       refused !== undefined ? await inPersonOf({ principal, ctx, tenant }, refused, called) : {};
+    const tables = refused !== undefined ? await slotTablesOf({ principal, tenant }, refused) : {};
     return {
       isError: true,
       content: [
         {
           type: "text",
-          text: renderError({ ...outcome.error, ...inPerson }, new Date(ctx.now()), (p) =>
-            Object.hasOwn(tool.params, p),
+          text: renderError(
+            { ...outcome.error, ...inPerson, ...tables },
+            new Date(ctx.now()),
+            (p) => Object.hasOwn(tool.params, p),
           ),
         },
       ],

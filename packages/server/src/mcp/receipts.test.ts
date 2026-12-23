@@ -196,3 +196,35 @@ describe("an undo that a later op of its request left nothing to revert (04-cont
     }
   });
 });
+
+describe("record_upsert names its records (05 §6 «Writing by source key»)", () => {
+  const of = (name: string) => (SAMPLES[name] as { result: R }).result;
+  const text = (tool: ToolName, r: R) => fixed(renderStrict(tool, r, NOW)).split("\n");
+
+  it("a skipped record, and the note of it, by its index in records; record_write keeps op", () => {
+    const skipped = of("write-by-key-skipped");
+    const upsert = text("record_upsert", skipped);
+    expect(upsert).toContain("record 0 skipped: its row was revoked in #24");
+    expect(upsert).toContain("Note (external_key_skipped): record 0 skipped; each says why above");
+    expect(upsert.join("\n")).not.toMatch(/\bops?\b \d/);
+    const write = text("record_write", skipped);
+    expect(write).toContain("op 0 skipped: its row was revoked in #24");
+    expect(write).toContain("Note (external_key_skipped): op 0 skipped; each says why above");
+  });
+
+  it("a record skipped because the one it refers to was: both are records", () => {
+    const r = of("write-by-key-skipped");
+    const ops = (r["ops"] as R[]).map((o, i) =>
+      i === 0 ? { ...o, skip_reason: "ref_skipped", ref_op: 1, revoked_by: undefined } : o,
+    );
+    expect(text("record_upsert", { ...r, ops })).toContain(
+      "record 0 skipped: record 1, which it refers to, was skipped",
+    );
+  });
+
+  it("a replayed record that entered no event", () => {
+    expect(text("record_upsert", of("write-by-key-replay"))).toContain(
+      "record 0: unchanged or skipped then; its details were not recorded",
+    );
+  });
+});
