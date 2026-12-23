@@ -552,6 +552,32 @@ describe("carrying it out", () => {
   );
 
   it(
+    "a database not there at the first look, there under the row's lock: judged by the second, carried out",
+    async () => {
+      const a = await account();
+      const cell: Cell = { dropped: [], residues: 0 };
+      const d = deletions(cell);
+      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      const database = dbOf(a.entry);
+      missing.add(database);
+      let looks = 0;
+      onOpen = (db) => {
+        if (db === database && ++looks === 2) missing.delete(database);
+      };
+      try {
+        expect(await d.carryOut(a.tenant)).not.toBe("unconfirmed");
+        expect(looks).toBeGreaterThanOrEqual(2);
+        expect(cell.dropped).toEqual([database]);
+      } finally {
+        onOpen = () => {};
+        missing.delete(database);
+      }
+    },
+    T,
+  );
+
+  it(
     "waits, unlogged, on what is expected; logs any other error with its step and goes on",
     async () => {
       const a = await account();

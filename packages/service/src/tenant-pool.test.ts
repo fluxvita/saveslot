@@ -1175,6 +1175,7 @@ describe("TenantPool and a migration left started", () => {
       expect(await q.use(e.id, migrations)).toEqual([{ state: "switched" }]);
       expect(await q.use(e.id, requests)).toEqual([]);
       expect(reopened).toEqual([`${e.id} withdrawn`]);
+      await q.closeAll();
       // Opened before the freeze and closed in it, once the record has expired: kept there too.
       let at = "2026-11-20T09:00:00.000Z";
       const r = pool(60_000, { now: () => at });
