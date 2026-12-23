@@ -304,6 +304,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
+      playwright:
+        specifier: 1.66.0
+        version: 1.66.0
 
   packages/kernel:
     dependencies:

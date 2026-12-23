@@ -16,7 +16,12 @@ import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { TenantId } from "./control-plane.ts";
 import { CursorKeys, type DerivedKeys } from "./cursor.ts";
-import { type IdentityRequest, type IdentityResponse, UserSessionError } from "./identity.ts";
+import {
+  type IdentityRequest,
+  type IdentityResponse,
+  PAGE_HEADERS,
+  UserSessionError,
+} from "./identity.ts";
 import {
   disableLocalUser,
   enableLocalUser,
@@ -240,6 +245,47 @@ describe("the local accounts' login", () => {
         expiresAt: new Date(signedIn + 60 * 60_000).toISOString(),
       });
       expect(who?.session).not.toBe(cookie);
+    },
+    T,
+  );
+
+  it(
+    "on the way to the viewer, answers with a page that moves on to its login entry by itself or by a link; any other way back is a redirect, and a refusal the form again",
+    async () => {
+      const a = await account();
+      const p = id();
+      const entry = `/oauth/web?code_challenge=${"A-_9".repeat(10)}abc`;
+      const signIn = async (return_to: string, password = PASSWORD) =>
+        post(p, { form_token: await formToken(p), return_to, name: a.name, password });
+      const r = await signIn(entry);
+      if (r?.kind !== "page") throw new Error("not a page");
+      expect(r.status).toBe(200);
+      expect(r.html).toContain(`<meta http-equiv="refresh" content="0;url=${entry}">`);
+      expect(r.html).toContain(`<a href="${entry}">Continue</a>`);
+      expect(r.html).not.toMatch(/<script|<form/);
+      expect(r.headers).toEqual(PAGE_HEADERS);
+      const cookie = r.cookies?.find((c) => c.name === LOGIN)?.value as string;
+      expect(r.html).not.toContain(cookie);
+      expect(await p.currentUser(request({ cookies: new Map([[LOGIN, cookie]]) }))).toMatchObject({
+        user: a.user,
+      });
+      for (const other of [
+        `${entry}x`,
+        `${entry}&x=1`,
+        `${entry}#x`,
+        `/oauth/web/?${entry.split("?")[1]}`,
+        "/oauth/web",
+        "/oauth/device?user_code=ABCD-EFGH",
+        TO,
+      ]) {
+        expect(await signIn(other), other).toMatchObject({ kind: "redirect", location: other });
+      }
+      const refused = await signIn(entry, "not the password");
+      expect([status(refused), refused?.kind === "page" && refused.html]).toEqual([
+        401,
+        expect.stringContaining('name="form_token"'),
+      ]);
+      expect(refused?.kind === "page" && refused.html).not.toContain("http-equiv");
     },
     T,
   );

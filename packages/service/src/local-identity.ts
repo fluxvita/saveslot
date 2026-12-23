@@ -92,6 +92,8 @@ const TEXT = {
     limited: "Too many attempts. Try again later.",
     busy: "Too many sign-ins at once. Try again in a moment.",
     expired: "The form expired. Please try again.",
+    signedIn: "You are signed in",
+    goOn: "Continue",
   },
   zh: {
     title: "登录 saveslot",
@@ -102,6 +104,8 @@ const TEXT = {
     limited: "尝试次数太多，请稍后再试。",
     busy: "同时登录的人太多，请稍后再试。",
     expired: "表单已过期，请重试。",
+    signedIn: "已登录",
+    goOn: "继续",
   },
 } as const;
 
@@ -109,6 +113,8 @@ type Notice = "failed" | "limited" | "busy" | "expired";
 
 const LOGIN_PATH = "/account/login";
 const LOGOUT_PATH = "/account/logout";
+/** The web viewer's login entry as a way back, whole: its path and its one parameter. */
+const VIEWER_ENTRY = /^\/oauth\/web\?code_challenge=[A-Za-z0-9_-]{43}$/;
 
 export class LocalIdentity implements IdentityProvider {
   readonly paths: ReadonlySet<string> = new Set([LOGIN_PATH, LOGOUT_PATH]);
@@ -333,11 +339,13 @@ export class LocalIdentity implements IdentityProvider {
     if (!written) return this.#form(req, to, "failed", 401);
     // Signed in: this attempt is no failure.
     takeBack();
-    return {
-      kind: "redirect",
-      location: to,
-      cookies: [this.#cookie(cookie, Math.floor(this.#loginMs / 1000)), ...this.#unprefixedGone()],
-    };
+    const cookies = [
+      this.#cookie(cookie, Math.floor(this.#loginMs / 1000)),
+      ...this.#unprefixedGone(),
+    ];
+    return VIEWER_ENTRY.test(to)
+      ? this.#goOn(req, to, cookies)
+      : { kind: "redirect", location: to, cookies };
   }
 
   async endLogin(req: IdentityRequest): Promise<readonly SetCookie[]> {
@@ -440,6 +448,24 @@ export class LocalIdentity implements IdentityProvider {
 
   #bad(): IdentityResponse {
     return this.#refused(400);
+  }
+
+  /**
+   * Signed in, on the way to the viewer: a page that moves on to `to`, its login entry on this
+   * service, by a refresh, with a link for a browser that does not refresh. Not a redirect: the
+   * entry sends the browser on to the viewer's origin, and a browser checks every redirect after a
+   * form's answer against the form page's `form-action`, which names this service only; a refresh
+   * is not the form's navigation.
+   */
+  #goOn(req: IdentityRequest, to: string, cookies: readonly SetCookie[]): IdentityResponse {
+    const lang = pageLanguage(req.headers.get("accept-language"));
+    const t = TEXT[lang];
+    const href = escapeHtml(to);
+    const html = `<!doctype html>
+<html lang="${lang}"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${href}"><title>${escapeHtml(t.signedIn)}</title></head>
+<body><main><h1>${escapeHtml(t.signedIn)}</h1><p><a href="${href}">${escapeHtml(t.goOn)}</a></p></main></body></html>
+`;
+    return { kind: "page", status: 200, html, headers: PAGE_HEADERS, cookies };
   }
 
   #form(
