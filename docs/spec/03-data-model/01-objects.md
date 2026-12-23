@@ -46,7 +46,8 @@ The slot and the timeline of a thing are two different levels:
 
 ### Levels
 
-- **Principals**: user (in the first version = tenant) → node (device credential, registered by the user) → connection (agent credential; the ID is globally unique; registration, renaming, changing the slot range and revocation are all log events; the scope is fixed at issuance and cannot be changed afterwards: to change it, revoke the connection and issue a new one; the slot range can be changed afterwards by a user session). **The first version has a single node**: a connection is registered by a user session (architecture §5); with multiple nodes (later) it will instead be issued by a node, its ID will carry a node prefix, and it will propagate with sync.
+- **Principals**: user (in the first version = tenant) → node (device credential, registered by the user) → connection (agent credential; the ID is globally unique; registration, renaming, changing the slot range and revocation are all log events; the scope is fixed at issuance and cannot be changed afterwards: to change it, revoke the connection and issue a new one; the slot range can be changed afterwards by a user session). **The first version has a single node**: a connection is registered by a user session (architecture §5), or by a member with `saveslot.connect`; with multiple nodes (later) it will instead be issued by a node, its ID will carry a node prefix, and it will propagate with sync.
+- **Members**: people other than the owner who can enter this tenant. The ID is allocated at random in this tenant and is not their user ID; which user a member is, is recorded in the control database only and does not enter the log. Registration, a change of label, of scopes or of slot range, and revocation are all log events ([`../09-event-format.md`](../09-event-format.md) §5.3). A member with `saveslot.connect` can issue connections, and such a connection has no more permission than the member has now.
 - **The reserved principal `system`**: the events the kernel generates itself are recorded under it; it is registered together with the user principal by the genesis event (architecture K2).
 - **Resources**: user → slot → table → field.
 - **Each user has one log, one set of sequence numbers, one serial lock and one independent storage**: locally one PGlite data directory; hosted and multi-user self-hosted deployments use one database per user in the same cluster;
@@ -61,7 +62,7 @@ The slot and the timeline of a thing are two different levels:
 **One log per tenant** (in the first version tenant = user; a local single user is one tenant). Source data, every write, derived refreshes, every change of schema, every step of pending items and of deletion, slot policy changes and the registration of principals are all events in this log; which event types exist is as in the event table of [`../02-architecture.md`](../02-architecture.md) §3. Read records **are not in this log** (they have their own retention period and are cleaned on schedule without touching the chain).
 
 **Tenant genesis**: the first event of the log, with `prev_hash` a fixed constant; its content is the tenant ID, the storage format version, the event format version, and the registration of the user principal and of the reserved principal `system`.
-Later principals (connections) are registered by user sessions, so "every event's actor was registered in this tenant" (architecture K2) holds from the first event on.
+Later principals are registered by user sessions (a connection a member issues is registered by that member), so "every event's actor was registered in this tenant" (architecture K2) holds from the first event on.
 
 **The log is the only source of truth**: all other state in storage is either computed deterministically from the log through `apply` (business tables, version tables, derived tables, the current state of items, ...),
 or is local runtime state that is listed explicitly, with what is lost if it is lost. The classified list (including the complete list of local runtime state) is as in [`../02-architecture.md`](../02-architecture.md) §3, "The log is the only source of truth".
@@ -129,6 +130,7 @@ Identifiers are all opaque strings assigned by saveslot; they contain no readabl
 | Tenant | `tn_` | Global | 128-bit random number, 26 characters |
 | User principal | `u_` | Global | Same as above |
 | Connection | `ci_` | Global | Same as above |
+| Member | `mb_` | Global | Same as above; every registration is a new ID, not used again after it is revoked |
 | Node | `n_` | Global | Same as above |
 | Reserved principal | `system` | — | Fixed value |
 | slot | `sl_` | Within the tenant | 80-bit random number, 16 characters |

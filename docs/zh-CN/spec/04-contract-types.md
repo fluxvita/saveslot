@@ -210,9 +210,9 @@ interface TargetRef {
 
 ```ts
 interface Actor {
-  kind: "connection" | "user" | "system";
-  id: string;            // ConnectionId、用户 ID，或 "system"
-  name: string;          // 连接实例名（"MacBook · Claude Code"）、用户名，或 "system"
+  kind: "connection" | "user" | "member" | "system";
+  id: string;            // ConnectionId、用户 ID、成员 ID（"mb_…"），或 "system"
+  name: string;          // 连接实例名（"MacBook · Claude Code"）、用户名、成员的标签，或 "system"
   /** 主体已吊销（revoked）或因导入而停用（disabled）时给；正常时不给。它写过的数据 actor 不变，名字照旧显示。 */
   state?: "revoked" | "disabled";
 }
@@ -1003,7 +1003,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 仍引用着将被整行删除的行 / 实体的行：它们不变，之后读取时带 dangling_ref 标记。最多 50 条，另给总数。 */
   dangling_refs: Array<{ target: TargetRef; field: FieldName; to: TargetRef }>;
   dangling_refs_total: number;
-  /** 不会删除的。connection_names：连接实例的名称不是由源数据得出的，不在级联范围内。
+  /** 不会删除的。connection_names：连接实例的名称与成员的标签不是由源数据得出的，不在级联范围内。
    *  operation_labels：没有任何源数据的操作（提交 schema 草稿、确认删除、既没带证据也没带 note 的 resolve）自报的 task 与显式幂等键，没有来源可沿着删。 */
   not_deleted: Array<{ kind: "external_file" | "schema_text" | "retained_metadata" | "connection_names" | "operation_labels"; sources?: SourceId[] }>;
   /** 删除后仍保留、但不再支撑任何数据的源数据：只列这次删除之后由"支撑了数据"变成"什么都不支撑"的。
@@ -2434,7 +2434,7 @@ type Notice =
 type Scope = "saveslot.read" | "saveslot.write" | "saveslot.schema" | "saveslot.delete" | "saveslot.artifact";
 
 interface ConnectionsIssueParams {
-  /** 建议写成"设备 · Agent"。同一用户下不重名，重名报 invalid_argument（duplicate_name，param: "name"）；按存下的字符串逐码点比较，不折叠大小写；已吊销、已停用的连接实例的名字仍然占用（历史里同一个名字只指一个主体）。 */
+  /** 建议写成"设备 · Agent"。同一个租户里不重名，连接实例与成员合在一起比，重名报 invalid_argument（duplicate_name，param: "name"）；按存下的字符串逐码点比较，不折叠大小写；已吊销、已停用的名字仍然占用（历史里同一个名字只指一个主体）。 */
   name: string;
   /** 必须包含 saveslot.read。默认 ["saveslot.read", "saveslot.write", "saveslot.schema"]：能读写、能新建 slot，不能删除；`saveslot.delete` 与 `saveslot.artifact` 总要显式给。
    *  OAuth 授权请求没有请求 scope 时提供全部五个、都预选（04-contract 第 12 节）。 */
