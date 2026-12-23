@@ -629,6 +629,60 @@ describe("carrying it out", () => {
   );
 
   it(
+    "the control database put back into a grace period since withdrawn, started again or not: left unconfirmed when due, nothing dropped",
+    async () => {
+      for (const again of [false, true]) {
+        const a = await account();
+        const cell: Cell = { dropped: [], residues: 0 };
+        const d = deletions(cell);
+        const first = await d.start({ tenant: a.tenant }, { graceS: 0 });
+        if (first.kind === "no_tenant") throw new Error("a tenant");
+        const backup = (
+          await control.read((tx) =>
+            tx.query<Record<string, string | boolean | null>>(
+              "SELECT * FROM tenants WHERE id = $1",
+              [a.tenant],
+            ),
+          )
+        ).rows[0] as Record<string, string | boolean | null>;
+        await d.withdraw(first.deletion);
+        const second = again ? await d.start({ tenant: a.tenant }, { graceS: 3600 }) : undefined;
+        if (second?.kind === "no_tenant") throw new Error("a tenant");
+        expect(second?.deletion).not.toBe(first.deletion);
+        // The tenant's own freeze is as it was left: none, or the second deletion's.
+        expect(await freezeOf(a.entry)).toBe(second?.deletion);
+
+        const columns = Object.keys(backup).filter((c) => c !== "id");
+        await control.write((tx) =>
+          tx.query(
+            `UPDATE tenants SET ${columns.map((c, i) => `"${c}" = $${i + 2}`).join(", ")} WHERE id = $1`,
+            [a.tenant, ...columns.map((c) => backup[c] ?? null)],
+          ),
+        );
+        expect(await rowOf(a.tenant)).toMatchObject({
+          state: "deleting",
+          deletion: first.deletion,
+        });
+
+        await d.scan(
+          () => {},
+          (_, f) => {
+            throw f;
+          },
+        );
+        expect(await rowOf(a.tenant), `again: ${again}`).toEqual({
+          state: "unconfirmed",
+          deletion: first.deletion,
+          deletion_unconfirmed: "freeze_missing",
+        });
+        expect(cell.dropped).toEqual([]);
+        expect(await freezeOf(a.entry)).toBe(second?.deletion);
+      }
+    },
+    T,
+  );
+
+  it(
     "a database not there at the first look, there under the row's lock: judged by the second, carried out",
     async () => {
       const a = await account();
@@ -671,6 +725,42 @@ describe("carrying it out", () => {
         expect(await d.carryOut(a.tenant), at).toMatchObject({ residue: "done" });
         expect(await d.status(s.deletion), at).toMatchObject({ state: "completed" });
       }
+    },
+    T,
+  );
+
+  it(
+    "a withdrawal that read the row before ① committed is refused under the row's lock, and the deletion goes on",
+    async () => {
+      const a = await account();
+      // ① to ②, stopped at ③ by a connection still open.
+      const cell: Cell = {
+        dropped: [],
+        residues: 0,
+        dropFails: Object.assign(new Error("in use"), { sqlState: "55006" }),
+      };
+      const other = deletions(cell);
+      const s = await other.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      const db = oneTransaction(control);
+      let between = 0;
+      const withdrawing = deletions(undefined, {
+        // Right after the withdrawal's first read of the row, ahead of all it does with it.
+        read: async (fn) => {
+          const r = await db.read(fn);
+          if (between++ === 0) expect(await other.carryOut(a.tenant)).toBe("retry");
+          return r;
+        },
+        write: (fn) => db.write(fn),
+      });
+      await expect(withdrawing.withdraw(s.deletion)).rejects.toMatchObject({
+        code: "refused",
+        why: "purging",
+      });
+      expect(between).toBeGreaterThan(0);
+      expect(await rowOf(a.tenant)).toMatchObject({ state: "purging", deletion: s.deletion });
+      delete cell.dropFails;
+      expect(await other.carryOut(a.tenant)).toMatchObject({ deletion: s.deletion });
     },
     T,
   );
