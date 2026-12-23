@@ -69,7 +69,7 @@ export const OWN_LINES: Readonly<Record<string, string>> = {
  * is that line's first release: a range below it would take the skills of an older line.
  */
 export const OWN_LINE_DEPENDENCIES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "@fluxvita/saveslot-service": { "@fluxvita/saveslot-skills": "0.2.0" },
+  "@fluxvita/saveslot-service": { "@fluxvita/saveslot-skills": "0.3.0" },
 };
 
 /** What a package on its own line ships: as the others, and the notice (npm adds LICENSE itself). */

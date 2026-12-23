@@ -1,5 +1,16 @@
 # @fluxvita/saveslot-skills
 
+## 0.3.0
+
+### Minor Changes
+
+- e651346: The official skills write display names. Every table reference, and each of its fields, carries a display name (`label`) in Chinese and English, and so do the built-in tables `tablesOf` gives; a host's skill page lists a skill's tables by them. Where a skill guides writing or changing tables, it says what a display name is and is not (a name for people; requests use `name`, and a word the person uses goes in `aliases`), its limits, that changing a table hands `label` back as `slot_definition` gave it, and how to fix a `label_invalid` refusal, as the built-in guide `slot-document` does. saveslot 0.5 refuses `label`, so this starts the 0.3 line, which goes with saveslot 0.6.
+
+### Patch Changes
+
+- 64923e3: The Health Log skill (`fitness-log`) makes one Artifact page for a goal once the goal has at least two values to compare, from a connected source's history or from what the person said: a trend for one goal or an overview of several, made without asking and given by the link its result returns. With a single value it records it and says the page comes with the next one. It first looks for the Slot's existing pages with `artifact_list` and changes one that covers the goal rather than make another.
+- 36bb91e: The `fitness-log` skill adds only the tables the person's goals need from a connected source, not every table the source offers, and adds more later when a new goal needs them or the person asks.
+
 ## 0.2.2
 
 ### Patch Changes
