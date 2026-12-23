@@ -178,17 +178,39 @@ const restoreOtherBackup = (beforeWriting: boolean): string =>
 const DECLARED_GONE =
   "the operator declared the database server the tenant's databases were on gone for good, and the server in use has none of them. It is not known whether saveslot had dropped all of them on the former one, and its clean-up was not run there.";
 const DECLARED_MOVED =
-  "The operator declared the database server the tenant's databases were on gone for good; saveslot found them on the server in use, and dropped them there.";
+  "The operator declared the database server the tenant's databases were on gone for good; saveslot found them on the server in use, and after the deletion's drop none of them is left there.";
 
 /** What a deletion done says of the tenant's databases, but where the former server was declared gone. */
-const DATABASES_DROPPED =
-  "The tenant's database was there when the deletion was carried out, and saveslot dropped the tenant's databases.";
-const NO_STORAGE_AT_START =
-  "The deletion started without the tenant's storage: its database was not there (--database-missing), or the tenant's creation had never finished. What became of a database that was not there is not known to saveslot.";
-const databasesOf = (d: { readonly declared?: "gone" | "moved"; readonly noMeta?: true }) => [
-  ...(d.noMeta === true ? [NO_STORAGE_AT_START] : []),
+const DATABASES_GONE =
+  "The tenant's database was there when the deletion started; after the deletion's drop, none of the tenant's databases is left on its server.";
+const DATABASE_MISSING_AT_START =
+  "The tenant's database was not there when the deletion started (--database-missing); what became of it is not known to saveslot.";
+const CREATION_UNFINISHED = "The tenant's creation had not finished when the deletion started";
+const FOUND_AT_THE_DROP =
+  "If a database of the tenant's name was on its server at the deletion's drop, it was dropped too.";
+/**
+ * Only what is recorded: the storage as it was at the start (`noMeta`, `prior`) and what the drop
+ * leaves, not who dropped a database (another may have, before the drop). A record that does not say
+ * how the storage was has nothing said of it.
+ */
+const databasesOf = (d: {
+  readonly declared?: "gone" | "moved";
+  readonly noMeta?: boolean;
+  readonly prior?: "creating" | "active";
+}) => [
+  ...(d.prior === "creating"
+    ? [
+        d.noMeta === true
+          ? `${CREATION_UNFINISHED}, and it had no storage.`
+          : `${CREATION_UNFINISHED}.`,
+      ]
+    : d.noMeta === true
+      ? [DATABASE_MISSING_AT_START]
+      : []),
   ...(d.declared === "moved" ? [DECLARED_MOVED] : []),
-  ...(d.noMeta === true || d.declared !== undefined ? [] : [DATABASES_DROPPED]),
+  ...(d.declared !== undefined || d.noMeta === undefined
+    ? []
+    : [d.noMeta ? FOUND_AT_THE_DROP : DATABASES_GONE]),
 ];
 
 /** Why a deletion waits at its next step, and what it waits for. */
@@ -613,7 +635,8 @@ export const TEXTS = {
       done: {
         readonly residue: DeletionResidueText;
         readonly declared?: "gone" | "moved";
-        readonly noMeta?: true;
+        readonly noMeta?: boolean;
+        readonly prior?: "creating" | "active";
       },
     ) =>
       [

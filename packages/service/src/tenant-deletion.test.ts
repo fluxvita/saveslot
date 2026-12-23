@@ -1137,7 +1137,13 @@ describe("carrying it out", () => {
       const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
       if (s.kind === "no_tenant") throw new Error("a tenant");
       const r = await d.carryOut(a.tenant);
-      expect(r).toEqual({ residue: "done", cell: CELL, deletion: s.deletion });
+      expect(r).toEqual({
+        residue: "done",
+        noMeta: false,
+        prior: "active",
+        cell: CELL,
+        deletion: s.deletion,
+      });
       expect(cell.dropped).toEqual([dbOf(a.entry)]);
       expect(cell.residues).toBe(1);
       expect(await rowOf(a.tenant)).toBeUndefined();
@@ -1154,7 +1160,7 @@ describe("carrying it out", () => {
   );
 
   it.each(["made by this version", "upgraded from format 5"])(
-    "the receipt alone tells a database saveslot dropped from one not there at the start; the control database %s",
+    "the receipt alone tells how the storage was at the start: there, not there, or not made yet; the control database %s",
     async (made) => {
       const shared = { control, cp, accounts };
       control = await testBackend().open(
@@ -1191,9 +1197,14 @@ describe("carrying it out", () => {
         expect((await d.status(one)) as object).not.toHaveProperty("noMeta");
         expect(await d.status(two)).toMatchObject({ state: "deleting", noMeta: true });
 
-        expect(await d.carryOut(there.tenant)).not.toHaveProperty("noMeta");
-        expect(await d.carryOut(gone.tenant)).toMatchObject({ noMeta: true });
-        expect(await d.carryOut(unmade.tenant)).toMatchObject({ noMeta: true });
+        const [had, lost, never] = [
+          { noMeta: false, prior: "active" },
+          { noMeta: true, prior: "active" },
+          { noMeta: true, prior: "creating" },
+        ];
+        expect(await d.carryOut(there.tenant)).toMatchObject(had);
+        expect(await d.carryOut(gone.tenant)).toMatchObject(lost);
+        expect(await d.carryOut(unmade.tenant)).toMatchObject(never);
         for (const a of [there, gone, unmade]) {
           expect(await rowOf(a.tenant)).toBeUndefined();
           expect(await accountThere(a.name)).toBe(false);
@@ -1205,10 +1216,20 @@ describe("carrying it out", () => {
           )) as unknown as Record<string, unknown>;
           return rest;
         };
-        for (const of of [one, there.tenant])
-          expect(await receipt(of)).toEqual({ state: "completed", residue: "done" });
-        for (const of of [two, gone.tenant, three, unmade.tenant])
-          expect(await receipt(of)).toEqual({ state: "completed", residue: "done", noMeta: true });
+        for (const [ids, storage] of [
+          [[one, there.tenant], had],
+          [[two, gone.tenant], lost],
+          [[three, unmade.tenant], never],
+        ] as const)
+          for (const of of ids)
+            expect(await receipt(of)).toEqual({ state: "completed", residue: "done", ...storage });
+        // A record that does not say has nothing made up for it.
+        await control.write((tx) =>
+          tx.query("UPDATE deleted_tenants SET no_meta = NULL, prior = NULL WHERE deletion = $1", [
+            one,
+          ]),
+        );
+        expect(await receipt(one)).toEqual({ state: "completed", residue: "done" });
       } finally {
         missing.clear();
         await control.close();

@@ -680,18 +680,26 @@ describe.skipIf(cell === undefined || second === undefined)(
     }
 
     it.each(["made by this version", "upgraded from format 5"])(
-      "the receipt alone says whether saveslot dropped the database or it was not there at the start; the control database %s",
+      "the receipt alone says how the storage was at the start and what the drop left, not who dropped a database; the control database %s",
       async (made) => {
         const { control, first, run, serve, add } = await deployed();
         if (made !== "made by this version") await pg.sql(control, AS_CONTROL_FORMAT_5);
         // Started once: upgraded, and which server the cell is on recorded.
         await (await serve(first)).s.close();
-        const [robin, sam, kim] = [await add("robin"), await add("sam"), await add("kim")];
-        for (const t of [sam, kim]) await pg.admin(`DROP DATABASE "${databaseOf(t)}" WITH (FORCE)`);
+        const [robin, sam, kim, lee] = [
+          await add("robin"),
+          await add("sam"),
+          await add("kim"),
+          await add("lee"),
+        ];
+        await pg.sql(control, `UPDATE tenants SET state = 'creating' WHERE id = '${lee}'`);
+        for (const t of [sam, kim, lee])
+          await pg.admin(`DROP DATABASE "${databaseOf(t)}" WITH (FORCE)`);
         const started = "started without the tenant's storage";
-        const lost =
-          "The deletion started without the tenant's storage: its database was not there";
-        const dropped = "saveslot dropped the tenant's databases";
+        const lost = "The tenant's database was not there when the deletion started";
+        const never = "The tenant's creation had not finished when the deletion started";
+        const there = "none of the tenant's databases is left on its server";
+        const found = "If a database of the tenant's name was on its server";
         const start = (t: TenantId, ...more: string[]) =>
           run(first, ["tenant", "delete", "--tenant", t, "--yes", ...more]);
         expect(await start(kim, "--grace", "3600", "--database-missing")).toMatchObject({
@@ -702,21 +710,24 @@ describe.skipIf(cell === undefined || second === undefined)(
 
         const one = await start(robin, "--grace", "0");
         const two = await start(sam, "--grace", "0", "--database-missing");
+        const three = await start(lee, "--grace", "0");
         const left = await pg.sql(
           control,
           "SELECT t.id, a.name FROM tenants t FULL JOIN accounts a ON a.id = t.owner",
         );
         expect(left.rows).toEqual([{ id: kim, name: "kim" }]);
-        for (const [t, said, says, not] of [
-          [robin, one.out, dropped, lost],
-          [sam, two.out, lost, dropped],
+        const all = [lost, never, there, found];
+        for (const [t, said, says] of [
+          [robin, one.out, [there]],
+          [sam, two.out, [lost, found]],
+          [lee, three.out, [never, found]],
         ] as const) {
-          expect(said).toContain(says);
-          expect(said).not.toContain(not);
           const receipt = (await run(first, ["tenant", "delete", "--status", t])).out;
           expect(receipt).toContain(": done");
-          expect(receipt).toContain(says);
-          expect(receipt).not.toContain(not);
+          for (const text of [said, receipt]) {
+            expect(all.filter((x) => text.includes(x))).toEqual(says);
+            expect(text).not.toContain("saveslot dropped");
+          }
         }
       },
       3 * T,

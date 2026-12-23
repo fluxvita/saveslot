@@ -130,7 +130,8 @@ CREATE TABLE deleted_tenants (
   completed_at text,
   residue text,
   declared text,
-  no_meta boolean
+  no_meta boolean,
+  prior text
 );
 CREATE INDEX deleted_tenants_tenant ON deleted_tenants (tenant);
 CREATE TABLE tenant_deletion_keys (
