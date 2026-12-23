@@ -876,7 +876,7 @@ Returns: <要点>
   - `acknowledge`：只有 `["discard_unseen"]`，只在 `partially_shown` 之后、用户同意没显示出来的其余部分可以丢掉时才带，并带当前 `ver`。
   - `op_evidence`：一个 op 自己的证据段，每段带 `op`（它所属的 op 的下标）；`evidence` 是所有 op 共用的。Agent 推断的值在这里配一段自己的 `agent_note`，不引用用户那些没说到它的话。带自己的段、又不写 `evidence_refs` 的 op 只看自己的段。
   - `premises`：**不是 `evidence`**，它指向 SaveSlot 里本 op 目标以外的记录；每条用 `op` 指明它属于哪个 op；只列真正用到的，用到的是汇总值时列出它所汇总的那条基础记录；读到带"前提已变"的行，不需要调整时用不带 `set` 的 `update` 只带前提重申，不原样重写；这次写入成了候选或进了待确认时，它只对自己写下的字段声明前提；`{op, clear: true}` 清掉那一行的前提。
-  - `idempotency_key`：`replayed: true` 表示重发、没有新的写入。
+  - `idempotency_key`：重发给出先前的回执，没有新的写入。
 - **`record_undo`**：`table` 与 `row` / `entity` / `entity_key` 指明撤回哪一行或哪个实体上的改动；`undo` 是那次写入的 #n（来自它的回执或 `history_show`）；那次写入改了几行时每行各调一次；别人后来改过的部分默认跳过；**只在用户明确要求时**才带 `include_later: true`，那时后来的写入一并撤回并进入待确认。slot 设定撤回别人写下的值要用户确认时，会去掉别人写下的值的撤回进待确认、只有用户本人能确认。
 - **`record_upsert`**：只在表声明了来源键时用；`records` 每条的 `key` 是来源系统里的键、每个键字段都给；`intent` 不给就是 `update`，来源系统里的值本来就错了用 `correct`；不带 `ver` 与 `row`（给一行没有来源键的已有行补上来源键，是 `record_write` 的 `update`，带 `row` 与 `ver`）；用户撤销过的记录跳过；`acknowledge` 同 `record_write`，不带 `ver`。
 - **`pending_resolve`**：`decision` 只能取详情里列出的，详情标明只能由用户本人做的处理方式这个连接不能用（报 `insufficient_scope`）；`item_ver` 每次都带，原样带回；事项在看过之后变了会报错并附最新内容与新的 `item_ver`，要按新内容处理就带这个新的（撤回删除不用带）；`candidate` 只在多个候选时必填，取详情里那个候选的编号（`index`，从 0 起）；`note` 会作为一条源数据存下来，之后可以按普通的删除流程删掉；`evidence` 放用户的原话。
