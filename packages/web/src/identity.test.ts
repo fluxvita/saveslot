@@ -39,7 +39,7 @@ describe("a session that is another user's after csrf_mismatch", () => {
     expires_at: "2026-12-24T00:00:00.000Z",
     csrf,
     features: [],
-    version: "0.5.3",
+    version: "0.0.0",
   });
   const client = (then: string) => {
     let now = session("u_1", "a");
