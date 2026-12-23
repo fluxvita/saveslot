@@ -85,6 +85,7 @@ import {
   planDeletion,
   previewRows,
 } from "./deletion-plan.ts";
+import { registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { randomCrockford } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
@@ -1118,9 +1119,9 @@ export async function confirmDeletion(
       }
       const id = input.binding.deletion;
       const dueAt = new Date(Date.parse(ctx.now) + GRACE_MS).toISOString();
-      // The registry entry first (02 §8), with the seq the event will get: under this lock it is the
-      // tail's next.
-      await anchor.putDeletion(ctx.tenant as TenantId, {
+      // The registry entry first (02 §8), the registry reconciled before it, with the seq the event
+      // will get: under this lock it is the tail's next.
+      await registerIntent(tx, anchor, ctx.tenant as TenantId, {
         deletion: id as never,
         kind: "privacy",
         state: "intent",
@@ -1186,7 +1187,7 @@ export async function confirmDeletion(
         positions: r.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
       });
     } catch {
-      // Normal opening's reconciliation moves intent to pending (the log has the event).
+      // The next reconciliation moves intent to pending (the log has the event).
     }
   }
   return noteEffect(receipt, effect);
