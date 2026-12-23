@@ -40,7 +40,7 @@ The package is released with saveslot, at saveslot's version. Install the versio
 `theme` (`light` or `dark`) sets the charts' colours, which the custom properties do not change. The rest takes its colours from the nearest `data-theme` attribute, which the host sets to the same value on the page's root or on an element around the components; without one they are light. A host may override these custom properties, and only these, after importing the stylesheet:
 
 - Text: `--ss-ink`, `--ss-ink-2`, `--ss-ink-3`, `--ss-ink-4`.
-- Surfaces and lines: `--ss-bg`, `--ss-card`, `--ss-row`, `--ss-well`, `--ss-glass`, `--ss-glass-border`, `--ss-line-1`, `--ss-line-2`, `--ss-line-3`, `--ss-card-shadow`.
+- Surfaces and lines: `--ss-bg`, `--ss-card`, `--ss-row`, `--ss-row-hover`, `--ss-well`, `--ss-glass`, `--ss-glass-border`, `--ss-line-1`, `--ss-line-2`, `--ss-line-3`, `--ss-card-shadow`.
 - Accents: `--ss-blue`, `--ss-blue-soft`, `--ss-mint`, `--ss-orange`, `--ss-amber`, `--ss-amber-ink`.
 - States: `--ss-good`, `--ss-good-bg`, `--ss-bad`, `--ss-bad-bg`, `--ss-warn`, `--ss-warn-bg`, `--ss-flat`, `--ss-lamp-ok`, `--ss-lamp-warn`, `--ss-lamp-bad`, `--ss-lamp-unk`.
 - Fonts and corners: `--ss-sans`, `--ss-mono`, `--ss-radius-card`.

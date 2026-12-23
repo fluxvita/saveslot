@@ -4,6 +4,7 @@
 // loaded through Vite, as the tests' type check takes no JSX; their events are exercised in a
 // browser.
 
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
@@ -251,5 +252,19 @@ describe("what the components render from their data", () => {
     expect(enabled).toHaveLength(1);
     expect(enabled[0]).toMatch(/^<button/);
     expect(readOnly).not.toContain("No changes to save");
+  });
+
+  it("table styles freeze the first column only when horizontally scrollable and use an opaque background", () => {
+    const blocksCss = readFileSync(join(ROOT, "src/styles/blocks.css"), "utf8");
+    expect(blocksCss).toContain("border-collapse: separate;");
+    expect(blocksCss).toContain(".ss-tbl-outer.is-scrollable-x .ss-tbl .sticky-col");
+    expect(blocksCss).toContain("background: var(--ss-bg);");
+    expect(blocksCss).toContain("background: var(--ss-row-hover);");
+    expect(blocksCss).not.toContain("--ss-sticky-");
+    expect(blocksCss).not.toMatch(/\.sticky-col\s*\{[^}]*background:\s*transparent/);
+
+    const tokensCss = readFileSync(join(ROOT, "src/styles/tokens.css"), "utf8");
+    expect(tokensCss).toContain("--ss-stage-max: min(1360px, 92vw);");
+    expect(tokensCss).toContain("--ss-row-hover:");
   });
 });
