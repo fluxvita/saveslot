@@ -4,7 +4,7 @@
 // The kernel has no step yet (format 5 is the only one); these cases give the backend a format and
 // steps of their own (PgliteBackendOptions `formatUpgrade`).
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -18,7 +18,12 @@ import {
   type UpgradeTx,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
-import type { PgliteTenantStore, StoreEvent, UpgradeAhead } from "./backend.ts";
+import {
+  PGDATA_DIR,
+  type PgliteTenantStore,
+  type StoreEvent,
+  type UpgradeAhead,
+} from "./backend.ts";
 import { PgliteStoreError } from "./errors.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
@@ -143,6 +148,29 @@ describe("a store of an older format is upgraded when opened", () => {
         ["upgrade_step", F + 1, F + 2],
         ["upgraded", F, F + 2],
         ["analyzed", undefined, undefined],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a postmaster.pid a killed start left empty: removed before the upgrade, which is done",
+    async () => {
+      const dir = await made();
+      writeFileSync(join(dir, PGDATA_DIR, "postmaster.pid"), "");
+      const seen: Seen[] = [];
+      const s = await backend(seen, F + 1, [step(F, "CREATE TABLE up_a (x int)")]).open(ref(dir), {
+        beforeUpgrade: async () => {},
+      });
+      try {
+        expect(await formatOf(s)).toBe(F + 1);
+        expect(await tables(s)).toEqual(["up_a"]);
+      } finally {
+        await s.close();
+      }
+      expect(seen.slice(0, 2).map((x) => x.event)).toEqual([
+        "empty_lock_file_removed",
+        "upgrading",
       ]);
     },
     T,
