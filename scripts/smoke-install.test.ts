@@ -19,6 +19,7 @@ import {
   OWN_LINE_DEPENDENCIES,
   OWN_LINE_FILES,
   OWN_LINES,
+  PROMISED,
   publishedRangeProblems,
   REPOSITORY,
   releaseProblems,
@@ -78,7 +79,7 @@ function repo(pkgs: Spec[], fixed: string[][]): string {
     );
     const readme =
       p.readme === undefined
-        ? `# ${p.name}\n\n${p.name === ENTRY ? "saveslot." : `${INTERNAL_NOTE} More.`}\n`
+        ? `# ${p.name}\n\n${PROMISED.includes(p.name) ? "saveslot." : `${INTERNAL_NOTE} More.`}\n`
         : p.readme;
     if (readme !== null) put(`${dir}/README.md`, readme);
     for (const [file, body] of Object.entries(p.extra ?? {})) put(`${dir}/${file}`, body);
@@ -249,6 +250,17 @@ describe("release set", () => {
       `${KERNEL}: README.md does not open with ${JSON.stringify(INTERNAL_NOTE)}`,
       `${ENTRY}: README.md calls it internal`,
     ]);
+  });
+
+  it("takes the Artifact components as promised, as the entry is: their README does not call them internal", () => {
+    const UI = "@fluxvita/saveslot-ui";
+    expect(PROMISED).toEqual([ENTRY, UI]);
+    expect(releaseProblems(repo([{ name: ENTRY }, { name: UI }], [[ENTRY, UI]]), {})).toEqual([]);
+    const internal = repo(
+      [{ name: ENTRY }, { name: UI, readme: `# ${UI}\n\n${INTERNAL_NOTE} More.\n` }],
+      [[ENTRY, UI]],
+    );
+    expect(releaseProblems(internal, {})).toEqual([`${UI}: README.md calls it internal`]);
   });
 
   it("reports an entry package that is not published, and more than one fixed group", () => {

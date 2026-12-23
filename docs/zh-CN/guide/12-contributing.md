@@ -43,7 +43,7 @@
 | 测试 | Vitest；性质测试用 fast-check（第 2 节） |
 | 格式化与代码检查 | Biome |
 | 依赖方向的检查 | dependency-cruiser（第 1 节的三条硬规则由它强制） |
-| 构建 | `pnpm build`：`tsc -b` 编译各包，再由 `scripts/mark-bins.ts` 给可执行入口加上执行权限；不打包 |
+| 构建 | `pnpm build`：`tsc -b` 编译各包，再由 Vite 打包网页组件（`packages/ui`）与网页查看界面，由 `scripts/mark-bins.ts` 给可执行入口加上执行权限；别的都不打包 |
 | 版本与变更记录 | Changesets |
 
 所有检查都写成仓库里的脚本，本地跑一条 `pnpm check` 和自动检查跑的是同一组：类型检查、代码检查、测试、依赖规则、文档里的链接、文档里的 JSON 例子能不能解析、两个版本的文件有没有互相链接、断言索引、代码里的规格引用对不对得上规格的标题、有没有留下合并冲突的标记。每个拉取请求上，自动检查跑几项快的（标题、签名、密钥、禁用词）和 `pnpm check` 全套，改到导出加密的代码时还跑 `age-interop`（saveslot 与 age 命令行互相解开对方加密的导出），改到 connector-core 或 connector-ts 时还在 PostgreSQL 上跑 connector-core 的测试，全部通过才能合并。每个拉取请求上还在真实浏览器里测网页组件（`pnpm test:browser`），暂不要求通过。作者推之前本机至少跑 `pnpm check:static` 和所改的包的测试（性质测试只跑改到的文件）；本机跑完整的 `pnpm check` 欢迎，但不要求，自动检查在每次推送上都会跑它，在拉取请求的头上全部通过之后转为可评审。合并进 `main` 或挑进发布分支（`release/0.<小版本>`）之后再跑一遍，另加 Node 26 LTS、PostgreSQL 上的测试和 `age-interop`；每晚在 `main` 上同样再跑。性质测试长跑每晚单独跑，不挡合并和发版，发现失败的测试各开一个 issue。

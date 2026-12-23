@@ -16,6 +16,7 @@
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -30,8 +31,16 @@ import { dirname, join, resolve } from "node:path";
 import { inlineProblems } from "../packages/web/src/csp.ts";
 
 export const ENTRY = "@fluxvita/saveslot";
+/** The Artifact components, which a host page installs apart from saveslot. */
+export const UI = "@fluxvita/saveslot-ui";
 export const VERDACCIO = "verdaccio@7.1.2";
 export const INTERNAL_NOTE = "**Internal package of saveslot.**";
+/**
+ * The fixed group's packages whose interface is promised, so their README does not call them
+ * internal: the entry, and the Artifact components, whose properties and events host pages build
+ * on (02-architecture §11 «Publishing»; 13-web-viewer/04-host-components).
+ */
+export const PROMISED: readonly string[] = [ENTRY, UI];
 /** Where every published package says its source, home page and issues are. */
 export const REPOSITORY = "git+https://github.com/fluxvita/saveslot.git";
 export const HOMEPAGE = "https://github.com/fluxvita/saveslot#readme";
@@ -95,6 +104,7 @@ interface Manifest {
   homepage?: unknown;
   bugs?: unknown;
   engines?: { node?: unknown };
+  peerDependencies?: Record<string, string>;
 }
 
 export interface Pkg {
@@ -319,10 +329,11 @@ export function releaseProblems(
       if (internal) problems.push(`${m.name}: README.md calls it internal, on a line of its own`);
       continue;
     }
-    if (m.name !== ENTRY && !internal) {
+    const promised = PROMISED.includes(m.name);
+    if (!promised && !internal) {
       problems.push(`${m.name}: README.md does not open with ${JSON.stringify(INTERNAL_NOTE)}`);
     }
-    if (m.name === ENTRY && internal) problems.push(`${ENTRY}: README.md calls it internal`);
+    if (promised && internal) problems.push(`${m.name}: README.md calls it internal`);
   }
   return problems;
 }
@@ -558,6 +569,31 @@ async function smoke(root: string, keep: boolean): Promise<number> {
         detail: problems.join("; "),
       });
       if (problems.length > 0) return 1;
+    }
+    // The Artifact components as a host page installs them, with the React its peers name, in a
+    // project of their own: every entry imported, rendered once, the stylesheet and the lazy chunks
+    // there (scripts/smoke-ui-host.mjs). No browser.
+    {
+      const host = join(tmp, "host");
+      mkdirSync(host);
+      writeFileSync(
+        join(host, "package.json"),
+        JSON.stringify({ name: "smoke-host", private: true, type: "module" }),
+      );
+      const peers = all.find((p) => p.manifest.name === UI)?.manifest.peerDependencies ?? {};
+      const react = Object.entries(peers).map(([name, version]) => `${name}@${version}`);
+      if (
+        !run(steps, `npm install ${UI}`, "npm", ["install", UI, ...react], { cwd: host, env: base })
+      )
+        return 1;
+      copyFileSync(join(root, "scripts/smoke-ui-host.mjs"), join(host, "check.mjs"));
+      if (
+        !run(steps, "the Artifact components in a host", process.execPath, ["check.mjs"], {
+          cwd: host,
+          env: base,
+        })
+      )
+        return 1;
     }
     if (
       !run(steps, "saveslot status (not set up: exit 7)", bin, ["status"], { env: cmd, expect: 7 })
