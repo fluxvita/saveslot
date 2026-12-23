@@ -14,7 +14,6 @@ import {
   type TenantRef,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { oneTransaction } from "../../test-backend/src/one-transaction.fixture.ts";
@@ -331,27 +330,22 @@ describe("starting and withdrawing", () => {
         slotId: `sl_${String(n).padStart(16, "0")}`,
         deletions: [],
       });
-      const accepting = slotDeletionEntriesForTests(true);
-      try {
-        // Within the hour's grace: two privacy deletions and one whole slot's; past it, one of
-        // each, not counted; carried out already, not counted.
-        for (const e of [
-          entry(1, at(60_000)),
-          entry(2, at(120_000)),
-          slotEntry(3, at(60_000)),
-          entry(4, at(2 * 3_600_000)),
-          slotEntry(5, at(2 * 3_600_000)),
-          { ...slotEntry(6, at(60_000)), state: "executed" as const },
-        ])
-          await cp.anchors.putDeletion(a.tenant, e as never);
-        expect(await d.preview({ user: a.name }, { graceS: 3600 })).toMatchObject({
-          kind: "tenant",
-          privacyDeletions: 2,
-          slotDeletions: 1,
-        });
-      } finally {
-        slotDeletionEntriesForTests(accepting);
-      }
+      // Within the hour's grace: two privacy deletions and one whole slot's; past it, one of
+      // each, not counted; carried out already, not counted.
+      for (const e of [
+        entry(1, at(60_000)),
+        entry(2, at(120_000)),
+        slotEntry(3, at(60_000)),
+        entry(4, at(2 * 3_600_000)),
+        slotEntry(5, at(2 * 3_600_000)),
+        { ...slotEntry(6, at(60_000)), state: "executed" as const },
+      ])
+        await cp.anchors.putDeletion(a.tenant, e as never);
+      expect(await d.preview({ user: a.name }, { graceS: 3600 })).toMatchObject({
+        kind: "tenant",
+        privacyDeletions: 2,
+        slotDeletions: 1,
+      });
     },
     T,
   );
@@ -1539,29 +1533,24 @@ describe("carrying it out", () => {
         scopes: ["saveslot.read"],
       });
       // The deletion register's entries, of both kinds: a privacy deletion's and a whole slot's.
-      const accepting = slotDeletionEntriesForTests(true);
-      try {
-        const entry = {
-          deletion: `pi_${"1".repeat(16)}`,
-          kind: "privacy",
-          state: "pending",
-          dueAt: NOW,
-          confirmedSeq: 2,
-          sources: [],
-          positions: [],
-        } as const;
-        await cp.anchors.putDeletion(a.tenant, entry as never);
-        await cp.anchors.putDeletion(a.tenant, {
-          ...entry,
-          deletion: `pi_${"2".repeat(16)}`,
-          kind: "slot",
-          confirmedSeq: 3,
-          slotId: `sl_${"3".repeat(16)}`,
-          deletions: [],
-        } as never);
-      } finally {
-        slotDeletionEntriesForTests(accepting);
-      }
+      const entry = {
+        deletion: `pi_${"1".repeat(16)}`,
+        kind: "privacy",
+        state: "pending",
+        dueAt: NOW,
+        confirmedSeq: 2,
+        sources: [],
+        positions: [],
+      } as const;
+      await cp.anchors.putDeletion(a.tenant, entry as never);
+      await cp.anchors.putDeletion(a.tenant, {
+        ...entry,
+        deletion: `pi_${"2".repeat(16)}`,
+        kind: "slot",
+        confirmedSeq: 3,
+        slotId: `sl_${"3".repeat(16)}`,
+        deletions: [],
+      } as never);
       await control.write(async (tx) => {
         await tx.query("INSERT INTO anchor_artifacts (tenant, redeleted_up_to) VALUES ($1, 0)", [
           a.tenant,
