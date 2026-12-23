@@ -45,6 +45,7 @@
     "smol-toml": "1.9.1"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "playwright": "1.66.0"
   }
 }
