@@ -23,6 +23,7 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, type JcsValue } from "@fluxvita/saveslot-contract-core";
+import { catalogShapeSlots, catalogShapeWithout } from "../store/catalog-shape.ts";
 import { type ReadTx, sqlStateOf, type Tx } from "../store/ports.ts";
 import { storeIdentity } from "./store-identity.ts";
 
@@ -246,10 +247,92 @@ const compareKeys = (a: readonly string[], b: readonly string[]): number => {
 };
 
 /**
- * Writes reads into `read_log` and `read_log_rows`, in the order given, then their versions last
- * read into `last_read`, in the order of their keys.
+ * The entries less what is of slots deleted whole since they were read (03-deletion «Deleting a whole
+ * slot»): a record is written after its read's transaction, and the tombstone, which clears the
+ * slot's records, may have been committed between the two. What is left is what the tombstone would
+ * have left of the record written before it (`purgeReads`, ../apply/apply.ts): nothing of a read of
+ * that slot alone; of one of other slots too, all but this slot's.
+ *
+ * The rows of the slots the entries name are locked first, in one order, until the record commits.
+ * The tombstone takes its slot's row before it clears the records, so it waits for a record being
+ * written and clears it, and a record waits for a tombstone being written and finds the slot
+ * deleted. Every other write of a slot's row leaves its ID as it is, and neither waits for the other.
+ *
+ * A slot that is not there was deleted whole or, empty, removed: `deleted_slot_ids` tells which. The
+ * records of a removed one are kept.
  */
-export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise<void> {
+async function withoutDeletedSlots(
+  tx: Tx,
+  entries: readonly ReadEntry[],
+): Promise<readonly ReadEntry[]> {
+  const named = new Set(entries.flatMap(slotsOf));
+  if (named.size === 0) return entries;
+  const there = await tx.query<{ id: string }>(
+    "SELECT id FROM slots WHERE id = ANY($1) ORDER BY id FOR KEY SHARE",
+    [[...named]] as never,
+  );
+  if (there.rows.length === named.size) return entries;
+  const left = new Set(there.rows.map((x) => x.id));
+  const gone = new Set(
+    (
+      await tx.query<{ slot_id: string }>(
+        "SELECT slot_id FROM deleted_slot_ids WHERE slot_id = ANY($1)",
+        [[...named].filter((s) => !left.has(s))] as never,
+      )
+    ).rows.map((x) => x.slot_id),
+  );
+  const tables = new Set(
+    (await tx.query<{ table_id: string }>("SELECT DISTINCT table_id FROM catalog")).rows.map(
+      (x) => x.table_id,
+    ),
+  );
+  return entries.flatMap((e): ReadEntry[] => {
+    if (e.slot !== undefined) return gone.has(e.slot) ? [] : [e];
+    if (!slotsOf(e).some((s) => gone.has(s))) return [e];
+    const shape =
+      e.operation !== "catalog" || e.shape === undefined
+        ? undefined
+        : catalogShapeWithout(
+            e.shape,
+            (s) => gone.has(s),
+            (t) => !tables.has(t),
+          );
+    if (shape === "whole") return [];
+    return [
+      {
+        ...e,
+        ...(shape === undefined ? {} : { shape: shape.shape }),
+        rows: e.rows.filter((r) => tables.has(r.table)),
+        coarse: e.coarse.filter((t) => tables.has(t)),
+        lastRead: e.lastRead.filter((x) => x.kind !== "sv" || !gone.has(x.target)),
+      },
+    ];
+  });
+}
+
+/**
+ * The slots a record names: its own, those whose `sv` it read, a `catalog` shape's. A record of
+ * several slots that holds rows or tables is a `sql` read's, which has the `sv` of each; one that
+ * holds an item's or a row's version last read has its slot.
+ */
+function slotsOf(e: ReadEntry): string[] {
+  return [
+    ...(e.slot === undefined ? [] : [e.slot]),
+    ...e.lastRead.filter((x) => x.kind === "sv").map((x) => x.target),
+    ...(e.slot === undefined && e.operation === "catalog" && e.shape !== undefined
+      ? (catalogShapeSlots(e.shape)?.slots ?? [])
+      : []),
+  ];
+}
+
+/**
+ * Writes reads into `read_log` and `read_log_rows`, in the order given, then their versions last
+ * read into `last_read`, in the order of their keys; nothing of a slot deleted whole since
+ * (`withoutDeletedSlots`).
+ */
+export async function writeReads(tx: Tx, made: readonly ReadEntry[]): Promise<void> {
+  if (made.length === 0) return;
+  const entries = await withoutDeletedSlots(tx, made);
   for (const e of entries) {
     await tx.query(
       `INSERT INTO read_log (read_id, actor, task, at, pos, operation, selfcheck, historical,

@@ -50,6 +50,7 @@ import {
   RuleEvaluationError,
 } from "../rules/index.ts";
 import { isKnownLiteralChecker, isKnownRulesetVersion } from "../rules/version.ts";
+import { catalogShapeWithout } from "../store/catalog-shape.ts";
 import { CONTRIBUTION, touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
@@ -2275,8 +2276,11 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await clearSlotBlocks(tx, c.by, c.slot, c.upto);
       return;
     case "slot_purge": {
+      // Locked before its read records are cleared: a record being written holds the slot's row until
+      // it is committed (audit/reads.ts `withoutDeletedSlots`), so it is among those cleared, and one
+      // written after this commits finds the slot deleted.
       const r = await tx.query<{ frozen_by: string | null }>(
-        "SELECT frozen_by FROM slots WHERE id = $1",
+        "SELECT frozen_by FROM slots WHERE id = $1 FOR UPDATE",
         [c.slot],
       );
       const row = r.rows[0];
@@ -2834,10 +2838,8 @@ export async function applyEvents(
  * records the slot when every candidate is in one: 07-scope-v1 §7). Their shape holds the opaque
  * IDs of the slots and tables read (`{level?, slots, tables}`), the only part of the record about
  * the slot. Judged by its `slots`: those of this slot only go whole (`whole`); the others keep their
- * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded). A
- * `draft` (an opaque draft ID) comes with a schema read of one slot only, which records its slot,
- * so it is never here; one that were would be a draft of this slot, and goes. `pending`'s and
- * `sources`' shapes hold no slot.
+ * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded;
+ * `catalogShapeWithout`). `pending`'s and `sources`' shapes hold no slot.
  */
 async function catalogShapes(
   tx: Tx,
@@ -2852,26 +2854,13 @@ async function catalogShapes(
   const whole: string[] = [];
   const rewritten: { read: string; shape: string }[] = [];
   for (const x of r.rows) {
-    let v: unknown;
-    try {
-      v = JSON.parse(x.shape);
-    } catch {
-      continue;
-    }
-    if (v === null || typeof v !== "object" || Array.isArray(v)) continue;
-    const { slots: ss, tables: ts, draft: _draft, ...rest } = v as Record<string, unknown>;
-    if (!Array.isArray(ss) || !Array.isArray(ts) || !ss.includes(slot)) continue;
-    const others = ss.filter((s) => s !== slot);
-    if (others.length === 0) whole.push(x.read_id);
-    else
-      rewritten.push({
-        read: x.read_id,
-        shape: canonicalize({
-          ...rest,
-          slots: others,
-          tables: ts.filter((t) => !gone.has(t as string)),
-        } as JsonValue),
-      });
+    const left = catalogShapeWithout(
+      x.shape,
+      (one) => one === slot,
+      (t) => gone.has(t),
+    );
+    if (left === "whole") whole.push(x.read_id);
+    else if (left !== undefined) rewritten.push({ read: x.read_id, shape: left.shape });
   }
   return { whole, rewritten };
 }
