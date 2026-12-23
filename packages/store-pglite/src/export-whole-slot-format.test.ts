@@ -14,12 +14,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  cancelDeletion,
   cancelSlotDeletion,
+  confirmDeletion,
   confirmSlotDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   executeSlotDeletion,
   importIntoStaging,
+  previewDeletion,
   previewSlotDeletion,
   readTail,
   schemaDraft,
@@ -205,6 +209,49 @@ describe("the event format of an export with a whole slot's deletion", () => {
       const last = manifestOf(await exported({ afterSeq: done }));
       // It lists the deletion, whose events the segments before it hold.
       expect([last.event_format, last.slot_deletions.length]).toEqual([1, 1]);
+    },
+    T,
+  );
+});
+
+describe("the event format of an export with deletions by source data only", () => {
+  /** A row written with evidence, whose source is confirmed for deletion: the deletion's ID. */
+  const bySource = async (said: string): Promise<string> => {
+    await write(live.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: said }],
+      ops: [{ intent: "insert", table: "home.lunches", set: { what: said } }],
+    });
+    const [source] = (
+      await live.store.read((tx) =>
+        tx.query<{ id: string }>("SELECT source_id AS id FROM sources ORDER BY seq DESC LIMIT 1"),
+      )
+    ).rows;
+    const { binding } = await previewDeletion(live.store, { sources: [source?.id as string] });
+    const r = await confirmDeletion(live.store, anchor, ctx(), { binding, handle: `dc_${said}` });
+    return r.deletion.id;
+  };
+
+  it(
+    "pending, withdrawn or carried out: not raised, so that 0.5 still takes the file",
+    async () => {
+      const formats = async () => [
+        manifestOf(await exported()).event_format,
+        manifestOf(await exported({ includePendingDeletion: true })).event_format,
+      ];
+      const none = await formats();
+      await bySource("soup at noon");
+      expect(await formats()).toEqual(none);
+      const id = await bySource("rice at one");
+      await cancelDeletion(live.store, anchor, ctx(), { id, request: { content: "cancel" } });
+      expect(await formats()).toEqual(none);
+      await executeDeletion(live.store, anchor, {
+        tenant: TENANT as never,
+        id: await bySource("noodles at two"),
+        now: now(),
+      } as never);
+      expect(await formats()).toEqual(none);
+      expect(none).toEqual([1, 1]);
     },
     T,
   );
