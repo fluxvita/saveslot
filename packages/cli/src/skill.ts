@@ -11,7 +11,8 @@
 // - A replacement leaves the old directory or the new one: the new one is written in a temporary
 //   directory beside it, the old one is renamed aside, the new one renamed into place, then the old
 //   one deleted; when the second rename fails the first is undone. The manifest is checked again
-//   just before the first rename. Temporary directories a crash left beside it are removed.
+//   just before the first rename. Temporary directories a crash left beside it are removed; one
+//   that cannot be is left for the next run.
 
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, readlink, rename, rm, writeFile } from "node:fs/promises";
@@ -262,7 +263,8 @@ const sideName = (kind: "new" | "old"): string =>
 
 /**
  * Removes the temporary directories beside the skill that a process no longer running left (a
- * crash): each holds a `SKILL.md` named saveslot, which a host would read as a second skill.
+ * crash): each holds a `SKILL.md` named saveslot, which a host would read as a second skill. One
+ * that cannot be removed (another user's, say) does not stop the command; the next run tries again.
  */
 async function clearSides(parent: string): Promise<void> {
   const names = await readdir(parent).catch(() => [] as string[]);
@@ -270,7 +272,8 @@ async function clearSides(parent: string): Promise<void> {
     const m = SIDE.exec(n);
     if (m === null || !processGone(Number(m[1]))) continue;
     const st = await lstat(join(parent, n)).catch(() => undefined);
-    if (st?.isDirectory()) await rm(join(parent, n), { recursive: true, force: true });
+    if (st?.isDirectory())
+      await rm(join(parent, n), { recursive: true, force: true }).catch(() => {});
   }
 }
 

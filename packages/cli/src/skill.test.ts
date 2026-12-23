@@ -3,6 +3,7 @@
 // directory as saveslot left it.
 
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_TOOLS, renderAgentRules } from "@fluxvita/saveslot-client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -222,6 +223,30 @@ describe("what a crash left beside it", () => {
     expect(readdirSync(parent).sort()).toEqual(
       [`.saveslot-skill-old-${process.pid}-0123456789ab`, ".saveslot-skill-mine"].sort(),
     );
+  });
+
+  it("one that cannot be removed stays and stops neither install nor uninstall", async () => {
+    const src = source();
+    const parent = temp();
+    const stuck = join(parent, ".saveslot-skill-old-2147483646-0123456789ab");
+    mkdirSync(join(stuck, "references"), { recursive: true });
+    writeFileSync(join(stuck, "references", "a.md"), "x");
+    // Its contents cannot be deleted by this user: rm fails with EACCES.
+    chmodSync(stuck, 0o500);
+    try {
+      const plan = await planInstall(join(parent, "saveslot"), src, "0.5.0");
+      await applyInstall(plan as Extract<typeof plan, { kind: "install" }>, "0.5.0");
+      expect(readdirSync(parent).sort()).toEqual([basename(stuck), "saveslot"].sort());
+      const remove = await planUninstall(join(parent, "saveslot"), false);
+      await applyUninstall(remove as Extract<typeof remove, { kind: "remove" }>, false);
+      expect(readdirSync(parent)).toEqual([basename(stuck)]);
+    } finally {
+      chmodSync(stuck, 0o700);
+    }
+    // Once it can be, the next run removes it.
+    const plan = await planInstall(join(parent, "saveslot"), src, "0.5.0");
+    await applyInstall(plan as Extract<typeof plan, { kind: "install" }>, "0.5.0");
+    expect(readdirSync(parent)).toEqual(["saveslot"]);
   });
 });
 
