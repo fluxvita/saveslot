@@ -34,6 +34,7 @@ import {
   openLocalTenant,
 } from "../local-tenant.ts";
 import { runOperation } from "../operations.ts";
+import { slotDeletedArtifacts } from "./affected.ts";
 import { CheckIntervals } from "./interval.ts";
 import {
   type ArtifactCall,
@@ -1046,4 +1047,193 @@ describe("a check with an incomplete conclusion across the slot's freezing: no h
         },
         T,
       );
+});
+
+describe("a slot frozen and its deletion cancelled while the call is under way: nothing worked out on the frozen slot is stored or answered (04-lifecycle §2)", () => {
+  /** Confirms the slot's whole deletion; its ID, for the cancellation. */
+  const freeze = async (slot: string): Promise<string> => {
+    const preview = await op("deletion_preview", { kind: "slot", slot_id: slot });
+    return (await op("delete", { confirm: preview.confirm })).deletion.id as string;
+  };
+  const cancel = (deletion: string) => op("slots.cancel_deletion", { deletion });
+
+  /**
+   * The store, the slot frozen before the call's read number `at` and the deletion cancelled before
+   * the call's `end`: its first write (the health's), or its read number `end`. Each once; `done`
+   * says both happened.
+   */
+  const across = (slot: string, at: number, end: "write" | number, failWrite = false) => {
+    let reads = 0;
+    let deletion: string | undefined;
+    let cancelled = false;
+    const thaw = async () => {
+      if (deletion === undefined || cancelled) return false;
+      cancelled = true;
+      await cancel(deletion);
+      return true;
+    };
+    const store = new Proxy(t.store, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target);
+        if (prop === "read")
+          return async (f: never) => {
+            const n = ++reads;
+            if (n === at) deletion = await freeze(slot);
+            if (n === end) await thaw();
+            return (v as (f: never) => unknown).call(target, f);
+          };
+        if (prop === "write")
+          return async (f: never) => {
+            if (end === "write" && (await thaw()) && failWrite)
+              throw Object.assign(new Error("injected"), { code: "57P01" });
+            return (v as (f: never) => unknown).call(target, f);
+          };
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as LocalTenant["store"];
+    return { store, done: () => cancelled };
+  };
+
+  /**
+   * The answer of `f` called first after the cancellation: the health stored is still what the
+   * freezing wrote, which a get's summary, read before its evaluation, gives.
+   */
+  const afterCancelling = async (id: string, f: () => Promise<unknown>) => {
+    await setStoredHealth(id, "source_removed");
+    return answer(f());
+  };
+
+  const CALLS = [
+    ["artifact.health", artifactHealth, {}],
+    ["artifact.evaluate", artifactEvaluate, {}],
+    ["artifact.evaluate with if_none_match", artifactEvaluate, { if_none_match: "none" }],
+    ["get with evaluate", artifactGet, { evaluate: true }],
+    ["get with check", artifactGet, { check: true }],
+    ["get with evaluate and check", artifactGet, { evaluate: true, check: true }],
+  ] as const;
+
+  for (const as of ["user", "connection"] as const)
+    for (const [what, f, params] of CALLS)
+      it(
+        `${what}, ${as}: frozen before its queries, cancelled before the health is written`,
+        async () => {
+          const name = `thaw_${as}_${what.replace(/\W+/g, "_")}`;
+          const slot = await slotWith(name, 1);
+          const made = (await artifactCreate(call(spend(name), { as }))) as Loose;
+          const id = made.artifact.id as string;
+          const p = { artifact: id, ...params };
+          const x = across(slot, 2, "write");
+          const r = await answer(f(call(p, { as, store: x.store })));
+          expect(x.done()).toBe(true);
+          expect(await storedHealth(id)).toBe("ok");
+          expect(r).toEqual(await afterCancelling(id, () => f(call(p, { as }))));
+        },
+        T,
+      );
+
+  it(
+    "frozen before the call, cancelled before the health is written: source_removed is not stored for the slot live again",
+    async () => {
+      const name = "thaw_from_frozen";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const id = made.artifact.id as string;
+      for (const [f, params] of [
+        [artifactHealth, {}],
+        [artifactGet, { evaluate: true, check: true }],
+      ] as const) {
+        const deletion = await freeze(slot);
+        expect(await storedHealth(id)).toBe("source_removed");
+        const p = { artifact: id, ...params };
+        const r = await answer(
+          f(call(p, { store: beforeWrite(async () => void (await cancel(deletion))) })),
+        );
+        expect(await storedHealth(id)).toBe("ok");
+        expect(r).toEqual(await afterCancelling(id, () => f(call(p))));
+      }
+    },
+    T,
+  );
+
+  it(
+    "the confirmation's marking landing after the cancellation: listed, the health of the slot live again left as it is",
+    async () => {
+      const name = "thaw_late_marking";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const id = made.artifact.id as string;
+      const mark = () => slotDeletedArtifacts(served(), slot, () => {});
+      const deletion = await freeze(slot);
+      await setStoredHealth(id, "ok");
+      const listed = await mark();
+      expect(listed.map((x) => x.id)).toEqual([id]);
+      expect(await storedHealth(id)).toBe("source_removed");
+      await cancel(deletion);
+      await setStoredHealth(id, "ok");
+      expect(await mark()).toEqual(listed);
+      expect(await storedHealth(id)).toBe("ok");
+    },
+    T,
+  );
+
+  it(
+    "the health write failing once the deletion is cancelled: answered from the slot live again",
+    async () => {
+      const name = "thaw_write_fails";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const p = { artifact: made.artifact.id };
+      const x = across(slot, 2, "write", true);
+      const r = await answer(artifactHealth(call(p, { store: x.store })));
+      expect(x.done()).toBe(true);
+      expect(r).toEqual({ health: "ok" });
+      expect(await storedHealth(made.artifact.id)).toBe("ok");
+    },
+    T,
+  );
+
+  it(
+    "an evaluation that writes no health (an older revision), cancelled before the slot is read again",
+    async () => {
+      const name = "thaw_old_revision";
+      const slot = await slotWith(name, 1);
+      const as = "connection" as const;
+      const made = (await artifactCreate(call(spend(name), { as }))) as Loose;
+      const id = made.artifact.id as string;
+      const spec = { ...spend(name).spec, title: "Second" };
+      await artifactUpdate(call({ artifact: id, base_rev: made.artifact.rev_token, spec }, { as }));
+      const p = { artifact: id, rev: 1, evaluate: true };
+      // Its reads: the Artifact, its revisions, the query, then the slot again.
+      const x = across(slot, 3, 4);
+      const r = (await answer(artifactGet(call(p, { as, store: x.store })))) as Loose;
+      expect(x.done()).toBe(true);
+      expect(r.evaluation.queries.total.status).toBe("ok");
+      expect(r).toEqual(await answer(artifactGet(call(p, { as }))));
+    },
+    T,
+  );
+
+  it(
+    "a slot frozen and cancelled once before: the later round is told apart from the earlier one",
+    async () => {
+      const name = "thaw_second_round";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const id = made.artifact.id as string;
+      for (const [f, params] of [
+        [artifactHealth, {}],
+        [artifactGet, { evaluate: true, check: true }],
+      ] as const) {
+        await cancel(await freeze(slot));
+        await setStoredHealth(id, "ok");
+        const p = { artifact: id, ...params };
+        const x = across(slot, 2, "write");
+        const r = await answer(f(call(p, { store: x.store })));
+        expect(x.done()).toBe(true);
+        expect(await storedHealth(id)).toBe("ok");
+        expect(r).toEqual(await afterCancelling(id, () => f(call(p))));
+      }
+    },
+    T,
+  );
 });

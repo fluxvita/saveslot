@@ -21,7 +21,7 @@
 |---|---|
 | `artifact.delete` | 删除 Artifact 与它的全部修订；它的幂等记录保留到窗口结束，重试不会再做一次；不动 slot 数据；记进 Artifact 删除登记（下面），恢复备份不让它回来 |
 | 引用的 slot 被移除 | **保留**，健康状态为 `source_removed`（§3） |
-| 引用的 slot 被整个删除（[`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)「整个 slot 的删除」） | **保留**；Spec 不在级联里。确认之后（宽限期内与执行后）照 slot 已被移除答，同 §3：每个调用方拿到的应答宽限期内与执行后相同，不从 Artifact 这一侧带出这项删除还能撤回。宽限期内撤回的删除不改 Artifact；撤回之后下一次求值或健康检查照常，在那之前存着的健康状态仍是最近一次结论（[`../04-contract.md`](../04-contract.md) §18 `ArtifactSummary.health`） |
+| 引用的 slot 被整个删除（[`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)「整个 slot 的删除」） | **保留**；Spec 不在级联里。确认之后（宽限期内与执行后）照 slot 已被移除答，同 §3：每个调用方拿到的应答宽限期内与执行后相同，不从 Artifact 这一侧带出这项删除还能撤回。宽限期内撤回的删除不改 Artifact；撤回之后下一次求值或健康检查照常，在那之前存着的健康状态仍是最近一次结论（[`../04-contract.md`](../04-contract.md) §18 `ArtifactSummary.health`）。求值或健康检查在最后一次看 slot 时，发现它冻结过、又恢复可用，就不存也不答这次得出的结论，重新做一遍。在那一次之后才提交的撤回，不改变这次的回答（slot 已移除）与存下的状态，下一次求值或健康检查照常。保存时的试跑（[`01-spec-format.md`](01-spec-format.md) §6）不重做：试跑时 slot 正冻结着，保存可能以 `validation_failed` 被拒；什么都没有存，撤回之后再发一次照常判断 |
 | 租户删除 | 随租户库删除 |
 | 租户从备份恢复 | 应用层存储随租户库还原到备份时的样子，恢复流程再按 Artifact 删除登记把备份之后删掉的 Artifact 删一次（下面）。所以回来的只是备份之后没删过的 Artifact，回到备份时的修订；恢复的输出只列出它们（[`../02-architecture.md`](../02-architecture.md) §8） |
 | 隐私删除 | 不动；Spec 正文不在级联范围内，旧修订保留原文（§4） |
