@@ -409,7 +409,7 @@ saveslot 追加一条"删除已确认"事件，它是这次操作的头事件。
 
 **同样的内容再写一次。** saveslot 认不出来。墓碑里不存任何由内容算出的值，所以没法按内容比对。这是"删除后无从比对"的代价。
 
-**删除整个账号。** 第一版没有这个操作（删除整个 slot 有，见第 12 节）。逐条隐私删除做不到这件事：事件头和元数据块按设计永远留着。本机模式下，删掉数据目录和配置目录就是全部；云服务上线之前必须把它定义清楚，要回答的问题列在 [`../spec/08-open-questions.md`](../spec/08-open-questions.md)「租户整体删除」。
+**删除整个账号。** 逐条隐私删除做不到这件事：事件头和元数据块按设计永远留着；删除整个 slot（第 12 节）是另一个操作，只删一个 slot。服务器模式下，运维用 `saveslot server tenant delete` 删掉一个账户和它的全部数据（第 13 章第 3 节）：发起之后它的登录和连接立即停用，宽限期（缺省 7 天，至多 21 天）里可以撤回；到期由服务器自己删掉，从发起起 30 天之内删完，只留一条不记账户和用户的最小记录。本机模式下，删掉数据目录和配置目录就是全部。删什么、留什么，见 [`../spec/02-architecture.md`](../spec/02-architecture.md) §9「删除整个租户（服务器模式）」。
 
 ## 9. 恢复备份时，删掉的东西不能回来
 
@@ -534,7 +534,7 @@ saveslot 追加一条"删除已确认"事件，它是这次操作的头事件。
 | 删除与前提：什么时候带上、什么时候撤掉"前提已变" | [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md)「写入的前提」 |
 | 带来源键的行：删除时键怎么处理、为什么会再同步进来 | [`../spec/03-data-model/04-write-and-read.md`](../spec/03-data-model/04-write-and-read.md)「按来源键写入」 |
 | 删除整个 slot：流程、宽限期、删什么留什么、删除登记 | [`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion.md)「整个 slot 的删除」「删除登记」 |
-| 租户整体删除（未定） | [`../spec/08-open-questions.md`](../spec/08-open-questions.md)「租户整体删除」 |
+| 删除整个租户（服务器模式） | [`../spec/02-architecture.md`](../spec/02-architecture.md) §9「删除整个租户（服务器模式）」 |
 | 引用与"挡不挡删除" | [`../spec/03-data-model/09-references-conflict-sync.md`](../spec/03-data-model/09-references-conflict-sync.md)「引用：强与弱」 |
 | 内容块、不留由内容算出的值 | [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md)「完整性与溯源」 |
 | 删除类事件的形状、删除后留下了什么 | [`../spec/09-event-format.md`](../spec/09-event-format.md) 第 4.4、5.9、9 节 |

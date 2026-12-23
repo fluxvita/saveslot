@@ -5,7 +5,14 @@
 // sentence, "the saveslot service", and "saveslot service:" only as the label of a status line.
 
 import type { HealthBody } from "@fluxvita/saveslot-server";
-import type { HandleKeyFileError, RestoreErrorCode } from "@fluxvita/saveslot-service";
+import type {
+  DeletionInProgress as DeletionInProgressText,
+  DeletionPreview as DeletionPreviewText,
+  DeletionResidue as DeletionResidueText,
+  DeletionStatus as DeletionStatusText,
+  HandleKeyFileError,
+  RestoreErrorCode,
+} from "@fluxvita/saveslot-service";
 import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { OverdueDeletion } from "./probes.ts";
@@ -166,6 +173,84 @@ const restoreOtherBackup = (beforeWriting: boolean): string =>
   beforeWriting
     ? "Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore"
     : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`;
+
+/** What a deletion done after the former server was declared gone says of it. */
+const DECLARED_GONE =
+  "the operator declared the database server the tenant's databases were on gone for good, and the server in use has none of them. It is not known whether saveslot had dropped all of them on the former one, and its clean-up was not run there.";
+const DECLARED_MOVED =
+  "The operator declared the database server the tenant's databases were on gone for good; saveslot found them on the server in use, and after the deletion's drop none of them is left there.";
+
+/** What a deletion done says of the tenant's databases, but where the former server was declared gone. */
+const DATABASES_GONE =
+  "The tenant's database was there when the deletion started; after the deletion's drop, none of the tenant's databases is left on its server.";
+const DATABASE_MISSING_AT_START =
+  "The tenant's database was not there when the deletion started (--database-missing); what became of it is not known to saveslot.";
+const CREATION_UNFINISHED = "The tenant's creation had not finished when the deletion started";
+const FOUND_AT_THE_DROP =
+  "If a database of the tenant's name was on its server at the deletion's drop, it was dropped too.";
+/**
+ * Only what is recorded: the storage as it was at the start (`noMeta`, `prior`) and what the drop
+ * leaves, not who dropped a database (another may have, before the drop). A record that does not say
+ * how the storage was has nothing said of it.
+ */
+const databasesOf = (d: {
+  readonly declared?: "gone" | "moved";
+  readonly noMeta?: boolean;
+  readonly prior?: "creating" | "active";
+}) => [
+  ...(d.prior === "creating"
+    ? [
+        d.noMeta === true
+          ? `${CREATION_UNFINISHED}, and it had no storage.`
+          : `${CREATION_UNFINISHED}.`,
+      ]
+    : d.noMeta === true
+      ? [DATABASE_MISSING_AT_START]
+      : []),
+  ...(d.declared === "moved" ? [DECLARED_MOVED] : []),
+  ...(d.declared !== undefined || d.noMeta === undefined
+    ? []
+    : [d.noMeta ? FOUND_AT_THE_DROP : DATABASES_GONE]),
+];
+
+/** Why a deletion waits at its next step, and what it waits for. */
+const deletionWaits = (d: DeletionInProgressText): string => {
+  const at =
+    d.state === "deleting" ? "when the server was last started" : "when its deletion began";
+  switch (d.waiting) {
+    case "other_server":
+      return ` (other_server: the cell is on another database server than the one recorded ${at}; ${
+        d.state === "deleting"
+          ? "put the cell's address back, or, if the change is meant, stop and start the servers"
+          : d.declared === "gone"
+            ? "you declared that one gone; the servers look at the one they were last started on, and finish the rest"
+            : "the tenant's databases there are not known to be dropped, and it waits until the cell's address is put back, or, once that server is gone for good, until you start the deletion again with --database-missing"
+      })`;
+    case "databases_unrecognized":
+      return " (databases_unrecognized: the database server its databases were on was declared gone, and the server in use has databases of the tenant's name that are not known to be this tenant's under this deletion; nothing was dropped: look at them, and drop them there by hand if they are the tenant's; the deletion then goes on by itself)";
+    case "identity_unreadable":
+      return " (identity_unreadable: saveslot's role may no longer read the database server's system identifier, by which the server was recorded; grant it EXECUTE on pg_control_system() again, in the cell's maintenance database and in the tenant's, and the deletion goes on by itself)";
+    default:
+      return "";
+  }
+};
+
+/** Where a deletion not done and not withdrawn is, with why it waits and whether it is overdue. */
+const deletionState = (d: DeletionInProgressText): string => {
+  const state =
+    d.state === "deleting"
+      ? `in its grace period${d.waiting === undefined ? "" : ", past its due time"}${deletionWaits(d)}`
+      : d.state === "purging"
+        ? `being carried out${deletionWaits(d)}`
+        : `waiting to be confirmed (${d.reason ?? "freeze_missing"}: ${
+            d.reason === "database_missing"
+              ? "the tenant's database is not there; an operator is to see to it"
+              : d.reason === "withdrawal_pending"
+                ? "the withdrawal is recorded; the servers finish it"
+                : "start it again to carry it out"
+          })`;
+  return `${state}${d.overdue ? ", overdue" : ""}${d.noMeta === true ? ", started without the tenant's storage" : ""}`;
+};
 
 export const TEXTS = {
   initDone: (home: string) =>
@@ -448,7 +533,7 @@ export const TEXTS = {
   // variable, never its value: a connection URL may hold a password.
   server: {
     usage:
-      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all",
+      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete",
     webUsage: "usage: saveslot server web revoke-all",
     webRevoked: (sessions: number, codes: number) =>
       `Voided ${sessions} web ${sessions === 1 ? "session" : "sessions"} and ${codes} one-time ${codes === 1 ? "code" : "codes"} of the web viewer`,
@@ -467,6 +552,8 @@ export const TEXTS = {
       `Disabled the account ${subject} of ${issuer}: every credential of its tenant is refused until it is enabled again; nothing was revoked`,
     externalEnabled: (issuer: string, subject: string) =>
       `Enabled the account ${subject} of ${issuer}: its credentials authenticate again as they were`,
+    externalTenantDeleting: (issuer: string, subject: string) =>
+      `error: the tenant of the account ${subject} of ${issuer} is being deleted: withdraw the deletion first (saveslot server tenant delete --cancel <deletion>); nothing was done`,
     externalUnknown: (issuer: string, subject: string) =>
       `error: there is no account ${subject} of ${issuer} (it has not signed in here yet, or the issuer is another). Nothing was done`,
     noPasswordSource:
@@ -486,6 +573,137 @@ export const TEXTS = {
       }. Nothing was done`,
     /** What a refusal says was left: nothing, or (`init --user`, after its tables) the account only. */
     nothingDone: "nothing was done",
+    tenantUsage:
+      "usage: saveslot server tenant delete --tenant <tenant> | --user <name> | --subject <account ID> [--issuer <issuer>] [--preview] [--grace <seconds>] [--yes] [--database-missing] | --cancel <deletion> | --status <deletion or tenant> | --list; --grace is 0 to 1814400",
+    tenantUserExternal:
+      "error: with the external login configured, there are no local account names: name the account with --subject <account ID> [--issuer <issuer>], or the tenant with --tenant; nothing was done",
+    tenantLockHeld:
+      "error: a restore or an upgrade of the control database holds the server lock alone; try again once it is done. Nothing was done",
+    tenantDeleteRefused: (
+      code: "not_found" | "refused" | "unavailable",
+      why: string | undefined,
+    ): string => {
+      if (code === "not_found") {
+        return "error: no such tenant, account or deletion here; nothing was done";
+      }
+      switch (why) {
+        case "deleted":
+          return "error: the tenant was deleted already; nothing was done";
+        case "database_missing":
+          return "error: the tenant's database is not there. Once you are sure it will not come back (no backup to put back, not moved elsewhere), run the command again with --database-missing. Nothing was done";
+        case "database_present":
+          return "error: --database-missing was given, but the tenant's database is there; nothing was done";
+        case "purging":
+          return "error: the deletion is being carried out: it can no longer be withdrawn";
+        case "completed":
+          return "error: the deletion is done: there is nothing to withdraw";
+        case "withdrawn":
+          return "error: the deletion was withdrawn already";
+        case "unreachable":
+          return "error: the tenant's database cannot be reached now; try again later. Nothing was done";
+        default:
+          return "error: the tenant is being created or imported into; try again shortly. Nothing was done";
+      }
+    },
+    tenantNeedsYes:
+      "error: starting a deletion asks for a confirmation, and there is no terminal to ask on: pass --yes. Nothing was done",
+    tenantExportFirst:
+      "During the grace period every credential of the tenant is refused, so its data cannot be exported: export it first if it is wanted.",
+    tenantAsk: "Start the deletion? [y/N] ",
+    tenantAskMissing:
+      "Is the database server this tenant's databases were on gone for good? [y/N] ",
+    tenantDeclaredMissing: (deletion: string) =>
+      `Recorded for deletion ${deletion}: you declare that the database server the tenant's databases were on is gone for good. If a copy of it, or its backups, may still exist, delete the tenant there yourself.`,
+    tenantMissingNotTaken: (d: DeletionInProgressText) =>
+      `--database-missing was not taken: it is, for a deletion in progress, only while it waits at other_server. This one is ${deletionState(d)}.`,
+    tenantNoTenant:
+      "Done: the account had no tenant. Its web logins and the account are deleted; there is no deletion number.",
+    tenantInProgress: (deletion: string, dueAt: string, graceGiven: boolean) =>
+      `A deletion is in progress already: ${deletion}, due at ${dueAt}.${graceGiven ? " The --grace given does not change it: withdraw it and start again for another." : ""}`,
+    tenantStarted: (deletion: string, dueAt: string, replaced: string | undefined) =>
+      [
+        `Started deletion ${deletion}, due at ${dueAt}. Keep this number: it is what the deletion is asked about and withdrawn by, and once it is done, the only way to its receipt.`,
+        ...(replaced === undefined
+          ? []
+          : [
+              `It replaces deletion ${replaced}, which was waiting to be confirmed (recorded as withdrawn).`,
+            ]),
+        "Until it is due, the tenant's credentials and logins are refused; withdraw it with saveslot server tenant delete --cancel <deletion>.",
+      ].join("\n"),
+    tenantCarriedOut: (
+      deletion: string,
+      done: {
+        readonly residue: DeletionResidueText;
+        readonly declared?: "gone" | "moved";
+        readonly noMeta?: boolean;
+        readonly prior?: "creating" | "active";
+      },
+    ) =>
+      [
+        done.residue === "not_run"
+          ? `Deletion ${deletion} is done: ${DECLARED_GONE}`
+          : `Deletion ${deletion} is done.`,
+        ...(typeof done.residue === "string"
+          ? []
+          : [
+              `The instance's clean-up of its write-ahead log was not done (missing: ${done.residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.`,
+            ]),
+        ...databasesOf(done),
+      ].join(" "),
+    tenantLeftToServers: (deletion: string) =>
+      `Deletion ${deletion} is being carried out; the running servers finish what is left (see --status).`,
+    tenantNotInUse: (deletion: string) =>
+      `Nothing was looked at or dropped for deletion ${deletion}: SAVESLOT_CELL_DATABASE_URL here leads to another database server than the one the servers were last started on. Run the command with the servers' own settings, or, if the address is new, stop and start the servers on it first; they then finish what is left.`,
+    tenantWithdrawn: (deletion: string, tenant: string) =>
+      `Withdrew deletion ${deletion}: tenant ${tenant} is as it was before the deletion started.`,
+    tenantWithdrawalPending: (deletion: string, tenant: string) =>
+      `Recorded the withdrawal of deletion ${deletion} of tenant ${tenant}: it will not be carried out. The tenant's database cannot be reached now, so its freeze is cleared once it can; the servers do that themselves.`,
+    tenantPreviewNoTenant:
+      "The account has no tenant: starting the deletion deletes its web logins and the account at once, with no grace period.",
+    tenantPreview: (p: Extract<DeletionPreviewText, { kind: "tenant" }>) =>
+      [
+        `Tenant ${p.tenant}`,
+        ...(p.inProgress === undefined
+          ? [`Due at: ${p.dueAt}`]
+          : [`A deletion is in progress: ${p.inProgress.deletion}, due at ${p.inProgress.dueAt}`]),
+        p.database === "present"
+          ? `Slots: ${p.slots ?? "?"}; storage: ${p.bytes ?? "?"} bytes; connections: ${p.connections ?? "?"}`
+          : p.database === "missing"
+            ? "Its database is not there: the slots and the storage cannot be given."
+            : "Its database cannot be reached now: the slots and the storage cannot be given.",
+        `Privacy deletions falling due in the grace period (carried out at once after a withdrawal): ${p.privacyDeletions}`,
+        `Whole-slot deletions falling due in the grace period (carried out at once after a withdrawal): ${p.slotDeletions}`,
+        ...(p.inProgress?.declarable === true
+          ? []
+          : ["Export first if the data is wanted: it cannot be exported in the grace period."]),
+        "Not deleted: copies outside saveslot (files the user exported, connectors and other systems, the account system's own records, your backups). Copies in backups go when the backups' retention period ends.",
+      ].join("\n"),
+    tenantNoDeletions: "No tenant is being deleted.",
+    tenantListed: (d: DeletionInProgressText) =>
+      `${d.deletion}  ${d.tenant}  ${deletionState(d)}  started ${d.startedAt}  due ${d.dueAt}`,
+    tenantStatus: (s: DeletionStatusText): string => {
+      switch (s.state) {
+        case "completed":
+          return [
+            `Deletion ${s.deletion} of tenant ${s.tenant}: done`,
+            `Started: ${s.startedAt}; completed: ${s.completedAt}`,
+            ...databasesOf(s),
+            s.residue === "not_run"
+              ? `Declared: ${DECLARED_GONE}`
+              : s.residue === "done"
+                ? "saveslot's storage no longer holds the tenant; the instance's clean-up was run (checkpoints and a switch to a new write-ahead log segment). Segments a replication slot, wal_keep_size or archiving keeps still hold the tenant until they let them go."
+                : `saveslot's storage no longer holds the tenant; the instance's write-ahead log was not cleaned up (missing: ${s.residue.join(", ")}) and holds it until the server recycles its old segments.`,
+            "Rows deleted from the control database stay in its free pages, write-ahead log and backups until those are cleaned up or expire; deleted files stay in the file system's free blocks; backups hold copies until their retention period ends.",
+          ].join("\n");
+        case "withdrawn":
+          return `Deletion ${s.deletion} of tenant ${s.tenant}: withdrawn at ${s.withdrawnAt}`;
+        default:
+          return [
+            `Deletion ${s.deletion} of tenant ${s.tenant}: ${deletionState(s)}`,
+            `Started: ${s.startedAt}; due: ${s.dueAt}`,
+          ].join("\n");
+      }
+    },
     initAccountNotMade:
       "the handle key file and the control database's tables are in place, the account was not made: run saveslot server init --user again",
     passwordsDiffer: (after: string) => `error: the two entries differed each time; ${after}`,
@@ -501,6 +719,7 @@ export const TEXTS = {
           bad_password: "the password is not one an account can have: 8 to 1024 characters",
           name_taken: `an account named ${JSON.stringify(name)} is there already`,
           unknown_user: `there is no account named ${JSON.stringify(name)}`,
+          tenant_deleting: `the tenant of the account ${JSON.stringify(name)} is being deleted: withdraw the deletion first (saveslot server tenant delete --cancel <deletion>)`,
         }[code] ?? "the account operation was refused"
       }; ${after}`,
     userAdded: (name: string, tenant: string) => `Added the account ${name} · tenant ${tenant}`,
@@ -623,16 +842,25 @@ export const TEXTS = {
     upgradeFailed: (step: string | undefined, sqlState: string | undefined) =>
       `error: upgrading a tenant's storage format failed${step !== undefined ? ` at step ${step}` : ""}${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}, and the command stopped there. That step was undone; the steps before it stay done. The database's own message is not shown, since it may quote what the store holds; its SQLSTATE says what went wrong (53100: the disk is full). Deal with that, then run the command again: the upgrade goes on from that step. Without a SQLSTATE, the step failed in saveslot itself: this version cannot upgrade the store; report it.`,
     restoreTenantRefused: (
-      code: "unknown_tenant" | "tenant_not_active" | "database_locale",
+      code:
+        | "unknown_tenant"
+        | "tenant_not_active"
+        | "database_locale"
+        | "tenant_deleted"
+        | "tenant_deleting",
       database?: string,
       owner?: string,
       restoreBegun = false,
     ) =>
       code === "unknown_tenant"
         ? "error: the tenant directory has no such tenant; nothing was done"
-        : code === "tenant_not_active"
-          ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
-          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with${restoreBegun ? `. ${RESTORE_BEGUN}` : "; nothing was done"}. Drop it, make it again as saveslot does and ${restoreBegun ? `${SAME_BACKUP}, not another one, into it` : "put the backup back into it"}: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
+        : code === "tenant_deleted"
+          ? "error: the tenant was deleted: a backup put back does not bring it back; nothing was done"
+          : code === "tenant_deleting"
+            ? "error: the tenant is being deleted (in its grace period or being carried out): it is not restored; nothing was done"
+            : code === "tenant_not_active"
+              ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
+              : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with${restoreBegun ? `. ${RESTORE_BEGUN}` : "; nothing was done"}. Drop it, make it again as saveslot does and ${restoreBegun ? `${SAME_BACKUP}, not another one, into it` : "put the backup back into it"}: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
     restoreFlowRefusedBase: (
       code: RestoreErrorCode,
       deletions: readonly string[],

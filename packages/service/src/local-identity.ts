@@ -63,7 +63,7 @@ import {
   verifyLocalPassword,
 } from "./local-passwords.ts";
 import { voidLoginGrants } from "./oauth-store.ts";
-import { type ControlDb, isInstant } from "./server-control-plane.ts";
+import { type ControlDb, FROZEN_STATES, isInstant, ownerFrozen } from "./server-control-plane.ts";
 
 /**
  * The login state's cookie: `__Host-` when the service is on HTTPS (05 «`POST /account/login`»), so
@@ -171,7 +171,9 @@ export class LocalIdentity implements IdentityProvider {
     const r = await this.#db.read((tx) =>
       tx.query<{ id: string; user_id: string; name: string; expires_at: string }>(
         `SELECT l.id, l.user_id, a.name, l.expires_at FROM web_logins l JOIN accounts a ON a.id = l.user_id
-           WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND a.state = 'active'`,
+           WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND a.state = 'active'
+             AND NOT EXISTS (SELECT 1 FROM tenants t
+                               WHERE t.owner = l.user_id AND t.state IN ${FROZEN_STATES})`,
         [hashOf(cookie), new Date(this.#now()).toISOString()],
       ),
     );
@@ -225,6 +227,11 @@ export class LocalIdentity implements IdentityProvider {
         throw new UserSessionError("account_inactive", "the account is not active");
       }
       if (account !== "active") throw ended;
+      // A tenant frozen by a whole tenant's deletion: as a disabled account, from any source, so a
+      // refresh refused keeps its grant for after a withdrawal (02-architecture §12 «Identity provider»).
+      if (await ownerFrozen(tx, user)) {
+        throw new UserSessionError("account_inactive", "the account's tenant is being deleted");
+      }
       if ("login" in from) {
         const l = await tx.query(
           "SELECT 1 FROM web_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3 FOR SHARE",
@@ -254,6 +261,10 @@ export class LocalIdentity implements IdentityProvider {
         throw new UserSessionError("account_inactive", "the account is not active");
       }
       if (account !== "active") throw ended;
+      // A tenant frozen by a whole tenant's deletion: nothing issued from a login (02-architecture §9).
+      if (await ownerFrozen(tx, user)) {
+        throw new UserSessionError("account_inactive", "the account's tenant is being deleted");
+      }
       const l = await tx.query(
         "SELECT 1 FROM web_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3 FOR SHARE",
         [login, user, now],
@@ -325,6 +336,8 @@ export class LocalIdentity implements IdentityProvider {
     // password change or a disable since then answers as a wrong password, and writes nothing.
     const written = await this.#db.write(async (tx) => {
       if (!(await lockActiveAccount(tx, account.user, account.passwordHash))) return false;
+      // Its tenant frozen by a whole tenant's deletion: as a wrong password (05-surfaces).
+      if (await ownerFrozen(tx, account.user)) return false;
       await tx.query(
         "INSERT INTO web_logins (id, cookie_hash, user_id, expires_at) VALUES ($1, $2, $3, $4)",
         [

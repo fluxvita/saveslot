@@ -27,6 +27,7 @@ import {
   type RevokedOAuth,
   revokeServerConnection,
 } from "./server-connections.ts";
+import { ControlPlaneError } from "./server-control-plane.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "./tenant-pool.ts";
 import type { WebSessions } from "./web-sessions.ts";
 
@@ -112,7 +113,7 @@ export function poolContractError(e: unknown): unknown {
         retry_after: BUSY_RETRY_AFTER,
       });
     }
-    if (e.code === "pool_full" || e.code === "open_failed") {
+    if (e.code === "pool_full" || e.code === "open_failed" || e.code === "tenant_deleting") {
       return new ContractError("unavailable", "no connection for the tenant is free yet", {
         reason: "busy",
         retry_after: BUSY_RETRY_AFTER,
@@ -175,6 +176,14 @@ function servedTenant(
           ctx,
           params,
           via: "token",
+        }).catch((e: unknown) => {
+          // Frozen by a whole tenant's deletion since the request was authenticated: as there.
+          if (e instanceof ControlPlaneError && e.code === "tenant_frozen") {
+            throw new ContractError("unauthenticated", "the account is disabled", {
+              reason: "account_disabled",
+            });
+          }
+          throw e;
         }),
       revoke: (ctx, id, after) =>
         revokeServerConnection({

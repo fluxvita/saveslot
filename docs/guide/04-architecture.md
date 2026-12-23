@@ -60,7 +60,7 @@ The rules the kernel holds are called **kernel invariants**. There are 14 of the
 
 | # | What it guarantees |
 |---|---|
-| K1 | The log is append-only. Each event has an event header and content; event headers are chained and are never deleted or modified, and hold no value computed from user content; content is stored in blocks, and only a deletion can clear a block, as a whole |
+| K1 | The log is append-only. Each event has an event header and content; event headers are chained and are never deleted or modified, and hold no value computed from user content; content is stored in blocks, and only a deletion can clear a block, as a whole. This holds for a tenant that exists: deleting a whole tenant (server mode) means the log no longer exists, not that it is modified |
 | K3 | Tables can be changed only by `apply`; every change corresponds to one log event and is committed in the same transaction. Writes within each tenant are serial |
 | K12 | The log is the only source of truth. Everything in storage falls into one of three classes (fact, materialized state, local runtime state); replaying the log from an empty database yields tables that match the live ones row for row (chapter 3) |
 | K13 | A write happens exactly once. When the same request is sent again (for example the network drops and the client retries), it is recorded only once, and the original result is returned on the resend (chapter 5) |

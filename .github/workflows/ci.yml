@@ -368,8 +368,22 @@ jobs:
           --health-timeout 5s
           --health-retries 20
           --shm-size 1g
+      # Another server, for the tests of a cell whose address comes to lead to another one.
+      postgres-second:
+        image: postgres:18.7
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
+      SAVESLOT_TEST_POSTGRES_URL_2: postgres://postgres@localhost:5433/postgres
       # The previous releases the tests against one run with, one per release line, each pinned
       # by version and installed in a directory of its own (SAVESLOT_TEST_PREVIOUS_<major>_<minor>).
       # Each line's tests check the upgrade kind from that line (02-architecture §8 «Each

@@ -14,7 +14,7 @@
 import type { SqlValue } from "@fluxvita/saveslot-kernel";
 import { PostgresBackend } from "../backend.ts";
 import type { PostgresCell } from "../connection.ts";
-import { cellFromEnv, sqlOn, testDatabase } from "./server.fixture.ts";
+import { cellFromEnv, cellOf, sqlOn, testDatabase } from "./server.fixture.ts";
 
 export { cellOf } from "./server.fixture.ts";
 
@@ -30,6 +30,24 @@ export function testCell(): PostgresCell | undefined {
   // Straight to stderr: what a file writes to the console while it is collected is not shown.
   process.stderr.write(
     "skipped: the tests against PostgreSQL (SAVESLOT_TEST_POSTGRES_URL names no server to run them on)\n",
+  );
+  return undefined;
+}
+
+/**
+ * Another server than the cell's, for the tests of a cell whose address comes to lead to another:
+ * SAVESLOT_TEST_POSTGRES_URL_2 names it, as SAVESLOT_TEST_POSTGRES_URL does the first. Undefined
+ * without it; an error in CI's run on PostgreSQL, which must not pass by skipping them. The tests
+ * make nothing on it.
+ */
+export function secondCell(): PostgresCell | undefined {
+  const url = process.env["SAVESLOT_TEST_POSTGRES_URL_2"];
+  if (url !== undefined && url !== "") return cellOf(url);
+  if (process.env["SAVESLOT_TEST_POSTGRES_REQUIRED"] === "1" && process.env["CI"] === "true") {
+    throw new Error("SAVESLOT_TEST_POSTGRES_URL_2 names no second server, which CI is to have");
+  }
+  process.stderr.write(
+    "skipped: the tests on two PostgreSQL servers (SAVESLOT_TEST_POSTGRES_URL_2 names no second one)\n",
   );
   return undefined;
 }

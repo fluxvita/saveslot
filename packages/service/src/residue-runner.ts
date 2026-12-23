@@ -184,6 +184,21 @@ export class ResidueRunner {
     try {
       return await this.#runOnce(tenant);
     } catch (e) {
+      // Frozen by a whole tenant's deletion: nothing runs for it (02-architecture §9 «Deleting a
+      // whole tenant (server mode)»). Not a fault: tried again later, as when another process holds
+      // it; withdrawn, it runs then, and deleted, it has nothing left to clean up.
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === "tenant_deleting") {
+        this.#later(tenant);
+        return { outcome: "busy" };
+      }
+      // Deleted whole since (a retry left from its freeze finds no directory row): nothing of it is
+      // left to clean up, nor to try again or to report.
+      if (code === "unknown_tenant") {
+        this.#forget(tenant);
+        return { outcome: "nothing" };
+      }
+      this.#lockDelay.delete(tenant);
       this.#logFailed(tenant, e);
       this.#failed(tenant, await this.#fromOf(tenant));
       return { outcome: "failed" };
@@ -199,14 +214,10 @@ export class ResidueRunner {
     const release = this.#o.tryLock === undefined ? undefined : await this.#o.tryLock(tenant);
     if (this.#o.tryLock !== undefined && release === undefined) {
       // Held by another process (or by a tenant whose key it shares): that one runs; this one is
-      // tried again, a waiting retry kept as it is.
-      if (!this.#retries.has(tenant)) {
-        this.#lockDelay.set(tenant, nextRetryDelay(this.#lockDelay.get(tenant) ?? null));
-        this.#again(tenant, later(this.#o.now(), this.#lockDelay.get(tenant) as number));
-      }
+      // tried again.
+      this.#later(tenant);
       return { outcome: "busy" };
     }
-    this.#lockDelay.delete(tenant);
     this.#retries.get(tenant)?.cancel();
     this.#retries.delete(tenant);
     try {
@@ -219,6 +230,7 @@ export class ResidueRunner {
           signal: this.#stop.signal,
         }),
       );
+      this.#lockDelay.delete(tenant);
       if (r.outcome === "not_done") {
         this.#failDelay.delete(tenant);
         this.#from.set(tenant, r.fromSeq);
@@ -236,6 +248,23 @@ export class ResidueRunner {
       // outcome stands. This process's own runs are kept to one by `#running` (one runner a process).
       await release?.().catch((e: unknown) => this.#logFailed(tenant, e, "unlock"));
     }
+  }
+
+  /** Everything kept for `tenant`: its tombstones, its report, its back-offs and its retry. */
+  #forget(tenant: string): void {
+    this.#from.delete(tenant);
+    this.#notDone.delete(tenant);
+    this.#failDelay.delete(tenant);
+    this.#lockDelay.delete(tenant);
+    this.#retries.get(tenant)?.cancel();
+    this.#retries.delete(tenant);
+  }
+
+  /** Tried again after the back-off of a run not made now, a waiting retry kept as it is. */
+  #later(tenant: string): void {
+    if (this.#retries.has(tenant)) return;
+    this.#lockDelay.set(tenant, nextRetryDelay(this.#lockDelay.get(tenant) ?? null));
+    this.#again(tenant, later(this.#o.now(), this.#lockDelay.get(tenant) as number));
   }
 
   /** `residue_cleanup_failed`: the store's code and the SQLSTATE only, never the database's words. */

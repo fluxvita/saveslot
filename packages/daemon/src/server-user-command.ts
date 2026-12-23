@@ -28,6 +28,7 @@ import { parseArgs } from "node:util";
 import {
   addLocalUser,
   ControlPlaneError,
+  controlImportHolders,
   disableExternalUser,
   disableLocalUser,
   ExternalLoginError,
@@ -40,6 +41,7 @@ import {
   openExternalLogin,
   openLocalAccounts,
   type ServerControlPlane,
+  ServerTenantError,
   setLocalPassword,
   TableFormatError,
   tableFormats,
@@ -209,7 +211,14 @@ export async function readPassword(
 export async function openAccounts(
   db: ControlDatabase,
   io: Pick<ServerRestoreIO, "err" | "tableFormats">,
-): Promise<{ readonly control: ServerControlPlane; readonly accounts: LocalAccounts } | number> {
+): Promise<
+  | {
+      readonly db: ControlDatabase;
+      readonly control: ServerControlPlane;
+      readonly accounts: LocalAccounts;
+    }
+  | number
+> {
   // Every group's format first: older ones are upgraded by `server start` or `server init`, with
   // no server running, never here (02-architecture §8).
   const formats = tableFormats(io.tableFormats);
@@ -225,7 +234,7 @@ export async function openAccounts(
     return 5;
   }
   try {
-    return { control, accounts: await openLocalAccounts(db, { format: formats.accounts }) };
+    return { db, control, accounts: await openLocalAccounts(db, { format: formats.accounts }) };
   } catch (e) {
     if (e instanceof TableFormatError) return sayFormatRefused(e, io);
     if (!(e instanceof LocalAccountsError) || e.code !== "accounts_not_initialized") throw e;
@@ -245,22 +254,38 @@ export function accountRefused(
   return e.code === "unknown_user" ? 4 : 5;
 }
 
-/** Makes `name`'s account and its tenant in the configured cell. */
-export function addUser(
+/**
+ * Makes `name`'s account and its tenant in the configured cell, the tenant's steps under its holder
+ * lock (02-architecture §5 «Creating a tenant»): a whole tenant's deletion dropping a database holds
+ * it, so a tenant is not made again in a database just dropped.
+ */
+export async function addUser(
   config: ServerConfig,
-  opened: { readonly control: ServerControlPlane; readonly accounts: LocalAccounts },
+  opened: {
+    readonly db: ControlDatabase;
+    readonly control: ServerControlPlane;
+    readonly accounts: LocalAccounts;
+  },
   name: string,
   password: string,
-  io: Pick<ServerRestoreIO, "backend" | "now" | "err" | "formatUpgrade">,
+  io: Pick<ServerRestoreIO, "backend" | "now" | "err" | "formatUpgrade" | "openControl">,
 ) {
-  return addLocalUser(opened.accounts, {
+  const openControl = io.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
+  return await addLocalUser(opened.accounts, {
     control: opened.control,
+    holders: controlImportHolders({ db: opened.db, open: () => openControl(config.control) }),
     backend: io.backend ?? cellBackend(config, logLine(io), io.formatUpgrade),
     name,
     password,
     cell: config.cellName,
     cells: new Set([config.cellName]),
     now: (io.now ?? (() => new Date().toISOString()))(),
+  }).catch((e: unknown) => {
+    // The account is there, its tenant being deleted before it was ever finished.
+    if (e instanceof ServerTenantError && e.code === "tenant_frozen") {
+      throw new LocalAccountsError("tenant_deleting", "the account's tenant is being deleted");
+    }
+    throw e;
   });
 }
 
@@ -324,7 +349,14 @@ export async function serverUser(
           const rows = await Promise.all(
             users.map(async (u) => {
               const t = await opened.control.tenantOf(u.user);
-              return [u.name, u.state, t?.state === "active" ? t.id : TEXTS.server.userNoTenant];
+              // A whole tenant's deletion's state after the ID: its entry gives the state before it.
+              const tenant =
+                t?.state !== "active"
+                  ? TEXTS.server.userNoTenant
+                  : t.deletion === undefined
+                    ? t.id
+                    : `${t.id} (${t.deletion.state})`;
+              return [u.name, u.state, tenant];
             }),
           );
           const width = Math.max(...rows.map((r) => r[0]?.length ?? 0));
@@ -405,6 +437,10 @@ async function externalUser(
     if (e.code === "unknown_user") {
       io.err(TEXTS.server.externalUnknown(account.issuer, account.subject));
       return 4;
+    }
+    if (e.code === "tenant_deleting") {
+      io.err(TEXTS.server.externalTenantDeleting(account.issuer, account.subject));
+      return 5;
     }
     if (e.code === "external_not_initialized") {
       io.err(TEXTS.server.startRefused("external", "not_initialized"));

@@ -29,6 +29,7 @@ const BASE: FingerprintInput = {
   publicUrl: "https://saveslot.example",
   allowedOrigins: ["https://app.example", "https://other.example"],
   handleKeyIds: ["k1111111111111111", "k2222222222222222"],
+  deletionGraceS: 604800,
   cell: { by: "system_identifier", value: "7712000000000000001" },
   appRole: "saveslot_app",
 };
@@ -48,6 +49,7 @@ describe("the fingerprint of a process's settings", () => {
         "identity",
       ],
       [{ ...BASE, handleKeyIds: ["k1111111111111111"] }, "handle_keys"],
+      [{ ...BASE, deletionGraceS: 0 }, "deletion_grace"],
       [{ ...BASE, cell: { by: "system_identifier", value: "7712000000000000002" } }, "cell"],
       [{ ...BASE, appRole: "saveslot_app_staging" }, "app_role"],
       [{ ...BASE, webOrigin: "https://view.example.com" }, "web"],

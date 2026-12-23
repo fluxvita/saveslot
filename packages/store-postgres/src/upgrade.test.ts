@@ -19,7 +19,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { toFormat5InTx } from "@fluxvita/saveslot-kernel/testing";
 import { describe, expect, it } from "vitest";
-import { PostgresBackend, type PostgresTenantStore } from "./backend.ts";
+import { PostgresBackend, type PostgresTenantStore, WRITE_LOCK } from "./backend.ts";
 import { Connection } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
 import { CELL, testCell, testPostgres } from "./testing/test-postgres.fixture.ts";
@@ -112,6 +112,56 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const t = await backend(again, F + 1, [step(F, "SELECT 1/0")]).open(pg.ref(db), {});
         await t.close();
         expect(again).toEqual([]);
+      },
+      T,
+    );
+
+    it(
+      "the opening's bound on its waits holds for the opening after the upgrade too",
+      async () => {
+        const db = await made();
+        let go = () => {};
+        const held = new Promise<void>((r) => {
+          go = r;
+        });
+        let other: Promise<unknown> | undefined;
+        const b = new PostgresBackend({
+          cells: { [CELL]: pg.cell },
+          formatUpgrade: { format: F + 1, steps: [step(F, "SELECT pg_sleep(1.5)")] },
+          onEvent: (event) => {
+            // Another connection, queued behind the upgrade for the tenant's lock, has it next.
+            if (event !== "upgrading") return;
+            other = new Promise((r) => setTimeout(r, 500)).then(async () => {
+              const c = await Connection.connect(pg.cell, db);
+              try {
+                await c.run(`SELECT pg_advisory_lock(${WRITE_LOCK[0]}, ${WRITE_LOCK[1]})`);
+                await held;
+              } finally {
+                await c.end();
+              }
+            });
+          },
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<string>((r) => {
+          timer = setTimeout(() => r("still waiting"), 15_000);
+        });
+        const opening = b.open(pg.ref(db), { lockWaitMs: 1_000 }).then(
+          async (s) => {
+            await s.close();
+            return "opened";
+          },
+          (e: { sqlState?: string }) => e.sqlState,
+        );
+        try {
+          expect(await Promise.race([opening, late])).toBe("55P03");
+        } finally {
+          clearTimeout(timer);
+          go();
+          await opening;
+          await other;
+        }
+        expect(await formatIn(db)).toBe(F + 1);
       },
       T,
     );

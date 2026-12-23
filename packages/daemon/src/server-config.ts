@@ -13,6 +13,8 @@ import {
   ACTIVITY_WAIT_DEFAULTS,
   type ActivityWaitLimits,
   DEFAULT_APP_ROLE,
+  DEFAULT_DELETION_GRACE_S,
+  MAX_DELETION_GRACE_S,
   type ProxyEntryProblem,
   parseProxyEntry,
 } from "@fluxvita/saveslot-service";
@@ -49,6 +51,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_TENANT_CONNECTIONS",
   "SAVESLOT_TENANT_IDLE",
   "SAVESLOT_APP_ROLE",
+  "SAVESLOT_TENANT_DELETION_GRACE",
   "SAVESLOT_CALL_RECORDS",
   "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
@@ -182,6 +185,12 @@ export interface ServerConfig {
    * environment always has it).
    */
   readonly appRole?: string;
+  /**
+   * A whole tenant's deletion's default grace period, in seconds (`SAVESLOT_TENANT_DELETION_GRACE`,
+   * 0 to 21 days; 02-architecture §9 «Deleting a whole tenant (server mode)»). Absent:
+   * `DEFAULT_DELETION_GRACE_S` (the configuration read from the environment always has it).
+   */
+  readonly deletionGraceSeconds?: number;
 }
 
 /**
@@ -501,6 +510,14 @@ export function providerUrlOf(text: string): { url: string } | { problem: string
   }
 }
 
+/** A grace period: an integer of 0 to 1814400 seconds (21 days). */
+export const graceSeconds = (text: string): number => {
+  if (!/^[0-9]{1,7}$/.test(text) || Number(text) > MAX_DELETION_GRACE_S) {
+    throw new Bad(`not an integer of 0 to ${MAX_DELETION_GRACE_S}`);
+  }
+  return Number(text);
+};
+
 const IDENTITY_VARIABLES = [
   "SAVESLOT_IDENTITY_ISSUER",
   "SAVESLOT_IDENTITY_LOGIN_URL",
@@ -691,6 +708,8 @@ export function readServerConfig(
   const idleSeconds =
     take("SAVESLOT_TENANT_IDLE", false, within(MAX_TENANT_IDLE_SECONDS)) ??
     DEFAULT_TENANTS.idleSeconds;
+  const deletionGraceSeconds =
+    take("SAVESLOT_TENANT_DELETION_GRACE", false, graceSeconds) ?? DEFAULT_DELETION_GRACE_S;
   const callRecords =
     take("SAVESLOT_CALL_RECORDS", false, (s) => {
       if (s === "on") return true;
@@ -775,6 +794,7 @@ export function readServerConfig(
     shutdown: { drainSeconds, timeoutSeconds },
     tenants: { maxOpen, idleSeconds },
     appRole,
+    deletionGraceSeconds,
     ...(callRecords ? { callRecords: true as const } : {}),
     ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(knownAppsFile !== undefined ? { knownAppsFile } : {}),

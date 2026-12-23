@@ -7,9 +7,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type AnchorStore,
   confirmDeletion,
   createOpsContext,
   issueConnection,
+  META_KEYS,
   previewDeletion,
   readEvents,
   readTail,
@@ -34,7 +36,11 @@ import {
 } from "./app-storage.ts";
 import type { TenantId } from "./control-plane.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
-import { restoreTenantFromBackup, ServerRestoreError } from "./server-restore.ts";
+import {
+  clearingFreezeAtEnd,
+  restoreTenantFromBackup,
+  ServerRestoreError,
+} from "./server-restore.ts";
 import { createServerTenant } from "./server-tenant.ts";
 import { TenantPool } from "./tenant-pool.ts";
 
@@ -542,6 +548,69 @@ describe("restoreTenantFromBackup", () => {
     },
     T,
   );
+
+  it(
+    "a tenant being deleted whole, or deleted: refused, nothing opened; a freeze the backup brought back: cleared",
+    async () => {
+      const id = await tenant();
+      const freezeIn = async (value?: string) => {
+        const s = await backend.open(await refOf(id), {});
+        try {
+          if (value !== undefined) {
+            await s.write((tx) =>
+              tx.query("INSERT INTO meta (key, value) VALUES ($1, $2)", [
+                META_KEYS.deletionFreeze,
+                value,
+              ]),
+            );
+          }
+          return (
+            await s.read((tx) =>
+              tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
+                META_KEYS.deletionFreeze,
+              ]),
+            )
+          ).rows[0]?.value;
+        } finally {
+          await s.close();
+        }
+      };
+      const setRow = (sql: string, params: readonly string[]) =>
+        control.write((tx) => tx.query(sql, params));
+      const before = closes;
+      for (const state of ["deleting", "purging"]) {
+        await setRow(
+          `UPDATE tenants SET state = $2, deletion = 'td_${"F".repeat(26)}', deletion_started_at = $3,
+             deletion_due_at = $3, deletion_prior = 'active' WHERE id = $1`,
+          [id, state, NOW],
+        );
+        await expect(
+          restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW }),
+        ).rejects.toMatchObject({ name: "ServerRestoreError", code: "tenant_deleting" });
+      }
+      expect(closes).toBe(before);
+      // Withdrawn; a backup taken in that grace period brings the freeze back: the restore clears it.
+      await setRow(
+        `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+           deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+        [id],
+      );
+      expect(await freezeIn(`td_${"F".repeat(26)}`)).toBe(`td_${"F".repeat(26)}`);
+      await putBack(id, 3);
+      await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
+      expect(await freezeIn()).toBeUndefined();
+      // Deleted: the directory row gone, its minimal record kept.
+      const gone = `tn_${"7".repeat(26)}` as TenantId;
+      await setRow(
+        "INSERT INTO deleted_tenants (deletion, tenant, started_at, completed_at) VALUES ($1, $2, $3, $3)",
+        [`td_${"G".repeat(26)}`, gone, NOW],
+      );
+      await expect(
+        restoreTenantFromBackup({ control: cp, backend, tenant: gone, now: NOW }),
+      ).rejects.toMatchObject({ code: "tenant_deleted" });
+    },
+    T,
+  );
 });
 
 const X = `ar_${"X".repeat(16)}`;
@@ -670,6 +739,74 @@ describe("the Artifact deletion register at a restore and at the next opening (1
       await cp.artifactRegister.put(id, { artifact: X, at: NOW, attempt: "a1", state: "deleted" });
       expect(await openedForServing(id)).toEqual([X]);
       expect(await artifactsIn(id)).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("the anchor store the restore flow is given", () => {
+  it(
+    "is the control plane's for every member of the port, a class instance's included; endRestore clears the freeze first",
+    async () => {
+      const calls: string[] = [];
+      // As the control plane's store is: a class, its methods on the prototype, a private field.
+      class Recording implements AnchorStore {
+        readonly #calls = calls;
+        async read(): ReturnType<AnchorStore["read"]> {
+          this.#calls.push("read");
+          return { deletions: [], principals: [], highWater: 0, restoreCount: 0 };
+        }
+        async putDeletion() {
+          this.#calls.push("putDeletion");
+        }
+        async putPrincipal() {
+          this.#calls.push("putPrincipal");
+        }
+        async removeDeletion() {
+          this.#calls.push("removeDeletion");
+        }
+        async advanceHighWater() {
+          this.#calls.push("advanceHighWater");
+        }
+        async beginRestore(): ReturnType<AnchorStore["beginRestore"]> {
+          this.#calls.push("beginRestore");
+          return { deletions: [], principals: [], highWater: 0, restoreCount: 1 };
+        }
+        async endRestore() {
+          this.#calls.push("endRestore");
+        }
+        async beginImport() {
+          this.#calls.push("beginImport");
+        }
+        async endImport() {
+          this.#calls.push("endImport");
+        }
+        async abortImport() {
+          this.#calls.push("abortImport");
+        }
+      }
+      const anchor = clearingFreezeAtEnd(new Recording(), async () => {
+        calls.push("clear");
+      });
+      // Every member of the port, by name: one the port gains fails the type check here (and in
+      // Recording) until it is named, and is then checked to reach the store as it is.
+      const members: Record<keyof AnchorStore, true> = {
+        read: true,
+        putDeletion: true,
+        putPrincipal: true,
+        removeDeletion: true,
+        advanceHighWater: true,
+        beginRestore: true,
+        endRestore: true,
+        beginImport: true,
+        endImport: true,
+        abortImport: true,
+      };
+      for (const m of Object.keys(members) as (keyof AnchorStore)[]) {
+        calls.length = 0;
+        await (anchor[m] as (...a: unknown[]) => Promise<unknown>)();
+        expect(calls).toEqual(m === "endRestore" ? ["clear", "endRestore"] : [m]);
+      }
     },
     T,
   );

@@ -16,7 +16,8 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
+import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { ControlPlane } from "./control-plane.ts";
 import { issueServerConnection, revokeServerConnection } from "./server-connections.ts";
 import { initControlPlane } from "./server-control-plane.ts";
@@ -126,6 +127,92 @@ describe("issuing a connection in the server mode", () => {
     });
     expect(await registered(connection.id)).toBe("active");
   });
+
+  it("to a tenant a whole tenant's deletion froze since the request was authenticated: nothing written, nothing registered", async () => {
+    const state = (to: string) =>
+      controlDb.write((tx) =>
+        tx.query("UPDATE tenants SET state = $2 WHERE id = $1", [TENANT, to]),
+      );
+    const { cp, hashes } = watched();
+    for (const frozen of ["deleting", "purging"]) {
+      await state(frozen);
+      try {
+        await expect(
+          issueServerConnection({
+            control: cp,
+            tenant: TENANT,
+            store,
+            ctx: ctx(),
+            params: { name: `too late, ${frozen}` },
+            via: "token",
+          }),
+        ).rejects.toMatchObject({ code: "tenant_frozen" });
+      } finally {
+        await state("active");
+      }
+    }
+    expect(hashes).toHaveLength(2);
+    for (const h of hashes) expect(await control.credential(h)).toBeUndefined();
+    const named = await store.read((tx) =>
+      tx.query("SELECT 1 FROM principals WHERE name LIKE 'too late%'"),
+    );
+    expect(named.rows).toEqual([]);
+  });
+
+  // Two connections at once: PostgreSQL only.
+  it.runIf(TEST_BACKEND === "postgres")(
+    "while a whole tenant's deletion is starting, its row locked and not yet committed: waits for it, then writes nothing",
+    async () => {
+      const second = await secondConnection(join(root, "control"));
+      const { cp, hashes } = watched();
+      let locked = () => {};
+      const has = new Promise<void>((r) => {
+        locked = r;
+      });
+      let go = () => {};
+      const held = new Promise<void>((r) => {
+        go = r;
+      });
+      const starting = second.write(async (tx) => {
+        await tx.query("SELECT 1 FROM tenants WHERE id = $1 FOR NO KEY UPDATE", [TENANT]);
+        locked();
+        await held;
+        await tx.query("UPDATE tenants SET state = 'deleting' WHERE id = $1", [TENANT]);
+      });
+      try {
+        await has;
+        const issuing = issueServerConnection({
+          control: cp,
+          tenant: TENANT,
+          store,
+          ctx: ctx(),
+          params: { name: "while it starts" },
+          via: "token",
+        }).then(
+          () => "issued",
+          (e: { code?: unknown }) => e.code,
+        );
+        // Long enough for a write that does not wait to be done.
+        const first = await Promise.race([
+          issuing,
+          new Promise((r) => setTimeout(() => r("waiting"), 1_000)),
+        ]);
+        go();
+        await starting;
+        expect(first).toBe("waiting");
+        expect(await issuing).toBe("tenant_frozen");
+        expect(await control.credential(hashes[0] as string)).toBeUndefined();
+      } finally {
+        go();
+        await starting.catch(() => {});
+        await controlDb.write((tx) =>
+          tx.query("UPDATE tenants SET state = 'active' WHERE id = $1", [TENANT]),
+        );
+        await second.close();
+      }
+    },
+    T,
+  );
 
   it("interrupted after the hash, before the registration: the hash is there, the connection is not", async () => {
     // A process that stops there never cleans up: a control plane whose removal does nothing.

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { AS_CONTROL_FORMAT_4 } from "./control-format.fixture.ts";
 import { upgradeTableGroup } from "./control-tables.ts";
 import {
   CONTROL_FORMAT,
@@ -44,7 +45,7 @@ describe("the Artifact deletion register in the control database", () => {
     async () => {
       const cp = await initControlPlane(await database());
       const r = cp.artifactRegister;
-      expect(CONTROL_FORMAT).toBe(5);
+      expect(CONTROL_FORMAT).toBeGreaterThanOrEqual(5);
       expect(await r.read(T1)).toEqual({ redeletedUpTo: 0, entries: [] });
       await r.put(T1, { artifact: B, at: AT, attempt: "a1", state: "intent" });
       await r.put(T1, { artifact: A, at: AT, attempt: "a1", state: "intent" });
@@ -97,12 +98,8 @@ describe("the Artifact deletion register in the control database", () => {
     async () => {
       const db = await database();
       await initControlPlane(db);
-      // Taken back to format 4: the two tables dropped, the format set.
-      await db.write((tx) =>
-        tx.exec(
-          "DROP TABLE anchor_artifact_deletions; DROP TABLE anchor_artifacts; UPDATE control_meta SET value = '4' WHERE key = 'format'",
-        ),
-      );
+      // Taken back to format 4: what 5 and 6 added dropped, the format set.
+      await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_4));
       await upgradeTableGroup(db, CONTROL_TABLES);
       const cp = await openControlPlane(db);
       expect(await cp.artifactRegister.read(T1)).toEqual({ redeletedUpTo: 0, entries: [] });

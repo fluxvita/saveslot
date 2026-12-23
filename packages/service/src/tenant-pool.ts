@@ -127,13 +127,19 @@ import {
 import { cleanUpArtifactRequests } from "./artifact-requests.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
 import { storageRefusal } from "./contract-error.ts";
-import type { ControlPlane, TenantEntry, TenantId, UserId } from "./control-plane.ts";
+import {
+  type ControlPlane,
+  isFrozen,
+  type TenantEntry,
+  type TenantId,
+  type UserId,
+} from "./control-plane.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
 import type { ResidueRunner } from "./residue-runner.ts";
 
 /** Why an open tenant is closed and opened again for a use (02-architecture §7 «Connection»). */
-export type ReopenReason = "connection" | "database" | "sealed";
+export type ReopenReason = "connection" | "database" | "sealed" | "withdrawn";
 
 /** A tenant lent by the pool, as the local mode's `LocalTenant`. */
 export interface OpenTenant {
@@ -330,6 +336,12 @@ export type TenantPoolFailure =
   | "close_failed"
   /** The pool is closed (closeAll). */
   | "pool_closed"
+  /**
+   * A whole tenant's deletion holds the tenant (02-architecture §9 «Deleting a whole tenant (server mode)»): an
+   * import is not begun on it, nor is a tenant being carried out (`purging`) opened. Answered as
+   * busy.
+   */
+  | "tenant_deleting"
   /** The tenant's database could not be reached to open it: retry later. */
   | "open_failed"
   /** The tenant has its bound of uses in flight in this process (`admission`): retry shortly. */
@@ -401,6 +413,12 @@ interface Slot {
    * (02-architecture §8 «The hold across processes»). The server mode only (`holders`).
    */
   sealedSeen?: boolean | undefined;
+  /**
+   * Opened while a whole tenant's deletion froze it (a revocation's use): what an opening carries
+   * out for the tenant was left undone, so the first use after a withdrawal opens it again
+   * (02-architecture §9 «Deleting a whole tenant (server mode)»).
+   */
+  frozen?: boolean | undefined;
   /** It holds one of the `maxOpen` places: from before it is opened until its connection is gone. */
   place?: boolean | undefined;
   /** A place being waited for, shared by the uses of this tenant that need it. */
@@ -631,7 +649,7 @@ export class TenantPool {
   async #use<T>(
     tenant: TenantId,
     fn: (t: OpenTenant) => Promise<T>,
-    o: { readonly entry?: TenantEntry; readonly background?: true },
+    o: { readonly entry?: TenantEntry; readonly internal?: true; readonly background?: true },
   ): Promise<T> {
     const slot = this.#slot(tenant);
     // What the directory names now: read here only when it was not given.
@@ -643,6 +661,20 @@ export class TenantPool {
         throw new TenantPoolError(slot.refuse, `the tenant is held: ${slot.refuse}`);
       }
       entry = await this.#settleHolder(tenant, this.options.holders);
+    }
+    // A whole tenant's deletion past its point of no return: closed here and not opened again, so
+    // that its database can be dropped (02-architecture §7 «Connection», «Reopening»).
+    if (entry?.deletion?.state === "purging") {
+      if (slot.open === true || slot.opening !== undefined || slot.unclosed !== undefined) {
+        await this.exclusive(tenant, async () => {}).catch(() => {});
+      }
+      throw new TenantPoolError("tenant_deleting", "the tenant is being deleted");
+    }
+    // Frozen by a whole tenant's deletion: nothing runs for it in the background, and the service
+    // makes no use of it for itself (§9 «Deleting a whole tenant (server mode)»). A request's use
+    // got past authentication, which refuses a frozen tenant's credentials, only as a revocation.
+    if (entry?.deletion?.state === "deleting" && (o.internal === true || o.background === true)) {
+      throw new TenantPoolError("tenant_deleting", "the tenant is being deleted");
     }
     // An exclusive holding the tenant and a close in progress, until neither: an exclusive may begin
     // while a close is waited for, and a close may be an exclusive's. The old storage is closed
@@ -793,6 +825,8 @@ export class TenantPool {
     // lost between its confirmation and its seal leaves. While an import holds it, the use was
     // refused before it got here.
     if (slot.sealedSeen === true && entry?.importHolder === undefined) return "sealed";
+    // Opened while frozen, the deletion withdrawn since: opened again, to carry out what was left.
+    if (slot.frozen === true && entry !== undefined && !isFrozen(entry)) return "withdrawn";
     return undefined;
   }
 
@@ -1039,7 +1073,11 @@ export class TenantPool {
         const code = (e as { code?: unknown } | null)?.code;
         if (code === "pool_closed") return;
         // An import or a restore holding the tenant: its own opening after it cleans up.
-        if (e instanceof TenantPoolError && (code === "importing" || code === "restoring"))
+        // Frozen by a whole tenant's deletion: nothing runs for it; withdrawn, it is opened again.
+        if (
+          e instanceof TenantPoolError &&
+          (code === "importing" || code === "restoring" || code === "tenant_deleting")
+        )
           continue;
         this.#requestsCleanupFailed(tenant, e);
       }
@@ -1173,7 +1211,10 @@ export class TenantPool {
         const current = now === undefined || openedRef === undefined || sameRef(now.ref, openedRef);
         const r = await closeLocalTenant({ ...t, user: t.owner }, this.#now(), {
           advanceHighWater: current,
-          ...(t.app !== undefined && !(t.app instanceof AppStorageUnavailable)
+          // Frozen by a whole tenant's deletion: no expired record is deleted (§7), here neither.
+          ...(t.app !== undefined &&
+          !(t.app instanceof AppStorageUnavailable) &&
+          !(now !== undefined && isFrozen(now))
             ? {
                 requests: {
                   role: this.options.appRole ?? DEFAULT_APP_ROLE,
@@ -1265,32 +1306,13 @@ export class TenantPool {
    * that no sealed storage stays with no holder to lift it.
    */
   async #finishAbandoned(tenant: TenantId, entry: TenantEntry, hold: ImportHold): Promise<void> {
-    const store = await this.#openStore(tenant, entry.ref);
-    try {
-      const discard = async () => {
-        if (entry.staging !== undefined) await this.options.discardStaging(tenant, entry.staging);
-      };
-      // The anchor's markers written through the hold, and every seal lifted after confirming it:
-      // a finisher whose lock went meanwhile touches no later import's marker or seal.
-      const { taken } = await takeUpImport({
-        store,
-        anchors: hold.anchors,
-        tenant,
-        discardStaging: discard,
-        confirm: () => hold.confirm(),
-      });
-      if (taken !== "aborted") await discard();
-      // A seal left: the finished import's, or one whose hold was lost before its seal landed.
-      // Read, then confirmed (the read was made while the lock was held), then lifted by the ID
-      // read: a later import's seal, written since, records another ID and stays.
-      const left = await sealValue(store);
-      if (left !== undefined) {
-        await hold.confirm();
-        await store.unseal?.(left);
-      }
-    } finally {
-      await store.close().catch(() => {});
-    }
+    await finishAbandonedImport({
+      open: () => this.#openStore(tenant, entry.ref),
+      discardStaging: this.options.discardStaging,
+      tenant,
+      entry,
+      hold,
+    });
   }
 
   /**
@@ -1361,6 +1383,13 @@ export class TenantPool {
     const { control } = this.options;
     const entry = await control.tenant(tenant);
     if (entry === undefined) throw new TenantPoolError("unknown_tenant", "no such tenant");
+    if (entry.deletion?.state === "purging") {
+      throw new TenantPoolError("tenant_deleting", "the tenant is being deleted");
+    }
+    // Frozen (a revocation's use, the only one that gets here then): opened to serve it, with none
+    // of what an opening carries out for the tenant (due deletions, a migration left started, the
+    // residue clean-up, expired records); the first use after a withdrawal opens it again.
+    const frozen = isFrozen(entry);
     // An import began since the use looked (its holder settled there): it holds the tenant, and
     // what the opening would take up or drop is its own.
     if (entry.importHolder !== undefined && this.options.holders !== undefined) {
@@ -1493,7 +1522,7 @@ export class TenantPool {
       // in the local mode. Each is checked again under the tenant's write lock, so another process
       // carrying out the same one at the same time does it once.
       let executed: Parameters<ResidueRunner["afterDue"]>[1] = { executed: [] };
-      if (registry !== undefined) {
+      if (registry !== undefined && !frozen) {
         const due = await runDueDeletions(store, control.anchors, {
           tenant,
           now: this.#now(),
@@ -1513,7 +1542,7 @@ export class TenantPool {
       // A migration a crash left started: built and switched, or its failure recorded, before the
       // tenant serves (08-schema-migration «Failure and crash»). Its write transactions take the tenant's
       // write lock, not a lock of their own.
-      for (const r of await resumeMigrations(store, { now: this.#now() }))
+      for (const r of frozen ? [] : await resumeMigrations(store, { now: this.#now() }))
         if (r.outcome === "deferred" || r.outcome === "failed") this.#reportMigration(tenant, r);
       // The application-layer storage (02-architecture §8 «Application-layer storage»): made, or
       // upgraded, under the tenant's write lock, before the tenant serves.
@@ -1562,7 +1591,7 @@ export class TenantPool {
           }
       }
       // The idempotency records that expired while the tenant was closed (./artifact-requests.ts).
-      if (!(app instanceof AppStorageUnavailable))
+      if (!frozen && !(app instanceof AppStorageUnavailable))
         await cleanUpArtifactRequests(
           store,
           this.options.appRole ?? DEFAULT_APP_ROLE,
@@ -1570,6 +1599,7 @@ export class TenantPool {
           (e) => this.#requestsCleanupFailed(tenant, e),
         );
       const slot = this.#slot(tenant);
+      slot.frozen = frozen;
       // One storage object for as long as the tenant is open: what the kernel keeps by storage
       // (the read buffer, the restore count) stays with it.
       // A refusal noted only while this storage is the one lent: a use still on an earlier opening's
@@ -1584,7 +1614,7 @@ export class TenantPool {
       // The residue clean-up after the tombstones this opening put, or one not done before tried
       // again on opening (02-architecture §7 «Physical erasure on time»). Not waited for: its use of the
       // tenant waits for this opening to end.
-      void this.options.residue?.opened(tenant, executed);
+      if (!frozen) void this.options.residue?.opened(tenant, executed);
       return {
         tenant,
         owner: entry.owner,
@@ -1791,4 +1821,48 @@ export function mismatchesText(
         `${m.deletion} (${m.kind === "slot" ? `whole slot ${m.slotId ?? "?"}, ` : ""}registry ${m.registry}, log ${m.log})`,
     )
     .join(", ");
+}
+
+/**
+ * An import whose process ended, finished on the tenant's storage under its holder lock (`hold`):
+ * the anchor's marker taken up (before the swap: the staging database dropped, the seal lifted, the
+ * marker cleared; after it: ⑥ done), a staging database left with no marker dropped, and the seal
+ * lifted in any case, so that no sealed storage stays with no holder to lift it. The caller clears
+ * the mark after it. A use of the pool finishes one so (02-architecture §8 «The hold across
+ * processes»), and so does a whole tenant's deletion that finds the mark as it starts (§9 «Deleting
+ * a whole tenant (server mode)»). `open` opens the tenant's storage (`entry.ref`).
+ */
+export async function finishAbandonedImport(o: {
+  readonly open: () => Promise<TenantStore>;
+  readonly discardStaging: TenantPoolOptions["discardStaging"];
+  readonly tenant: TenantId;
+  readonly entry: TenantEntry;
+  readonly hold: ImportHold;
+}): Promise<void> {
+  const store = await o.open();
+  try {
+    const discard = async () => {
+      if (o.entry.staging !== undefined) await o.discardStaging(o.tenant, o.entry.staging);
+    };
+    // The anchor's markers written through the hold, and every seal lifted after confirming it:
+    // a finisher whose lock went meanwhile touches no later import's marker or seal.
+    const { taken } = await takeUpImport({
+      store,
+      anchors: o.hold.anchors,
+      tenant: o.tenant,
+      discardStaging: discard,
+      confirm: () => o.hold.confirm(),
+    });
+    if (taken !== "aborted") await discard();
+    // A seal left: the finished import's, or one whose hold was lost before its seal landed.
+    // Read, then confirmed (the read was made while the lock was held), then lifted by the ID
+    // read: a later import's seal, written since, records another ID and stays.
+    const left = await sealValue(store);
+    if (left !== undefined) {
+      await o.hold.confirm();
+      await store.unseal?.(left);
+    }
+  } finally {
+    await store.close().catch(() => {});
+  }
 }
