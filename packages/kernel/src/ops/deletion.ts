@@ -1329,10 +1329,11 @@ async function touchesDerived(tx: ReadTx, plan: DeletionPlan): Promise<boolean> 
 export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<DeletionPlan> {
   if (!(await touchesDerived(tx, plan))) return plan;
   const tail = await readTail(tx);
-  // Who appends the trial: the tenant's user; when: the log's last time. Neither stays.
+  // Who appends the trial: the tenant's user as it is now (an import disables those
+  // before it); when: the log's last time. Neither stays.
   const user = (
     await tx.query<{ id: string }>(
-      "SELECT id FROM principals WHERE kind = 'user' ORDER BY registered_seq LIMIT 1",
+      "SELECT id FROM principals WHERE kind = 'user' AND state = 'active' ORDER BY registered_seq LIMIT 1",
     )
   ).rows[0]?.id;
   if (tail === undefined || user === undefined) {
