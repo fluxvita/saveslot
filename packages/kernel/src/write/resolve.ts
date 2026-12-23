@@ -30,7 +30,7 @@ import type {
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { isId } from "@fluxvita/saveslot-contract-core";
+import { isRestricted } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, confirmationHash, entryChecksums, internalDetailOf } from "../apply/index.ts";
 import { lastRead, type ReadId } from "../audit/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -682,7 +682,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
   if (
     req.decision === "confirm" &&
     tracked !== undefined &&
-    isId("connection", actor) &&
+    isRestricted(actor) &&
     (await confirmIsUsersOnly(
       tx,
       work.state,
@@ -809,7 +809,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
   if (
     judged !== undefined &&
     slot.confirmsOthers &&
-    isId("connection", actor) &&
+    isRestricted(actor) &&
     (req.decision === "take_candidate" ||
       req.decision === "take_previous" ||
       flagged === "revoke") &&
@@ -1134,7 +1134,7 @@ export async function resolvedMayBeUsersOnly(
   const done = await itemEvent(tx, id, "item.resolved");
   if (done === undefined || (done.target as { decision?: unknown }).decision !== decision)
     return false;
-  if (isId("connection", done.actor)) return false;
+  if (isRestricted(done.actor)) return false;
   const slot = (await readSlots(tx)).find((x) => x.slot === item.slot);
   if (slot === undefined) return false;
   switch (item.type) {
@@ -1226,7 +1226,7 @@ export async function usersOnlyDecisions(
       ? { only: ["confirm"], notCaller: [] }
       : none;
   }
-  const connection = isId("connection", o.caller);
+  const connection = isRestricted(o.caller);
   const op = (tail + 1) as OpNumber;
   const base = {
     op,
@@ -1257,7 +1257,7 @@ export async function usersOnlyDecisions(
       op,
     });
     const [one] = writers;
-    if (writers.size > 1 || (one !== undefined && !isId("connection", one))) return "only";
+    if (writers.size > 1 || (one !== undefined && !isRestricted(one))) return "only";
     return connection && one !== undefined && one !== o.caller ? "notCaller" : null;
   };
   const only: ResolveDecision[] = [];

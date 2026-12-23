@@ -15,7 +15,7 @@
 // carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
 // does not read its erased stretch.
 
-import { type CompiledSchema, isId, type Seq } from "@fluxvita/saveslot-contract-core";
+import { type CompiledSchema, isRestricted, type Seq } from "@fluxvita/saveslot-contract-core";
 import type { CancellationRecord, DeletionRecord, OpRecord, Restatement } from "../judge/index.ts";
 import type { ReplayOthers } from "../judge/replay-deletion.ts";
 import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
@@ -391,7 +391,7 @@ export async function othersOf(
     proposals
       .filter((r) => {
         const p = policies.get(r.event);
-        return p?.confirmsOthers === true && isId("connection", p.actor);
+        return p?.confirmsOthers === true && isRestricted(p.actor);
       })
       .map((r) => r.event),
   );
