@@ -1181,6 +1181,33 @@ describe("a whole slot's deletion, by the web viewer's session", () => {
   });
 });
 
+// The receipt of a slot's creation, sent again once the slot is removed (09-event-format §5.4
+// `slot.removed`): the first one as it was. The service adds nothing that came after the removal.
+describe("a slot's creation sent again once the slot is removed", () => {
+  it("is the first receipt, with no more in it than then", async () => {
+    const document = {
+      slot: "Gazebo",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "tools",
+          kind: "base",
+          description: "one row per tool",
+          time: { type: "none" },
+          fields: [{ name: "label", type: "text", description: "its label" }],
+        },
+      ],
+    };
+    const first = await call(user, "schema_draft", { document });
+    expect(first).not.toHaveProperty("refused");
+    expect(await call(user, "slots.remove", { slot_id: first["slot_id"] })).not.toHaveProperty(
+      "refused",
+    );
+    expect(await call(user, "schema_draft", { document })).toEqual({ ...first, replayed: true });
+  });
+});
+
 // Nothing falls back on a read for the web viewer's session (13-web-viewer/02-sessions §1): the
 // user session's reads, under the same principal and task, are not its own.
 describe("the web viewer's session falls back on no read", () => {

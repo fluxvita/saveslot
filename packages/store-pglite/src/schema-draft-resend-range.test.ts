@@ -146,3 +146,60 @@ describe("a draft that changed a slot, sent again with the slot out of the calle
         T,
       );
 });
+
+describe("a draft that created a slot, sent again", () => {
+  const creation = (key?: string) => ({
+    ...(key !== undefined ? { idempotency_key: key } : {}),
+    document: { slot: "garden", base_version: null, timezone: "UTC", tables: [NOTES] },
+  });
+  const slotsNamed = async (name: string) =>
+    (
+      await s.store.read((tx) =>
+        tx.query<{ id: string }>("SELECT id FROM slots WHERE name = $1", [name]),
+      )
+    ).rows.map((x) => x.id);
+
+  for (const key of [undefined, "k-create"]) {
+    const by = key === undefined ? "request key" : "explicit key";
+    it(
+      `the connection's range narrowed since, the slot still there (${by}): neither replayed nor made again; answered as for a name never used`,
+      async () => {
+        const first = (await schemaDraft(s.store, ctx(AGENT), creation(key))) as Any;
+        const at = await tail();
+        const again = await answer(schemaDraft(s.store, ctx(AGENT, [id("diary")]), creation(key)));
+        // A credential with a limited range creates no slot, whatever the name (04-contract §12).
+        expect(again).toMatchObject({ code: "insufficient_scope", required_scope: "all_slots" });
+        expect(again).toEqual(
+          await answer(
+            schemaDraft(s.store, ctx(OTHER, [id("diary")]), {
+              document: { ...creation().document, slot: "attic" },
+            }),
+          ),
+        );
+        expect(await tail()).toBe(at);
+        expect(await slotsNamed("garden")).toEqual([first.slot_id]);
+      },
+      T,
+    );
+
+    it(
+      `the slot removed since, another made under its name (${by}): the first receipt and nothing more, no slot made`,
+      async () => {
+        const first = (await schemaDraft(s.store, ctx(AGENT), creation(key))) as Any;
+        await removeSlot(s.store, ctx(USER), { slot_id: first.slot_id } as never);
+        const later = (await schemaDraft(s.store, ctx(USER), {
+          document: {
+            ...creation().document,
+            tables: [table("beds", `one row per bed, ${SECRET}`)],
+          },
+        })) as Any;
+        const at = await tail();
+        const again = await schemaDraft(s.store, ctx(AGENT), creation(key));
+        expect(again).toEqual({ ...first, replayed: true });
+        expect(await tail()).toBe(at);
+        expect(await slotsNamed("garden")).toEqual([later.slot_id]);
+      },
+      T,
+    );
+  }
+});
