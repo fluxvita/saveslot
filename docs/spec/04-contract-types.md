@@ -326,7 +326,7 @@ interface Marks {
   corrected?: true;
   /** This row has been revoked. Appears only with include_revoked: true. */
   revoked?: { seq: Seq };
-  /** A version that this connection read earlier was affected later; removed if the value is later restored. */
+  /** This target, read earlier by this connection, was affected later (per target; per segment on state tables); removed if the value is later restored. With several reasons, one is given: revoke > correct > retroactive > plan_changed. */
   possibly_affected?: { reason: AffectedReason };
   /** When read by instant and restored, part of the data at that time has been deleted. */
   partially_deleted?: true;
@@ -1876,6 +1876,7 @@ interface PendingRef {
 
 interface AffectedReads {
   count: number;                 // does not include the read that the ver carried by this write came from
+  /** A read is counted once under every reason it got in this write, so the sum can exceed count. */
   by_reason: Partial<Record<AffectedReason, number>>;
   covered_since: Instant;        // the moment up to which read records are kept: earlier reads are not counted
   /** The number of reads in count that can only be counted as "possibly affected": matched by a table-level record or by a version set ("Querying the reads a correction affects" in the data model). Not given when there are none. */

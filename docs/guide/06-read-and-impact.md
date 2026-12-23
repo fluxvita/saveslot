@@ -204,6 +204,7 @@ Walking through it with lunch: write #25 corrected the amount from 45 to 54. The
 
 - The receipt of this write gives the number of affected reads, listed by reason. The read that the writer itself made in order to locate this row does not count.
 - The next time an affected connection reads the relevant data, the result carries a "possibly affected" flag (`possibly_affected`) and a neutral statement of the reason. It does not depend on pushing. There are four reasons: the value was corrected; a record it contains was revoked; the value over the span of valid time that was read was later modified retroactively; a read of a future arrangement has changed. The last two occur only on state tables.
+- The flag lands only on the affected row (on state tables, the segment whose value changed), not on every row the read returned; a row with several reasons is given one (revoked > corrected > modified retroactively > future arrangement changed). It is removed when that row's value is later restored, and otherwise stays until the read record passes its retention period: reading the new value later does not remove it, because what the earlier read returned may never have been passed on.
 
 If a later modification makes the value that a read saw at the time hold again, for example a mistake that was changed and then changed back, the flag is removed.
 

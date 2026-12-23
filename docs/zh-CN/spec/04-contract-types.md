@@ -326,7 +326,7 @@ interface Marks {
   corrected?: true;
   /** 该行已撤销。只在 include_revoked: true 时出现。 */
   revoked?: { seq: Seq };
-  /** 本连接实例之前读过的版本后来受影响；值后来恢复则撤掉。 */
+  /** 本连接实例之前读过的这个目标后来受影响（按目标；状态类表按段）；值后来恢复则撤掉。几个原因时按 revoke > correct > retroactive > plan_changed 取一个。 */
   possibly_affected?: { reason: AffectedReason };
   /** 按时刻读、还原时，当时的部分数据已删除。 */
   partially_deleted?: true;
@@ -1878,6 +1878,7 @@ interface PendingRef {
 
 interface AffectedReads {
   count: number;                 // 不含本次写入所带 ver 出自的那次读取
+  /** 一次读取在这次写入里得到几个原因就各计一次，各项之和可以大于 count。 */
   by_reason: Partial<Record<AffectedReason, number>>;
   covered_since: Instant;        // 读取记录保留到哪一刻：更早的读取不在统计内
   /** count 里只能算"可能受影响"的读取数：按表级记录或版本集合匹配到的（data-model「纠错影响查询」）。没有时不给。 */
