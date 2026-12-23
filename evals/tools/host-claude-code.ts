@@ -9,6 +9,9 @@
 //     [--claude <program>] [--today YYYY-MM-DD] [--step-timeout <minutes>] [--dry-run]
 //     [--with-artifact]
 //
+// --today must be the machine's date in the variant's time zone, which the host goes by
+// (10-evals §2.1); another day is refused, except with --dry-run, which starts no host.
+//
 // --with-artifact adds `saveslot.artifact` to every agent step's connection (10-evals §17.6), so
 // the host is given the six Artifact tools too; seed and script steps' connections are unchanged.
 //
@@ -581,6 +584,14 @@ if (above.length > 0) {
 }
 const env = hostEnv(process.env, layout, o.config);
 await runVariant(
-  { file: o.file, dir, fixtureOnly: false, today: o.today, withArtifact: o.withArtifact },
+  {
+    file: o.file,
+    dir,
+    fixtureOnly: false,
+    today: o.today,
+    withArtifact: o.withArtifact,
+    // A dry run starts no host, so it may run as another day to check a shift.
+    hostGoesByMachine: !o.dryRun,
+  },
   claudeHost(o, layout, env),
 ).catch((e: unknown) => fail(e instanceof Error ? (e.stack ?? e.message) : String(e)));

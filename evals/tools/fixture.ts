@@ -22,7 +22,8 @@
 // days it can run on; a date written in a form the shift does not know stops the run. A variant
 // that writes its dates as anchors (`@month+7`, ./anchors.ts) is given them on that day instead,
 // and runs on the days its anchors keep what they had on its clock's day. `--today` sets the day
-// to run as, to check a shift: a host still goes by the machine's date.
+// to run as, to check a shift; with a host, which goes by the machine's date, only that date is
+// taken (./host-claude-code.ts, except in a dry run).
 //
 // The run directory must not exist. In it:
 //   home/                      the saveslot home (data, control files, the service's log)
@@ -81,7 +82,15 @@ import {
 } from "./linked-provider.ts";
 import { pairCalls, type StepCalls, toolCallsIn } from "./pair.ts";
 import { prompt as askPerson } from "./prompt.ts";
-import { cannotRun, dayOf, nextRunDays, offsetHolds, shiftVariant, todayIn } from "./shift.ts";
+import {
+  cannotRun,
+  dayOf,
+  nextRunDays,
+  offsetHolds,
+  shiftVariant,
+  todayIn,
+  todayRefusal,
+} from "./shift.ts";
 import { sourceIds } from "./source-ids.ts";
 
 type Obj = Record<string, unknown>;
@@ -221,6 +230,11 @@ export interface RunnerOptions {
   readonly today: string | undefined;
   /** Add `saveslot.artifact` to every connection an agent step uses (10-evals §17.6). */
   readonly withArtifact?: boolean;
+  /**
+   * The agent steps are answered by a host that goes by the machine's date: `today` must then be
+   * that date in the variant's time zone (10-evals §2.1).
+   */
+  readonly hostGoesByMachine?: boolean;
 }
 
 /** The scope `--with-artifact` adds to the agent steps' connections. */
@@ -653,6 +667,10 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     }),
   );
   const zone = original.fixture.slots[0]?.timezone ?? "Asia/Shanghai";
+  if (todayArg !== undefined && o.hostGoesByMachine === true) {
+    const refusal = todayRefusal(todayArg, todayIn(zone), zone);
+    if (refusal !== undefined) fail(refusal);
+  }
   const today = todayArg ?? todayIn(zone);
   const days = dayOf(today) - dayOf(original.clock);
   const offsetRefusal = offsetHolds(original.clock, days, zone)
