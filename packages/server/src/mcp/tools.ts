@@ -52,6 +52,8 @@ interface Param {
   readonly schema: JsonSchema;
   readonly text: Text;
   readonly required?: true;
+  /** Listed only with this tool, as a sentence that points to it (05 §9 «Sentences that appear by scope»). */
+  readonly needs?: ToolName;
   /** An array of objects: the description of each field of its items. */
   readonly fields?: Readonly<Record<string, Text>>;
 }
@@ -738,7 +740,11 @@ export const TOOLS: readonly Tool[] = [
         schema: { type: "array", minItems: 1, items: str },
         text: p("deletion_preview", "sources"),
       },
-      slot_id: { schema: str, text: p("deletion_preview", "slot_id") },
+      slot_id: {
+        schema: str,
+        text: p("deletion_preview", "slot_id"),
+        needs: "deletion_apply",
+      },
       task: { schema: str, text: p("deletion_preview", "task") },
     },
     fixed: ["kind"],
@@ -1244,6 +1250,7 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
   for (const [name, param] of Object.entries(tool.params)) {
+    if (param.needs !== undefined && !listed.has(param.needs)) continue;
     // A parameter another one's description already explains has none of its own.
     const said = compose(param.text, listed);
     properties[name] = {

@@ -298,8 +298,13 @@ export function describeError(
     ) {
       const d = e.body["deletion"];
       lines.push(
-        t`  the name is kept by a slot whose deletion is pending (${idOf(d)}; due ${time(e.body["expires_at"])}): it is free once the deletion has run`,
+        t`  the name is kept by a slot whose deletion is pending (${idOf(d)}; due ${time(e.body["expires_at"])}): it is free once the deletion has run; to have that slot back: saveslot deletion cancel ${idOf(d)}`,
       );
+    }
+    // A slot with records is not removed but deleted (06 §4 `slot remove`); one with a schema change
+    // still open has no records, and says what to resolve.
+    if (reason === "slot_not_empty" && e.body["cause"] !== "open_schema_change") {
+      lines.push(t`  ${words(TEXTS.slotDeleteInstead)}`);
     }
     // The candidates to name with --candidate.
     const choices = Object.hasOwn(e.body, "candidate_choices")

@@ -537,9 +537,8 @@ export async function repreviewSlotDeletion(
 
 /**
  * The storage format a tenant must be at for a whole slot's deletion to be written (02-architecture
- * §8 «Whole-slot deletion and the storage format»). It keeps older processes out only if whole-slot
- * deletion opens in the release that first writes this format: the release that opens it to the
- * surfaces checks that it still does, and raises the format and this number if not.
+ * §8 «Whole-slot deletion and the storage format»). It keeps older processes out because whole-slot
+ * deletion opens in the release that first writes this format.
  */
 export const SLOT_DELETION_FORMAT = 8;
 
@@ -838,10 +837,17 @@ async function executeNow(
   }
   // Read after it: carried out by it, or by another process's due-time scan in between (then
   // `executeSlotDeletion` left it alone, as no longer pending).
-  const after = await store.read(async (tx) => {
-    const state = (await confirmedAs(tx, id))?.state;
-    return state === "executed" ? await deletionStatesOf(tx, o.statesInput) : undefined;
-  });
+  // A read that fails is no failure of the confirmation, which is committed: left to due execution.
+  let after: Awaited<ReturnType<typeof deletionStatesOf>> | undefined;
+  try {
+    after = await store.read(async (tx) => {
+      const state = (await confirmedAs(tx, id))?.state;
+      return state === "executed" ? await deletionStatesOf(tx, o.statesInput) : undefined;
+    });
+  } catch (e) {
+    deferred = "error";
+    error = e;
+  }
   // `execution` right after `slot`, where a replayed receipt has it (`replayedReceipt`).
   const { deletion, seq, kind, slot, ...rest } = o.receipt;
   if (after !== undefined) {

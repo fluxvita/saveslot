@@ -113,7 +113,7 @@ async function withConfirmed(at: () => string, confirm = true) {
 }
 
 describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
-  it("the user session, the switch on: none within the grace period; past it, the deletion with its kind and due time, no slot name", async () => {
+  it("the user session: none within the grace period; past it, the deletion with its kind and due time, no slot name", async () => {
     let at = CONFIRMED;
     const { s, deletion, op } = await withConfirmed(() => iso(at));
     try {

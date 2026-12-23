@@ -811,7 +811,7 @@ async function listSlotDeletionsCall(
 /**
  * `GET /v1/deletions/{id}` (05-surfaces §14), a whole slot's deletion: `slots.deletion_status`, for
  * user sessions only (the caller sends no other here). Any other caller gets the `not_found`
- * (`item`) of an ID that is no deletion, by the item path, before the switch is looked at.
+ * (`item`) of an ID that is no deletion, by the item path.
  */
 async function slotDeletionStatusCall(
   o: { readonly kernel: SlotDeletionKernel },

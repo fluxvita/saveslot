@@ -521,7 +521,7 @@ export async function findings(
     const residue = residueFinding(h.residue);
     if (residue !== undefined) add(residue);
     // Deletions overdue for physical erasure (02-architecture §7): reminders, not failures, read
-    // with the user session; the service gives them only while whole-slot deletion is open (#168).
+    // with the user session.
     for (const f of overdueFindings(
       await overdueDeletionsOf(home),
       h.eval_clock?.now ?? new Date().toISOString(),

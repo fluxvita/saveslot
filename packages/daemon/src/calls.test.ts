@@ -1089,7 +1089,7 @@ describe("a whole slot's deletion through the service", () => {
       refused: "not_found",
       reason: "slot",
     });
-    // `immediate` is the whole slot's only, and not in this version even then.
+    // `immediate` is the whole slot's only.
     expect(
       await call(user, "delete", { confirm: outdated["confirm"], immediate: false }, open),
     ).toMatchObject({ refused: "invalid_argument", param: "immediate" });

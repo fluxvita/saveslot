@@ -73,14 +73,19 @@ const NONE = {
 const ENTITY = `e_${"9".repeat(26)}`;
 
 let tasks = 0;
-async function call(who: Principal, operation: Operation, body: unknown): Promise<Loose> {
+async function call(
+  who: Principal,
+  operation: Operation,
+  body: unknown,
+  now = NOW,
+): Promise<Loose> {
   try {
     const c = kernelCall({
       principal: who,
       tenant: t,
       operation,
       body,
-      now: NOW,
+      now,
       windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
       cursors,
     });
@@ -107,6 +112,11 @@ const traces = (): string[] => [
   at.source,
   at.item,
   at.artifact,
+  at.draft,
+  at.doomed,
+  at.privacy,
+  // Known from the confirmation on.
+  ...(at.deletion !== undefined ? [at.deletion] : []),
 ];
 const tracesIn = (answer: unknown): string[] => {
   const text = JSON.stringify(answer);
@@ -809,7 +819,41 @@ describe("in the grace period", () => {
     const v = await call(callers.user, "deletion_preview", { kind: "slot", slot_id: at.slot });
     const r = await call(callers.user, "delete", { confirm: v.confirm });
     at.deletion = r.deletion.id;
+    at.slotHandle = v.confirm;
   }, T);
+
+  // The handle that confirmed it, and one no service issued: the same to a connection.
+  for (const operation of ["deletion_preview", "delete"] as const)
+    for (const who of WHO)
+      it(`${operation}, the whole slot's handle after its confirmation: ${who}`, async () => {
+        const a = await call(callers[who], operation, { confirm: at.slotHandle });
+        if (who === "user" && operation === "delete") {
+          expect(a).toMatchObject({ replayed: true, deletion: { id: at.deletion } });
+          return;
+        }
+        if (who === "user") {
+          expect(a).toMatchObject({ refused: "handle_expired", deletion: at.deletion });
+          return;
+        }
+        expect(a).toMatchObject({ refused: "invalid_argument", param: "confirm" });
+        const never = `${(at.slotHandle as string).slice(0, -43)}${"A".repeat(43)}`;
+        expect(a).toEqual(await call(callers[who], operation, { confirm: never }));
+        expect(tracesIn(a)).toEqual([]);
+      });
+
+  // Past both expiries, neither carried out: their IDs and due times, nothing of the slot.
+  it("deletions.overdue, once due: the user session is told of the deletions, not of the slot", async () => {
+    const a = await call(callers.user, "deletions.overdue", {}, "2026-12-20T09:00:00.000Z");
+    expect(a.deletions.map((d: Loose) => [d.kind, d.deletion]).sort()).toEqual([
+      ["privacy", at.privacy],
+      ["slot", at.deletion],
+    ]);
+    expect(tracesIn(a).sort()).toEqual([at.privacy, at.deletion].sort());
+    for (const who of ["all", "only"] as const)
+      expect(
+        tracesIn(await call(callers[who], "deletions.overdue", {}, "2026-12-20T09:00:00.000Z")),
+      ).toEqual([]);
+  });
 
   for (const x of probes) {
     it(

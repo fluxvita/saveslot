@@ -2793,6 +2793,44 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(text).toContain("tell the user the new range, and carry it out with the new dc_");
   });
 
+  it("preview_outdated of a whole slot: its own preview, the user confirms, no handle and no deletion_apply", () => {
+    const { confirm, confirm_expires_at, ...now } = SLOT_PREVIEW;
+    const of = (p: object) =>
+      renderError({
+        code: "preview_outdated",
+        message: "what the preview lists has changed",
+        preview: p,
+        confirm,
+        confirm_expires_at,
+      });
+    const items = Array.from({ length: 2000 }, (_x, i) => ({
+      item: `pi_${String(i).padStart(16, "0")}`,
+      type: "conflict",
+    }));
+    const long = of({ ...now, items_closed: items, items_closed_total: items.length });
+    expect(of(now)).toContain("  Would delete the whole slot ledger (sl_4KTZ8M2Q9VHB3XCD)");
+    expect(long).toContain("too large to show here");
+    expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(BUDGET);
+    for (const text of [of(now), long]) {
+      expect(text).toContain(
+        "Only they can confirm it, in the command line (saveslot slot delete)",
+      );
+      for (const no of [confirm, "deletion_apply", "dc_", "[object Object]", "fewer sources"])
+        expect(text).not.toContain(no);
+    }
+  });
+
+  it("what needs the user session, no item named: the user in person, not another connection", () => {
+    const text = renderError({
+      code: "insufficient_scope",
+      message: "m",
+      required_scope: "user_session",
+    });
+    expect(text).toContain("only be done by the user in person on the command line");
+    expect(text).toContain("saveslot slot delete");
+    expect(text).not.toContain("a connection that may");
+  });
+
   it("preview_outdated with a new preview over the budget: its totals, no handle, and to preview fewer sources", () => {
     const { confirm: _, confirm_expires_at: __, ...now } = preview;
     const rows = Array.from({ length: 400 }, (_x, i) => ({

@@ -435,7 +435,7 @@ describe("an error's text (06 §6.3)", () => {
     expect(describeError(e).exit).toBe(5);
   });
 
-  it("name_pending_deletion: the deletion keeping the name and when it is due, no command to cancel it yet; 5", () => {
+  it("name_pending_deletion: the deletion keeping the name and when it is due, and the command that brings the slot back; 5", () => {
     const e = new ContractCallError(400, {
       code: "invalid_argument",
       reason: "name_pending_deletion",
@@ -445,10 +445,24 @@ describe("an error's text (06 §6.3)", () => {
       expires_at: "2026-11-11T21:05:00.000Z",
     });
     expect(text(e).split("\n")).toContain(
-      "  the name is kept by a slot whose deletion is pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): it is free once the deletion has run",
+      "  the name is kept by a slot whose deletion is pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): it is free once the deletion has run; to have that slot back: saveslot deletion cancel pi_4KWKRM296X61WJ8V",
     );
-    expect(text(e)).not.toContain("deletion cancel");
     expect(describeError(e).exit).toBe(5);
+  });
+
+  it("slot_not_empty: the command that deletes a slot with its records; not for an open schema change", () => {
+    const e = (more: object) =>
+      new ContractCallError(400, {
+        code: "invalid_argument",
+        reason: "slot_not_empty",
+        param: "slot_id",
+        message: "m",
+        ...more,
+      });
+    expect(text(e({}))).toContain("saveslot slot delete <slot>");
+    expect(text(e({ cause: "open_schema_change", item: "pi_4KWKRM296X61WJ8V" }))).not.toContain(
+      "slot delete",
+    );
   });
 
   it("name_pending_deletion without its expiry: no line of the deletion, no empty instant", () => {

@@ -556,8 +556,6 @@ The losses: a process crash, or ownership lost before the flush (the old process
 
 ### Physical erasure on time
 
-What of the three sections below (physical erasure on time, how residue is cleaned up, privileges residue cleanup needs on PostgreSQL) this version does not provide yet is in [`07-scope-v1.md`](07-scope-v1.md) section 7: the line of `saveslot status` and `saveslot doctor` for a deletion overdue.
-
 - Cloud service: when due, the scheduler **actively opens the tenant** and executes the physical erasure, without waiting for the user's next access.
 - Local: if the saveslot service is running, it is executed on time; when it is not running, it is executed at the next startup before serving externally. The deletion receipt states this truthfully.
 - **Two phases, each idempotent**: (1) the tombstone transaction: append the tombstone event, clear the listed content blocks (value, checksum, and the column holding the checksum's original text, §8 "Storage format v1"), and clear the corresponding content in the physical version tables, item entries and indexes; (2) residue cleanup: after the transaction commits, call the storage backend's `purgeResidue`, and when it is done advance the residue cleanup progress ((c) state) to this tombstone. If the progress is lost or behind, all tombstones after it are redone. Due execution and residue cleanup are one flow on both backends: residue cleanup follows as soon as the tombstone transaction commits.

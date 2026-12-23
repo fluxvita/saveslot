@@ -1111,6 +1111,9 @@ export const TEXTS = {
   deletionArtifacts: s(
     "Artifacts that reference this slot: their Specs are not deleted, and their old revisions keep the original text; only saveslot artifact delete removes all of an Artifact's revisions",
   ),
+  slotDeleteInstead: s(
+    "to delete the slot with everything recorded of it: saveslot slot delete <slot>",
+  ),
   slotRemoveNoTerminal: s(
     "not run: stdin is no terminal to ask on. Run this again with --yes to remove without asking",
   ),
