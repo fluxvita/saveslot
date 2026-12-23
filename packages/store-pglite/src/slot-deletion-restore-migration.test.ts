@@ -8,11 +8,13 @@
 import {
   catalog,
   loadRsql,
+  migrationStep,
   pending,
   query,
   resolve,
   resumeMigrations,
   schemaDraft,
+  type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -41,15 +43,15 @@ const OPENED = "2026-12-01T20:01:00.000Z";
  * The change: a required field with a constant, which has the table rebuilt, and a derived table
  * grouped by the notes' text, so that its rows hold what was written.
  */
-const draft = async (key?: string): Promise<Any> => {
+const draft = async (key?: string, slot = "diary"): Promise<Any> => {
   const { document } = (await catalog(h.store, h.ctx(), {
     level: "schema",
-    slot: "diary",
+    slot,
   } as never)) as Any;
   return schemaDraft(h.store, h.ctx(), {
     ...(key !== undefined ? { idempotency_key: key } : {}),
     document: {
-      slot: "diary",
+      slot,
       base_version: document.base_version,
       timezone: "UTC",
       tables: [
@@ -71,7 +73,7 @@ const draft = async (key?: string): Promise<Any> => {
           kind: "derived",
           description: "notes by what they say",
           rule: {
-            sql: "SELECT what, count(*) AS n FROM notes GROUP BY what",
+            sql: `SELECT what, count(*) AS n FROM ${document.tables[0].name} GROUP BY what`,
             time_dependency: "none",
           },
           fields: [
@@ -92,23 +94,49 @@ const migrations = async () =>
 /** The opening's step for migrations. */
 const opened = () => resumeMigrations(h.store, { now: OPENED });
 
-/** The change confirmed and not built, a backup, then built live: the backup and the slot. */
-async function history(): Promise<{ b: Backup; slot: string }> {
-  await h.note("diary.notes", WORD, `${WORD} on toast`);
-  expect((await draft()).outcome).toBe("pending");
-  const slot = await h.slotId("diary");
+/** The change submitted in `name` and confirmed, its migration `id` started and not built: the slot. */
+async function started(name: string, id: string): Promise<string> {
+  expect((await draft(undefined, name)).outcome).toBe("pending");
+  const slot = await h.slotId(name);
   await h.store.write((tx) =>
     startMigrationForTests(tx, {
       slot,
       from: 1,
       to: 2,
-      id: MIGRATION,
+      id,
       actor: `u_${"2".repeat(26)}`,
       now: h.now(),
     }),
   );
+  return slot;
+}
+/** Whether a block of a `write.derived` event holds `word`. */
+const derivedHolds = async (word: string) =>
+  (
+    await h.rows(
+      `SELECT 1 FROM log_content c JOIN log_events e ON e.seq = c.seq
+       WHERE e.type = 'write.derived' AND c.body LIKE $1 LIMIT 1`,
+      [`%${word}%`],
+    )
+  ).length > 0;
+/** The seq of the only confirmation after `from`, and the one deletion `id`'s entry has. */
+const confirmedAt = async (id: string, from: number) => ({
+  log: (
+    await h.rows<{ seq: unknown }>(
+      "SELECT seq FROM log_events WHERE type = 'deletion.confirmed' AND seq > $1",
+      [from],
+    )
+  ).map((x) => Number(x.seq)),
+  entry: (await h.register())[id]?.confirmedSeq as number,
+});
+/** The change confirmed and not built, a backup, then built live: the backup and the slot. */
+async function history(): Promise<{ b: Backup; slot: string }> {
+  await h.note("diary.notes", WORD, `${WORD} on toast`);
+  const slot = await started("diary", MIGRATION);
   const b = await h.backup();
-  expect((await opened()).map((x) => x.outcome)).toEqual(["switched"]);
+  expect(new Set((await opened()).map((x) => x.outcome))).toEqual(new Set(["switched"]));
+  // What the switch wrote holds the user's words: the derived table's rows.
+  expect(await derivedHolds(WORD)).toBe(true);
   return { b, slot };
 }
 /** The slot's events after `from`, by type. */
@@ -141,6 +169,9 @@ describe("a migration started in the restored log, its slot's whole deletion mad
       expect(await heldIn(WORD)).not.toEqual([]);
       await h.restore(b);
       expect(await after(slot, b.upto)).toEqual(["schema.migration_failed", "deletion.confirmed"]);
+      // The entry's seq is worked out after the failure is in the log.
+      const at = await confirmedAt(w, b.upto);
+      expect(at.log).toEqual([at.entry]);
       expect(await migrations()).toEqual(["failed"]);
       expect(await versions()).toEqual([
         { sv: 1, state: "current" },
@@ -173,6 +204,8 @@ describe("a migration started in the restored log, its slot's whole deletion mad
         "deletion.confirmed",
         "deletion.executed",
       ]);
+      const at = await confirmedAt(w, b.upto);
+      expect(at.log).toEqual([at.entry]);
       expect(await h.logged()).toEqual({ [w]: "executed" });
       expect(await opened()).toEqual([]);
       expect(await heldIn(WORD)).toEqual([]);
@@ -211,6 +244,24 @@ describe("a migration started in the restored log, its slot's whole deletion mad
   );
 
   it(
+    "another slot's migration is left started, and the opening builds it",
+    async () => {
+      const other = `m_${"3".repeat(16)}`;
+      await started("home", other);
+      const { b } = await history();
+      await h.whole("diary");
+      await h.restore(b);
+      expect(await h.rows("SELECT id, state FROM migrations ORDER BY id")).toEqual([
+        { id: MIGRATION, state: "failed" },
+        { id: other, state: "started" },
+      ]);
+      expect((await opened()).map((x) => [x.migration, x.outcome])).toEqual([[other, "switched"]]);
+      await h.consistent();
+    },
+    T,
+  );
+
+  it(
     "no whole-slot deletion to make up: the migration is left started, and the opening builds it",
     async () => {
       const { b } = await history();
@@ -242,6 +293,49 @@ describe("a migration started in a frozen slot, which no path leaves", () => {
       });
       const end = (await h.backup()).upto;
       expect(await opened()).toEqual([]);
+      expect((await h.backup()).upto).toBe(end);
+      expect(await migrations()).toEqual(["started"]);
+    },
+    T,
+  );
+
+  /** The store, slot `slot` frozen right after its `n`th write transaction, committed or not. */
+  const frozenAfter = (slot: string, n: number): TenantStore => {
+    let k = 0;
+    const freeze = () =>
+      h.store.write((tx) =>
+        tx.query("UPDATE slots SET frozen_by = $2 WHERE id = $1", [slot, `pi_${"F".repeat(16)}`]),
+      );
+    return new Proxy(h.store, {
+      get(t, key) {
+        if (key === "write")
+          return async (f: Any) => {
+            try {
+              return await t.write(f);
+            } finally {
+              if (++k === n) await freeze();
+            }
+          };
+        const v = Reflect.get(t, key) as Any;
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+  };
+
+  it.each([
+    ["counted, before it is built", 1, undefined],
+    ["the build failed, before the failure is recorded", 2, "SELECT 1/0"],
+  ] as const)(
+    "frozen once %s: nothing is written",
+    async (_, n, sql) => {
+      const slot = await started("diary", MIGRATION);
+      const end = (await h.backup()).upto;
+      const r = await migrationStep(frozenAfter(slot, n), {
+        id: MIGRATION,
+        now: OPENED,
+        testing: { at: (p: string) => (p === "switch" ? sql : undefined) },
+      } as never);
+      expect(r.outcome).toBe("none");
       expect((await h.backup()).upto).toBe(end);
       expect(await migrations()).toEqual(["started"]);
     },

@@ -526,9 +526,8 @@ const countKey = (id: string) => `migration_retry:${id}`;
 /**
  * One more build of migration `id`, counted before it starts: the count with it; `limit` when the
  * count had reached the limit already (no build then); `none` for a migration not started, or in a
- * frozen slot. Local
- * runtime state (`task_cursors`, 02-architecture §8), not in the log; lost, it starts again from
- * zero.
+ * frozen slot. Local runtime state (`task_cursors`, 02-architecture §8), not in the log; lost, it
+ * starts again from zero.
  */
 async function countBuild(tx: Tx, id: string): Promise<number | "limit" | "none"> {
   if ((await openMigration(tx, id)) === undefined) return "none";
