@@ -425,7 +425,7 @@ isRestricted(id): boolean                                        // 不是 user�
 | `service/src/auth.ts` 的 `principalFromRow` | 会话解析到成员时收下，只给登记的 scope 与范围 |
 | `kernel/src/ops/principals.ts` 的 `revoker` | 成员能吊销自己与自己签发的连接实例 |
 | `kernel/src/read/reads-list.ts` | 成员只列自己与自己的连接实例的读取，`per_connection` 同样；slot 与表的名字、过滤与结果都按他现在的范围，现在是全部 |
-| 同上，按读取方过滤 | 加参数 `member`（成员 ID 或标签）：那个成员本人与他签发的连接实例的读取。属主能查任何成员；成员给别人的，与不存在相同。`connection` 仍只认连接实例，两个同时给报 `mutually_exclusive` |
+| 同上，按读取方过滤 | 加参数 `member`（成员 ID 或标签）：那个成员本人与他签发的连接实例的读取。属主能查任何成员；成员给别人的，与不存在相同。`connection` 仍只认连接实例；成员给的不是自己签发的，同样与不存在相同。两个同时给报 `mutually_exclusive` |
 | `server/src/api.ts` 的打开查看界面、`server/src/oauth/web-page.ts` | 成员能打开，进的是选定的租户 |
 | `server/src/oauth/consent.ts`、`device-page.ts` | 授权页能选自己当成员的租户，现在只进自己的 |
 | 事项里的 `confirm_url`（`server/src/oauth/confirm-page.ts` 只认属主） | 确认页不放宽；给成员的事项里不带这个链接 |
@@ -437,7 +437,7 @@ isRestricted(id): boolean                                        // 不是 user�
 | `apply.ts` 的改名、吊销、改范围 | 上面「先认得成员」 |
 | `connection-state.ts` | 上面「不改就会放行的」 |
 | `slot-deletion.ts` 的 `scopedConnectionsOf`；`principals.ts` 的 `nameTaken` 与列连接实例；`oauth-server.ts` 的 `connectionNameTaken` | 上面「先认得成员」 |
-| `reads-list.ts` 的 `connection` 过滤 | 不改，另加 `member`（上面「不改就会误拦的」） |
+| `reads-list.ts` 的 `connection` 过滤 | 成员只能给自己签发的连接实例，另加 `member`（上面「不改就会误拦的」） |
 | `apply.ts` 导入时的停用（`kind <> 'system'`） | 不改：成员本来就该一并停用（8.3）。补一条用例 |
 | `apply.ts` 导入者的登记、`deletion.ts` 的 `planWithDerived` | 不改：只认用户 |
 | `service/src/local-connections.ts` 的 `pruneCredentials` | 不改：只在本机模式用，见下 |
@@ -511,7 +511,7 @@ isRestricted(id): boolean                                        // 不是 user�
 - **恢复**：下面每一种变化之后恢复到变化之前的备份，每个主体的权限与恢复之前相同或更窄：撤回；降低 scope；改范围；去掉 `saveslot.connect`。例外只有 8.2 写明的两种：没提交成的改 scope 或范围；控制面库比租户库旧（#1421）。
 - **记录者的删除**：4.3 表里四种情形各一条，确认页都单列。用别人预览出的句柄确认，拒绝。他签发的连接实例写的，能删；别人的连接实例写的，不能。
 - **中途停下**：登记、撤回、注销的每两步之间停一次，再接着做，结果相同；停在中间时没有多出访问。
-- **别人写的都标出**：成员的 Agent 读属主的 slot：MCP 说明里的 slot 名、目录里表与字段的说明、别名与展示名，都在不可信文本的边界之内，用一个写着指令的名字与说明来造。反过来，属主的 Agent 读记录者写的值、来源与说明，同样都在边界之内。属主自己的 Agent 看自己建的，与现在相同。
+- **别人写的都标出**：成员的 Agent 读属主的 slot：MCP 说明里的 slot 名、目录里表与字段的说明、别名与展示名，都在不可信文本的边界之内，用一个写着指令的名字与说明来造。反过来，属主的 Agent 读记录者写的值、来源与说明，同样都在边界之内。属主自己的 Agent 看自己建的，与现在相同。**一个例外**：导入的租户里，原来的用户建的 slot 名现在不标，之后会标出。接受这个变化：导入者不是写下它的人。
 - **名字**：成员与连接实例互相重名、与已撤回的重名，登记、改名、授权页都拒绝；两个同时登记同一个名字，只成一个。
 - **本机模式**：登记成员被拒；导入带成员的日志，成员停用，启动时的凭证清理不删任何在用的。
 - **重放**：带成员的日志重放到空存储，与线上逐行一致（K12）。
