@@ -11,6 +11,7 @@
 // see. Each head becomes an entry as the table of types §4.11 says. `tables` reads `table_activity`.
 
 import {
+  byPrincipalKind,
   type CompiledSchema,
   hasPhysicalTable,
   isId,
@@ -502,14 +503,18 @@ async function entryOf(
     );
     if (r.rows.length > 0) itemKinds = r.rows.map((x) => x.type);
   }
-  const actorKind = h.actor === "system" ? "system" : isId("user", h.actor) ? "user" : "connection";
-  if (actorKind === "connection" && !names.has(h.actor)) {
+  const { kind: actorKind, named } = byPrincipalKind(h.actor, {
+    user: { kind: "user", named: false },
+    connection: { kind: "connection", named: true },
+    system: { kind: "system", named: false },
+  } as const);
+  if (named && !names.has(h.actor)) {
     const r = await tx.query<{ name: string | null }>("SELECT name FROM principals WHERE id = $1", [
       h.actor,
     ]);
     names.set(h.actor, r.rows[0]?.name ?? null);
   }
-  const name = actorKind === "connection" ? names.get(h.actor) : null;
+  const name = named ? names.get(h.actor) : null;
   const live = h.slot === null ? undefined : c.live.get(h.slot);
   return {
     seq: h.seq,

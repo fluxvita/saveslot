@@ -13,7 +13,7 @@
 // - It does not need a fresh login: an Agent starts it over MCP, and the user submits it with its
 //   content in front of them.
 
-import { ContractError, escapeHtml, WEB_ISSUER } from "@fluxvita/saveslot-service";
+import { byPrincipalKind, ContractError, escapeHtml, WEB_ISSUER } from "@fluxvita/saveslot-service";
 import type {
   ConfirmationKindHandler,
   KindCall,
@@ -272,7 +272,7 @@ async function show(c: KindCall): Promise<KindView> {
   const fromViewer = c.entry.issuer === WEB_ISSUER;
   const issuer = fromViewer
     ? ""
-    : c.entry.issuer.startsWith("u_")
+    : byPrincipalKind(c.entry.issuer, { user: true, connection: false, system: false })
       ? c.user.name
       : ((await c.nameOf(c.entry.issuer)) ?? c.entry.issuer);
   const same =
