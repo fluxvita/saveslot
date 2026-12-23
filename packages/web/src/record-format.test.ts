@@ -9,7 +9,7 @@ import {
 } from "./record-format.ts";
 
 describe("record-format helpers", () => {
-  it("exposes valid WhereOp options per field type including valid_from and valid_to", () => {
+  it("exposes valid WhereOp options per declared field type", () => {
     expect(validWhereOpsForType("text")).toEqual(["=", "!=", "contains", "in", "is_null"]);
     expect(validWhereOpsForType("enum")).toEqual(["=", "!=", "in", "is_null"]);
     expect(validWhereOpsForType("boolean")).toEqual(["=", "!=", "is_null"]);
@@ -23,7 +23,16 @@ describe("record-format helpers", () => {
       "in",
       "is_null",
     ]);
-    expect(validWhereOpsForType("valid_to")).toEqual(["=", "!=", "<", "<=", ">", ">=", "is_null"]);
+    expect(validWhereOpsForType("date")).toEqual(["=", "!=", "<", "<=", ">", ">=", "is_null"]);
+    expect(validWhereOpsForType("zoned_datetime")).toEqual([
+      "=",
+      "!=",
+      "<",
+      "<=",
+      ">",
+      ">=",
+      "is_null",
+    ]);
   });
 
   it("preserves exact decimal text and handles in/boolean/is_null/numeric validation", () => {

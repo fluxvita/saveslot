@@ -538,9 +538,53 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
       reason: "expired",
     });
 
-    // State table valid_to is_null filter and entity lookup.
+    // State table `valid_from` / `valid_to` in `where` require `valid_during` (04-contract §4).
+    const validToWithoutDuring = await c
+      .queryTable({
+        table: "ledger.monthly_budgets",
+        where: [{ field: "valid_to", op: "is_null", value: true }],
+      })
+      .catch((x: unknown) => x);
+    expect(validToWithoutDuring).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+      body: { error: { param: "where/0/field" } },
+    });
+
+    const validFromWithoutDuring = await c
+      .queryTable({
+        table: "ledger.monthly_budgets",
+        where: [
+          { field: "category", op: "=", value: "Groceries" },
+          { field: "valid_from", op: ">=", value: "2026-01-01" },
+        ],
+      })
+      .catch((x: unknown) => x);
+    expect(validFromWithoutDuring).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+      body: { error: { param: "where/1/field" } },
+    });
+
+    const validFromOnEventTable = await c
+      .queryTable({
+        table: "ledger.expenses",
+        valid_during: ["2026-01-01", "2027-01-01"],
+        where: [{ field: "valid_from", op: ">=", value: "2026-01-01" }],
+      })
+      .catch((x: unknown) => x);
+    expect(validFromOnEventTable).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+      body: { error: { param: "where/0/field" } },
+    });
+
     const ongoing = await c.queryTable({
       table: "ledger.monthly_budgets",
+      valid_during: ["2026-01-01", "2027-01-01"],
       where: [{ field: "valid_to", op: "is_null", value: true }],
     });
     expect(ongoing.rows.every((r) => r.valid_to === null)).toBe(true);

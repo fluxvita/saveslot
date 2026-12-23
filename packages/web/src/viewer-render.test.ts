@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { viewerPath } from "./boot.ts";
 import type { BrowsingCatalogTable } from "./browsing-contract.ts";
 import type { ViewerLocale } from "./i18n.ts";
+import { MOCK_SLOTS } from "./mock/browsing-fixtures.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = join(HERE, "..");
@@ -143,6 +144,10 @@ describe("Viewer React rendering contracts", () => {
     readonly onInspectSeq: (seq: number) => void;
     readonly onOpenSource: (sourceId: string) => void;
   }>;
+  let filterableFieldsForTable: (
+    table: BrowsingCatalogTable,
+    locale: ViewerLocale,
+  ) => ReadonlyArray<{ readonly name: string; readonly label: string; readonly type: string }>;
 
   beforeAll(async () => {
     server = await createServer({
@@ -179,6 +184,9 @@ describe("Viewer React rendering contracts", () => {
     const rowDetailMod = (await server.ssrLoadModule("/src/components/RowDetailPage.tsx")) as {
       TimelineEntryCard: typeof TimelineEntryCard;
     };
+    const recordsTabMod = (await server.ssrLoadModule("/src/components/TableRecordsTab.tsx")) as {
+      filterableFieldsForTable: typeof filterableFieldsForTable;
+    };
     AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
     ArtifactDetailTitleBlock = detailMod.ArtifactDetailTitleBlock;
     ArtifactBlocks = blocksMod.ArtifactBlocks;
@@ -188,6 +196,7 @@ describe("Viewer React rendering contracts", () => {
     MarksBadges = marksMod.MarksBadges;
     ActivityBanner = activityMod.ActivityBanner;
     TimelineEntryCard = rowDetailMod.TimelineEntryCard;
+    filterableFieldsForTable = recordsTabMod.filterableFieldsForTable;
   }, 30_000);
 
   afterAll(async () => {
@@ -591,6 +600,20 @@ describe("Viewer React rendering contracts", () => {
     expect(zhHtml).toContain("金额");
     expect(zhHtml).toContain("备注");
     expect(zhHtml).toContain("legacy_tag");
+  });
+
+  it("omits valid_from and valid_to from TableRecordsTab filter options on state tables", () => {
+    const stateTable = MOCK_SLOTS.flatMap((slot) => slot.tables).find(
+      (t) => t.table === "ledger.monthly_budgets",
+    );
+    expect(stateTable?.time?.type).toBe("state");
+    if (stateTable === undefined) return;
+
+    const filterFields = filterableFieldsForTable(stateTable, "en");
+    const names = filterFields.map((f) => f.name);
+    expect(names).toEqual(stateTable.fields.map((f) => f.name));
+    expect(names).not.toContain("valid_from");
+    expect(names).not.toContain("valid_to");
   });
 });
 

@@ -13,9 +13,7 @@ import type {
 import { formatInstantShort, getStrings, type ViewerLocale } from "./i18n.ts";
 
 /** Valid `WhereOp` choices per declared field type (04-contract-types §4.3). */
-export function validWhereOpsForType(
-  fieldType: FieldType | "valid_from" | "valid_to",
-): readonly WhereOp[] {
+export function validWhereOpsForType(fieldType: FieldType): readonly WhereOp[] {
   switch (fieldType) {
     case "text":
       return ["=", "!=", "contains", "in", "is_null"];
@@ -30,8 +28,6 @@ export function validWhereOpsForType(
       return ["=", "!=", "<", "<=", ">", ">=", "in", "is_null"];
     case "date":
     case "zoned_datetime":
-    case "valid_from":
-    case "valid_to":
       return ["=", "!=", "<", "<=", ">", ">=", "is_null"];
   }
 }
@@ -65,7 +61,7 @@ function parseQuantityItem(rawItem: string, defaultUnit?: string): Quantity | un
  */
 export function parseFilterValue(
   raw: string,
-  fieldType: FieldType | "valid_from" | "valid_to",
+  fieldType: FieldType,
   op: WhereOp,
   defaultUnit?: string,
 ): Value | Value[] | boolean | undefined {
@@ -124,7 +120,7 @@ export interface FilterDraftInput {
 
 export interface FilterFieldMeta {
   readonly name: string;
-  readonly type: FieldType | "valid_from" | "valid_to";
+  readonly type: FieldType;
   readonly unit?: string | undefined;
 }
 

@@ -990,12 +990,30 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       filtered = filtered.filter((r) => r.entity === entityFilter);
     }
 
+    const validDuring = body["valid_during"];
+    const hasValidDuring =
+      Array.isArray(validDuring) &&
+      validDuring.length === 2 &&
+      typeof validDuring[0] === "string" &&
+      (validDuring[1] === null || typeof validDuring[1] === "string");
+
     const where = Array.isArray(body["where"]) ? body["where"] : [];
-    for (const rawClause of where) {
+    for (let i = 0; i < where.length; i++) {
+      const rawClause = where[i];
       if (typeof rawClause !== "object" || rawClause === null) continue;
       const clause = rawClause as { field?: unknown; op?: unknown; value?: unknown };
       if (typeof clause.field !== "string" || typeof clause.op !== "string") continue;
       const fieldName = clause.field;
+      // Mirror 04-contract §4 (`read/params.ts`): `valid_from` / `valid_to` in `where` are only
+      // allowed on state tables read over an interval (`valid_during`).
+      if (fieldName === "valid_from" || fieldName === "valid_to") {
+        if (resolved.table.time?.type !== "state" || !hasValidDuring) {
+          return error(400, "invalid_argument", {
+            reason: "malformed",
+            param: `where/${i}/field`,
+          });
+        }
+      }
       const fieldType = fieldTypes.get(fieldName);
       // Mirror 04-contract `where`: quantity comparison values must carry `{ value, unit }`.
       if (fieldType === "quantity" && clause.op !== "is_null") {

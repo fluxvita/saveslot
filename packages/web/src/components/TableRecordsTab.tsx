@@ -1,6 +1,8 @@
 // Read-only Table Records tab (#639):
-// - Per-field filter builder using valid `WhereOp`s for each field type (plus `valid_from`/`valid_to`
-//   on state tables), ANDed in `POST /web/query`.
+// - Per-field filter builder using valid `WhereOp`s for each declared field type, ANDed in
+//   `POST /web/query` (pseudo-fields `valid_from`/`valid_to` require `valid_during` per
+//   04-contract §4 and are not offered in this filter builder; state tables still show their
+//   validity columns in the table).
 // - No cross-field search and no mark filtering (out of scope by spec).
 // - Column sorting (`order`) and cursor pagination with a frontend `cursorStack`.
 // - Full `Marks` & `InputMarks` rendering with `/pending/{item_id}` links.
@@ -38,12 +40,30 @@ interface FilterDraft {
   readonly unit: string;
 }
 
-interface FilterableField {
+export interface FilterableField {
   readonly name: string;
   readonly label: string;
-  readonly type: FieldType | "valid_from" | "valid_to";
+  readonly type: FieldType;
   readonly unit?: string | undefined;
   readonly enumValues?: readonly string[] | undefined;
+}
+
+/**
+ * Builds the filterable field list for `TableRecordsTab`'s `where` builder.
+ * Only declared schema fields are included: `valid_from`/`valid_to` in `where` require
+ * `valid_during` on state tables (04-contract §4) and are not sent by this read-only tab.
+ */
+export function filterableFieldsForTable(
+  table: BrowsingCatalogTable,
+  locale: ViewerLocale,
+): readonly FilterableField[] {
+  return table.fields.map((f) => ({
+    name: f.name,
+    label: pickDisplayName(f.label, f.name, locale),
+    type: f.type,
+    unit: f.unit,
+    enumValues: f.values,
+  }));
 }
 
 interface SortState {
@@ -75,22 +95,10 @@ export function TableRecordsTab({
   const s = getStrings(locale);
   const isState = table.time?.type === "state";
 
-  const filterableFields = useMemo<readonly FilterableField[]>(() => {
-    const base: FilterableField[] = table.fields.map((f) => ({
-      name: f.name,
-      label: pickDisplayName(f.label, f.name, locale),
-      type: f.type,
-      unit: f.unit,
-      enumValues: f.values,
-    }));
-    if (isState) {
-      base.push(
-        { name: "valid_from", label: s.recordsColValidFrom, type: "valid_from" },
-        { name: "valid_to", label: s.recordsColValidTo, type: "valid_to" },
-      );
-    }
-    return base;
-  }, [isState, locale, s.recordsColValidFrom, s.recordsColValidTo, table.fields]);
+  const filterableFields = useMemo<readonly FilterableField[]>(
+    () => filterableFieldsForTable(table, locale),
+    [locale, table],
+  );
 
   const fieldMap = useMemo(() => {
     const map = new Map<string, FilterableField>();
@@ -377,11 +385,7 @@ export function TableRecordsTab({
                 meta.enumValues.length > 0 &&
                 (draft.op === "=" || draft.op === "!=");
               const isBoolSingle = meta?.type === "boolean" && !isNullOp;
-              const isDateSingle =
-                (meta?.type === "date" ||
-                  meta?.type === "valid_from" ||
-                  meta?.type === "valid_to") &&
-                !isNullOp;
+              const isDateSingle = meta?.type === "date" && !isNullOp;
 
               return (
                 <div key={draft.id} className="wv-filter-row">
