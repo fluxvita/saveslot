@@ -1,0 +1,6 @@
+---
+"@fluxvita/saveslot-kernel": patch
+"@fluxvita/saveslot": patch
+---
+
+Restoring a backup taken before two privacy deletions of one row that were then both confirmed and carried out now goes through. Before, it was refused as a whole in every order (`deletion_again_not_implemented`, `executed_deletion_on_row`), changing nothing. For a deletion carried out whose confirmation the backup lacks, the restore makes the confirmation again and appends its tombstone as two steps: the tombstone right after the confirmation, as before, or, where that is refused, after the confirmations and withdrawals of the same rows, as live had them. A restore the registry's order already accepted appends the same events as before. Stopped between the two steps, the restore run again appends the tombstone where it left off. A tenant restored this way opens with 0.5.3. Not covered, as before this release: where the deletion registry lists a deletion before one of the same row that live confirmed before it, the confirmations are made again in the registry's order, and the items they open and close may differ from live's, or, in a case this version refuses, the restore is refused as a whole, changing nothing.
