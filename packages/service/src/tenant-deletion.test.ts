@@ -278,7 +278,7 @@ describe("starting and withdrawing", () => {
       });
 
       // Asked again: the one in progress, as it is.
-      expect(await d.start({ tenant: a.tenant }, { graceS: 60 })).toMatchObject({
+      expect(await d.start({ tenant: a.tenant }, { graceS: 3600 })).toMatchObject({
         kind: "in_progress",
         deletion: s.deletion,
         dueAt: s.dueAt,
@@ -381,7 +381,9 @@ describe("starting and withdrawing", () => {
         const failed: DeletionStepFailed[] = [];
         await d.scan(
           () => {},
-          (_, f) => failed.push(f),
+          (t, f) => {
+            if (t === a.tenant) failed.push(f);
+          },
         );
         expect(failed).toEqual([]);
       } finally {
@@ -420,7 +422,7 @@ describe("starting and withdrawing", () => {
           write: db.write,
         });
         try {
-          await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+          await expect(d.start({ tenant: a.tenant }, { graceS: 3600 })).rejects.toMatchObject({
             code: "refused",
             why: "deleted",
           });
@@ -440,7 +442,7 @@ describe("starting and withdrawing", () => {
       const d = deletions();
       unreachable.add(dbOf(a.entry));
       try {
-        await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+        await expect(d.start({ tenant: a.tenant }, { graceS: 3600 })).rejects.toMatchObject({
           code: "unavailable",
           why: "unreachable",
         });
@@ -449,19 +451,19 @@ describe("starting and withdrawing", () => {
       }
       missing.add(dbOf(a.entry));
       try {
-        await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+        await expect(d.start({ tenant: a.tenant }, { graceS: 3600 })).rejects.toMatchObject({
           code: "refused",
           why: "database_missing",
         });
         expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
-        const s = await d.start({ tenant: a.tenant }, { graceS: 60, databaseMissing: true });
+        const s = await d.start({ tenant: a.tenant }, { graceS: 3600, databaseMissing: true });
         expect(s).toMatchObject({ kind: "started" });
       } finally {
         missing.delete(dbOf(a.entry));
       }
       const b = await account();
       await expect(
-        d.start({ tenant: b.tenant }, { graceS: 60, databaseMissing: true }),
+        d.start({ tenant: b.tenant }, { graceS: 3600, databaseMissing: true }),
       ).rejects.toMatchObject({ code: "refused", why: "database_present" });
     },
     T,
@@ -477,7 +479,7 @@ describe("starting and withdrawing", () => {
       );
       heldNow.add(a.tenant);
       try {
-        await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+        await expect(d.start({ tenant: a.tenant }, { graceS: 3600 })).rejects.toMatchObject({
           code: "unavailable",
           why: "busy",
         });
@@ -488,9 +490,9 @@ describe("starting and withdrawing", () => {
         );
       }
       await expect(
-        d.start({ tenant: "tn_00000000000000000000000000" as TenantId }, { graceS: 60 }),
+        d.start({ tenant: "tn_00000000000000000000000000" as TenantId }, { graceS: 3600 }),
       ).rejects.toBeInstanceOf(TenantDeletionError);
-      await expect(d.start({ user: "nobody" }, { graceS: 60 })).rejects.toMatchObject({
+      await expect(d.start({ user: "nobody" }, { graceS: 3600 })).rejects.toMatchObject({
         code: "not_found",
       });
       await expect(d.start({ tenant: a.tenant }, { graceS: 1814401 })).rejects.toBeInstanceOf(
@@ -702,7 +704,7 @@ describe("what happens while a start opens the storage", () => {
         write: db.write,
       });
       try {
-        expect(await d.start({ tenant: a.tenant }, { graceS: 60 })).toMatchObject({
+        expect(await d.start({ tenant: a.tenant }, { graceS: 3600 })).toMatchObject({
           kind: "in_progress",
           deletion: begun,
         });
@@ -733,7 +735,7 @@ describe("what happens while a start opens the storage", () => {
               await mark("im_other");
               return db.write(fn);
             },
-          }).start({ tenant: a.tenant }, { graceS: 60, databaseMissing: true }),
+          }).start({ tenant: a.tenant }, { graceS: 3600, databaseMissing: true }),
         ).rejects.toMatchObject({ code: "unavailable", why: "busy" });
         expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
       } finally {
@@ -750,7 +752,7 @@ describe("what happens while a start opens the storage", () => {
       lost.add(dbOf(a.entry));
       const d = deletions();
       try {
-        await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+        await expect(d.start({ tenant: a.tenant }, { graceS: 3600 })).rejects.toMatchObject({
           code: "unavailable",
           why: "unreachable",
         });
@@ -758,7 +760,7 @@ describe("what happens while a start opens the storage", () => {
         lost.delete(dbOf(a.entry));
       }
       expect(await rowOf(a.tenant)).toMatchObject({ state: "active", deletion: null });
-      expect(await d.start({ tenant: a.tenant }, { graceS: 60 })).toMatchObject({
+      expect(await d.start({ tenant: a.tenant }, { graceS: 3600 })).toMatchObject({
         kind: "started",
       });
     },
@@ -891,7 +893,7 @@ describe("carrying it out", () => {
         (x) => told.push(x),
         () => {},
       );
-      expect(told.filter((x) => x.kind === "unconfirmed")).toEqual([]);
+      expect(told.filter((x) => x.kind === "unconfirmed" && x.tenant === a.tenant)).toEqual([]);
       await d.scan(
         (x) => told.push(x),
         () => {},
@@ -1186,10 +1188,12 @@ describe("carrying it out", () => {
       // ③'s database still connected to (55006): expected, the next round does it.
       cell.dropFails = Object.assign(new Error("in use"), { sqlState: "55006" });
       const failed: DeletionStepFailed[] = [];
-      await d.scan(
-        () => {},
-        (_, f) => failed.push(f),
-      );
+      // These two only: another case's deletion may have fallen due by now, on a slow machine.
+      const mine = (t: TenantId) => t === a.tenant || t === b.tenant;
+      const onFailed = (t: TenantId, f: DeletionStepFailed) => {
+        if (mine(t)) failed.push(f);
+      };
+      await d.scan(() => {}, onFailed);
       expect(failed).toEqual([]);
       expect(await rowOf(a.tenant)).toMatchObject({ state: "purging" });
 
@@ -1198,10 +1202,7 @@ describe("carrying it out", () => {
         code: "query_failed",
         sqlState: "53100",
       });
-      await d.scan(
-        () => {},
-        (_, f) => failed.push(f),
-      );
+      await d.scan(() => {}, onFailed);
       expect(failed.map((f) => [f.deletion, f.step, errorKind(f.cause)])).toEqual(
         expect.arrayContaining([
           [sa.deletion, "drop", "query_failed"],
@@ -1218,7 +1219,7 @@ describe("carrying it out", () => {
       );
       expect(
         told
-          .filter((x) => x.kind === "deleted")
+          .filter((x) => x.kind === "deleted" && mine(x.tenant))
           .map((x) => x.tenant)
           .sort(),
       ).toEqual([a.tenant, b.tenant].sort());
