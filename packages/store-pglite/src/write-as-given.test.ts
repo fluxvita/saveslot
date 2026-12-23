@@ -84,7 +84,9 @@ const TABLE = {
 };
 
 async function setup() {
-  const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  // A register for each history: a case empties the store and builds a second one in it, and a
+  // confirmation is refused when the register has a deletion the log has not.
+  const anchor = openFileAnchorStore(join(mkdtempSync(join(dir, "h-")), "anchor.json"));
   await createTenant(s.store, ctx());
   await schemaDraft(s.store, ctx(), {
     document: { slot: "ledger", base_version: null, timezone: "UTC", tables: [TABLE] },
