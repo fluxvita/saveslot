@@ -3,6 +3,7 @@
 // hash so the service can send immutable cache headers (01-origins.md §3). No inline script or
 // style is emitted into index.html (CSP `script-src 'self'; style-src 'self'`).
 
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { uiVersionOnly } from "../ui/version-plugin.ts";
@@ -49,6 +50,13 @@ export default defineConfig({
   plugins: [react(), mockWeb(), uiVersionOnly()],
   resolve: {
     conditions: ["source"],
+    // An `@import` in a stylesheet is resolved without `conditions`: named here, or the viewer
+    // would take the components' built stylesheet, stale or not there.
+    alias: {
+      "@fluxvita/saveslot-ui/styles.css": fileURLToPath(
+        new URL("../ui/src/styles.css", import.meta.url),
+      ),
+    },
   },
   // The render tests load the components on the server: the workspace's sources, transformed.
   ssr: {
