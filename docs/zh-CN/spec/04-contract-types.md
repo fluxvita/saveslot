@@ -2617,9 +2617,9 @@ interface ImportResult {
   seq: number;                    // tenant.imported 的 seq
   restore_count: number;
   principals_disabled: number;
-  slots: number;
+  slots: number;                  // 对调用方存在的 slot 数：被待执行的整个 slot 的删除冻结着的不数
   removed: number;                // 导入时已是"已移除"的内容块数
-  pending_deletions: { executed: number; carried: number };   // 补了墓碑的；仍待执行的
+  pending_deletions: { executed: number; carried: number };   // 补了墓碑的；仍待执行的，含整个 slot 的删除
   exported_at: string;
   not_imported: Array<"read_log" | "credentials" | "external_files" | "artifacts">;   // artifacts：Artifact 在应用层存储里，不在导出里（04-contract 第 17 节）
 }

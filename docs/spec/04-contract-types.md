@@ -2617,9 +2617,9 @@ interface ImportResult {
   seq: number;                    // the seq of tenant.imported
   restore_count: number;
   principals_disabled: number;
-  slots: number;
+  slots: number;                  // the slots there are for callers: one frozen by a pending whole-slot deletion is not counted
   removed: number;                // the number of content blocks that were already "removed" at import
-  pending_deletions: { executed: number; carried: number };   // those for which a tombstone was added; those still waiting to be executed
+  pending_deletions: { executed: number; carried: number };   // those for which a tombstone was added; those still waiting to be executed, whole-slot deletions included
   exported_at: string;
   not_imported: Array<"read_log" | "credentials" | "external_files" | "artifacts">;   // artifacts: Artifacts are in application-layer storage, not in the export (04-contract section 17)
 }

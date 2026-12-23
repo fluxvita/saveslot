@@ -41,7 +41,7 @@ export async function appendImportEventCounted(
     async (tx) =>
       [
         await countDisabled(tx),
-        await count(tx, "slots"),
+        await countSlots(tx),
         await countRemoved(tx, ev.importedUpto),
         await countPending(tx),
       ] as const,
@@ -65,8 +65,16 @@ export async function appendImportEventCounted(
   };
 }
 
-const count = async (tx: ReadTx, table: "slots"): Promise<number> =>
-  Number((await tx.query<{ n: unknown }>(`SELECT count(*) AS n FROM ${table}`)).rows[0]?.n ?? 0);
+/**
+ * The slots there are for callers: not one frozen by a whole slot's deletion still pending, which
+ * exists for none of them (03-deletion «Deleting a whole slot», "During the grace period"); its
+ * deletion is in `pending_deletions.carried`.
+ */
+const countSlots = async (tx: ReadTx): Promise<number> =>
+  Number(
+    (await tx.query<{ n: unknown }>("SELECT count(*) AS n FROM slots WHERE frozen_by IS NULL"))
+      .rows[0]?.n ?? 0,
+  );
 
 const countDisabled = async (tx: ReadTx): Promise<number> =>
   Number(
