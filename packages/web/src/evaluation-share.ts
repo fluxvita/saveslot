@@ -3,7 +3,7 @@
 // the same»). The service counts checks per (caller, Artifact, parameters), so such pages checking
 // each on its own would refuse one another. The page whose evaluation is due takes a lock named
 // after the two (Web Locks), evaluates, and sends the result to the others over a broadcast
-// channel; each takes it as its own evaluation. Where the browser has no Web Locks or no
+// channel; each takes it as its own evaluation. Both are named after the signed-in user too. Where the browser has no Web Locks or no
 // BroadcastChannel, each page evaluates on its own.
 
 import type { ArtifactEvaluation, ParamValue } from "@fluxvita/saveslot-contract";
@@ -48,19 +48,23 @@ export function paramsKey(
 }
 
 export interface EvaluationShareOptions {
+  /** The signed-in user's ID: pages of one user share, and only they. */
+  readonly identity: string;
   readonly locks?: LocksLike | undefined;
-  readonly channel?: (() => ChannelLike) | undefined;
+  readonly channel?: ((name: string) => ChannelLike) | undefined;
 }
 
 export class EvaluationShare {
   readonly #locks: LocksLike | undefined;
   readonly #channel: ChannelLike | undefined;
+  readonly #name: string;
 
   constructor(o: EvaluationShareOptions, heard: (m: SharedEvaluation) => void) {
+    this.#name = `${EVALUATION_CHANNEL}:${o.identity}`;
     // Sharing needs both: a lock to pick one page, and a channel to reach the others.
     const shared = o.locks !== undefined && o.channel !== undefined;
     this.#locks = shared ? o.locks : undefined;
-    this.#channel = shared ? o.channel?.() : undefined;
+    this.#channel = shared ? o.channel?.(this.#name) : undefined;
     if (this.#channel !== undefined)
       this.#channel.onmessage = (e) => heard(e.data as SharedEvaluation);
   }
@@ -88,7 +92,7 @@ export class EvaluationShare {
         await evaluate().then(resolve, reject);
       };
       locks
-        .request(`${EVALUATION_CHANNEL}:${artifact}:${params}`, { ifAvailable: true }, run)
+        .request(`${this.#name}:${artifact}:${params}`, { ifAvailable: true }, run)
         // The browser refuses locks here: on its own.
         .catch((e) => (asked ? reject(e) : void evaluate().then(resolve, reject)));
     });

@@ -36,6 +36,7 @@ describe("paramsKey", () => {
   });
 });
 
+const USER = `u_${"1".repeat(26)}`;
 const channel = (): ChannelLike => ({ onmessage: null, postMessage() {}, close() {} });
 
 /** Web Locks that grant a name to one holder, asked with `ifAvailable` only. */
@@ -57,8 +58,8 @@ function fakeLocks(): LocksLike {
 describe("EvaluationShare.exclusive", () => {
   it("one page evaluates; another asking meanwhile gets undefined, other parameters go on", async () => {
     const locks = fakeLocks();
-    const a = new EvaluationShare({ locks, channel }, () => {});
-    const b = new EvaluationShare({ locks, channel }, () => {});
+    const a = new EvaluationShare({ identity: USER, locks, channel }, () => {});
+    const b = new EvaluationShare({ identity: USER, locks, channel }, () => {});
     let finish = (_: string) => {};
     const first = a.exclusive("ar_1", "p", () => new Promise<string>((r) => (finish = r)));
     expect(await b.exclusive("ar_1", "p", async () => "b")).toBeUndefined();
@@ -71,8 +72,25 @@ describe("EvaluationShare.exclusive", () => {
     expect(await b.exclusive("ar_1", "p", async () => "b")).toBe("b");
   });
 
+  it("pages of two users are apart: another lock, and another channel", async () => {
+    const locks = fakeLocks();
+    const opened: string[] = [];
+    const named = (name: string) => {
+      opened.push(name);
+      return channel();
+    };
+    const a = new EvaluationShare({ identity: USER, locks, channel: named }, () => {});
+    const b = new EvaluationShare({ identity: "u_other", locks, channel: named }, () => {});
+    expect(new Set(opened).size).toBe(2);
+    let finish = () => {};
+    const first = a.exclusive("ar_1", "p", () => new Promise<void>((r) => (finish = r)));
+    expect(await b.exclusive("ar_1", "p", async () => "b")).toBe("b");
+    finish();
+    await first;
+  });
+
   it("a failure is the caller's, and frees the lock", async () => {
-    const share = new EvaluationShare({ locks: fakeLocks(), channel }, () => {});
+    const share = new EvaluationShare({ identity: USER, locks: fakeLocks(), channel }, () => {});
     await expect(
       share.exclusive("ar_1", "p", () => Promise.reject(new Error("no"))),
     ).rejects.toThrow("no");
@@ -85,7 +103,7 @@ describe("EvaluationShare.exclusive", () => {
     };
     for (const o of [{}, { locks: fakeLocks() }, { channel }, { locks: refusing, channel }]) {
       let runs = 0;
-      const share = new EvaluationShare(o, () => {});
+      const share = new EvaluationShare({ identity: USER, ...o }, () => {});
       expect(await share.exclusive("ar_1", "p", async () => ++runs)).toBe(1);
       expect(runs).toBe(1);
     }

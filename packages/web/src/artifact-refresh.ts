@@ -68,10 +68,12 @@ export class RefreshScheduler {
   #tables: readonly string[] | undefined;
   /** Entries received before the Artifact's slot was known. */
   #early: ActivityEntry[] = [];
-  /** When the first entry not yet evaluated for arrived; undefined: none. */
-  #pendingSince: number | undefined;
-  /** When the last evaluation (or check) was sent; undefined until the first. */
-  #lastEvalAt: number | undefined;
+  /** When the first and the last entry not yet evaluated for arrived; undefined: none. */
+  #pending: { readonly since: number; readonly last: number } | undefined;
+  /** When the last evaluation was sent, made or not: the 30 seconds and the hour run from it. */
+  #lastSentAt: number | undefined;
+  /** When the last evaluation that was made was sent: entries that arrived before are in it. */
+  #coveredTo = Number.NEGATIVE_INFINITY;
   /** Not before this: a `retry_after`. */
   #blockedUntil = 0;
   #active = false;
@@ -89,7 +91,12 @@ export class RefreshScheduler {
 
   /** Whether entries wait for an evaluation. */
   get pending(): boolean {
-    return this.#pendingSince !== undefined;
+    return this.#pending !== undefined;
+  }
+
+  /** Whether an evaluation the scheduler asked for is being made. */
+  get evaluating(): boolean {
+    return this.#inFlight;
   }
 
   /** The Artifact's slot and the tables of its last evaluation (kept when it was not modified). */
@@ -130,9 +137,19 @@ export class RefreshScheduler {
    * at `startedAt`: entries that arrived before it are in its result.
    */
   evaluated(startedAt: number): void {
-    this.#lastEvalAt = Math.max(this.#lastEvalAt ?? startedAt, startedAt);
-    if (this.#pendingSince !== undefined && this.#pendingSince <= startedAt)
-      this.#pendingSince = undefined;
+    this.#sent(startedAt);
+    this.#covered(startedAt);
+    this.#reschedule();
+  }
+
+  /**
+   * The page's own evaluation, sent at `startedAt`, was not made, and nothing else will make it: it
+   * is due again, under the same rules.
+   */
+  failed(startedAt: number): void {
+    if (this.#disposed) return;
+    this.#sent(startedAt);
+    this.#mark();
     this.#reschedule();
   }
 
@@ -149,19 +166,35 @@ export class RefreshScheduler {
   }
 
   #mark(): void {
-    if (this.#pendingSince !== undefined) return;
-    this.#pendingSince = this.#now();
-    this.#reschedule();
+    const now = this.#now();
+    const first = this.#pending === undefined;
+    this.#pending = { since: this.#pending?.since ?? now, last: now };
+    if (first) this.#reschedule();
+  }
+
+  #waiting() {
+    return this.#pending;
+  }
+
+  #sent(at: number): void {
+    this.#lastSentAt = Math.max(this.#lastSentAt ?? at, at);
+  }
+
+  /** An evaluation sent at `at` was made: only entries that arrived since still wait. */
+  #covered(at: number): void {
+    this.#coveredTo = Math.max(this.#coveredTo, at);
+    if (this.#pending !== undefined && this.#pending.last < this.#coveredTo)
+      this.#pending = undefined;
   }
 
   /** When the next evaluation is due; undefined when none is. */
   #dueAt(): number | undefined {
-    const last = this.#lastEvalAt;
+    const last = this.#lastSentAt;
     if (last === undefined) return undefined;
     const hourly = Math.max(last + this.#hourlyMs, this.#blockedUntil);
-    if (this.#pendingSince === undefined) return hourly;
+    if (this.#pending === undefined) return hourly;
     const forEntries = Math.max(
-      this.#pendingSince + this.#coalesceMs,
+      this.#pending.since + this.#coalesceMs,
       last + this.#minIntervalMs,
       this.#blockedUntil,
     );
@@ -186,8 +219,8 @@ export class RefreshScheduler {
       return;
     }
     const startedAt = this.#now();
-    const since = this.#pendingSince;
-    this.#pendingSince = undefined;
+    const asked = this.#pending;
+    this.#pending = undefined;
     this.#inFlight = true;
     let outcome: RefreshOutcome;
     try {
@@ -202,18 +235,18 @@ export class RefreshScheduler {
       this.dispose();
       return;
     }
-    // Not made: the entries it was for wait again, together with those that arrived meanwhile,
-    // unless another evaluation sent since has them.
-    const keep = () => {
-      if (since !== undefined && since > (this.#lastEvalAt ?? Number.NEGATIVE_INFINITY))
-        this.#pendingSince = Math.min(since, this.#pendingSince ?? Number.POSITIVE_INFINITY);
-    };
-    if (outcome.kind === "limited") {
-      keep();
-      this.#blockedUntil = Math.max(this.#blockedUntil, startedAt + outcome.retryAfter * 1000);
+    if (outcome.kind === "done") {
+      this.#sent(startedAt);
+      this.#covered(startedAt);
     } else {
-      if (outcome.kind === "failed") keep();
-      this.#lastEvalAt = Math.max(this.#lastEvalAt ?? startedAt, startedAt);
+      // Not made: the entries it was for wait again, together with those that arrived meanwhile,
+      // unless another evaluation, sent after them, has been made.
+      const meanwhile = this.#waiting();
+      if (asked !== undefined && asked.last >= this.#coveredTo)
+        this.#pending = { since: asked.since, last: Math.max(asked.last, meanwhile?.last ?? 0) };
+      if (outcome.kind === "limited")
+        this.#blockedUntil = Math.max(this.#blockedUntil, startedAt + outcome.retryAfter * 1000);
+      else this.#sent(startedAt);
     }
     this.#reschedule();
   }

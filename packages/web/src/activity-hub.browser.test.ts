@@ -10,7 +10,8 @@
 // after the page's last one, and the writes of the next 2 seconds join one more (02-sessions
 // «Joining entries»).
 // Then several pages of the viewer: those showing the same Artifact and parameters make one
-// evaluation (../src/evaluation-share.ts), and one of a newer revision reads the Artifact again.
+// evaluation (../src/evaluation-share.ts), and one of another revision reads the Artifact again,
+// losing neither a choice nor an edit made meanwhile. And two users' pages, which share nothing.
 // Runs where Chromium is installed (`pnpm --filter @fluxvita/saveslot-ui exec playwright install
 // chromium`); skipped elsewhere unless SAVESLOT_TEST_BROWSER_REQUIRED=1, as in CI, which fails.
 
@@ -28,6 +29,7 @@ import {
   createMockStore,
   handleMock,
   type MockScenario,
+  restoreMockActivity,
 } from "./mock/handler.ts";
 
 const T = 120_000;
@@ -70,6 +72,20 @@ const scenario: MockScenario = { mode: "local", state: "ok", store };
 /** The evaluations asked of the mock, each its `If-None-Match` and, at the same place, its body. */
 const evaluations: Array<string | undefined> = [];
 const bodies: string[] = [];
+
+/** Another user's service state: used for the requests of its token (local mode) or cookie. */
+const OTHER_USER = `u_${"2".repeat(26)}`;
+const other: MockScenario = {
+  mode: "local",
+  state: "ok",
+  user: { id: OTHER_USER, name: "blair" },
+  store: createMockStore(),
+};
+function userOf(headers: Record<string, string>, path: string, body: string): "A" | "B" {
+  if (path === "/web/session" && body.includes("other-user")) return "B";
+  if (headers["x-web-session"]?.endsWith(OTHER_USER)) return "B";
+  return /(?:^|; )who=B/.test(headers["cookie"] ?? "") ? "B" : "A";
+}
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((n) => {
@@ -123,7 +139,8 @@ beforeAll(async () => {
           evaluations.push(headers["if-none-match"]);
           bodies.push(body);
         }
-        const a = await handleMock(scenario, {
+        const as = userOf(headers, path, body);
+        const a = await handleMock(as === "B" ? other : scenario, {
           method: req.method ?? "GET",
           url,
           headers,
@@ -318,7 +335,8 @@ describe("the activity hub in a browser", () => {
   const openArtifact = async (context: BrowserContext, errors: string[], preset = "") => {
     const page = await context.newPage();
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(`${origin}/artifacts/${ARTIFACT}#code=browser-test`);
+    const code = scenario.mode === "local" ? "#code=browser-test" : "";
+    await page.goto(`${origin}/artifacts/${ARTIFACT}${code}`);
     await page.locator(".wv-detail-title").waitFor({ timeout: 30_000 });
     if (preset !== "") {
       const asked = evaluations.length;
@@ -472,6 +490,305 @@ describe("the activity hub in a browser", () => {
         (t) => t === "Renamed by another client",
       );
       expect(errors).toEqual([]);
+      await context.close();
+    },
+    T,
+  );
+
+  type Entry = { summary: { rev: number; rev_token: string }; spec: unknown };
+  const artifactIn = (sc: MockScenario) => {
+    const a = sc.store?.artifacts.find((x) => x.summary.id === ARTIFACT);
+    if (a?.evaluation === undefined) throw new Error("no such Artifact in the mock");
+    return a;
+  };
+  const rename = (
+    a: Entry & { evaluation?: { rev: number } | undefined },
+    title: string,
+    by = 1,
+  ) => {
+    a.summary.rev += by;
+    a.summary.rev_token = `${a.summary.rev}.0`;
+    if (a.evaluation !== undefined) a.evaluation.rev = a.summary.rev;
+    (a.spec as Record<string, unknown>)["title"] = title;
+  };
+  const title = (page: Page) => page.locator(".wv-detail-title").textContent();
+  const settle = () => new Promise((r) => setTimeout(r, 300));
+  const readings = (url: URL) => url.pathname === `/web/artifacts/${ARTIFACT}`;
+  /** One page on the Artifact, polling, its opening evaluation more than 30 seconds ago. */
+  const ready = async (mode: "local" | "server" = "local") => {
+    Object.assign(scenario, { mode, store: createMockStore() });
+    const context = await (browser as Browser).newContext();
+    await context.clock.install();
+    const errors: string[] = [];
+    const page = await openArtifact(context, errors);
+    await until(
+      "the page polling",
+      () => scenario.store?.activity.waiting,
+      (n) => n === 1,
+    );
+    await context.clock.runFor(60_000);
+    evaluations.length = 0;
+    bodies.length = 0;
+    return { context, page, errors };
+  };
+  const writeHeard = async (sc: MockScenario = scenario) => {
+    const store = sc.store as NonNullable<MockScenario["store"]>;
+    const e = appendMockActivity(store, { slot_id: SLOT, tables: [{ table_id: TABLE }] });
+    await until(
+      "the write heard",
+      () => store.activity.calls.at(-1),
+      (c) => c?.includes(`after=${e.seq}`) === true,
+    );
+    await settle();
+  };
+
+  it(
+    "after a restore the page shows the Artifact restored, at a lower or the same revision number",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready();
+      for (const [by, name] of [
+        [-1, "As in the backup"],
+        [0, "As in another backup"],
+      ] as const) {
+        const a = artifactIn(scenario);
+        rename(a, name, by);
+        if (a.evaluation !== undefined) a.evaluation.etag = `restored${by}`;
+        restoreMockActivity(scenario.store as NonNullable<MockScenario["store"]>);
+        await settle();
+        await context.clock.runFor(35_000);
+        await until(
+          name,
+          () => title(page),
+          (t) => t === name,
+        );
+      }
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "a reading that fails is made again; one passed by a parameter chosen meanwhile keeps the choice",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready();
+      rename(artifactIn(scenario), "Second");
+      let failed = 0;
+      await page.route(readings, async (route) => {
+        if (failed++ > 0) return route.continue();
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "unavailable", message: "x" } }),
+        });
+      });
+      await writeHeard();
+      await context.clock.runFor(3_000);
+      await until(
+        "the failure",
+        () => failed,
+        (n) => n === 1,
+      );
+      await settle();
+      await context.clock.runFor(31_000);
+      await until(
+        "read again",
+        () => title(page),
+        (t) => t === "Second",
+      );
+      await page.unroute(readings);
+
+      rename(artifactIn(scenario), "Third");
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let held = 0;
+      await page.route(readings, async (route) => {
+        held += 1;
+        const response = await route.fetch();
+        await gate;
+        await route.fulfill({ response });
+      });
+      await context.clock.runFor(35_000);
+      await writeHeard();
+      await context.clock.runFor(3_000);
+      await until(
+        "the reading held",
+        () => held,
+        (n) => n === 1,
+      );
+      const select = page.locator("select.wv-param-select").first();
+      await select.selectOption("last_month");
+      await settle();
+      release();
+      await until(
+        "the third name",
+        () => title(page),
+        (t) => t === "Third",
+      );
+      expect(await select.inputValue()).toBe("last_month");
+      // The choice's own evaluation, then the reading made once more with it: what is shown is its.
+      expect(bodies.filter((b) => b.includes("last_month"))).toHaveLength(2);
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "a layout edited over a revision read meanwhile is refused as outdated, not saved over it",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready();
+      const a = artifactIn(scenario);
+      const base = a.summary.rev_token;
+      rename(a, "Renamed by another client");
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let held = false;
+      const patches: string[] = [];
+      await page.route(readings, async (route) => {
+        if (route.request().method() === "GET") {
+          held = true;
+          await gate;
+        } else patches.push(route.request().postData() ?? "");
+        await route.continue();
+      });
+      await writeHeard();
+      await context.clock.runFor(3_000);
+      await until(
+        "the reading held",
+        () => held,
+        (h) => h,
+      );
+      await page.locator(".wv-detail-actions .wv-btn-subtle").click();
+      const input = page.locator(".wv-drawer input[type=text], .wv-drawer input:not([type])");
+      await input.first().fill("My name");
+      release();
+      await until(
+        "the new name behind the drawer",
+        () => title(page),
+        (t) => t === "Renamed by another client",
+      );
+      await page.locator(".wv-drawer .wv-btn-primary").last().click();
+      await until(
+        "the change sent",
+        () => patches.length,
+        (n) => n === 1,
+      );
+      await settle();
+      expect(JSON.parse(patches[0] ?? "")).toMatchObject({ base_rev: base });
+      expect((a.spec as Record<string, unknown>)["title"]).toBe("Renamed by another client");
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "a parameter the new revision refuses: the Artifact is read again, without it",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready();
+      const select = page.locator("select.wv-param-select").first();
+      await select.selectOption("last_month");
+      await settle();
+      const a = artifactIn(scenario);
+      rename(a, "Without last month");
+      const params = (a.spec as { params: Record<string, { presets?: string[] }> }).params;
+      for (const p of Object.values(params))
+        if (p.presets !== undefined) p.presets = p.presets.filter((x) => x !== "last_month");
+      let refused = 0;
+      await page.route(/\/evaluate$/, async (route) => {
+        if (!(route.request().postData() ?? "").includes("last_month")) return route.continue();
+        refused += 1;
+        await route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "invalid_argument", reason: "malformed" } }),
+        });
+      });
+      await context.clock.runFor(35_000);
+      await writeHeard();
+      await context.clock.runFor(3_000);
+      await until(
+        "the new name",
+        () => title(page),
+        (t) => t === "Without last month",
+      );
+      expect(refused).toBe(1);
+      expect(await select.inputValue()).toBe("this_month");
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "pages of two users in one browser share no poll, no entry and no evaluation",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready();
+      other.store = createMockStore();
+      rename(artifactIn(other), "Of the other user");
+      const theirs = await context.newPage();
+      await theirs.goto(`${origin}/artifacts/${ARTIFACT}#code=other-user`);
+      await until(
+        "the other user's page",
+        () => theirs.locator(".wv-detail-title").textContent(),
+        (t) => t === "Of the other user",
+      );
+      await until(
+        "a waiter for each",
+        () => [scenario.store?.activity.waiting, other.store?.activity.waiting],
+        (n) => n.join() === "1,1",
+      );
+      await context.clock.runFor(60_000);
+      const mine = await title(page);
+      const before = [await asOf(page), await asOf(theirs)];
+      evaluations.length = 0;
+      await writeHeard(other);
+      await context.clock.runFor(35_000);
+      await until(
+        "the other user's evaluation",
+        () => evaluations.length,
+        (n) => n >= 1,
+      );
+      await settle();
+      expect(evaluations).toHaveLength(1);
+      expect(await title(page)).toBe(mine);
+      expect(await asOf(page)).toBe(before[0]);
+      expect(await title(theirs)).toBe("Of the other user");
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "server mode: a tab signed in as another user turns the pages still open into that user's",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready("server");
+      Object.assign(other, { mode: "server", store: createMockStore() });
+      rename(artifactIn(other), "Of the other user");
+      await context.addCookies([{ name: "who", value: "B", url: origin }]);
+      expect(await title(page)).not.toBe("Of the other user");
+      const fresh = await context.newPage();
+      await fresh.goto(`${origin}/artifacts/${ARTIFACT}`);
+      for (const p of [fresh, page])
+        await until(
+          "the other user's Artifact",
+          () => title(p),
+          (t) => t === "Of the other user",
+        );
+      await until(
+        "one waiter, of the other user",
+        () => [scenario.store?.activity.waiting, other.store?.activity.waiting],
+        (n) => n.join() === "0,1",
+      );
+      Object.assign(other, { mode: "local" });
+      Object.assign(scenario, { mode: "local" });
       await context.close();
     },
     T,

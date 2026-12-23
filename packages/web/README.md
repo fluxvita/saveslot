@@ -92,8 +92,9 @@ May still change, while `13-web-viewer/` is under review: `WebSession`'s fields,
 
 An open Artifact page refreshes from `activity` (02-sessions §3.1), in three parts:
 
-- `src/activity-hub.ts`: the browser's one long poll. A Web Lock picks the page that polls; a `BroadcastChannel` carries its entries, its position, a restore and a 401 to the other pages, and when it closes another page takes over from the last position it sent. Where either is missing, each page polls on its own. `src/activity-hub.browser.test.ts` holds the takeover in Chromium.
+- `src/activity-hub.ts`: the browser's one long poll. A Web Lock picks the page that polls; a `BroadcastChannel` carries its entries, its position and a restore to the other pages, and when it closes or its session ends another page takes over from the last position it sent. Both are named after the signed-in user. Where either is missing, each page polls on its own. `src/activity-hub.browser.test.ts` holds the takeover in Chromium.
 - `src/evaluation-share.ts`: one evaluation for the pages showing the same Artifact with the same parameters. A Web Lock picks the page that evaluates, and a `BroadcastChannel` gives its result, or its refusal, to the others, which count it as their own.
+- `src/identity.ts`: a page learns that another tab signed in as another user, and becomes that user's.
 - `src/artifact-refresh.ts`: which entries concern an Artifact (its slot; the tables of its last evaluation, or any write of the slot when it named none; schema changes, slot changes and deletions there), and when the one evaluation they ask for is made (2 seconds after the first, 30 seconds after the last evaluation, after `retry_after`; nothing in the background or under a drawer; the hourly check only in the foreground).
 
 ## Layout

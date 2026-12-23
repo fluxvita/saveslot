@@ -1,9 +1,10 @@
 // One long poll of `activity` a browser, shared by the viewer's pages (docs/spec/13-web-viewer/
 // 02-sessions.md §3.1, 02-sessions «One long poll a browser»): a lock the browser keeps between
 // its pages (Web Locks) picks the page that polls, and a broadcast channel carries the entries it
-// reads, its position, a restore and a 401 to the other pages. When that page closes, its lock is
-// released and a waiting page takes over from the last position it heard. Where the browser has no
-// Web Locks or no BroadcastChannel, each page polls on its own.
+// reads, its position and a restore to the other pages. When that page closes, or its session ends,
+// its lock is released and a waiting page takes over from the last position it heard. The lock and
+// the channel are named after the signed-in user: pages of another user share nothing with these.
+// Where the browser has no Web Locks or no BroadcastChannel, each page polls on its own.
 //
 // The hub knows nothing of Artifacts: it hands entries to its listeners, and each Artifact page
 // decides what concerns it (./artifact-refresh.ts).
@@ -48,7 +49,7 @@ export interface HubListener {
    * first position after a start that could not take one. Evaluate again.
    */
   resync(): void;
-  /** The session expired or was voided: the poll has ended for every page of the browser. */
+  /** This page's session expired or was voided: it has stopped polling. */
   unauthorized(login: string | undefined, reason: string | undefined): void;
 }
 
@@ -63,17 +64,19 @@ export interface HubSubscription {
 
 export interface ActivityHubOptions {
   readonly source: ActivitySource;
+  /** The signed-in user's ID: pages of one user share, and only they. */
+  readonly identity: string;
   /** `navigator.locks`; absent: this page polls on its own. */
   readonly locks?: LocksLike | undefined;
   /** Opens the channel between pages; absent: this page polls on its own. */
-  readonly channel?: (() => ChannelLike) | undefined;
+  readonly channel?: ((name: string) => ChannelLike) | undefined;
   /** `wait_ms` of each long poll. */
   readonly waitMs?: number;
   /** How long a page waits for the polling page to answer with its position. */
   readonly askTimeoutMs?: number;
 }
 
-/** The lock and the channel: per origin, as the browser keeps them. */
+/** The lock and the channel, before the user's ID: per origin, as the browser keeps them. */
 export const ACTIVITY_LOCK = "saveslot-web-activity";
 
 const WAIT_MS = 25_000;
@@ -86,13 +89,14 @@ const BACKOFF_MAX_MS = 30_000;
  * must not spin on it.
  */
 const QUICK_EMPTY_MS = 1_000;
+/** How long past its wait a poll may take before it is given up and tried again. */
+const POLL_GRACE_MS = 15_000;
 
 type Message =
   | { t: "ask" }
   | { t: "pos"; position: ActivityPosition }
   | { t: "entries"; entries: ActivityEntry[]; position: ActivityPosition }
-  | { t: "restored"; position: ActivityPosition }
-  | { t: "unauthorized"; login?: string; reason?: string };
+  | { t: "restored"; position: ActivityPosition };
 
 interface Subscriber {
   readonly listener: HubListener;
@@ -130,7 +134,8 @@ const after = (entry: ActivityEntry, start: ActivityPosition | undefined): boole
 export class ActivityHub {
   readonly #source: ActivitySource;
   readonly #locks: LocksLike | undefined;
-  readonly #openChannel: (() => ChannelLike) | undefined;
+  readonly #openChannel: ((name: string) => ChannelLike) | undefined;
+  readonly #name: string;
   readonly #waitMs: number;
   readonly #askTimeoutMs: number;
   readonly #subscribers = new Set<Subscriber>();
@@ -138,6 +143,7 @@ export class ActivityHub {
 
   constructor(o: ActivityHubOptions) {
     this.#source = o.source;
+    this.#name = `${ACTIVITY_LOCK}:${o.identity}`;
     // Sharing needs both: a lock to pick one page, and a channel to reach the others.
     const shared = o.locks !== undefined && o.channel !== undefined;
     this.#locks = shared ? o.locks : undefined;
@@ -177,7 +183,7 @@ export class ActivityHub {
     });
     const run: Run = {
       abort: new AbortController(),
-      channel: this.#openChannel?.(),
+      channel: this.#openChannel?.(this.#name),
       stopped: false,
       role: "pending",
       position: undefined,
@@ -195,13 +201,13 @@ export class ActivityHub {
     }
     // Taken at once when no page holds it; otherwise this page follows, and waits for it.
     locks
-      .request(ACTIVITY_LOCK, { ifAvailable: true }, async (lock) => {
+      .request(this.#name, { ifAvailable: true }, async (lock) => {
         if (lock !== null && lock !== undefined) return this.#lead(run);
         if (run.stopped) return;
         run.role = "follower";
         run.setRoleKnown();
         locks
-          .request(ACTIVITY_LOCK, { signal: run.abort.signal }, () => this.#lead(run))
+          .request(this.#name, { signal: run.abort.signal }, () => this.#lead(run))
           .catch(() => {});
       })
       .catch(() => {
@@ -255,7 +261,7 @@ export class ActivityHub {
       run.position ??= r.next_position;
       return r.next_position;
     } catch (e) {
-      if (e instanceof WebError && e.status === 401) this.#unauthorized(run, e, true);
+      if (e instanceof WebError && e.status === 401) this.#unauthorized(run, e);
       return undefined;
     }
   }
@@ -270,10 +276,6 @@ export class ActivityHub {
     }
     // Only the polling page sends the rest; a leader hears no other leader.
     if (run.role === "leader") return;
-    if (m.t === "unauthorized") {
-      this.#unauthorized(run, { login: m.login, reason: m.reason }, false);
-      return;
-    }
     if (!isPosition(m.position)) return;
     if (m.t === "pos") this.#heard(run, m.position);
     else if (m.t === "entries" && Array.isArray(m.entries)) {
@@ -311,18 +313,9 @@ export class ActivityHub {
     }
   }
 
-  #unauthorized(
-    run: Run,
-    e: { login?: string | undefined; reason?: string | undefined },
-    tell: boolean,
-  ): void {
+  /** Only this page: in local mode each page has a token of its own, and the next asks with its. */
+  #unauthorized(run: Run, e: { login?: string | undefined; reason?: string | undefined }): void {
     if (run.stopped) return;
-    if (tell) {
-      const m: Message = { t: "unauthorized" };
-      if (e.login !== undefined) m.login = e.login;
-      if (e.reason !== undefined) m.reason = e.reason;
-      run.channel?.postMessage(m);
-    }
     const subs = [...this.#subscribers];
     this.#stop(run);
     for (const sub of subs) sub.listener.unauthorized(e.login, e.reason);
@@ -345,6 +338,22 @@ export class ActivityHub {
     });
   }
 
+  /** One poll, given up when its answer is long overdue (a connection gone without a sign). */
+  async #poll(run: Run, from: ActivityPosition | undefined): Promise<ActivityFeedResult> {
+    const wait = from === undefined ? 0 : this.#waitMs;
+    const overdue = new AbortController();
+    const timer = setTimeout(() => overdue.abort(), wait + POLL_GRACE_MS);
+    try {
+      return await this.#source.activity({
+        after: from ?? "end",
+        wait_ms: wait,
+        signal: AbortSignal.any([run.abort.signal, overdue.signal]),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** The polling page's loop, for as long as it holds the lock (02-sessions «Answers of the long poll»). */
   async #lead(run: Run): Promise<void> {
     if (run.stopped) return;
@@ -353,19 +362,24 @@ export class ActivityHub {
     let backoff = BACKOFF_FIRST_MS;
     /** The poll before was answered 410: a second in a row waits, so as not to spin. */
     let expired = false;
+    /** The position was refused: the pages resync once there is another. */
+    let lost = false;
     while (!run.stopped) {
       const from = run.position;
       const began = Date.now();
       try {
-        const r = await this.#source.activity({
-          after: from ?? "end",
-          wait_ms: from === undefined ? 0 : this.#waitMs,
-          signal: run.abort.signal,
-        });
+        const r = await this.#poll(run, from);
         if (run.stopped) return;
-        backoff = BACKOFF_FIRST_MS;
-        expired = false;
+        if (from !== undefined) {
+          backoff = BACKOFF_FIRST_MS;
+          expired = false;
+        }
         this.#heard(run, r.next_position);
+        if (lost) {
+          lost = false;
+          this.#post(run, { t: "restored", position: r.next_position });
+          this.#restored();
+        }
         if (r.entries.length > 0) {
           this.#post(run, { t: "entries", entries: r.entries, position: r.next_position });
           this.#deliver(r.entries);
@@ -378,7 +392,7 @@ export class ActivityHub {
       } catch (e) {
         if (run.stopped) return;
         if (e instanceof WebError && e.status === 401) {
-          this.#unauthorized(run, e, true);
+          this.#unauthorized(run, e);
           return;
         }
         const current = e instanceof WebError ? e.body?.error["current"] : undefined;
@@ -391,6 +405,14 @@ export class ActivityHub {
             backoff = BACKOFF_FIRST_MS;
             continue;
           }
+          await this.#pause(run, backoff);
+          backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+          continue;
+        }
+        if (e instanceof WebError && e.status === 400 && from !== undefined) {
+          // Not a position of this log (another's, or past its end): from the end again.
+          run.position = undefined;
+          lost = true;
           await this.#pause(run, backoff);
           backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
           continue;
@@ -409,9 +431,9 @@ export class ActivityHub {
 }
 
 /** The browser's Web Locks and a way to open one of its channels, where it has them. */
-export function browserSharing(name: string): {
+export function browserSharing(): {
   locks: LocksLike | undefined;
-  channel: (() => ChannelLike) | undefined;
+  channel: ((name: string) => ChannelLike) | undefined;
 } {
   const nav = (globalThis as { navigator?: { locks?: LocksLike } }).navigator;
   const Channel = (
@@ -419,16 +441,16 @@ export function browserSharing(name: string): {
   ).BroadcastChannel;
   return {
     locks: nav?.locks,
-    channel: Channel !== undefined ? () => new Channel(name) : undefined,
+    channel: Channel !== undefined ? (name) => new Channel(name) : undefined,
   };
 }
 
-let shared: { source: ActivitySource; hub: ActivityHub } | undefined;
+let shared: { source: ActivitySource; identity: string; hub: ActivityHub } | undefined;
 
-/** This page's hub for a client, with the browser's locks and channel where it has them. */
-export function activityHubFor(source: ActivitySource): ActivityHub {
-  if (shared?.source === source) return shared.hub;
-  const hub = new ActivityHub({ source, ...browserSharing(ACTIVITY_LOCK) });
-  shared = { source, hub };
+/** This page's hub for a client and the user it is signed in as, with the browser's locks and channel where it has them. */
+export function activityHubFor(source: ActivitySource, identity: string): ActivityHub {
+  if (shared?.source === source && shared.identity === identity) return shared.hub;
+  const hub = new ActivityHub({ source, identity, ...browserSharing() });
+  shared = { source, identity, hub };
   return hub;
 }

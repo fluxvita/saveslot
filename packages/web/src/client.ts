@@ -148,6 +148,12 @@ export class WebClient {
     this.#base = o.base ?? "";
   }
 
+  /**
+   * Called when the session read again after a `csrf_mismatch` is another user's: another tab
+   * signed in as someone else. The request is then not sent again as that user.
+   */
+  onUserChange: ((session: WebSession) => void) | undefined;
+
   /** The session last read or obtained, if any. */
   get session(): WebSession | undefined {
     return this.#session;
@@ -174,6 +180,9 @@ export class WebClient {
       method,
       headers,
       credentials: "same-origin",
+      // Never from the browser's cache, nor waiting for it: it holds a second request of the same
+      // address back until the first, a long poll say, is answered.
+      cache: "no-store",
       ...(o.signal !== undefined ? { signal: o.signal } : {}),
       ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
     });
@@ -202,7 +211,12 @@ export class WebClient {
       o.once !== true &&
       method !== "GET"
     ) {
-      await this.readSession();
+      const before = this.#session?.user.id;
+      const now = await this.readSession();
+      if (before !== undefined && now.user.id !== before) {
+        this.onUserChange?.(now);
+        throw error;
+      }
       return this.#call<T>(method, path, { ...o, retried: true });
     }
     throw error;
@@ -258,13 +272,17 @@ export class WebClient {
   }
 
   /** `POST …/evaluate`; with the previous `etag`, nothing changed gives `not_modified`. */
-  evaluateArtifact(id: string, o: { params?: Record<string, ParamValue>; etag?: string } = {}) {
+  evaluateArtifact(
+    id: string,
+    o: { params?: Record<string, ParamValue>; etag?: string; signal?: AbortSignal } = {},
+  ) {
     return this.#call<ArtifactEvaluateResult>(
       "POST",
       `/web/artifacts/${encodeURIComponent(id)}/evaluate`,
       {
         body: o.params !== undefined ? { params: o.params } : {},
         ...(o.etag !== undefined ? { headers: { "if-none-match": o.etag } } : {}),
+        ...(o.signal !== undefined ? { signal: o.signal } : {}),
       },
     );
   }

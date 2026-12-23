@@ -123,6 +123,7 @@ describe("RefreshScheduler", () => {
     const s = opened();
     await vi.advanceTimersByTimeAsync(40_000);
     s.offer([entry("write", [T_A])]);
+    await vi.advanceTimersByTimeAsync(1_000);
     s.evaluated(Date.now());
     await vi.advanceTimersByTimeAsync(5_000);
     expect(calls).toEqual([]);
@@ -130,7 +131,7 @@ describe("RefreshScheduler", () => {
     await vi.advanceTimersByTimeAsync(24_999);
     expect(calls).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(calls).toEqual([70_000]);
+    expect(calls).toEqual([71_000]);
   });
 
   it("refused with min_interval, evaluates once after retry_after, with the entries that came meanwhile", async () => {
@@ -292,6 +293,50 @@ describe("RefreshScheduler", () => {
     expect(calls).toEqual([10 * 60_000 + 2 * 3_600_000]);
     await vi.advanceTimersByTimeAsync(3_600_000 - 1);
     expect(calls).toHaveLength(1);
+  });
+
+  it("keeps its entries however many evaluations in a row are not made", async () => {
+    const s = opened();
+    await vi.advanceTimersByTimeAsync(60_000);
+    outcomes.push(
+      { kind: "failed" },
+      { kind: "failed" },
+      { kind: "limited", retryAfter: 5 },
+      { kind: "limited", retryAfter: 1 },
+      { kind: "failed" },
+    );
+    s.offer([entry("write", [T_A])]);
+    await vi.advanceTimersByTimeAsync(600_000);
+    // Failed: 30 seconds later. Refused: after `retry_after`, 30 seconds from the last sent.
+    expect(calls).toEqual([62_000, 92_000, 122_000, 127_000, 128_000, 158_000]);
+    expect(s.pending).toBe(false);
+  });
+
+  it("an entry that arrives after an evaluation was sent is not in it, whoever made it", async () => {
+    const s = opened();
+    await vi.advanceTimersByTimeAsync(5_000);
+    s.offer([entry("write", [T_A])]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const sentAt = Date.now();
+    await vi.advanceTimersByTimeAsync(500);
+    s.offer([entry("write", [T_A])]);
+    await vi.advanceTimersByTimeAsync(500);
+    s.evaluated(sentAt);
+    expect(s.pending).toBe(true);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(calls).toEqual([40_000]);
+  });
+
+  it("the page's own evaluation failed: made 30 seconds after it, though no entry came", async () => {
+    const s = new RefreshScheduler({ evaluate: () => evaluate() });
+    s.setTarget(SLOT, undefined);
+    s.setActive(true);
+    s.failed(Date.now());
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toEqual([30_000]);
+    expect(s.pending).toBe(false);
   });
 
   it("a failed evaluation keeps its entries for a later one; stop ends the scheduling", async () => {

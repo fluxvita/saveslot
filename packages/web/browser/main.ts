@@ -16,8 +16,10 @@ const probe: Probe = { role: "idle", heard: [], resyncs: 0, unauthorized: 0 };
 (window as unknown as { __hub: Probe }).__hub = probe;
 
 const client = new WebClient();
-await client.redeem("browser-test");
-const hub = activityHubFor(client);
+const session = await client.redeem(
+  new URLSearchParams(window.location.search).get("code") ?? "browser-test",
+);
+const hub = activityHubFor(client, session.user.id);
 const sub = hub.subscribe({
   entries: (es) => probe.heard.push(...es.map((e) => e.seq)),
   resync: () => {

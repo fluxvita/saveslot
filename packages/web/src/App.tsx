@@ -12,6 +12,7 @@
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useState } from "react";
+import { browserSharing } from "./activity-hub.ts";
 import { type BootState, boot, viewerPath } from "./boot.ts";
 import { type WebClient, WebError } from "./client.ts";
 import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
@@ -26,6 +27,7 @@ import { SlotsListPage } from "./components/SlotsListPage.tsx";
 import { TableDetailPage } from "./components/TableDetailPage.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
+import { announceUser } from "./identity.ts";
 import {
   artifactPath,
   artifactsPath,
@@ -38,6 +40,7 @@ import {
   slotsPath,
   tablePath,
 } from "./routes.ts";
+import type { WebSession } from "./session.ts";
 
 const THEME_STORAGE_KEY = "saveslot.web.theme.v1";
 const LOCALE_STORAGE_KEY = "saveslot.web.locale.v1";
@@ -183,6 +186,30 @@ export function App({
     });
   }, [client]);
 
+  // Another tab signed in as another user: this page's requests go out as that user from then on,
+  // so it becomes that user's page (02-sessions §3.1).
+  const userId = state?.kind === "ready" ? state.session.user.id : undefined;
+  const cookieSession = state?.kind === "ready" && state.session.mode === "server";
+  useEffect(() => {
+    if (userId === undefined || !cookieSession) return;
+    let gone = false;
+    const become = (session: WebSession) => {
+      if (!gone && session.user.id !== userId) setState({ kind: "ready", session });
+    };
+    client.onUserChange = become;
+    const stop = announceUser(browserSharing().channel, userId, () => {
+      client.readSession().then(become, (e: unknown) => {
+        if (!gone && e instanceof WebError && e.status === 401)
+          setState({ kind: "signed_out", login: e.login });
+      });
+    });
+    return () => {
+      gone = true;
+      stop();
+      client.onUserChange = undefined;
+    };
+  }, [client, userId, cookieSession]);
+
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
       window.history.pushState(null, "", nextPath);
@@ -239,7 +266,7 @@ export function App({
         onSignOut={() => void handleSignOut()}
       />
 
-      <main className="wv-main">
+      <main className="wv-main" key={userId ?? ""}>
         <span className="wv-eng-tk is-tl" aria-hidden="true" />
         <span className="wv-eng-tk is-tr" aria-hidden="true" />
         {signOutError !== null && (
@@ -379,6 +406,7 @@ export function App({
             key={route.id}
             client={client}
             artifactId={route.id}
+            userId={state.session.user.id}
             serviceVersion={state.session.version}
             theme={theme}
             locale={locale}

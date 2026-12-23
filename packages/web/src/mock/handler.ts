@@ -226,6 +226,8 @@ async function mockActivity(
 export interface MockScenario {
   readonly mode: "local" | "server";
   readonly state: "ok" | "unauthenticated" | "csrf_once" | "code_used";
+  /** Whose service state this is, with a token and a CSRF token of their own; by default alex's. */
+  readonly user?: { readonly id: string; readonly name: string };
   /** For `csrf_once`: whether the mismatch was answered already. */
   csrfAnswered?: boolean;
   /** Server mode: the codes the login entry issued, each with its `code_challenge`, and used ones. */
@@ -299,11 +301,15 @@ const EXPIRES = "2026-12-14T20:00:00.000Z";
 /** The service's version the mock gives: the components' own, so its layout editor edits. */
 export const MOCK_SERVICE_VERSION: string = uiPackage.version;
 
-const session = (mode: MockScenario["mode"]): WebSession => ({
-  user: { id: USER.id, name: USER.name },
-  mode,
+/** A credential of the scenario's user. */
+const own = (secret: string, { user }: MockScenario) =>
+  user === undefined ? secret : `${secret}-${user.id}`;
+
+const session = (scenario: MockScenario): WebSession => ({
+  user: scenario.user ?? { id: USER.id, name: USER.name },
+  mode: scenario.mode,
   expires_at: EXPIRES,
-  ...(mode === "server" ? { csrf: CSRF } : {}),
+  ...(scenario.mode === "server" ? { csrf: own(CSRF, scenario) } : {}),
   features: [],
   version: MOCK_SERVICE_VERSION,
 });
@@ -336,7 +342,7 @@ async function redeem(scenario: MockScenario, req: MockRequest): Promise<MockAns
   } catch {
     return error(400, "invalid_argument", { reason: "malformed", param: "" });
   }
-  const s = session(scenario.mode);
+  const s = session(scenario);
   if (scenario.mode === "server") {
     const issued = typeof given.code === "string" ? scenario.codes?.get(given.code) : undefined;
     if (issued === undefined) return error(400, "code_invalid", { reason: "unknown" });
@@ -354,7 +360,7 @@ async function redeem(scenario: MockScenario, req: MockRequest): Promise<MockAns
   // `{session, token?}`, the token in local mode only (README.md, "Settled, and what may change").
   scenario.signedIn = true;
   if (scenario.store !== undefined) scenario.store.signedOut = false;
-  return { status: 200, body: { session: s, token: TOKEN } };
+  return { status: 200, body: { session: s, token: own(TOKEN, scenario) } };
 }
 
 function deepJsonEqual(a: unknown, b: unknown): boolean {
@@ -970,16 +976,16 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   }
   // Local mode: only the short-lived token a redemption gave, kept in the page's memory; a page
   // reloaded has none, and must be opened again with `saveslot open` (03-local-access §2 step 3).
-  if (scenario.mode === "local" && req.headers["x-web-session"] !== TOKEN)
+  if (scenario.mode === "local" && req.headers["x-web-session"] !== own(TOKEN, scenario))
     return unauthenticated(scenario.mode);
   // A request with Authorization is refused on /web, always (02-sessions §3).
   if (req.headers["authorization"] !== undefined) return unauthenticated(scenario.mode);
   if (path === "/web/session" && method === "GET") {
-    return { status: 200, body: session(scenario.mode) };
+    return { status: 200, body: session(scenario) };
   }
 
   if (method !== "GET") {
-    if (scenario.mode === "server" && req.headers["x-csrf-token"] !== CSRF)
+    if (scenario.mode === "server" && req.headers["x-csrf-token"] !== own(CSRF, scenario))
       return error(403, "csrf_mismatch");
     if (scenario.state === "csrf_once" && scenario.csrfAnswered !== true) {
       scenario.csrfAnswered = true;

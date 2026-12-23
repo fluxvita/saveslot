@@ -27,6 +27,8 @@ import {
 } from "./mock/handler.ts";
 
 const SLOT = `sl_${"3".repeat(16)}`;
+const USER = `u_${"1".repeat(26)}`;
+const OTHER_USER = `u_${"2".repeat(26)}`;
 const pos = (seq: number, restore_count = 0): ActivityPosition => ({ seq, restore_count });
 const entry = (seq: number): ActivityEntry =>
   ({
@@ -96,36 +98,38 @@ function recorder() {
 
 /** The Web Locks and BroadcastChannel of one browser, for several hubs (its pages). */
 function fakeBrowser() {
-  let holder: object | undefined;
-  const queue: Array<{ grant: () => void; signal?: AbortSignal }> = [];
-  const next = () => {
-    while (holder === undefined && queue.length > 0) queue.shift()?.grant();
+  const holders = new Set<string>();
+  const queue: Array<{ name: string; grant: () => void }> = [];
+  const next = (name: string) => {
+    const i = queue.findIndex((q) => q.name === name);
+    if (i >= 0 && !holders.has(name)) queue.splice(i, 1)[0]?.grant();
   };
   const locks: LocksLike = {
-    request(_name, options, callback) {
+    request(name, options, callback) {
       return new Promise((resolve, reject) => {
         const run = () => {
-          const token = {};
-          holder = token;
-          void Promise.resolve(callback(token)).then(
+          holders.add(name);
+          const free = () => {
+            holders.delete(name);
+            next(name);
+          };
+          void Promise.resolve(callback({})).then(
             (v) => {
-              holder = undefined;
+              free();
               resolve(v);
-              next();
             },
             (e) => {
-              holder = undefined;
+              free();
               reject(e);
-              next();
             },
           );
         };
-        if (holder === undefined) return run();
+        if (!holders.has(name)) return run();
         if (options.ifAvailable === true) {
           void Promise.resolve(callback(null)).then(resolve, reject);
           return;
         }
-        const waiting = { grant: run, ...(options.signal ? { signal: options.signal } : {}) };
+        const waiting = { name, grant: run };
         queue.push(waiting);
         options.signal?.addEventListener("abort", () => {
           const i = queue.indexOf(waiting);
@@ -135,23 +139,23 @@ function fakeBrowser() {
       });
     },
   };
-  const channels = new Set<ChannelLike>();
-  const channel = (): ChannelLike => {
+  const channels = new Map<ChannelLike, string>();
+  const channel = (name: string): ChannelLike => {
     const c: ChannelLike = {
       onmessage: null,
       postMessage(m) {
         const data = structuredClone(m);
-        for (const other of channels)
-          if (other !== c) queueMicrotask(() => other.onmessage?.({ data }));
+        for (const [other, its] of channels)
+          if (other !== c && its === name) queueMicrotask(() => other.onmessage?.({ data }));
       },
       close() {
         channels.delete(c);
       },
     };
-    channels.add(c);
+    channels.set(c, name);
     return c;
   };
-  return { locks, channel, held: () => holder !== undefined };
+  return { locks, channel, held: () => holders.size > 0 };
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -166,7 +170,7 @@ afterEach(() => {
 describe("ActivityHub, one page", () => {
   it("takes the end without waiting, then long-polls from there and hands on the entries", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const r = recorder();
     const sub = hub.subscribe(r.listener);
     await flush();
@@ -184,7 +188,7 @@ describe("ActivityHub, one page", () => {
 
   it("with has_more, reads again at once, even after an empty page", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const sub = hub.subscribe(recorder().listener);
     await flush();
     calls[0]?.answer(page(10));
@@ -197,7 +201,7 @@ describe("ActivityHub, one page", () => {
 
   it("an empty page with nothing more, answered at once (a stopping service), pauses a second", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const sub = hub.subscribe(recorder().listener);
     await flush();
     calls[0]?.answer(page(10));
@@ -212,7 +216,7 @@ describe("ActivityHub, one page", () => {
 
   it("410 again and again: the second in a row waits, and longer each time", async () => {
     const { source, calls } = controlled();
-    new ActivityHub({ source }).subscribe(recorder().listener);
+    new ActivityHub({ identity: USER, source }).subscribe(recorder().listener);
     await flush();
     calls[0]?.answer(page(9));
     await flush();
@@ -235,7 +239,7 @@ describe("ActivityHub, one page", () => {
 
   it("on 410 restored, the position becomes `current` and the listeners resync", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const r = recorder();
     const sub = hub.subscribe(r.listener);
     await flush();
@@ -254,7 +258,7 @@ describe("ActivityHub, one page", () => {
 
   it("on 401, tells the listeners and polls no more", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const r = recorder();
     hub.subscribe(r.listener);
     await flush();
@@ -272,7 +276,7 @@ describe("ActivityHub, one page", () => {
 
   it("at the bound (429 busy), tries again after retry_after", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const sub = hub.subscribe(recorder().listener);
     await flush();
     calls[0]?.answer(page(10));
@@ -287,7 +291,7 @@ describe("ActivityHub, one page", () => {
 
   it("on network errors and 5xx, backs off 1, 2, 4 … seconds, at most 30", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const sub = hub.subscribe(recorder().listener);
     await flush();
     calls[0]?.answer(page(10));
@@ -312,7 +316,7 @@ describe("ActivityHub, one page", () => {
 
   it("a start that took no position resyncs once the poll has one", async () => {
     const { source, calls } = controlled();
-    const hub = new ActivityHub({ source });
+    const hub = new ActivityHub({ identity: USER, source });
     const r = recorder();
     const sub = hub.subscribe(r.listener);
     await flush();
@@ -332,8 +336,8 @@ describe("ActivityHub, the pages of one browser", () => {
     const browser = fakeBrowser();
     const a = controlled();
     const b = controlled();
-    const hubA = new ActivityHub({ source: a.source, ...browser });
-    const hubB = new ActivityHub({ source: b.source, ...browser });
+    const hubA = new ActivityHub({ identity: USER, source: a.source, ...browser });
+    const hubB = new ActivityHub({ identity: USER, source: b.source, ...browser });
     const ra = recorder();
     const rb = recorder();
     const subA = hubA.subscribe(ra.listener);
@@ -358,8 +362,8 @@ describe("ActivityHub, the pages of one browser", () => {
     const browser = fakeBrowser();
     const a = controlled();
     const b = controlled();
-    const hubA = new ActivityHub({ source: a.source, ...browser });
-    const hubB = new ActivityHub({ source: b.source, ...browser });
+    const hubA = new ActivityHub({ identity: USER, source: a.source, ...browser });
+    const hubB = new ActivityHub({ identity: USER, source: b.source, ...browser });
     const subA = hubA.subscribe(recorder().listener);
     await flush();
     a.calls[0]?.answer(page(10));
@@ -382,12 +386,12 @@ describe("ActivityHub, the pages of one browser", () => {
     expect(browser.held()).toBe(false);
   });
 
-  it("a 401 the polling page gets ends the poll of every page", async () => {
+  it("a 401 ends only the page that got it: another takes over with its own session", async () => {
     const browser = fakeBrowser();
     const a = controlled();
     const b = controlled();
-    const hubA = new ActivityHub({ source: a.source, ...browser });
-    const hubB = new ActivityHub({ source: b.source, ...browser });
+    const hubA = new ActivityHub({ identity: USER, source: a.source, ...browser });
+    const hubB = new ActivityHub({ identity: USER, source: b.source, ...browser });
     const ra = recorder();
     const rb = recorder();
     hubA.subscribe(ra.listener);
@@ -399,19 +403,89 @@ describe("ActivityHub, the pages of one browser", () => {
     a.calls[1]?.fail(new WebError(401, { error: { code: "unauthenticated" }, login: "/l" }));
     await flush();
     expect(ra.heard).toEqual(["unauthorized /l "]);
+    expect(rb.heard).toEqual([]);
+    expect([hubA.role, hubB.role]).toEqual(["idle", "leader"]);
+    expect(b.calls.map((c) => c.after)).toEqual([pos(10)]);
+    // Its own session voided too: told by its own 401.
+    b.calls[0]?.fail(new WebError(401, { error: { code: "unauthenticated" }, login: "/l" }));
+    await flush();
     expect(rb.heard).toEqual(["unauthorized /l "]);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect([hubA.role, hubB.role]).toEqual(["idle", "idle"]);
-    expect(b.calls).toHaveLength(0);
     expect(browser.held()).toBe(false);
+  });
+
+  it("pages of two users share nothing: each polls, and hears its own only", async () => {
+    const browser = fakeBrowser();
+    const a = controlled();
+    const b = controlled();
+    const hubA = new ActivityHub({ identity: USER, source: a.source, ...browser });
+    const hubB = new ActivityHub({ identity: OTHER_USER, source: b.source, ...browser });
+    const ra = recorder();
+    const rb = recorder();
+    const subA = hubA.subscribe(ra.listener);
+    await flush();
+    a.calls[0]?.answer(page(10));
+    const subB = hubB.subscribe(rb.listener);
+    await flush();
+    expect(b.calls.map((c) => c.after)).toEqual(["end"]);
+    b.calls[0]?.answer(page(500));
+    expect(await subA.start).toEqual(pos(10));
+    expect(await subB.start).toEqual(pos(500));
+    expect([hubA.role, hubB.role]).toEqual(["leader", "leader"]);
+    await flush();
+    a.calls[1]?.answer(page(11, [entry(11)]));
+    b.calls[1]?.fail(webError(410, "handle_expired", { reason: "restored", current: pos(3, 1) }));
+    await flush();
+    expect(ra.heard).toEqual(["entries 11"]);
+    expect(rb.heard).toEqual(["resync"]);
+    expect(a.calls.at(-1)?.after).toEqual(pos(11));
+    expect(b.calls.at(-1)?.after).toEqual(pos(3, 1));
+  });
+
+  it("a position the service refuses is dropped: the end again, and every page resyncs", async () => {
+    const browser = fakeBrowser();
+    const a = controlled();
+    const hubA = new ActivityHub({ identity: USER, source: a.source, ...browser });
+    const hubB = new ActivityHub({ identity: USER, source: controlled().source, ...browser });
+    const ra = recorder();
+    const rb = recorder();
+    hubA.subscribe(ra.listener);
+    await flush();
+    a.calls[0]?.answer(page(10));
+    await flush();
+    hubB.subscribe(rb.listener);
+    await flush();
+    a.calls[1]?.fail(webError(400, "invalid_argument", { reason: "malformed", param: "after" }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(a.calls[2]?.after).toBe("end");
+    a.calls[2]?.answer(page(4));
+    await flush();
+    expect(ra.heard).toEqual(["resync"]);
+    expect(rb.heard).toEqual(["resync"]);
+    expect(a.calls[3]?.after).toEqual(pos(4));
+    a.calls[3]?.answer(page(5, [entry(5)]));
+    await flush();
+    expect(ra.heard).toEqual(["resync", "entries 5"]);
+    expect(rb.heard).toEqual(["resync", "entries 5"]);
+  });
+
+  it("a poll whose answer is long overdue is given up and made again", async () => {
+    const { source, calls } = controlled();
+    new ActivityHub({ identity: USER, source }).subscribe(recorder().listener);
+    await flush();
+    calls[0]?.answer(page(10));
+    await flush();
+    await vi.advanceTimersByTimeAsync(39_999);
+    expect(calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(calls.map((c) => c.after)).toEqual(["end", pos(10), pos(10)]);
   });
 
   it("a restore the polling page meets resyncs every page", async () => {
     const browser = fakeBrowser();
     const a = controlled();
     const b = controlled();
-    const hubA = new ActivityHub({ source: a.source, ...browser });
-    const hubB = new ActivityHub({ source: b.source, ...browser });
+    const hubA = new ActivityHub({ identity: USER, source: a.source, ...browser });
+    const hubB = new ActivityHub({ identity: USER, source: b.source, ...browser });
     hubA.subscribe(recorder().listener);
     await flush();
     a.calls[0]?.answer(page(10));
@@ -429,7 +503,7 @@ describe("ActivityHub, the pages of one browser", () => {
     const locks: LocksLike = {
       request: () => Promise.reject(new DOMException("denied", "SecurityError")),
     };
-    const hub = new ActivityHub({ source, locks, channel: fakeBrowser().channel });
+    const hub = new ActivityHub({ identity: USER, source, locks, channel: fakeBrowser().channel });
     const sub = hub.subscribe(recorder().listener);
     await flush();
     calls[0]?.answer(page(7));
@@ -441,8 +515,8 @@ describe("ActivityHub, the pages of one browser", () => {
     const browser = fakeBrowser();
     const a = controlled();
     const b = controlled();
-    const hubA = new ActivityHub({ source: a.source, locks: browser.locks });
-    const hubB = new ActivityHub({ source: b.source, locks: browser.locks });
+    const hubA = new ActivityHub({ identity: USER, source: a.source, locks: browser.locks });
+    const hubB = new ActivityHub({ identity: USER, source: b.source, locks: browser.locks });
     hubA.subscribe(recorder().listener);
     hubB.subscribe(recorder().listener);
     await flush();
@@ -469,7 +543,7 @@ describe("ActivityHub over the client and the mock's long poll", () => {
         headers: a.headers ?? {},
       });
     };
-    const hub = new ActivityHub({ source: new WebClient({ fetch: f }) });
+    const hub = new ActivityHub({ identity: USER, source: new WebClient({ fetch: f }) });
     const r = recorder();
     const sub = hub.subscribe(r.listener);
     expect(await sub.start).toEqual(pos(100));
