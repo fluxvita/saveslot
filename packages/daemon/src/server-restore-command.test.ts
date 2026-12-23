@@ -344,15 +344,17 @@ describe("saveslot server restore", () => {
       // What to do next, in both.
       expect(told(code, false)).toMatch(/run this command again|report it/);
     });
-    it("a restore begun is not sent to another database: the same one again, then a report", () => {
+    it("a restore begun goes on with the database it began on, then a report", () => {
       const other = /newer backup|the database it had before/;
       expect(told("deletion_again_not_implemented", true)).toMatch(other);
-      for (const code of all) expect(told(code, false)).not.toMatch(other);
-      for (const code of all.filter((c) => c !== "log_empty")) {
-        expect(told(code, false)).toContain("run this command again on the same one");
-        expect(told(code, false)).toContain("if it is refused again, report it");
+      for (const code of [...all, "connections"] as const) {
+        expect(told(code, false)).not.toMatch(other);
+        expect(told(code, false)).toContain("put back the same backup the restore began on");
+        expect(told(code, true)).not.toContain("the restore began on");
+        if (code === "log_empty") continue;
+        expect(told(code, false)).toContain("Go on with the database this restore began on");
+        expect(told(code, false)).toContain("If it is refused again, report it");
       }
-      expect(told("log_empty", false)).toContain("the same backup the restore began on");
     });
   });
 
@@ -459,6 +461,43 @@ describe("saveslot server restore", () => {
       const t = await restore(["--tenant", "tn_99999999999999999999999999"], { db: c.db });
       expect(t.code).toBe(4);
       expect(t.err).toContain("no such tenant");
+    },
+    T,
+  );
+
+  it(
+    "a connection only the control database has disabled: 5, told by whether the restore has begun",
+    async () => {
+      const cp = c.cp as ServerControlPlane;
+      const { tenant } = await putBack(c);
+      const phone = `ci_${"5".repeat(16)}`;
+      const entry = await cp.tenant(tenant);
+      const store = await backend.open((entry as NonNullable<typeof entry>).ref, { create: false });
+      try {
+        await store.write((tx) =>
+          tx.query(
+            `INSERT INTO principals (id, kind, name, scopes, state, registered_seq)
+             VALUES ($1, 'connection', 'phone', '["saveslot.read"]', 'active', 1)`,
+            [phone],
+          ),
+        );
+      } finally {
+        await store.close();
+      }
+      await cp.anchors.putPrincipal(tenant, {
+        principal: phone,
+        state: "disabled",
+        scopes: ["saveslot.read"],
+      });
+      const first = await restore(["--tenant", tenant], { db: c.db });
+      expect(first.code).toBe(5);
+      expect(first.err).toContain(phone);
+      expect(first.err).toContain("Nothing was changed");
+      await cp.anchors.beginRestore(tenant, `rs_${"6".repeat(16)}`);
+      const again = await restore(["--tenant", tenant], { db: c.db });
+      expect(again.code).toBe(5);
+      expect(again.err).toContain("This restore has begun and is not finished");
+      expect(again.err).not.toMatch(/nothing was/i);
     },
     T,
   );
@@ -585,6 +624,7 @@ describe("saveslot server restore: a tenant's database put back without the loca
         );
         expect(err).toContain("pg_restore --create");
         expect(err).toContain("nothing was done");
+        expect(err).toContain("put the backup back into it");
         expect(err).not.toMatch(/\n\s+at /);
         expect(await cp.anchors.read(tenant)).toMatchObject({ restoreCount: 0 });
         // The same with a restore an earlier run began: not said to be untouched.
@@ -592,8 +632,24 @@ describe("saveslot server restore: a tenant's database put back without the loca
         err = "";
         await expect(run()).resolves.toBe(5);
         expect(err).toContain("This restore has begun and is not finished");
+        expect(err).toContain("put back the same backup the restore began on, not another one");
         expect(err).toContain("Then run this command again");
         expect(err).not.toMatch(/nothing was/i);
+        // Whether one has begun cannot be read (an anchor a newer saveslot wrote): that error, and
+        // not a word on the restore.
+        err = "";
+        const unread = new Error("the anchor is of a newer format");
+        const read = c.db.read;
+        c.db.read = (f) =>
+          read((tx) =>
+            f({
+              ...tx,
+              query: (sql: string, params?: never) =>
+                /anchor/i.test(sql) ? Promise.reject(unread) : tx.query(sql, params),
+            } as never),
+          );
+        await expect(run()).rejects.toBe(unread);
+        expect(err).toBe("");
       },
       T,
     );

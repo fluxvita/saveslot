@@ -151,12 +151,15 @@ export function madeUp(
 const RESTORE_BEGUN =
   "This restore has begun and is not finished: what it wrote so far stays, and the tenant does not serve until it is finished";
 
+/** The one backup to put back while a restore is in progress (`RESTORE_AGAIN`). */
+const SAME_BACKUP = "put back the same backup the restore began on";
+
 /**
  * The way on from there: another database put in place while the restore is in progress may have a
- * deletion still in its grace period carried out, or the restore refused halfway (06 §4.1).
+ * deletion still in its grace period carried out, or the restore refused halfway (06 §4.1). The one
+ * there now may be such a one already.
  */
-const RESTORE_AGAIN =
-  "Do not put another database in this one's place: run this command again on the same one, and if it is refused again, report it";
+const RESTORE_AGAIN = `Go on with the database this restore began on: run this command again on it. If another was put in its place since, first ${SAME_BACKUP}. If it is refused again, report it`;
 
 /** The way on where the restored database is one this saveslot cannot make the deletions up on. */
 const restoreOtherBackup = (beforeWriting: boolean): string =>
@@ -629,7 +632,7 @@ export const TEXTS = {
         ? "error: the tenant directory has no such tenant; nothing was done"
         : code === "tenant_not_active"
           ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
-          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with${restoreBegun ? `. ${RESTORE_BEGUN}` : "; nothing was done"}. Drop it, make it again as saveslot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
+          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with${restoreBegun ? `. ${RESTORE_BEGUN}` : "; nothing was done"}. Drop it, make it again as saveslot does and ${restoreBegun ? `${SAME_BACKUP}, not another one, into it` : "put the backup back into it"}: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
     restoreFlowRefusedBase: (
       code: RestoreErrorCode,
       deletions: readonly string[],
@@ -647,7 +650,7 @@ export const TEXTS = {
         positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve; report it" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
-        log_empty: `error: the tenant's database has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. Put back the same backup the restore began on, then run this command again`}`,
+        log_empty: `error: the tenant's database has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. The way on: ${SAME_BACKUP}, then run this command again`}`,
       })[code],
     /**
      * `restoreFlowRefusedBase`, and where the search on orders stopped at its bound with another
@@ -666,7 +669,7 @@ export const TEXTS = {
         ? ` The restore's search on the order of the deletions' steps reached its bound: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps).`
         : ""),
     restoreConnectionStateImpossible: (connections: readonly string[], beforeWriting: boolean) =>
-      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. ${beforeWriting ? "Nothing was changed" : RESTORE_BEGUN}. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
+      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. ${beforeWriting ? "Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again" : `${RESTORE_BEGUN}. Check that the control database is the one this tenant was served from. ${RESTORE_AGAIN}`}`,
     restored: (
       tenant: string,
       r: {

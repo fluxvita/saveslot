@@ -110,10 +110,9 @@ export async function restoreTenantFromBackup(o: {
         "database_locale",
         "the tenant's database does not have the encoding and locale a tenant's is made with",
         entry.ref.database,
-        await o.control.anchors.read(o.tenant).then(
-          (a) => a.restoreInProgress !== undefined,
-          () => true,
-        ),
+        // Not read: its error goes out instead, since what to say here is not known, and the restore
+        // could not go on without the anchor either.
+        (await o.control.anchors.read(o.tenant)).restoreInProgress !== undefined,
       );
     }
     throw e;
