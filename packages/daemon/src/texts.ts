@@ -174,6 +174,12 @@ const restoreOtherBackup = (beforeWriting: boolean): string =>
     ? "Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore"
     : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`;
 
+/** What a deletion done after the former server was declared gone says of it. */
+const DECLARED_GONE =
+  "the operator declared the database server the tenant's databases were on gone for good, and the server in use has none of them. It is not known whether saveslot had dropped all of them on the former one, and its clean-up was not run there.";
+const DECLARED_MOVED =
+  "The operator declared the database server the tenant's databases were on gone for good; saveslot found them on the server in use, and dropped them there.";
+
 /** Why a deletion waits at its next step, and what it waits for. */
 const deletionWaits = (d: DeletionInProgressText): string => {
   const at =
@@ -183,8 +189,12 @@ const deletionWaits = (d: DeletionInProgressText): string => {
       return ` (other_server: the cell is on another database server than the one recorded ${at}; ${
         d.state === "deleting"
           ? "put the cell's address back, or, if the change is meant, stop and start the servers"
-          : "the tenant's databases there are not known to be dropped, and it waits until the cell's address is put back"
+          : d.declared === "gone"
+            ? "you declared that one gone; the servers look at the one in use now, and finish the rest"
+            : "the tenant's databases there are not known to be dropped, and it waits until the cell's address is put back, or, once that server is gone for good, until you start the deletion again with --database-missing"
       })`;
+    case "databases_unrecognized":
+      return " (databases_unrecognized: the database server its databases were on was declared gone, and the server in use has databases of the tenant's name that are not known to be this tenant's under this deletion; nothing was dropped: look at them, and drop them there by hand if they are the tenant's; the deletion then goes on by itself)";
     case "identity_unreadable":
       return " (identity_unreadable: saveslot's role may no longer read the database server's system identifier, by which the server was recorded; grant it EXECUTE on pg_control_system() again, in the cell's maintenance database and in the tenant's, and the deletion goes on by itself)";
     default:
@@ -567,6 +577,12 @@ export const TEXTS = {
     tenantExportFirst:
       "During the grace period every credential of the tenant is refused, so its data cannot be exported: export it first if it is wanted.",
     tenantAsk: "Start the deletion? [y/N] ",
+    tenantAskMissing:
+      "Is the database server this tenant's databases were on gone for good? [y/N] ",
+    tenantDeclaredMissing: (deletion: string) =>
+      `Recorded for deletion ${deletion}: you declare that the database server the tenant's databases were on is gone for good. If a copy of it, or its backups, may still exist, delete the tenant there yourself.`,
+    tenantMissingNotTaken: (d: DeletionInProgressText) =>
+      `--database-missing was not taken: it is, for a deletion in progress, only while it waits at other_server. This one is ${deletionState(d)}.`,
     tenantNoTenant:
       "Done: the account had no tenant. Its web logins and the account are deleted; there is no deletion number.",
     tenantInProgress: (deletion: string, dueAt: string, graceGiven: boolean) =>
@@ -581,10 +597,16 @@ export const TEXTS = {
             ]),
         "Until it is due, the tenant's credentials and logins are refused; withdraw it with saveslot server tenant delete --cancel <deletion>.",
       ].join("\n"),
-    tenantCarriedOut: (deletion: string, residue: DeletionResidueText) =>
-      residue === "done"
-        ? `Deletion ${deletion} is done.`
-        : `Deletion ${deletion} is done. The instance's clean-up of its write-ahead log was not done (missing: ${residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.`,
+    tenantCarriedOut: (
+      deletion: string,
+      residue: DeletionResidueText,
+      declared: "gone" | "moved" | undefined,
+    ) =>
+      residue === "not_run"
+        ? `Deletion ${deletion} is done: ${DECLARED_GONE}`
+        : residue === "done"
+          ? `Deletion ${deletion} is done.${declared === "moved" ? ` ${DECLARED_MOVED}` : ""}`
+          : `Deletion ${deletion} is done. The instance's clean-up of its write-ahead log was not done (missing: ${residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.${declared === "moved" ? ` ${DECLARED_MOVED}` : ""}`,
     tenantLeftToServers: (deletion: string) =>
       `Deletion ${deletion} is being carried out; the running servers finish what is left (see --status).`,
     tenantWithdrawn: (deletion: string, tenant: string) =>
@@ -606,7 +628,9 @@ export const TEXTS = {
             : "Its database cannot be reached now: the slots and the storage cannot be given.",
         `Privacy deletions falling due in the grace period (carried out at once after a withdrawal): ${p.privacyDeletions}`,
         `Whole-slot deletions falling due in the grace period (carried out at once after a withdrawal): ${p.slotDeletions}`,
-        "Export first if the data is wanted: it cannot be exported in the grace period.",
+        ...(p.inProgress?.declarable === true
+          ? []
+          : ["Export first if the data is wanted: it cannot be exported in the grace period."]),
         "Not deleted: copies outside saveslot (files the user exported, connectors and other systems, the account system's own records, your backups). Copies in backups go when the backups' retention period ends.",
       ].join("\n"),
     tenantNoDeletions: "No tenant is being deleted.",
@@ -618,9 +642,12 @@ export const TEXTS = {
           return [
             `Deletion ${s.deletion} of tenant ${s.tenant}: done`,
             `Started: ${s.startedAt}; completed: ${s.completedAt}`,
-            s.residue === "done"
-              ? "saveslot's storage no longer holds the tenant; the instance's clean-up was run (checkpoints and a switch to a new write-ahead log segment). Segments a replication slot, wal_keep_size or archiving keeps still hold the tenant until they let them go."
-              : `saveslot's storage no longer holds the tenant; the instance's write-ahead log was not cleaned up (missing: ${s.residue.join(", ")}) and holds it until the server recycles its old segments.`,
+            ...(s.declared === "moved" ? [DECLARED_MOVED] : []),
+            s.residue === "not_run"
+              ? `Declared: ${DECLARED_GONE}`
+              : s.residue === "done"
+                ? "saveslot's storage no longer holds the tenant; the instance's clean-up was run (checkpoints and a switch to a new write-ahead log segment). Segments a replication slot, wal_keep_size or archiving keeps still hold the tenant until they let them go."
+                : `saveslot's storage no longer holds the tenant; the instance's write-ahead log was not cleaned up (missing: ${s.residue.join(", ")}) and holds it until the server recycles its old segments.`,
             "Rows deleted from the control database stay in its free pages, write-ahead log and backups until those are cleaned up or expire; deleted files stay in the file system's free blocks; backups hold copies until their retention period ends.",
           ].join("\n");
         case "withdrawn":

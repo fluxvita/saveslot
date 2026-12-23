@@ -12,6 +12,7 @@ import {
   noAnswer,
   outOfReach,
   tenantDatabases,
+  tenantDatabasesOn,
 } from "./tenant-drop.ts";
 import { testCell, testPostgres } from "./testing/test-postgres.fixture.ts";
 
@@ -119,7 +120,25 @@ describe.skipIf(cell === undefined)("against a server", () => {
       await new PostgresBackend({ cells: { main: pg.cell } }).clusterIdentity("main"),
     ]);
     expect(await exists(tenant)).toBe(true);
+    // What is there of the tenant's name, asked with which server it is; not when it is that one.
+    const left = `${tenant}_left`;
+    await pg.admin(`CREATE DATABASE "${left}"`);
+    await pg.admin(`CREATE DATABASE "${tenant}x"`);
+    try {
+      expect(await tenantDatabasesOn(pg.cell, all, () => "other_server")).toEqual({
+        server: asked[0],
+        names: [tenant, left],
+        beyond: [left],
+      });
+    } finally {
+      for (const n of [left, `${tenant}x`]) await pg.admin(`DROP DATABASE "${n}"`);
+    }
+    for (const on of ["same", "identity_unreadable"] as const)
+      expect(await tenantDatabasesOn(pg.cell, all, () => on)).toBe(on);
     expect(await dropTenantDatabases(pg.cell, all, () => "same")).toBe("dropped");
+    expect(await tenantDatabasesOn(pg.cell, all, () => "other_server")).toMatchObject({
+      names: [],
+    });
     expect([
       await exists(staging),
       await exists(tenant),

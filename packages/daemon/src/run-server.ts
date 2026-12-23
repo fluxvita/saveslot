@@ -1577,7 +1577,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
                 tenant: e.tenant,
                 deletion: e.deletion,
                 cell: e.cell,
-                residue: e.residue === "done" ? "done" : e.residue.join(","),
+                residue: typeof e.residue === "string" ? e.residue : e.residue.join(","),
+                ...(e.declared === undefined ? {} : { declared: e.declared }),
               });
             } else if (e.kind === "waiting") {
               warn("tenant_deletion_waiting", {

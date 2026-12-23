@@ -34,6 +34,7 @@ import type { ArtifactRegister } from "./artifact-register.ts";
 import { serverArtifactRegister } from "./artifact-register-server.ts";
 import type {
   CredentialEntry,
+  DeletionDeclared,
   DeletionWaiting,
   PrincipalId,
   ServerControl,
@@ -117,6 +118,7 @@ const DELETION_COLUMNS = [
   "deletion_unconfirmed text",
   "deletion_server text",
   "deletion_waiting text",
+  "deletion_declared text",
   "withdrawn_deletion text",
   "withdrawn_at text",
 ];
@@ -126,7 +128,8 @@ CREATE TABLE deleted_tenants (
   tenant text NOT NULL,
   started_at text NOT NULL,
   completed_at text,
-  residue text
+  residue text,
+  declared text
 );
 CREATE INDEX deleted_tenants_tenant ON deleted_tenants (tenant);
 CREATE TABLE tenant_deletion_keys (
@@ -499,7 +502,7 @@ export async function ownerFrozen(tx: Tx, user: string): Promise<boolean> {
 /** The directory row's columns `tenantEntry` reads. */
 export const TENANT_COLUMNS = `id, owner, cell, database, state, staging_database, import_holder,
   deletion, deletion_started_at, deletion_due_at, deletion_prior, deletion_no_meta,
-  deletion_unconfirmed, deletion_server, deletion_waiting, withdrawn_deletion, withdrawn_at`;
+  deletion_unconfirmed, deletion_server, deletion_waiting, deletion_declared, withdrawn_deletion, withdrawn_at`;
 
 export interface TenantRow {
   id: string;
@@ -517,6 +520,7 @@ export interface TenantRow {
   deletion_unconfirmed: UnconfirmedReason | null;
   deletion_server: string | null;
   deletion_waiting: DeletionWaiting | null;
+  deletion_declared: DeletionDeclared | null;
   withdrawn_deletion: string | null;
   withdrawn_at: string | null;
 }
@@ -560,6 +564,9 @@ export const tenantEntry = (r: TenantRow): TenantEntry => {
               : {}),
             ...(r.state !== "unconfirmed" && r.deletion_waiting !== null
               ? { waiting: r.deletion_waiting }
+              : {}),
+            ...(r.state === "purging" && r.deletion_declared !== null
+              ? { declared: r.deletion_declared }
               : {}),
           },
         }

@@ -94,6 +94,43 @@ export async function dropTenantDatabases(
   });
 }
 
+/**
+ * The databases on `cell` of a tenant's name: its own and any whose name goes on from it, a staging or a scratch
+ * one (`tenantDatabases`), read from the catalog on one connection with which server that is; when
+ * it is the one `same` looks for or not known not to be, that. `beyond`: those a drop of `o` does not name.
+ */
+export async function tenantDatabasesOn(
+  cell: PostgresCell,
+  o: TenantDrop,
+  same: SameServer,
+): Promise<
+  | "same"
+  | "identity_unreadable"
+  | {
+      readonly server: ClusterIdentity;
+      readonly names: readonly string[];
+      readonly beyond: readonly string[];
+    }
+> {
+  const drops = tenantDatabases(o);
+  return withDropTurn(async () => {
+    const c = await Connection.connect(cell, cell.maintenanceDatabase ?? "postgres");
+    try {
+      const server = await clusterIdentityOn(c, cell);
+      const on = same(server);
+      if (on !== "other_server") return on;
+      const r = await c.run(
+        "SELECT datname::text AS name FROM pg_database WHERE datname = $1 OR starts_with(datname::text, $1 || '_') ORDER BY 1",
+        [o.tenantDatabase],
+      );
+      const names = r.rows.map((x) => (x as { name: string }).name);
+      return { server, names, beyond: names.filter((n) => !drops.includes(n)) };
+    } finally {
+      await c.end().catch(() => {});
+    }
+  });
+}
+
 /** What the instance's step of the residue clean-up needs, missing (02-architecture §7). */
 export type InstanceResidueGrant = "pg_checkpoint" | "pg_switch_wal" | "wal_recycle";
 

@@ -57,9 +57,18 @@ export type UnconfirmedReason = "freeze_missing" | "database_missing" | "withdra
  * - `other_server`: the cell is on another server than the one recorded (by the deployment, for ①;
  *   on the directory row by ①, for ③);
  * - `identity_unreadable`: that one is recorded by its system identifier, which saveslot's role may
- *   not read now.
+ *   not read now;
+ * - `databases_unrecognized` (③, the former server declared gone): databases of the tenant's name are
+ *   on the server the cell is on now, and are not known to be the ones this deletion is of.
  */
-export type DeletionWaiting = "other_server" | "identity_unreadable";
+export type DeletionWaiting = "other_server" | "identity_unreadable" | "databases_unrecognized";
+
+/**
+ * What the operator's word that the server a deletion's databases were on is gone
+ * (`--database-missing`) came to: `gone`, taken, none of them known to be elsewhere; `moved`, they
+ * were found on the server the cell is on now, which ③ drops them on since.
+ */
+export type DeletionDeclared = "gone" | "moved";
 
 /**
  * A whole tenant's deletion as its directory row records it (02-architecture §5 `tenants`):
@@ -79,6 +88,8 @@ export interface TenantDeletion {
   readonly reason?: UnconfirmedReason;
   /** `purging` only: the server its databases were on at ①, told apart as `cellItem`. */
   readonly server?: string;
+  /** `purging` only: the operator's word on the server ① recorded, once given. */
+  readonly declared?: DeletionDeclared;
   /** Why ① or ③ waits, and not for its next round only. */
   readonly waiting?: DeletionWaiting;
 }

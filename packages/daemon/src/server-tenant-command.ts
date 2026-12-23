@@ -263,8 +263,14 @@ async function run(
     }
     let answer: string;
     try {
-      io.out(TEXTS.server.tenantExportFirst);
-      answer = await terminal.readHidden(TEXTS.server.tenantAsk);
+      const declares =
+        target.databaseMissing &&
+        preview.kind === "tenant" &&
+        preview.inProgress?.declarable === true;
+      if (!declares) io.out(TEXTS.server.tenantExportFirst);
+      answer = await terminal.readHidden(
+        declares ? TEXTS.server.tenantAskMissing : TEXTS.server.tenantAsk,
+      );
     } catch {
       return 130;
     } finally {
@@ -285,12 +291,23 @@ async function run(
   }
   if (r.kind === "in_progress") {
     io.out(TEXTS.server.tenantInProgress(r.deletion, r.dueAt, target.graceS !== undefined));
+    if (target.databaseMissing) {
+      const s = await deletions.status(r.deletion);
+      if (s.state === "deleting" || s.state === "purging")
+        io.out(TEXTS.server.tenantMissingNotTaken(s));
+    }
     return 0;
   }
-  warn("tenant_deletion_started", { tenant: r.tenant, deletion: r.deletion });
-  io.out(TEXTS.server.tenantStarted(r.deletion, r.dueAt, r.replaced));
-  // A grace of 0: carried out now, as far as it goes; what is left, the servers' scans do.
-  if (graceS === 0) {
+  if (r.kind === "declared") {
+    warn("tenant_deletion_declared_missing", { tenant: r.tenant, deletion: r.deletion });
+    io.out(TEXTS.server.tenantDeclaredMissing(r.deletion));
+  } else {
+    warn("tenant_deletion_started", { tenant: r.tenant, deletion: r.deletion });
+    io.out(TEXTS.server.tenantStarted(r.deletion, r.dueAt, r.replaced));
+  }
+  // A grace of 0, or one that waited for this word: carried out now, as far as it goes; what is
+  // left, the servers' scans do.
+  if (graceS === 0 || r.kind === "declared") {
     // An unexpected error too is left to them: named by its step and kind, never by its text.
     const done = await deletions.carryOut(r.tenant).catch((e: unknown) => {
       if (!(e instanceof DeletionStepFailed)) {
@@ -309,7 +326,7 @@ async function run(
     });
     io.out(
       typeof done === "object"
-        ? TEXTS.server.tenantCarriedOut(r.deletion, done.residue)
+        ? TEXTS.server.tenantCarriedOut(r.deletion, done.residue, done.declared)
         : TEXTS.server.tenantLeftToServers(r.deletion),
     );
   }

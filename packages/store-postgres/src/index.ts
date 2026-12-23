@@ -30,4 +30,5 @@ export {
   outOfReach,
   type TenantDrop,
   tenantDatabases,
+  tenantDatabasesOn,
 } from "./tenant-drop.ts";

@@ -13,6 +13,7 @@ const FORMAT_6 = [
     "deletion_unconfirmed",
     "deletion_server",
     "deletion_waiting",
+    "deletion_declared",
     "withdrawn_deletion",
     "withdrawn_at",
   ]

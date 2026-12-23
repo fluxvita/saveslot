@@ -510,6 +510,11 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
         expect(await d.carryOut(e.t)).toBe("retry");
         expect(await d.status(e.deletion)).toMatchObject({ state, waiting: "identity_unreadable" });
         expect(await exists(e.t)).toBe(true);
+        // No word on that server is taken: nothing says it is another one.
+        expect(await d.start({ tenant: e.t }, { graceS: 0, databaseMissing: true })).toMatchObject({
+          kind: "in_progress",
+        });
+        expect(await d.status(e.deletion)).not.toHaveProperty("declared");
       };
       try {
         // Refused in the tenant's own database only: ① waits.
@@ -582,7 +587,7 @@ describe.skipIf(cell === undefined || second === undefined)(
         SAVESLOT_HANDLE_KEY_FILE: join(keys, "handle-key"),
       });
       const [first, other] = [on(pg.cell), on(second as NonNullable<typeof cell>)];
-      const run = async (env: Record<string, string>, argv: string[]) => {
+      const run = async (env: Record<string, string>, argv: string[], asked?: string[]) => {
         let out = "";
         let err = "";
         const code = await serverCommand(argv, {
@@ -593,7 +598,17 @@ describe.skipIf(cell === undefined || second === undefined)(
           err: (l) => {
             err += `${l}\n`;
           },
-          terminal: () => undefined,
+          // Asked, given: what it is asked kept, and answered yes.
+          terminal: () =>
+            asked === undefined
+              ? undefined
+              : {
+                  readHidden: async (prompt: string) => {
+                    asked.push(prompt);
+                    return "y";
+                  },
+                  close: () => {},
+                },
         });
         return { code, out, err };
       };
@@ -685,6 +700,132 @@ describe.skipIf(cell === undefined || second === undefined)(
         expect(await exists()).toBe(false);
       },
       3 * T,
+    );
+
+    const there = testPostgres(second);
+    /** The tenant's database made on the second server, as a move of the instance leaves it. */
+    const moveAlong = async (tenant: TenantId, freeze: string | undefined) => {
+      const name = databaseOf(tenant);
+      const on = cellBackend(configOf(second as ServerConfig["cell"], "unused"), () => {});
+      await (
+        await on.open({ kind: "postgres", cell: CELL, database: name }, { create: true })
+      ).close();
+      await there.sql(name, "DELETE FROM meta WHERE key IN ('tenant_id', 'deletion_freeze')");
+      await there.sql(name, `INSERT INTO meta (key, value) VALUES ('tenant_id', '${tenant}')`);
+      if (freeze !== undefined)
+        await there.sql(
+          name,
+          `INSERT INTO meta (key, value) VALUES ('deletion_freeze', '${freeze}')`,
+        );
+    };
+    const isThere = async (tenant: TenantId) =>
+      (await there.admin("SELECT 1 FROM pg_database WHERE datname = $1", [databaseOf(tenant)])).rows
+        .length === 1;
+    afterAll(async () => {
+      for (const name of made) await there.admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    }, T);
+    /** Waiting at ③ on the second server; what the operator then says. */
+    async function waiting() {
+      const x = await stopped();
+      const b = await x.serve(x.other);
+      try {
+        await b.told("tenant_deletion_waiting", x.deletion);
+      } finally {
+        await b.s.close();
+      }
+      const again = ["tenant", "delete", "--tenant", x.robin, "--yes"];
+      return {
+        ...x,
+        again: () => x.run(x.other, again),
+        declare: () => x.run(x.other, [...again, "--database-missing"]),
+        status: async () =>
+          (await x.run(x.other, ["tenant", "delete", "--status", x.deletion])).out,
+      };
+    }
+
+    it(
+      "that server gone for good: --database-missing again ends it, none on the one in use, the receipt saying it was declared",
+      async () => {
+        const { other, run, robin, again, status, exists } = await waiting();
+        expect((await again()).out).toContain("A deletion is in progress already");
+        const asked: string[] = [];
+        const declared = await run(
+          other,
+          ["tenant", "delete", "--tenant", robin, "--database-missing"],
+          asked,
+        );
+        expect(asked).toEqual([
+          "Is the database server this tenant's databases were on gone for good? [y/N] ",
+        ]);
+        expect(declared.out).not.toMatch(/export (it )?first/i);
+        expect(declared.code).toBe(0);
+        expect(declared.err).toContain('"tenant_deletion_declared_missing"');
+        expect(declared.out).toContain("the server in use has none of them");
+        expect(await status()).toContain("the server in use has none of them");
+        // Nothing was done on the server it was on.
+        expect(await exists()).toBe(true);
+      },
+      3 * T,
+    );
+
+    it(
+      "its databases moved along to the server in use: dropped there, also after a stop between the row and the drop; the former server waits its turn no more",
+      async () => {
+        const { first, other, serve, robin, deletion, declare, status, exists } = await waiting();
+        await moveAlong(robin, deletion);
+        const held = await cellBackend(
+          configOf(second as ServerConfig["cell"], "unused"),
+          () => {},
+        ).open({ kind: "postgres", cell: CELL, database: databaseOf(robin) }, {});
+        const said = await declare();
+        expect(said.code).toBe(0);
+        expect(said.out).toContain("the running servers finish what is left");
+        await held.close();
+        // The former address meanwhile: that is another server now, and it is left as it is.
+        const a = await serve(first);
+        try {
+          await a.told("tenant_deletion_waiting", deletion);
+        } finally {
+          await a.s.close();
+        }
+        expect(await exists()).toBe(true);
+        expect(await isThere(robin)).toBe(true);
+        const b = await serve(other);
+        try {
+          expect((await b.told("tenant_deleted", deletion)).fields).toMatchObject({
+            declared: "moved",
+          });
+        } finally {
+          await b.s.close();
+        }
+        expect(await isThere(robin)).toBe(false);
+        expect(await status()).toContain("saveslot found them on the server in use");
+      },
+      4 * T,
+    );
+
+    it(
+      "a database of its name there without this deletion's freeze: kept, saying why; dropped by hand, it ends",
+      async () => {
+        for (const freeze of [undefined, "td_another"]) {
+          const { other, serve, robin, deletion, declare, status } = await waiting();
+          await moveAlong(robin, freeze);
+          expect((await declare()).out).toContain("the running servers finish what is left");
+          expect(await status()).toContain("(databases_unrecognized: ");
+          expect(await isThere(robin)).toBe(true);
+          await there.admin(`DROP DATABASE "${databaseOf(robin)}"`);
+          const b = await serve(other);
+          try {
+            expect((await b.told("tenant_deleted", deletion)).fields).toMatchObject({
+              residue: "not_run",
+              declared: "gone",
+            });
+          } finally {
+            await b.s.close();
+          }
+        }
+      },
+      6 * T,
     );
   },
 );

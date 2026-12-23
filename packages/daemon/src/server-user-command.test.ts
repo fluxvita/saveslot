@@ -486,6 +486,15 @@ describe("saveslot server tenant delete: preview, start, status and withdrawal",
       const ok = await del(d, ["--user", "blair"], { terminal: () => yes });
       expect(ok.code).toBe(0);
       expect(ok.out).toContain("Started deletion");
+      // In its grace period, the word on a server gone changes nothing: not asked for, not taken.
+      const word = fakeTerminal(["y"]);
+      const again = await del(d, ["--user", "blair", "--database-missing"], {
+        terminal: () => word,
+      });
+      expect(word.asked).toEqual(["Start the deletion? [y/N] "]);
+      expect(again.code).toBe(0);
+      expect(again.out).toContain("--database-missing was not taken");
+      expect(again.out).toContain("This one is in its grace period.");
     },
     T,
   );

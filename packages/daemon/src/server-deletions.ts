@@ -13,6 +13,7 @@ import {
   ServerControlPlane,
   stagingDiscarder,
   TenantDeletions,
+  type TenantEntry,
   type TenantPoolOptions,
 } from "@fluxvita/saveslot-service";
 import {
@@ -23,6 +24,7 @@ import {
   noAnswer,
   outOfReach,
   PostgresBackend,
+  tenantDatabasesOn,
 } from "@fluxvita/saveslot-store-postgres";
 import type { ServerConfig } from "./server-config.ts";
 
@@ -63,6 +65,16 @@ export function cellDeletions(o: {
   // For the connection ③ acts on, with the server ① recorded. None recorded: another.
   const is = (server: string | undefined) => (now: CellIdentity) =>
     server === undefined ? "other_server" : compare(server, now);
+  /** The databases ③ drops, in this server's cell only. */
+  const dropOf = (entry: TenantEntry) => {
+    if (entry.ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
+    inCell(entry.ref.cell);
+    return {
+      tenantDatabase: databaseOf(entry.id),
+      database: entry.ref.database,
+      ...(entry.staging === undefined ? {} : { staging: entry.staging }),
+    };
+  };
   return new TenantDeletions({
     db: o.db,
     holders: o.holders,
@@ -81,19 +93,14 @@ export function cellDeletions(o: {
       const on = compare(recorded, now);
       return on === "same" ? { server: recorded } : on;
     },
-    dropDatabases: async (entry, server) => {
-      if (entry.ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
-      inCell(entry.ref.cell);
-      return dropTenantDatabases(
-        config.cell,
-        {
-          tenantDatabase: databaseOf(entry.id),
-          database: entry.ref.database,
-          ...(entry.staging === undefined ? {} : { staging: entry.staging }),
-        },
-        is(server),
-      );
+    dropDatabases: async (entry, server) =>
+      dropTenantDatabases(config.cell, dropOf(entry), is(server)),
+    databasesHere: async (entry, server) => {
+      const here = await tenantDatabasesOn(config.cell, dropOf(entry), is(server));
+      return typeof here === "string" ? here : { ...here, server: cellItem(here.server) };
     },
+    storeOn: async (store, server) =>
+      compare(server, await clusterIdentityOfStore(store, config.cell)),
     instanceResidue: async (cell, server) => {
       inCell(cell);
       return instanceResidue(config.cell, is(server));
