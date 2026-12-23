@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { RequestGate } from "../request-gate.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
 import {
@@ -161,6 +162,7 @@ export function ArtifactDetailPage({
   // Default check interval: 5 min in local mode (03-local-access §3), 1 min in server mode.
   const [refreshSeconds, setRefreshSeconds] = useState<number>(sessionMode === "local" ? 300 : 60);
 
+  const gate = useMemo(() => new RequestGate(), []);
   const activeParamsRef = useRef(activeParams);
   activeParamsRef.current = activeParams;
   const etagRef = useRef<string | undefined>(evaluation?.etag);
@@ -189,6 +191,8 @@ export function ArtifactDetailPage({
 
   const loadArtifact = useCallback(
     async (preserveParams = false) => {
+      const request = gate.start(artifactId);
+      setRefreshing(false);
       setLoading(true);
       setError(null);
       setNotFound(false);
@@ -196,15 +200,21 @@ export function ArtifactDetailPage({
         const retained = preserveParams ? activeParamsRef.current : undefined;
         const hash = window.location.hash;
         const hasChoices = /(?:^#|&)p\./.test(hash);
-        const res = await client.getArtifact(
-          artifactId,
-          retained || hasChoices ? {} : { evaluate: true },
-        );
+        const res = await client.getArtifact(artifactId, {
+          signal: request.signal,
+          ...(retained || hasChoices ? {} : { evaluate: true }),
+        });
+        if (!request.isCurrent()) return;
         setData(res);
+        setEvaluation(null);
         const selected = retained ?? (hasChoices ? linkedParams(res.spec, hash) : undefined);
         if (selected) {
           setActiveParams(selected);
-          const ev = await client.evaluateArtifact(artifactId, { params: selected });
+          const ev = await client.evaluateArtifact(artifactId, {
+            params: selected,
+            signal: request.signal,
+          });
+          if (!request.isCurrent()) return;
           if (!("not_modified" in ev)) setEvaluation(ev);
         } else {
           setActiveParams(undefined);
@@ -212,7 +222,8 @@ export function ArtifactDetailPage({
           if (res.evaluation !== undefined) {
             setEvaluation(res.evaluation);
           } else {
-            const ev = await client.evaluateArtifact(artifactId);
+            const ev = await client.evaluateArtifact(artifactId, { signal: request.signal });
+            if (!request.isCurrent()) return;
             if (!("not_modified" in ev)) setEvaluation(ev);
           }
         }
@@ -220,6 +231,7 @@ export function ArtifactDetailPage({
         setLastCheckedAt(new Date());
         setWasUnchanged(false);
       } catch (err) {
+        if (!request.isCurrent()) return;
         if (err instanceof WebError && err.status === 401) {
           onUnauthorized(err.login, err.reason);
           return;
@@ -230,10 +242,10 @@ export function ArtifactDetailPage({
         }
         setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       } finally {
-        setLoading(false);
+        if (request.isCurrent()) setLoading(false);
       }
     },
-    [client, artifactId, onUnauthorized],
+    [client, artifactId, onUnauthorized, gate],
   );
 
   useEffect(() => {
@@ -242,8 +254,11 @@ export function ArtifactDetailPage({
     setDrawer("none");
     setMenuOpen(false);
     setToast(null);
+    setData(null);
+    setEvaluation(null);
     void loadArtifact(false);
-  }, [loadArtifact]);
+    return () => gate.abort();
+  }, [loadArtifact, gate]);
 
   const specTitle = useMemo(() => {
     if (data === null) return undefined;
@@ -254,21 +269,24 @@ export function ArtifactDetailPage({
 
   const evaluateNow = useCallback(
     async (overrideParams?: Record<string, ParamValue>, useEtag = true) => {
-      if (useEtag && Date.now() < nextAllowedCheckAtRef.current) {
-        setLastCheckedAt(new Date());
-        setWasUnchanged(true);
-        setError(null);
-        return;
-      }
+      if (useEtag && Date.now() < nextAllowedCheckAtRef.current) return;
+      const request = gate.start(artifactId);
+      setWasUnchanged(false);
       setRefreshing(true);
       setError(null);
       try {
         const paramsToSend = overrideParams ?? activeParamsRef.current;
         const etagToSend = useEtag ? etagRef.current : undefined;
         const res = await client.evaluateArtifact(artifactId, {
+          signal: request.signal,
           ...(paramsToSend !== undefined ? { params: paramsToSend } : {}),
           ...(etagToSend !== undefined ? { etag: etagToSend } : {}),
         });
+        if (!request.isCurrent()) return;
+        if (!("not_modified" in res) && data?.artifact.rev !== res.rev) {
+          await loadArtifact(true);
+          return;
+        }
         nextAllowedCheckAtRef.current = 0;
         setLastCheckedAt(new Date());
         if ("not_modified" in res) {
@@ -278,6 +296,7 @@ export function ArtifactDetailPage({
           setWasUnchanged(false);
         }
       } catch (err) {
+        if (!request.isCurrent()) return;
         if (err instanceof WebError && err.status === 401) {
           onUnauthorized(err.login, err.reason);
           return;
@@ -294,35 +313,43 @@ export function ArtifactDetailPage({
         ) {
           const waitSec = err.retryAfter ?? 30;
           nextAllowedCheckAtRef.current = Date.now() + waitSec * 1000;
-          setLastCheckedAt(new Date());
-          setWasUnchanged(true);
-          setError(null);
+          setWasUnchanged(false);
+          if (!useEtag) setError(err.message);
           return;
         }
         setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       } finally {
-        setRefreshing(false);
+        if (request.isCurrent()) setRefreshing(false);
       }
     },
-    [client, artifactId, onUnauthorized],
+    [client, artifactId, onUnauthorized, gate, data, loadArtifact],
   );
 
   // Automatic refresh timer: pauses while tab is hidden, a drawer/modal is open, or within `retry_after`.
   useEffect(() => {
-    if (refreshSeconds <= 0 || data === null) return;
+    if (refreshSeconds <= 0 || data === null || loading || refreshing || notFound) return;
+    const foreground = () => {
+      if (document.visibilityState === "visible" && drawer === "none")
+        void evaluateNow(undefined, true);
+    };
+    document.addEventListener("visibilitychange", foreground);
     const id = window.setInterval(() => {
       if (document.visibilityState === "hidden" || drawer !== "none") return;
       if (Date.now() < nextAllowedCheckAtRef.current) return;
       void evaluateNow(undefined, true);
     }, refreshSeconds * 1000);
-    return () => window.clearInterval(id);
-  }, [refreshSeconds, data, drawer, evaluateNow]);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", foreground);
+    };
+  }, [refreshSeconds, data, drawer, evaluateNow, loading, refreshing, notFound]);
 
   const hasParams = useMemo(() => data !== null && paramsDeclared(data.spec).length > 0, [data]);
 
   const handleParamsChange = (next: Record<string, ParamValue>) => {
     nextAllowedCheckAtRef.current = 0;
     setActiveParams(next);
+    setEvaluation(null);
     void evaluateNow(next, false);
   };
 
@@ -345,7 +372,7 @@ export function ArtifactDetailPage({
     return count;
   }, [rawBlocks]);
 
-  if (loading && data === null) {
+  if ((loading && data === null) || (data !== null && data.artifact.id !== artifactId)) {
     return <div className="ss-empty-compact">{s.loading}</div>;
   }
 
@@ -548,6 +575,27 @@ export function ArtifactDetailPage({
         </div>
       )}
 
+      {data.artifact.sources && evaluation?.query_sources && (
+        <details className="wv-controls-strip">
+          <summary>
+            {s.artifactSources} · {data.artifact.sources.length}
+          </summary>
+          {Object.entries(evaluation.query_sources).map(([name, refs]) => (
+            <div key={name}>
+              {name} ·{" "}
+              {[
+                ...new Set(
+                  refs.map(
+                    (r) =>
+                      data.artifact.sources?.find((src) => src.slot === r.slot)?.slot_name ??
+                      r.slot,
+                  ),
+                ),
+              ].join(" · ")}
+            </div>
+          ))}
+        </details>
+      )}
       {hiddenCount > 0 && (
         <div className="wv-banner wv-banner-neutral">
           <span>{s.hiddenBlocksNotice(hiddenCount)}</span>
@@ -566,7 +614,7 @@ export function ArtifactDetailPage({
           specVersion={data.spec["spec_version"]}
         />
       ) : (
-        <div className="ss-empty-compact">{s.loading}</div>
+        !error && <div className="ss-empty-compact">{s.loading}</div>
       )}
 
       {drawer === "layout" && (

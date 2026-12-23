@@ -69,19 +69,20 @@ export function ArtifactListPage({
         setKnownSlots((prev) => {
           const map = new Map(prev.map((item) => [item.id, item]));
           let changed = false;
-          for (const a of res.artifacts) {
-            const existing = map.get(a.slot);
-            if (existing === undefined) {
-              map.set(a.slot, {
-                id: a.slot,
-                ...(a.slot_name !== undefined ? { name: a.slot_name } : {}),
-              });
-              changed = true;
-            } else if (existing.name === undefined && a.slot_name !== undefined) {
-              map.set(a.slot, { id: a.slot, name: a.slot_name });
-              changed = true;
+          for (const page of res.artifacts)
+            for (const a of page.sources ?? [page]) {
+              const existing = map.get(a.slot);
+              if (existing === undefined) {
+                map.set(a.slot, {
+                  id: a.slot,
+                  ...(a.slot_name !== undefined ? { name: a.slot_name } : {}),
+                });
+                changed = true;
+              } else if (existing.name === undefined && a.slot_name !== undefined) {
+                map.set(a.slot, { id: a.slot, name: a.slot_name });
+                changed = true;
+              }
             }
-          }
           return changed ? [...map.values()] : prev;
         });
         setNextCursor(res.next_cursor);
@@ -108,7 +109,8 @@ export function ArtifactListPage({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return artifacts.filter((a) => {
-      if (selectedSlot !== "all" && a.slot !== selectedSlot) return false;
+      if (selectedSlot !== "all" && !(a.sources ?? [a]).some((src) => src.slot === selectedSlot))
+        return false;
       if (q !== "" && !a.title.toLowerCase().includes(q)) return false;
       return true;
     });

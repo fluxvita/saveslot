@@ -136,6 +136,24 @@ describe("a replayed receipt", () => {
 });
 
 describe("saveslot artifact create", () => {
+  it("passes additional slot names without rewriting the Spec", async () => {
+    answer = (_, res) => json(res, 200, written());
+    const r = await cli([
+      "artifact",
+      "create",
+      "health",
+      file("multi.json", SPEC_TEXT),
+      "--additional-slots",
+      "food,training",
+    ]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(seen[0]?.body ?? "")).toMatchObject({
+      slot: "health",
+      additional_slots: ["food", "training"],
+    });
+    expect(seen[0]?.body).toContain(SPEC_TEXT);
+  });
+
   it("on the local service, which gives no link: saveslot open /artifacts/{id} in its place", async () => {
     answer = (_, res) => json(res, 200, written());
     const r = await cli(["artifact", "create", "health", file("local.json", SPEC_TEXT)]);

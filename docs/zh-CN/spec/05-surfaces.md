@@ -675,7 +675,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `artifact_blocks` | 看做看板能用的区块 | See the blocks a live board can use |
 | `artifact_list` | 列出给用户做的看板或报告 | List the boards and reports made for this user |
 | `artifact_get` | 打开一个看板或报告 | Open a board or report made for this user |
-| `artifact_create` | 给用户做一个持续更新的看板或报告 | Make a live board or report for this user |
+| `artifact_create` | 给用户做一个持续更新的看板或报告 | Create a live board |
 | `artifact_update` | 修改给用户做的看板或报告 | Change a board or report made for this user |
 | `artifact_delete` | 删除给用户做的看板或报告 | Delete a board or report made for this user |
 

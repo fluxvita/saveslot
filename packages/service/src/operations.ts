@@ -339,7 +339,7 @@ const ARTIFACT_KEYS: Readonly<Record<string, readonly string[]>> = {
   "artifact.get": ["artifact", "rev", "evaluate", "params", "check", "limit", "position", "task"],
   "artifact.evaluate": ["artifact", "params", "if_none_match", "task"],
   "artifact.health": ["artifact", "task"],
-  "artifact.create": ["slot", "spec", "note", "task", "idempotency_key"],
+  "artifact.create": ["slot", "additional_slots", "spec", "note", "task", "idempotency_key"],
   "artifact.update": ["artifact", "base_rev", "spec", "patch", "note", "task", "idempotency_key"],
   "artifact.restore": ["artifact", "base_rev", "to_rev", "task", "idempotency_key"],
   "artifact.delete": ["artifact", "base_rev", "task", "idempotency_key"],
@@ -647,7 +647,13 @@ async function deletionPreview(
     expiresAt: string,
   ) => {
     const { slot, ...rest } = p;
-    const affected = await deletionArtifacts(o.tenant, binding.slot, "deletion_preview", o.warn);
+    const affected = await deletionArtifacts(
+      o.tenant,
+      binding.slot,
+      "deletion_preview",
+      o.warn,
+      ctx,
+    );
     return {
       confirm: handle,
       confirm_expires_at: expiresAt,
@@ -683,6 +689,7 @@ async function deletionPreview(
         }),
       );
       return slotPreviewShown(
+        ctx,
         o,
         again.preview,
         v.binding as unknown as SlotDeletionBinding,
@@ -850,6 +857,7 @@ const wholeSlotNotYet = () =>
 
 /** A whole slot's preview, with its handle and the Artifacts that read the slot. */
 async function slotPreviewShown(
+  ctx: OpsContext,
   o: {
     readonly tenant: ServedTenant;
     readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
@@ -859,7 +867,7 @@ async function slotPreviewShown(
   handle: string,
   expiresAt: string,
 ) {
-  const affected = await deletionArtifacts(o.tenant, binding.slot, "deletion_preview", o.warn);
+  const affected = await deletionArtifacts(o.tenant, binding.slot, "deletion_preview", o.warn, ctx);
   const { local_deferred, ...rest } = p;
   return {
     confirm: handle,
@@ -918,7 +926,7 @@ async function slotDeletionPreview(
     o.tenant.tenant,
     ctx.now,
   );
-  return slotPreviewShown(o, out.preview, out.binding, signed.handle, signed.expiresAt);
+  return slotPreviewShown(ctx, o, out.preview, out.binding, signed.handle, signed.expiresAt);
 }
 
 /**
@@ -954,7 +962,7 @@ async function outdatedSigned<T>(
     const preview = rest["preview"];
     const given = preview !== null && typeof preview === "object";
     const affected = given
-      ? await deletionArtifacts(o.tenant, (binding as DeletionBinding).slot, operation, o.warn)
+      ? await deletionArtifacts(o.tenant, (binding as DeletionBinding).slot, operation, o.warn, ctx)
       : [];
     const grace =
       given && !isSlotBinding(binding as never) ? { grace_until: graceUntil(ctx.now) } : {};
@@ -1409,7 +1417,7 @@ async function operate(o: RunOperation): Promise<unknown> {
             // receipt lists them in `omitted` (04-contract §14 «What a replay returns»).
             const affected =
               effectOf(receipt)?.effect === "appended"
-                ? await slotDeletedArtifacts(o.tenant, slotBinding.slot, o.warn)
+                ? await slotDeletedArtifacts(o.tenant, slotBinding.slot, o.warn, ctx)
                 : [];
             const { local_deferred, states, retained_metadata, replayed, ...rest } = receipt;
             return {
@@ -1436,7 +1444,7 @@ async function operate(o: RunOperation): Promise<unknown> {
             ),
           );
           // Read again at the confirmation, as the rest of the receipt is (04-contract-types §4.7).
-          const affected = await deletionArtifacts(o.tenant, binding.slot, "delete", o.warn);
+          const affected = await deletionArtifacts(o.tenant, binding.slot, "delete", o.warn, ctx);
           return affected.length > 0 ? { ...receipt, affected_artifacts: affected } : receipt;
         }
         case "write":
@@ -1618,7 +1626,7 @@ async function operate(o: RunOperation): Promise<unknown> {
         case "slots.remove": {
           keysOnly(params, ["slot_id"]);
           const removed = noted(await removeSlot(store, ctx, params as never));
-          const affected = await slotRemovedArtifacts(o.tenant, removed.slot_id, o.warn);
+          const affected = await slotRemovedArtifacts(o.tenant, removed.slot_id, o.warn, ctx);
           return affected.length > 0 ? { ...removed, affected_artifacts: affected } : removed;
         }
         // The policy keys this version does not change pass on, for the kernel to answer

@@ -4092,6 +4092,13 @@ function artifactLine(
 
 /** An Artifact's slot (04-contract-types §10.1): its name and ID, only its ID once it is removed. */
 const slotNamed = (a: R): Part[] =>
+  Array.isArray(a["sources"])
+    ? join(
+        a["sources"].map((x) => oneSlot(obj(x))),
+        t`, `,
+      )
+    : oneSlot(a);
+const oneSlot = (a: R): Part[] =>
   a["slot_name"] !== undefined
     ? t`${as(String(a["slot_name"]), name)} (${idOf(a["slot"])})`
     : t`${idOf(a["slot"])}`;

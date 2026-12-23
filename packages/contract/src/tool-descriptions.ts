@@ -70,8 +70,7 @@ export const EFFECT = {
     ref("pending_resolve"),
     ".",
   ],
-  "view-save":
-    "Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.",
+  "view-save": "Saves at once without changing slot data. Restore any of the last 100 revisions.",
   "view-delete":
     "Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.",
 } as const satisfies Readonly<Record<string, Words>>;
@@ -557,13 +556,11 @@ export const TOOL_DESCRIPTIONS = {
     ],
   },
   artifact_create: {
-    what: ["Creates an Artifact, test-running each query first."],
-    useFor: ["a board or report that updates with the data"],
+    what: ["Tests queries and saves an Artifact."],
+    useFor: ["live boards"],
     notFor: [{ when: "a one-off chart", use: "just answer" }],
     effect: "view-save",
-    returns: [
-      "revision, token, link, warnings; or each error's `path` and code. `{{query.column}}` shows its unit.",
-    ],
+    returns: ["revision, token, link, warnings or errors by path."],
   },
   artifact_update: {
     what: ["Changes an Artifact: whole Spec or JSON Patch."],

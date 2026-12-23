@@ -20,7 +20,7 @@ export const APP_SCHEMA = "saveslot_app";
 /** The application-layer role by default (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
 export const DEFAULT_APP_ROLE = "saveslot_app";
 /** The format of the application-layer schema this version writes. */
-export const APP_FORMAT = 1;
+export const APP_FORMAT = 2;
 
 /** What a statement runs on: a transaction of the tenant's store. */
 export type AppTx = Pick<Tx, "query">;
@@ -92,7 +92,17 @@ const S = APP_SCHEMA;
  * No user text in `artifact_requests` (only IDs, numbers and a hash); the Spec as text, not JSONB,
  * which would not keep the order of keys.
  */
-const FORMAT_1: readonly string[] = [
+const MULTI_SLOT = [
+  `CREATE TABLE ${S}.artifact_extra_slots (
+    artifact_id ${T} NOT NULL REFERENCES ${S}.artifacts (id) ON DELETE CASCADE,
+    slot_id ${T} NOT NULL,
+    PRIMARY KEY (artifact_id, slot_id)
+  )`,
+  `CREATE INDEX artifact_extra_by_slot ON ${S}.artifact_extra_slots (slot_id, artifact_id)`,
+  `ALTER TABLE ${S}.artifact_revisions ADD COLUMN query_bindings JSONB`,
+];
+
+const FRESH: readonly string[] = [
   `CREATE TABLE ${S}.app_meta (key ${T} PRIMARY KEY, value ${T} NOT NULL)`,
   `CREATE TABLE ${S}.artifacts (
   id ${T} PRIMARY KEY,
@@ -130,11 +140,12 @@ const FORMAT_1: readonly string[] = [
 )`,
   `CREATE INDEX artifact_requests_artifact ON ${S}.artifact_requests (artifact_id)`,
   `CREATE INDEX artifact_requests_expires ON ${S}.artifact_requests (expires_at)`,
+  ...MULTI_SLOT,
   `INSERT INTO ${S}.app_meta (key, value) VALUES ('format', '${APP_FORMAT}')`,
 ];
 
-/** The steps from each earlier format to the next: none yet. */
-const STEPS: Readonly<Record<number, readonly string[]>> = {};
+/** The upgrade from each earlier format to its successor. */
+const STEPS: Readonly<Record<number, readonly string[]>> = { 1: MULTI_SLOT };
 
 /** The SQLSTATE of a database error, as the backends give it (`code` or `sqlState`). */
 const sqlStateOf = (e: unknown): string | undefined => {
@@ -449,13 +460,13 @@ export async function openAppStorage(
     if (layers.layers === 2) {
       await tx.query(`CREATE SCHEMA ${S} AUTHORIZATION ${ident(o.role)}`);
       await tx.query(`SET LOCAL ROLE ${ident(o.role)}`);
-      for (const st of FORMAT_1) await tx.query(st);
+      for (const st of FRESH) await tx.query(st);
       await tx.query("RESET ROLE");
       // Made with the role: the service's role must not reach it on its own all the same.
       if (await reaches(tx)) layers = { layers: 1, why: "reaches" };
     } else {
       await tx.query(`CREATE SCHEMA ${S}`);
-      for (const st of FORMAT_1) await tx.query(st);
+      for (const st of FRESH) await tx.query(st);
     }
     return { made: true, layers, format: APP_FORMAT };
   }
@@ -466,7 +477,9 @@ export async function openAppStorage(
         format: f,
       });
     for (let x = f; x < APP_FORMAT; x++) {
-      for (const st of STEPS[x] ?? []) await tx.query(st);
+      const steps = STEPS[x];
+      if (!steps) throw new AppStorageUnavailable("outdated", "missing upgrade", { format: x });
+      for (const st of steps) await tx.query(st);
       await tx.query(`UPDATE ${S}.app_meta SET value = $1 WHERE key = 'format'`, [String(x + 1)]);
     }
     return APP_FORMAT;

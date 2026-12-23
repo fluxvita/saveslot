@@ -229,20 +229,33 @@ export class WebClient {
 
   getArtifact(
     id: string,
-    q: { rev?: number; evaluate?: boolean; check?: boolean; limit?: number; cursor?: string } = {},
+    q: {
+      rev?: number;
+      evaluate?: boolean;
+      check?: boolean;
+      limit?: number;
+      cursor?: string;
+      signal?: AbortSignal;
+    } = {},
   ) {
+    const { signal, ...rest } = q;
     return this.#call<ArtifactGetResult>(
       "GET",
-      `/web/artifacts/${encodeURIComponent(id)}${queryOf(q)}`,
+      `/web/artifacts/${encodeURIComponent(id)}${queryOf(rest)}`,
+      signal ? { signal } : {},
     );
   }
 
   /** `POST …/evaluate`; with the previous `etag`, nothing changed gives `not_modified`. */
-  evaluateArtifact(id: string, o: { params?: Record<string, ParamValue>; etag?: string } = {}) {
+  evaluateArtifact(
+    id: string,
+    o: { params?: Record<string, ParamValue>; etag?: string; signal?: AbortSignal } = {},
+  ) {
     return this.#call<ArtifactEvaluateResult>(
       "POST",
       `/web/artifacts/${encodeURIComponent(id)}/evaluate`,
       {
+        ...(o.signal ? { signal: o.signal } : {}),
         body: o.params !== undefined ? { params: o.params } : {},
         ...(o.etag !== undefined ? { headers: { "if-none-match": o.etag } } : {}),
       },

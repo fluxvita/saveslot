@@ -216,6 +216,7 @@ const OWN_OPTIONS = {
   rev: { type: "string" },
   eval: { type: "boolean" },
   id: { type: "string" },
+  "additional-slots": { type: "string" },
   "base-rev": { type: "string" },
   patch: { type: "string" },
   "max-rows": { type: "string" },
@@ -1593,7 +1594,7 @@ function artifactIdOf(o: Options): string {
   return given;
 }
 
-/** `saveslot artifact create <slot> <file> [--note]` (06 §4). */
+/** `saveslot artifact create <slot> <file> [--additional-slots a,b] [--note]` (06 §4). */
 async function artifactCreateCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
   const [slot, file, ...extra] = o.args;
   if (slot === undefined || file === undefined || extra.length > 0)
@@ -1601,8 +1602,10 @@ async function artifactCreateCommand(o: Options, client: () => Promise<Client>):
   const spec = await specFile(file);
   const note = ownString(o, "note");
   const c = await client();
+  const more = ownString(o, "additional-slots");
   const r = await c.artifacts.create({
     slot,
+    ...(more !== undefined ? { additional_slots: more.split(",").map((s) => s.trim()) } : {}),
     spec,
     ...(note !== undefined ? { note } : {}),
   });
@@ -2737,7 +2740,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
       };
     }),
   ],
-  ["artifact create", command(["note"], artifactCreateCommand)],
+  ["artifact create", command(["note", "additional-slots"], artifactCreateCommand)],
   ["artifact update", command(["id", "base-rev", "patch", "note"], artifactUpdateCommand)],
   ["artifact restore", command(["id", "base-rev", "to"], artifactRestoreCommand)],
   ["artifact delete", command(["id", "base-rev", "yes"], artifactDeleteCommand)],

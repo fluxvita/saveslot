@@ -157,6 +157,7 @@ export function ParamsBar({
           for (const p of decl.presets ?? []) {
             if (!offeredPresets.includes(p)) offeredPresets.push(p);
           }
+          if (offeredPresets.length === 1 && !decl.custom) return null;
           const isCustomSelected =
             customOpen[key] !== undefined ||
             (typeof val === "object" && val !== null && "from" in val);

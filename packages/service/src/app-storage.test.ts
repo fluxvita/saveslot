@@ -67,6 +67,7 @@ describe("application-layer storage, local mode", () => {
         );
         expect(tables).toEqual([
           "app_meta",
+          "artifact_extra_slots",
           "artifact_requests",
           "artifact_revisions",
           "artifacts",
@@ -78,6 +79,43 @@ describe("application-layer storage, local mode", () => {
         });
       } finally {
         await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "upgrades a populated format 1 database without rewriting revision text",
+    async () => {
+      const store = await open();
+      try {
+        const opts = { mode: "local" as const, role: ROLE };
+        await store.write(async (tx) => {
+          await openAppStorage(tx, opts);
+          await tx.query(`DROP TABLE ${S}.artifact_extra_slots`);
+          await tx.query(`ALTER TABLE ${S}.artifact_revisions DROP COLUMN query_bindings`);
+          await tx.query(`UPDATE ${S}.app_meta SET value='1' WHERE key='format'`);
+          await tx.query(
+            `INSERT INTO ${S}.artifacts VALUES ('ar_A','sl_A',1,'u_x','t','u_x','t','ok')`,
+          );
+          await tx.query(
+            `INSERT INTO ${S}.artifact_revisions VALUES ('ar_A',1,'{ "z":1, "a":2 }',null,'u_x','t',null)`,
+          );
+        });
+        expect(await store.write((tx) => openAppStorage(tx, opts))).toMatchObject({
+          made: false,
+          format: APP_FORMAT,
+        });
+        const result = await store.read((tx) =>
+          tx.query(
+            `SELECT r.spec,r.query_bindings,e.slot_id FROM ${S}.artifact_revisions r LEFT JOIN ${S}.artifact_extra_slots e USING (artifact_id)`,
+          ),
+        );
+        expect(result.rows).toEqual([
+          { spec: '{ "z":1, "a":2 }', query_bindings: null, slot_id: null },
+        ]);
+      } finally {
+        await store.close();
       }
     },
     T,

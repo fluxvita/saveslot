@@ -70,6 +70,7 @@
 
 - Artifact 不随之删除。健康状态变为 `source_removed`；用户会话求值时每条查询标 `source_removed`，区块显示「数据来源已删除」（[`03-evaluation.md`](03-evaluation.md) §2）。所有者可以删除它；要改为引用别的 slot，所有者用 CLI 以用户会话导出 Spec（`saveslot artifact get --json`），交给 Agent 新建一个。连接实例在每个操作里都看不到它（`artifact.list` 不列，其余报 `not_found`），不论它的 slot 范围，经它取不到这份 Spec（[`../04-contract.md`](../04-contract.md) §18「可见性」）。
 - 移除 slot（`slots.remove`）的回执（`affected_artifacts`）与 CLI 的确认屏列出引用了它的 Artifact。
+- 任一来源冻结或移除时整页暂停。修改布局或恢复历史修订不会重绑同名的新表。
 - 引用按 `slot_id`：移除后用同一个名字新建的 slot 是另一个 slot，不会被接上（[`../03-data-model/01-objects.md`](../03-data-model/01-objects.md)「标识的写法」）。
 
 ## 4. 隐私删除

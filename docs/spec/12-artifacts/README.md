@@ -36,10 +36,10 @@ Block IDs, query names and parameter names are chosen by the author of the Spec;
 
 ```
 tenant ──< Artifact ──< revision (rev 1, 2, …, immutable)
-             └─ references one slot (slot_id)
+             └─ references 1 to 8 slots (slot_id)
 ```
 
-- An Artifact references one slot. Later it may reference several slots in the same tenant; the Spec will be extended additively only ([`01-spec-format.md`](01-spec-format.md) §7).
+- An Artifact references one primary slot and up to seven additional slots of the same tenant.
 - When a slot is removed, the Artifact is not deleted with it ([`04-lifecycle.md`](04-lifecycle.md) §3).
 - When the tenant is deleted, Artifacts are deleted together with their revisions.
 
