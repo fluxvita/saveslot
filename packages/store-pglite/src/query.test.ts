@@ -419,6 +419,109 @@ describe("event tables", () => {
   });
 });
 
+describe("one row or one entity: row, entity (04-contract-types §4.3 `QueryParams`)", () => {
+  const NONE = `r_${"7".repeat(26)}`;
+  const NO_ENTITY = `e_${"7".repeat(26)}`;
+  const rows = (r: QR) => r.rows.map((x) => x.row ?? x.entity);
+
+  it("row: that row only, and under the other conditions", async () => {
+    const one = await q({ table: "spend", row: r2 });
+    expect([rows(one), one.total]).toEqual([[r2], 1]);
+    expect(one.rows[0]?.values["category"]).toBe("rent");
+    // A condition it does not meet: empty rows, not an error.
+    const out = await q({
+      table: "spend",
+      row: r2,
+      where: [{ field: "category", op: "=", value: "food" }],
+    });
+    expect([rows(out), out.total]).toEqual([[], 0]);
+    const kept = await q({
+      table: "spend",
+      row: r2,
+      where: [{ field: "category", op: "=", value: "rent" }],
+    });
+    expect(rows(kept)).toEqual([r2]);
+    // A timeless table's row.
+    const settings = await q({ table: "settings" });
+    const first = settings.rows[0]?.row as string;
+    expect(rows(await q({ table: "settings", row: first }))).toEqual([first]);
+  });
+
+  it("entity: that entity only, its segment at the point read or all of them over an interval", async () => {
+    const now = await q({ table: "budgets", entity: entityA });
+    expect([rows(now), now.rows[0]?.values["amount"]]).toEqual([[entityA], "100"]);
+    const all = await q({ table: "budgets", entity: entityA, valid_during: ["2026-10-01", null] });
+    expect(all.rows.length).toBe(3);
+    expect(new Set(rows(all))).toEqual(new Set([entityA]));
+    // The other entity has no segment now (it ended on 2026-10-15): empty.
+    expect(rows(await q({ table: "budgets", entity: entityB }))).toEqual([]);
+    expect(rows(await q({ table: "budgets", entity: entityB, valid_at: "2026-10-05" }))).toEqual([
+      entityB,
+    ]);
+  });
+
+  it("not there, another table's or revoked: empty rows; a revoked one with include_revoked", async () => {
+    const visit = (await q({ table: "visits" })).rows[0]?.row as string;
+    const room = (await q({ table: "rooms", valid_during: ["2026-11-01T00:00:00Z", null] })).rows[0]
+      ?.entity as string;
+    expect(visit).toMatch(/^r_/);
+    expect(room).toMatch(/^e_/);
+    for (const params of [
+      { table: "spend", row: NONE },
+      { table: "spend", row: visit },
+      { table: "spend", row: r4 },
+      { table: "budgets", entity: NO_ENTITY },
+      { table: "budgets", entity: room, valid_during: ["2026-10-01", null] },
+    ]) {
+      const r = await q(params);
+      expect([JSON.stringify(params), rows(r), r.total]).toEqual([JSON.stringify(params), [], 0]);
+    }
+    const revoked = await q({ table: "spend", row: r4, include_revoked: true });
+    expect(rows(revoked)).toEqual([r4]);
+    expect(revoked.rows[0]?.marks?.revoked).toBeDefined();
+  });
+
+  it.each<[string, unknown, Record<string, unknown>]>([
+    [
+      "both",
+      { table: "spend", row: `r_${"1".repeat(26)}`, entity: `e_${"1".repeat(26)}` },
+      { code: "invalid_argument", reason: "mutually_exclusive", param: "entity" },
+    ],
+    [
+      "both, on a state table",
+      { table: "budgets", row: `r_${"1".repeat(26)}`, entity: `e_${"1".repeat(26)}` },
+      { code: "invalid_argument", reason: "mutually_exclusive", param: "entity" },
+    ],
+    [
+      "row on a state table",
+      { table: "budgets", row: `r_${"1".repeat(26)}` },
+      { code: "invalid_argument", reason: "malformed", param: "row" },
+    ],
+    [
+      "entity on an event table",
+      { table: "spend", entity: `e_${"1".repeat(26)}` },
+      { code: "invalid_argument", reason: "not_state_table", param: "entity" },
+    ],
+    [
+      "entity on a timeless table",
+      { table: "settings", entity: `e_${"1".repeat(26)}` },
+      { code: "invalid_argument", reason: "not_state_table", param: "entity" },
+    ],
+    [
+      "a row ID of another shape",
+      { table: "spend", row: `e_${"1".repeat(26)}` },
+      { code: "invalid_argument", reason: "malformed", param: "row" },
+    ],
+    [
+      "an entity not a string",
+      { table: "budgets", entity: 1 },
+      { code: "invalid_argument", reason: "malformed", param: "entity" },
+    ],
+  ])("refuses %s", async (_, params, error) => {
+    expect(await refused(params)).toEqual(error);
+  });
+});
+
 describe("conditions", () => {
   const rows = async (where: unknown[]) =>
     (await q({ table: "spend", where, order: [{ field: "date" }] })).rows.map((x) => x.row);
@@ -1013,6 +1116,32 @@ describe("order and pages", () => {
     expect(now.rows[0]?.values["note"]).toBe("newer");
   });
 
+  it("binds row and entity in the position: another, none, or one added is refused", async () => {
+    const during = {
+      table: "budgets",
+      valid_during: ["2026-10-01", null],
+      coalesce: false,
+      limit: 1,
+    };
+    const refusal = { code: "invalid_argument", reason: "malformed", param: "position" };
+    const one = await q({ ...during, entity: entityA });
+    expect(one.next_position).toEqual(expect.any(String));
+    const position = one.next_position;
+    // The same entity: the next page.
+    expect((await q({ ...during, entity: entityA, position })).rows[0]?.entity).toBe(entityA);
+    expect(await refused({ ...during, entity: entityB, position })).toEqual(refusal);
+    expect(await refused({ ...during, position })).toEqual(refusal);
+    const all = await q(during);
+    expect(all.next_position).toEqual(expect.any(String));
+    expect(await refused({ ...during, entity: entityA, position: all.next_position })).toEqual(
+      refusal,
+    );
+    const spend = await q({ table: "spend", limit: 1 });
+    expect(
+      await refused({ table: "spend", limit: 1, row: r2, position: spend.next_position }),
+    ).toEqual(refusal);
+  });
+
   it("refuses a position of another query, one not made here, one from before a restore", async () => {
     const p = await q({ table: "spend", limit: 1 });
     expect(p.next_position).toEqual(expect.any(String));
@@ -1149,6 +1278,25 @@ describe("a later page's path: the state after an operation, conditions evaluate
     const { first, later } = await both(params);
     expect(first.total).toBeGreaterThan(0);
     expect(later).toEqual(first);
+  });
+
+  it("row and entity: that one row or entity on both paths, and none for a revoked row", async () => {
+    for (const params of [
+      { table: "spend", row: r2 },
+      { table: "spend", row: r4, include_revoked: true },
+      { table: "budgets", entity: entityA, valid_during: ["2026-10-01", null], coalesce: false },
+    ]) {
+      const { first, later } = await both(params);
+      const ids = first.rows.map((x) => x.row ?? x.entity);
+      expect([JSON.stringify(params), ids.length > 0, new Set(ids)]).toEqual([
+        JSON.stringify(params),
+        true,
+        new Set([params.row ?? params.entity]),
+      ]);
+      expect(later).toEqual(first);
+    }
+    const { first, later } = await both({ table: "spend", row: r4 });
+    expect([first.rows, later.rows]).toEqual([[], []]);
   });
 });
 
@@ -1443,6 +1591,16 @@ describe("the read recorded", () => {
       ],
     });
     expect(entry?.shape).not.toContain("food");
+    // One row or one entity read: which of the two is in the shape, not its ID.
+    for (const [params, one] of [
+      [{ table: "spend", row: r2 }, "row"],
+      [{ table: "budgets", entity: entityA }, "entity"],
+    ] as const) {
+      await q(params);
+      const shape = readBufferOf(s.store).take()[0]?.shape as string;
+      expect(JSON.parse(shape)).toMatchObject({ one });
+      expect(shape).not.toContain(one === "row" ? r2 : entityA);
+    }
     // A default read of a state table records "now" as its day.
     await q({ table: "budgets" });
     expect(readBufferOf(s.store).take()[0]?.valid).toEqual({ at: "2026-11-05" });

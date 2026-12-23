@@ -6,12 +6,13 @@
 // Comparison values are kept exact: a decimal, integer or quantity value is a rational in the
 // field's unit, never rounded to the field's scale (rounding would move it across stored values).
 
-import type {
-  BizPoint,
-  CompiledBaseField,
-  CompiledBaseTable,
-  CompiledLinkedTable,
-  Instant,
+import {
+  type BizPoint,
+  type CompiledBaseField,
+  type CompiledBaseTable,
+  type CompiledLinkedTable,
+  type Instant,
+  isId,
 } from "@fluxvita/saveslot-contract-core";
 import {
   decimalText,
@@ -99,6 +100,11 @@ export interface QueryPlan {
   readonly clip: boolean;
   readonly coalesce: boolean;
   readonly includeRevoked: boolean;
+  /**
+   * `row` (event and timeless tables) or `entity` (state tables): only this row or entity is
+   * selected, under every other condition; one that is not there selects nothing.
+   */
+  readonly target: string | undefined;
   /** `detail: "detailed"`: each row of the page with its `RowDetail` (04-contract-types §4.1). */
   readonly detailed: boolean;
   readonly limit: number;
@@ -112,6 +118,8 @@ export interface QueryPlan {
 
 export const QUERY_KEYS: ReadonlySet<string> = new Set([
   "table",
+  "row",
+  "entity",
   "where",
   "order",
   "fields",
@@ -177,6 +185,31 @@ export const bool = (o: Obj, key: string, dflt: boolean): boolean => {
   if (typeof v !== "boolean") throw invalid("malformed", key);
   return v;
 };
+
+/**
+ * Which of `row` and `entity` is given, if one is; both: `mutually_exclusive` (at `entity`, the
+ * second, as `history` names it). For every kind of table, before anything of the kind is judged.
+ */
+export function oneTargetParam(params: Obj): "row" | "entity" | undefined {
+  const row = has(params, "row");
+  if (row && has(params, "entity")) throw invalid("mutually_exclusive", "entity");
+  return row ? "row" : has(params, "entity") ? "entity" : undefined;
+}
+
+/**
+ * `row` / `entity` on a base table, judged as `history` judges them: `row` on a state table is
+ * `malformed`, `entity` on another table `not_state_table`; an ID of the wrong shape `malformed`.
+ * Whether it exists is not asked: one that is not there, or is another table's, selects nothing.
+ */
+function targetOf(params: Obj, kind: TableKind): string | undefined {
+  const key = oneTargetParam(params);
+  if (key === undefined) return undefined;
+  if (key === "row" && kind === "state") throw invalid("malformed", "row");
+  if (key === "entity" && kind !== "state") throw invalid("not_state_table", "entity");
+  const v = get(params, key);
+  if (typeof v !== "string" || !isId(key, v)) throw invalid("malformed", key);
+  return v;
+}
 
 /**
  * `clip` / `coalesce`: only for a state table read over an interval (04-contract §4); elsewhere they
@@ -472,6 +505,7 @@ export function queryPlan(
 
   // task: as for writes (well-formed, at most 256 code points, no control characters).
   const task = taskOf(params, input.task);
+  const target = targetOf(params, kind);
 
   let detailed = false;
   if (has(params, "detail")) {
@@ -593,6 +627,7 @@ export function queryPlan(
     clip: intervalOnly(params, "clip", false, kind, time),
     coalesce: intervalOnly(params, "coalesce", true, kind, time),
     includeRevoked: bool(params, "include_revoked", false),
+    target,
     detailed,
     limit,
     position,

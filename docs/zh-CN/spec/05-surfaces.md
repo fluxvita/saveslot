@@ -23,11 +23,11 @@
 
 | 工具 | 读 / 写 | 对应操作（contract） | 所需 scope | 第一版 |
 |---|---|---|---|---|
-| `slot_list` | 读 | `catalog`（`level: "list"`；不暴露 `include_profiles`） | `saveslot.read` | 开 |
+| `slot_list` | 读 | `catalog`（`level: "list"`；不暴露 `include_profiles` 与 `counts`） | `saveslot.read` | 开 |
 | `slot_describe` | 读 | `catalog`（`level: "table"`） | `saveslot.read` | 开 |
 | `slot_definition` | 读 | `catalog`（`level: "schema"`） | `saveslot.read` | 开 |
 | `record_lookup` | 读 | `lookup` | `saveslot.read` | 这一版不提供（04-contract `lookup`）：不给任何凭证列出 |
-| `record_read` | 读 | `query` | `saveslot.read` | 开 |
+| `record_read` | 读 | `query`（不暴露 `row` 与 `entity`） | `saveslot.read` | 开 |
 | `record_sql` | 读 | `sql`（不暴露 `cursor`） | `saveslot.read` | 开 |
 | `history_show` | 读 | `history`（`timeline`） | `saveslot.read` | 开 |
 | `history_as_of` | 读 | `history`（`as_of`） | `saveslot.read` | 开 |
@@ -76,6 +76,8 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | 证据段上的 `level` | **不暴露**，级别只由证据 `kind` 推出 | 级别只在字面命中时参与裁决，覆盖它在 MCP 侧几乎没有作用 |
 | `catalog` 的档，`history`、`sources` 的模式，`pending` 的列表与详情 | **拆成各自的工具**（第 1 节），没有 `level` 与 `mode` 参数：每个工具只收它那个档或模式用得上的参数 | 模式与参数配错是最常见的参数错误。拆开之后，一个参数在它所在的工具里总有意义，`mode_mismatch` 这类错误不再出现 |
 | `catalog`（`list`）的 `include_profiles` | **不暴露**：`slot_list` 不收它；这是上一行"每个工具只收它那一档用得上的参数"的例外 | 它是给客户端首页一次取全各表行数用的；这一版 MCP 工具不加参数，免得每个宿主的工具清单都变长。要不要给 agent，随目录工具下一次的设计再定 |
+| `catalog`（`list`）的 `counts` | **不暴露** | 各 slot 的行数与待确认项数是给查看界面的 slot 列表用的；同上一行，这一版 MCP 工具不加参数 |
+| `query` 的 `row` 与 `entity` | **不暴露**：`record_read` 不收它们 | 按 ID 只读一行或一个实体，是给查看界面的记录页用的；同上，这一版不加参数 |
 | `inputSchema` 的写法 | 所有工具、所有配置用同一种严格的方言：不用 `additionalProperties`、`prefixItems`、类型列表（可空的写成唯一的非空类型，空值在说明里写明）、`oneOf`、`anyOf`、`allOf`、`if`、`not`；对象数组的元素里不再有对象数组；元素可以是任何 JSON 标量的数组（`record_sql` 的 `params`）写成 `items: {}`，字段由工具说明列出的对象数组元素（`where`、`order`、`evidence`、`op_evidence`、`premises`、`records`）可以只写 `{type: "object"}`，以守住下面的预算。服务端照契约校验参数，不因 schema 写得宽而放松（成对的值仍按对校验） | 有的宿主只接受这样一个子集，收到别的构造就整份拒绝；嵌套的对象数组也会被评为过深。顶层的多选一还有一个问题：有的宿主在调用前按 schema 裁剪参数，把每个分支的 `properties` 当作封闭的，删掉分支里没列的参数 |
 | 区间参数 `valid_during`（`query`；前提的业务时间） | 写成两个参数 `valid_from`（含）与 `valid_to`（不含，不给就是开放） | 元组要 `prefixItems`，严格的方言不收 |
 | `history` 的 `as_of`、`since`、`until` | 各写成一个字符串：操作号写 `#n`，时刻照契约的写法，`as_of` 另收 `read:rd_…`（那次读取看到的）与 `task:<标识>`；`since` 另收 `my_last_read`。服务端按契约解析 | 契约里是几种形状之一，严格的方言不收 `oneOf` |

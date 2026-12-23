@@ -206,6 +206,38 @@ describe("a derived rule over a linked table", () => {
   );
 
   it(
+    "row and entity: refused before the provider is asked, one that cannot be reached included",
+    async () => {
+      answer = async () => ({ outcome: "unreachable", retry_after: 12 });
+      const row = `r_${"1".repeat(26)}`;
+      const entity = `e_${"1".repeat(26)}`;
+      const read = (more: object) =>
+        refused(
+          query(s.store, ctx(), { table: "sleep_total", ...more }, undefined, {
+            linked: providers,
+          }),
+        );
+      for (const [more, reason, param] of [
+        [{ row }, "derived_table", "row"],
+        [{ entity }, "derived_table", "entity"],
+        [{ row, entity }, "mutually_exclusive", "entity"],
+      ] as const)
+        expect(await read(more), reason).toMatchObject({
+          code: "invalid_argument",
+          detail: { reason, param },
+        });
+      expect(asked).toEqual([]);
+      // Without them the provider is asked, and is not reached.
+      expect(await read({})).toMatchObject({
+        code: "unavailable",
+        detail: { reason: "linked_unreachable" },
+      });
+      expect(asked).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
     "sql: read by the rule whole; a direct reference with no time clause keeps its default window",
     async () => {
       const r = (await sql(

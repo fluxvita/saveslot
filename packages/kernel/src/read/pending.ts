@@ -417,9 +417,85 @@ export async function pendingInTx(
 }
 
 /** A listed item: a row of `pending_items` where it is, or a `deletion` item by its ID. */
-type Listed = { x: ItemRow; place: Place } | { deletion: string };
+type Listed = { x: ItemRow; place: Place } | { deletion: string; slot: string };
 
 type Base = Pick<ReadEntry, "read" | "actor" | "task" | "at" | "operation">;
+
+/**
+ * The items a list with these filters gives, the longest pending first (opened earliest, then by
+ * ID): those opened up to operation `upTo`, within the visible range, in their state now. One
+ * selection for the list (`listOf`) and for the open items a slot list counts (`openItemCounts`).
+ */
+async function listedItems(
+  tx: ReadTx,
+  slots: readonly VisibleSlot[],
+  f: {
+    readonly only: VisibleSlot | undefined;
+    readonly type: string | undefined;
+    readonly status: string;
+    readonly upTo: number;
+  },
+): Promise<{ item: Listed; keys: (string | null)[] }[]> {
+  const { only, type, status, upTo } = f;
+  const specs: KeySpec[] = [
+    { type: "text", dir: "asc" },
+    { type: "text", dir: "asc" },
+  ];
+  const r = await tx.query<ItemRow>(`${ITEMS} WHERE e.op <= $1 ORDER BY h.at, p.id`, [upTo]);
+  const kept: { item: Listed; keys: (string | null)[] }[] = r.rows.flatMap((x) => {
+    const place = placeOf(x, slots);
+    if (place === undefined) return [];
+    if (only !== undefined && place.slot.slot !== only.slot) return [];
+    if (type !== undefined && x.type !== type) return [];
+    if (status !== "all" && x.state !== status) return [];
+    return [{ item: { x, place }, keys: [x.opened_at, x.id] as (string | null)[] }];
+  });
+  // The `deletion` items (./deletion-item.ts): the deletions confirmed up to the first page's
+  // operation, in their state now; open while pending, resolved once cancelled or carried out.
+  // About the slot as a whole: listed only with every table of it in the range. The bound by the
+  // first page's operation is the items' own; a later page does not meet a deletion confirmed
+  // after it today, as that expires the position (`deletion_changed`), but the list does not lean
+  // on that rule.
+  if (type === undefined || type === "deletion") {
+    const d = await tx.query<{ id: string; state: string; at: string; slot: string }>(
+      `SELECT d.id, d.state, e.at, e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
+         WHERE d.kind = 'privacy' AND e.op <= $1`,
+      [upTo],
+    );
+    for (const x of d.rows) {
+      const slot = slots.find((v) => v.slot === x.slot);
+      if (slot === undefined || !wholeSlot(slot)) continue;
+      if (only !== undefined && slot.slot !== only.slot) continue;
+      const state = x.state === "pending" ? "open" : "resolved";
+      if (status !== "all" && state !== status) continue;
+      kept.push({ item: { deletion: x.id, slot: x.slot }, keys: [x.at, x.id] });
+    }
+    kept.sort((a, b) => cmpKeys(specs, a.keys, b.keys));
+  }
+  return kept;
+}
+
+/**
+ * The open items the caller sees, by slot ID: what `pending`'s default list (status open, no other
+ * filter) counts of each slot, for `catalog`'s `counts` (./catalog.ts).
+ */
+export async function openItemCounts(
+  tx: ReadTx,
+  slots: readonly VisibleSlot[],
+): Promise<Map<string, number>> {
+  const kept = await listedItems(tx, slots, {
+    only: undefined,
+    type: undefined,
+    status: "open",
+    upTo: await logPosition(tx),
+  });
+  const out = new Map<string, number>();
+  for (const { item } of kept) {
+    const slot = "x" in item ? item.place.slot.slot : item.slot;
+    out.set(slot, (out.get(slot) ?? 0) + 1);
+  }
+  return out;
+}
 
 async function listOf(
   tx: ReadTx,
@@ -476,37 +552,7 @@ async function listOf(
     reach: reachOf(visibility, only === undefined ? undefined : [only.slot]),
   });
   const upTo = position?.seq ?? latest;
-  const r = await tx.query<ItemRow>(`${ITEMS} WHERE e.op <= $1 ORDER BY h.at, p.id`, [upTo]);
-  const kept: { item: Listed; keys: (string | null)[] }[] = r.rows.flatMap((x) => {
-    const place = placeOf(x, slots);
-    if (place === undefined) return [];
-    if (only !== undefined && place.slot.slot !== only.slot) return [];
-    if (type !== undefined && x.type !== type) return [];
-    if (status !== "all" && x.state !== status) return [];
-    return [{ item: { x, place }, keys: [x.opened_at, x.id] as (string | null)[] }];
-  });
-  // The `deletion` items (./deletion-item.ts): the deletions confirmed up to the first page's
-  // operation, in their state now; open while pending, resolved once cancelled or carried out.
-  // About the slot as a whole: listed only with every table of it in the range. The bound by the
-  // first page's operation is the items' own; a later page does not meet a deletion confirmed
-  // after it today, as that expires the position (`deletion_changed`), but the list does not lean
-  // on that rule.
-  if (type === undefined || type === "deletion") {
-    const d = await tx.query<{ id: string; state: string; at: string; slot: string }>(
-      `SELECT d.id, d.state, e.at, e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
-         WHERE d.kind = 'privacy' AND e.op <= $1`,
-      [upTo],
-    );
-    for (const x of d.rows) {
-      const slot = slots.find((v) => v.slot === x.slot);
-      if (slot === undefined || !wholeSlot(slot)) continue;
-      if (only !== undefined && slot.slot !== only.slot) continue;
-      const state = x.state === "pending" ? "open" : "resolved";
-      if (status !== "all" && state !== status) continue;
-      kept.push({ item: { deletion: x.id }, keys: [x.at, x.id] });
-    }
-    kept.sort((a, b) => cmpKeys(specs, a.keys, b.keys));
-  }
+  const kept = await listedItems(tx, slots, { only, type, status, upTo });
   const { page: listed, next } = pageAfter(kept, {
     specs,
     identity,

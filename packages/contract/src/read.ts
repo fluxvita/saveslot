@@ -175,6 +175,11 @@ export interface CatalogParams extends CommonParams {
   limit?: number;
   /** list only: each table with its `profile`, as `table` gives it. Default false. */
   include_profiles?: boolean;
+  /**
+   * list only: each slot with its `counts` (its rows and its pending items). Default false; MCP's
+   * slot_list does not take it.
+   */
+  counts?: boolean;
   cursor?: Cursor;
 }
 
@@ -204,8 +209,16 @@ export interface CatalogList extends CommonResult, PageResult {
       latest?: DateStr;
       rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";
     };
+    /**
+     * With `counts: true` only. rows: the sum of the base tables' `profile.rows`, counted as the
+     * table level counts them (derived tables not counted); pending: the pending items the caller
+     * can see, as `pending`'s default list counts them.
+     */
+    counts?: { rows: number; pending: number };
     tables: Array<{
       table: TableName;
+      /** The table's ID, unchanged by a rename: what a link to the table uses. */
+      table_id: TableId;
       kind: TableKind;
       description: UntrustedText;
       aliases?: UntrustedText[];
@@ -269,6 +282,8 @@ export interface CatalogTable {
   slot: SlotName;
   sv: Sv;
   timezone: string;
+  /** The table's ID, unchanged by a rename: what a link to the table uses. */
+  table_id: TableId;
   kind: TableKind;
   description: UntrustedText;
   /** At most 8; not used for name resolution. */
@@ -348,6 +363,14 @@ export type WhereOp = (typeof WHERE_OPS)[number];
 /** 04-contract-types §4.3 `QueryParams`. */
 export interface QueryParams extends CommonParams, PageParams {
   table: TableName;
+  /**
+   * Only this row (event tables, timeless tables) or this entity (state tables), together with
+   * `where` and the other conditions. One that does not exist, is not in this table, or is revoked
+   * (without `include_revoked`) gives empty rows, not an error. Both given: `invalid_argument`
+   * (`mutually_exclusive`). MCP's record_read does not take them.
+   */
+  row?: RowId;
+  entity?: EntityId;
   /** Conditions are ANDed. */
   where?: Array<{
     field: FieldName | "valid_from" | "valid_to";

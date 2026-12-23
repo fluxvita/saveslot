@@ -430,6 +430,21 @@ describe("query of a linked table", () => {
   );
 
   it(
+    "row and entity: linked_table, before the provider is asked (its rows have no IDs)",
+    async () => {
+      for (const param of ["row", "entity"]) {
+        const id = `${param === "row" ? "r" : "e"}_${"1".repeat(26)}`;
+        expect(await refused(read({ table: "sleep", [param]: id })), param).toMatchObject({
+          code: "invalid_argument",
+          detail: { reason: "linked_table", param, table: "sleep" },
+        });
+      }
+      expect(asked).toEqual([]);
+    },
+    T,
+  );
+
+  it(
     "valid_during's end is not in it: a row at its start is read, one at its end is not",
     async () => {
       const r = await read({

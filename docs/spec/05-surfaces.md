@@ -23,11 +23,11 @@ This document states only the rules of the surfaces themselves: how tools and en
 
 | Tool | Read / write | Operation (contract) | Required scope | First version |
 |---|---|---|---|---|
-| `slot_list` | Read | `catalog` (`level: "list"`; `include_profiles` not exposed) | `saveslot.read` | Yes |
+| `slot_list` | Read | `catalog` (`level: "list"`; `include_profiles` and `counts` not exposed) | `saveslot.read` | Yes |
 | `slot_describe` | Read | `catalog` (`level: "table"`) | `saveslot.read` | Yes |
 | `slot_definition` | Read | `catalog` (`level: "schema"`) | `saveslot.read` | Yes |
 | `record_lookup` | Read | `lookup` | `saveslot.read` | Not in this version (04-contract `lookup`): listed to no credential |
-| `record_read` | Read | `query` | `saveslot.read` | Yes |
+| `record_read` | Read | `query` (`row` and `entity` not exposed) | `saveslot.read` | Yes |
 | `record_sql` | Read | `sql` (`cursor` not exposed) | `saveslot.read` | Yes |
 | `history_show` | Read | `history` (`timeline`) | `saveslot.read` | Yes |
 | `history_as_of` | Read | `history` (`as_of`) | `saveslot.read` | Yes |
@@ -76,6 +76,8 @@ MCP is designed for the worst host (positioning "What saveslot handles, and what
 | `level` on an evidence segment | **Not exposed**; the level is derived only from the evidence `kind` | The level takes part in the ruling only on a literal match, so overriding it on the MCP side has almost no effect |
 | The level of `catalog`, the modes of `history` and `sources`, the list and the detail of `pending` | **Split into tools of their own** (section 1); there is no `level` or `mode` parameter: each tool takes only the parameters its level or mode uses | A mode paired with the wrong parameters is the most common parameter error. After the split, a parameter always means something in the tool it is in, and errors such as `mode_mismatch` no longer occur |
 | `include_profiles` of `catalog` (`list`) | **Not exposed**: `slot_list` does not take it; an exception to the row above, "each tool takes the parameters its level uses" | It gives a client's home page every table's row count in one call; the MCP tools gain no parameter in this version, which would lengthen the tool list for every host. Whether an agent gets it is decided with the catalog tool's next design |
+| `counts` of `catalog` (`list`) | **Not exposed** | Each slot's row and pending counts are for the viewer's slot list; as for the row above, the MCP tools gain no parameter in this version |
+| `row` and `entity` of `query` | **Not exposed**: `record_read` does not take them | Reading one row or one entity by its ID is for the viewer's record page; as above, no new parameter in this version |
 | How `inputSchema` is written | All tools, in every configuration, use one strict dialect: no `additionalProperties`, `prefixItems`, type lists (a nullable parameter is written as its one non-null type, and the description says what an empty value means), `oneOf`, `anyOf`, `allOf`, `if` or `not`; an element of an array of objects holds no array of objects again; an array whose elements may be any JSON scalar (`params` of `record_sql`) is written with `items: {}`, and an element of an array of objects whose fields a tool's description lists (`where`, `order`, `evidence`, `op_evidence`, `premises`, `records`) may be written as `{type: "object"}` alone, to keep within the budget below. The server validates arguments by the contract and does not relax because the schema is written loosely (values that come in pairs are still validated as pairs) | Some hosts accept only such a subset and refuse the whole schema when they receive any other construct; nested arrays of objects are also rated as too deep. Alternatives at the top level have one more problem: some hosts clamp the arguments to the schema before the call, read each branch's `properties` as closed and remove the arguments a branch does not list |
 | The interval parameter `valid_during` (`query`; the business time of a premise) | Written as two parameters, `valid_from` (inclusive) and `valid_to` (exclusive; open when not given) | A tuple needs `prefixItems`, which the strict dialect does not accept |
 | `as_of`, `since` and `until` of `history` | Each written as one string: an operation number as `#n`, a moment as the contract writes it; `as_of` also takes `read:rd_…` (what that read saw) and `task:<identifier>`; `since` also takes `my_last_read`. The server parses them by the contract | In the contract each is one of several shapes, and the strict dialect does not accept `oneOf` |

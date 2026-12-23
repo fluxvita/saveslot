@@ -469,6 +469,7 @@
   - 同一条规则也给 `lookup` 对词用，用的是同样留着的结果：它拿计入字段在同样这些行里的全部不同取值，不只这里显示的 8 个（`lookup` 一条）。
   - 不进 `instructions`，不进任何工具描述（surfaces 第 9 节「slot 清单」第 2 条）。
 - **`list` 档带概况**：给 `include_profiles: true` 时，`list` 档本页的每张表也带 `profile`，与 `table` 档同一口径、同一可见范围（行数、业务时间范围与规模提示；外部只读表与读时计算的派生表不带），一次调用取回各 slot 的表与行数，不必逐个 slot 再调 `table` 档；读取记录与不带时一样。不给时 `list` 档的答复不变。
+- **`list` 档带计数**：给 `counts: true` 时，每个 slot 带 `counts`，即它的行数与待处理的待确认项数（04-contract-types.md 4.2）。它们覆盖这个 slot 的全部可见表，不只是本页的表：一个 slot 的表分在几页时，每页带的计数相同。读取记录与不带时一样。不给时 `list` 档的答复不变。
 - **规模提示**：`table` 档的概况在行数过界时带 `scale`：超过舒适线（`comfortable_rows`）、不超过实测线（`tested_rows`）是 `large`，超过实测线是 `beyond_tested`；两条线的数值随内核版本发布（architecture「容量边界与实测数值」）。按这张表当前的 `profile.rows` 读时算出，不进事件，不是数据标记；不超过舒适线时不带。`list` 档只在 `include_profiles` 时带（见上一条）。
 
 ### `query`
@@ -480,6 +481,7 @@
   - 报错里回显调用方写的名字（`name`、`param` 里的各段）各截到 200 个字符。
   - `!=` 的结果含该字段为空的行（空与任何值都不相等）；`<`、`<=`、`>`、`>=` 不含空。
 - 默认只返回未撤销的行；`include_revoked: true` 时已撤销的行带 `marks.revoked`。状态类表上撤销是无值区间，没有"已撤销的行"，`include_revoked` 不多给任何东西。
+- **只读一行或一个实体**（`row` 或 `entity`，04-contract-types.md 4.3）：只读那一行或那个实体，与 `where` 等条件同时成立。两个都给报 `invalid_argument`（`mutually_exclusive`），先于表的种类判断；状态类表给 `row` 报 `invalid_argument`（`malformed`，`param: "row"`），事件类表或无时间表给 `entity` 报 `invalid_argument`（`not_state_table`，`param: "entity"`），同 `history`；派生表给哪一个都报 `invalid_argument`（`derived_table`），外部只读表报 `invalid_argument`（`linked_table`），在向提供方取数之前判断。ID 写法不对报 `invalid_argument`（`malformed`）；写法对但不存在、在别的表、已撤销（没给 `include_revoked`）时返回空的 `rows`，不报错。
 - 默认排序：事件类表按发生时间倒序，同一时间按行 ID 升序；状态类表按实体 ID 升序、再按 `valid_from` 升序；无时间表按最近改动倒序，同一次改动按行 ID 升序；派生表按分组键升序。一项删除执行时碰到的行或实体，`ver` 至少是那项删除的确认（data-model 03-deletion「删除执行时的版本表」），所以执行之后它在无时间表的这个次序里、在 `existing_keys` 与 `similar_keys` 按最近写入的次序里都排到前面。给了 `order` 时先按它，再按这组默认的键。空值在升序、降序里都排在最后；文本按码点比较。`cursor` 以这组键为准：下一页从上一页最后一行的键之后开始。
 - `total` 数的是返回的行，即合并（`coalesce`）之后的段；一个实体的几段可以分在两页。
 - 状态类表一段一行；`ver` 按实体给，同一实体的各段相同。时间参数见第 4 节。

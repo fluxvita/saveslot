@@ -269,8 +269,11 @@ export async function selectRowsAsOf(
 ): Promise<SelectedRow[]> {
   const t = plan.table;
   const byRow = new Map<string, Cell[]>();
-  if (ids !== undefined && ids.length === 0) return [];
-  for (const c of await cellsAsOf(tx, t, s, ids))
+  // `row` / `entity`: that row or entity only, within `ids` when given.
+  const only =
+    plan.target === undefined ? ids : (ids ?? [plan.target]).filter((id) => id === plan.target);
+  if (only !== undefined && only.length === 0) return [];
+  for (const c of await cellsAsOf(tx, t, s, only))
     byRow.set(c.row_id, [...(byRow.get(c.row_id) ?? []), c]);
   const rows: SelectedRow[] = [];
   for (const [id, cells] of byRow) {

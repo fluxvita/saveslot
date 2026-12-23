@@ -24,7 +24,6 @@ import type {
 import type {
   BrowsingCatalogList,
   BrowsingCatalogSlot,
-  BrowsingCatalogSlotTable,
   BrowsingCatalogTables,
 } from "./browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "./session.ts";
@@ -330,7 +329,8 @@ export class WebClient {
     tableId: string,
     signal?: AbortSignal,
   ): Promise<
-    { readonly slot: BrowsingCatalogSlot; readonly table: BrowsingCatalogSlotTable } | undefined
+    | { readonly slot: BrowsingCatalogSlot; readonly table: BrowsingCatalogSlot["tables"][number] }
+    | undefined
   > {
     let cursor: string | undefined;
     for (let page = 0; page < 50; page++) {

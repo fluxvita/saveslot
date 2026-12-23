@@ -43,6 +43,7 @@ import {
   condition,
   eventTableValidAt,
   fieldNamed,
+  oneTargetParam,
   QUERY_KEYS,
   taskOf,
 } from "./params.ts";
@@ -178,6 +179,10 @@ function point(
 export function linkedRange(params: Obj, named: NamedTable, now: Instant): LinkedRange {
   const t = named.table as CompiledLinkedTable;
   const zone = named.slot.timezone;
+  // A linked table's rows have no IDs (the provider's, read for this call): `row` / `entity` are
+  // `linked_table`, before anything is asked of the provider.
+  const one = oneTargetParam(params);
+  if (one !== undefined) throw invalid("linked_table", one, { table: t.name });
   // The evaluation time, as for any table (read/params.ts): with no time condition the default
   // window ends there, as `sql`'s does at its `at` (04-contract «Reading linked tables»).
   let evaluated = now;

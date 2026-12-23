@@ -584,6 +584,7 @@ interface QueryParams extends CommonParams, PageParams {
   table: TableName;
   /** 只读这一行（事件类表、无时间表）或这一实体（状态类表），与 where 等条件同时成立。
    *  不存在、不属于这张表、已撤销（没给 include_revoked）时返回空的 rows，不报错。两个都给报 invalid_argument / mutually_exclusive。
+   *  状态类表给 row：invalid_argument / malformed；事件类表或无时间表给 entity：invalid_argument / not_state_table；派生表：derived_table；外部只读表：linked_table，在向提供方取数之前（04-contract 第 10 节 query）。
    *  这一版 MCP 的 saveslot_query 不暴露这两个参数（工具参数不变）。 */
   row?: RowId;
   entity?: EntityId;
@@ -3033,7 +3034,7 @@ type ValidationDetailCode =
 |---|---|
 | 通用（所有操作） | `invalid_argument`、`unauthenticated`、`insufficient_scope`、`rate_limited`、`not_in_this_version`、`unavailable`、`internal` |
 | `catalog` | `unknown_table`、`not_found`（`slot`；`draft`）、`too_large`（`result_budget`）、`handle_expired` |
-| `query` | `unknown_table`、`unknown_field`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
+| `query` | `unknown_table`、`unknown_field`、`handle_expired`；`invalid_argument`（`mutually_exclusive`、`malformed`、`not_state_table`、`derived_table`、`linked_table`：`row` 与 `entity`）；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
 | `sql` | `sql_rejected`（含 `unknown_name`：表不存在或不可见）、`sql_timeout`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
 | `history` | `unknown_table`、`unknown_field`、`not_found`（含 `as_of: {read}` 指向不可见的读取）、`read_first`、`handle_expired` |
 | `activity` | `not_found`（`slot`）、`insufficient_scope`（连接实例传 `include_principals`）、`invalid_argument`（`mutually_exclusive`；`missing`：`tables` 不给 `slot`；`malformed`：位置为负，`limit` 或 `wait_ms` 超出范围，或用户会话的 `after` 超过末端）、`handle_expired`（`restored`）、`rate_limited`（`busy`：长轮询满了上限，surfaces 第 14 节） |

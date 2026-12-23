@@ -284,6 +284,9 @@ function selection(plan: QueryPlan, p: Params): { from: string; where: string; c
       );
     }
   }
+  // `row` / `entity`: that row or entity only (an ID that is not there selects nothing).
+  if (plan.target !== undefined)
+    where.push(`${state ? "entity_id" : "row_id"} = ${p.add(plan.target)}`);
   // Conditions on the fields here; those on valid_from / valid_to apply after merging (./rows.ts).
   for (const c of plan.where) if (typeof c.column !== "string") where.push(conditionSql(c, p));
   const cols = [

@@ -771,6 +771,7 @@ export function queryIdentity(plan: QueryPlan, given: { at: boolean }): string {
     clip: plan.clip,
     coalesce: plan.coalesce,
     include_revoked: plan.includeRevoked,
+    ...(plan.target !== undefined ? { target: plan.target } : {}),
   };
   return createHash("sha256")
     .update(canonicalize(identity as never))
