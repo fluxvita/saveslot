@@ -26,6 +26,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { openControlDatabase, PostgresBackend } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { AS_CONTROL_FORMAT_5 } from "../../service/src/control-format.fixture.ts";
 import {
   secondCell,
   testCell,
@@ -574,8 +575,8 @@ describe.skipIf(cell === undefined || second === undefined)(
     };
     let n = 0;
 
-    /** A deployment on the first server, and a tenant of it stopped at ③ by a connection open. */
-    async function stopped() {
+    /** A deployment on the first server, not started yet: its control database, commands and process. */
+    async function deployed() {
       const control = pg.name();
       await (await openControlDatabase(pg.cell, control, { create: true })).close();
       const keys = join(root, `restart-keys${n++}`);
@@ -646,6 +647,12 @@ describe.skipIf(cell === undefined || second === undefined)(
         made.push(databaseOf(tenant));
         return tenant;
       };
+      return { control, first, other, run, serve, add };
+    }
+
+    /** A deployment on the first server, and a tenant of it stopped at ③ by a connection open. */
+    async function stopped() {
+      const { first, other, run, serve, add } = await deployed();
       const robin = await add("robin");
       // The server started once: which server the cell is on is recorded.
       await (await serve(first)).s.close();
@@ -671,6 +678,49 @@ describe.skipIf(cell === undefined || second === undefined)(
           .length === 1;
       return { first, other, run, serve, robin, deletion, exists };
     }
+
+    it.each(["made by this version", "upgraded from format 5"])(
+      "the receipt alone says whether saveslot dropped the database or it was not there at the start; the control database %s",
+      async (made) => {
+        const { control, first, run, serve, add } = await deployed();
+        if (made !== "made by this version") await pg.sql(control, AS_CONTROL_FORMAT_5);
+        // Started once: upgraded, and which server the cell is on recorded.
+        await (await serve(first)).s.close();
+        const [robin, sam, kim] = [await add("robin"), await add("sam"), await add("kim")];
+        for (const t of [sam, kim]) await pg.admin(`DROP DATABASE "${databaseOf(t)}" WITH (FORCE)`);
+        const started = "started without the tenant's storage";
+        const lost =
+          "The deletion started without the tenant's storage: its database was not there";
+        const dropped = "saveslot dropped the tenant's databases";
+        const start = (t: TenantId, ...more: string[]) =>
+          run(first, ["tenant", "delete", "--tenant", t, "--yes", ...more]);
+        expect(await start(kim, "--grace", "3600", "--database-missing")).toMatchObject({
+          code: 0,
+        });
+        expect((await run(first, ["tenant", "delete", "--list"])).out).toContain(started);
+        expect((await run(first, ["tenant", "delete", "--status", kim])).out).toContain(started);
+
+        const one = await start(robin, "--grace", "0");
+        const two = await start(sam, "--grace", "0", "--database-missing");
+        const left = await pg.sql(
+          control,
+          "SELECT t.id, a.name FROM tenants t FULL JOIN accounts a ON a.id = t.owner",
+        );
+        expect(left.rows).toEqual([{ id: kim, name: "kim" }]);
+        for (const [t, said, says, not] of [
+          [robin, one.out, dropped, lost],
+          [sam, two.out, lost, dropped],
+        ] as const) {
+          expect(said).toContain(says);
+          expect(said).not.toContain(not);
+          const receipt = (await run(first, ["tenant", "delete", "--status", t])).out;
+          expect(receipt).toContain(": done");
+          expect(receipt).toContain(says);
+          expect(receipt).not.toContain(not);
+        }
+      },
+      3 * T,
+    );
 
     it(
       "not said to be done: it waits and says why, the others served; the address put back, it is dropped",

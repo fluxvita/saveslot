@@ -326,7 +326,7 @@ async function run(
     });
     io.out(
       typeof done === "object"
-        ? TEXTS.server.tenantCarriedOut(r.deletion, done.residue, done.declared)
+        ? TEXTS.server.tenantCarriedOut(r.deletion, done)
         : done === "not_in_use"
           ? TEXTS.server.tenantNotInUse(r.deletion)
           : TEXTS.server.tenantLeftToServers(r.deletion),

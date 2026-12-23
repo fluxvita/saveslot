@@ -180,6 +180,17 @@ const DECLARED_GONE =
 const DECLARED_MOVED =
   "The operator declared the database server the tenant's databases were on gone for good; saveslot found them on the server in use, and dropped them there.";
 
+/** What a deletion done says of the tenant's databases, but where the former server was declared gone. */
+const DATABASES_DROPPED =
+  "The tenant's database was there when the deletion was carried out, and saveslot dropped the tenant's databases.";
+const NO_STORAGE_AT_START =
+  "The deletion started without the tenant's storage: its database was not there (--database-missing), or the tenant's creation had never finished. What became of a database that was not there is not known to saveslot.";
+const databasesOf = (d: { readonly declared?: "gone" | "moved"; readonly noMeta?: true }) => [
+  ...(d.noMeta === true ? [NO_STORAGE_AT_START] : []),
+  ...(d.declared === "moved" ? [DECLARED_MOVED] : []),
+  ...(d.noMeta === true || d.declared !== undefined ? [] : [DATABASES_DROPPED]),
+];
+
 /** Why a deletion waits at its next step, and what it waits for. */
 const deletionWaits = (d: DeletionInProgressText): string => {
   const at =
@@ -216,7 +227,7 @@ const deletionState = (d: DeletionInProgressText): string => {
                 ? "the withdrawal is recorded; the servers finish it"
                 : "start it again to carry it out"
           })`;
-  return `${state}${d.overdue ? ", overdue" : ""}`;
+  return `${state}${d.overdue ? ", overdue" : ""}${d.noMeta === true ? ", started without the tenant's storage" : ""}`;
 };
 
 export const TEXTS = {
@@ -599,14 +610,23 @@ export const TEXTS = {
       ].join("\n"),
     tenantCarriedOut: (
       deletion: string,
-      residue: DeletionResidueText,
-      declared: "gone" | "moved" | undefined,
+      done: {
+        readonly residue: DeletionResidueText;
+        readonly declared?: "gone" | "moved";
+        readonly noMeta?: true;
+      },
     ) =>
-      residue === "not_run"
-        ? `Deletion ${deletion} is done: ${DECLARED_GONE}`
-        : residue === "done"
-          ? `Deletion ${deletion} is done.${declared === "moved" ? ` ${DECLARED_MOVED}` : ""}`
-          : `Deletion ${deletion} is done. The instance's clean-up of its write-ahead log was not done (missing: ${residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.${declared === "moved" ? ` ${DECLARED_MOVED}` : ""}`,
+      [
+        done.residue === "not_run"
+          ? `Deletion ${deletion} is done: ${DECLARED_GONE}`
+          : `Deletion ${deletion} is done.`,
+        ...(typeof done.residue === "string"
+          ? []
+          : [
+              `The instance's clean-up of its write-ahead log was not done (missing: ${done.residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.`,
+            ]),
+        ...databasesOf(done),
+      ].join(" "),
     tenantLeftToServers: (deletion: string) =>
       `Deletion ${deletion} is being carried out; the running servers finish what is left (see --status).`,
     tenantNotInUse: (deletion: string) =>
@@ -644,7 +664,7 @@ export const TEXTS = {
           return [
             `Deletion ${s.deletion} of tenant ${s.tenant}: done`,
             `Started: ${s.startedAt}; completed: ${s.completedAt}`,
-            ...(s.declared === "moved" ? [DECLARED_MOVED] : []),
+            ...databasesOf(s),
             s.residue === "not_run"
               ? `Declared: ${DECLARED_GONE}`
               : s.residue === "done"

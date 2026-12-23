@@ -18,18 +18,21 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { oneTransaction } from "../../test-backend/src/one-transaction.fixture.ts";
 import { recordedCellItem } from "./config-fingerprint.ts";
+import { AS_CONTROL_FORMAT_5 } from "./control-format.fixture.ts";
 import {
   type DeletionWaiting,
   isFrozen,
   type TenantEntry,
   type TenantId,
 } from "./control-plane.ts";
+import { upgradeTables } from "./control-tables.ts";
 import { initExternalLogin } from "./external-identity.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import { addLocalUser, initLocalAccounts, type LocalAccounts } from "./local-accounts.ts";
 import { useScryptForTests } from "./local-passwords.ts";
 import { initOAuthTables } from "./oauth-store.ts";
 import {
+  CONTROL_TABLES,
   type ControlDb,
   initControlPlane,
   type ServerControlPlane,
@@ -1146,6 +1149,71 @@ describe("carrying it out", () => {
         code: "refused",
         why: "deleted",
       });
+    },
+    T,
+  );
+
+  it.each(["made by this version", "upgraded from format 5"])(
+    "the receipt alone tells a database saveslot dropped from one not there at the start; the control database %s",
+    async (made) => {
+      const shared = { control, cp, accounts };
+      control = await testBackend().open(
+        { kind: "pglite", dir: join(root, `control-${made.replaceAll(" ", "-")}`) },
+        { create: true },
+      );
+      try {
+        cp = await initControlPlane(control);
+        accounts = await initLocalAccounts(control);
+        if (made !== "made by this version") {
+          await control.write((tx) => tx.exec(AS_CONTROL_FORMAT_5));
+          await upgradeTables(control, [CONTROL_TABLES]);
+        }
+        const cell: Cell = { dropped: [], residues: 0 };
+        const d = deletions(cell);
+        const there = await account();
+        const gone = await account();
+        const unmade = await account();
+        missing.add(dbOf(gone.entry)).add(dbOf(unmade.entry));
+        await control.write((tx) =>
+          tx.query("UPDATE tenants SET state = 'creating' WHERE id = $1", [unmade.tenant]),
+        );
+        const start = async (tenant: TenantId, databaseMissing = false) => {
+          const s = await d.start({ tenant }, { graceS: 0, databaseMissing });
+          if (s.kind === "no_tenant") throw new Error("a tenant");
+          return s.deletion;
+        };
+        const one = await start(there.tenant);
+        const two = await start(gone.tenant, true);
+        const three = await start(unmade.tenant);
+        // While in progress, on the row.
+        const flags = new Map((await d.list()).map((x) => [x.deletion, x.noMeta]));
+        expect([one, two, three].map((x) => flags.get(x))).toEqual([undefined, true, true]);
+        expect((await d.status(one)) as object).not.toHaveProperty("noMeta");
+        expect(await d.status(two)).toMatchObject({ state: "deleting", noMeta: true });
+
+        expect(await d.carryOut(there.tenant)).not.toHaveProperty("noMeta");
+        expect(await d.carryOut(gone.tenant)).toMatchObject({ noMeta: true });
+        expect(await d.carryOut(unmade.tenant)).toMatchObject({ noMeta: true });
+        for (const a of [there, gone, unmade]) {
+          expect(await rowOf(a.tenant)).toBeUndefined();
+          expect(await accountThere(a.name)).toBe(false);
+        }
+        // Nothing else is left to ask.
+        const receipt = async (of: string) => {
+          const { deletion, tenant, startedAt, completedAt, ...rest } = (await d.status(
+            of,
+          )) as unknown as Record<string, unknown>;
+          return rest;
+        };
+        for (const of of [one, there.tenant])
+          expect(await receipt(of)).toEqual({ state: "completed", residue: "done" });
+        for (const of of [two, gone.tenant, three, unmade.tenant])
+          expect(await receipt(of)).toEqual({ state: "completed", residue: "done", noMeta: true });
+      } finally {
+        missing.clear();
+        await control.close();
+        ({ control, cp, accounts } = shared);
+      }
     },
     T,
   );

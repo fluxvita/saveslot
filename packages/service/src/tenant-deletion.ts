@@ -236,6 +236,12 @@ export interface Withdrawn {
  */
 export type DeletionResidue = "done" | "not_run" | readonly string[];
 
+/**
+ * Started without the tenant's storage (`TenantDeletion.noMeta`): its database was not there, by the
+ * operator's word, or its creation had never finished. Left out when the storage was there.
+ */
+export type NoMetaAtStart = true;
+
 /** A deletion neither done nor withdrawn, as `--status` and `--list` give it. */
 export interface DeletionInProgress {
   readonly state: "deleting" | "purging" | "unconfirmed";
@@ -247,6 +253,7 @@ export interface DeletionInProgress {
   readonly reason?: UnconfirmedReason;
   readonly waiting?: DeletionWaiting;
   readonly declared?: DeletionDeclared;
+  readonly noMeta?: NoMetaAtStart;
 }
 
 /** A deletion as `--status` gives it (§9; 06-cli §4.1). */
@@ -266,6 +273,7 @@ export type DeletionStatus =
       readonly completedAt: string;
       readonly residue: DeletionResidue;
       readonly declared?: DeletionDeclared;
+      readonly noMeta?: NoMetaAtStart;
     };
 
 /** Whether the operator's word that its databases' server is gone is taken for a deletion. */
@@ -1068,8 +1076,9 @@ export class TenantDeletions {
         completed_at: string | null;
         residue: string | null;
         declared: DeletionDeclared | null;
+        no_meta: boolean | null;
       }>(
-        `SELECT deletion, tenant, started_at, completed_at, residue, declared FROM deleted_tenants
+        `SELECT deletion, tenant, started_at, completed_at, residue, declared, no_meta FROM deleted_tenants
            WHERE ${byId ? "deletion" : "tenant"} = $1 AND completed_at IS NOT NULL
            ORDER BY completed_at DESC LIMIT 1`,
         [of],
@@ -1089,6 +1098,7 @@ export class TenantDeletions {
               ? "not_run"
               : d.residue.split(","),
         ...(d.declared === null ? {} : { declared: d.declared }),
+        ...(d.no_meta === true ? { noMeta: true } : {}),
       };
     });
   }
@@ -1111,6 +1121,7 @@ export class TenantDeletions {
     | {
         readonly residue: DeletionResidue;
         readonly declared?: DeletionDeclared;
+        readonly noMeta?: NoMetaAtStart;
         readonly cell: string;
         readonly deletion: string;
       }
@@ -1165,6 +1176,7 @@ export class TenantDeletions {
       // ③: the databases, then the instance's step, whether or not this pass dropped anything.
       const cell = entry.ref.kind === "postgres" ? entry.ref.cell : "";
       let { server, waiting, declared } = entry.deletion ?? {};
+      const noMeta = entry.deletion?.noMeta === true ? { noMeta: true as const } : {};
       let reached = false;
       const inUse = (s: string | undefined) => {
         if (s === "55006") reached = true;
@@ -1188,7 +1200,7 @@ export class TenantDeletions {
         if (here === "retry" || here === "not_in_use") return here;
         if (here === "none") {
           if ((await finish("not_run")) === "retry") return "retry";
-          return { residue: "not_run", declared, cell, deletion };
+          return { residue: "not_run", declared, ...noMeta, cell, deletion };
         }
         if (typeof here === "object") {
           // That server on the row first: dropped as on the former one, each time compared.
@@ -1228,7 +1240,13 @@ export class TenantDeletions {
       }
       const residue: DeletionResidue = "done" in r ? "done" : r.missing;
       if ((await finish(residue)) === "retry") return "retry";
-      return { residue, ...(declared === undefined ? {} : { declared }), cell, deletion };
+      return {
+        residue,
+        ...(declared === undefined ? {} : { declared }),
+        ...noMeta,
+        cell,
+        deletion,
+      };
     } finally {
       await hold.release();
     }
@@ -1440,8 +1458,9 @@ export class TenantDeletions {
         deletion: string | null;
         deletion_server: string | null;
         deletion_declared: string | null;
+        deletion_no_meta: boolean | null;
       }>(
-        "SELECT state, deletion, deletion_server, deletion_declared FROM tenants WHERE id = $1 FOR UPDATE",
+        "SELECT state, deletion, deletion_server, deletion_declared, deletion_no_meta FROM tenants WHERE id = $1 FOR UPDATE",
         [e.id],
       );
       const now = r.rows[0];
@@ -1458,12 +1477,13 @@ export class TenantDeletions {
       await tx.query("DELETE FROM tenants WHERE id = $1", [e.id]);
       await this.#deleteAccounts(tx, e.owner, external);
       await tx.query(
-        "UPDATE deleted_tenants SET completed_at = $2, residue = $3, declared = $4 WHERE deletion = $1",
+        "UPDATE deleted_tenants SET completed_at = $2, residue = $3, declared = $4, no_meta = $5 WHERE deletion = $1",
         [
           deletion,
           await dbNow(tx),
           typeof by.residue === "string" ? by.residue : by.residue.join(","),
           by.declared ?? null,
+          now.deletion_no_meta === true,
         ],
       );
       return undefined;
@@ -1637,6 +1657,7 @@ const inProgressOf = (e: TenantEntry, d: TenantDeletion, now: string): DeletionI
   ...(d.reason === undefined ? {} : { reason: d.reason }),
   ...(d.waiting === undefined ? {} : { waiting: d.waiting }),
   ...(d.declared === undefined ? {} : { declared: d.declared }),
+  ...(d.noMeta ? { noMeta: true } : {}),
 });
 
 const sameDatabase = (a: TenantEntry["ref"], b: TenantEntry["ref"]): boolean =>
