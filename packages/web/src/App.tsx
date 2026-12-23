@@ -164,12 +164,18 @@ export function App({
     };
   }, [started]);
 
+  // The same function while the client is: the list reads again when it changes.
+  const showPendingCount = useCallback(
+    (total: number) => setPending({ of: client, total }),
+    [client],
+  );
+
   const refreshPendingCount = useCallback(() => {
     if (state?.kind !== "ready") return;
     void client
       .listPending({ status: "open", limit: 1 })
       .then((res) => {
-        setPendingCount(res.total);
+        setPending({ of: client, total: res.total });
       })
       .catch(() => {
         // Non-fatal: nav badge stays at last known count.
@@ -419,7 +425,7 @@ export function App({
             client={client}
             locale={locale}
             onOpenItem={(itemId) => navigate(pendingItemPath(itemId))}
-            onPendingCountChange={setPendingCount}
+            onPendingCountChange={showPendingCount}
             onUnauthorized={handleUnauthorized}
           />
         )}
