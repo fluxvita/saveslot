@@ -7,7 +7,8 @@
 // a field's min / max, an offset that disagrees with its zone. A record the service still refuses
 // is set aside by the sync (sync.ts), so it does not hold back the others.
 
-import type { FieldDocument } from "./model.ts";
+import { type FieldDocument, isObject } from "./model.ts";
+import { DECIMAL, DECIMAL_CHARS, NumberText } from "./number-text.ts";
 
 /** One entry of a `validation_failed` error's `details[]` (04-contract-types §9). */
 export interface ValidationDetail {
@@ -26,10 +27,6 @@ export type ValueCode =
   | "ref_not_found"
   | "required_missing";
 
-/** A decimal original, as a string or a JSON number writes it (04-contract §1). */
-const DECIMAL = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/;
-/** At most this many characters in a decimal original. */
-const DECIMAL_CHARS = 100;
 /** A decimal's integer part. */
 const DECIMAL_INTEGER_DIGITS = 18;
 const INT64_MIN = -(2n ** 63n);
@@ -41,7 +38,10 @@ const DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|z|[+-]\d{2}:\d{2})?(?:\[([^\]!=\s]+)\])?$/;
 const ID = /^[re]_[0-9A-Za-z]{26}$/;
 
-/** Why `v` (not `null`) does not fit `field`, or undefined when it does. */
+/**
+ * Why `v` (not `null`) does not fit `field`, or undefined when it does. A number in it is one a
+ * double holds, or a `NumberText` (./number-text.ts `parseWrite`).
+ */
 export function checkValue(field: FieldDocument, v: unknown): ValueCode | undefined {
   switch (field.type) {
     case "text": {
@@ -72,9 +72,11 @@ export function checkValue(field: FieldDocument, v: unknown): ValueCode | undefi
         return "type_mismatch";
       const parsed = decimal(v);
       if (typeof parsed === "string") return parsed;
-      if (typeof v === "number" && !Number.isSafeInteger(v)) return "malformed";
       if (parsed.exp < 0) {
-        // An integer only when the digits dropped by the exponent are zeros.
+        // An integer only when the digits dropped by the exponent are zeros; when all are dropped,
+        // only 0 is, and the power, which may be of any size, is not worked out.
+        if (parsed.digits === 0n) return undefined;
+        if (-parsed.exp >= String(parsed.digits).length) return "type_mismatch";
         const unit = 10n ** BigInt(-parsed.exp);
         if (parsed.digits % unit !== 0n) return "type_mismatch";
         return within(parsed.sign * (parsed.digits / unit));
@@ -86,8 +88,8 @@ export function checkValue(field: FieldDocument, v: unknown): ValueCode | undefi
     case "decimal":
       return decimalValue(v);
     case "quantity": {
-      if (typeof v !== "object" || v === null || Array.isArray(v)) return "type_mismatch";
-      const o = v as Record<string, unknown>;
+      if (!isObject(v)) return "type_mismatch";
+      const o = v;
       if (Object.keys(o).some((k) => k !== "value" && k !== "unit") || !("value" in o))
         return "type_mismatch";
       if (o["unit"] === undefined || o["unit"] === null) return "unit_missing";
@@ -118,6 +120,7 @@ function decimal(
     if (!Number.isFinite(v)) return "malformed";
     text = String(v);
   } else if (typeof v === "string") text = v;
+  else if (v instanceof NumberText) text = v.text;
   else return "type_mismatch";
   if (text.length > DECIMAL_CHARS || !DECIMAL.test(text)) return "malformed";
   const m = DECIMAL.exec(text) as RegExpExecArray;
