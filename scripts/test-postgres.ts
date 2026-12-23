@@ -78,6 +78,9 @@ export const TESTED = [
   // `saveslot server start`: the process, and the contract tests over it.
   "packages/daemon/src/run-server.test.ts",
   "packages/daemon/src/server-contract.test.ts",
+  // A whole slot's deletion end to end on the server: frozen, cancelled, due, immediate, exported and
+  // imported, its import's staging database and swap included.
+  "packages/daemon/src/slot-deletion-hosts.test.ts",
   // The web viewer's routes in server mode: its reads, unrecorded, against a tenant on PostgreSQL.
   "packages/daemon/src/server-web.test.ts",
   // The external login from the authorization request to the code, and "use another account".

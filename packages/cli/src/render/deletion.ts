@@ -688,7 +688,7 @@ export function slotDeletionPreview(
 /**
  * The receipt of deleting a whole slot (06 §5.3): confirmed, with how to cancel it within its grace
  * period; with `immediate`, deleted and executed, or confirmed with its execution left to due
- * execution (the contract's `execution`).
+ * execution (the contract's `execution`). Sent again, as the deletion stands now.
  */
 export function slotDeleteReceipt(r: SlotDeleteResult): Line[] {
   const x = r as unknown as R;
@@ -698,18 +698,32 @@ export function slotDeleteReceipt(r: SlotDeleteResult): Line[] {
     str(slot["name"]) !== undefined
       ? t`slot ${name(String(slot["name"]))} (${idOf(slot["slot_id"])})`
       : t`slot ${idOf(slot["slot_id"])}`;
+  // Sent again: what became of the deletion since, by its states, none once cancelled.
+  const again = x["replayed"] === true;
+  const states = arr(x["states"]).map(obj);
+  const store = states.find((s) => s["place"] === "store");
+  const already = t`This deletion was confirmed already: its receipt again; nothing new was done`;
+  if (again && states.length === 0)
+    return [
+      already,
+      t`It was cancelled since, and this deletion deletes nothing: ${which} (${idOf(d["id"])})`,
+      ...warningsAndNotices(r as never),
+    ];
   const out: Line[] =
-    x["execution"] === "executed"
+    x["execution"] === "executed" || (again && store?.["state"] === "physically_deleted")
       ? [t`Deleted and executed: ${which} (${idOf(d["id"])}, ${op(x["seq"])})`]
       : x["execution"] === "deferred"
         ? [
             t`Confirmed; execution will be completed later by due execution: ${which} (${idOf(d["id"])}, ${op(x["seq"])})`,
           ]
-        : [
-            t`Deleted; can be cancelled until ${time(String(d["expires_at"] ?? ""))}: saveslot deletion cancel ${idOf(d["id"])}`,
-          ];
-  if (x["replayed"] === true)
-    out.unshift(t`This deletion was confirmed already: its receipt again; nothing new was done`);
+        : again && store?.["overdue"] === true
+          ? [
+              t`Its grace period ended at ${time(String(d["expires_at"] ?? ""))}: it can no longer be cancelled, and is completed by due execution: ${which} (${idOf(d["id"])}, ${op(x["seq"])})`,
+            ]
+          : [
+              t`Deleted; can be cancelled until ${time(String(d["expires_at"] ?? ""))}: saveslot deletion cancel ${idOf(d["id"])}`,
+            ];
+  if (again) out.unshift(already);
   const closedTotal = int(x["items_closed_total"]) ?? 0;
   if (closedTotal > 0)
     out.push(t`${num(closedTotal)} open ${closedTotal === 1 ? t`item` : t`items`} closed`);

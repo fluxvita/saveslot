@@ -290,8 +290,7 @@ export function describeError(
       lines.push(t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`);
     }
     // A name a frozen slot keeps (03-deletion «Deleting a whole slot», "Its name stays taken";
-    // 06 §5.3): which deletion keeps it and when it is due. How to cancel it comes with
-    // `saveslot deletion cancel` for a whole slot, not in this version.
+    // 06 §5.3): which deletion keeps it and when it is due.
     if (
       reason === "name_pending_deletion" &&
       typeof e.body["deletion"] === "string" &&
@@ -299,8 +298,13 @@ export function describeError(
     ) {
       const d = e.body["deletion"];
       lines.push(
-        t`  the name is kept by a slot whose deletion is pending (${idOf(d)}; due ${time(e.body["expires_at"])}): it is free once the deletion has run`,
+        t`  the name is kept by a slot whose deletion is pending (${idOf(d)}; due ${time(e.body["expires_at"])}): it is free once the deletion has run; to have that slot back: saveslot deletion cancel ${idOf(d)}`,
       );
+    }
+    // A slot with records is not removed but deleted (06 §4 `slot remove`); one with a schema change
+    // still open has no records, and says what to resolve.
+    if (reason === "slot_not_empty" && e.body["cause"] !== "open_schema_change") {
+      lines.push(t`  ${words(TEXTS.slotDeleteInstead)}`);
     }
     // The candidates to name with --candidate.
     const choices = Object.hasOwn(e.body, "candidate_choices")
@@ -363,8 +367,7 @@ export function describeError(
  * and something not found by its reason.
  */
 function nextStepOf(e: ContractCallError, reason: unknown) {
-  // An import refused for a deletion's placeholders, or for a whole slot's deletion (03-deletion
-  // «Import into an empty tenant»): what to do, with the confirmation's `seq` the refusal carries.
+  // An import refused for a deletion's placeholders (03-deletion «Import into an empty tenant»): what to do, with the confirmation's `seq` the refusal carries.
   const seq =
     typeof e.body["seq"] === "number" && Number.isSafeInteger(e.body["seq"]) && e.body["seq"] > 0
       ? (e.body["seq"] as number)
@@ -375,8 +378,6 @@ function nextStepOf(e: ContractCallError, reason: unknown) {
     e.body["kind"] === "pending_deletion_placeholder"
   )
     return TEXTS.importPlaceholders(seq);
-  if (e.code === "not_in_this_version" && reason === "not_implemented" && seq !== undefined)
-    return TEXTS.importSlotNotYet(seq);
   if (e.code === "not_found") {
     if (reason === SLOT) return TEXTS.notFoundSlot;
     if (reason === SKILL) return TEXTS.notFoundSkill;

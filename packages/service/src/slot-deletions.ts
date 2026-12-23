@@ -1,7 +1,6 @@
 // What the service calls of the kernel for the operations around a whole slot's deletion
 // (04-contract section 17; 04-contract-types §8.8–8.10): cancelling one, its status, the list, and
-// which kind of deletion an ID is. The service answers these operations `not_in_this_version`
-// (07-scope-v1 §7, `wholeSlotDeletion`) before it would call them; tests give their own.
+// which kind of deletion an ID is. Tests give their own.
 
 import {
   cancelSlotDeletion,

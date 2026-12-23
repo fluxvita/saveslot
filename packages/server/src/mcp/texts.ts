@@ -308,6 +308,7 @@ export const TOOL_TEXTS = {
     description: TOOL_DESCRIPTIONS.deletion_preview,
     params: {
       sources: ["Source IDs (`s_…`) of one slot."],
+      slot_id: ["Or a whole slot (`sl_…`): only if the user asks; they confirm."],
       task: TASK,
     },
   },

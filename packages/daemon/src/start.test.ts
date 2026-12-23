@@ -269,7 +269,7 @@ describe("start, the deletion register holding an entry a newer release wrote", 
       for (const t of Object.values(anchor.tenants)) {
         t.deletions.push({
           deletion: "pi_1",
-          kind: "slot",
+          kind: "evidence",
           state: "pending",
           dueAt: "2026-12-08T10:00:00.000Z",
           confirmedSeq: 2,

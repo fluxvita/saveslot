@@ -21,9 +21,7 @@
 //
 // A combination no timeline leaves is refused before anything is changed
 // (`registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
-// thing come back. So is a whole slot's deletion in the restored log or in the register while the
-// anchor stores refuse whole-slot entries (`deletion_backfill_not_implemented`): the register could
-// not take it.
+// thing come back.
 
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
@@ -50,13 +48,6 @@ import {
 } from "./restore-deletions.ts";
 
 export type RestoreErrorCode =
-  /**
-   * A whole slot's deletion is in the restored log or in the registry (an entry the log has as a
-   * whole slot's), while the anchor stores refuse whole-slot entries
-   * (../store/anchor-slot-entries.ts; an anchor holding one is refused as a newer release's when
-   * read, `too_new`): the registry could not hold it.
-   */
-  | "deletion_backfill_not_implemented"
   /**
    * The registry and the restored log have a combination no timeline leaves (`cancelled` in one,
    * executed in the other). `kind` `block_past_upto`: a privacy deletion to make up would append a
@@ -216,16 +207,14 @@ async function runFlow(
   // registry's refusals are.
   const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
-  // Step 4's rows no timeline leaves, or this version cannot do, refused before anything changes.
+  // Step 4's rows no timeline leaves, refused before anything changes.
   const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant));
   if (stop !== undefined) {
     throw new RestoreError(
       stop.code,
-      stop.code === "registry_log_impossible"
-        ? stop.kind === "block_past_upto"
-          ? "a deletion to make up in the restored log would write a block of a slot past the upto of its whole-slot confirmation, which the restored log has"
-          : "the deletion registry and the restored log have a combination no timeline leaves"
-        : "a whole slot's deletion is in the restored log or in the deletion registry, and this version's registry does not take whole-slot entries",
+      stop.kind === "block_past_upto"
+        ? "a deletion to make up in the restored log would write a block of a slot past the upto of its whole-slot confirmation, which the restored log has"
+        : "the deletion registry and the restored log have a combination no timeline leaves",
       stop.deletions,
       stop.kind,
     );

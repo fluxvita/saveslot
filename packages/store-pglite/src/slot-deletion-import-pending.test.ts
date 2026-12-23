@@ -3,12 +3,10 @@
 // as any deletion whose pending content the file includes. The slot stays frozen as the log has it,
 // step ⑥ makes its `pending` entry, reads see it as they see a live pending one's, and it is
 // cancelled or carried out at the target as one confirmed there; a restore from a backup taken
-// after the import keeps it so (refused while the anchor stores refuse a whole slot's entry:
-// slot-deletion-import.test.ts). The deletion is confirmed through the real operations on a live tenant, the
+// after the import keeps it so. The deletion is confirmed through the real operations on a live tenant, the
 // file is the kernel's export with the pending content, and the import runs step ③ and step ⑥ on
 // the staging storage as swapped in (runImport's seal is not undone by a reusable store's reset on
-// PostgreSQL). The anchor stores accept a whole slot's entries here, as from the release that opens
-// it (tests only). Fictional names.
+// PostgreSQL). Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,7 +37,6 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { bodyOf } from "./testing/export-file.fixture.ts";
@@ -86,16 +83,13 @@ const ctxOf = (tenant: string) =>
 const ctx = () => ctxOf(TENANT);
 const there = () => ctxOf(TARGET);
 
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   live = await openReusable("saveslot-slot-deletion-import-pending-live-");
   target = await openReusable("saveslot-slot-deletion-import-pending-target-");
   put = await openReusable("saveslot-slot-deletion-import-pending-put-");
   scratch = await openReusable("saveslot-slot-deletion-import-pending-scratch-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await live?.close();
   await target?.close();
   await put?.close();

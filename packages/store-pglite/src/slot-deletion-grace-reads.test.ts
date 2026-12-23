@@ -3,8 +3,8 @@
 // paging position expires (`deletion_changed`) only when its read could cover that slot. Through
 // the real write, read, schema and deletion paths. Fictional names and values.
 //
-// Cancelling a whole slot's deletion is not in this version yet: that a cancellation lists the
-// reads again, and expires the covering positions once more, is not held here.
+// That a cancellation lists the reads again, and expires the covering positions once more, is not
+// held here (slot-deletion-cancel.test.ts holds the cancellation).
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,10 +29,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import {
-  slotDeletionEntriesForTests,
-  unsupportedProvider,
-} from "@fluxvita/saveslot-kernel/testing";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -69,16 +66,11 @@ const ctx = (actor = USER, visibility: Visibility = { kind: "all" }) =>
     confirmation: null,
   });
 
-// A whole slot's registry entry is accepted by the anchor stores in tests only (not in this
-// version, ../../kernel/src/store/anchor-slot-entries.ts).
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   await loadRsql();
   s = await openReusable("saveslot-slot-deletion-grace-reads-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
 }, T);
 beforeEach(async () => {

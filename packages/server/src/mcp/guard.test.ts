@@ -186,10 +186,15 @@ const paramsIn = (text: string): string[] =>
 
 /** The tool names a text writes, outside the untrusted boundary. */
 const toolsIn = (text: string): string[] =>
-  text
-    .replace(/<untrusted-data-([0-9a-fN]+)>[\s\S]*?<\/untrusted-data-\1>/g, "")
-    .match(/\b(slot|record|history|source|pending|deletion|channel|artifact|skill)_[a-z_]+\b/g) ??
-  [];
+  (
+    text
+      .replace(/<untrusted-data-([0-9a-fN]+)>[\s\S]*?<\/untrusted-data-\1>/g, "")
+      .match(/\b(slot|record|history|source|pending|deletion|channel|artifact|skill)_[a-z_]+\b/g) ??
+    []
+  ).filter((w) => !NOT_TOOLS.has(w));
+
+/** Words of a tool's shape that name a parameter, not a tool: `deletion_preview`'s `slot_id`. */
+const NOT_TOOLS: ReadonlySet<string> = new Set(["slot_id"]);
 
 /** The line of a text that says how to ask for less: a refusal's, or a page's end. */
 const narrowLine = (text: string): string | undefined =>

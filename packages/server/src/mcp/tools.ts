@@ -52,6 +52,8 @@ interface Param {
   readonly schema: JsonSchema;
   readonly text: Text;
   readonly required?: true;
+  /** Listed only with this tool, as a sentence that points to it (05 §9 «Sentences that appear by scope»). */
+  readonly needs?: ToolName;
   /** An array of objects: the description of each field of its items. */
   readonly fields?: Readonly<Record<string, Text>>;
 }
@@ -737,7 +739,11 @@ export const TOOLS: readonly Tool[] = [
       sources: {
         schema: { type: "array", minItems: 1, items: str },
         text: p("deletion_preview", "sources"),
-        required: true,
+      },
+      slot_id: {
+        schema: str,
+        text: p("deletion_preview", "slot_id"),
+        needs: "deletion_apply",
       },
       task: { schema: str, text: p("deletion_preview", "task") },
     },
@@ -746,14 +752,29 @@ export const TOOLS: readonly Tool[] = [
       confirm:
         "the preview again by a dc_ is for a caller that got one from someone else; an agent previews again (05 §2)",
       rows: "not in this version (04-contract-types §0.2)",
-      slot_id: "a whole slot's deletion is not in this version (07-scope-v1 §7)",
       limit: "a preview has no page in this version (05 §3)",
       cursor: "a preview has no page in this version (05 §3)",
     },
-    toContract: (args) => ({
-      params: { ...args, kind: "privacy" },
-      paramOf: (q) => (q === "kind" ? "sources" : q),
-    }),
+    // The kind follows from which is given (05 §2): `slot_id` a whole slot, `sources` otherwise.
+    // Exactly one of them; null, which a client filling optional parameters sends, is not given.
+    toContract: ({ sources, slot_id, ...rest }) => {
+      const [bySources, bySlot] = [sources ?? undefined, slot_id ?? undefined];
+      if (bySources !== undefined && bySlot !== undefined)
+        throw invalid("give exactly one of sources and slot_id", {
+          reason: "mutually_exclusive",
+          param: "slot_id",
+        });
+      const whole = bySlot !== undefined;
+      return {
+        params: {
+          ...rest,
+          ...(bySources !== undefined ? { sources: bySources } : {}),
+          ...(whole ? { slot_id: bySlot } : {}),
+          kind: whole ? "slot" : "privacy",
+        },
+        paramOf: (q) => (q === "kind" ? (whole ? "slot_id" : "sources") : q),
+      };
+    },
     annotations: read,
     examples: [{ sources: [`s_${"1".repeat(16)}`] }],
   },
@@ -1244,6 +1265,7 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
   for (const [name, param] of Object.entries(tool.params)) {
+    if (param.needs !== undefined && !listed.has(param.needs)) continue;
     // A parameter another one's description already explains has none of its own.
     const said = compose(param.text, listed);
     properties[name] = {

@@ -35,7 +35,7 @@ import {
   sql,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { scratchAnchorStore, slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -124,15 +124,11 @@ let row: string;
 let entity: string;
 let asOf: number;
 
-// Whole slot deletions are made here for `slots.list_deletions` (not in this version: tests only).
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   await loadRsql();
   s = await openReusable("saveslot-positions-expire-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
 }, T);
 // Each case on a store of its own: the stand-in event stays in the log, so the store is reset and

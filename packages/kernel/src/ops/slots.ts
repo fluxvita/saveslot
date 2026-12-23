@@ -64,7 +64,7 @@ async function assertEmpty(tx: ReadTx, slot: SlotId): Promise<void> {
   );
   const data = types.rows.find((r) => !NOT_DATA.has(r.type) && !ITEM_EVENT.test(r.type));
   if (data !== undefined)
-    throw notEmpty("the slot has records; deleting a slot with records is for a later version");
+    throw notEmpty("the slot has records: delete it with them by a whole-slot deletion");
   // Items: a schema change item is no record, but one still open would point at a slot gone.
   const items = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
@@ -84,7 +84,7 @@ async function assertEmpty(tx: ReadTx, slot: SlotId): Promise<void> {
     [[...ids]] as never,
   );
   if (rows.rows.length !== ids.size || rows.rows.some((r) => r.type !== "schema_change"))
-    throw notEmpty("the slot has records; deleting a slot with records is for a later version");
+    throw notEmpty("the slot has records: delete it with them by a whole-slot deletion");
   const open = rows.rows.find((r) => r.state === "open");
   if (open !== undefined)
     throw notEmpty("a schema change of the slot is still open: resolve it first", {

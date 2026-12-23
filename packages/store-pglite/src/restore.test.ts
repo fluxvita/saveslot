@@ -239,41 +239,6 @@ describe("restoreTenant", () => {
   );
 
   it(
-    "an executed entry of a whole slot's deletion the restored log has not executed: refused, nothing changed",
-    async () => {
-      // Seq 9 confirmed a whole slot's deletion the restored log has pending: its tombstone has
-      // another form, which this version does not write.
-      const entry: DeletionEntry = {
-        deletion: `pi_${"7".repeat(16)}`,
-        kind: "privacy",
-        state: "executed",
-        dueAt: "2026-11-13T00:00:00.000Z",
-        confirmedSeq: 9,
-        sources: [],
-        positions: [],
-      };
-      await store.write(async (tx) => {
-        await tx.query(
-          `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
-           VALUES ($1, 'slot', 'pending', $2, 9, $3)`,
-          [entry.deletion, entry.dueAt, SLOT],
-        );
-      });
-      await anchor.putDeletion(TENANT, entry);
-      const before = await anchor.read(TENANT);
-      const e = await restoreTenant(input()).catch((x: unknown) => x);
-      expect(e).toBeInstanceOf(RestoreError);
-      expect(e).toMatchObject({
-        code: "deletion_backfill_not_implemented",
-        deletions: [entry.deletion],
-      });
-      expect(await anchor.read(TENANT)).toEqual(before);
-      expect(await restoredEvents()).toEqual([]);
-    },
-    T,
-  );
-
-  it(
     "an entry none of whose sources the restored log has: no event, executed with the mark",
     async () => {
       const entry: DeletionEntry = {
@@ -394,7 +359,7 @@ describe("restoreTenant", () => {
       await store.write(async (tx) => {
         await tx.query(
           `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
-           VALUES ($1, 'slot', 'pending', $2, 9, $3)`,
+           VALUES ($1, 'privacy', 'cancelled', $2, 9, $3)`,
           [entry.deletion, entry.dueAt, SLOT],
         );
       });
@@ -403,7 +368,7 @@ describe("restoreTenant", () => {
       const e = await restoreTenant(input({ ids: {} })).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(RestoreError);
       expect(e).toMatchObject({
-        code: "deletion_backfill_not_implemented",
+        code: "registry_log_impossible",
         beforeWriting: false,
       });
       // This run changed nothing; the earlier run's writes are still there.

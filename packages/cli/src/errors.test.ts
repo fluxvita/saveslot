@@ -72,8 +72,6 @@ describe("an error's text (06 §6.3)", () => {
   });
 
   it("an import refused for placeholders without their content: export again with the pending content, the confirmation's seq", () => {
-    // Either a whole slot's deletion in its grace period or a privacy deletion the file later
-    // cancels: the same refusal to the CLI, so one next step true of both.
     const e = new ContractCallError(400, {
       code: "import_rejected",
       reason: "replay_failed",
@@ -86,18 +84,6 @@ describe("an error's text (06 §6.3)", () => {
       "  the file holds placeholders of a deletion (confirmed at #42) without the content they stand for: export again with --include-pending-deletion, and import that file",
     );
     expect(text(e)).not.toContain("whole slot");
-    // The other source: a whole slot's deletion in its grace period held as placeholders.
-    const whole = new ContractCallError(400, {
-      code: "import_rejected",
-      reason: "replay_failed",
-      message:
-        "the export holds a whole slot's deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
-      seq: 9,
-      kind: "pending_deletion_placeholder",
-    });
-    expect(text(whole).split("\n").at(-1)).toBe(
-      "  the file holds placeholders of a deletion (confirmed at #9) without the content they stand for: export again with --include-pending-deletion, and import that file",
-    );
     // No seq in the refusal: the step without a confirmation.
     const noSeq = new ContractCallError(400, {
       code: "import_rejected",
@@ -115,22 +101,6 @@ describe("an error's text (06 §6.3)", () => {
       seq: 42,
     });
     expect(text(other)).not.toContain("placeholders of a deletion");
-  });
-
-  it("an import refused for a whole slot's deletion this version cannot take: a later version can import it, with the confirmation's seq", () => {
-    const e = new ContractCallError(501, {
-      code: "not_in_this_version",
-      reason: "not_implemented",
-      message:
-        "the export holds a whole slot's deletion in its grace period, which this version can neither cancel nor carry out: export again once the deletion has been carried out or cancelled",
-      seq: 7,
-    });
-    expect(text(e).split("\n").at(-1)).toBe(
-      "  a later version of saveslot that takes a whole slot's deletion can import the file (this one confirmed at #7)",
-    );
-    // Not in this version for anything else (no seq): not this step.
-    const other = new ContractCallError(501, { code: "not_in_this_version", reason: "operation" });
-    expect(text(other)).not.toContain("whole slot");
   });
 
   it("valid_at on a linked event table: refused as on a base one, request rejected (5), with the service's example", () => {
@@ -465,7 +435,7 @@ describe("an error's text (06 §6.3)", () => {
     expect(describeError(e).exit).toBe(5);
   });
 
-  it("name_pending_deletion: the deletion keeping the name and when it is due, no command to cancel it yet; 5", () => {
+  it("name_pending_deletion: the deletion keeping the name and when it is due, and the command that brings the slot back; 5", () => {
     const e = new ContractCallError(400, {
       code: "invalid_argument",
       reason: "name_pending_deletion",
@@ -475,10 +445,24 @@ describe("an error's text (06 §6.3)", () => {
       expires_at: "2026-11-11T21:05:00.000Z",
     });
     expect(text(e).split("\n")).toContain(
-      "  the name is kept by a slot whose deletion is pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): it is free once the deletion has run",
+      "  the name is kept by a slot whose deletion is pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): it is free once the deletion has run; to have that slot back: saveslot deletion cancel pi_4KWKRM296X61WJ8V",
     );
-    expect(text(e)).not.toContain("deletion cancel");
     expect(describeError(e).exit).toBe(5);
+  });
+
+  it("slot_not_empty: the command that deletes a slot with its records; not for an open schema change", () => {
+    const e = (more: object) =>
+      new ContractCallError(400, {
+        code: "invalid_argument",
+        reason: "slot_not_empty",
+        param: "slot_id",
+        message: "m",
+        ...more,
+      });
+    expect(text(e({}))).toContain("saveslot slot delete <slot>");
+    expect(text(e({ cause: "open_schema_change", item: "pi_4KWKRM296X61WJ8V" }))).not.toContain(
+      "slot delete",
+    );
   });
 
   it("name_pending_deletion without its expiry: no line of the deletion, no empty instant", () => {

@@ -19,7 +19,6 @@ import {
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -57,15 +56,10 @@ const ctx = () =>
     confirmation: null,
   });
 
-// A whole slot's registry entry is accepted by the anchor stores in tests only (not in this
-// version, ../../kernel/src/store/anchor-slot-entries.ts).
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   s = await openReusable("saveslot-slot-deletion-grace-schema-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
 }, T);
 beforeEach(async () => {

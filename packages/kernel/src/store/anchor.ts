@@ -32,9 +32,8 @@ export type DeletionEntryState = (typeof DELETION_ENTRY_STATES)[number];
 
 /**
  * The deletion kinds this release reads and writes: privacy deletion by source data. A whole slot's
- * deletion (`slot`, 03-deletion «An entry for a whole-slot deletion») has its entry's shape here, but
- * its entries are refused as a newer release's until that deletion is open (./anchor-slot-entries.ts);
- * evidence deletion comes later.
+ * deletion (`slot`, 03-deletion «An entry for a whole-slot deletion») has its entry's shape here and
+ * is read and written as well; evidence deletion comes later.
  */
 export const DELETION_KINDS = ["privacy"] as const;
 export type DeletionKind = (typeof DELETION_KINDS)[number] | "slot";

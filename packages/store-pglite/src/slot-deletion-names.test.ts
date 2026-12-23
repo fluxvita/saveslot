@@ -21,7 +21,6 @@ import {
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -57,13 +56,10 @@ const ctx = (actor = USER, visibility: unknown = { kind: "all" }) =>
     confirmation: null,
   });
 
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   s = await openReusable("saveslot-slot-deletion-names-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
 }, T);
 beforeEach(async () => {
@@ -125,8 +121,8 @@ const freeze = async (name: string): Promise<{ deletion: string; due: string }> 
   return { deletion: row?.id as string, due: row?.due_at as string };
 };
 /**
- * The deletion of `name` cancelled, as `slots.cancel_deletion` leaves it (not in this version: the
- * same rows as ./slot-deletion-grace-schema.test.ts's).
+ * The deletion of `name` cancelled, as `slots.cancel_deletion` leaves it (the same
+ * rows as ./slot-deletion-grace-schema.test.ts's).
  */
 const unfreeze = async (name: string) => {
   const id = await slotId(name);

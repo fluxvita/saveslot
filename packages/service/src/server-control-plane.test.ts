@@ -708,7 +708,7 @@ describe("the anchor store's writes are the control database's own", () => {
       "a damaged entry before a newer one: newer",
       [
         { ...deletionEntry(1), state: "secret" },
-        { ...deletionEntry(2), kind: "slot" },
+        { ...deletionEntry(2), kind: "evidence" },
       ],
       "too_new",
     ],
@@ -736,7 +736,7 @@ describe("the anchor store's writes are the control database's own", () => {
   );
 
   it.each([
-    ["a kind this version does not know", { kind: "slot", slot_id: "sl_secret" }, "kind"],
+    ["a kind this version does not know", { kind: "evidence", slot_id: "sl_secret" }, "kind"],
     ["a key this version does not know", { closes: ["pi_secret"] }, "an unknown key"],
   ])(
     "an entry with %s, written by a newer release: refused as newer (too_new), never as damage, the entry kept (02-architecture §8)",

@@ -11,7 +11,6 @@ import {
   createOpsContext,
   issueConnection,
   previewDeletion,
-  RestoreError,
   readEvents,
   readTail,
   restoreTenant,
@@ -509,42 +508,6 @@ describe("restoreTenantFromBackup", () => {
       // Executed still, its due time kept, with the confirmation the restore appended.
       expect(after).toMatchObject({ state: "executed", dueAt: entry.dueAt, sources: [lunch.seq] });
       expect(after?.confirmedSeq).toBeGreaterThan(r.restoredSeq);
-    },
-    T,
-  );
-
-  it(
-    "an executed deletion of a whole slot the restored database has not executed: refused before anything changes",
-    async () => {
-      const id = await tenant();
-      const high = await putBack(id, 2);
-      const e0 = await cp.tenant(id);
-      const s = await backend.open((e0 as NonNullable<typeof e0>).ref, { create: false });
-      try {
-        // A whole slot's deletion the restored database has pending: its tombstone has another
-        // form, which this version does not write.
-        await s.write(async (tx) => {
-          await tx.query(
-            `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
-             VALUES ($1, 'slot', 'pending', $2, 1, $3)`,
-            [deletionEntry(1).deletion, deletionEntry(1).dueAt, `sl_${"3".repeat(16)}`],
-          );
-        });
-      } finally {
-        await s.close();
-      }
-      await cp.anchors.putDeletion(id, deletionEntry(1, { state: "executed" }));
-      const end = await logEnd(id);
-      const e = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW }).catch(
-        (x: unknown) => x,
-      );
-      expect(e).toBeInstanceOf(RestoreError);
-      expect(e).toMatchObject({
-        code: "deletion_backfill_not_implemented",
-        deletions: [deletionEntry(1).deletion],
-      });
-      expect(await logEnd(id)).toBe(end);
-      expect(await cp.anchors.read(id)).toMatchObject({ highWater: high, restoreCount: 0 });
     },
     T,
   );

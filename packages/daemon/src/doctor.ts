@@ -10,8 +10,7 @@
 // `scale`), and files in the data directory that belong to no relation (from the run directory). What the service is not there for is skipped and said so, not passed.
 //
 // Overdue physical deletions are reminders, read with the user session (not from `/health`, which
-// anyone may read): only while whole-slot deletion is open (07-scope-v1 §7; until then the check is
-// not shown at all, rather than always passing). Server mode's doctor sees no tenant: its overdue
+// anyone may read); not shown when they cannot be read. Server mode's doctor sees no tenant: its overdue
 // deletions are in the service log (`deletion_overdue`).
 
 import { execFile } from "node:child_process";
@@ -522,7 +521,7 @@ export async function findings(
     const residue = residueFinding(h.residue);
     if (residue !== undefined) add(residue);
     // Deletions overdue for physical erasure (02-architecture §7): reminders, not failures, read
-    // with the user session; the service gives them only while whole-slot deletion is open (#168).
+    // with the user session.
     for (const f of overdueFindings(
       await overdueDeletionsOf(home),
       h.eval_clock?.now ?? new Date().toISOString(),

@@ -329,10 +329,11 @@ export interface ImportResult {
   seq: number;
   restore_count: number;
   principals_disabled: number;
+  /** The slots there are for callers: one frozen by a pending whole-slot deletion is not counted. */
   slots: number;
   /** Content blocks already removed when imported. */
   removed: number;
-  /** Deletions given their tombstones (`executed`); still to be carried out (`carried`). */
+  /** Deletions given their tombstones (`executed`); still to be carried out, whole-slot ones included (`carried`). */
   pending_deletions: { executed: number; carried: number };
   exported_at: Instant;
   not_imported: Array<"read_log" | "credentials" | "external_files">;

@@ -18,6 +18,7 @@ import {
   cancelDeletion,
   cancelSlotDeletion,
   catalog,
+  changeConnectionSlots,
   confirmDeletion,
   confirmSlotDeletion,
   createOpsContext,
@@ -26,6 +27,7 @@ import {
   deletionKindOf,
   eventsOf,
   issueConnection,
+  listConnections,
   listSlotDeletions,
   previewDeletion,
   previewSlotDeletion,
@@ -39,7 +41,6 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -94,19 +95,15 @@ const ctx = (o: { actor?: string; visibility?: Any; now?: string } = {}) =>
   });
 const later = (instant: string, ms: number) => new Date(Date.parse(instant) + ms).toISOString();
 
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   s = await openReusable("saveslot-slot-deletion-cancel-");
   scratch = await openReusable("saveslot-slot-deletion-cancel-scratch-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
   await scratch?.close();
 }, T);
 beforeEach(async () => {
-  slotDeletionEntriesForTests(true);
   await s.reset();
   minute = 0;
   dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-cancel-anchor-"));
@@ -288,38 +285,47 @@ const slotState = async (slot: string) => ({
   ),
 });
 
-describe("while the anchor stores refuse a whole slot's entries (this version)", () => {
+describe("slots.cancel_deletion", () => {
   it(
-    "each entry answers not_in_this_version, naming its operation, before anything",
+    "a connection's range narrowed in the grace period stays narrowed after the cancellation; the range as it was, given again, appends nothing",
     async () => {
-      slotDeletionEntriesForTests(false);
-      try {
-        expect(await thrown(() => cancel(ABSENT))).toEqual({
-          code: "not_in_this_version",
-          reason: "operation",
-          operation: "slots.cancel_deletion",
-        });
-        expect(await thrown(() => status(ABSENT))).toEqual({
-          code: "not_in_this_version",
-          reason: "operation",
-          operation: "slots.deletion_status",
-        });
-        expect(await thrown(() => listSlotDeletions(s.store, ctx(), { state: "pending" }))).toEqual(
-          {
-            code: "not_in_this_version",
-            reason: "operation",
-            operation: "slots.list_deletions",
-          },
-        );
-      } finally {
-        slotDeletionEntriesForTests(true);
-      }
+      const [diary, ledger] = [await slotId("diary"), await slotId("ledger")];
+      const issue = async (name: string) =>
+        (
+          await issueConnection(s.store, ctx(), {
+            name,
+            via: "token",
+            slots: [diary, ledger],
+          } as never)
+        ).id;
+      const [narrowed, left] = [await issue("laptop"), await issue("phone")];
+      const { binding } = await previewSlotDeletion(s.store, ctx(), { slot_id: diary } as never);
+      const d = await confirmSlotDeletion(s.store, anchor, ctx(), { binding, handle: "dc_whole" });
+      const range = async (id: string) =>
+        (await listConnections(s.store, ctx(), {})).connections.find((c: Any) => c.id === id)
+          ?.slots;
+      const before = await tail();
+      await changeConnectionSlots(s.store, anchor, ctx(), {
+        id: narrowed,
+        slots: [ledger],
+      } as never);
+      expect(await tail()).toBe(before + 1);
+      await changeConnectionSlots(s.store, anchor, ctx(), {
+        id: narrowed,
+        slots: [ledger],
+      } as never);
+      expect(await tail()).toBe(before + 1);
+      await cancelSlotDeletion(s.store, anchor, ctx(), { deletion: d.deletion.id } as never);
+      expect(await range(narrowed)).toEqual([ledger]);
+      expect(await range(left)).toEqual([diary, ledger].sort());
+      await scratch.reset();
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
     },
     T,
   );
-});
 
-describe("slots.cancel_deletion", () => {
   it(
     "restores the slot as it was, opens again the items the confirmation closed, then the register entry is cancelled",
     async () => {

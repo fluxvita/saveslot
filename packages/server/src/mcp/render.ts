@@ -1388,7 +1388,8 @@ function deletionOf(d: unknown): Part[] | undefined {
  */
 function sources(r: R, now: Date, who?: RenderFor): Line[] {
   // `mode: "deletion_preview"` gives the operation `deletion_preview`'s result (05 §1).
-  if (typeof r["confirm"] === "string" && isObj(r["totals"])) return deletionPreview(r, now, who);
+  if (typeof r["confirm"] === "string" && isObj(r["totals"]))
+    return r["kind"] === "slot" ? slotDeletionPreview(r) : deletionPreview(r, now, who);
   if (r["mode"] === "get") {
     need(typeof r["id"] === "string");
     const out: Line[] = [
@@ -4020,6 +4021,70 @@ function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
   return out;
 }
 
+/** What a whole slot's deletion does not delete (04-contract-types `SlotDeletionPreviewResult`). */
+const SLOT_NOT_DELETED = textsBy({
+  external_file: () => t`files already exported and external files`,
+  retained_metadata: () =>
+    t`the operations' headers and metadata (that a slot existed, how many operations of which kinds), no names or content`,
+  connection_names: () => t`the connections' names`,
+});
+
+/**
+ * The preview of a whole slot's deletion (05 §6 «The preview of a whole-slot deletion»): what goes,
+ * what is closed and kept, when the grace period would end, and that only the user confirms it, in
+ * the command line or the deployer's console; no handle offered, and nothing for the Agent to do but tell them.
+ */
+function slotDeletionPreview(r: R): Line[] {
+  const slot = obj(r["slot"]);
+  const totals = obj(r["totals"]);
+  const out: Line[] = [
+    t`Would delete the whole slot ${tableOf(slot["name"])} (${idOf(slot["slot_id"])}) with all its data: ${count(totals["tables"])} tables, ${rowCount(int(totals["rows"]) ?? 0)}, ${sourceCount(int(totals["sources"]) ?? 0)}.`,
+  ];
+  const items = arr(r["items_closed"]).map(obj);
+  const itemsTotal = int(r["items_closed_total"]) ?? items.length;
+  out.push(
+    items.length === 0
+      ? t`Open items closed at confirmation: none.`
+      : t`Open items closed at confirmation (${num(itemsTotal)}): ${join(
+          items.map((i) => [idOf(i["item"])]),
+          t`, `,
+        )}${itemsTotal > items.length ? t`, and ${num(itemsTotal - items.length)} more` : []}.`,
+  );
+  const pending = arr(r["pending_deletions"]).map(obj);
+  if (pending.length > 0)
+    out.push(
+      t`Privacy deletions in this slot still carried out at their own expiry: ${join(
+        pending.map((d) => t`${idOf(d["deletion"])} (${timeOf(d["expires_at"])})`),
+        t`, `,
+      )}.`,
+    );
+  const scopedN = int(r["scoped_connections_total"]) ?? 0;
+  if (scopedN > 0)
+    out.push(
+      t`${num(scopedN)} ${scopedN === 1 ? t`connection is` : t`connections are`} limited to this slot only: not revoked, they can do nothing afterwards.`,
+    );
+  out.push(...affectedArtifacts(r["affected_artifacts"], AFFECTED_BY_DELETION));
+  const kept = arr(r["not_deleted"]).map((k) => obj(k)["kind"]);
+  if (kept.length > 0)
+    out.push(
+      t`Not deleted: ${join(
+        kept.map((k) => said(SLOT_NOT_DELETED, k) ?? [untrusted(String(k))]),
+        t`; `,
+      )}.`,
+    );
+  out.push(
+    t`If confirmed now, it can be cancelled until ${timeOf(r["grace_until"])}; meanwhile the slot does not exist for any caller.`,
+  );
+  if (r["local_deferred"] === true)
+    out.push(
+      t`When the saveslot service is not running at the end of the grace period, the deletion is carried out at its next start.`,
+    );
+  out.push(
+    t`Only the user can confirm this, in the command line (saveslot slot delete ${tableOf(slot["name"])}), or in the deployer's console where there is one; you cannot confirm it for them. Tell the user what it would delete, and suggest they export first (saveslot export covers the whole tenant).`,
+  );
+  return out;
+}
+
 /** The receipt of a deletion (05 §6 `deletion_apply`). */
 function deleteReceipt(r: R, now: Date): Line[] {
   need(isObj(r["deletion"]));
@@ -4470,6 +4535,9 @@ const UTF8 = new TextEncoder();
 /** The Spec version this saveslot takes, from its block catalog. */
 const SPEC_VERSION: number | undefined = blockCatalog()?.spec_version;
 
+/** Who confirms a whole slot's deletion, where a refusal carries its preview (05 §6). */
+const SLOT_DELETION_IN_PERSON = t`Only they can confirm it, in the command line (saveslot slot delete), or in the deployer's console where there is one.`;
+
 /** The next step by error code (05 §7): the contract's codes only, not every one has a step. */
 const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
   Object.entries({
@@ -4885,13 +4953,15 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
   const allowed = arr(error["allowed_values"]);
   if (allowed.length > 0) lines.push(t`Allowed: ${allowedOf(allowed)}`);
   // preview_outdated: the preview worked out now, with its new handle (05 §7).
+  const wholeSlot = isObj(error["preview"]) && error["preview"]["kind"] === "slot";
   if (c === "preview_outdated" && isObj(error["preview"]) && typeof error["confirm"] === "string") {
     const again = {
       ...obj(error["preview"]),
       confirm: error["confirm"],
       confirm_expires_at: error["confirm_expires_at"],
     };
-    const preview = deletionPreview(again, now);
+    // A whole slot's is the user's alone to confirm: no handle in it, and no next step with one.
+    const preview = wholeSlot ? slotDeletionPreview(again) : deletionPreview(again, now);
     lines.push(t`The deletion now:`);
     outdated = { at: lines.length, count: preview.length, totals: t`  ${preview[0] ?? []}` };
     lines.push(...preview.map((l) => t`  ${l}`));
@@ -5037,7 +5107,9 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
     lines.splice(
       next !== undefined ? lines.length - 1 : lines.length,
       next !== undefined ? 1 : 0,
-      t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with deletion_preview.`,
+      wholeSlot
+        ? t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed. ${SLOT_DELETION_IN_PERSON}`
+        : t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with deletion_preview.`,
     );
     return lines;
   }
@@ -5113,6 +5185,15 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "insufficient_scope" && isObj(error["in_person"]))
     return inPersonNext(error["in_person"]);
+  // What only a user session may do: no other connection may either (05 §7).
+  if (c === "insufficient_scope" && error["required_scope"] === "user_session")
+    return t`This operation can only be done by the user in person on the command line (deleting a whole slot: saveslot slot delete with the slot's name). Tell them, and do not send it again.`;
+  // Refused with no new preview (its slot is not there for the caller now): none is above.
+  if (c === "preview_outdated" && !isObj(error["preview"]))
+    return t`What the deletion would do has changed since the preview: tell the user. Preview it again with deletion_preview before anything is confirmed.`;
+  // A whole slot's deletion previewed anew: the user confirms it, not this connection (05 §6).
+  if (c === "preview_outdated" && isObj(error["preview"]) && error["preview"]["kind"] === "slot")
+    return t`What the deletion would do has changed since the preview (the new preview is above): tell the user the new range. ${SLOT_DELETION_IN_PERSON}`;
   // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
   if (c === "validation_failed" && reason === "schema") {
     // A new slot named as one there already (`duplicate_name` at `slot`): another name, or its

@@ -1106,11 +1106,11 @@ describe("saveslot deletion apply", () => {
 });
 
 describe("saveslot deletion --help", () => {
-  it("its three lines and the options", async () => {
+  it("its five lines and the options", async () => {
     const r = await cli(["deletion", "--help"]);
     expect(r.code).toBe(0);
     const lines = r.out.split("\n");
-    expect(lines.filter((l) => l.startsWith("  deletion "))).toHaveLength(3);
+    expect(lines.filter((l) => l.startsWith("  deletion "))).toHaveLength(5);
   });
 });
 
@@ -1513,9 +1513,20 @@ describe("a whole slot's deletion", () => {
 
 // Deleting a whole slot from the command line (06 §5.3 `saveslot slot delete`, `deletion apply
 // --now`): the preview, confirmed by typing the slot's name; `--now`, no grace period; the receipt
-// by the contract's `execution`. The user session's (behind the service's switch in this version,
-// which answers not_in_this_version: exit 5). Fictional IDs.
+// by the contract's `execution`. The user session's. Fictional IDs.
 describe("saveslot slot delete and deletion apply --now", () => {
+  it("the help lists them, with the commands that list, look up and cancel a deletion", async () => {
+    const { out } = await cli(["--help"]);
+    for (const line of [
+      /^ {2}slot delete <slot or sl_…> \[--now\] \[--preview\]/m,
+      /^ {2}deletion apply <dc_…> \[--yes\] \[--now\]/m,
+      /^ {2}deletion cancel <pi_…>/m,
+      /^ {2}deletion list/m,
+      /^ {2}deletion status <pi_…>/m,
+    ])
+      expect(out).toMatch(line);
+  });
+
   const SLOT_ID = "sl_4KTZ8M2Q9VHB3XCD";
   const asUser = { env: {} };
   const signedIn = () => {
@@ -1641,6 +1652,32 @@ describe("saveslot slot delete and deletion apply --now", () => {
     );
   });
 
+  it("a confirmed handle sent again: what became of the deletion, by its states now", async () => {
+    signedIn();
+    const store = (more: object) => [
+      { place: "store", since: "2026-12-01T10:00:00.000Z", ...more },
+    ];
+    const pending = { state: "logically_deleted", due: "2026-12-08T10:00:00.000Z" };
+    const cancel = `saveslot deletion cancel ${DELETION}`;
+    for (const [states, said, not] of [
+      [
+        store(pending),
+        `can be cancelled until 2026-12-08T10:00:00.000Z: ${cancel}`,
+        "was cancelled",
+      ],
+      [store({ ...pending, overdue: true }), "it can no longer be cancelled", cancel],
+      [store({ state: "physically_deleted" }), "Deleted and executed", cancel],
+      [[], "was cancelled since, and this deletion deletes nothing", "Deleted"],
+    ] as const) {
+      answers = [receipt({ replayed: true, states })];
+      const r = await cli(["deletion", "apply", dc(1), "--yes"], asUser);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("confirmed already");
+      expect(r.out).toContain(said);
+      expect(r.out).not.toContain(not);
+    }
+  });
+
   it("another answer than its name, `delete` or `y` included: not done (8), nothing deleted", async () => {
     signedIn();
     for (const a of ["delete", "y", "Ledger", ""]) {
@@ -1696,7 +1733,7 @@ describe("saveslot slot delete and deletion apply --now", () => {
     expect(none.code).toBe(4);
   });
 
-  it("not in this version (the service's answer): exit 5, nothing deleted", async () => {
+  it("a service that answers `not_in_this_version` (an older one): exit 5, nothing deleted", async () => {
     signedIn();
     answers = [
       LIST,

@@ -103,6 +103,8 @@ export const TEXTS = {
       "  slot create <name> --template <template> | --file <schema.json> [--timezone <zone>]",
       "  slot change <file>        submit a changed schema document of an existing slot",
       "  slot remove <slot or sl_…> [--yes]   an empty slot: one nothing was ever written to",
+      "  slot delete <slot or sl_…> [--now] [--preview]   a slot with all its data: shown, then confirmed by typing its name",
+      "        it can be cancelled for 7 days; --now: carried out at once, with no way back; --preview: shown only, with its handle dc_…",
       "  slot templates            the schema templates this saveslot ships",
       "  policy show <slot>        which schema changes take effect without confirmation, whether undoing what others wrote needs the user, and whether only the user confirms a schema change that takes something away or changes it",
       "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply>, --schema-changes <user-confirms|apply> (a user session)",
@@ -128,8 +130,10 @@ export const TEXTS = {
       "  pending show <pi_…>",
       "  pending resolve <pi_…> <decision> [--candidate n] [--note text] [--yes --item-ver iv_…]",
       "  deletion preview --source <s_…>…   the preview and its handle dc_… (valid 10 minutes)",
-      "  deletion apply <dc_…> [--yes]   a preview's deletion: shown and confirmed; --yes: neither",
+      "  deletion apply <dc_…> [--yes] [--now]   a preview's deletion: shown and confirmed; --yes: neither; --now: a whole slot's, at once",
       "  deletion cancel <pi_…> [--yes]  cancel a deletion within its grace period",
+      "  deletion list             the deletions of whole slots",
+      "  deletion status <pi_…>    where a deletion stands",
       "  channel list              the data sources that can be connected, and which are",
       "  channel tables <channel>  a source's tables, each with the target a linked table takes",
       "  skill read [<id>] [--file <path>]  saveslot's guides to a new kind of record, or one of them",
@@ -333,23 +337,12 @@ export const TEXTS = {
             ),
   /**
    * An import refused for placeholders whose content the file does not hold (`import_rejected`,
-   * `replay_failed`, `kind` `pending_deletion_placeholder`): a whole slot's deletion in its grace
-   * period, or a privacy deletion the file later cancels, alike to the CLI; its confirmation's `seq`
-   * when given.
+   * `replay_failed`, `kind` `pending_deletion_placeholder`): of a deletion the file later cancels;
+   * its confirmation's `seq` when given.
    */
   importPlaceholders: (seq: number | undefined): Static =>
     s(
       `the file holds placeholders of a deletion${seq !== undefined ? ` (confirmed at #${seq})` : ""} without the content they stand for: export again with --include-pending-deletion, and import that file`,
-    ),
-  /**
-   * An import refused for a whole slot's deletion this version cannot take (`not_in_this_version`,
-   * `not_implemented`, with its confirmation's `seq`): true whether or not the service's message
-   * gives a way of its own (one in its grace period: export again once it is carried out or
-   * cancelled; any other: none), which the CLI cannot tell apart.
-   */
-  importSlotNotYet: (seq: number | undefined): Static =>
-    s(
-      `a later version of saveslot that takes a whole slot's deletion can import the file${seq !== undefined ? ` (this one confirmed at #${seq})` : ""}`,
     ),
   /** Busy or limiting requests (a status that says so, or OAuth's `temporarily_unavailable`). */
   busy: (remote: boolean): Static =>
@@ -1117,6 +1110,9 @@ export const TEXTS = {
   ),
   deletionArtifacts: s(
     "Artifacts that reference this slot: their Specs are not deleted, and their old revisions keep the original text; only saveslot artifact delete removes all of an Artifact's revisions",
+  ),
+  slotDeleteInstead: s(
+    "to delete the slot with everything recorded of it: saveslot slot delete <slot>",
   ),
   slotRemoveNoTerminal: s(
     "not run: stdin is no terminal to ask on. Run this again with --yes to remove without asking",

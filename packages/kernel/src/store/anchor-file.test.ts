@@ -267,12 +267,12 @@ describe("a file that cannot be read", () => {
   });
 
   // 02-architecture §8: an entry of a kind, or with a key, this version does not know was written by
-  // a newer saveslot (a whole-slot deletion's, with its `slot_id` and lists): the tenant is refused
+  // a newer saveslot (an evidence deletion's, say): the tenant is refused
   // as newer, as a store of a newer format is, not read as damage, and the entry is not dropped.
   it.each<[string, Record<string, unknown>, RegExp]>([
     [
       "a kind this version does not know",
-      { ...deletionEntry(1), kind: "slot", slot_id: "sl_secret", sources: [], positions: [] },
+      { ...deletionEntry(1), kind: "evidence", slot_id: "sl_secret", sources: [], positions: [] },
       /: a tenant's anchor: deletions\[0\]: kind: written by a newer saveslot$/,
     ],
     [
@@ -342,7 +342,7 @@ describe("a file that cannot be read", () => {
       "a damaged entry before a newer one",
       [
         { ...deletionEntry(1), state: "secret" },
-        { ...deletionEntry(2), kind: "slot" },
+        { ...deletionEntry(2), kind: "evidence" },
       ],
       /: deletions\[1\]: kind: written by a newer saveslot$/,
     ],

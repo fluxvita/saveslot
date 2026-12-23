@@ -53,7 +53,6 @@
 | 隐私删除的其余部分 | 预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
-| 整个 slot 的删除 | `deletion_preview` 与 `delete` 的 `kind: "slot"`；`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions`、`deletions.overdue`；只因它而有的错误（`invalid_argument` 的 `migration_in_progress`、`name_pending_deletion`，`not_found` 的 `deletion`） | 4.7、5.4、8.8 至 8.11 |
 
 ---
 
@@ -2347,7 +2346,7 @@ interface SlotDeleteResult extends CommonResult {
   affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
   not_deleted?: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
-  /** 这次删除在每处的状态：重放的回执给现在的。 */
+  /** 这次删除在每处的状态：重放的回执给现在的（撤回之后一处都没有）。 */
   states: DeletionState[];
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
@@ -2478,7 +2477,7 @@ type ConnectionsUpdateParams =
     //   空数组 → invalid_argument / empty_slots；列表里有不存在或不可见的 slot → not_found / slot；
     //   与当前范围相同 → 不记事件，返回当前结果。
     // "相同"：先从存下的范围里去掉已移除的 slot，再与按 ID 升序去重之后的新列表比；两边都是全部也算相同。
-    //   这就是 connections.list 列出的范围，CLI 按它比得出同样的结论。
+    //   在删除宽限期内的 slot 仍在存下的范围里，虽然 connections.list 不列它：新列表里没有它就是去掉它，撤回删除后它也不回来。
     // 从这个连接实例的下一个请求起生效（04-contract 第 12 节）。
 interface ConnectionsRevokeParams { id: ConnectionId }
 type ConnectionsUpdateResult = Connection;
@@ -2618,9 +2617,9 @@ interface ImportResult {
   seq: number;                    // tenant.imported 的 seq
   restore_count: number;
   principals_disabled: number;
-  slots: number;
+  slots: number;                  // 对调用方存在的 slot 数：被待执行的整个 slot 的删除冻结着的不数
   removed: number;                // 导入时已是"已移除"的内容块数
-  pending_deletions: { executed: number; carried: number };   // 补了墓碑的；仍待执行的
+  pending_deletions: { executed: number; carried: number };   // 补了墓碑的；仍待执行的，含整个 slot 的删除
   exported_at: string;
   not_imported: Array<"read_log" | "credentials" | "external_files" | "artifacts">;   // artifacts：Artifact 在应用层存储里，不在导出里（04-contract 第 17 节）
 }

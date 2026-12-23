@@ -8,7 +8,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 > This chapter describes the complete design and marks on the spot what the first version does not do.
 >
-> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. **Deleting a whole slot** (section 12) is in the first version and not provided yet in this one.
+> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. **Deleting a whole slot** (section 12) is provided too.
 
 ## 1. First, tell them apart: three kinds of "deletion", and deletion is not correction
 
@@ -505,7 +505,7 @@ Neither of these is in the first version; here we only say what they are.
 
 ## 12. Deleting a whole slot
 
-> This section describes the design: deleting a whole slot is in the first version and not provided yet in this one ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7); a slot with records cannot be removed in this version.
+> Deleting a whole slot is provided over HTTP and the command line, and MCP has its preview only; a slot with records cannot be removed with `saveslot slot remove`, it is deleted with `saveslot slot delete`.
 
 The user no longer wants a slot: the ledger is no longer kept, a project has ended. They can delete the slot together with all the data in it. Privacy deletion one piece at a time cannot do this: deleting all the source data of a slot does remove the content, but the text in the schema (table names, field names, descriptions, enum values) and the slot's name are not cleared, and the slot itself stays, taking its name and a place.
 
@@ -513,7 +513,7 @@ The user no longer wants a slot: the ledger is no longer kept, a project has end
 
 **The flow is still preview, confirm, grace period, expiry**, with a few differences:
 
-- **Only the user can confirm**, with `saveslot slot delete <slot>` on the command line (typing the slot's name to confirm) or in the console. An Agent can preview but not confirm: a piece-by-piece deletion is bounded by the sentences it names, and a whole slot has no such bound.
+- **Only the user can confirm**, with `saveslot slot delete <slot>` on the command line (typing the slot's name to confirm), or in the deployer's console where there is one. An Agent can preview but not confirm: a piece-by-piece deletion is bounded by the sentences it names, and a whole slot has no such bound.
 - **The grace period is 7 days**, not 24 hours: the consequences are much larger, so the window to change one's mind is longer. "Immediately", with no grace period, can also be chosen.
 - **From the moment of confirmation, the slot does not exist for any Agent**: it cannot be read or written and does not appear in the catalog. Its name stays taken, and it still takes a place, because it may be cancelled at any time; when the user creates a slot of the same name, saveslot tells them the name is waiting for a deletion and when it is due.
 - **Cancelling** (`saveslot deletion cancel pi_…`) brings everything back to how it was before the confirmation: the same slot, the same tables and data, and the open items closed at confirmation open again. Nothing was physically deleted in the grace period, so there is nothing to restore.

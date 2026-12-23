@@ -629,7 +629,6 @@ async function deletionPreview(
     readonly cursors: CursorKeys;
     readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
     readonly call: KernelCall;
-    readonly wholeSlotDeletion?: true;
     readonly web?: true;
   },
   ctx: OpsContext,
@@ -637,9 +636,6 @@ async function deletionPreview(
 ): Promise<unknown> {
   const store = o.tenant.store;
   if (o.web === true && wholeSlotAsked(o, ctx, "deletion_preview", params)) throw outsideWebSet();
-  // A whole slot's deletion is not in this version (07-scope-v1 §7), checked before the rest of
-  // the request: by `kind`, or by a handle of one.
-  if (params["kind"] === "slot" && o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
   if (params["kind"] === "slot") return slotDeletionPreview(o, ctx, params);
   // With the Artifacts that reference the deletion's slot (12-artifacts/04-lifecycle §4).
   const shown = async (
@@ -675,7 +671,6 @@ async function deletionPreview(
     keysOnly(params, ["confirm", "task"]);
     const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
     if (isSlotBinding(v.binding)) {
-      if (o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
       needsDeleteScope(o.call);
       const again = await outdatedSigned(o, ctx, "deletion_preview", () =>
         repreviewSlotDeletion(store, ctx, {
@@ -744,17 +739,6 @@ async function deletionPreview(
  */
 const graceUntil = (now: string): string => new Date(Date.parse(now) + GRACE_MS).toISOString();
 
-/**
- * The operations on a whole slot's deletion, refused as not in this version (07-scope-v1 §7):
- * after the caller is checked (04-contract section 17), before the operation's own parameters. What
- * every operation refuses before it runs comes first, as for `slots.remove`: an `Idempotency-Key`
- * (`invalid_argument`, these take none), a malformed `X-Task-Id`, a `cursor` that does not verify.
- */
-const slotDeletionNotYet = (operation: string) =>
-  new ContractError("not_in_this_version", `${operation} is not in this version`, {
-    reason: "operation",
-  });
-
 /** An item's ID (`pi_` and 16 Crockford base32 characters, 09-event-format §1.4). */
 const ITEM_ID = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
 
@@ -779,12 +763,11 @@ function deletionParam(params: Obj): string {
  * is not one: `not_found` (`deletion`) with `use: "resolve_cancel"`, which cancels that one.
  */
 async function cancelSlotDeletionCall(
-  o: { readonly kernel: SlotDeletionKernel; readonly wholeSlotDeletion?: true },
+  o: { readonly kernel: SlotDeletionKernel },
   tenant: ServedTenant,
   ctx: OpsContext,
   params: Obj,
 ): Promise<unknown> {
-  if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("slots.cancel_deletion");
   keysOnly(params, ["deletion"]);
   const deletion = deletionParam(params);
   const kind = await o.kernel.kindOf(tenant, ctx, deletion);
@@ -799,12 +782,11 @@ async function cancelSlotDeletionCall(
 
 /** `slots.list_deletions` (04-contract section 17): `kind` is required, `slot` the one taken. */
 async function listSlotDeletionsCall(
-  o: { readonly kernel: SlotDeletionKernel; readonly wholeSlotDeletion?: true },
+  o: { readonly kernel: SlotDeletionKernel },
   tenant: ServedTenant,
   ctx: OpsContext,
   params: Obj,
 ): Promise<unknown> {
-  if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("slots.list_deletions");
   keysOnly(params, ["kind", "state", "limit", "position"]);
   if (params["kind"] === undefined)
     throw new ContractError("invalid_argument", "kind is required", {
@@ -829,26 +811,17 @@ async function listSlotDeletionsCall(
 /**
  * `GET /v1/deletions/{id}` (05-surfaces §14), a whole slot's deletion: `slots.deletion_status`, for
  * user sessions only (the caller sends no other here). Any other caller gets the `not_found`
- * (`item`) of an ID that is no deletion, by the item path, before the switch is looked at.
+ * (`item`) of an ID that is no deletion, by the item path.
  */
 async function slotDeletionStatusCall(
-  o: { readonly kernel: SlotDeletionKernel; readonly wholeSlotDeletion?: true },
+  o: { readonly kernel: SlotDeletionKernel },
   tenant: ServedTenant,
   ctx: OpsContext,
   id: string,
 ): Promise<unknown> {
   // Reached for a user session only: any other caller took the item path (`pending` below).
-  if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("slots.deletion_status");
   return o.kernel.status(tenant, ctx, { deletion: id });
 }
-
-/** A whole slot's deletion, refused as not in this version (07-scope-v1 §7). */
-const wholeSlotNotYet = () =>
-  new ContractError("not_in_this_version", "deleting a whole slot is not in this version", {
-    reason: "value",
-    param: "kind",
-    value: "slot",
-  });
 
 /** A whole slot's preview, with its handle and the Artifacts that read the slot. */
 async function slotPreviewShown(
@@ -1045,13 +1018,6 @@ export type RunOperation = {
    * recorded as read (its version would answer a later `item_ver` fallback).
    */
   readonly onlyType?: string;
-  /**
-   * A whole slot's deletion (`deletion_preview` with `kind: "slot"`, `delete` with its handle or
-   * with `immediate`, `slots.cancel_deletion`, `slots.list_deletions`, a whole slot's status on
-   * `GET /v1/deletions/{id}`) is not in this version (07-scope-v1 §7): answered
-   * `not_in_this_version` unless this is set. No surface sets it yet.
-   */
-  readonly wholeSlotDeletion?: true;
   /** The kernel's whole-slot deletion operations: tests give their own (./slot-deletions.ts). */
   readonly slotDeletions?: SlotDeletionKernel;
 };
@@ -1259,12 +1225,7 @@ async function operate(o: RunOperation): Promise<unknown> {
           ) {
             const kernel = o.slotDeletions ?? SLOT_DELETION_KERNEL;
             if ((await kernel.kindOf(o.tenant, ctx, params["id"])) === "slot")
-              return slotDeletionStatusCall(
-                { kernel, ...(o.wholeSlotDeletion === true ? { wholeSlotDeletion: true } : {}) },
-                o.tenant,
-                ctx,
-                params["id"],
-              );
+              return slotDeletionStatusCall({ kernel }, o.tenant, ctx, params["id"]);
           }
           if (o.onlyType !== undefined && typeof params["id"] === "string") {
             if ((await pendingItemType(store, ctx, params["id"])) !== o.onlyType)
@@ -1345,15 +1306,6 @@ async function operate(o: RunOperation): Promise<unknown> {
           // Not the web viewer's session's, by its handle or `immediate`, before the idempotency
           // record is looked up: a user session's earlier confirmation is never replayed to it.
           if (o.web === true && wholeSlotAsked(o, ctx, "delete", params)) throw outsideWebSet();
-          // A whole slot's deletion is not in this version (07-scope-v1 §7): `immediate` is its
-          // alone.
-          if (params["immediate"] !== undefined && o.wholeSlotDeletion !== true) {
-            throw new ContractError(
-              "not_in_this_version",
-              "deleting a whole slot immediately is not in this version",
-              { reason: "parameter", param: "immediate" },
-            );
-          }
           keysOnly(params, ["confirm", "task", "idempotency_key", "immediate"]);
           // The task goes into the deletion's context: recorded on its event, and part of the
           // request key (04-contract «Idempotency»).
@@ -1369,7 +1321,6 @@ async function operate(o: RunOperation): Promise<unknown> {
           const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
           const withTask = task !== undefined ? { ...ctx, task } : ctx;
           if (isSlotBinding(v.binding)) {
-            if (o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
             const slotBinding = v.binding as unknown as SlotDeletionBinding;
             const receipt = noted(
               await outdatedSigned(o, withTask, "delete", () =>
@@ -1589,7 +1540,6 @@ async function operate(o: RunOperation): Promise<unknown> {
             await cancelSlotDeletionCall(
               {
                 kernel: o.slotDeletions ?? SLOT_DELETION_KERNEL,
-                ...(o.wholeSlotDeletion === true ? { wholeSlotDeletion: true } : {}),
               },
               o.tenant,
               ctx,
@@ -1600,15 +1550,12 @@ async function operate(o: RunOperation): Promise<unknown> {
           return listSlotDeletionsCall(
             {
               kernel: o.slotDeletions ?? SLOT_DELETION_KERNEL,
-              ...(o.wholeSlotDeletion === true ? { wholeSlotDeletion: true } : {}),
             },
             o.tenant,
             ctx,
             params,
           );
         case "deletions.overdue": {
-          // Behind the switch with the rest of whole-slot deletion (07-scope-v1 §7).
-          if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("deletions.overdue");
           keysOnly(params, []);
           // Read as the host reads it: no read record, no visibility judged (the user's own
           // tenant), no slot name.

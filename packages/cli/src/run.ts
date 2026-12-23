@@ -1070,7 +1070,7 @@ async function renameCommand(o: Options, client: () => Promise<Client>): Promise
  * `saveslot connection slots <name or ID> …` (06 §4.4): changes a connection instance's slot
  * range with `connections.update`. One of four forms: a comma list replacing the range; `--add`
  * and `--remove`; or `--all`. The range after the change is worked out here from the range as
- * `connections.list` gives it (without removed slots, as the kernel compares) and sent whole; the
+ * `connections.list` gives it (without the slots removed or being deleted) and sent whole; the
  * slots added and the slots taken away are shown apart, asked first unless `--yes`.
  */
 async function slotsCommand(
@@ -1122,8 +1122,15 @@ async function slotsCommand(
     before === undefined || after === undefined
       ? before === after
       : before.length === after.length && [...before].sort().every((x, i) => x === after[i]);
-  if (same)
-    return { json: found, lines: [t`${connectionLine(found)}: ${words(TEXTS.slotsNoChange)}`] };
+  if (same) {
+    // The whole range stated is sent all the same: a slot in the grace period of its deletion is in
+    // the range and not listed, and is taken out of it so (03-deletion «Deleting a whole slot»).
+    const now =
+      replace !== undefined && after !== undefined
+        ? await c.connections.update({ id: found.id, slots: after })
+        : found;
+    return { json: now, lines: [t`${connectionLine(now)}: ${words(TEXTS.slotsNoChange)}`] };
+  }
   const nameOf = (x: string) => slots.find((y) => y.slot_id === x)?.slot ?? x;
   const known: string[] = slots.map((x) => x.slot_id);
   const added =

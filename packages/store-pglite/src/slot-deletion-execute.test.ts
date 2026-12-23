@@ -41,7 +41,6 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -94,17 +93,12 @@ const ctxFields = () => ({
 const ctx = () => createOpsContext(ctxFields());
 const at = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
 
-// A whole slot's register entry is accepted by the anchor stores in tests only
-// (../../kernel/src/store/anchor-slot-entries.ts).
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   await loadRsql();
   s = await openReusable("saveslot-slot-deletion-execute-");
   scratch = await openReusable("saveslot-slot-deletion-execute-scratch-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
   await scratch?.close();
 }, T);
@@ -757,6 +751,44 @@ describe('immediately (03-deletion «Deleting a whole slot», "Immediately")', (
       expect((await run(at(r.deletion.expires_at, 60_000))).executed.map((x) => x.id)).toEqual([
         r.deletion.id,
       ]);
+    },
+    T,
+  );
+
+  it(
+    "carried out, then the read after it fails: no error of a confirmation that is committed, execution deferred, told to onDeferred; its replay says executed",
+    async () => {
+      const diary = await slotId("diary");
+      const gone = new Error("the connection is gone");
+      let executed = false;
+      const store = new Proxy(s.store, {
+        get(target, k) {
+          if (k === "read" && executed)
+            return async () => {
+              throw gone;
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const { binding } = await preview(diary);
+      const told: unknown[] = [];
+      const o = { binding, handle: "dc_whole", immediate: true } as const;
+      const r = (await confirmSlotDeletion(store, anchor, ctx(), {
+        ...o,
+        onExecuted: () => {
+          executed = true;
+        },
+        onDeferred: (why, error) => told.push([why, error]),
+      })) as Any;
+      expect(executed).toBe(true);
+      expect(r.execution).toBe("deferred");
+      expect(told).toEqual([["error", gone]]);
+      expect(await stateOf(r.deletion.id)).toBe("executed");
+      expect(await confirmSlotDeletion(s.store, anchor, ctx(), o)).toMatchObject({
+        replayed: true,
+        execution: "executed",
+      });
     },
     T,
   );

@@ -1,6 +1,6 @@
 // The operations around a whole slot's deletion, as the service wires them (04-contract section 17;
 // 04-contract-types §8.8–8.10, §9; 05-surfaces §14 `GET /v1/deletions/{id}`; 07-scope-v1 §7): the
-// caller first, then the switch (`wholeSlotDeletion`), then the request, then the kind of the ID.
+// caller first, then the request, then the kind of the ID.
 // The kernel's operations are a stand-in here (its own come with #168's step 4): what the service
 // asks of it, and that it passes on what it answers. Fictional IDs.
 
@@ -27,7 +27,6 @@ import {
 } from "@fluxvita/saveslot-service";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { slotDeletionEntriesForTests } from "../../store-pglite/src/testing/slot-deletion-entries.fixture.ts";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 
 const T = 60_000;
@@ -78,7 +77,7 @@ async function call(
   who: Principal,
   operation: Operation,
   body: unknown,
-  o: { open?: boolean; kernel?: SlotDeletionKernel; onlyType?: string } = {},
+  o: { kernel?: SlotDeletionKernel; onlyType?: string } = {},
 ): Promise<Record<string, unknown>> {
   try {
     const c = kernelCall({
@@ -96,7 +95,6 @@ async function call(
       operation,
       call: c,
       warn: () => {},
-      ...(o.open === true ? { wholeSlotDeletion: true as const } : {}),
       ...(o.kernel !== undefined ? { slotDeletions: o.kernel } : {}),
       ...(o.onlyType !== undefined ? { onlyType: o.onlyType } : {}),
     })) as Record<string, unknown>;
@@ -107,7 +105,7 @@ async function call(
 }
 
 /** `GET /v1/deletions/{id}`: `pending` for a deletion item only, by the kind of the ID first. */
-const status = (who: Principal, id: string, o: { open?: boolean; kernel?: SlotDeletionKernel }) =>
+const status = (who: Principal, id: string, o: { kernel?: SlotDeletionKernel }) =>
   call(who, "pending", { id }, { ...o, onlyType: "deletion" });
 
 async function principal(token: string): Promise<Principal> {
@@ -135,27 +133,19 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 }, T);
 
-describe("not in this version (07-scope-v1 §7): the caller first, then the switch", () => {
+describe("the caller first", () => {
   it(
-    "cancel and list: a connection insufficient_scope (user_session), the user not_in_this_version, the kernel not asked",
+    "cancel and list: a connection insufficient_scope (user_session), before the request, the kernel not asked",
     async () => {
       const { kernel, asked } = standIn();
       for (const [op, body] of [
         ["slots.cancel_deletion", { deletion: SLOT_DELETION }],
         ["slots.list_deletions", { kind: "slot" }],
+        ["slots.list_deletions", { nonsense: true }],
       ] as const) {
         expect(await call(desk, op, body, { kernel })).toEqual({
           refused: "insufficient_scope",
           required_scope: "user_session",
-        });
-        expect(await call(user, op, body, { kernel })).toEqual({
-          refused: "not_in_this_version",
-          reason: "operation",
-        });
-        // Before the request is looked at: a malformed one is answered alike.
-        expect(await call(user, op, { nonsense: true }, { kernel })).toEqual({
-          refused: "not_in_this_version",
-          reason: "operation",
         });
       }
       expect(asked).toEqual([]);
@@ -164,19 +154,13 @@ describe("not in this version (07-scope-v1 §7): the caller first, then the swit
   );
 
   it(
-    "status of a whole slot's deletion: the user not_in_this_version; a connection the not_found of an ID that is no deletion, switch or no switch",
+    "status of a whole slot's deletion: a connection the not_found of an ID that is no deletion",
     async () => {
       const { kernel, asked, looked } = standIn();
-      expect(await status(user, SLOT_DELETION, { kernel })).toEqual({
-        refused: "not_in_this_version",
-        reason: "operation",
-      });
       const none = await status(desk, NO_DELETION, { kernel });
       expect(none).toMatchObject({ refused: "not_found", reason: "item" });
       looked.length = 0;
-      for (const open of [false, true]) {
-        expect(await status(desk, SLOT_DELETION, { kernel, open })).toEqual(none);
-      }
+      expect(await status(desk, SLOT_DELETION, { kernel })).toEqual(none);
       expect(asked).toEqual([]);
       // Its kind not even looked up: the item path answers it, as it answers an absent ID.
       expect(looked).toEqual([]);
@@ -185,13 +169,12 @@ describe("not in this version (07-scope-v1 §7): the caller first, then the swit
   );
 });
 
-describe("the switch on: the request, then the kind of the ID", () => {
+describe("the request, then the kind of the ID", () => {
   it(
     "cancel: deletion required, of an item's shape, nothing else; a privacy deletion's ID not_found (deletion) naming resolve_cancel; one that is no deletion not_found (deletion)",
     async () => {
       const { kernel, asked } = standIn();
-      const cancel = (body: unknown) =>
-        call(user, "slots.cancel_deletion", body, { open: true, kernel });
+      const cancel = (body: unknown) => call(user, "slots.cancel_deletion", body, { kernel });
       expect(await cancel({})).toMatchObject({
         refused: "invalid_argument",
         reason: "missing",
@@ -236,8 +219,7 @@ describe("the switch on: the request, then the kind of the ID", () => {
     "list: kind required and slot, state one of three; what is given passed on",
     async () => {
       const { kernel, asked } = standIn();
-      const list = (body: unknown) =>
-        call(user, "slots.list_deletions", body, { open: true, kernel });
+      const list = (body: unknown) => call(user, "slots.list_deletions", body, { kernel });
       expect(await list({})).toMatchObject({
         refused: "invalid_argument",
         reason: "missing",
@@ -264,13 +246,13 @@ describe("the switch on: the request, then the kind of the ID", () => {
     "status: a whole slot's deletion asked of the kernel for the user; a privacy deletion's ID read as a deletion item, as before",
     async () => {
       const { kernel, asked } = standIn();
-      expect(await status(user, SLOT_DELETION, { kernel, open: true })).toEqual({
+      expect(await status(user, SLOT_DELETION, { kernel })).toEqual({
         kind: "slot",
         deletion: SLOT_DELETION,
       });
       expect(asked).toEqual([["status", { deletion: SLOT_DELETION }]]);
       // Not a whole slot's: the item path, which finds no item of that ID in this tenant.
-      expect(await status(user, PRIVACY_DELETION, { kernel, open: true })).toMatchObject({
+      expect(await status(user, PRIVACY_DELETION, { kernel })).toMatchObject({
         refused: "not_found",
         reason: "item",
       });
@@ -280,14 +262,16 @@ describe("the switch on: the request, then the kind of the ID", () => {
   );
 
   it(
-    "the kernel's own: an ID in no deletion is not_found (deletion); the list, not built yet, the kernel's not_in_this_version",
+    "the kernel's own: an ID in no deletion is not_found (deletion); the list, empty",
     async () => {
-      expect(
-        await call(user, "slots.cancel_deletion", { deletion: SLOT_DELETION }, { open: true }),
-      ).toEqual({ refused: "not_found", reason: "deletion", param: "deletion" });
-      expect(
-        await call(user, "slots.list_deletions", { kind: "slot" }, { open: true }),
-      ).toMatchObject({ refused: "not_in_this_version", reason: "operation" });
+      expect(await call(user, "slots.cancel_deletion", { deletion: SLOT_DELETION }, {})).toEqual({
+        refused: "not_found",
+        reason: "deletion",
+        param: "deletion",
+      });
+      expect(await call(user, "slots.list_deletions", { kind: "slot" }, {})).toMatchObject({
+        deletions: [],
+      });
     },
     T,
   );
@@ -297,14 +281,6 @@ describe("the switch on: the request, then the kind of the ID", () => {
 // answer of an ID no deletion has, byte for byte (05-surfaces §14; 04-contract
 // «slots.deletion_status»), whether the slot is in the connection's range or not.
 describe("a whole slot's deletion that exists, asked about by a connection", () => {
-  let was = false;
-  beforeAll(() => {
-    was = slotDeletionEntriesForTests(true);
-  });
-  afterAll(() => {
-    slotDeletionEntriesForTests(was);
-  });
-
   /** The whole refusal as a surface writes it: its code, its message and its details. */
   async function refusal(who: Principal, id: string): Promise<string> {
     try {
@@ -372,7 +348,7 @@ describe("a whole slot's deletion that exists, asked about by a connection", () 
         await connection("pantry-only", ["Pantry"]),
         await connection("cellar-only", ["Cellar"]),
       ];
-      const open = { open: true };
+      const open = {};
       const preview = await call(user, "deletion_preview", { kind: "slot", slot_id: pantry }, open);
       const receipt = await call(user, "delete", { confirm: preview["confirm"] }, open);
       const deletion = (receipt["deletion"] as { id: string }).id;
@@ -389,17 +365,9 @@ describe("a whole slot's deletion that exists, asked about by a connection", () 
 });
 
 // `delete` with `immediate` (04-contract «delete»; 03-deletion «Deleting a whole slot», "Immediately"):
-// the switch on, the service hands it to the kernel's confirmation as it is (#168 step 5; the kernel
-// refuses it in this version, naming it); a value other than `true` refused by the service.
-describe("delete with immediate, the switch on: handed to the kernel", () => {
-  let was2 = false;
-  beforeAll(() => {
-    was2 = slotDeletionEntriesForTests(true);
-  });
-  afterAll(() => {
-    slotDeletionEntriesForTests(was2);
-  });
-
+// the service hands it to the kernel's confirmation as it is; a value other than `true` is refused by
+// the service.
+describe("delete with immediate: handed to the kernel", () => {
   it(
     "immediate: true reaches the kernel's confirmation, which carries it out at once; another value is malformed",
     async () => {
@@ -418,19 +386,12 @@ describe("delete with immediate, the switch on: handed to the kernel", () => {
           (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'Shelf'")).rows[0]
             ?.id as string,
       );
-      const open = { open: true };
+      const open = {};
       const preview = await call(user, "deletion_preview", { kind: "slot", slot_id: shelf }, open);
       expect(
         await call(user, "delete", { confirm: preview["confirm"], immediate: "yes" }, open),
       ).toMatchObject({ refused: "invalid_argument", reason: "malformed", param: "immediate" });
-      // Without the switch: refused before the kernel, as in this version.
-      expect(
-        await call(user, "delete", { confirm: preview["confirm"], immediate: true }),
-      ).toMatchObject({
-        refused: "not_in_this_version",
-        param: "immediate",
-      });
-      // With it: confirmed and carried out at once (03-deletion «Deleting a whole slot»,
+      // Confirmed and carried out at once (03-deletion «Deleting a whole slot»,
       // "Immediately"): no grace period to cancel in, the slot's name cleared with it.
       const done = await call(
         user,

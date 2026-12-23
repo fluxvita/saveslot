@@ -571,10 +571,7 @@
           "type": "string",
           "description": "Task label for all its calls; never user words or data."
         }
-      },
-      "required": [
-        "sources"
-      ]
+      }
     },
     "annotations": {
       "title": "Preview what deleting things this user said would remove",

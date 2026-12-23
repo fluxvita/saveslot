@@ -28,9 +28,6 @@
 // Its events and its registry entry are written for a tenant whose storage is at format 8 only
 // (02-architecture «Whole-slot deletion and the storage format»): this release opens no store at
 // another format, and the confirmation checks it again inside its transaction.
-//
-// Not reachable from any surface in this version (07-scope-v1 §7): the service answers
-// `not_in_this_version` for `kind: "slot"` and `immediate`.
 
 import { createHash } from "node:crypto";
 import {
@@ -51,7 +48,6 @@ import { profileOf } from "../read/profile.ts";
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, DeletionEntry, ListedDeletionRef } from "../store/anchor.ts";
-import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import { META_KEYS, STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
@@ -541,9 +537,8 @@ export async function repreviewSlotDeletion(
 
 /**
  * The storage format a tenant must be at for a whole slot's deletion to be written (02-architecture
- * §8 «Whole-slot deletion and the storage format»). It keeps older processes out only if whole-slot
- * deletion opens in the release that first writes this format: the release that opens it to the
- * surfaces checks that it still does, and raises the format and this number if not.
+ * §8 «Whole-slot deletion and the storage format»). It keeps older processes out because whole-slot
+ * deletion opens in the release that first writes this format.
  */
 export const SLOT_DELETION_FORMAT = 8;
 
@@ -637,16 +632,6 @@ export async function confirmSlotDeletion(
     readonly local?: boolean;
   },
 ): Promise<SlotDeletionReceipt> {
-  // While the anchor stores refuse a whole slot's entries (../store/anchor-slot-entries.ts), no
-  // slot is frozen: this release could neither cancel nor carry out its deletion. Checked before
-  // anything, as the import checks it, whatever anchor store the host gives.
-  if (!slotDeletionEntriesAccepted()) {
-    throw new WriteError("not_in_this_version", "deleting a whole slot is not in this version", {
-      reason: "value",
-      param: "kind",
-      value: "slot",
-    });
-  }
   const b = input.binding;
   const immediate = input.immediate === true;
   const statesInput = {
@@ -852,10 +837,17 @@ async function executeNow(
   }
   // Read after it: carried out by it, or by another process's due-time scan in between (then
   // `executeSlotDeletion` left it alone, as no longer pending).
-  const after = await store.read(async (tx) => {
-    const state = (await confirmedAs(tx, id))?.state;
-    return state === "executed" ? await deletionStatesOf(tx, o.statesInput) : undefined;
-  });
+  // A read that fails is no failure of the confirmation, which is committed: left to due execution.
+  let after: Awaited<ReturnType<typeof deletionStatesOf>> | undefined;
+  try {
+    after = await store.read(async (tx) => {
+      const state = (await confirmedAs(tx, id))?.state;
+      return state === "executed" ? await deletionStatesOf(tx, o.statesInput) : undefined;
+    });
+  } catch (e) {
+    deferred = "error";
+    error = e;
+  }
   // `execution` right after `slot`, where a replayed receipt has it (`replayedReceipt`).
   const { deletion, seq, kind, slot, ...rest } = o.receipt;
   if (after !== undefined) {

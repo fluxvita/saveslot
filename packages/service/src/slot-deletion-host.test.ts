@@ -2,8 +2,7 @@
 // on time», §11 «Service log»): a deletion deferred is logged `deletion_overdue`, and
 // `tenant_drop_waited` too when its tables were not dropped within their wait; `delete` with
 // `immediate` whose execution was deferred logs the same, and one carried out at once has the
-// residue clean-up told of its tombstone, as a due run's are. Reached with `wholeSlotDeletion` on,
-// as tests turn it (07-scope-v1 §7: closed to the surfaces in this version). Fictional names.
+// residue clean-up told of its tombstone, as a due run's are. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,8 +13,8 @@ import {
   createTenant,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
-import { scratchAnchorStore, slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import type { Principal } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
@@ -105,17 +104,9 @@ const run = (
     operation,
     call: kernelCall({ principal: user, tenant, operation, body, now: at(), windows, cursors }),
     warn: o.warn ?? (() => {}),
-    wholeSlotDeletion: true,
   });
 };
 
-let accepting = false;
-beforeAll(() => {
-  accepting = slotDeletionEntriesForTests(true);
-});
-afterAll(() => {
-  slotDeletionEntriesForTests(accepting);
-});
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-host-"));
   minute = 0;
