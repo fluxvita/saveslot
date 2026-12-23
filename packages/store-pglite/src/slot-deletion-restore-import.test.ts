@@ -832,8 +832,8 @@ describe("the order of the backfill in a slot", () => {
   );
 });
 
-/** A history restored below, stopped at each write too: its backup's end, and its deletions. */
-async function twoOfOneRowBesideWholeSlots() {
+/** A row of the diary with two sources: written, then corrected. */
+async function rowSaidTwice() {
   await note("diary.notes", "walk", "a long walk by the river");
   const [row] = await rows<{ row_id: string }>(live.store, "SELECT row_id FROM row_origins");
   await write(live.store, ctx(), {
@@ -841,6 +841,11 @@ async function twoOfOneRowBesideWholeSlots() {
     evidence: [{ kind: "user_message", text: "it was a run along the canal" }],
     ops: [{ intent: "correct", table: "diary.notes", row: row?.row_id, set: { what: "run" } }],
   } as never);
+}
+
+/** A history restored below, stopped at each write too: its backup's end, and its deletions. */
+async function twoOfOneRowBesideWholeSlots() {
+  await rowSaidTwice();
   await note("home.lunches", "soup", "soup at noon");
   const b = await backup();
   const d1 = await privacy("it was a run along the canal");
@@ -1131,7 +1136,11 @@ describe("re-entry: stopped after each write, taken up again, the result of a ru
   };
   /** What a run left: the events it appended, the register, the slots and deletions of the store. */
   const outcome = async (store: TenantStore, b: number) => ({
-    events: (await appended(store, b)).map((e) => ({ ...e, blocks: undefined })),
+    events: (await appended(store, b)).map((e) => ({
+      ...e,
+      blocks: undefined,
+      deletion: e.blocks.target?.deletion,
+    })),
     anchor: await anchor.read(TENANT as never),
     slots: await rows(store, "SELECT id, frozen_by FROM slots ORDER BY id"),
     deletions: await rows(store, "SELECT id, state FROM deletions ORDER BY id"),
@@ -1220,6 +1229,19 @@ describe("re-entry: stopped after each write, taken up again, the result of a ru
     },
     "two privacy deletions of one row carried out, their slot confirmed whole, another carried out whole":
       async () => (await twoOfOneRowBesideWholeSlots()).b,
+    // Restored as D's confirmation, D's tombstone, E's: stopped between D's two steps, its tombstone
+    // still comes before E's, which the registry has first.
+    "a privacy deletion E pending in the backup, a later one D of the same row, both carried out, their slot confirmed whole":
+      async () => {
+        await rowSaidTwice();
+        const e = await privacy("it was a run along the canal");
+        const b = await backup();
+        const d = await privacy("a long walk by the river");
+        await carryOut(e);
+        await carryOut(d);
+        await whole("diary");
+        return b;
+      },
     "an earlier whole-slot deletion withdrawn, a later one carried out": async () => {
       await note("diary.notes", "tea", "tea");
       const w1 = await whole("diary");
