@@ -1311,7 +1311,8 @@ async function operate(o: RunOperation): Promise<unknown> {
           const call = {
             tenant: o.tenant,
             ctx: task !== undefined ? { ...ctx, task } : ctx,
-            // It decides which Artifacts are seen: whoever is not the user is held to its range.
+            // It decides which Artifacts are seen: whoever is not the user is held to its range. Not
+            // judged by `isRestricted`, which does not hold `system`: it is not to see as the user.
             principal:
               principalKind(ctx.actor) === "user" ? ("user" as const) : ("connection" as const),
             cursors: o.cursors,
