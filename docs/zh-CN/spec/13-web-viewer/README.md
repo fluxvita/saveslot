@@ -31,4 +31,5 @@
 | [`01-origins.md`](01-origins.md) | 两个来源、打包与开关、响应头、渲染的边界 |
 | [`02-sessions.md`](02-sessions.md) | 网页会话：形态、操作集合、服务器模式怎么得到、作废、`/web` 与 `/v1` 的不同、存储、端点 |
 | [`03-local-access.md`](03-local-access.md) | 本机模式：回环监听、一次性码、短期令牌 |
+| [`04-host-components.md`](04-host-components.md) | 给宿主页面的组件：组件包管什么、接口、给宿主页面的保证与要求、版本与兼容 |
 | [`05-browsing.md`](05-browsing.md) | 浏览与需要人做的步骤：读什么、读取记录、数据标记与背后的事项、不改数据、确认与裁决、删除、变化之后重读、页面地址 |
