@@ -208,7 +208,7 @@ async function runFlow(
   const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
   // Step 4's rows no timeline leaves, refused before anything changes.
-  const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant));
+  const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant, o.now));
   if (stop !== undefined) {
     throw new RestoreError(
       stop.code,

@@ -683,6 +683,33 @@ async function originOf(tx: ReadTx, seq: Seq): Promise<unknown> {
 }
 
 /**
+ * The registry's entries as the restore table takes them (03-deletion «Absent at restore», "A
+ * further restore"): a privacy deletion an earlier restore marked, not due by `now` and not listed
+ * by a whole slot's `executed` entry, was only written `executed`, never carried out, so it is
+ * `pending`. The mark stays on it here; the step that writes the entry drops it.
+ */
+async function restoreEntries(
+  anchor: AnchorStore,
+  tenant: TenantId,
+  now: Instant,
+): Promise<DeletionEntry[]> {
+  const entries = (await anchor.read(tenant)).deletions;
+  const withSlot = new Set<string>(
+    entries
+      .filter((e) => e.state === "executed")
+      .flatMap((e) => (e.deletions ?? []).map((d) => d.deletion)),
+  );
+  return entries.map((e) =>
+    e.state === "executed" &&
+    e.absentAtRestore !== undefined &&
+    Date.parse(e.dueAt) > Date.parse(now) &&
+    !withSlot.has(e.deletion)
+      ? { ...e, state: "pending" }
+      : e,
+  );
+}
+
+/**
  * Every deletion's row of the restore table, the registry's entries in their order, then the log's
  * deletions the registry has no entry for. A whole slot's entry takes its row from `slotRestoreStep`; then (03-deletion "Other deletions in the same
  * slot, and the order of the backfill"):
@@ -704,8 +731,9 @@ export async function restoreRowsOf(
   store: TenantStore,
   anchor: AnchorStore,
   tenant: TenantId,
+  now: Instant,
 ): Promise<RestoreRow[]> {
-  const entries = (await anchor.read(tenant)).deletions;
+  const entries = await restoreEntries(anchor, tenant, now);
   return store.read(async (tx) => {
     const all = await loggedDeletions(tx);
     const logged = new Map(all.map((d) => [d.id, d.state]));
@@ -931,7 +959,7 @@ export async function reapplyDeletions(o: {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const rows = inOrder(stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant)), o.order);
+  const rows = inOrder(stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant, o.now)), o.order);
   const refused = refusedRows(rows);
   if (refused !== undefined) throw refused;
   const out = {
@@ -945,7 +973,7 @@ export async function reapplyDeletions(o: {
   for (const row of rows) {
     // Listed by a whole slot's tombstone made here, which writes its entry.
     if (row.coveredBy !== undefined) continue;
-    const entry = (await o.anchor.read(o.tenant)).deletions.find(
+    const entry = (await restoreEntries(o.anchor, o.tenant, o.now)).find(
       (e) => e.deletion === row.deletion,
     );
     const step = row.step;
@@ -1296,7 +1324,7 @@ export async function trialDeletions(o: {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const steps = stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant)).filter((r) =>
+  const steps = stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant, o.now)).filter((r) =>
     APPENDS.has(r.step.kind),
   );
   if (steps.length === 0) return { accepted: true, order: [] };
@@ -2082,8 +2110,9 @@ export async function heldBeforehand(o: {
   readonly store: TenantStore;
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
+  readonly now: Instant;
 }): Promise<DeletionId[]> {
-  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
+  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant, o.now);
   const willBe = new Set(
     rows
       .filter((r) => r.step.kind === "mark" && r.step.state === "executed")
@@ -2097,7 +2126,7 @@ export async function heldBeforehand(o: {
       )
       .map((r) => r.deletion as string),
   );
-  const entries = (await o.anchor.read(o.tenant)).deletions.filter(
+  const entries = (await restoreEntries(o.anchor, o.tenant, o.now)).filter(
     (e) => (e.state === "executed" || willBe.has(e.deletion)) && !carried.has(e.deletion),
   );
   return positionsHeld(o.store, entries);
