@@ -637,7 +637,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `item_closed` | 说明当前状态："pi_… 已于 … 按 keep_effective 解决" / "pi_… 已被 #63 取代（该字段已被改过）" / "这项删除的撤回期已过"（已执行的写"这项删除已于 … 执行，不能撤回"） |
 | `preview_outdated` | "预览之后又有写入改到了删除范围，影响已变"，给出新预览与新的 `dc_`，请把新范围告诉用户后再删；带着新预览的报错放不进结果预算时只写它的总量、不给新的 `dc_`，请告诉用户范围已变，每次少选几条源数据重新预览（第 3 节「结果预算」） |
 | `handle_expired` | 给出重新获取的方法；已执行过的删除确认附删除 ID |
-| `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`resolve` 的处理方式因 slot 策略要用户会话的，`undo_revoke_others`（会去掉别的写入方写下的值）或 `user_session_only`（拿掉或改掉东西的结构改动，slot 策略把它留给用户），写明这一项要用户本人确认或处理：本机模式给命令，服务器模式给确认页地址（`confirm_url`）；要说出是哪个事项，并写明 `reject`（冲突、已标记事项上不去掉东西的处理方式）这个连接照样能做；不建议重试；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot" |
+| `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`resolve` 的处理方式因 slot 策略要用户会话的，`undo_revoke_others`（会去掉别的写入方写下的值）或 `user_session_only`（拿掉或改掉东西的结构改动，slot 策略把它留给用户），写明这一项要用户本人确认或处理：本机模式给命令，服务器模式给确认页地址（`confirm_url`）；要说出是哪个事项，并写明 `reject`（冲突、已标记事项上不去掉东西的处理方式）这个连接照样能做；不建议重试；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot"；`saveslot.manage`："这项操作要管理这个租户的权限；重新授权也得不到" |
 | `rate_limited` | 多久后重试 |
 | `not_in_this_version` | "这个版本不支持 …"（例：HTTP 上 `mode: "job"`，MCP 没有这个参数），有替代做法时写出（"请拆成多批提交"）；`table_written`："budgets 已有写入，改时间类型只在从未写入的表上支持"；写入因带 `deletions` 被拒（它所见的版本早于列了这一行的删除事件）：列出这些删除，说重新读这一行、用读到的 `ver` 再写，并说撤回一项仍在宽限期内的删除会带回它去掉的内容、只在用户要求时做 |
 | `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"；`outdated` → "这台 saveslot 服务器比数据的存储格式旧，正在被换下，N 秒后重试"；`linked_unreachable` → "外部只读表的提供方暂时连不上，N 秒后重试"；`linked_not_configured` → "这个 saveslot 没有配置这里要用的外部只读表提供方，这张外部只读表在这里加不了也读不了"（一个都没配、已登记的表的提供方不再配置，两种都成立），写明重试没有用、要运行这个 saveslot 的人去配置（提供方名字写错是 `validation_failed` `link_provider_unknown`）；`linked_unsupported` → "外部只读表的提供方不支持这次调用"，写明重试没有用、要运行这个 saveslot 的人去升级。带 `retry_after` 时给出秒数，不带时写"稍后重试"，不重试的那两种除外 |
@@ -1064,7 +1064,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 |---|---|
 | `invalid_argument` | 400 |
 | `unauthenticated` | 401，带 `WWW-Authenticate`（见下） |
-| `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`all_slots`）时不带 `scope` |
+| `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`all_slots`、`saveslot.manage`）时不带 `scope` |
 | `unknown_table` / `unknown_field`、`not_found` | 404 |
 | `derived_readonly`、`revoked`、`read_first`、`schema_incompatible`、`draft_outdated`、`confirmation_mismatch`、`partially_shown`、`item_closed`、`preview_outdated`、`referenced`、`artifact_outdated` | 409 |
 | `handle_expired`、`lease_expired` | 410 |
