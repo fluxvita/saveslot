@@ -1,5 +1,15 @@
 # @fluxvita/saveslot-service
 
+## 0.5.4
+
+### Patch Changes
+
+- Updated dependencies [60dc762]
+  - @fluxvita/saveslot-kernel@0.5.4
+  - @fluxvita/saveslot-artifact@0.5.4
+  - @fluxvita/saveslot-contract@0.5.4
+  - @fluxvita/saveslot-contract-core@0.5.4
+
 ## 0.5.3
 
 ### Patch Changes
