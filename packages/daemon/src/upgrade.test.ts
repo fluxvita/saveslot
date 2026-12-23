@@ -204,6 +204,19 @@ describe("start", () => {
     expect(said("backup_differs")).toContain(`There is a backup at ${dir} already`);
     expect(said("backup_differs")).toContain("Move it to another place (do not delete it");
     expect(said("link")).toContain("There is a symbolic link");
+    // Without a backup the upgrade still needs its own space: said where space is the cause, or may be.
+    const space = "it still needs about three times the size of the data directory free";
+    for (const t of [
+      said("no_space"),
+      said("copy_failed", "ENOSPC"),
+      said("copy_failed", "EDQUOT"),
+      TEXTS.startUpgradeBackupFailed(),
+    ])
+      expect(t).toContain(space);
+    for (const t of [said("backup_differs"), said("link"), said("copy_failed", "EACCES")]) {
+      expect(t).toContain("--no-upgrade-backup");
+      expect(t).not.toContain(space);
+    }
     // A cause this version does not know: every cause, as the log names them.
     expect(said("other")).toBe(TEXTS.startUpgradeBackupFailed());
     expect(failedStart(h("format_too_old")).code).toBe(5);

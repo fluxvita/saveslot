@@ -39,6 +39,27 @@ export interface BackupFailure {
 const BACKUP_NO_SPACE =
   "Free disk space on the disk of the home, and of the data directory when it is elsewhere: the backup takes about as much as the data directory, and the upgrade needs about three times as much again while it runs. Then run saveslot start again. Files a crash or a full disk left in the data directory may hold part of the space: saveslot doctor says so, and how to reclaim them.";
 
+/**
+ * What starting without a backup saves, and what not: the space for the upgrade itself is checked
+ * all the same, so where space is, or may be, the cause, it is said.
+ */
+function withoutBackup(f: BackupFailure | undefined): string {
+  switch (f?.why) {
+    case "backup_differs":
+    case "link":
+      break;
+    case "copy_failed":
+      if (f.code === "ENOSPC" || f.code === "EDQUOT") return WITHOUT_BACKUP_SPACE;
+      break;
+    default:
+      return WITHOUT_BACKUP_SPACE;
+  }
+  return "To upgrade without a backup, run saveslot start --no-upgrade-backup; there is then no copy to go back to.";
+}
+
+const WITHOUT_BACKUP_SPACE =
+  "saveslot start --no-upgrade-backup upgrades without a backup, and then there is no copy to go back to; it still needs about three times the size of the data directory free.";
+
 /** The cause of a backup not made, and what to do; every cause when it is not known. */
 function backupCause(f: BackupFailure | undefined): string {
   switch (f?.why) {
@@ -367,7 +388,7 @@ export const TEXTS = {
    * to do. With the cause not known, each cause as the service log names it.
    */
   startUpgradeBackupFailed: (f?: BackupFailure) =>
-    `error: the saveslot service did not start (upgrade_failed): the backup made before the store's storage format is upgraded was not made. Nothing was upgraded, and your data was not changed. ${backupCause(f)} The service log is in run/saveslot.log under the home. To upgrade without a backup, run saveslot start --no-upgrade-backup; there is then no copy to go back to.`,
+    `error: the saveslot service did not start (upgrade_failed): the backup made before the store's storage format is upgraded was not made. Nothing was upgraded, and your data was not changed. ${backupCause(f)} The service log is in run/saveslot.log under the home. ${withoutBackup(f)}`,
   /** An upgrade that failed (02-architecture §8): what is left, and what to do. */
   startUpgradeFailed: (step: string | undefined) =>
     `error: the saveslot service did not start (upgrade_failed): upgrading the store's storage format failed${step !== undefined ? ` at step ${step}` : ""}. That step was undone; the steps before it stay done. The service log (run/saveslot.log under the home) gives the database's error code when the database refused the step (53100: the disk is full): deal with that (free disk space), then start again, and the upgrade goes on from that step. With no error code there, the step failed in saveslot itself: this version cannot upgrade the store; report it, and keep using the version that wrote the store, or go back to the backup made before the upgrade.`,
