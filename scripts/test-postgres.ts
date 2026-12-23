@@ -54,6 +54,9 @@ export const TESTED = [
   "packages/service/src/artifacts/reads.test.ts",
   "packages/service/src/artifacts/writes.test.ts",
   "packages/service/src/artifacts/affected.test.ts",
+  // Artifacts across a whole slot's deletion: the slot looked at in the transaction that writes.
+  "packages/service/src/artifacts/frozen.test.ts",
+  "packages/service/src/artifacts/frozen-races.test.ts",
   "packages/service/src/artifact-requests.test.ts",
   // A deletion's detail by another kind of item's ID: not found and not read, on the server mode's backend.
   "packages/service/src/deletion-detail-only.test.ts",
