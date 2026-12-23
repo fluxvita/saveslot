@@ -94,7 +94,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
       const e = await dropTenantDatabases(
         pg.cell,
         { tenantDatabase: tenant, database: tenant, staging },
-        () => true,
+        () => "same",
       ).catch((x: unknown) => x);
       expect((e as { sqlState?: unknown }).sqlState).toBe("55006");
       expect(outOfReach(e)).toBe(false);
@@ -112,21 +112,21 @@ describe.skipIf(cell === undefined)("against a server", () => {
     expect(
       await dropTenantDatabases(pg.cell, all, (server) => {
         asked.push(server);
-        return false;
+        return "other_server";
       }),
     ).toBe("other_server");
     expect(asked).toEqual([
       await new PostgresBackend({ cells: { main: pg.cell } }).clusterIdentity("main"),
     ]);
     expect(await exists(tenant)).toBe(true);
-    expect(await dropTenantDatabases(pg.cell, all, () => true)).toBe("dropped");
+    expect(await dropTenantDatabases(pg.cell, all, () => "same")).toBe("dropped");
     expect([
       await exists(staging),
       await exists(tenant),
       await exists(`${tenant}_reconcile`),
     ]).toEqual([false, false, false]);
     // Again, all gone: nothing to do.
-    expect(await dropTenantDatabases(pg.cell, all, () => true)).toBe("dropped");
+    expect(await dropTenantDatabases(pg.cell, all, () => "same")).toBe("dropped");
   }, 300_000);
 
   it("runs the instance's step, or says what it lacks", async () => {
@@ -138,9 +138,11 @@ describe.skipIf(cell === undefined)("against a server", () => {
       ).f;
     const before = await segment();
     // On a server that is not the one asked for, nothing is run.
-    expect(await instanceResidue(pg.cell, () => false)).toEqual({ otherServer: true });
+    expect(await instanceResidue(pg.cell, () => "identity_unreadable")).toEqual({
+      waits: "identity_unreadable",
+    });
     expect(await segment()).toBe(before);
-    const r = await instanceResidue(pg.cell, () => true);
+    const r = await instanceResidue(pg.cell, () => "same");
     const after = await segment();
     const wal = (await pg.admin("SELECT current_setting('wal_recycle') AS v")).rows[0] as {
       v: string;

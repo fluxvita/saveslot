@@ -558,7 +558,7 @@ export const tenantEntry = (r: TenantRow): TenantEntry => {
             ...(r.state === "purging" && r.deletion_server !== null
               ? { server: r.deletion_server }
               : {}),
-            ...(r.state === "purging" && r.deletion_waiting !== null
+            ...(r.state !== "unconfirmed" && r.deletion_waiting !== null
               ? { waiting: r.deletion_waiting }
               : {}),
           },

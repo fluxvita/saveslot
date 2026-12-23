@@ -1,5 +1,6 @@
 // PostgreSQL storage backend for the saveslot kernel (02-architecture §7, §8).
 export {
+  addressIdentity,
   BUILTIN_LOCALE,
   clusterIdentityOfStore,
   DATABASE_NAME,

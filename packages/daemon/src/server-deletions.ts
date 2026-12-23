@@ -16,6 +16,7 @@ import {
   type TenantPoolOptions,
 } from "@fluxvita/saveslot-service";
 import {
+  addressIdentity,
   clusterIdentityOfStore,
   dropTenantDatabases,
   instanceResidue,
@@ -45,8 +46,23 @@ export function cellDeletions(o: {
     if (cell !== config.cellName)
       throw new Error("the tenant's database is not in this server's cell");
   };
-  // Whether the connection ③ acts on is to the server ① recorded. None recorded: no server is it.
-  const is = (server: string | undefined) => (now: CellIdentity) => server === cellItem(now);
+  /**
+   * Whether `now`, a server a connection is on, is `recorded` (a `cellItem`), told apart as that one
+   * was: by its address, also when it gives its system identifier by now; by that identifier, not
+   * known when it does not give it.
+   */
+  const compare = (
+    recorded: string,
+    now: CellIdentity,
+  ): "same" | "other_server" | "identity_unreadable" => {
+    const byAddress = recorded.startsWith("url:");
+    if (!byAddress && now.by === "url") return "identity_unreadable";
+    const it = byAddress ? addressIdentity(config.cell) : now;
+    return recorded === cellItem(it) ? "same" : "other_server";
+  };
+  // For the connection ③ acts on, with the server ① recorded. None recorded: another.
+  const is = (server: string | undefined) => (now: CellIdentity) =>
+    server === undefined ? "other_server" : compare(server, now);
   return new TenantDeletions({
     db: o.db,
     holders: o.holders,
@@ -62,7 +78,8 @@ export function cellDeletions(o: {
         store === undefined
           ? await o.cellIdentity()
           : await clusterIdentityOfStore(store, config.cell);
-      return recorded === cellItem(now) ? recorded : undefined;
+      const on = compare(recorded, now);
+      return on === "same" ? { server: recorded } : on;
     },
     dropDatabases: async (entry, server) => {
       if (entry.ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");

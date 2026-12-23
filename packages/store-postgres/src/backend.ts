@@ -217,9 +217,14 @@ async function clusterIdentityFrom(
   } catch (e) {
     const refused = e instanceof Refused || e instanceof PostgresStoreError;
     if (!refused || !NO_SYSTEM_IDENTIFIER.has(e.sqlState)) throw e;
-    const maintenance = cell.maintenanceDatabase ?? "postgres";
-    return { by: "url", value: `${cell.host}:${cell.port ?? 5432}/${maintenance}` };
+    return addressIdentity(cell);
   }
+}
+
+/** A cell's cluster told apart by its address, whether or not it gives its system identifier. */
+export function addressIdentity(cell: PostgresCell): ClusterIdentity {
+  const maintenance = cell.maintenanceDatabase ?? "postgres";
+  return { by: "url", value: `${cell.host}:${cell.port ?? 5432}/${maintenance}` };
 }
 
 /** The cluster `store`, a tenant's storage in the cell, is on, asked of its own connection. */

@@ -64,24 +64,28 @@ export function tenantDatabases(o: TenantDrop): readonly string[] {
  * to act on. The cell's address can come to lead to another server (a name resolved anew, an
  * instance made again empty), where a database not there says nothing of the tenant's.
  */
-export type SameServer = (server: ClusterIdentity) => boolean;
+export type SameServer = (server: ClusterIdentity) => "same" | NotSame;
+
+/** Another server; or the one looked for is known by a system identifier this one does not give. */
+export type NotSame = "other_server" | "identity_unreadable";
 
 /**
  * Drops the tenant's databases on `cell` (`tenantDatabases`), each not there taken as dropped; on a
- * server that is not `same`, none (`other_server`). One still connected to (55006) or the cell out of reach fails, the ones before it dropped: the
+ * server that is not `same`, none, and why. One still connected to (55006) or the cell out of reach fails, the ones before it dropped: the
  * caller stays at this step and tries again.
  */
 export async function dropTenantDatabases(
   cell: PostgresCell,
   o: TenantDrop,
   same: SameServer,
-): Promise<"dropped" | "other_server"> {
+): Promise<"dropped" | NotSame> {
   const names = tenantDatabases(o);
   // The process's one connection for drops to the maintenance database (./maintenance.ts).
   return withDropTurn(async () => {
     const c = await Connection.connect(cell, cell.maintenanceDatabase ?? "postgres");
     try {
-      if (!same(await clusterIdentityOn(c, cell))) return "other_server";
+      const on = same(await clusterIdentityOn(c, cell));
+      if (on !== "same") return on;
       for (const n of names) await c.run(`DROP DATABASE IF EXISTS "${n}"`);
       return "dropped";
     } finally {
@@ -107,12 +111,13 @@ export async function instanceResidue(
 ): Promise<
   | { readonly done: true }
   | { readonly missing: readonly InstanceResidueGrant[] }
-  | { readonly otherServer: true }
+  | { readonly waits: NotSame }
 > {
   return withDropTurn(async () => {
     const c = await Connection.connect(cell, cell.maintenanceDatabase ?? "postgres");
     try {
-      if (!same(await clusterIdentityOn(c, cell))) return { otherServer: true };
+      const on = same(await clusterIdentityOn(c, cell));
+      if (on !== "same") return { waits: on };
       const r = (
         await c.run(
           `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)

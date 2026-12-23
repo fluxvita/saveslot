@@ -52,11 +52,14 @@ export interface TenantEntry {
 export type UnconfirmedReason = "freeze_missing" | "database_missing" | "withdrawal_pending";
 
 /**
- * Why a deletion past ① waits at ③ (02-architecture §9 «Deleting a whole tenant (server mode)»):
- * - `other_server`: the cell is on another server than the one its databases were on;
- * - `declared_missing`: there too, and the operator declared that server gone (`--database-missing`).
+ * Why a deletion waits at ① or ③ for something its next round alone does not bring (02-architecture
+ * §9 «Deleting a whole tenant (server mode)»):
+ * - `other_server`: the cell is on another server than the one recorded (by the deployment, for ①;
+ *   on the directory row by ①, for ③);
+ * - `identity_unreadable`: that one is recorded by its system identifier, which saveslot's role may
+ *   not read now.
  */
-export type DeletionWaiting = "other_server" | "declared_missing";
+export type DeletionWaiting = "other_server" | "identity_unreadable";
 
 /**
  * A whole tenant's deletion as its directory row records it (02-architecture §5 `tenants`):
@@ -76,7 +79,7 @@ export interface TenantDeletion {
   readonly reason?: UnconfirmedReason;
   /** `purging` only: the server its databases were on at ①, told apart as `cellItem`. */
   readonly server?: string;
-  /** `purging` only: why ③ waits, and not for its next round only. */
+  /** Why ① or ③ waits, and not for its next round only. */
   readonly waiting?: DeletionWaiting;
 }
 

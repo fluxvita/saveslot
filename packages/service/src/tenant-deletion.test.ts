@@ -19,7 +19,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { oneTransaction } from "../../test-backend/src/one-transaction.fixture.ts";
 import { recordedCellItem } from "./config-fingerprint.ts";
-import { isFrozen, type TenantEntry, type TenantId } from "./control-plane.ts";
+import {
+  type DeletionWaiting,
+  isFrozen,
+  type TenantEntry,
+  type TenantId,
+} from "./control-plane.ts";
 import { initExternalLogin } from "./external-identity.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import { addLocalUser, initLocalAccounts, type LocalAccounts } from "./local-accounts.ts";
@@ -132,6 +137,8 @@ interface Cell {
   residue?: { done: true } | { missing: readonly string[] };
   /** The step that finds itself on another server than the one ① recorded. */
   elsewhere?: "drop" | "residue";
+  /** Why ① cannot say it is on the recorded server. */
+  unknown?: DeletionWaiting;
   /** The server each step was given to compare with. */
   asked?: (string | undefined)[];
 }
@@ -153,7 +160,8 @@ function deletions(
     // Reads what is recorded, as the server does; a read it may not make here fails, and says no.
     recordedServer: async (c, { tx } = {}) => {
       await recordedCellItem(db, tx);
-      return c === CELL || c === "cell_b" ? SERVER : undefined;
+      if (cell.unknown !== undefined) return cell.unknown;
+      return c === CELL || c === "cell_b" ? { server: SERVER } : undefined;
     },
     dropDatabases: async (e, server) => {
       cell.asked?.push(server);
@@ -164,7 +172,7 @@ function deletions(
     },
     instanceResidue: async (_, server) => {
       cell.asked?.push(server);
-      if (cell.elsewhere === "residue") return { otherServer: true };
+      if (cell.elsewhere === "residue") return { waits: "other_server" };
       cell.residues++;
       return cell.residue ?? { done: true };
     },
@@ -584,66 +592,89 @@ describe("the list of deletions", () => {
   );
 });
 
-describe("a deletion past ① whose cell is on another server", () => {
-  const waiting = async () => {
-    const a = await account();
-    const cell: Cell = { dropped: [], residues: 0, elsewhere: "drop" };
-    const d = deletions(cell);
-    const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
-    if (s.kind === "no_tenant") throw new Error("a tenant");
-    expect(await d.carryOut(a.tenant)).toBe("retry");
-    const again = (databaseMissing: boolean) =>
-      d.start({ tenant: a.tenant }, { graceS: 0, databaseMissing });
-    return { a, cell, d, deletion: s.deletion, again };
-  };
-
+describe("a deletion due whose server cannot be known at ①", () => {
   it(
-    "ends once the operator declares that server gone, the receipt saying it was declared, nothing dropped or cleaned",
+    "says why, on the row and once a day in the log, still to be withdrawn; goes on once it can be, and leaves nothing of it",
     async () => {
-      const { a, cell, d, deletion, again } = await waiting();
-      expect(await again(false)).toMatchObject({ kind: "in_progress", deletion });
-      expect(await d.carryOut(a.tenant)).toBe("retry");
-      expect(await again(true)).toMatchObject({ kind: "declared", deletion });
-      expect(await d.status(deletion)).toMatchObject({ waiting: "declared_missing" });
-      expect(await again(true)).toMatchObject({ kind: "in_progress", deletion });
-      expect(await d.carryOut(a.tenant)).toMatchObject({ residue: "declared_missing" });
-      expect(await d.status(deletion)).toMatchObject({
-        state: "completed",
-        residue: "declared_missing",
-      });
-      expect(cell).toMatchObject({ dropped: [], residues: 0 });
-      expect(await rowOf(a.tenant)).toBeUndefined();
+      for (const open of [true, false]) {
+        const cell: Cell = { dropped: [], residues: 0 };
+        const d = deletions(cell);
+        const begin = async () => {
+          const a = await account();
+          const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+          if (s.kind === "no_tenant") throw new Error("a tenant");
+          return { a, deletion: s.deletion };
+        };
+        const [one, two] = [await begin(), await begin()];
+        const waits = async (x: typeof one) =>
+          (
+            await control.read((tx) =>
+              tx.query<{ w: string | null }>(
+                "SELECT deletion_waiting AS w FROM tenants WHERE id = $1",
+                [x.a.tenant],
+              ),
+            )
+          ).rows[0]?.w;
+        // Its storage open there, or no database of that name.
+        if (!open) for (const x of [one, two]) missing.add(dbOf(x.a.entry));
+        try {
+          const told: ScanEvent[] = [];
+          for (const why of ["other_server", "identity_unreadable"] as const) {
+            cell.unknown = why;
+            for (const x of [one, two]) {
+              expect(await d.carryOut(x.a.tenant), why).toBe("retry");
+              expect(await d.status(x.deletion), why).toMatchObject({
+                state: "deleting",
+                waiting: why,
+              });
+            }
+          }
+          for (let i = 0; i < 2; i++)
+            await d.scan(
+              (e) => {
+                if (e.tenant === one.a.tenant) told.push(e);
+              },
+              () => {},
+            );
+          expect(told).toEqual([
+            {
+              kind: "waiting",
+              tenant: one.a.tenant,
+              deletion: one.deletion,
+              why: "identity_unreadable",
+            },
+          ]);
+        } finally {
+          for (const x of [one, two]) missing.delete(dbOf(x.a.entry));
+          delete cell.unknown;
+        }
+        expect(await d.withdraw(two.deletion)).toMatchObject({ kind: "withdrawn" });
+        expect(await waits(two)).toBeNull();
+        cell.dropFails = Object.assign(new Error("in use"), { sqlState: "55006" });
+        expect(await d.carryOut(one.a.tenant)).toBe("retry");
+        expect(await d.status(one.deletion)).toMatchObject({ state: "purging" });
+        expect(await waits(one)).toBeNull();
+        delete cell.dropFails;
+        expect(await d.carryOut(one.a.tenant)).toMatchObject({ residue: "done" });
+      }
     },
     T,
   );
 
   it(
-    "declared gone, and the cell on that server after all: dropped there as any other",
-    async () => {
-      const { a, cell, d, deletion, again } = await waiting();
-      expect(await again(true)).toMatchObject({ kind: "declared" });
-      delete cell.elsewhere;
-      expect(await d.carryOut(a.tenant)).toMatchObject({ residue: "done" });
-      expect(cell).toMatchObject({ dropped: [dbOf(a.entry)], residues: 1 });
-      expect(await d.status(deletion)).toMatchObject({ residue: "done" });
-    },
-    T,
-  );
-
-  it(
-    "is not declared while it waits for something else",
+    "not due yet: nothing said",
     async () => {
       const a = await account();
-      const cell: Cell = { dropped: [], residues: 0 };
-      cell.dropFails = Object.assign(new Error("in use"), { sqlState: "55006" });
-      const d = deletions(cell);
-      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      const d = deletions({ dropped: [], residues: 0, unknown: "other_server" });
+      const s = await d.start({ tenant: a.tenant }, { graceS: 3600 });
       if (s.kind === "no_tenant") throw new Error("a tenant");
-      expect(await d.carryOut(a.tenant)).toBe("retry");
-      expect(
-        await d.start({ tenant: a.tenant }, { graceS: 0, databaseMissing: true }),
-      ).toMatchObject({ kind: "in_progress" });
-      expect(await d.status(s.deletion)).not.toHaveProperty("waiting");
+      missing.add(dbOf(a.entry));
+      try {
+        await d.carryOut(a.tenant);
+        expect(await d.status(s.deletion)).not.toHaveProperty("waiting");
+      } finally {
+        missing.delete(dbOf(a.entry));
+      }
     },
     T,
   );

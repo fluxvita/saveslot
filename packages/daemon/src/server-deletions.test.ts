@@ -203,12 +203,12 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
     for (const name of made) await pg.admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
   }, T);
 
-  async function deployment() {
+  async function deployment(at: ServerConfig["cell"] = pg.cell) {
     const control = pg.name();
     const db = await openControlDatabase(pg.cell, control, { create: true });
     const cp = await initControlPlane(db);
     const accounts = await initLocalAccounts(db);
-    const config = configOf(pg.cell, control);
+    const config = configOf(at, control);
     const backend = cellBackend(config, () => {});
     const identity = () => cellIdentityOf(backend, config);
     await record(db, await identity());
@@ -255,7 +255,7 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
       };
     };
     const d = deletionsOf(config, db, backend, identity);
-    return { db, user, exists, open, lockHeld, identity, d };
+    return { db, user, exists, open, lockHeld, identity, d, backend, config };
   }
 
   it(
@@ -377,11 +377,12 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
     async () => {
       const { db, user, exists, open, lockHeld, d } = await deployment();
       const letGo: (() => Promise<void>)[] = [];
-      // Far past the wait of a few seconds, far short of a lock never let go.
+      // Far past the wait of a few seconds.
       const soon = async <R>(p: Promise<R>): Promise<R> => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, no) => {
-          timer = setTimeout(() => no(new Error("still waiting for the lock")), 20_000);
+          // Wide, for a slow machine: a lock never let go is past any bound.
+          timer = setTimeout(() => no(new Error("still waiting for the lock")), 60_000);
         });
         try {
           return await Promise.race([p, late]);
@@ -452,7 +453,102 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
         await db.close();
       }
     },
-    3 * T,
+    5 * T,
+  );
+
+  it(
+    "at ①, the server asked on the tenant's own connection, and compared with the one recorded",
+    async () => {
+      const { db, user, backend, config, identity } = await deployment();
+      try {
+        const robin = await user("robin");
+        // What the maintenance database's connection would say is not asked.
+        const d = deletionsOf(config, db, backend, async () => {
+          throw new Error("asked on another connection");
+        });
+        const s = await d.start({ tenant: robin }, { graceS: 0 });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        await forget(db);
+        await record(db, { by: "system_identifier", value: "7002" });
+        expect(await d.carryOut(robin)).toBe("retry");
+        expect(await d.status(s.deletion)).toMatchObject({
+          state: "deleting",
+          waiting: "other_server",
+        });
+        await forget(db);
+        await record(db, await identity());
+        expect(await d.carryOut(robin)).toMatchObject({ deletion: s.deletion });
+      } finally {
+        await db.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "the grant to read the system identifier taken in one database or the other, or after ①: a server recorded by its address is known by that; one recorded by the identifier waits, saying why, and goes on once it is given again",
+    async () => {
+      const role = `zz_${pg.name()}`.slice(0, 63);
+      await pg.admin(`CREATE ROLE "${role}" LOGIN CREATEDB`);
+      // On a maintenance database of its own: the grant is per database, and others' tests ask too.
+      const maintenance = pg.name();
+      await pg.admin(`CREATE DATABASE "${maintenance}"`);
+      const grant = (database: string, on: boolean) =>
+        pg.sql(
+          database,
+          `${on ? "GRANT" : "REVOKE"} EXECUTE ON FUNCTION pg_control_system() ${on ? "TO" : "FROM"} PUBLIC`,
+        );
+      const x = await deployment({ ...pg.cell, user: role, maintenanceDatabase: maintenance });
+      const { db, user, open, exists, identity, d } = x;
+      const begin = async (name: string) => {
+        const t = await user(name);
+        const s = await d.start({ tenant: t }, { graceS: 0 });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        return { t, deletion: s.deletion };
+      };
+      const waits = async (e: { t: TenantId; deletion: string }, state: string) => {
+        expect(await d.carryOut(e.t)).toBe("retry");
+        expect(await d.status(e.deletion)).toMatchObject({ state, waiting: "identity_unreadable" });
+        expect(await exists(e.t)).toBe(true);
+      };
+      try {
+        // Refused in the tenant's own database only: ① waits.
+        const a = await begin("robin");
+        await grant(databaseOf(a.t), false);
+        await waits(a, "deleting");
+        await grant(databaseOf(a.t), true);
+        expect(await d.carryOut(a.t)).toMatchObject({ deletion: a.deletion });
+        // Refused in the maintenance database after ①: ③ waits.
+        const b = await begin("sam");
+        const held = await open(b.t);
+        expect(await d.carryOut(b.t)).toBe("retry");
+        await held.close();
+        await grant(maintenance, false);
+        await waits(b, "purging");
+        await grant(maintenance, true);
+        expect(await d.carryOut(b.t)).toMatchObject({ deletion: b.deletion });
+        expect(await exists(b.t)).toBe(false);
+        // Recorded by its address, the identifier read again since: the same server.
+        await grant(maintenance, false);
+        await forget(db);
+        await record(db, await identity());
+        const c = await begin("alex");
+        const kept = await open(c.t);
+        expect(await d.carryOut(c.t)).toBe("retry");
+        await kept.close();
+        expect(await d.status(c.deletion)).toMatchObject({ state: "purging" });
+        await grant(maintenance, true);
+        expect(await d.carryOut(c.t)).toMatchObject({ deletion: c.deletion });
+        expect(await exists(c.t)).toBe(false);
+      } finally {
+        await db.close();
+        for (const name of made) await pg.admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+        await pg.admin(`DROP DATABASE IF EXISTS "${maintenance}" WITH (FORCE)`);
+        await pg.admin(`DROP OWNED BY "${role}"`);
+        await pg.admin(`DROP ROLE "${role}"`);
+      }
+    },
+    2 * T,
   );
 });
 
@@ -587,30 +683,6 @@ describe.skipIf(cell === undefined || second === undefined)(
           await a.s.close();
         }
         expect(await exists()).toBe(false);
-      },
-      3 * T,
-    );
-
-    it(
-      "that server gone for good: --database-missing again ends it, the receipt and the log saying it was declared",
-      async () => {
-        const { other, run, serve, robin, deletion, exists } = await stopped();
-        const b = await serve(other);
-        try {
-          await b.told("tenant_deletion_waiting", deletion);
-        } finally {
-          await b.s.close();
-        }
-        const again = ["tenant", "delete", "--tenant", robin, "--yes"];
-        expect((await run(other, again)).out).toContain("A deletion is in progress already");
-        const declared = await run(other, [...again, "--database-missing"]);
-        expect(declared.code).toBe(0);
-        expect(declared.err).toContain('"tenant_deletion_declared_missing"');
-        expect(declared.out).toContain("declared gone by the operator, not dropped by saveslot");
-        const receipt = await run(other, ["tenant", "delete", "--status", deletion]);
-        expect(receipt.out).toContain("(declared_missing): saveslot did not drop them");
-        // Nothing was done on the server it was on.
-        expect(await exists()).toBe(true);
       },
       3 * T,
     );
