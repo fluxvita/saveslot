@@ -9,6 +9,8 @@
 // hand: a write in its slot makes one evaluation, sent with the `etag`, at the 30 seconds' mark
 // after the page's last one, and the writes of the next 2 seconds join one more (02-sessions
 // «Joining entries»).
+// Then several pages of the viewer: those showing the same Artifact and parameters make one
+// evaluation (../src/evaluation-share.ts), and one of a newer revision reads the Artifact again.
 // Runs where Chromium is installed (`pnpm --filter @fluxvita/saveslot-ui exec playwright install
 // chromium`); skipped elsewhere unless SAVESLOT_TEST_BROWSER_REQUIRED=1, as in CI, which fails.
 
@@ -18,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ActivityEntry } from "@fluxvita/saveslot-contract";
-import { type Browser, chromium, type Page } from "playwright";
+import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -38,6 +40,8 @@ const ARTIFACT = `ar_${"A".repeat(16)}`;
 
 // biome-ignore lint/suspicious/noExplicitAny: the page's globals
 declare const window: any;
+// biome-ignore lint/suspicious/noExplicitAny: the page's globals
+declare const document: any;
 
 interface Probe {
   start: { seq: number; restore_count: number } | null | undefined;
@@ -63,8 +67,9 @@ let skip = false;
 const files = new Set<string>();
 const store = createMockStore();
 const scenario: MockScenario = { mode: "local", state: "ok", store };
-/** The evaluations asked of the mock: when (by the page's clock, ms) and with what `If-None-Match`. */
+/** The evaluations asked of the mock, each its `If-None-Match` and, at the same place, its body. */
 const evaluations: Array<string | undefined> = [];
+const bodies: string[] = [];
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((n) => {
@@ -113,12 +118,16 @@ beforeAll(async () => {
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(req.headers))
           if (typeof v === "string") headers[k.toLowerCase()] = v;
-        if (/\/evaluate$/.test(path)) evaluations.push(headers["if-none-match"]);
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (/\/evaluate$/.test(path)) {
+          evaluations.push(headers["if-none-match"]);
+          bodies.push(body);
+        }
         const a = await handleMock(scenario, {
           method: req.method ?? "GET",
           url,
           headers,
-          body: Buffer.concat(chunks).toString("utf8"),
+          body,
           signal: gone.signal,
         });
         if (res.writableEnded || res.destroyed) return;
@@ -299,6 +308,169 @@ describe("the activity hub in a browser", () => {
       );
       await page.clock.runFor(120_000);
       expect(evaluations).toEqual([etag, etag2]);
+      expect(errors).toEqual([]);
+      await context.close();
+    },
+    T,
+  );
+
+  /** Opens the mock's Artifact in a new page of the context, and waits for its first evaluation. */
+  const openArtifact = async (context: BrowserContext, errors: string[], preset = "") => {
+    const page = await context.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${origin}/artifacts/${ARTIFACT}#code=browser-test`);
+    await page.locator(".wv-detail-title").waitFor({ timeout: 30_000 });
+    if (preset !== "") {
+      const asked = evaluations.length;
+      await page.locator("select.wv-param-select").first().selectOption(preset);
+      await until(
+        "the evaluation with the preset",
+        () => evaluations.length,
+        (n) => n > asked,
+      );
+    }
+    return page;
+  };
+  const setHidden = (page: Page, hidden: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => (h ? "hidden" : "visible"),
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  const asOf = (page: Page) => page.locator(".wv-freshness-meta").first().textContent();
+
+  it(
+    "pages showing the same Artifact and parameters make one evaluation, and all show it",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      scenario.store = createMockStore();
+      const appStore = scenario.store;
+      const context = await (browser as Browser).newContext();
+      await context.clock.install();
+      const errors: string[] = [];
+      const same = [
+        await openArtifact(context, errors),
+        await openArtifact(context, errors),
+        await openArtifact(context, errors),
+      ];
+      await openArtifact(context, errors, "last_month");
+      await until(
+        "one waiter",
+        () => appStore.activity.waiting,
+        (n) => n === 1,
+      );
+      const background = same[1] as Page;
+      await setHidden(background, true);
+      const before = await Promise.all(same.map(asOf));
+      evaluations.length = 0;
+      bodies.length = 0;
+
+      // Far from the hour's check and from the 30 seconds after the opening evaluations.
+      await context.clock.runFor(60_000);
+      expect(evaluations).toEqual([]);
+      appendMockActivity(appStore, {
+        slot_id: SLOT,
+        tables: [{ table_id: TABLE }],
+        at: "2026-12-20T03:04:05.000Z",
+      });
+      await until(
+        "the poll heard the write",
+        () => appStore.activity.calls.at(-1),
+        (c) => c?.includes("after=101") === true,
+      );
+      // Given to every page over the channel before their clocks move.
+      await new Promise((r) => setTimeout(r, 300));
+      await context.clock.runFor(3_000);
+      // One for the three pages with the default, one for the page with another period.
+      await until(
+        "the evaluations",
+        () => evaluations.length,
+        (n) => n >= 2,
+      );
+      for (const [i, page] of same.entries())
+        await until(
+          `page ${i} shows the new evaluation`,
+          () => asOf(page),
+          (t) => t !== before[i],
+        );
+      expect(new Set(await Promise.all(same.map(asOf))).size).toBe(1);
+      await context.clock.runFor(120_000);
+      await setHidden(background, false);
+      await context.clock.runFor(60_000);
+      expect(bodies.filter((b) => b.includes("last_month"))).toHaveLength(1);
+      expect(evaluations).toHaveLength(2);
+      expect(evaluations.every((e) => e !== undefined)).toBe(true);
+
+      // A page of the three is closed: another of those showing the same evaluates. Each group sends
+      // the `etag` of its own parameters: no page took a result of the other's.
+      await (same.shift() as Page).close();
+      await until(
+        "one waiter after closing",
+        () => appStore.activity.waiting,
+        (n) => n === 1,
+      );
+      appendMockActivity(appStore, { slot_id: SLOT, tables: [{ table_id: TABLE }] });
+      await until(
+        "the poll heard the second write",
+        () => appStore.activity.calls.at(-1),
+        (c) => c?.includes("after=102") === true,
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      await context.clock.runFor(3_000);
+      await until(
+        "one more evaluation for each",
+        () => evaluations.length,
+        (n) => n >= 4,
+      );
+      await context.clock.runFor(60_000);
+      expect(evaluations).toHaveLength(4);
+      for (const i of [2, 3])
+        expect(evaluations[i]?.includes("last_month"), `evaluation ${i}`).toBe(
+          bodies[i]?.includes("last_month"),
+        );
+      expect(bodies.slice(2).filter((b) => b.includes("last_month"))).toHaveLength(1);
+      expect(errors).toEqual([]);
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "an evaluation of a newer revision makes the page read the Artifact again",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      scenario.store = createMockStore();
+      const appStore = scenario.store;
+      const context = await (browser as Browser).newContext();
+      await context.clock.install();
+      const errors: string[] = [];
+      const page = await openArtifact(context, errors);
+      await until(
+        "the page polling",
+        () => appStore.activity.waiting,
+        (n) => n === 1,
+      );
+      const art = appStore.artifacts.find((a) => a.summary.id === ARTIFACT);
+      if (art?.evaluation === undefined) throw new Error("no such Artifact in the mock");
+      art.summary.rev += 1;
+      art.evaluation.rev = art.summary.rev;
+      (art.spec as Record<string, unknown>)["title"] = "Renamed by another client";
+      await context.clock.runFor(60_000);
+      expect(await page.locator(".wv-detail-title").textContent()).not.toContain("Renamed");
+      appendMockActivity(appStore, { slot_id: SLOT, tables: [{ table_id: TABLE }] });
+      await until(
+        "the poll heard the write",
+        () => appStore.activity.calls.at(-1),
+        (c) => c?.includes("after=101") === true,
+      );
+      await context.clock.runFor(3_000);
+      await until(
+        "the new title",
+        () => page.locator(".wv-detail-title").textContent(),
+        (t) => t === "Renamed by another client",
+      );
       expect(errors).toEqual([]);
       await context.close();
     },

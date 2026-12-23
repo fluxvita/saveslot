@@ -204,7 +204,10 @@ export class ActivityHub {
           .request(ACTIVITY_LOCK, { signal: run.abort.signal }, () => this.#lead(run))
           .catch(() => {});
       })
-      .catch(() => {});
+      .catch(() => {
+        // The browser refuses locks here (storage blocked): this page polls on its own.
+        if (run.role === "pending") void this.#lead(run);
+      });
     return run;
   }
 
@@ -348,6 +351,8 @@ export class ActivityHub {
     run.role = "leader";
     run.setRoleKnown();
     let backoff = BACKOFF_FIRST_MS;
+    /** The poll before was answered 410: a second in a row waits, so as not to spin. */
+    let expired = false;
     while (!run.stopped) {
       const from = run.position;
       const began = Date.now();
@@ -359,6 +364,7 @@ export class ActivityHub {
         });
         if (run.stopped) return;
         backoff = BACKOFF_FIRST_MS;
+        expired = false;
         this.#heard(run, r.next_position);
         if (r.entries.length > 0) {
           this.#post(run, { t: "entries", entries: r.entries, position: r.next_position });
@@ -377,10 +383,16 @@ export class ActivityHub {
         }
         const current = e instanceof WebError ? e.body?.error["current"] : undefined;
         if (e instanceof WebError && e.code === "handle_expired" && isPosition(current)) {
-          backoff = BACKOFF_FIRST_MS;
           this.#heard(run, current);
           this.#post(run, { t: "restored", position: current });
           this.#restored();
+          if (!expired) {
+            expired = true;
+            backoff = BACKOFF_FIRST_MS;
+            continue;
+          }
+          await this.#pause(run, backoff);
+          backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
           continue;
         }
         // A start with no position: those waiting go on without one, and resync once there is.
@@ -396,20 +408,27 @@ export class ActivityHub {
   }
 }
 
+/** The browser's Web Locks and a way to open one of its channels, where it has them. */
+export function browserSharing(name: string): {
+  locks: LocksLike | undefined;
+  channel: (() => ChannelLike) | undefined;
+} {
+  const nav = (globalThis as { navigator?: { locks?: LocksLike } }).navigator;
+  const Channel = (
+    globalThis as unknown as { BroadcastChannel?: new (name: string) => ChannelLike }
+  ).BroadcastChannel;
+  return {
+    locks: nav?.locks,
+    channel: Channel !== undefined ? () => new Channel(name) : undefined,
+  };
+}
+
 let shared: { source: ActivitySource; hub: ActivityHub } | undefined;
 
 /** This page's hub for a client, with the browser's locks and channel where it has them. */
 export function activityHubFor(source: ActivitySource): ActivityHub {
   if (shared?.source === source) return shared.hub;
-  const nav = (globalThis as { navigator?: { locks?: LocksLike } }).navigator;
-  const Channel = (
-    globalThis as unknown as { BroadcastChannel?: new (name: string) => ChannelLike }
-  ).BroadcastChannel;
-  const hub = new ActivityHub({
-    source,
-    locks: nav?.locks,
-    channel: Channel !== undefined ? () => new Channel(ACTIVITY_LOCK) : undefined,
-  });
+  const hub = new ActivityHub({ source, ...browserSharing(ACTIVITY_LOCK) });
   shared = { source, hub };
   return hub;
 }

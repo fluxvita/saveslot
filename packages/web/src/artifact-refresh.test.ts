@@ -153,6 +153,27 @@ describe("RefreshScheduler", () => {
     expect(calls).toEqual([62_000, 74_000]);
   });
 
+  it("refused, but another evaluation sent meanwhile has the entries: none is made for them", async () => {
+    const s = opened();
+    await vi.advanceTimersByTimeAsync(60_000);
+    outcomes.push({ kind: "limited", retryAfter: 1 });
+    holdNext = true;
+    s.offer([entry("write", [T_A])]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toEqual([62_000]);
+    s.evaluated(Date.now());
+    release?.();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(calls).toEqual([62_000]);
+    // The next entry waits 30 seconds from that evaluation, not from the one before it.
+    s.evaluated(Date.now());
+    s.offer([entry("write", [T_A])]);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(calls).toEqual([62_000]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toEqual([62_000, 692_000]);
+  });
+
   it("entries that arrive while an evaluation is in flight make one more, 30 seconds after it", async () => {
     const s = opened();
     await vi.advanceTimersByTimeAsync(60_000);

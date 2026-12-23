@@ -125,8 +125,9 @@ export class RefreshScheduler {
   }
 
   /**
-   * The page evaluated by itself (opening, a parameter, the refresh button), sent at `startedAt`:
-   * entries that arrived before it are in its result.
+   * An evaluation the scheduler did not ask for: the page's own (opening, a parameter, the refresh
+   * button), or another page's of the same Artifact and parameters (./evaluation-share.ts). Sent
+   * at `startedAt`: entries that arrived before it are in its result.
    */
   evaluated(startedAt: number): void {
     this.#lastEvalAt = Math.max(this.#lastEvalAt ?? startedAt, startedAt);
@@ -201,9 +202,10 @@ export class RefreshScheduler {
       this.dispose();
       return;
     }
-    // Not made: the entries it was for wait again, together with those that arrived meanwhile.
+    // Not made: the entries it was for wait again, together with those that arrived meanwhile,
+    // unless another evaluation sent since has them.
     const keep = () => {
-      if (since !== undefined)
+      if (since !== undefined && since > (this.#lastEvalAt ?? Number.NEGATIVE_INFINITY))
         this.#pendingSince = Math.min(since, this.#pendingSince ?? Number.POSITIVE_INFINITY);
     };
     if (outcome.kind === "limited") {
@@ -211,7 +213,7 @@ export class RefreshScheduler {
       this.#blockedUntil = Math.max(this.#blockedUntil, startedAt + outcome.retryAfter * 1000);
     } else {
       if (outcome.kind === "failed") keep();
-      this.#lastEvalAt = startedAt;
+      this.#lastEvalAt = Math.max(this.#lastEvalAt ?? startedAt, startedAt);
     }
     this.#reschedule();
   }

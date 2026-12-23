@@ -210,6 +210,29 @@ describe("ActivityHub, one page", () => {
     sub.unsubscribe();
   });
 
+  it("410 again and again: the second in a row waits, and longer each time", async () => {
+    const { source, calls } = controlled();
+    new ActivityHub({ source }).subscribe(recorder().listener);
+    await flush();
+    calls[0]?.answer(page(9));
+    await flush();
+    const expired = () =>
+      webError(410, "handle_expired", { reason: "restored", current: pos(4, 1) });
+    calls[1]?.fail(expired());
+    await flush();
+    expect(calls).toHaveLength(3);
+    calls[2]?.fail(expired());
+    await vi.advanceTimersByTimeAsync(999);
+    expect(calls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(4);
+    calls[3]?.fail(expired());
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(calls).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(5);
+  });
+
   it("on 410 restored, the position becomes `current` and the listeners resync", async () => {
     const { source, calls } = controlled();
     const hub = new ActivityHub({ source });
@@ -399,6 +422,19 @@ describe("ActivityHub, the pages of one browser", () => {
     a.calls[1]?.fail(webError(410, "handle_expired", { reason: "restored", current: pos(3, 1) }));
     await flush();
     expect(rb.heard).toEqual(["resync"]);
+  });
+
+  it("where the browser refuses the lock, the page polls on its own", async () => {
+    const { source, calls } = controlled();
+    const locks: LocksLike = {
+      request: () => Promise.reject(new DOMException("denied", "SecurityError")),
+    };
+    const hub = new ActivityHub({ source, locks, channel: fakeBrowser().channel });
+    const sub = hub.subscribe(recorder().listener);
+    await flush();
+    calls[0]?.answer(page(7));
+    expect(await sub.start).toEqual(pos(7));
+    expect(hub.role).toBe("leader");
   });
 
   it("without a channel, each page polls on its own", async () => {

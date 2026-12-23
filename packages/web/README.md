@@ -90,9 +90,10 @@ May still change, while `13-web-viewer/` is under review: `WebSession`'s fields,
 
 ## Refreshing with the data
 
-An open Artifact page refreshes from `activity` (02-sessions §3.1), in two parts:
+An open Artifact page refreshes from `activity` (02-sessions §3.1), in three parts:
 
 - `src/activity-hub.ts`: the browser's one long poll. A Web Lock picks the page that polls; a `BroadcastChannel` carries its entries, its position, a restore and a 401 to the other pages, and when it closes another page takes over from the last position it sent. Where either is missing, each page polls on its own. `src/activity-hub.browser.test.ts` holds the takeover in Chromium.
+- `src/evaluation-share.ts`: one evaluation for the pages showing the same Artifact with the same parameters. A Web Lock picks the page that evaluates, and a `BroadcastChannel` gives its result, or its refusal, to the others, which count it as their own.
 - `src/artifact-refresh.ts`: which entries concern an Artifact (its slot; the tables of its last evaluation, or any write of the slot when it named none; schema changes, slot changes and deletions there), and when the one evaluation they ask for is made (2 seconds after the first, 30 seconds after the last evaluation, after `retry_after`; nothing in the background or under a drawer; the hourly check only in the foreground).
 
 ## Layout
@@ -106,7 +107,7 @@ An open Artifact page refreshes from `activity` (02-sessions §3.1), in two part
 | `@fluxvita/saveslot-ui` | The 16-block Artifact renderer (`ArtifactBlocks`), lazy ECharts 6 chunk (`ChartBlocks`, `echarts-setup`), pure palette/axis/escape helpers (`chart-theme`), native charts (`NativeChartBlocks`), data blocks (`DataBlocks`), and `StateParts`, in `packages/ui/src/blocks/` |
 | `src/i18n.ts` | The viewer's own texts; the components' texts, value formatting and `marks_summary` helpers come from `@fluxvita/saveslot-ui/i18n`, which it re-exports. The JSON Patch builders for layout edits are `@fluxvita/saveslot-ui/layout-patch` (their test stays here, `src/layout-patch.test.ts`) |
 | `src/client.ts`, `src/session.ts` | The client of `/web/…` and the `/web`-only types |
-| `src/activity-hub.ts`, `src/artifact-refresh.ts` | Refreshing with the data (above) |
+| `src/activity-hub.ts`, `src/evaluation-share.ts`, `src/artifact-refresh.ts` | Refreshing with the data (above) |
 | `src/mock/` | The mock of `/web/…` the dev server serves, and its fixtures |
 | `browser/` | The page `src/activity-hub.browser.test.ts` loads in Chromium |
 | `src/csp.ts` | The check of built pages for inline code |
