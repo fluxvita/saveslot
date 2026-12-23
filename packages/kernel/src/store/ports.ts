@@ -211,7 +211,7 @@ export interface TenantStore {
   /**
    * A write transaction for the read records only (`read_log`, `read_log_rows`, `last_read`), and
    * for nothing else: it takes no tenant lock and checks no seal, so it neither waits for the
-   * tenant's writes nor makes them wait; it checks the storage format as a read does
+   * tenant's writes nor makes them wait, but for the deletion of a whole slot the reads name; it checks the storage format as a read does
    * (02-architecture §7 «Durability of read_log»). Every other write goes through `write`. Present: a read's record is written before the read answers
    * (the server mode, PostgreSQL); absent: it is kept in the read buffer (the local mode, PGlite).
    */

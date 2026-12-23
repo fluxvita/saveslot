@@ -211,7 +211,12 @@ const heldDrop = (store: TenantStore): TenantStore =>
               new Proxy(tx, {
                 get(t, m) {
                   if (m === "execBounded")
-                    return async () => {
+                    return async (statements: readonly string[]) => {
+                      // The lock on the slot's row, before the drop, is had.
+                      if (!statements.some((x) => x.startsWith("DROP TABLE"))) {
+                        for (const sql of statements) await t.exec(sql);
+                        return;
+                      }
                       throw Object.assign(new Error("canceling statement due to lock timeout"), {
                         sqlState: "55P03",
                       });

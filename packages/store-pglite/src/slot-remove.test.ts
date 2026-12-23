@@ -354,7 +354,7 @@ describe("what removing does", () => {
 // store here records them and runs them as they are.
 describe("dropping a removed slot's tables", () => {
   it(
-    "a live removal hands the store its drop statements, one a table, with a bound of 5 s",
+    "a live removal hands the store its drop statements, one a table, and the lock on the slot's row, each with a bound of 5 s",
     async () => {
       // Two base tables (two statements each) and a derived one: five statements.
       const home = await draft();
@@ -380,8 +380,10 @@ describe("dropping a removed slot's tables", () => {
         },
       });
       await removeSlot(store, ctx(USER), { slot_id: home.slot_id } as never);
-      expect(handed).toHaveLength(1);
-      expect(handed[0]?.ms).toBe(5_000);
+      expect(handed.map((x) => x.ms)).toEqual([5_000, 5_000]);
+      expect(handed[1]?.statements).toEqual([
+        `SELECT 1 FROM slots WHERE id = '${home.slot_id}' FOR UPDATE`,
+      ]);
       expect(handed[0]?.statements).toHaveLength(5);
       expect(handed[0]?.statements.every((x) => x.startsWith("DROP TABLE"))).toBe(true);
       expect(await tables()).toEqual([]);

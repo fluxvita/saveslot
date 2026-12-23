@@ -50,6 +50,7 @@ import {
   RuleEvaluationError,
 } from "../rules/index.ts";
 import { isKnownLiteralChecker, isKnownRulesetVersion } from "../rules/version.ts";
+import { catalogShapeWithout } from "../store/catalog-shape.ts";
 import { CONTRIBUTION, touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
@@ -2027,6 +2028,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         await tx.query("DELETE FROM entity_keys WHERE table_id = $1", [t]);
       }
       await tx.query("DELETE FROM catalog WHERE slot_id = $1", [c.slot]);
+      await lockSlotRow(tx, c.slot, opts);
       await one(tx, seq, "DELETE FROM slots WHERE id = $1", [c.slot], `no slot ${c.slot}`);
       return;
     case "counts_init":
@@ -2275,6 +2277,9 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await clearSlotBlocks(tx, c.by, c.slot, c.upto);
       return;
     case "slot_purge": {
+      // Before its read records are cleared: a record being written is among those cleared, and one
+      // written after this commits finds the slot deleted.
+      await lockSlotRow(tx, c.slot, opts);
       const r = await tx.query<{ frozen_by: string | null }>(
         "SELECT frozen_by FROM slots WHERE id = $1",
         [c.slot],
@@ -2690,9 +2695,10 @@ export interface ApplyOptions {
    */
   readonly recomputed?: ReadonlyMap<string, RecomputedPartition>;
   /**
-   * How long dropping a removed slot's tables may wait in all, through the store's `execBounded`:
-   * only a live `slots.remove` gives it (`DROP_WAIT_MS`); a replay or an import gives none, and the
-   * drop then waits as long as it takes.
+   * How long dropping a removed slot's tables may wait in all, through the store's `execBounded`,
+   * and the lock on its row before that (`lockSlotRow`): only a live `slots.remove` or tombstone
+   * gives it (`DROP_WAIT_MS`); a replay or an import gives none, and they then wait as long as it
+   * takes.
    */
   readonly dropWaitMs?: number;
   /**
@@ -2834,10 +2840,8 @@ export async function applyEvents(
  * records the slot when every candidate is in one: 07-scope-v1 §7). Their shape holds the opaque
  * IDs of the slots and tables read (`{level?, slots, tables}`), the only part of the record about
  * the slot. Judged by its `slots`: those of this slot only go whole (`whole`); the others keep their
- * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded). A
- * `draft` (an opaque draft ID) comes with a schema read of one slot only, which records its slot,
- * so it is never here; one that were would be a draft of this slot, and goes. `pending`'s and
- * `sources`' shapes hold no slot.
+ * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded;
+ * `catalogShapeWithout`). `pending`'s and `sources`' shapes hold no slot.
  */
 async function catalogShapes(
   tx: Tx,
@@ -2852,26 +2856,13 @@ async function catalogShapes(
   const whole: string[] = [];
   const rewritten: { read: string; shape: string }[] = [];
   for (const x of r.rows) {
-    let v: unknown;
-    try {
-      v = JSON.parse(x.shape);
-    } catch {
-      continue;
-    }
-    if (v === null || typeof v !== "object" || Array.isArray(v)) continue;
-    const { slots: ss, tables: ts, draft: _draft, ...rest } = v as Record<string, unknown>;
-    if (!Array.isArray(ss) || !Array.isArray(ts) || !ss.includes(slot)) continue;
-    const others = ss.filter((s) => s !== slot);
-    if (others.length === 0) whole.push(x.read_id);
-    else
-      rewritten.push({
-        read: x.read_id,
-        shape: canonicalize({
-          ...rest,
-          slots: others,
-          tables: ts.filter((t) => !gone.has(t as string)),
-        } as JsonValue),
-      });
+    const left = catalogShapeWithout(
+      x.shape,
+      (one) => one === slot,
+      (t) => gone.has(t),
+    );
+    if (left === "whole") whole.push(x.read_id);
+    else if (left !== undefined) rewritten.push({ read: x.read_id, shape: left.shape });
   }
   return { whole, rewritten };
 }
@@ -2917,6 +2908,19 @@ async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Prom
     ["DELETE FROM read_log WHERE read_id = ANY($1)", [only]],
   ];
   for (const [sql, args] of steps) await tx.query(sql, args as never);
+}
+
+/**
+ * Locks the row of a slot about to go, which a read record being written holds until it is committed
+ * (audit/reads.ts `withoutDeletedSlots`): live, waiting at most as long as the drop of its tables
+ * may (`ApplyOptions.dropWaitMs`), as the tenant's writes queue behind this transaction.
+ */
+async function lockSlotRow(tx: Tx, slot: string, opts: ApplyOptions): Promise<void> {
+  // `execBounded` takes no parameters.
+  const lock = `SELECT 1 FROM slots WHERE id = '${slot.replaceAll("'", "''")}' FOR UPDATE`;
+  if (opts.dropWaitMs !== undefined && tx.execBounded !== undefined)
+    await tx.execBounded([lock], opts.dropWaitMs);
+  else await tx.exec(lock);
 }
 
 /**

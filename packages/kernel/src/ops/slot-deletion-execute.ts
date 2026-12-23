@@ -61,9 +61,9 @@ export type SlotExecutionOutcome =
  * state. Applied as `planSlotTombstone` (../apply/deletion.ts) plans it, its physical tables dropped
  * within `DROP_WAIT_MS`: every data block of the slot up to `upto` cleared, the slot and everything
  * of it out of the materialized state, its request keys among them (the `schema_draft` that created
- * it can be sent again and creates a new slot). When the drop does not get its lock in time, the
- * whole transaction is rolled back with nothing changed and the result is `deferred`
- * (`drop_waited`): the deletion stays pending, overdue, and the next run of the due-time scan tries
+ * it can be sent again and creates a new slot). When the slot's row (a read record being written
+ * holds it) or the drop does not get its lock in time, the whole transaction is rolled back with
+ * nothing changed and the result is `deferred` (`drop_waited`): the deletion stays pending, overdue, and the next run of the due-time scan tries
  * again (in this version at its next run, every minute, not with the back-off of the design;
  * 07-scope-v1 §7, 02-architecture «Physical erasure on time»).
  *
@@ -102,8 +102,9 @@ export async function executeSlotDeletion(
       return appendSlotTombstone(tx, { id: input.id, now: input.now, row });
     });
   } catch (e) {
-    // The drop did not get its locks within its wait (`Tx.execBounded`, SQLSTATE 55P03): the store
-    // rolled the transaction back whole, nothing changed; the deletion stays pending.
+    // The slot's row or the drop did not get its locks within its wait (`Tx.execBounded`, SQLSTATE
+    // 55P03): the store rolled the transaction back whole, nothing changed; the deletion stays
+    // pending.
     if (lockNotHad(e)) return { execution: "deferred", why: "drop_waited" };
     throw e;
   }
