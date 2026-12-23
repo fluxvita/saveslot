@@ -1112,7 +1112,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `GET /v1/deletions/overdue` | The deletions overdue for physical erasure (02-architecture §7 "Physical erasure on time"): pending past their due time, of either kind, the earliest due first; each its kind, its ID and its due time, no slot name; read without a read record (`saveslot status`, `saveslot doctor`) | — | User session |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
 | `PUT /v1/slots/{slot}/policy` | `policy.set` | Request body `{"auto_apply"?: [...], "undo_revoke_others"?: "apply" \| "user_confirms"}`, at least one of them; a key not given stays as in the current policy; `{slot}` in the path is the slot's name, resolved by name only (04-contract `policy.set`) | User session |
-| `GET /v1/reads` | `reads.list` | `connection`, `slot`, `table`, `of_task` (lists only reads that carry this task identifier), `since`, `until`, `limit`, `cursor`, `per_connection` (each connection's latest reads in one call; not with `limit` or `cursor`) | User session |
+| `GET /v1/reads` | `reads.list` | `connection`, `member` (not with `connection`), `slot`, `table`, `of_task` (lists only reads that carry this task identifier), `since`, `until`, `limit`, `cursor`, `per_connection` (each connection's latest reads in one call; not with `limit` or `cursor`) | User session |
 | `GET /v1/log/verify` | `log.verify` | — | User session |
 | `GET /v1/log/end` | `log.end` | — | User session |
 | `GET /v1/channels` | `channels.list` | — | `saveslot.read`, range all slots |

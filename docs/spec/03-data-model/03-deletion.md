@@ -603,7 +603,7 @@ A whole-slot deletion has no `deletion` item: everything in the slot, items incl
 | A schema draft awaiting confirmation | Closed with its item; the draft's text is a data block of this slot and is cleared with this deletion |
 | Privacy deletions not yet due | Each goes its own way: executed at its expiry as usual, not postponed because the slot is frozen (when "immediately" was chosen at confirmation, they are executed together with this deletion, see "Due execution"). Their `deletion` items are not closed and stay open; within the slot's grace period they cannot be cancelled (nothing in the slot exists), and once the slot deletion is cancelled they can be cancelled again until their own expiry instants. After the slot deletion is cancelled their state is the same as if there had been no slot deletion |
 | A migration in progress | Confirmation is refused (table above): freezing a migration halfway and resuming it after a cancellation has too many states; a migration is short, so waiting for it is enough |
-| Connection instances limited to this slot only | Not revoked: their range holds only a slot that does not exist, so they can do nothing. The preview lists them and the user decides whether to revoke them |
+| Connection instances and members limited to this slot only | Not revoked: their range holds only a slot that does not exist, so they can do nothing. The preview lists the two apart and the user decides whether to revoke them |
 
 **During the grace period**:
 
@@ -627,7 +627,7 @@ A whole-slot deletion has no `deletion` item: everything in the slot, items incl
 **What the preview and the receipt must state** (fields in contract section 10):
 
 - The slot's name and `slot_id`; totals: how many tables, rows and pieces of source data.
-- The items that will be closed at confirmation; the privacy deletions in the slot not yet due (each still executed at its expiry); the connection instances limited to this slot only (not revoked): listed for a user session, only their count for a connection instance, since other principals' IDs and names are not given to connection instances.
+- The items that will be closed at confirmation; the privacy deletions in the slot not yet due (each still executed at its expiry); the connection instances and members limited to this slot only (none revoked): listed for a user session, only their count for a connection instance, since other principals' IDs and names are not given to connection instances.
 - The Artifacts that read the slot (`affected_artifacts`, worked out by the service layer), stated truthfully: they are kept, their Specs are not deleted, and once the deletion is confirmed (in the grace period and after execution) their health state is `source_removed` (above).
 - The 7-day grace period, cancellation by a user session only, and that "immediately" has no grace period; in local mode, "if the saveslot service is not running at expiry, physical erasure runs at the next start".
 - The metadata kept after the deletion and what is not covered (above), stated truthfully.

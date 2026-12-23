@@ -665,13 +665,14 @@
 - **`grace_until`**：假如在生成预览的那一刻确认，宽限期在什么时候结束：那一刻加上宽限期（24 小时），用确认所用的时钟。凭 `{confirm}` 重新生成预览时按那一刻重新算。它不在 `dc_` 绑定的影响摘要里：之后再重新生成预览不会让 `dc_` 作废。
 - **删除 ID 在预览时预分配**，绑定在 `dc_` 里。认出"这个 `dc_` 已经执行过"靠的是按这个删除 ID 查删除表，不靠内容哈希。
 - **预览何时过期**：预览之后有写入、解决或删除改到了预览列出的任何一行 / 实体、事项或源数据（data-model「预览与回执要写明的内容」）。
-- **整个 slot 的删除**（`{kind: "slot", slot_id}`，data-model「整个 slot 的删除」）：只收 `slot_id`，给的是名字报 `invalid_argument`（`param: "slot_id"`），并指出要先把名字解析成 `slot_id`（名字可以重用，按名字的删除被重发时会删到后来同名新建的那个）。要 `saveslot.delete`，slot 在调用方的范围内；没有这个 scope 报 `insufficient_scope`，slot 不存在、不可见或在另一次整个 slot 的删除的宽限期内报 `not_found`（`slot`）。结果是 `SlotDeletionPreviewResult`：slot 的名字与 `slot_id`、总量、确认时将关闭的事项、这个 slot 里未到期的逐条删除、只限定到这个 slot 的连接实例（对用户会话列出 ID 与名字，对连接实例只给个数：别的主体的 ID 与名字不给连接实例）、假如此刻确认的宽限期到期时刻（7 天）、不会删除的与删除后保留的元数据；预览要提示先导出（导出是整个租户的，预览不代做）。预览之后这个 slot 有了新的事件，句柄作废（`preview_outdated`）。
+- **整个 slot 的删除**（`{kind: "slot", slot_id}`，data-model「整个 slot 的删除」）：只收 `slot_id`，给的是名字报 `invalid_argument`（`param: "slot_id"`），并指出要先把名字解析成 `slot_id`（名字可以重用，按名字的删除被重发时会删到后来同名新建的那个）。要 `saveslot.delete`，slot 在调用方的范围内；没有这个 scope 报 `insufficient_scope`，slot 不存在、不可见或在另一次整个 slot 的删除的宽限期内报 `not_found`（`slot`）。结果是 `SlotDeletionPreviewResult`：slot 的名字与 `slot_id`、总量、确认时将关闭的事项、这个 slot 里未到期的逐条删除、只限定到这个 slot 的连接实例与成员（对用户会话列出 ID 与名字，对连接实例只给个数：别的主体的 ID 与名字不给连接实例）、假如此刻确认的宽限期到期时刻（7 天）、不会删除的与删除后保留的元数据；预览要提示先导出（导出是整个租户的，预览不代做）。预览之后这个 slot 有了新的事件，句柄作废（`preview_outdated`）。
 - 按 `{confirm}` 重出预览时的判定顺序：调用方当前看不全这个 `dc_` 绑定的 slot（第 12 节，含签发之后范围被收窄）→ 与本服务没签发过的 `dc_` 同样回答，`invalid_argument`（`malformed`）；这个 `dc_` 已经执行过 → `handle_expired`（`executed`，附删除 ID）；签名过期或恢复次数对不上 → `handle_expired`；影响范围内有晚于预览的写入 → `preview_outdated`（附新预览与新的 `dc_`）。
 
 ### `pending`
 
 - 给 `id` 看详情；不给则列出。`status` 默认 `open`，按挂起时长倒序。只列可见 slot 的事项；`slot` 过滤指向不存在或不可见的 slot 报 `not_found`（`slot`），不可见的事项 ID 报 `not_found`。
 - **事项详情给出事项的全部内容**：目标、当前值、提议或候选、影响、可用的处理方式。影响在事项版本的绑定范围内（data-model「待处理事项」）。查看详情算读到了该事项版本。
+- **成员与他签发的连接实例**照样看得到范围内的事项与详情，`decisions` 为空、不带 `confirm_url`：成员只读，处理不了任何事项（第 12 节「成员」）。
 - **`summary`**（只对列表，默认 `false`）：为 `true` 时列出的每一项（含已关闭的）另给一行不含任何字段值的摘要（04-contract-types `PendingListResult`）：涉及的字段、schema 变更的改动条数，或删除的总量。字段名按事项的 `sv`；不会出现调用方范围之外的字段：事项的表在范围内才列出该事项，`deletion` 与 `schema_change` 事项要整个 slot 在范围内才列出。看摘要不算读到事项：`item_ver` 只在详情里给，也只有看详情才算读到。MCP 工具不接受 `summary`。
 - **`deletion` 事项的详情写明删了哪些**，只给 ID、不给内容：它的来源，按确认时的顺序；受影响的行，按确认时列出的顺序（含 `sources_changed` 的行，与 `totals.rows` 是同一批行），各至多 50 个。删除执行或取消之后也给，只在详情里给，列表里不给。
 - **事项里的值、单位、字段名按哪一版**：事项最后一次处于未决时的当前版本，列表与详情都带这一版的 `sv`。未决的事项就是当前版本；已关掉的是关掉它的那次操作之前的版本——被切换取代的事项是切换之前的那一版，照那一版的定义与物理表（退役表）读，已删的字段照那一版的名字显示。值的读取位置不变，照事项版本的操作号读。切换时涉及被改动字段的未决事项一律被取代，所以未决事项里不会有被改动过的字段的值（data-model「返回契约」）。
@@ -870,7 +871,6 @@
 | 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录 | 一切，包括签发与吊销连接实例、审计、导出 |
 | 连接实例 | 一个 Agent 或脚本（本地：写进 MCP 配置的令牌；远程：一次 OAuth 授权，或用户会话签发的静态令牌——给走不了 OAuth 的脚本） | 按 scope 与 slot 范围 |
 | 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合，不含签发连接实例、放宽 slot 范围、改 slot 策略、导出（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
-
 | 成员的会话 | 不是属主、但在这个租户里登记为成员的人，用他自己账户的用户会话或网页会话，请求里指明这个租户 | 主体是成员，按 scope 与 slot 范围；是受限的调用方，见下「成员」 |
 
 - actor 一律由凭证得出，请求里不能填。确认与数据真实性委托给调用方，见 architecture §3。
@@ -883,7 +883,7 @@
   | `saveslot.schema` | `schema_draft`；`resolve` 中 `schema_change` 的处理 |
   | `saveslot.delete` | `delete`；`resolve` 中 `deletion` 的 `cancel`；整个 slot 的删除的预览（确认、撤回、列出与状态查询只给用户会话） |
   | `saveslot.artifact` | `artifact.create`、`update`、`restore`、`delete`（第 18 节）。能写数据不等于能改用户看到的视图，所以单设 |
-  | `saveslot.connect` | 签发、列出、吊销自己的连接实例。只给成员；连接实例不能有它，授权页也不提供 |
+  | `saveslot.connect` | 签发自己的连接实例；列出与吊销自己签发的不要它，所以收回之后照样能吊销。只给成员；连接实例不能有它，授权页也不提供 |
 
 - **scope 的默认值**：
   - `connections.issue`（含本机 `saveslot setup` 与 `saveslot connect`）没给 scope 时，默认 `saveslot.read saveslot.write saveslot.schema`：能读写、能新建 slot，不能删除。
@@ -915,6 +915,28 @@
   - **不能转授**：成员不能登记成员，给连接实例的 scope 与范围不能超过自己的。
 - **声明"外部权威"级别的权限**（后续）：将来开放 `external_authority` 时，它是用户会话在签发时授予连接实例的一项权限，与 scope、slot 范围一同记在主体登记事件里（第 3 节）。
 - **凭证失效**：令牌缺失、无效、已吊销、会话过期，一律 `unauthenticated`，`reason` 区分四种情形（第 16 节）。吊销立即生效。
+- **每个操作对成员的结果**。「自己的」指成员与他签发的连接实例这一边；「范围内」指调用方现在的可见范围，范围外的与不存在相同。拒绝都是 `insufficient_scope`，括号里是 `required_scope`。
+
+  | 操作 | 成员的会话 | 成员签发的连接实例 |
+  |---|---|---|
+  | `catalog`、`query`、`sql`、`lookup`、`sources`、`activity`、`policy.get` | 范围内 | 范围内 |
+  | 上面几个里读到外部只读表的 | 拒绝（`saveslot.manage`）；`catalog` 只标出，不取 | 同左 |
+  | `history` | 范围内；读者与 `as_of` 的 `{read}` 只限自己的 | 同左 |
+  | `pending` | 范围内；事项照给，不带 `confirm_url`，不列处理方式 | 同左 |
+  | `skills` | 能 | 能 |
+  | `artifact.catalog`、`list`、`get`、`evaluate`、`health` | 范围内，可见性同连接实例（第 18 节） | 同左 |
+  | `deletion_preview`（两种） | 拒绝（`saveslot.manage`） | 同左 |
+  | `write`、`resolve`、`schema_draft`、`delete`、`extract_claim`、`extract_submit`、`artifact.create`、`update`、`restore`、`delete` | 拒绝（各自的 scope） | 同左 |
+  | `connections.issue` | 能，要 `saveslot.connect`；scope 与范围不超过自己现在的 | 拒绝（`user_session`） |
+  | `connections.list`、`revoke` | 只限自己签发的；别人的按 ID 吊销与不存在相同 | 拒绝（`user_session`） |
+  | `connections.update` | 拒绝（`saveslot.manage`）：要改就吊销后重新签发 | 拒绝（`user_session`） |
+  | `reads.list` | 只限自己的（第 17 节） | 拒绝（`user_session`） |
+  | `tenants.list` | 能：它问的是这个用户，不是这个租户 | 拒绝（`user_session`） |
+  | `tenants.rename`、`slots.*`、`deletions.overdue`、`policy.set`、`log.*`、`export`、`import` | 拒绝（`saveslot.manage`） | 拒绝（`user_session`） |
+  | `channels.*` | 拒绝（`saveslot.manage`） | 同左 |
+
+  - 这张表列全契约里的操作。实现里每个操作登记它对这两种调用方的结果，与表一致，用例从登记生成，逐个以成员与他签发的连接实例调用；登记里没有的操作，检查不过。所以新加一个操作，先要写明成员能不能用。
+  - 一个操作同时有几条拒绝的理由时，先查只给用户会话的，再查管理权限，再查 scope，最后查范围。
 - **账户停用**（服务器模式）：租户属主的账户被停用期间，这个租户的全部凭证（用户会话与连接实例；成员的会话见 architecture §5）认证时都报 `unauthenticated`（`account_disabled`），不打开租户；日志里不写吊销，凭证也不删，账户重新启用后照常可用。账户状态由身份提供者给出（architecture §12），它不认识这个账户时按凭证无效（`invalid`）处理。
 - **吊销之后留下什么**：吊销只让这个凭证此后的请求被拒，不触发任何删除，也不改动已有的数据。它写过的数据 `actor` 不变；结果里的 `Actor.name` 照旧是它的名字，`Actor.state` 是 `revoked`，文本渲染时名字后标"已吊销"。它的名字**仍然占用**：同一用户下不能再签发同名的连接实例，历史里同一个名字只指一个主体。它发起而尚未处理的事项（冲突、待确认、已标记、schema 变更、宽限期内的删除）照常保留，由用户会话或其他有相应 scope 的连接实例处理；宽限期内的删除照常到期执行。读取记录里它的读取照常参与影响查询。
 - **停用的主体**：导入到空租户（第 17 节）把导入前登记、仍有效的全部用户主体与连接实例置为停用（`system` 除外；已吊销的保持已吊销）。停用的主体不能认证，第一版不能恢复；它写过的数据、发起而未处理的事项，与吊销之后留下的完全一样；`Actor.state` 是 `disabled`，文本渲染时名字后标"已停用"，名字同样仍然占用。`connections.list` 里的连接实例同样带 `state`（`revoked` / `disabled`）。
@@ -993,7 +1015,7 @@
 
 ## 17. 管理类操作
 
-契约的一部分，除 `policy.get` 与 `channels.*` 外只给用户会话（连接实例调用报 `insufficient_scope`，`required_scope: "user_session"`）；除 `channels.*` 外不进 MCP（surfaces）。参数与结果见 types 第 8 节。操作名的前缀说明它针对什么：`slots.` 针对 slot（移除它、整个删除它），`deletions.` 同等针对各种删除（隐私删除与整个 slot 的删除），`log.` 针对日志。
+契约的一部分，除 `policy.get` 与 `channels.*` 外只给用户会话（连接实例调用报 `insufficient_scope`，`required_scope: "user_session"`），成员的会话能用哪些见第 12 节「成员」之后的表；除 `channels.*` 外不进 MCP（surfaces）。参数与结果见 types 第 8 节。操作名的前缀说明它针对什么：`slots.` 针对 slot（移除它、整个删除它），`deletions.` 同等针对各种删除（隐私删除与整个 slot 的删除），`log.` 针对日志。
 
 | 操作 | 做什么 |
 |---|---|
@@ -1009,7 +1031,7 @@
 | `channels.list` / `channels.tables` | 外部只读表的通道：账户下的通道（名字、连上没有、最近一次同步与是否失败、没连上时去哪里连、能给的表），一个通道能给的表：一次调用给出这个通道的每一张表（定义、结构版本、加成外部只读表要用的 `target` 与现成的 `link`，以及本租户里已经指向它的外部只读表：所在 slot、表名、登记时的结构版本，提供方的结构比登记时新的标 `newer`）。一份 `schema_draft` 给每张表写一项 `{name, kind: "linked", description, link}`（各为一条 `add_table`），就把整个通道放进一个 slot。都问提供方，只管理、不读数据。任何有 `saveslot.read`、范围为全部 slot 的凭证可调用，限定了范围的报 `insufficient_scope`（`required_scope: "all_slots"`，先于问提供方），与加外部只读表同一条；进 MCP（surfaces 的 `channel_list`、`channel_tables`）。没有配置提供方报 `unavailable`（`linked_not_configured`），提供方取不到或太旧报 `linked_unreachable` / `linked_unsupported`；通道不存在报 `not_found`（`channel`）。通道的名字、去哪里连、表与字段的说明、字段的别名都是提供方给的外来文字 |
 | `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效、撤回与撤销别的主体写下的值要不要用户会话放行（`undo_revoke_others`）、哪些处理只接受用户会话（`user_session_only`，不为空时给）。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
 | `policy.set` | 修改 slot 策略的 `auto_apply`、`undo_revoke_others` 与 `user_session_only`。每个键都可选，至少给一个，一个都没给报 `invalid_argument`（`missing`）；没给的键照当前策略原样不变。`auto_apply` 是八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`undo_revoke_others` 是 `apply` 或 `user_confirms`（第 6 节），别的取值报 `invalid_argument`（`param: "undo_revoke_others"`）；`user_session_only` 是 `[]` 或 `[{"type": "schema_change", "decision": "confirm"}]`（第 6 节）；别的「事项类型＋它收的处理方式」（`reject`、`keep_effective`、`keep` 除外）报 `not_in_this_version`，其余取值（不是数组、条目不是恰好 `type` 与 `decision`、是那三种之一、同一项出现两次）报 `invalid_argument`，都带 `param: "user_session_only"`。`effective_value_rule`、`rank`、`high_impact` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。改后的整份策略与当前相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4：`user_session_only` 不为空时 `v` = 4，否则 `undo_revoke_others` 为 `user_confirms` 时 `v` = 3，否则 `v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。`undo_revoke_others` 同样不追溯写入：一次撤回、撤销按它自己的策略版本判，打开期间写下、被这个键拦下来等用户的（判定成立过的），改回 `apply` 之后照旧等用户会话；打开期间写下、判定从没成立过的，不是被它拦下的，改回之后谁都能照常确认。例外是确认与处理本身：它们是新的操作，按自己的策略版本判，所以打开之后，打开之前就开着的撤回、撤销事项的确认与那几种处理同样受管，改回之后不再受管（第 6 节）。`user_session_only` 同样管设它时已经开着的拿掉或改掉东西的 `schema_change` 事项的确认，改回 `[]` 之后不再管。不收 `Idempotency-Key`：给出的每个键都是那个键改后的完整新值，重发同一个请求天然是同一个结果。不做版本前提 |
-| `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`，经 Artifact 求值的读取另带读取来源 `origin`（第 18 节），可以按它过滤；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」）。**`per_connection`**（1 到 50 的整数）一次给出每个读取方各自最近的读取：其余筛选留下的读取里，每个连接实例各自最近的 `per_connection` 条，用户会话自己的读取也算一个读取方，合在一起新的在前；它不翻页：与 `cursor` 或 `limit` 同时给报 `invalid_argument`（`mutually_exclusive`），不在 1 到 50 报 `invalid_argument`（`malformed`）；结果不带 `next_cursor`，`total` 是给出的读取条数。读取方是租户登记过的主体（已停用的连接实例也算，`system` 若有读取也算一个），一次最多给出 `per_connection` × 读取方个数条读取、每条至多列 50 行；1 到 50 的整数被报 `malformed`（`param: "per_connection"`）说明服务早于这个参数。**整个 slot 的删除在宽限期内**，这个 slot 对任何调用方都不存在：只读了它的读取不列出，也不计入 `total`；还读了别的 slot 的，只列它读别的 slot 的部分。撤回删除后照原样列回；执行时删去这些记录（data-model「整个 slot 的删除」） |
+| `reads.list` | 读取审计：哪个连接实例在什么时候读了哪些数据（含对源数据原文的读取）。只给版本，不给值；每条带 `task`，经 Artifact 求值的读取另带读取来源 `origin`（第 18 节），可以按它过滤；结果写明读取记录保留到哪一刻（没有清理时是租户创建的时刻）。`since` 含、`until` 不含；`slot` 不存在报 `not_found`（`slot`），`table` 不存在报 `unknown_table`（同别处按名字指表：带 `name` 与 `nearest`，给的是 `slot.table` 就列带 slot 的名字，只给表名就列表名）。一次读取在某张表上读到的行版本数超过阈值（初值 1,000，多见于受限 SQL 的聚合）时，这张表不逐行列，列在 `coarse` 里：只有表与这次读取所见状态的位置（data-model「读取记录」）。**`per_connection`**（1 到 50 的整数）一次给出每个读取方各自最近的读取：其余筛选留下的读取里，每个连接实例各自最近的 `per_connection` 条，用户会话自己的读取也算一个读取方，合在一起新的在前；它不翻页：与 `cursor` 或 `limit` 同时给报 `invalid_argument`（`mutually_exclusive`），不在 1 到 50 报 `invalid_argument`（`malformed`）；结果不带 `next_cursor`，`total` 是给出的读取条数。读取方是租户登记过的主体（已停用的连接实例也算，`system` 若有读取也算一个），一次最多给出 `per_connection` × 读取方个数条读取、每条至多列 50 行；1 到 50 的整数被报 `malformed`（`param: "per_connection"`）说明服务早于这个参数。**`member`**（成员 ID 或标签）只列那个成员这一边的读取：他本人与他签发的连接实例的；与 `connection` 同时给报 `invalid_argument`（`mutually_exclusive`）；`connection` 仍只认连接实例。没有这个成员报 `not_found`（`member`）。**成员来查时**只有自己这一边的读取，不给 `member` 也一样；读取方、`per_connection` 与 `total` 都只算这一边。给出别的成员、或不是他签发的连接实例，与不存在相同。slot 与表的名字、过滤与结果都按他现在的可见范围：只读了范围外的不列出、不计入 `total`，还读了范围内的只列范围内的部分。**整个 slot 的删除在宽限期内**，这个 slot 对任何调用方都不存在：只读了它的读取不列出，也不计入 `total`；还读了别的 slot 的，只列它读别的 slot 的部分。撤回删除后照原样列回；执行时删去这些记录（data-model「整个 slot 的删除」） |
 | `log.verify` | 校验日志：事件总数、事件头链完整与否（或自哪一条起断裂）、内容校验和不符的位置、索引列与事件头不符的位置（不算断裂）、已按删除移除的数量、恢复留下的序号空档（不算断裂） |
 | `log.end` | 日志末端：最新一条事件的 `seq` 与记录时刻（日志为空时为 null）。只读、不带参数；`saveslot status` 用它对照本机时钟 |
 | `log.reconcile` | 这一版尚未提供（内核里有实现，还没有接入接口）：`log.reconcile` 报 `not_in_this_version`；本行是设计（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。对拍：把日志从空存储重放到一份临时存储，与线上的逻辑表逐表比较（范围见 architecture §11）。同步返回，日志大时耗时长；只有最后的比较阶段让该租户的写入排队，PostgreSQL 上它在一个读快照里完成，不必让写入排队（architecture §7）。同一租户同时只跑一个，再次调用报 `rate_limited`（`busy`）。结果只给表 / 行 / 字段的 ID，不回显值。**它查不出 `delete` 自己算错的结果**（architecture §11「记录与重算一致」） |
