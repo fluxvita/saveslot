@@ -426,7 +426,7 @@ describe("an export in the grace period of a whole slot's deletion", () => {
   );
 
   it(
-    "imported pending, its due time past: with no register entry the due-time run reports it and appends nothing; once the opening's reconciliation adds the entry, the run carries it out",
+    "imported pending, its due time past, with no register entry: the due-time run adds the entry from the log and carries it out",
     async () => {
       const diary = await diaryId();
       const c = await confirmDiary();
@@ -438,12 +438,6 @@ describe("an export in the grace period of a whole slot's deletion", () => {
       try {
         const anchor = openFileAnchorStore(join(dir, "anchor.json"));
         const run = () => runDueDeletions(staging.store, anchor, { tenant: TENANT as never, now });
-        // The log pending, the register without it: a mismatch, left as it is (as for a
-        // deletion by source).
-        expect(await run()).toEqual({
-          executed: [],
-          failed: [{ id: DEL, reason: "registry_mismatch" }],
-        });
         // Asked directly, the privacy deletion's entry refuses it, not written in that form.
         const e = await executeDeletion(staging.store, anchor, {
           tenant: TENANT as never,
@@ -458,15 +452,13 @@ describe("an export in the grace period of a whole slot's deletion", () => {
         expect(
           await rows(staging, "SELECT state, confirmed_seq::int AS seq FROM deletions"),
         ).toEqual([{ state: "pending", seq: c }]);
-        expect(
-          await reconcileDeletionRegistry({
-            store: staging.store,
-            anchor,
-            tenant: TENANT as never,
-          }),
-        ).toMatchObject({ kind: "agrees" });
+        // The run reconciles the register with the log first, then carries out what is due.
+        expect((await anchor.read(TENANT as never)).deletions).toEqual([]);
         const r = await run();
         expect(r).toEqual({ executed: [{ id: DEL, seq: (before ?? 0) + 1 }], failed: [] });
+        expect((await anchor.read(TENANT as never)).deletions).toMatchObject([
+          { deletion: DEL, kind: "slot", slotId: diary, state: "executed" },
+        ]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
