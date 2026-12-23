@@ -805,6 +805,45 @@ describe.skipIf(cell === undefined || second === undefined)(
     );
 
     it(
+      "declared with the command's address on another server than the deployment's, whether or not the tenant's databases are there: nothing completed, moved or dropped, and said so; the servers find the copy on theirs",
+      async () => {
+        for (const there1 of [true, false]) {
+          const { first, other, run, serve, robin, deletion, exists, status } = await waiting();
+          await moveAlong(robin, deletion);
+          // The first server plays a third one: neither the former one nor the deployment's.
+          const control = new URL(first.SAVESLOT_CONTROL_DATABASE_URL).pathname.slice(1);
+          await pg.sql(
+            control,
+            `UPDATE tenants SET deletion_server = 'system_identifier:${"0".repeat(64)}' WHERE deletion = '${deletion}'`,
+          );
+          if (!there1) await pg.admin(`DROP DATABASE "${databaseOf(robin)}" WITH (FORCE)`);
+          const said = await run(first, [
+            "tenant",
+            "delete",
+            "--tenant",
+            robin,
+            "--yes",
+            "--database-missing",
+          ]);
+          expect(said.code).toBe(0);
+          expect(said.out).toContain("leads to another database server than the one the servers");
+          expect(await status()).toContain("being carried out (other_server: ");
+          expect([await exists(), await isThere(robin)]).toEqual([there1, true]);
+          const b = await serve(other);
+          try {
+            expect((await b.told("tenant_deleted", deletion)).fields).toMatchObject({
+              declared: "moved",
+            });
+          } finally {
+            await b.s.close();
+          }
+          expect([await exists(), await isThere(robin)]).toEqual([there1, false]);
+        }
+      },
+      8 * T,
+    );
+
+    it(
       "a database of its name there without this deletion's freeze: kept, saying why; dropped by hand, it ends",
       async () => {
         for (const freeze of [undefined, "td_another"]) {

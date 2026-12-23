@@ -97,7 +97,12 @@ export function cellDeletions(o: {
       dropTenantDatabases(config.cell, dropOf(entry), is(server)),
     databasesHere: async (entry, server) => {
       const here = await tenantDatabasesOn(config.cell, dropOf(entry), is(server));
-      return typeof here === "string" ? here : { ...here, server: cellItem(here.server) };
+      if (typeof here === "string") return here;
+      // Asked of the connection the names were read on, as ① asks: the deployment's own server only.
+      const recorded = await recordedCellItem(o.db);
+      const on = recorded === undefined ? "other_server" : compare(recorded, here.server);
+      if (recorded === undefined || on === "other_server") return "not_in_use";
+      return on === "same" ? { ...here, server: recorded } : on;
     },
     storeOn: async (store, server) =>
       compare(server, await clusterIdentityOfStore(store, config.cell)),

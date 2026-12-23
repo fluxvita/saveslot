@@ -190,7 +190,7 @@ const deletionWaits = (d: DeletionInProgressText): string => {
         d.state === "deleting"
           ? "put the cell's address back, or, if the change is meant, stop and start the servers"
           : d.declared === "gone"
-            ? "you declared that one gone; the servers look at the one in use now, and finish the rest"
+            ? "you declared that one gone; the servers look at the one they were last started on, and finish the rest"
             : "the tenant's databases there are not known to be dropped, and it waits until the cell's address is put back, or, once that server is gone for good, until you start the deletion again with --database-missing"
       })`;
     case "databases_unrecognized":
@@ -609,6 +609,8 @@ export const TEXTS = {
           : `Deletion ${deletion} is done. The instance's clean-up of its write-ahead log was not done (missing: ${residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.${declared === "moved" ? ` ${DECLARED_MOVED}` : ""}`,
     tenantLeftToServers: (deletion: string) =>
       `Deletion ${deletion} is being carried out; the running servers finish what is left (see --status).`,
+    tenantNotInUse: (deletion: string) =>
+      `Nothing was looked at or dropped for deletion ${deletion}: SAVESLOT_CELL_DATABASE_URL here leads to another database server than the one the servers were last started on. Run the command with the servers' own settings, or, if the address is new, stop and start the servers on it first; they then finish what is left.`,
     tenantWithdrawn: (deletion: string, tenant: string) =>
       `Withdrew deletion ${deletion}: tenant ${tenant} is as it was before the deletion started.`,
     tenantWithdrawalPending: (deletion: string, tenant: string) =>

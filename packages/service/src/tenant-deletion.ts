@@ -166,13 +166,16 @@ export interface TenantDeletionDeps {
   /**
    * The tenant's databases by its name's prefix on the server the cell is on now, asked of that
    * server's catalog on one connection with which server it is, when it is another than `server`
-   * (else how it compares). Throws when it cannot be asked: that is not none there.
+   * (else how it compares). `not_in_use`: that server is not the one the deployment records either,
+   * which says nothing of the databases on the one in use. Throws when it cannot be asked: that is
+   * not none there.
    */
   readonly databasesHere: (
     entry: TenantEntry,
     server: string | undefined,
   ) => Promise<
     | "same"
+    | "not_in_use"
     | DeletionWaiting
     | {
         readonly server: string;
@@ -1100,6 +1103,8 @@ export class TenantDeletions {
     | "unconfirmed"
     | "busy"
     | "retry"
+    /** The former server declared gone, and this process's cell on another than the deployment's. */
+    | "not_in_use"
     | {
         readonly residue: DeletionResidue;
         readonly declared?: DeletionDeclared;
@@ -1177,7 +1182,7 @@ export class TenantDeletions {
       if (drop === "other_server" && declared === "gone") {
         // Declared gone, which says nothing of a copy that moved along to the server in use.
         const here = await step("drop", deletion, () => this.#lookHere(entry, deletion, server));
-        if (here === "retry") return here;
+        if (here === "retry" || here === "not_in_use") return here;
         if (here === "none") {
           if ((await finish("not_run")) === "retry") return "retry";
           return { residue: "not_run", declared, cell, deletion };
@@ -1229,13 +1234,14 @@ export class TenantDeletions {
    * What of the tenant is on the server the cell is on now, once the former one is declared gone
    * (§9 «A tenant database that cannot be reached and one that is not there»): `none`; that server,
    * when the database there is the copy that moved along, its `meta` with this tenant's ID and this
-   * deletion's freeze; else why ③ goes on waiting. A server that cannot be asked is not `none`.
+   * deletion's freeze; else why ③ goes on waiting. A server that cannot be asked is not `none`, nor
+   * is one the deployment does not record: a command's own environment may lead to another.
    */
   async #lookHere(
     entry: TenantEntry,
     deletion: string,
     server: string | undefined,
-  ): Promise<"none" | { readonly server: string } | DeletionWaiting | "retry"> {
+  ): Promise<"none" | "not_in_use" | { readonly server: string } | DeletionWaiting | "retry"> {
     const here = await this.#d.databasesHere(entry, server);
     // The former one again by now: the next round drops there.
     if (here === "same") return "retry";

@@ -140,7 +140,7 @@ interface Cell {
   /** Why ① cannot say it is on the recorded server. */
   unknown?: DeletionWaiting;
   /** What is on the server in use, once the former one is declared gone; none when left out. */
-  here?: "same" | DeletionWaiting | Error | { names?: string[]; beyond?: string[] };
+  here?: "same" | "not_in_use" | DeletionWaiting | Error | { names?: string[]; beyond?: string[] };
   onDrop?: () => Promise<unknown>;
   /** During that look. */
   onLook?: () => Promise<unknown>;
@@ -776,6 +776,9 @@ describe("a deletion past ① whose cell is on another server", () => {
       });
       cell.here = "same";
       expect(await d.carryOut(a.tenant)).toBe("retry");
+      cell.here = "not_in_use";
+      expect(await d.carryOut(a.tenant)).toBe("not_in_use");
+      expect(await d.status(deletion)).toMatchObject({ state: "purging", declared: "gone" });
       // The tenant's own database refused for another reason than being out of reach.
       cell.here = {};
       cell.storeOn = "identity_unreadable";
@@ -925,6 +928,14 @@ describe("a deletion past ① whose cell is on another server", () => {
       cell.onLook = () => set("deletion_declared = NULL");
       expect(await d.carryOut(a.tenant)).toBe("retry");
       expect(await d.status(deletion)).toMatchObject({ state: "purging" });
+      // The copy found here; the row names another server by then, the word standing.
+      await set("deletion_declared = 'gone'");
+      cell.here = {};
+      cell.onLook = () => set("deletion_server = $2", "system_identifier:7003");
+      expect(await d.carryOut(a.tenant)).toBe("retry");
+      expect(await d.status(deletion)).toMatchObject({ declared: "gone" });
+      await set("deletion_server = $2", SERVER);
+      delete cell.onLook;
       // Dropped on the former server; the other process found the copy that moved along.
       reachable();
       cell.onDrop = () => set("deletion_server = $2, deletion_declared = 'moved'", OTHER);
