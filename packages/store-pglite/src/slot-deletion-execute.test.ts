@@ -756,6 +756,44 @@ describe('immediately (03-deletion «Deleting a whole slot», "Immediately")', (
   );
 
   it(
+    "carried out, then the read after it fails: no error of a confirmation that is committed, execution deferred, told to onDeferred; its replay says executed",
+    async () => {
+      const diary = await slotId("diary");
+      const gone = new Error("the connection is gone");
+      let executed = false;
+      const store = new Proxy(s.store, {
+        get(target, k) {
+          if (k === "read" && executed)
+            return async () => {
+              throw gone;
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const { binding } = await preview(diary);
+      const told: unknown[] = [];
+      const o = { binding, handle: "dc_whole", immediate: true } as const;
+      const r = (await confirmSlotDeletion(store, anchor, ctx(), {
+        ...o,
+        onExecuted: () => {
+          executed = true;
+        },
+        onDeferred: (why, error) => told.push([why, error]),
+      })) as Any;
+      expect(executed).toBe(true);
+      expect(r.execution).toBe("deferred");
+      expect(told).toEqual([["error", gone]]);
+      expect(await stateOf(r.deletion.id)).toBe("executed");
+      expect(await confirmSlotDeletion(s.store, anchor, ctx(), o)).toMatchObject({
+        replayed: true,
+        execution: "executed",
+      });
+    },
+    T,
+  );
+
+  it(
     "its register entry still intent (the confirming process not yet past its commit): another process's due run neither reports it nor carries it out up to 15 minutes after the confirmation; past them it moves the entry to pending and carries it out",
     async () => {
       const diary = await slotId("diary");
