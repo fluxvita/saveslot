@@ -102,7 +102,8 @@ export function addsOrRepointsLinked(
 
 /**
  * Who submits, as a provider is told: a user session or a connection, and its range. The provider
- * gives a user session everything, so whoever is not the user is told as a connection.
+ * gives a user session everything, so whoever is not the user is told as a connection. Not judged
+ * by `isRestricted`, which does not hold `system`: it is not to be given what the user is.
  */
 export function callerOf(actor: string, visibility: Visibility): LinkedCaller {
   return {
