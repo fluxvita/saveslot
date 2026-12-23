@@ -711,30 +711,32 @@ async function originOf(tx: ReadTx, seq: Seq): Promise<unknown> {
 
 /**
  * The registry's entries as the restore table takes them (03-deletion «Absent at restore», "A
- * further restore"): a privacy deletion an earlier restore marked, not listed by a whole slot's
- * `executed` entry, was only written `executed`, not carried out, so it is `pending` where it is not
- * due by `asOf`, or where the restored log has it withdrawn (`withdrawn`). The mark stays on it here;
- * the step that writes the entry drops it. `asOf`: when this restore began (`RestoreInput`'s flow
+ * further restore"): a deletion an earlier restore marked was only written `executed`, not carried
+ * out, so it is `pending` where it is not due by `asOf`, or where the restored log has it withdrawn
+ * (`withdrawn`). First the whole slots'; then the privacy deletions', but those a whole slot's entry
+ * still `executed` lists: its tombstone carries them out. Not one the restored log has as made up in
+ * a log without its slot (`absent`, `madeUpAbsent`): that log has nothing of it either. The mark stays
+ * on it here; the step that writes the entry drops it. `asOf`: when this restore began (`restoreTenant`
  * takes it from its `tenant.restored`), so that one taken up later takes the entries the same.
  */
-async function restoreEntries(
-  anchor: AnchorStore,
-  tenant: TenantId,
+function restoreEntries(
+  entries: readonly DeletionEntry[],
   asOf: Instant,
   withdrawn: ReadonlySet<string>,
-): Promise<DeletionEntry[]> {
-  const entries = (await anchor.read(tenant)).deletions;
+  absent: ReadonlySet<string>,
+): DeletionEntry[] {
+  const pendingAgain = (e: DeletionEntry): boolean =>
+    e.state === "executed" &&
+    e.absentAtRestore !== undefined &&
+    !absent.has(e.deletion) &&
+    (Date.parse(e.dueAt) > Date.parse(asOf) || withdrawn.has(e.deletion));
   const withSlot = new Set<string>(
     entries
-      .filter((e) => e.state === "executed")
+      .filter((e) => e.state === "executed" && !(e.slotId !== undefined && pendingAgain(e)))
       .flatMap((e) => (e.deletions ?? []).map((d) => d.deletion)),
   );
   return entries.map((e) =>
-    e.state === "executed" &&
-    e.absentAtRestore !== undefined &&
-    e.slotId === undefined &&
-    (Date.parse(e.dueAt) > Date.parse(asOf) || withdrawn.has(e.deletion)) &&
-    !withSlot.has(e.deletion)
+    pendingAgain(e) && (e.slotId !== undefined || !withSlot.has(e.deletion))
       ? { ...e, state: "pending" }
       : e,
   );
@@ -813,9 +815,10 @@ export async function restoreRowsOf(
   return store.read(async (tx) => {
     const all = await loggedDeletions(tx);
     const withdrawnInLog = new Set(all.filter((d) => d.state === "cancelled").map((d) => d.id));
-    const entries = await restoreEntries(anchor, tenant, asOf, withdrawnInLog);
     const logged = new Map<string, LogDeletionState>(all.map((d) => [d.id, d.state]));
-    const absent = await madeUpAbsent(tx, entries, logged);
+    const stored = (await anchor.read(tenant)).deletions;
+    const absent = await madeUpAbsent(tx, stored, logged);
+    const entries = restoreEntries(stored, asOf, withdrawnInLog, absent);
     const slotWide = new Set(all.filter((d) => d.kind === "slot").map((d) => d.id));
     const slotOfLog = await wholeSlotsOf(tx);
     const confirmedAt = new Map(all.map((d) => [d.id, d.confirmedSeq]));
@@ -1059,10 +1062,17 @@ export async function reapplyDeletions(o: {
     const stored = (await o.anchor.read(o.tenant)).deletions.find(
       (e) => e.deletion === row.deletion,
     );
-    // Taken `pending` by the row though marked `executed` (`restoreEntries`): written as that.
+    // Taken `pending` by the row though marked `executed` (`restoreEntries`): written as that. A whole
+    // slot's was given the `seq` of the confirmation made up without its slot: the log's own again.
     const entry =
       stored?.absentAtRestore !== undefined && row.registry === "pending"
-        ? { ...stored, state: row.registry }
+        ? {
+            ...stored,
+            state: row.registry,
+            ...(row.slotId !== undefined && row.log !== "none"
+              ? { confirmedSeq: await confirmedSeqOf(o.store, row.deletion) }
+              : {}),
+          }
         : stored;
     const step = row.step;
     if (row.slotId !== undefined && entry !== undefined && isSlotBackfill(step)) {
@@ -1146,6 +1156,13 @@ export async function reapplyDeletions(o: {
   }
   await checkCleared(o);
   return out;
+}
+
+/** The `seq` of the confirmation of `id`, which the log has. */
+async function confirmedSeqOf(store: TenantStore, id: DeletionId): Promise<Seq> {
+  const d = await store.read((tx) => deletionRow(tx, id));
+  if (d === undefined) throw new RestoreDeletionsError("registry_log_impossible", [id]);
+  return d.confirmed;
 }
 
 /** A whole slot's step `reapplySlotDeletion` makes. */

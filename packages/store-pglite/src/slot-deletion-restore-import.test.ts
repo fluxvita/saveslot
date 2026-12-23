@@ -33,6 +33,7 @@ import {
   reconcileLog,
   restoreRowsOf,
   restoreTenant,
+  runDueDeletions,
   schemaDraft,
   slotInRestoredLog,
   slotRestoreStep,
@@ -174,11 +175,11 @@ const backups = new Map<
 >();
 const liveEnd = async () => (await live.store.read((tx) => readTail(tx)))?.seq ?? 0;
 /** A backup taken now: where it ends. */
-async function backup(): Promise<number> {
-  const upto = await liveEnd();
+async function backup(of: TenantStore = live.store): Promise<number> {
+  const upto = (await of.read((tx) => readTail(tx)))?.seq ?? 0;
   backups.set(
     upto,
-    await live.store.read(async (tx) => ({
+    await of.read(async (tx) => ({
       events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [upto]))
         .rows,
       content: (
@@ -689,6 +690,240 @@ describe("each row of the table, restored from a backup", () => {
         { frozen_by: null },
       ]);
       expect(await openItems(store, diary)).toEqual(items);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+});
+
+describe("a whole slot marked absent at restore, on a later restore", () => {
+  /** Before any due time here: the privacy deletion's on December 2nd, the slot's on the 8th. */
+  const SOON = "2026-12-01T20:00:00.000Z";
+  const PAST = "2026-12-09T10:00:00.000Z";
+  const texts = async (store: TenantStore) =>
+    (
+      await rows<{ body: string }>(
+        store,
+        "SELECT body FROM log_content WHERE path = 'text' AND body IS NOT NULL ORDER BY seq",
+      )
+    ).map((x) => x.body);
+  const frozenBy = async (store: TenantStore, slot: string) =>
+    (await rows(store, "SELECT frozen_by FROM slots WHERE id = $1", [slot]))[0]?.frozen_by;
+  const due = (store: TenantStore, at: string) =>
+    runDueDeletions(store, anchor, { tenant: TENANT as never, now: at as never });
+
+  /**
+   * The attic, with one box and one said, a privacy deletion of what was said and the slot's own,
+   * both pending; backups before the slot, before its deletion and with it; the first put back.
+   */
+  async function marked() {
+    const before = await backup();
+    await slotOf("attic", table("boxes"));
+    const attic = await slotId("attic");
+    await note("attic.boxes", "lamp", "an old lamp in the attic");
+    await note("attic.boxes", "rug", "a rug from the market");
+    const p = await privacy("an old lamp in the attic");
+    const unconfirmed = await backup();
+    const w = await whole("attic");
+    const pendingInLog = await backup();
+    const was = { w: await entryOf(w), p: await entryOf(p) };
+    const absent = await putBack(before);
+    const r = await restore(absent, anchor, SOON);
+    expect(r.deletions.executed).toEqual([w, p]);
+    return { before, attic, p, w, was, unconfirmed, pendingInLog, absent };
+  }
+  type Marked = Awaited<ReturnType<typeof marked>>;
+
+  /** Both pending as before the first restore; carried out each when due, not before. */
+  async function waits(store: TenantStore, m: Marked) {
+    for (const k of ["w", "p"] as const) {
+      const e = await entryOf(m[k]);
+      expect(e).toMatchObject({ state: "pending", dueAt: m.was[k].dueAt });
+      expect(e).not.toHaveProperty("absentAtRestore");
+    }
+    expect(await frozenBy(store, m.attic)).toBe(m.w);
+    expect(await texts(store)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("an old lamp"),
+        expect.stringContaining("a rug from the market"),
+      ]),
+    );
+    await quietOpen(store);
+    await replaysTheSame(store);
+    expect((await due(store, SOON)).executed).toEqual([]);
+    expect((await due(store, LATER)).executed.map((x) => x.id)).toEqual([m.p]);
+    expect((await due(store, PAST)).executed.map((x) => x.id)).toEqual([m.w]);
+    expect((await texts(store)).join()).not.toMatch(/lamp|rug/);
+    await quietOpen(store);
+    await replaysTheSame(store);
+  }
+
+  it.each(["pendingInLog", "unconfirmed"] as const)(
+    "the slot back before it is due (%s): pending again, frozen, its due time kept, then carried out",
+    async (which) => {
+      const m = await marked();
+      const store = await putBack(m[which]);
+      const r = await restore(store, anchor, SOON);
+      expect(r.deletions).toMatchObject({
+        executed: [],
+        confirmed: which === "unconfirmed" ? [m.w] : [],
+      });
+      const seq = (
+        await rows(store, "SELECT confirmed_seq FROM deletions WHERE id = $1", [m.w])
+      )[0];
+      expect((await entryOf(m.w)).confirmedSeq).toBe(Number(seq?.confirmed_seq));
+      await waits(store, m);
+    },
+    T,
+  );
+
+  it.each(["pendingInLog", "unconfirmed"] as const)(
+    "the slot back past its due time (%s): carried out at once",
+    async (which) => {
+      const m = await marked();
+      const store = await putBack(m[which]);
+      const r = await restore(store, anchor, PAST);
+      expect([...r.deletions.executed].sort()).toEqual([m.p, m.w].sort());
+      expect((await texts(store)).join()).not.toMatch(/lamp|rug/);
+      expect(await entryOf(m.w)).toMatchObject({ state: "executed" });
+      expect(await entryOf(m.w)).not.toHaveProperty("absentAtRestore");
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it.each(["pendingInLog", "unconfirmed"] as const)(
+    "cancelled after the slot is back (%s): open again with what it had, never carried out",
+    async (which) => {
+      const m = await marked();
+      const store = await putBack(m[which]);
+      await restore(store, anchor, SOON);
+      await cancelSlotDeletion(store, anchor, { ...ctx(), now: SOON }, { deletion: m.w });
+      expect(await frozenBy(store, m.attic)).toBeNull();
+      expect(await entryOf(m.w)).toMatchObject({ state: "cancelled" });
+      expect((await due(store, PAST)).executed.map((x) => x.id)).toEqual([m.p]);
+      expect((await texts(store)).join()).toContain("a rug from the market");
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "while the slot is absent its deletion cannot be cancelled: there is nothing to bring back",
+    async () => {
+      const m = await marked();
+      const before = await entryOf(m.w);
+      await expect(
+        cancelSlotDeletion(m.absent, anchor, { ...ctx(), now: SOON }, { deletion: m.w }),
+      ).rejects.toThrow();
+      expect(await entryOf(m.w)).toEqual(before);
+    },
+    T,
+  );
+
+  it.each([SOON, PAST])(
+    "withdrawn in the log, the register behind it (restored at %s): the log's withdrawal stands",
+    async (at) => {
+      const m = await marked();
+      await anchor.putDeletion(TENANT as never, m.was.w);
+      await anchor.putDeletion(TENANT as never, m.was.p);
+      await withdrawWhole(m.w);
+      const withdrawal = await backup();
+      await anchor.putDeletion(TENANT as never, m.was.w);
+      await restore(await putBack(m.before), anchor, SOON);
+      expect(await entryOf(m.w)).toMatchObject({ state: "executed" });
+
+      const store = await putBack(withdrawal);
+      const r = await restore(store, anchor, at);
+      expect(r.deletions.corrected).toContain(m.w);
+      expect(await entryOf(m.w)).toMatchObject({ state: "cancelled" });
+      expect(await frozenBy(store, m.attic)).toBeNull();
+      expect((await texts(store)).join()).toContain("a rug from the market");
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it.each(["pendingInLog", "unconfirmed"] as const)(
+    "three restores, absent twice, then the slot back (%s): pending again",
+    async (which) => {
+      const m = await marked();
+      const again = await restore(await putBack(m.before), anchor, SOON);
+      expect(await entryOf(m.w)).toMatchObject({
+        state: "executed",
+        absentAtRestore: again.restoreCount,
+        dueAt: m.was.w.dueAt,
+      });
+      const store = await putBack(m[which]);
+      await restore(store, anchor, SOON);
+      await waits(store, m);
+    },
+    T,
+  );
+
+  it.each(["pendingInLog", "unconfirmed"] as const)(
+    "three restores, the second a backup taken after the first, its tombstone in the log, then the slot back (%s): pending again",
+    async (which) => {
+      const m = await marked();
+      const upto = await backup(m.absent);
+      const between = await putBack(upto);
+      const r = await restore(between, anchor, SOON);
+      expect(r.deletions).toMatchObject(nothingElse);
+      expect((await entryOf(m.w)).absentAtRestore).toBeDefined();
+      expect((await entryOf(m.p)).absentAtRestore).toBeDefined();
+      await quietOpen(between);
+      const store = await putBack(m[which]);
+      await restore(store, anchor, SOON);
+      await waits(store, m);
+    },
+    T,
+  );
+
+  it(
+    "really carried out, then absent, then the slot back: carried out at once, as before",
+    async () => {
+      const before = await backup();
+      await slotOf("attic", table("boxes"));
+      await note("attic.boxes", "lamp", "an old lamp in the attic");
+      const b = await backup();
+      const w = await whole("attic");
+      await carryOutWhole(w);
+      await restore(await putBack(before), anchor, SOON);
+      expect(await entryOf(w)).not.toHaveProperty("absentAtRestore");
+      const store = await putBack(b);
+      const r = await restore(store, anchor, SOON);
+      expect(r.deletions.executed).toEqual([w]);
+      expect((await texts(store)).join()).not.toContain("lamp");
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion of the slot carried out before it: carried out again at once, the slot pending",
+    async () => {
+      const before = await backup();
+      await slotOf("attic", table("boxes"));
+      const attic = await slotId("attic");
+      await note("attic.boxes", "lamp", "an old lamp in the attic");
+      await note("attic.boxes", "rug", "a rug from the market");
+      const b = await backup();
+      const p = await privacy("an old lamp in the attic");
+      await carryOut(p);
+      const w = await whole("attic");
+      await restore(await putBack(before), anchor, SOON);
+      expect(await entryOf(p)).not.toHaveProperty("absentAtRestore");
+      const store = await putBack(b);
+      const r = await restore(store, anchor, SOON);
+      expect(r.deletions).toMatchObject({ executed: [p], confirmed: [w] });
+      expect((await texts(store)).join()).toContain("rug");
+      expect((await texts(store)).join()).not.toContain("lamp");
+      expect(await frozenBy(store, attic)).toBe(w);
       await quietOpen(store);
       await replaysTheSame(store);
     },
@@ -1230,6 +1465,23 @@ describe("re-entry: stopped after each write, taken up again, the result of a ru
     return { stop, store };
   };
 
+  /** Marked by a restore to before the slot; the backup with the slot, `confirmed` in it or not. */
+  const markedThenBack = async (confirmed: boolean) => {
+    const before = await backup();
+    await slotOf("attic", table("boxes"));
+    await note("attic.boxes", "lamp", "an old lamp");
+    await note("attic.boxes", "rug", "a rug from the market");
+    const p = await privacy("an old lamp");
+    const without = await backup();
+    const w = await whole("attic");
+    const b = confirmed ? await backup() : without;
+    await restore(await putBack(before));
+    // The restore runs past the privacy deletion's due time and before the slot's.
+    expect(await entryOf(w)).toMatchObject({ state: "executed", absentAtRestore: 1 });
+    expect(await entryOf(p)).toMatchObject({ state: "executed", absentAtRestore: 1 });
+    return b;
+  };
+
   const histories = {
     "the slot's privacy deletions, then its confirmation": async () => {
       await note("diary.notes", "walk", "a long walk by the river");
@@ -1260,6 +1512,10 @@ describe("re-entry: stopped after each write, taken up again, the result of a ru
       await whole("attic");
       return b;
     },
+    "a slot marked absent by an earlier restore, back with its confirmation": async () =>
+      markedThenBack(true),
+    "a slot marked absent by an earlier restore, back without its confirmation": async () =>
+      markedThenBack(false),
     "two privacy deletions of one row carried out, their slot confirmed whole, another carried out whole":
       async () => (await twoOfOneRowBesideWholeSlots()).b,
     // Restored as D's confirmation, D's tombstone, E's: stopped between D's two steps, its tombstone
