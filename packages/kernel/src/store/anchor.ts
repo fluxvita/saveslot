@@ -77,8 +77,10 @@ export interface DeletionEntry {
    * The "absent at restore" mark (03-deletion «Absent at restore»): the restore count of the restore that
    * found no such deletion in the restored log and left this entry `cancelled` or `executed`. An
    * open takes `cancelled` / `executed` with no such deletion in the log as consistent only when the
-   * log has the `tenant.restored` of this count. Written only by the restore flow; absent on every
-   * other entry.
+   * log has the `tenant.restored` of this count. A whole slot's entry `executed` with it, and those of
+   * the deletions it lists: the restored log had no such slot, and the restore made its tombstone up;
+   * nothing was carried out, and `dueAt` is still when it would be. Written only by the restore flow;
+   * absent on every other entry.
    */
   readonly absentAtRestore?: number;
   /**

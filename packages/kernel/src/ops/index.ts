@@ -49,7 +49,6 @@ export {
   type SlotReapplied,
   type SlotRestoreStep,
   type SourcesInLog,
-  slotInRestoredLog,
   slotRestoreStep,
 } from "./restore-deletions.ts";
 export * from "./retry.ts";

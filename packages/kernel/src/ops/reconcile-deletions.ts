@@ -11,7 +11,8 @@
 // `cancelled` / `executed` with no such deletion in the log is what the restore flow leaves when the
 // restored log had none of it, and it marks the entry with that restore's count (03-deletion
 // «Absent at restore»): consistent while the log still has that `tenant.restored`, impossible once
-// the log went back to before it, or without the mark.
+// the log went back to before it, or without the mark. So is `cancelled` with a tombstone, which an
+// earlier restore had made up in that log when it lacked the slot.
 
 import type { DeletionEntry, DeletionEntryState, DeletionId } from "../store/anchor.ts";
 
@@ -40,12 +41,14 @@ export type ReconcileStep =
 /**
  * One cell of the table: registry state × what the log says. `checkedAtRestore`: the entry has the
  * "absent at restore" mark and the log has the `tenant.restored` whose count the mark records; it
- * decides only `cancelled` / `executed` × none.
+ * decides only `cancelled` / `executed` × none, and, with `madeUpAbsent` (the log's tombstone was made
+ * up when it lacked the slot, `LogDeletion`), `cancelled` × executed.
  */
 export function reconcileStep(
   registry: RegistryState,
   log: LogDeletionState,
   checkedAtRestore = false,
+  madeUpAbsent = false,
 ): ReconcileStep {
   switch (registry) {
     case "intent":
@@ -60,6 +63,8 @@ export function reconcileStep(
     case "executed":
       if (log === registry) return { kind: "none" };
       if (log === "none" && checkedAtRestore) return { kind: "none" };
+      if (registry === "cancelled" && log === "executed" && checkedAtRestore && madeUpAbsent)
+        return { kind: "none" };
       return { kind: "impossible" };
     case "absent":
       return log === "none" ? { kind: "none" } : { kind: "add", state: log };
@@ -69,6 +74,13 @@ export function reconcileStep(
 export interface LogDeletion {
   readonly deletion: DeletionId;
   readonly state: SettledState;
+  /** A whole slot's deletion: its slot. */
+  readonly slotId?: string;
+  /**
+   * `executed` by a whole-slot tombstone a restore made up in this log when it lacked the slot: its
+   * own, or one that lists it. Nothing was carried out by it.
+   */
+  readonly madeUpAbsent?: boolean;
 }
 
 export interface ReconcileAction {
@@ -84,14 +96,24 @@ export interface ReconcilePlan {
 }
 
 /**
- * Whether `entry` has the "absent at restore" mark and the log still has the restore it names.
+ * Whether `entry` has the "absent at restore" mark and the log still has the restore it names. For a
+ * whole slot's `executed` entry the log must have a tombstone of its slot too (`deletedSlots`), this
+ * deletion's or another's: the restore that marked it left one there, so a log without one went back.
  * `restoreCounts`: the restore counts of the log's `tenant.restored` events (an import's count is
  * not one of them).
  */
 export const checkedAtRestore = (
   entry: DeletionEntry | undefined,
   restoreCounts: ReadonlySet<number>,
-): boolean => entry?.absentAtRestore !== undefined && restoreCounts.has(entry.absentAtRestore);
+  deletedSlots: ReadonlySet<string>,
+): boolean =>
+  entry?.absentAtRestore !== undefined &&
+  (entry.slotId === undefined || entry.state !== "executed" || deletedSlots.has(entry.slotId)) &&
+  restoreCounts.has(entry.absentAtRestore);
+
+/** The slots the log has a whole-slot tombstone of. */
+export const deletedSlotsOf = (log: readonly LogDeletion[]): ReadonlySet<string> =>
+  new Set(log.flatMap((d) => (d.state === "executed" && d.slotId !== undefined ? [d.slotId] : [])));
 
 /**
  * The plan for the whole registry: every entry against the log, and every deletion the log has
@@ -105,15 +127,17 @@ export function reconcileDeletions(
   restoreCounts: ReadonlySet<number>,
 ): ReconcilePlan {
   const entryOf = new Map(entries.map((e) => [e.deletion, e]));
-  const logOf = new Map(log.map((l) => [l.deletion, l.state]));
+  const logOf = new Map(log.map((l) => [l.deletion, l]));
   const ids = [...new Set([...entryOf.keys(), ...logOf.keys()])].sort();
+  const deletedSlots = deletedSlotsOf(log);
   const actions: ReconcileAction[] = [];
   for (const id of ids) {
     const entry = entryOf.get(id);
     const step = reconcileStep(
       entry?.state ?? "absent",
-      logOf.get(id) ?? "none",
-      checkedAtRestore(entry, restoreCounts),
+      logOf.get(id)?.state ?? "none",
+      checkedAtRestore(entry, restoreCounts, deletedSlots),
+      logOf.get(id)?.madeUpAbsent,
     );
     if (step.kind === "impossible") return { actions: [], needsRestore: true };
     if (step.kind !== "none") actions.push({ deletion: id, step });
