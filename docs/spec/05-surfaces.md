@@ -1102,6 +1102,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 |---|---|---|---|
 | `POST /v1/connections` | `connections.issue` | Request body `{name, scopes?, slots?}` (`slots` not given = all slots, including ones created later) | User session |
 | `GET /v1/tenants` | `tenants.list` | — | User session |
+| `PATCH /v1/tenant` | `tenants.rename` (of the tenant this request is for) | Request body `{name}` | User session, with management permission |
 | `GET /v1/connections` | `connections.list` (each item carries its slot range) | `include_revoked` (when `true`, both revoked and deactivated ones are listed), `limit`, `cursor` | User session |
 | `PATCH /v1/connections/{id}` | `connections.update` | Request body `{name}` (rename) or `{slots}` (change the slot range: an array of slot names or `slot_id`s, or `"all"`), one item per call | User session |
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | User session |

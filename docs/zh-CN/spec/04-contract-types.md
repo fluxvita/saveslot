@@ -2496,8 +2496,12 @@ type ConnectionsRevokeResult = Connection;                             // state 
 ```ts
 // tenants.list（04-contract 第 17 节）
 interface TenantsListResult {
-  tenants: Array<{ tenant: string; own: boolean; owner_name?: UntrustedText }>;   // 是不是调用方自己的租户
+  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; unavailable?: true }>;   // own：是不是调用方自己的租户
 }
+
+// tenants.rename
+interface TenantsRenameParams { name: string | null }
+interface TenantsRenameResult { tenant: string; name?: UntrustedText }
 ```
 
 ### 8.2 `policy.get` / `policy.set`
@@ -3029,7 +3033,7 @@ type ValidationDetailCode =
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限，或 `activity` 等待中的长轮询到了某一道上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`）；`current?: ActivityPosition`（`activity` 的位置因 `restored` 失效时：当前的恢复次数与调用方的末端，连接实例给它的可见末端） |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有删除确认或撤回删除、因 [`07-scope-v1.md`](07-scope-v1.md) §3.4 的三种情形之一被拒时：三种情形都给同一个列表，即所见版本之后有确认或撤回事件、其逐行结果列了目标的每个删除，不论结局（`sources_changed` 也算），按它第一条这样的事件的操作号排序；是哪种情形看错误的 `kind` 与文案，不看这个列表。除此之外只漏看了待执行或已撤回的删除的写入，照它们判，不报这个错）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId` 与 `items?: ItemId[]`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的待确认撤销，`items` 列出这一行上的全部、`item` 是第一个，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
-| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（一个外部只读表提供方都没配，或已登记的外部只读表的提供方不再配置，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试）/ `owner_disabled`（租户属主的账户已停用，调用方是成员的会话，不可重试） | `retry_after?`（`linked_unreachable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
+| `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（一个外部只读表提供方都没配，或已登记的外部只读表的提供方不再配置，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试）/ `tenant_unavailable`（租户此刻不服务，调用方是成员一边的；不说原因） | `retry_after?`（`linked_unreachable`、`tenant_unavailable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
 | `internal` | `not_applied`（这次调用确定没有生效，见 04-contract「外层错误」；不带时是否生效不知道） | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：`unsupported_format` 时一定有，`newer_version` / `unrecognized`；`replay_failed` 时只在这一版有意不接的形状上有，`pending_deletion_placeholder`（[`04-contract.md`](04-contract.md)） |
 | `referenced`（`@later`） | — | `referrers`、`alternatives` |

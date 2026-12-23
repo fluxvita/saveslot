@@ -1101,6 +1101,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 |---|---|---|---|
 | `POST /v1/connections` | `connections.issue` | 请求体 `{name, scopes?, slots?}`（`slots` 不给 = 全部 slot，含以后新建的） | 用户会话 |
 | `GET /v1/tenants` | `tenants.list` | — | 用户会话 |
+| `PATCH /v1/tenant` | `tenants.rename`（针对这次请求的租户） | 请求体 `{name}` | 用户会话，要管理权限 |
 | `GET /v1/connections` | `connections.list`（每项带 slot 范围） | `include_revoked`（`true` 时已吊销与已停用的都列出）、`limit`、`cursor` | 用户会话 |
 | `PATCH /v1/connections/{id}` | `connections.update` | 请求体 `{name}`（改名）或 `{slots}`（改 slot 范围：slot 名或 `slot_id` 的数组，或 `"all"`），一次只给一项 | 用户会话 |
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | 用户会话 |
