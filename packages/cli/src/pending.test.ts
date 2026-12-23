@@ -589,7 +589,6 @@ describe("verify (06 §4.8)", () => {
       chain: { intact: false, broken_at: 40 },
       checksum_mismatch: [{ seq: 41, path: "data/0" }],
       index_mismatch: [{ seq: 42 }],
-      gaps: [{ after: 50, before: 60, restore: 61 }],
     };
     const lines = render(logVerified(bad), terminal).split("\n");
     expect(lines).toEqual([
@@ -597,14 +596,12 @@ describe("verify (06 §4.8)", () => {
       "  checksum does not match: #41 at 「data/0」",
       "  index columns differ from the event: #42",
       "  content removed by deletions: 2",
-      "  a gap a restore left: after #50, before #60 (restore #61)",
       "problems found",
     ]);
     for (const one of [
       { ...VERIFY, chain: { intact: false, broken_at: 1 } },
       { ...VERIFY, checksum_mismatch: [{ seq: 1, path: "x" }] },
       { ...VERIFY, index_mismatch: [{ seq: 1 }] },
-      { ...VERIFY, gaps: [{ after: 1, before: 3, restore: 4 }] },
     ] as LogVerifyResult[]) {
       expect(verifyFound(one)).toBe(true);
     }
@@ -618,8 +615,21 @@ describe("verify (06 §4.8)", () => {
       "no problems found",
     ]);
     expect(verifyFound(restored)).toBe(false);
-    // A gap no restore explains is a broken chain, found whatever gaps are listed beside it.
-    expect(verifyFound({ ...restored, chain: { intact: false, broken_at: 70 } })).toBe(true);
+  });
+  it("a restore's gap and a break in one log: the gap listed, the break found", () => {
+    // A gap no restore explains is a broken chain (09 §5.2).
+    const both: LogVerifyResult = {
+      ...VERIFY,
+      chain: { intact: false, broken_at: 70 },
+      gaps: [{ after: 50, before: 60, restore: 60 }],
+    };
+    expect(render(logVerified(both), terminal).split("\n")).toEqual([
+      "120 events · chain broken from #70",
+      "  content removed by deletions: 2",
+      "  a gap a restore left: after #50, before #60 (restore #60)",
+      "problems found",
+    ]);
+    expect(verifyFound(both)).toBe(true);
   });
   it("entries deletions carried out before 0.5.0 left behind: listed by position, not problems", () => {
     const left: LogVerifyResult = {
