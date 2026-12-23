@@ -1513,9 +1513,20 @@ describe("a whole slot's deletion", () => {
 
 // Deleting a whole slot from the command line (06 §5.3 `saveslot slot delete`, `deletion apply
 // --now`): the preview, confirmed by typing the slot's name; `--now`, no grace period; the receipt
-// by the contract's `execution`. The user session's (behind the service's switch in this version,
-// which answers not_in_this_version: exit 5). Fictional IDs.
+// by the contract's `execution`. The user session's. Fictional IDs.
 describe("saveslot slot delete and deletion apply --now", () => {
+  it("the help lists them, with the commands that list, look up and cancel a deletion", async () => {
+    const { out } = await cli(["--help"]);
+    for (const line of [
+      /^ {2}slot delete <slot or sl_…> \[--now\] \[--preview\]/m,
+      /^ {2}deletion apply <dc_…> \[--yes\] \[--now\]/m,
+      /^ {2}deletion cancel <pi_…>/m,
+      /^ {2}deletion list/m,
+      /^ {2}deletion status <pi_…>/m,
+    ])
+      expect(out).toMatch(line);
+  });
+
   const SLOT_ID = "sl_4KTZ8M2Q9VHB3XCD";
   const asUser = { env: {} };
   const signedIn = () => {
