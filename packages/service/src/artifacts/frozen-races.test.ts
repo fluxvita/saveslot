@@ -34,6 +34,7 @@ import {
   openLocalTenant,
 } from "../local-tenant.ts";
 import { runOperation } from "../operations.ts";
+import { slotDeletedArtifacts } from "./affected.ts";
 import { CheckIntervals } from "./interval.ts";
 import {
   type ArtifactCall,
@@ -1150,6 +1151,27 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
         expect(await storedHealth(id)).toBe("ok");
         expect(r).toEqual(await afterCancelling(id, () => f(call(p))));
       }
+    },
+    T,
+  );
+
+  it(
+    "the confirmation's marking landing after the cancellation: listed, the health of the slot live again left as it is",
+    async () => {
+      const name = "thaw_late_marking";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const id = made.artifact.id as string;
+      const mark = () => slotDeletedArtifacts(served(), slot, () => {});
+      const deletion = await freeze(slot);
+      await setStoredHealth(id, "ok");
+      const listed = await mark();
+      expect(listed.map((x) => x.id)).toEqual([id]);
+      expect(await storedHealth(id)).toBe("source_removed");
+      await cancel(deletion);
+      await setStoredHealth(id, "ok");
+      expect(await mark()).toEqual(listed);
+      expect(await storedHealth(id)).toBe("ok");
     },
     T,
   );
