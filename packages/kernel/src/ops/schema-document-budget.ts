@@ -1,8 +1,8 @@
-// A draft whose schema document would not fit a result over MCP, and is larger than the slot's
-// now, is refused (04-contract `schema_draft` «too_large», `schema_document`): `slot_definition`
+// A draft whose schema document would not fit a result over MCP, where the slot's now does (or the
+// draft creates the slot), is refused (04-contract `schema_draft` «too_large», `schema_document`): `slot_definition`
 // gives a slot's document whole, so past the budget an Agent with only MCP could not read it back,
 // nor change it. By contract-core's fixed measure, the same from every entry; never less than the
-// text MCP gives. A slot already over it can still be trimmed: a draft no larger than now passes.
+// text MCP gives. A slot already over it is not held to it: its drafts pass, larger or smaller.
 
 import {
   type CompiledSchema,
@@ -32,7 +32,7 @@ export function documentAfter(
 
 /**
  * Refuses the draft when the document it would make is over the budget by the measure, and
- * larger than the slot's now (none for a slot it creates).
+ * the slot's now (none for a slot it creates) is not.
  */
 export async function refuseTooLargeDocument(
   tx: ReadTx,

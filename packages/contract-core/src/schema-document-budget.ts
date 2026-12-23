@@ -1,8 +1,8 @@
 // Whether a slot's schema document fits a result over MCP (04-contract `schema_draft`
 // «too_large»; 05-surfaces §3 «Result budget»): `slot_definition` gives it whole, never in pages,
 // so a document past the budget could not be read back, nor changed, by an Agent that has only
-// MCP. A draft whose document would not fit, and is larger than the slot's now, is refused, from
-// every entry alike. The measure is fixed, and never less than the text MCP gives: the document
+// MCP. A draft that would take a slot's document past the budget is refused, from every entry
+// alike; a slot past it already is not held to it. The measure is fixed, and never less than the text MCP gives: the document
 // written as the text writes it (./json-text.ts, the same writing), and an allowance for what
 // leads and follows it there.
 
@@ -44,8 +44,9 @@ export function schemaDocumentBytes(document: unknown): number {
 
 /**
  * Whether a draft is refused (04-contract `schema_draft` «too_large», `schema_document`): the
- * document it would make measures past the budget, and more than the slot's now (none for a slot
- * it creates). A slot already past it may still be trimmed.
+ * document it would make measures past the budget, and the slot's now (`before`, none for a slot it
+ * creates) does not. A slot already past it has nothing left to keep: its drafts are taken, larger
+ * or smaller.
  */
 export const documentTooLarge = (after: number, before: number | undefined): boolean =>
-  after > RESULT_BUDGET && (before === undefined || after > before);
+  after > RESULT_BUDGET && (before === undefined || before <= RESULT_BUDGET);

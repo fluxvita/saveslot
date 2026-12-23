@@ -405,7 +405,7 @@ export async function draftChangeInTx(
   }
   // A draft that changes nothing: no version for it (04-contract «schema_draft»).
   if (result.changes.length === 0) throw invalid("no_change", "document");
-  // The document this makes fits slot_definition's result, or is no larger than now (04-contract
+  // The document this makes fits slot_definition's result, or the slot's now does not (04-contract
   // `schema_draft` «too_large»).
   await refuseTooLargeDocument(tx, {
     compiled: result.compiled,
