@@ -617,6 +617,72 @@ describe("other shapes in which a deletion gives a candidate again", () => {
   );
 });
 
+describe("the row's creation deleted as well as what gives the candidate again", () => {
+  const now$ = (t: Target) => readAt(t, t.table === "budgets" ? DAYS[1] : undefined);
+  /** The creation's words in the same deletion (B), or in one after a cancellation (A). */
+  const HISTORIES = [
+    {
+      name: "A",
+      build: async (when: When) => {
+        const t = await lunch();
+        await deletionTo(t, "cancelled");
+        await deletionTo(t, when, "lunch was 45");
+        return t;
+      },
+      decided: { keep_effective: "35", take_candidate: "30" },
+    },
+    {
+      name: "B",
+      build: async (when: When) => {
+        const t = await budget();
+        const id = (await deleteWords("5 from october", t.words)).deletion.id as string;
+        if (when === "carried out") await execute(id);
+        return t;
+      },
+      decided: { keep_effective: "6", take_candidate: "3" },
+    },
+  ] as const;
+  it.each(HISTORIES)(
+    "$name: a write and a revoke are taken in the grace period and after, a decision after",
+    async ({ build, decided }) => {
+      for (const when of ["in the grace period", "carried out"] as const)
+        for (const decision of ["keep_effective", "take_candidate"] as const) {
+          await fresh();
+          const t = await build(when);
+          const set = async (place: string) => {
+            const { ver } = await now$(t);
+            const span =
+              t.table === "budgets" ? { valid_from: "2026-11-02", valid_to: "2026-11-06" } : {};
+            await w(
+              { intent: "update", table: t.table, ...t.by, ver, ...span, set: { place } },
+              `at ${place} ${++n}`,
+            );
+            expect((await now$(t)).values.place).toBe(place);
+          };
+          await set("cafe");
+          const index = (await conflict()).candidates[0].index as number;
+          const got = await code(() =>
+            decide(decision, decision === "take_candidate" ? index : undefined),
+          );
+          const pendingStill = when === "in the grace period";
+          expect({ when, decision, got, amount: (await now$(t)).values.amount }).toEqual({
+            when,
+            decision,
+            got: pendingStill ? PENDING : "taken",
+            amount: pendingStill ? decided.keep_effective : decided[decision],
+          });
+          await set("bar");
+          await sameFromEmpty();
+          const { ver } = await now$(t);
+          await w({ intent: "revoke", table: t.table, ...t.by, ver }, "drop");
+          expect(await now$(t)).toBeUndefined();
+          await sameFromEmpty();
+        }
+    },
+    T,
+  );
+});
+
 describe("a required field with a constant for what is there, on an entity a deletion gave a candidate again", () => {
   it.each(["carried out", "cancelled"] as const)(
     "%s: the version switches, and every stretch has the constant",
