@@ -640,6 +640,22 @@ describe("history changes (06 §4.7)", () => {
     expect(lines.join("\n")).not.toMatch(/\brevoked\b|removed by|deleted stretch ends/);
   });
 
+  it("a row's `*` with one side only: by its entry's intent, or its value", () => {
+    const lines = lunches([
+      { seq: 15, intent: "revoke", fields: { "*": { before: false } } },
+      {
+        seq: 14,
+        intent: "deletion_cancelled",
+        partially_deleted: true,
+        fields: { "*": { before: true }, amount: {} },
+      },
+      { seq: 13, intent: "deletion", fields: { "*": { after: false } } },
+    ]);
+    expect(lines[1]).toMatch(/no longer recorded$/);
+    expect(lines[2]).toContain(`${REMOVED}; amount not shown -> —`);
+    expect(lines[3]).toMatch(/recorded as revoked from here on$/);
+  });
+
   it("an end of a stretch a deletion removed: (deleted), not open", () => {
     const one = {
       ...CHANGES,
@@ -753,7 +769,7 @@ describe("history changes over a stretch an executed deletion erased (06 §4.7, 
     seq,
     recorded_at: "2026-11-10T06:00:00.000Z",
     actor,
-    intent: "update",
+    intent: "deletion",
     target,
     partially_deleted: true,
     fields,

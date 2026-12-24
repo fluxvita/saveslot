@@ -846,9 +846,9 @@ interface ChangesResult extends CommonResult, PageResult {
     seq: Seq; recorded_at: Instant; actor: Actor;
     intent: VersionIntent;       // 含 deletion、deletion_cancelled：由删除确认或撤回产生的版本；deletion 也用于已执行的删除抹掉的一段的起点 o 那一条，此时 seq、actor、recorded_at 是操作 o 的
     target: TargetRef;
-    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体从无到有的操作总有条目，fields 可以为空：新增（只在后来被删的字段上写过值），或事件类表、无时间表上撤回删除把整行带回来（回来的这一行字段都为空）；为空的只会是这两种。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给，一项删除把一行拿走时也给：事件类表、无时间表上是两侧都给的单个对象，状态类表上是按段的数组、每段都带 before。
-     *  已执行的删除抹掉的一段的两头各一条（04-contract「`history`」）：起点 o 那条只有 "*"，是只带 before 的单个对象；确认 c 那条的 "*" 是只带 after 的单个对象（状态类表上也不按段），另给每个有值字段的 after。读方靠 "*" 的这两种形状认出它们。
-     *  事件类表、无时间表上，宽限期内的删除把一行整个拿走时，确认那条（intent deletion、partially_deleted）的 "*" 也是只带 before 的单个对象，之前有值的字段各给 before、不给 after：出自被删内容的是 {}，出自保留内容的照给。只带 before 的单个 "*" 一律是「这一行从这次操作起被一项删除拿走」；还能不能撤回看 pending（对这一行写入也会报 not_found 带 deletions，timeline 照常应答）。撤回删除让这一行回来的 deletion_cancelled 条目不给 "*"。事件类表、无时间表上，一行从有变成无只出在这两种只带 before 的 "*" 处。 */
+    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体从无到有的操作总有条目，fields 可以为空：新增（只在后来被删的字段上写过值），或事件类表、无时间表上删除的确认或撤回把整行带回来（回来的这一行字段都为空）；为空的只会是这两种。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给，一行变成没有记录、或从没有记录变成已撤销时也给：事件类表、无时间表上是单个对象，没有记录的一侧不给；状态类表上是按段的数组、每段都带 before。
+     *  已执行的删除抹掉的一段的两头各一条（04-contract「`history`」）：起点 o 那条只有 "*"，是只带 before 的单个对象；确认 c 那条的 "*" 是只带 after 的单个对象（状态类表上也不按段），另给每个有值字段的 after。
+     *  事件类表、无时间表上，宽限期内的删除把一行整个拿走时，确认那条（intent deletion、partially_deleted）的 "*" 也是只带 before 的单个对象，之前有值的字段各给 before、不给 after：出自被删内容的是 {}，出自保留内容的照给。只带 before 的单个 "*" 一律是「这一行从这次操作起没有记录了」；拿走它的删除还能不能撤回看 pending（对这一行写入也会报 not_found 带 deletions，timeline 照常应答）。撤回删除让这一行回来的 deletion_cancelled 条目不给 "*"。撤回一项删除、而另一项删除仍让这一行不存在时，deletion_cancelled 条目的 "*" 同样只带 before；一次写入结束了撤销、而这一行的必填字段已被删时，那次写入的条目也是（before 是 false）。只带 after 的单个 "*"：之前没有可给的记录，条目给的是这一行从这里起的全部；除了 c 处，还出在一行从没有变成已撤销处（after 是 false，intent 是 deletion 或 deletion_cancelled）。全部六种变化见 04-contract「一行的三种状态」。 */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: ChangeInterval }>>;
     /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）；或某一段 valid 的一端缺着（ChangeInterval），这一半只按仍待执行的删除判。也用于已执行的删除抹掉的一段的两头（o、c 两条）。 */
     partially_deleted?: true;

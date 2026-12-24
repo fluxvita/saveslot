@@ -438,7 +438,8 @@ export interface ChangeEntry {
   /**
    * Event and timeless tables: a field is one `ChangedField`. State tables: an array, a part per
    * stretch of business time. `*`: whether the row exists (`before` / `after` are booleans, true
-   * for existing), given when a revoke or its taking back changes it.
+   * for existing), given when a revoke or its taking back changes it, and when the row goes to
+   * having no record or from having none to being revoked, the side without one left out.
    */
   readonly fields: Readonly<
     Record<string, ChangedField | readonly (ChangedField & { readonly valid: ChangeInterval })[]>

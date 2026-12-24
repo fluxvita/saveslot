@@ -751,8 +751,8 @@ export interface ChangesResult extends CommonResult, PageResult {
     /**
      * A field's `before` or `after` came from a contribution a deletion removed: that side is not
      * given; or an end of a stretch's `valid` is left out (`ChangeInterval`). Also the entries at
-     * the two ends of a stretch of record time an executed deletion erased (o and c), told apart by
-     * `"*"`: at o a single object with `before` only, at c a single object with `after` only.
+     * the two ends of a stretch of record time an executed deletion erased (o and c): at o `"*"`
+     * is a single object with `before` only, at c a single object with `after` only.
      */
     partially_deleted?: true;
   }>;

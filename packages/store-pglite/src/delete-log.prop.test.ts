@@ -3797,6 +3797,51 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  // From the soak's seed -1203981283. #10 inserts the row; #20 revokes it; #30, at #10's version,
+  // is a candidate against the revoke, and #40 takes it: the row exists, the revoke reverted. S10
+  // deleted: the required f2 has no contribution, so the row does not exist. S30 deleted too: the
+  // take is dropped and the revoke in effect again, so the row, still not existing, is revoked and
+  // has cells. That deletion cancelled: it has none again, at the cancellation.
+  it.runIf(!isState)(
+    "a cancellation taking a row that is only revoked out of the version table: its changes are read (fixed sample)",
+    async () => {
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        { kind: "revoke", op: 20, event: 21, seen: 10 },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          seen: 10,
+          fields: { f3: { value: "2", sources: ["S30"] } },
+        },
+        {
+          kind: "resolve",
+          op: 40,
+          event: 41,
+          decision: "take_candidate",
+          candidates: [31],
+          take: 31,
+          unit: "existence",
+        },
+      ] as unknown as Op[];
+      // S10, then S30, whose deletion the second pick also cancels.
+      await checkSample(ops, [], [0, 34954416], 0, []);
+      expect((await deletionOps()).map((x) => x.type)).toEqual([
+        "deletion.confirmed",
+        "deletion.confirmed",
+        "deletion.cancelled",
+      ]);
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
