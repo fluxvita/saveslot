@@ -1298,6 +1298,30 @@ describe("the web viewer's routes, server mode", () => {
       expect(wrote.status).toBe(200);
       const row = json(wrote).ops[0].target.row as string;
       const source = json(await v1("GET", "/v1/sources?slot=orchard")).sources[0].id as string;
+      // A pending item: a schema change an agent asks for.
+      const { token: keeper } = json(
+        await v1("POST", "/v1/connections", {
+          name: "orchard keeper",
+          scopes: ["saveslot.read", "saveslot.schema"],
+        }),
+      ) as { token: string };
+      const now = json(await v1("GET", "/v1/slots/orchard/schema", undefined, keeper)).document;
+      const asked = await v1(
+        "POST",
+        "/v1/drafts",
+        {
+          document: {
+            ...now,
+            tables: now.tables.map((t: { fields: unknown[] }) => ({
+              ...t,
+              fields: [...t.fields, { name: "note", type: "text", description: "a note" }],
+            })),
+          },
+        },
+        keeper,
+      );
+      expect([asked.status, json(asked).outcome]).toEqual([200, "pending"]);
+      const item = json(asked).item.id as string;
       // The reads of browsing (05-browsing §1), each as /web runs it and as /v1 does.
       const reads: [string, string, unknown?][] = [
         ["GET", "/slots"],
@@ -1307,6 +1331,7 @@ describe("the web viewer's routes, server mode", () => {
         ["GET", "/sources?slot=orchard"],
         ["GET", `/sources/${source}`],
         ["GET", "/pending"],
+        ["GET", `/pending/${item}`],
         ["GET", "/reads"],
         ["GET", "/connections"],
       ];
@@ -1317,7 +1342,7 @@ describe("the web viewer's routes, server mode", () => {
         expect([path, await recorded()]).toEqual([path, before]);
       }
       // The user session's reads of the same: recorded, with their last_read.
-      for (const [method, path, body] of reads.slice(0, 7)) {
+      for (const [method, path, body] of reads.slice(0, 8)) {
         const before = await recorded();
         const r = await v1(method, `/v1${path}`, body);
         expect([path, r.status]).toEqual([path, 200]);
