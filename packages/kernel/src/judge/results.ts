@@ -113,22 +113,26 @@ function giverOn(state: RowState, f: FieldId, s: Interval): ItemRef | undefined 
  * point): at each end, every contribution in effect with an end of its interval there, on the same
  * field or on existence, on both sides, covered ones included; where the end is a boundary between
  * a value and none (a required field without a value on one side), also those on the fields that
- * decide "has a value". With them, the givers of the neighbouring stretches there (a no_value
- * write-back, the revoke leaving a hole).
+ * decide "has a value". With each, what its own end there came from (its `deps`), of any field: an
+ * end not given stops where the entity began to have a value when the item was judged, and that day
+ * need not be a boundary any more. With them, the givers of the neighbouring stretches there (a
+ * no_value write-back, the revoke leaving a hole).
  */
 function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
   const out: ItemRef[] = [];
   const segs = state.pieces([valid]);
   const valued = state.decidingFields();
-  const endingAt = (p: string, targets: readonly string[]) =>
-    state.items
-      .filter(
-        (x) =>
-          (x.status === "applied" || x.status === "corroborated") &&
-          targets.includes(x.target) &&
-          x.valid.some((v) => v.from === p || v.to === p),
-      )
-      .map(refOf);
+  const endingAt = (p: string, targets: readonly string[]) => {
+    const there = state.items.filter((x) => x.valid.some((v) => v.from === p || v.to === p));
+    const found = there.filter(
+      (x) => (x.status === "applied" || x.status === "corroborated") && targets.includes(x.target),
+    );
+    // With what gave an item its own end there, followed to the write that stated the day.
+    for (const x of found)
+      for (const y of there)
+        if (!found.includes(y) && x.deps.some((d) => refKey(d) === refKey(refOf(y)))) found.push(y);
+    return found.map(refOf);
+  };
   for (const v of valid) {
     for (const [p, side] of [
       [v.from, -1],

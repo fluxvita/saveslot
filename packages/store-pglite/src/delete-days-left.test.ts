@@ -16,6 +16,8 @@ import {
   executeDeletion,
   exportLog,
   previewDeletion,
+  query,
+  reconcileLog,
   resolve,
   schemaDraft,
   write,
@@ -50,6 +52,7 @@ const REQUIRED_LATER = [
 ];
 
 let s: ReusableStore;
+let scratch: ReusableStore;
 let dir: string;
 let anchor: AnchorStore;
 let minute = 0;
@@ -68,9 +71,11 @@ const ctx = () =>
   });
 beforeAll(async () => {
   s = await openReusable("saveslot-delete-days-left-");
+  scratch = await openReusable("saveslot-delete-days-left-scratch-");
 }, T);
 afterAll(async () => {
   await s?.close();
+  await scratch?.close();
 }, T);
 beforeEach(async () => {
   await s.reset();
@@ -213,4 +218,101 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
         T,
       );
   }
+});
+
+describe.each(["none_required", "one_required"])("%s, an end not given", (name) => {
+  // D's `y` has no end given. With A and B deleted the entity begins on C's day when D is judged, so
+  // D's `y` stops there though C wrote only `x`: C's day is D's end in the results of A's deletion.
+  const WRITES = [
+    ["A", "2025-02-04", { x: "a", y: "a" }],
+    ["B", "2025-03-04", { x: "b" }],
+    ["C", "2025-04-13", { x: "c" }],
+    ["D", "2025-02-13", { x: "d", y: "d" }],
+  ] as const;
+  it.each([[["A", "B", "C"]], [["C", "B", "A"]], [["B", "C", "A"]]])(
+    "carried out in the order %j",
+    async (order) => {
+      let entity: string | undefined;
+      let ver: unknown;
+      for (const [x, valid_from, set] of WRITES) {
+        const r = (await write(s.store, ctx(), {
+          sv: 2,
+          evidence: [{ kind: "user_message", text: `${x}-WORDS` }],
+          idempotency_key: `k-${++n}`,
+          ops: [
+            {
+              table: name,
+              ...(entity === undefined ? { intent: "insert" } : { intent: "update", entity, ver }),
+              set,
+              valid_from,
+            },
+          ],
+        } as never)) as Any;
+        entity ??= r.ops[0].target.entity as string;
+        ver = r.ops[0].ver;
+      }
+      const ids: Record<string, string> = {};
+      const confirm = async (x: string) => {
+        const source = await s.store.read(
+          async (tx) =>
+            (
+              await tx.query<{ source_id: string }>(
+                `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
+                 WHERE c.path = 'text' AND c.body LIKE $1`,
+                [`%${x}-WORDS%`],
+              )
+            ).rows[0]?.source_id as string,
+        );
+        const { binding } = await previewDeletion(s.store, { sources: [source] });
+        const d = (await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: `dc_${++n}`,
+        })) as Any;
+        ids[x] = d.deletion.id;
+      };
+      const rows = async () =>
+        (
+          (await query(s.store, ctx(), {
+            table: name,
+            valid_during: ["2024-01-01", null],
+          } as never)) as Any
+        ).rows
+          .map((r: Any) => [r.valid_from, r.valid_to ?? null, r.values.x, r.values.y])
+          .sort();
+      const DELETED_AB = [
+        ["2025-02-13", "2025-04-13", "d", "d"],
+        ["2025-04-13", null, "c", null],
+      ];
+      await confirm("B");
+      await confirm("A");
+      expect(await rows()).toEqual(DELETED_AB);
+      await confirm("C");
+      expect(await rows()).toEqual([["2025-02-13", null, "d", "d"]]);
+      await cancelDeletion(s.store, anchor, ctx() as never, {
+        id: ids["C"] as string,
+        request: { content: "cancel" },
+      });
+      expect(await rows()).toEqual(DELETED_AB);
+      await confirm("C");
+      for (const x of order) {
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: ids[x] as string,
+          now: ctx().now,
+        });
+        expect(await rows()).toEqual([["2025-02-13", null, "d", "d"]]);
+      }
+      const days = ["2025-02-04", "2025-03-04", "2025-04-13"];
+      const file = await exported();
+      expect({
+        blocks: await blocksWith(days),
+        exported: days.filter((d) => file.includes(d)),
+      }).toEqual({ blocks: [], exported: [] });
+      await scratch.reset();
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+    },
+    T,
+  );
 });
