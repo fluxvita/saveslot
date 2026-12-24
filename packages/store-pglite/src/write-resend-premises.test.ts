@@ -359,6 +359,22 @@ describe("the premise changed by another write since", () => {
   );
 
   it(
+    "the write's own version read, then two restores: a new request, the version no longer told apart",
+    async () => {
+      await setFood(1);
+      const first = await again(ops);
+      await read();
+      await restoreWithReads();
+      expect(await again(ops)).toMatchObject({ seq: first.seq, replayed: true });
+      await restoreWithReads();
+      const second = await again(ops);
+      expect(second.replayed).toBeUndefined();
+      expect(second.seq).toBeGreaterThan(first.seq);
+    },
+    T,
+  );
+
+  it(
     "a row revoked by another: the first receipt until the caller reads it, then a new request",
     async () => {
       const made = await send([{ ...jot(), premises: undefined, set: { text: "a plan" } }]);
