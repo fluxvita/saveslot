@@ -10,7 +10,7 @@ import type {
   ParamValue,
 } from "@fluxvita/saveslot-contract";
 import { useId, useMemo, useState } from "react";
-import { isParamDecl, specTooNew } from "./blocks/spec-guards.ts";
+import { isDateRangePreset, isParamDecl, specTooNew } from "./blocks/spec-guards.ts";
 import {
   formatInstantShort,
   formatTimeOnly,
@@ -154,8 +154,9 @@ export function ParamsBar({
 
         if (decl.kind === "date_range") {
           const offeredPresets: DateRangePreset[] = [decl.default];
+          // A preset these components do not know is not offered (12-artifacts/01-spec-format §7).
           for (const p of decl.presets ?? []) {
-            if (!offeredPresets.includes(p)) offeredPresets.push(p);
+            if (isDateRangePreset(p) && !offeredPresets.includes(p)) offeredPresets.push(p);
           }
           const isCustomSelected =
             customOpen[key] !== undefined ||
@@ -166,6 +167,13 @@ export function ParamsBar({
               ? val.preset
               : decl.default;
           const draftCustom = customOpen[key];
+          const resolvedDates =
+            resolved?.kind === "date_range"
+              ? `${formatValue(resolved.from, { name: "from", type: "date" }, { locale })} – ${formatValue(resolved.to, { name: "to", type: "date" }, { locale })}`
+              : undefined;
+          // The range shown may still be one of those: the list then says its dates, not the name
+          // of another range, and each range it offers can be chosen.
+          const unknownSelected = !isCustomSelected && !isDateRangePreset(selectValue);
 
           return (
             <div key={key} className="wv-param-chip">
@@ -206,6 +214,11 @@ export function ParamsBar({
                     }
                   }}
                 >
+                  {unknownSelected && (
+                    <option value={selectValue} disabled>
+                      {resolvedDates ?? "—"}
+                    </option>
+                  )}
                   {offeredPresets.map((p) => (
                     <option key={p} value={p}>
                       {labels[p]}
@@ -281,11 +294,8 @@ export function ParamsBar({
                     <span className="td-bad">{draftCustom.error}</span>
                   )}
                 </span>
-              ) : resolved?.kind === "date_range" ? (
-                <span className="wv-param-dates num">
-                  {formatValue(resolved.from, { name: "from", type: "date" }, { locale })} –{" "}
-                  {formatValue(resolved.to, { name: "to", type: "date" }, { locale })}
-                </span>
+              ) : resolvedDates !== undefined ? (
+                <span className="wv-param-dates num">{resolvedDates}</span>
               ) : null}
             </div>
           );

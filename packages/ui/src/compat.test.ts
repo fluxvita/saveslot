@@ -167,6 +167,43 @@ describe("what the components do not know", () => {
     ]);
   });
 
+  it("a date range preset it does not know: not offered; the dates it gave, when it is the one shown", () => {
+    const period = (preset: string) =>
+      renderToStaticMarkup(
+        createElement(ui.ParamsBar, {
+          spec: spec({
+            params: {
+              period: {
+                kind: "date_range",
+                label: "Period",
+                default: "today",
+                presets: ["today", "last_12_months", "last_7_days"],
+              },
+            },
+          }),
+          evaluation: {
+            ...EVALUATION,
+            params: {
+              period: { kind: "date_range", preset, from: "2026-01-01", to: "2026-12-18" },
+            },
+          },
+          locale: "en",
+          onChange: () => {},
+        }),
+      );
+    const options = (html: string) => html.match(/<option[^>]*>.*?<\/option>/g) ?? [];
+    const known = options(period("today"));
+    expect(known.map((o) => o.replace(/<[^>]*>/g, ""))).toEqual(["Today", "Last 7 days"]);
+    // Shown because it was chosen elsewhere: the list says its dates and not another range's name,
+    // and it cannot be picked; every known one can.
+    const shown = options(period("last_12_months"));
+    expect(shown).toHaveLength(3);
+    expect(shown.filter((o) => o.includes("selected"))).toEqual([shown[0]]);
+    expect(shown[0]).toContain("disabled");
+    expect(shown[0]).toContain(">Jan 1 – Dec 18<");
+    expect(shown.slice(1).join()).not.toContain("disabled");
+  });
+
   it("a query state, or a cell encoding, it does not know: This value needs an update to be shown", () => {
     const newer = view(spec({ blocks: [{ ...table, id: "n", query: "newer" }] }));
     expect(newer).toContain("This value needs an update to be shown");
