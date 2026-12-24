@@ -1455,7 +1455,7 @@ function inOrder(rows: readonly RestoreRow[], order?: readonly DeletionId[]): Re
  * restore does not know the order the steps a backup lacks were made in (03-deletion «Cancelling a
  * deletion and the grace period»), each group of steps that touch no row in common alone
  * (`groupsOf`), and the orders found merged and tried whole; then the same by larger groups, where
- * the rows a revocation or an undo took back join too (`searchGroups`). When none is accepted, the refusal
+ * every row an operation wrote joins too (`searchGroups`). When none is accepted, the refusal
  * given is that of the first group not ordered (its first refusal), or of the merged order.
  *
  * Every step is made under a savepoint of its own: a try goes back to the end of the longest
@@ -1557,10 +1557,10 @@ async function appendTrialRestored(tx: Tx, a: Anchor, now: Instant): Promise<voi
  * order merged from the groups' is tried whole before it is made, and a group drawn too small only
  * leads to a restore refused.
  *
- * `taken`: the rows an operation revoked or undid count too for a deletion with a position in it. The
- * deletion of the sentence that revoked a row has none on the row itself, a revocation's
- * `write.base` having no content; where it was made, the row is as if not revoked, which the row's
- * other deletions depend on.
+ * `whole`: every row an operation wrote counts for a deletion with a position in it. A position in the
+ * operation's head is in an event of each of those rows, which is what refuses a step on one of
+ * them once the deletion is carried out: the sentences of one request, each with its own row, and
+ * the sentence that revoked a row, which has no position on the row itself.
  */
 export async function groupsOf(
   tx: ReadTx,
@@ -1571,7 +1571,7 @@ export async function groupsOf(
    * it has a step for still, the ones whose slot and list join other deletions.
    */
   made: ReadonlySet<string> = new Set(),
-  taken = false,
+  whole = false,
 ): Promise<number[]> {
   const parent = entries.map((_, i) => i);
   const find = (i: number): number => {
@@ -1595,7 +1595,7 @@ export async function groupsOf(
     );
     for (const x of r.rows) rowOf.set(Number(x.seq), `${x.target_table} ${x.target_row}`);
   }
-  const takenIn = taken ? await rowsTakenBack(tx, seqs) : new Map<number, readonly string[]>();
+  const written = whole ? await rowsOfOperations(tx, seqs) : new Map<number, readonly string[]>();
   // The whole-slot deletions this restore has a step for, or made one of already: each is joined
   // with the other whole-slot deletions of its slot, the deletions it lists and the privacy
   // deletions of its sources' slot (their steps may wait for its withdrawal, listed by it or not).
@@ -1629,7 +1629,7 @@ export async function groupsOf(
     for (const p of e.positions) {
       const row = rowOf.get(p.seq as number);
       if (row !== undefined) by(`row ${row}`, i);
-      for (const x of takenIn.get(p.seq as number) ?? []) by(`row ${x}`, i);
+      for (const x of written.get(p.seq as number) ?? []) by(`row ${x}`, i);
     }
     // A whole slot's deletion with the other whole-slot deletions of its slot and the deletions it
     // lists (03-deletion "Other deletions in the same slot, and the order of the backfill").
@@ -1651,25 +1651,21 @@ export async function groupsOf(
   });
 }
 
-/** For each event of `seqs`, the rows its operation revoked or undid, as `rowOf` has them. */
-async function rowsTakenBack(
+/** For each event of `seqs`, the rows its operation wrote, as `rowOf` has them. */
+async function rowsOfOperations(
   tx: ReadTx,
   seqs: readonly number[],
 ): Promise<Map<number, readonly string[]>> {
   if (seqs.length === 0) return new Map();
-  const r = await tx.query<{ at: unknown; seq: unknown; target_table: string; target_row: string }>(
-    `SELECT a.seq AS at, b.seq, b.target_table, b.target_row
+  const r = await tx.query<{ at: unknown; target_table: string; target_row: string }>(
+    `SELECT DISTINCT a.seq AS at, b.target_table, b.target_row
        FROM log_events a JOIN log_events b ON b.op = a.op
       WHERE a.seq = ANY($1) AND b.type = 'write.base' AND b.target_row IS NOT NULL
-      ORDER BY a.seq, b.seq`,
+      ORDER BY 1, 2, 3`,
     [seqs] as never,
   );
-  const metas = await readMetaBlocks(tx, [...new Set(r.rows.map((x) => Number(x.seq) as Seq))]);
   const out = new Map<number, string[]>();
   for (const x of r.rows) {
-    const m = metas.get(Number(x.seq) as Seq);
-    const target = m?.get("target") as { intent?: unknown } | undefined;
-    if (target?.intent !== "revoke" && m?.get("revert") === undefined) continue;
     const at = Number(x.at);
     out.set(at, [...(out.get(at) ?? []), `${x.target_table} ${x.target_row}`]);
   }

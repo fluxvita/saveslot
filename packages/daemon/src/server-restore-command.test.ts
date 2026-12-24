@@ -326,10 +326,10 @@ describe("saveslot server restore", () => {
     const said = "is in the restored database";
     const at = told({ tried: 8, bound: true, limit: 8 });
     expect(at).not.toContain(said);
-    expect(at).toContain("did not try them all");
+    expect(at).toContain("but not all of them");
     for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
       expect(told(search)).toContain(said);
-      expect(told(search)).not.toContain("did not try them all");
+      expect(told(search)).not.toContain("but not all of them");
     }
   });
 

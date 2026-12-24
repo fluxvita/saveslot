@@ -940,7 +940,7 @@ export const TEXTS = {
         registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve; report it" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         positions_not_cleared:
           search?.bound === true
-            ? `error: the restore found no order of the deletions' steps that leaves none of the content of ${deletions.join(", ")}, which the deletion registry has as carried out, and it did not try them all. ${restoreOtherBackup(beforeWriting)}`
+            ? `error: the restore tried orders of the deletions' steps, but not all of them, and found none it can carry out that leaves none of the content of ${deletions.join(", ")}, which the deletion registry has as carried out. ${restoreOtherBackup(beforeWriting)}`
             : `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed. The way on: put back another backup of this tenant and run this command again, or put back the database it had before the restore; the tenant does not serve until then. If other backups are refused too, report it" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",

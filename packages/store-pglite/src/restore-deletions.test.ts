@@ -2015,7 +2015,7 @@ describe("a register entry whose confirmation is of another timeline than the re
   );
 });
 
-describe("two deletions on a row one of whose sentences took it back", () => {
+describe("deletions that share an operation's rows and no position on one", () => {
   const LONG = 120_000;
   /** The row a lunch was written to, and its `ver`. */
   const rowOfLunch = async (text: string) => {
@@ -2172,6 +2172,65 @@ describe("two deletions on a row one of whose sentences took it back", () => {
       expect(r.deletions.executed).toHaveLength(ROWS);
       await gone(store, texts);
       await quietOpen(store);
+    },
+    LONG,
+  );
+
+  it(
+    "two sentences of one request, each for a row of its own, both deleted: a backup from before both is restored",
+    async () => {
+      const texts = ["lunch was 45", "dinner was 80"];
+      await write(live.store, ctx(), {
+        sv: 1,
+        ops: texts.map((text) => ({
+          table: "lunches",
+          intent: "insert",
+          set: { amount: text },
+          evidence: [{ kind: "user_message", text }],
+        })),
+      } as never);
+      const sources = await Promise.all(texts.map(sourceOf));
+      expect(new Set(sources).size).toBe(2);
+      const at = await backup();
+      await deleteAll(sources);
+      const store = await putBack(at);
+      await restore(store);
+      await gone(store, texts);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    LONG,
+  );
+
+  // Every write the restore makes to the tenant's database: before its first step, among them, its last.
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])(
+    "a sentence that revoked two rows, deleted before the two that wrote them, the restore stopped before its write %i and run again: done",
+    async (nth) => {
+      const texts = ["lunch was 45", "lunch was 12"];
+      const wrote = [await said("lunch was 45"), await said("lunch was 12")];
+      const revoked = await revokes("never mind both", texts);
+      const at = await backup();
+      await deleteAll([revoked, ...wrote]);
+      const store = await putBack(at);
+      let writes = 0;
+      const stopping = new Proxy(store, {
+        get(target, key) {
+          if (key === "write")
+            return async (...a: Parameters<TenantStore["write"]>) => {
+              if (++writes === nth) throw new Error("stopped");
+              return target.write(...a);
+            };
+          const v = Reflect.get(target, key) as unknown;
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      await expect(restore(stopping)).rejects.toThrow("stopped");
+      await restore(store);
+      await gone(store, [...texts, "never mind"]);
+      expect((await anchor.read(TENANT)).restoreInProgress).toBeUndefined();
+      expect(await lunches(store)).toEqual([]);
+      await quietOpen(store);
+      await replaysTheSame(store);
     },
     LONG,
   );
