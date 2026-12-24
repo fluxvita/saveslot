@@ -1,6 +1,7 @@
 // Deletion events decoded into records (09 §5.9) for the deletion replay: each event, hand
 // written as the spec gives it, passes the strict parse of its type and decodes into the record
-// below. No judgement reads these records yet; `decodeRecords` still refuses a log with them.
+// below. `decodeRecords` gives no record for a confirmation or a cancellation, and refuses a
+// tombstone.
 
 import { parseEvent } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
@@ -311,8 +312,9 @@ describe("deletion events decoded into records (09 §5.9)", () => {
     expect(decodeDeletionRecords(STATE, [executed, confirmed]).map((r) => r.event)).toEqual([
       42, 60,
     ]);
-    expect(() => decodeRecords(STATE, [confirmed])).toThrow(/does not handle deletion.confirmed/);
-    // Refused as this version's, not as a log at odds (a row a deletion touched is not judged).
+    // As the head of an operation that opened an item on the row: no record of the row.
+    expect(decodeRecords(STATE, [confirmed])).toEqual([]);
+    // A tombstone: refused as this version's, not as a log at odds (a row a deletion touched is not judged).
     expect(
       (() => {
         try {

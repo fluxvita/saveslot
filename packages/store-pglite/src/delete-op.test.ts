@@ -1426,8 +1426,8 @@ describe("the shapes this version refuses, before anything is appended", () => {
     "an awaiting item a deletion opened, in its grace period, with the source table holding the entity otherwise: a write on it is refused, the entity read on the replay held to that table",
     async () => {
       const { entity, span } = await budgetAwaiting();
-      // The reading as given refuses this entity (an item the deletion opened), so it is read on
-      // the pending deletion's replay; a store gone wrong holds one of its items otherwise.
+      // The entity is read on the pending deletion's replay; a store gone wrong holds one of its
+      // items otherwise.
       await s.store.write((tx) =>
         tx.query(
           `UPDATE base_sources SET status = 'candidate' WHERE ctid = (

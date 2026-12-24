@@ -547,20 +547,18 @@ describe("the items a deletion changed, as they were", () => {
         all.map((p) => Number(p.split("/")[1])).sort(),
       );
       await replaysTheSame();
-      // A decision on the item reads the row's log, which now holds refreshes re-giving candidate
-      // blocks: judging such a row is not in this version (the write path does not read the
-      // deletion phase's events yet). Refused as such, nothing appended.
-      const at = await tail();
-      const e = await thrown(() =>
-        resolve$(s.store, ctx(), {
-          id: item,
-          item_ver: detail.item_ver,
-          decision: "take_candidate",
-          candidate: k,
-        }),
-      );
-      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
-      expect(await tail()).toBe(at);
+      // A decision on the item reads the row's log with the refreshes that gave the candidate
+      // again: the candidate put back is the item's, and is taken by its index.
+      const taken: Any = await resolve$(s.store, ctx(), {
+        id: item,
+        item_ver: detail.item_ver,
+        decision: "take_candidate",
+        candidate: k,
+      });
+      expect(taken.status).toBe("resolved");
+      const after = await query(s.store, ctx(), { table: "lunches" });
+      expect(after.rows.map((x: Any) => x.values.amount)).toEqual(["30"]);
+      await replaysTheSame();
     },
     T,
   );

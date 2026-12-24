@@ -996,7 +996,7 @@ export function decodeDeletionRecords(
 
 /**
  * The event types the records come from; `source.recorded`, `item.refreshed` and `item.superseded`
- * carry none and are passed over (a refresh re-gives candidates only in the deletion phase).
+ * carry none (a refresh may still change the candidates an item holds).
  */
 const DECODED_TYPES = new Set([
   "write.head",
@@ -1028,6 +1028,27 @@ interface PendingItem {
   readonly candidates: { index: number; event: Seq; items: { field?: FieldId; k: number }[] }[];
 }
 
+/** The candidates an item event gives (`candidates/<k>`), by index. */
+function candidatesIn(b: Readonly<Blocks>): PendingItem["candidates"] {
+  return Object.keys(b)
+    .filter((p) => p.startsWith("candidates/"))
+    .map((p) => {
+      const c = b[p] as {
+        event: Seq;
+        items: { field?: FieldId; k?: number; existence?: number }[];
+      };
+      return {
+        index: Number(p.split("/")[1]),
+        event: c.event,
+        items: c.items.map((y) => ({
+          ...(y.field ? { field: y.field } : {}),
+          k: y.k ?? y.existence ?? 0,
+        })),
+      };
+    })
+    .sort((p, q) => p.index - q.index);
+}
+
 /**
  * The records of a row's or entity's operations, from its events in log order: every `write.head`
  * and `item.resolved` of an operation on it, its `write.base` events and its pending item events.
@@ -1051,13 +1072,13 @@ export function decodeRecords(
 
   for (const x of sorted) {
     const b = x.blocks;
-    // A refresh re-giving candidates is the deletion phase's, not decoded here.
-    const regives =
-      x.header.type === "item.refreshed" && Object.keys(b).some((p) => p.startsWith("candidates/"));
-    // The deletion phase's events (a deletion, its cancellation or execution, a refresh re-giving
-    // candidates) on the row: judging a row with them is not in this version, so a write or a
+    // The head of a deletion or a cancellation that opened an item on the row, read with the item's
+    // own event: it carries no record of the row. What it judged again is given by its `restated/<k>`
+    // (`recordsAsGiven`) or by its replay (`rowRecords`), not here.
+    if (x.header.type === "deletion.confirmed" || x.header.type === "deletion.cancelled") continue;
+    // A tombstone is not the row's: judging a row with one is not in this version, so a write or a
     // decision on it is refused as such, nothing appended. Any other type is a log at odds.
-    if (regives || x.header.type.startsWith("deletion.")) {
+    if (x.header.type.startsWith("deletion.")) {
       throw new WriteError(
         "internal",
         `decodeRecords does not handle ${x.header.type} (seq ${x.header.seq}): judging a row a deletion touched is not implemented`,
@@ -1072,29 +1093,28 @@ export function decodeRecords(
     if (x.header.type === "item.created" || x.header.type === "item.merged") {
       const t = b["target"] as { item: ItemId; type?: string; unit?: string[]; origin_event: Seq };
       const prior = items.get(t.item);
-      const cands = Object.keys(b)
-        .filter((p) => p.startsWith("candidates/"))
-        .sort((p, q) => Number(p.split("/")[1]) - Number(q.split("/")[1]))
-        .map((p) => {
-          const c = b[p] as {
-            event: Seq;
-            items: { field?: FieldId; k?: number; existence?: number }[];
-          };
-          return {
-            index: Number(p.split("/")[1]),
-            event: c.event,
-            items: c.items.map((y) => ({
-              ...(y.field ? { field: y.field } : {}),
-              k: y.k ?? y.existence ?? 0,
-            })),
-          };
-        });
       items.set(t.item, {
         type: prior?.type ?? t.type ?? "conflict",
         unit: prior?.unit ?? unitIn(t.unit ?? []),
         origin: prior?.origin ?? t.origin_event,
-        candidates: [...(prior?.candidates ?? []), ...cands],
+        candidates: [...(prior?.candidates ?? []), ...candidatesIn(b)],
       });
+    }
+    // 09 §5.8 item.refreshed `candidates/<k>`: a deletion or its cancellation gives those candidates
+    // again, each in place of the one its index had, a dropped one back in the item.
+    const given = x.header.type === "item.refreshed" ? candidatesIn(b) : [];
+    if (given.length > 0) {
+      const id = (b["target"] as { item: ItemId }).item;
+      const it = items.get(id);
+      const again = new Set(given.map((c) => c.index));
+      if (it !== undefined) {
+        items.set(id, {
+          ...it,
+          candidates: [...it.candidates.filter((c) => !again.has(c.index)), ...given].sort(
+            (p, q) => p.index - q.index,
+          ),
+        });
+      }
     }
     // 09 §5.8 item.refreshed `dropped_candidates`: those candidates left the item.
     const left = (b["target"] as { item?: ItemId; dropped_candidates?: number[] } | undefined)
