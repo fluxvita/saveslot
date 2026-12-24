@@ -1033,6 +1033,8 @@ export class TenantPool {
           { internal: true },
         );
         for (const f of r.failed) report(tenant, f.id, f.reason);
+        if ("highWaterError" in r)
+          this.#report(tenant, "high_water_not_advanced", r.highWaterError);
         if (r.executed.length > 0) void this.options.residue?.afterDue(tenant, r);
       } catch (e) {
         const code = (e as { code?: unknown } | null)?.code?.toString() ?? "error";
@@ -1537,6 +1539,8 @@ export class TenantPool {
             // A report that fails is not the pool's failure.
           }
         }
+        if ("highWaterError" in due)
+          this.#report(tenant, "high_water_not_advanced", due.highWaterError);
         executed = due;
       }
       // A migration a crash left started: built and switched, or its failure recorded, before the

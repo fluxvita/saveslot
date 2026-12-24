@@ -42,10 +42,12 @@
 // all.
 
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
-import { readMetaBlocks, readTail } from "../log/log.ts";
+import { applyEvents, eventsOf } from "../apply/index.ts";
+import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
 import { isMetaBlock } from "../log/verify.ts";
 import { loadRsql } from "../rules/index.ts";
 import type {
+  Anchor,
   AnchorStore,
   DeletionEntry,
   DeletionId,
@@ -55,12 +57,20 @@ import type {
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
+import {
+  allIdsKnown,
+  idsFromConfirmation,
+  type SourceInLog,
+  sourcesInLog,
+  sourcesInLogOf,
+} from "./deleted-sources.ts";
 import { appendDeletion, GRACE_MS, planWithDerived } from "./deletion.ts";
 import { appendCancellation, deletionRow, planCancellation } from "./deletion-cancel.ts";
 import { appendTombstone, type ExecutionReason } from "./deletion-execute.ts";
 import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions, slotInRestoredLog } from "./deletion-registry.ts";
-import { randomCrockford } from "./ids.ts";
+import { restoredHighWater } from "./high-water.ts";
+import { newNodeId, randomCrockford } from "./ids.ts";
 import { failMigrationsOf } from "./migration-build.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
 import { appendRestoredSlotConfirmation, deletionsOf, SLOT_GRACE_MS } from "./slot-deletion.ts";
@@ -636,6 +646,13 @@ export interface RestoreRow {
    * (`madeUpAbsent`): its entry keeps the "absent at restore" mark, or gets it.
    */
   readonly madeUpAbsent?: true;
+  /**
+   * The registry has it carried out or pending and the log has nothing of it but source data with a
+   * `seq` of the entry's, whose ID the entry does not have (an earlier release wrote it): it may be
+   * another's. Confirmed again as pending with a new grace period, to be withdrawn if it is, never
+   * carried out at once (03-deletion «Source data is recognized by its ID»).
+   */
+  readonly unsure?: true;
 }
 
 /**
@@ -671,23 +688,6 @@ export function stepsOf(rows: readonly RestoreRow[]): RestoreRow[] {
         ]
       : [r],
   );
-}
-
-/** The entry's deleted sources the log has (`sources` keeps them by their `source.recorded` seq). */
-async function sourcesInLog(
-  tx: ReadTx,
-  sources: readonly Seq[],
-): Promise<{ readonly seq: Seq; readonly slot: string; readonly state: string }[]> {
-  if (sources.length === 0) return [];
-  const r = await tx.query<{ seq: unknown; slot_id: string; deletion_state: string }>(
-    "SELECT seq, slot_id, deletion_state FROM sources WHERE seq = ANY($1) ORDER BY seq",
-    [[...sources]] as never,
-  );
-  return r.rows.map((x) => ({
-    seq: Number(x.seq) as Seq,
-    slot: x.slot_id,
-    state: x.deletion_state,
-  }));
 }
 
 /** Why the confirmation at `seq` was appended (09 §5.9 `target.origin`). */
@@ -816,6 +816,10 @@ export async function restoreRowsOf(
     const keptWithdrawn = (e: DeletionEntry): boolean =>
       e.state === "cancelled" && absent.has(e.deletion);
     let rows: RestoreRow[] = [];
+    const sources = await sourcesInLogOf(
+      tx,
+      entries.filter((e) => (e.kind as string) !== "slot"),
+    );
     for (const e of entries) {
       const log = logged.get(e.deletion) ?? "none";
       const wholeSlot = (e.kind as string) === "slot" || slotWide.has(e.deletion);
@@ -838,19 +842,28 @@ export async function restoreRowsOf(
         });
         continue;
       }
-      const sources = (await sourcesInLog(tx, e.sources)).length > 0 ? "some" : "none";
+      const found = sources.get(e.deletion) ?? [];
+      // Taken for the entry's by the `seq` alone: not carried out on that, but given a grace period.
+      // One a whole slot's tombstone made here lists has no step of its own (`covered` below).
+      const unsure =
+        log === "none" &&
+        (e.state === "executed" || e.state === "pending") &&
+        found.some((x) => !x.byId);
       const step: RestoreStep = keptWithdrawn(e)
         ? { kind: "mark", state: "cancelled" }
-        : restoreStep(e.state, log, sources);
+        : unsure
+          ? { kind: "confirm", origin: "restored_unconfirmed" }
+          : restoreStep(e.state, log, found.length > 0 ? "some" : "none");
       // An erasure stopped between its two steps (`stepsOf`): the tombstone left is its second.
       const second =
         step.kind === "tombstone" &&
         (await originOf(tx, confirmedAt.get(e.deletion) as Seq)) === "restored_executed";
       rows.push({
         deletion: e.deletion,
-        registry: e.state,
+        registry: unsure ? "pending" : e.state,
         log,
         step,
+        ...(unsure ? { unsure: true as const } : {}),
         ...(second ? { part: "tombstone" as const } : {}),
         ...(absent.has(e.deletion) ? { madeUpAbsent: true as const } : {}),
       });
@@ -912,7 +925,7 @@ export async function restoreRowsOf(
         const slot =
           k === "cancel" || second
             ? (await deletionRow(tx, r.deletion))?.slot
-            : (await sourcesInLog(tx, byId.get(r.deletion)?.sources ?? []))[0]?.slot;
+            : sources.get(r.deletion)?.[0]?.slot;
         if (slot !== undefined && frozen.has(slot) && !second) {
           next.push({ ...r, step: { kind: "impossible", why: "block_past_upto" } });
         } else next.push(slot === undefined ? r : { ...r, inSlot: slot });
@@ -1065,7 +1078,9 @@ export async function reapplyDeletions(o: {
     // Taken `pending` by the row though marked `executed` (`restoreEntries`): written as that. A whole
     // slot's was given the `seq` of the confirmation made up without its slot: the log's own again.
     const entry =
-      stored?.absentAtRestore !== undefined && row.registry === "pending"
+      stored !== undefined &&
+      row.registry === "pending" &&
+      (stored.absentAtRestore !== undefined || row.unsure !== undefined)
         ? {
             ...stored,
             state: row.registry,
@@ -1160,7 +1175,8 @@ export async function reapplyDeletions(o: {
 
 /**
  * The entries whose confirmation is of another timeline than the log's take the log's `seq` and
- * positions (03-deletion «The register entry follows the restored log's confirmation»); state, due
+ * positions, and the IDs of its sources where it has none (03-deletion «The register entry follows the
+ * restored log's confirmation»); state, due
  * time, source data and mark stay. Before the steps, each entry in a write of its own: a run stopped
  * between two finds the first as it should be and goes on.
  */
@@ -1170,12 +1186,19 @@ async function followLog(o: {
   readonly tenant: TenantId;
 }): Promise<void> {
   const entries = (await o.anchor.read(o.tenant)).deletions;
-  const inLog = await o.store.read((tx) => confirmationsInLog(tx, entries));
-  for (const e of entries) {
-    const own = inLog.get(e.deletion);
-    if (own !== undefined && own.confirmedSeq !== e.confirmedSeq)
-      await o.anchor.putDeletion(o.tenant, { ...e, ...own });
-  }
+  const next = await o.store.read(async (tx) => {
+    const inLog = await confirmationsInLog(tx, entries);
+    const out: DeletionEntry[] = [];
+    for (const e of entries) {
+      const own = inLog.get(e.deletion);
+      if (own === undefined || own === "none") continue;
+      const ids = await idsFromConfirmation(tx, e, own.confirmedSeq);
+      if (own.confirmedSeq !== e.confirmedSeq || ids !== undefined)
+        out.push({ ...e, ...own, ...ids });
+    }
+    return out;
+  });
+  for (const e of next) await o.anchor.putDeletion(o.tenant, e);
 }
 
 /** The `seq` of the confirmation of `id`, which the log has. */
@@ -1220,7 +1243,7 @@ export function refusedRows(rows: readonly RestoreRow[]): RestoreDeletionsError 
  */
 async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | undefined> {
   if ((await deletionRow(tx, entry.deletion)) !== undefined) return undefined;
-  const sources = await sourcesInLog(tx, entry.sources);
+  const sources = await sourcesInLog(tx, entry);
   if (sources.some((s) => s.state !== "present")) {
     throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
   }
@@ -1253,7 +1276,10 @@ const dueAtOf = (
   if (origin === "restored_pending") return entry.dueAt;
   const ours = restoreCount !== undefined && entry.confirmedAtRestore === restoreCount;
   if (ours && Date.parse(entry.dueAt) > Date.parse(now)) return entry.dueAt;
-  return new Date(Date.parse(now) + grace).toISOString() as DeletionEntry["dueAt"];
+  // An entry whose sources are known by their `seq` alone may be due later than that (`unsure`).
+  return new Date(
+    Math.max(Date.parse(now) + grace, Date.parse(entry.dueAt)),
+  ).toISOString() as DeletionEntry["dueAt"];
 };
 
 /**
@@ -1294,9 +1320,9 @@ async function confirmAgain(
     });
     return next;
   });
-  // Committed: an `intent` entry is pending now. A failure here is left to the re-entry, which
-  // finds `intent` × pending and does the same.
-  if (written !== undefined && written.state === "intent") {
+  // Committed: the entry is pending now, without the restore that gave its due time. A failure here is
+  // left to the re-entry (`intent` × pending), or leaves that mark, which no later restore reads.
+  if (written?.confirmedAtRestore !== undefined) {
     await o.anchor.putDeletion(o.tenant, unmarked({ ...written, state: "pending" }));
   }
 }
@@ -1448,6 +1474,11 @@ export async function trialDeletions(o: {
   readonly now: Instant;
   /** When this restore began: what its rows are worked out as of (`restoreEntries`). */
   readonly asOf: Instant;
+  /**
+   * The log has this restore's `tenant.restored`. Without it the trial appends one like it first, so
+   * that its events get the numbers step 4's will: none a `seq` the register names already.
+   */
+  readonly begun: boolean;
 }): Promise<TrialOfDeletions> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
@@ -1456,7 +1487,8 @@ export async function trialDeletions(o: {
     APPENDS.has(r.step.kind),
   );
   if (steps.length === 0) return { accepted: true, order: [] };
-  const all = (await o.anchor.read(o.tenant)).deletions;
+  const stored = await o.anchor.read(o.tenant);
+  const all = stored.deletions;
   const entries = new Map(all.map((e) => [e.deletion, e]));
   const orderOf = (xs: readonly number[]) => xs.map((i) => (steps[i] as RestoreRow).deletion);
   const found = await o.store.write(async (tx) => {
@@ -1468,6 +1500,7 @@ export async function trialDeletions(o: {
         all,
         await madeByThisRestore(tx, o.anchor, o.tenant),
       );
+      if (!o.begun) await appendTrialRestored(tx, stored, o.now);
       const trial = new TrialRun(tx, o.now, entries, steps);
       return await searchOrder(steps, entries, groups, (xs) => trial.run(xs), searchOrders);
     } finally {
@@ -1487,6 +1520,29 @@ export async function trialDeletions(o: {
     bound: found.bound,
     limit: found.limit ?? ORDERS_TRIED,
   };
+}
+
+/** The `tenant.restored` the restore will append, for the trial alone (rolled back with it). */
+async function appendTrialRestored(tx: Tx, a: Anchor, now: Instant): Promise<void> {
+  const tail = await readTail(tx);
+  if (tail === undefined) return;
+  const op = await appendOperation(tx, {
+    actor: "system",
+    now,
+    events: [
+      {
+        type: "tenant.restored",
+        trigger: "restore",
+        node_id: newNodeId(),
+        restore_id: `rs_${randomCrockford(16)}`,
+        restore_count: a.restoreCount + 1,
+        restored_to: tail.seq,
+        high_water: restoredHighWater(a),
+        blocks: {},
+      },
+    ],
+  });
+  await applyEvents(tx, eventsOf(op));
 }
 
 /**
@@ -2276,7 +2332,8 @@ async function positionsHeld(
 type LoggedConfirmation = Pick<DeletionEntry, "confirmedSeq" | "positions">;
 
 /**
- * For each privacy deletion of `entries` the log has, its confirmation there. The register's may be
+ * For each privacy deletion of `entries`, its confirmation in the log: `none` where the log has no such
+ * deletion, left out where what it has under that ID is not the same one. The register's may be
  * of another timeline: an earlier restore confirmed the deletion again, further on, and a backup
  * with the first confirmation was put back after it (03-deletion «The register entry follows the
  * restored log's confirmation»). Only where it is the same deletion: the event names it, and its
@@ -2286,31 +2343,31 @@ type LoggedConfirmation = Pick<DeletionEntry, "confirmedSeq" | "positions">;
 async function confirmationsInLog(
   tx: ReadTx,
   entries: readonly DeletionEntry[],
-): Promise<Map<string, LoggedConfirmation>> {
+  sources?: ReadonlyMap<string, readonly SourceInLog[]>,
+): Promise<Map<string, LoggedConfirmation | "none">> {
   const byId = new Map(
     entries.filter((e) => (e.kind as string) !== "slot").map((e) => [e.deletion as string, e]),
   );
-  const out = new Map<string, LoggedConfirmation>();
+  const out = new Map<string, LoggedConfirmation | "none">(
+    [...byId.keys()].map((id) => [id, "none"]),
+  );
   const logged = (await loggedDeletions(tx)).filter((d) => byId.has(d.id));
+  for (const d of logged) out.delete(d.id);
   if (logged.length === 0) return out;
   const metas = await readMetaBlocks(
     tx,
     logged.map((d) => d.confirmedSeq),
   );
-  const there = new Set(
-    (await sourcesInLog(tx, [...new Set([...byId.values()].flatMap((e) => e.sources))])).map(
-      (s) => s.seq,
-    ),
-  );
+  const found = sources ?? (await sourcesInLogOf(tx, [...byId.values()]));
   for (const d of logged) {
     const e = byId.get(d.id) as DeletionEntry;
     const m = metas.get(d.confirmedSeq);
     const target = m?.get("target") as { deletion?: unknown; sources?: Seq[] } | undefined;
     if (target?.deletion !== d.id) continue;
-    const sources = new Set(target.sources ?? []);
+    const deleted = new Set(target.sources ?? []);
     const listed = new Set(e.sources);
-    if ([...sources].some((s) => !listed.has(s))) continue;
-    if (e.sources.some((s) => !sources.has(s) && there.has(s))) continue;
+    if ([...deleted].some((s) => !listed.has(s))) continue;
+    if ((found.get(d.id) ?? []).some((s) => !deleted.has(s.seq))) continue;
     const positions = (m?.get("positions") ?? []) as unknown as DeletionEntry["positions"];
     out.set(d.id, {
       confirmedSeq: d.confirmedSeq,
@@ -2321,16 +2378,23 @@ async function confirmationsInLog(
 }
 
 /**
- * The positions of `e` to find cleared in a log with its confirmation `own` (undefined: the log has
- * none of it, or another deletion's: the entry's). The log's; and the entry's too, but those from
- * its own confirmation on, where that is of another timeline: in this log those places are other
- * events', or none's yet.
+ * The positions of `e` to find cleared in a log with its confirmation `own` (`confirmationsInLog`) and
+ * its deleted sources `there`. The log's; and the entry's too, but those from its own confirmation on,
+ * where the log has another or none: in this log those places are other events', or none's yet. All of
+ * the entry's where the log has another deletion under its ID (undefined). None where the log has
+ * neither the deletion nor any of its sources, known by their IDs: every position is of an event
+ * written with or after one of them, and what is there is another's.
  */
 const positionsToClear = (
   e: DeletionEntry,
-  own: LoggedConfirmation | undefined,
+  own: LoggedConfirmation | "none" | undefined,
+  there: readonly SourceInLog[],
 ): DeletionEntry["positions"] => {
   if (own === undefined) return e.positions;
+  if (own === "none")
+    return there.length === 0 && allIdsKnown(e)
+      ? []
+      : e.positions.filter((p) => p.seq < e.confirmedSeq);
   const before = Math.min(e.confirmedSeq, own.confirmedSeq);
   return [
     ...own.positions,
@@ -2346,13 +2410,14 @@ const positionsToClear = (
 async function heldIn(tx: ReadTx, entries: readonly DeletionEntry[]): Promise<DeletionId[]> {
   const out: DeletionId[] = [];
   if (entries.length === 0) return out;
-  const inLog = await confirmationsInLog(tx, entries);
+  const sources = await sourcesInLogOf(tx, entries);
+  const inLog = await confirmationsInLog(tx, entries, sources);
   for (const e of entries) {
     if ((e.kind as string) === "slot") {
       if (await slotHeld(tx, e.deletion)) out.push(e.deletion);
       continue;
     }
-    const positions = positionsToClear(e, inLog.get(e.deletion));
+    const positions = positionsToClear(e, inLog.get(e.deletion), sources.get(e.deletion) ?? []);
     const seqs = [...new Set(positions.map((p) => p.seq))];
     if (seqs.length === 0) continue;
     const r = await tx.query<{ seq: unknown; path: string }>(

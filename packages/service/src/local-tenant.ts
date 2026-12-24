@@ -224,6 +224,11 @@ export async function openLocalTenant(o: {
    * tenant serves all the same. Standard error otherwise.
    */
   readonly onDeletionDeferred?: (deletion: string, reason: string) => void;
+  /**
+   * Told when a deletion was carried out on opening and the high water mark could not be advanced
+   * after it (the close advances it).
+   */
+  readonly onHighWaterError?: (error: unknown) => void;
   /** A migration whose build failed on opening (08 «Failure and crash»: the detail is in the service log). */
   readonly onMigrationFailed?: (migration: string, detail: string | undefined) => void;
   /** @internal Tests only: failures injected into a migration taken up on opening. */
@@ -338,6 +343,7 @@ export async function openLocalTenant(o: {
         failed: [{ id: "", reason: "error" as const, error: e }],
       }));
       for (const f of due.failed) (o.onDeletionDeferred ?? reportDeletionToStderr)(f.id, f.reason);
+      if ("highWaterError" in due) o.onHighWaterError?.(due.highWaterError);
       executed = due.executed;
     }
     // A migration a crash left started: built and switched, or its failure recorded, before the

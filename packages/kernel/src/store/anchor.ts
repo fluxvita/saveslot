@@ -57,6 +57,12 @@ export interface ListedDeletionRef {
  * `slotId` and `deletions` (03-deletion «An entry for a whole-slot deletion»); no other entry has
  * either.
  */
+/** A deleted source: the `seq` of its `source.recorded` event, and its ID (`s_…`). */
+export interface DeletedSource {
+  readonly seq: Seq;
+  readonly id: string;
+}
+
 export interface DeletionEntry {
   readonly deletion: DeletionId;
   readonly kind: DeletionKind;
@@ -71,6 +77,13 @@ export interface DeletionEntry {
   readonly confirmedSeq: Seq;
   /** The deleted source data, by the `seq` of their `source.recorded` events. */
   readonly sources: readonly Seq[];
+  /**
+   * The IDs of `sources` (03-deletion «Source data is recognized by its ID»): a `seq` alone may be
+   * another source's in a log of another timeline. Ascending by `seq`; one of `sources` not in it, or
+   * all with the key absent, is of an entry an earlier release wrote whose ID is not known. Never on a
+   * whole slot's entry. Written only for a tenant at storage format 8 or later.
+   */
+  readonly sourceIds?: readonly DeletedSource[];
   /** The content blocks the deletion removes at expiry. */
   readonly positions: readonly BlockPosition[];
   /**

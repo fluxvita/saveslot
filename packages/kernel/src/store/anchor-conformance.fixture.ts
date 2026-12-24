@@ -14,6 +14,7 @@ export interface AnchorStoreSubject {
 }
 
 const TENANT = `tn_${"1".repeat(26)}`;
+const SOURCE_ID = `s_${"1".repeat(16)}`;
 const OTHER = `tn_${"2".repeat(26)}`;
 
 /** A deletion entry; `n` makes the ID and seqs distinct. */
@@ -171,6 +172,20 @@ export function anchorStoreConformance(
         expect(first).not.toHaveProperty("absentAtRestore");
       });
 
+      it("keeps the IDs of an entry's sources, of all or some, across a reopen, and drops them when replaced without", async () => {
+        const subject = await make();
+        let { store } = subject;
+        const some = deletionEntry(1, { sources: [7, 8], sourceIds: [{ seq: 8, id: SOURCE_ID }] });
+        await store.putDeletion(TENANT, some);
+        expect((await store.read(TENANT)).deletions).toEqual([some]);
+        if (subject.reopen !== undefined) {
+          store = await subject.reopen();
+          expect((await store.read(TENANT)).deletions).toEqual([some]);
+        }
+        await store.putDeletion(TENANT, deletionEntry(1));
+        expect((await store.read(TENANT)).deletions[0]).not.toHaveProperty("sourceIds");
+      });
+
       it("keeps the restore that confirmed an intent entry again, across a reopen, and drops it when replaced without", async () => {
         const subject = await make();
         let { store } = subject;
@@ -292,6 +307,33 @@ export function anchorStoreConformance(
         ["a mark that is not a number", { absentAtRestore: "2" }],
         ["a confirming restore of count 0", { confirmedAtRestore: 0 }],
         ["a confirming restore that is not a number", { confirmedAtRestore: "1" }],
+        ["source IDs that are not a list", { sourceIds: "s" }],
+        ["a source ID of a seq it does not list", { sourceIds: [{ seq: 999_999, id: SOURCE_ID }] }],
+        ["a source's ID that is none", { sources: [7], sourceIds: [{ seq: 7, id: "x" }] }],
+        [
+          "a source ID with an extra key",
+          { sources: [7], sourceIds: [{ seq: 7, id: SOURCE_ID, text: "x" }] },
+        ],
+        [
+          "source IDs not ascending",
+          {
+            sources: [7, 8],
+            sourceIds: [
+              { seq: 8, id: SOURCE_ID },
+              { seq: 7, id: SOURCE_ID.replace(/1$/, "2") },
+            ],
+          },
+        ],
+        [
+          "a source ID listed twice",
+          {
+            sources: [7, 8],
+            sourceIds: [
+              { seq: 7, id: SOURCE_ID },
+              { seq: 8, id: SOURCE_ID },
+            ],
+          },
+        ],
         ["an extra key", "extra"],
         ["a slot on a privacy deletion's entry", { slotId: `sl_${"1".repeat(16)}` }],
         ["a list on a privacy deletion's entry", { deletions: [] }],

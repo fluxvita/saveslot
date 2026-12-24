@@ -3,6 +3,7 @@
 // which kind of deletion an ID is. Tests give their own.
 
 import {
+  type AfterCommit,
   cancelSlotDeletion,
   deletionKindOf,
   listSlotDeletions,
@@ -23,6 +24,7 @@ export interface SlotDeletionKernel {
     tenant: ServedTenant,
     ctx: OpsContext,
     params: { readonly deletion: string },
+    after?: AfterCommit,
   ): Promise<unknown>;
   /** `slots.deletion_status`, the parameters checked. */
   status(
@@ -41,7 +43,8 @@ export interface SlotDeletionKernel {
 /** The kernel's (#168, step 4): a cancellation's register entry goes through the tenant's anchors. */
 export const SLOT_DELETION_KERNEL: SlotDeletionKernel = {
   kindOf: (tenant, _ctx, id) => tenant.store.read((tx) => deletionKindOf(tx, id as never)),
-  cancel: (tenant, ctx, params) => cancelSlotDeletion(tenant.store, tenant.anchor, ctx, params),
+  cancel: (tenant, ctx, params, after) =>
+    cancelSlotDeletion(tenant.store, tenant.anchor, ctx, params, after),
   status: (tenant, ctx, params) =>
     slotDeletionStatus(tenant.store, ctx, {
       ...params,

@@ -14,6 +14,7 @@ export * from "./deletion-registry.ts";
 export * from "./draft-name-changes.ts";
 export * from "./errors.ts";
 export * from "./flush-reads.ts";
+export type { AfterCommit } from "./high-water.ts";
 export { newConnectionId, newReadId, randomCrockford } from "./ids.ts";
 export * from "./import.ts";
 export * from "./import-event.ts";

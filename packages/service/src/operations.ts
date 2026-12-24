@@ -763,7 +763,10 @@ function deletionParam(params: Obj): string {
  * is not one: `not_found` (`deletion`) with `use: "resolve_cancel"`, which cancels that one.
  */
 async function cancelSlotDeletionCall(
-  o: { readonly kernel: SlotDeletionKernel },
+  o: {
+    readonly kernel: SlotDeletionKernel;
+    readonly onHighWaterError: (error: unknown) => void;
+  },
   tenant: ServedTenant,
   ctx: OpsContext,
   params: Obj,
@@ -777,7 +780,7 @@ async function cancelSlotDeletionCall(
       param: "deletion",
       ...(kind === "privacy" ? { use: "resolve_cancel" as const } : {}),
     });
-  return o.kernel.cancel(tenant, ctx, { deletion });
+  return o.kernel.cancel(tenant, ctx, { deletion }, { onHighWaterError: o.onHighWaterError });
 }
 
 /** `slots.list_deletions` (04-contract section 17): `kind` is required, `slot` the one taken. */
@@ -1166,7 +1169,7 @@ async function operate(o: RunOperation): Promise<unknown> {
     effect = effectOf(r);
     return r;
   };
-  // A revocation or a range change committed, its high water not advanced: reported as the close's
+  // A revocation, a range change or a deletion's step committed, its high water not advanced: reported as the close's
   // failure to advance is; the close advances it.
   const highWaterNotAdvanced = (e: unknown) =>
     o.warn("high_water_not_advanced", {
@@ -1334,6 +1337,7 @@ async function operate(o: RunOperation): Promise<unknown> {
                   ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
                   ...(immediate === true ? { immediate: true } : {}),
                   ...(o.tenant.local === true ? { local: true } : {}),
+                  onHighWaterError: highWaterNotAdvanced,
                   // An immediate deletion whose execution was deferred, logged as a due run's
                   // (02-architecture §11); one carried out at once, cleaned up after as a due
                   // run's tombstones are (§7 «Physical erasure on time»).
@@ -1388,6 +1392,7 @@ async function operate(o: RunOperation): Promise<unknown> {
                 // A whole slot's deletion's only: refused by the kernel with this handle.
                 ...(immediate === true ? { immediate: true } : {}),
                 ...(o.tenant.local === true ? { local: true } : {}),
+                onHighWaterError: highWaterNotAdvanced,
               }),
             ),
           );
@@ -1404,6 +1409,7 @@ async function operate(o: RunOperation): Promise<unknown> {
               onMigrationFailed: (migration, detail) =>
                 o.warn("migration_failed", { migration, detail }),
               anchor: o.tenant.anchor,
+              onHighWaterError: highWaterNotAdvanced,
               // A decision in the item's user_session_only is refused to the web viewer's session
               // as an operation outside its set (13-web-viewer/02-sessions §3).
               ...(o.web === true ? { usersOnlyRefused: outsideWebSet } : {}),
@@ -1543,6 +1549,7 @@ async function operate(o: RunOperation): Promise<unknown> {
             await cancelSlotDeletionCall(
               {
                 kernel: o.slotDeletions ?? SLOT_DELETION_KERNEL,
+                onHighWaterError: highWaterNotAdvanced,
               },
               o.tenant,
               ctx,

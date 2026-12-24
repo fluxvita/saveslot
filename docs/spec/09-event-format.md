@@ -483,7 +483,7 @@ Specific to the event header:
 | `restore_id` | The ID of this restore; the restore procedure uses it to tell whether this event has already been appended |
 | `restore_count` | The tenant's restore count after the restore (the value before the restore plus 1). It is the second number in the external `ver`, in the item version and in the handle |
 | `restored_to` | The `seq` of the last event in the restored log |
-| `high_water` | The high-water mark of `seq` that the anchor storage recorded at the time of the restore. This event's `seq` = max(`restored_to`, `high_water`) + 1 |
+| `high_water` | The high-water mark of `seq` that the anchor storage recorded at the time of the restore, or the largest `seq` the deletion register named then, when that is larger. This event's `seq` = max(`restored_to`, `high_water`) + 1 |
 
 It has no content blocks. `verify` accepts the gap in `seq` between `restored_to` and this event on this basis. `restored_to` is also the restore point used when judging a `ver` issued before the restore ([`04-contract.md`](04-contract.md) section 15).
 
@@ -1475,7 +1475,7 @@ A head event. A privacy deletion is confirmed and enters the grace period. It ca
 | `due_at` | the time at which the grace period expires |
 | `sources` | the sources being deleted (the `seq` of `source.recorded`). An empty array for a whole-slot deletion |
 | `upto` | only in a whole-slot deletion: the upper bound of `seq` of the position, see "Deleting a whole slot" |
-| `origin` | `request` / `restored_unconfirmed` (in the register but not in the restored log: regenerated with a new grace period) / `restored_pending` (the register says pending: keeps the original expiry time) / `restored_executed` (the register says executed: `due_at` is the `at` of this event, and the restore appends its tombstone too: right after this event, or after the other confirmations and withdrawals the same restore makes again on the rows of its group; a whole slot's right after it, in the same transaction) |
+| `origin` | `request` / `restored_unconfirmed` (in the register but not in the restored log: regenerated with a new grace period; also where the source data was found by its `seq` alone, 03-deletion "Source data is recognized by its ID") / `restored_pending` (the register says pending: keeps the original expiry time) / `restored_executed` (the register says executed: `due_at` is the `at` of this event, and the restore appends its tombstone too: right after this event, or after the other confirmations and withdrawals the same restore makes again on the rows of its group; a whole slot's right after it, in the same transaction) |
 
 The `outcome` of `results/<k>/target`: `deleted` (the whole row is deleted) / `kept_fields_cleared` (kept, some fields become empty) / `fields_reverted` (some fields go back to an earlier value) / `resegmented` (a state table is segmented again) / `sources_changed` (the values did not change; the row is listed because its giver, its judgement result, or the block that gives them is given again: for example only the contribution that gives it was replaced; the revoke that gives a gap was resolved again and the gap is still in the same place; or an item was merely restated unchanged).
 

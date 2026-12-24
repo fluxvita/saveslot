@@ -27,6 +27,7 @@ import type { AnchorStore } from "../store/anchor.ts";
 import { type ReadTx, sqlStateOf, type TenantStore, type Tx } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
 import type { ExecutionReason } from "./deletion-execute.ts";
+import { advanceToEnd } from "./high-water.ts";
 
 /**
  * Why a whole slot's deletion due was not carried out, the deletion staying pending (overdue):
@@ -84,6 +85,8 @@ export async function executeSlotDeletion(
     readonly now: string;
     /** As `executeDeletion`'s: carry it out only if it is still pending and due by this time. */
     readonly ifDueBy?: string;
+    /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
+    readonly onHighWaterError?: ((error: unknown) => void) | undefined;
   },
 ): Promise<SlotExecutionOutcome | undefined> {
   let done: { seq: Seq; alsoExecuted: string[] } | undefined;
@@ -121,6 +124,7 @@ export async function executeSlotDeletion(
   } catch {
     // Normal opening's reconciliation moves pending to executed (the log has the tombstone).
   }
+  await advanceToEnd(store, anchor, input.tenant, input);
   return { execution: "executed", seq: done.seq, alsoExecuted: done.alsoExecuted };
 }
 

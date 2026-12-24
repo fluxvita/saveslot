@@ -60,7 +60,7 @@ import {
 import { derivedWritesOf } from "../read/deletion-item.ts";
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
-import type { AnchorStore } from "../store/anchor.ts";
+import type { AnchorStore, DeletionEntry } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
@@ -76,6 +76,7 @@ import {
 } from "../write/receipt.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
+import { sourceIdsOf } from "./deleted-sources.ts";
 import { derivedPositions, derivedReads, refreshDerivedAround } from "./deletion-derived.ts";
 import type { ItemEventsOut } from "./deletion-items.ts";
 import {
@@ -87,6 +88,7 @@ import {
 } from "./deletion-plan.ts";
 import { registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
+import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
 
@@ -981,6 +983,8 @@ export async function confirmDeletion(
      * one's (04-contract-types §5.4 `DeleteParams`), once the caller is known to see its slot.
      */
     readonly immediate?: boolean;
+    /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
+    readonly onHighWaterError?: ((error: unknown) => void) | undefined;
   },
 ): Promise<DeletionReceipt> {
   const statesInput = {
@@ -1013,6 +1017,7 @@ export async function confirmDeletion(
         dueAt: string;
         positions: DeletionPlan["positions"];
         sources: readonly Seq[];
+        ids: Pick<DeletionEntry, "sourceIds">;
       };
     }> => {
       await seenOrNotGiven(tx, ctx.visibility, input.binding);
@@ -1118,6 +1123,7 @@ export async function confirmDeletion(
         });
       }
       const id = input.binding.deletion;
+      const ids = await sourceIdsOf(tx, plan.sources);
       const dueAt = new Date(Date.parse(ctx.now) + GRACE_MS).toISOString();
       // The registry entry first (02 §8), the registry reconciled before it, with the seq the event
       // will get: under this lock it is the tail's next.
@@ -1128,6 +1134,7 @@ export async function confirmDeletion(
         dueAt: dueAt as never,
         confirmedSeq: plan.self,
         sources: [...plan.sources],
+        ...ids,
         positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
       });
       const { seq, items, derived } = await appendDeletion(tx, plan, {
@@ -1168,7 +1175,7 @@ export async function confirmDeletion(
             (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot,
           ),
         ),
-        registered: { id, seq, dueAt, positions: plan.positions, sources: plan.sources },
+        registered: { id, seq, dueAt, positions: plan.positions, sources: plan.sources, ids },
         effect: { effect: "appended", seq, restores: rc },
       };
     },
@@ -1184,11 +1191,13 @@ export async function confirmDeletion(
         dueAt: r.dueAt as never,
         confirmedSeq: r.seq,
         sources: [...r.sources],
+        ...r.ids,
         positions: r.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
       });
     } catch {
       // The next reconciliation moves intent to pending (the log has the event).
     }
+    await advanceToEnd(store, anchor, ctx.tenant as TenantId, input);
   }
   return noteEffect(receipt, effect);
 }

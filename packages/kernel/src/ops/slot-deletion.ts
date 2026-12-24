@@ -48,16 +48,18 @@ import { profileOf } from "../read/profile.ts";
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, DeletionEntry, ListedDeletionRef } from "../store/anchor.ts";
-import { META_KEYS, STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
+import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { compiledVersions } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
+import { storageFormat } from "./deleted-sources.ts";
 import { CONFIRM_NOT_GIVEN } from "./deletion.ts";
 import { registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
+import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
 import { executeSlotDeletion, type SlotExecutionDeferral } from "./slot-deletion-execute.ts";
@@ -542,14 +544,6 @@ export async function repreviewSlotDeletion(
  */
 export const SLOT_DELETION_FORMAT = 8;
 
-/** The tenant's storage format, as its `meta` has it. */
-async function storageFormat(tx: ReadTx): Promise<number> {
-  const r = await tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
-    META_KEYS.storageFormat,
-  ]);
-  return Number(r.rows[0]?.value);
-}
-
 /** The deletion's receipt, from what the preview states now. */
 function receiptOf(
   preview: SlotDeletionPreview,
@@ -630,6 +624,8 @@ export async function confirmSlotDeletion(
       readonly alsoExecuted: readonly string[];
     }) => void;
     readonly local?: boolean;
+    /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
+    readonly onHighWaterError?: ((error: unknown) => void) | undefined;
   },
 ): Promise<SlotDeletionReceipt> {
   const b = input.binding;
@@ -779,6 +775,7 @@ export async function confirmSlotDeletion(
     } catch {
       // The next reconciliation moves intent to pending.
     }
+    await advanceToEnd(store, anchor, ctx.tenant as TenantId, input);
     if (immediate) {
       return noteEffect(
         await executeNow(store, anchor, ctx, {
@@ -786,6 +783,7 @@ export async function confirmSlotDeletion(
           statesInput,
           onDeferred: input.onDeferred,
           onExecuted: input.onExecuted,
+          onHighWaterError: input.onHighWaterError,
         }),
         effect,
       );
@@ -811,6 +809,7 @@ async function executeNow(
     readonly onExecuted:
       | ((r: { readonly seq: Seq; readonly alsoExecuted: readonly string[] }) => void)
       | undefined;
+    readonly onHighWaterError: ((error: unknown) => void) | undefined;
   },
 ): Promise<SlotDeletionReceipt> {
   const id = o.receipt.deletion.id;
@@ -822,6 +821,7 @@ async function executeNow(
       id,
       now: ctx.now,
       ifDueBy: ctx.now,
+      onHighWaterError: o.onHighWaterError,
     });
     if (r?.execution === "deferred") deferred = r.why;
     if (r?.execution === "executed") {

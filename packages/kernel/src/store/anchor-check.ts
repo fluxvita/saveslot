@@ -55,7 +55,7 @@ function positionProblem(v: unknown): string | undefined {
 }
 
 const ENTRY_KEYS = ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"];
-const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore"];
+const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore", "sourceIds"];
 /** A whole slot's entry's own keys. */
 const SLOT_ENTRY_KEYS = ["slotId", "deletions"];
 
@@ -97,6 +97,8 @@ export function entryProblem(v: unknown): string | undefined {
   const sources = v["sources"];
   if (!Array.isArray(sources)) return "sources";
   for (const [i, s] of sources.entries()) if (!isSeq(s)) return `sources[${i}]`;
+  const ids = sourceIdsProblem(v);
+  if (ids !== undefined) return ids;
   const positions = v["positions"];
   if (!Array.isArray(positions)) return "positions";
   for (const [i, p] of positions.entries()) {
@@ -111,6 +113,29 @@ export function entryProblem(v: unknown): string | undefined {
     return "absentAtRestore";
   }
   return wholeSlotProblem(v);
+}
+
+/** `sourceIds`: some of `sources`, ascending, each with an ID, no ID twice; a privacy deletion's only. */
+function sourceIdsProblem(v: Obj): string | undefined {
+  if (!Object.hasOwn(v, "sourceIds")) return undefined;
+  if (v["kind"] === "slot") return "sourceIds: not on a whole slot's entry";
+  const list = v["sourceIds"];
+  if (!Array.isArray(list)) return "sourceIds";
+  const sources = new Set(v["sources"] as unknown[]);
+  const ids = new Set<unknown>();
+  let last = 0;
+  for (const [i, x] of list.entries()) {
+    if (!isObject(x)) return `sourceIds[${i}]: not an object`;
+    const k = keysProblem(x, ["seq", "id"]);
+    if (k !== undefined) return `sourceIds[${i}]: ${k}`;
+    if (!isSeq(x["seq"]) || !sources.has(x["seq"])) return `sourceIds[${i}]: seq`;
+    if ((x["seq"] as number) <= last) return `sourceIds[${i}]: not ascending`;
+    if (typeof x["id"] !== "string" || !isId("source", x["id"])) return `sourceIds[${i}]: id`;
+    if (ids.has(x["id"])) return `sourceIds[${i}]: listed twice`;
+    last = x["seq"] as number;
+    ids.add(x["id"]);
+  }
+  return undefined;
 }
 
 /**
@@ -228,6 +253,9 @@ export function copyEntry(e: DeletionEntry): DeletionEntry {
     dueAt: e.dueAt,
     confirmedSeq: e.confirmedSeq,
     sources: [...e.sources],
+    ...(e.sourceIds !== undefined
+      ? { sourceIds: e.sourceIds.map((x) => ({ seq: x.seq, id: x.id })) }
+      : {}),
     positions: e.positions.map((p): BlockPosition => ({ seq: p.seq, path: p.path })),
     ...(e.absentAtRestore !== undefined ? { absentAtRestore: e.absentAtRestore } : {}),
     ...(e.confirmedAtRestore !== undefined ? { confirmedAtRestore: e.confirmedAtRestore } : {}),

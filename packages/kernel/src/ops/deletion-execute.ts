@@ -21,6 +21,7 @@ import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
+import { advanceToEnd } from "./high-water.ts";
 
 /** Why a tombstone is written (09 §5.9 `target.reason`), with the trigger of its operation. */
 export type ExecutionReason =
@@ -129,6 +130,8 @@ export async function executeDeletion(
      * it, a deletion not pending is refused.
      */
     readonly ifDueBy?: string;
+    /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
+    readonly onHighWaterError?: ((error: unknown) => void) | undefined;
   },
 ): Promise<{ readonly seq: Seq } | undefined> {
   const why = input.why ?? { reason: "expiry", trigger: "deletion_expiry" };
@@ -151,5 +154,6 @@ export async function executeDeletion(
   } catch {
     // Normal opening's reconciliation moves pending to executed (the log has the tombstone).
   }
+  await advanceToEnd(store, anchor, input.tenant, input);
   return { seq };
 }

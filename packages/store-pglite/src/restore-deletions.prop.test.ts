@@ -183,11 +183,14 @@ async function backupOf(store: PgliteTenantStore) {
 }
 type Backup = Awaited<ReturnType<typeof backupOf>>;
 
+/** The ID of the source at `seq`, in the log and in the register alike. */
+const sourceIdOf = (seq: number) => `s_${String(seq).padStart(16, "0")}`;
+
 /** The `sources` rows of the cited sources the log has no `source.recorded` for, as recorded. */
 const sourceRows = (seqs: readonly number[]) =>
   seqs.map((seq) => ({
     seq,
-    source_id: `s_${String(seq).padStart(16, "0")}`,
+    source_id: sourceIdOf(seq),
     kind: "agent_note",
     level: null,
     slot_id: SLOT,
@@ -242,6 +245,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     /** Entries left `intent`, and those a restore carried through confirmed again. */
     intent: 0,
     intentConfirmedAgain: 0,
+    /** Deletions carried out, of an entry without IDs, that a restore gave a grace period again. */
+    unsure: 0,
     /** Samples whose live tenant was replayed from empty and exported then imported (`replaysAsLive`). */
     replayedLive: 0,
   };
@@ -300,6 +305,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     mask: number,
     cutPick: number,
     runDue: boolean,
+    /** The register's entries without their sources' IDs, as a release before 0.6.0 left them. */
+    earlier = false,
   ) => {
     seen.samples++;
     const written = await writeHistory(schema, raw, decisions, mask, async () => {
@@ -403,6 +410,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           dueAt: DUE as never,
           confirmedSeq: out.seq as never,
           sources: [...out.plan.sources],
+          sourceIds: [...out.plan.sources]
+            .sort((a, b) => a - b)
+            .map((seq) => ({ seq, id: sourceIdOf(seq) })),
           positions: out.plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
         });
         backups.push(before);
@@ -487,6 +497,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       });
       // The live tenant had gone on: the high water mark is its end.
       await anchor.advanceHighWater(TENANT as never, liveEnd as never);
+      if (earlier)
+        for (const { sourceIds: _, ...e } of (await anchor.read(TENANT as never)).deletions)
+          await anchor.putDeletion(TENANT as never, e);
       const stateBefore = await put.store.read(snapshot);
       const anchorBefore = await anchor.read(TENANT as never);
       let r: Awaited<ReturnType<typeof restoreTenant>>;
@@ -523,21 +536,30 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // On the restored log: the scenario's ops, then its deletion events in its order.
       const onLog = [...kept, ...(await put.store.read((tx) => deletionEntriesOf(tx, sourcesOf)))];
       expect({ ...restored, open: undefined }).toEqual({ ...expected(onLog), open: undefined });
+      // An entry without IDs whose confirmation the backup lacks: its source is found by the `seq`
+      // alone, so a deletion carried out is confirmed again, not carried out.
+      const unsure = (d: string) => earlier && (confirmedSeqOf.get(d) ?? 0) > backup.end;
+      const madeUp = entries.filter((e) => !(e.kind === "execute" && unsure(e.id)));
+      seen.unsure += entries.length - madeUp.length;
       // In the live order: the restore made up what was done after the backup.
-      expect({ ...restored, open: undefined }).toEqual({ ...expected(entries), open: undefined });
+      expect({ ...restored, open: undefined }).toEqual({ ...expected(madeUp), open: undefined });
       // The registry after the restore: each deletion in the state the live tenant left it, an
       // `intent` one `pending` now; the due time it had, but for an `intent` one the backup lacks,
-      // confirmed again with a new grace period from when the restore began.
+      // confirmed again with a new grace period from when the restore began, as an `unsure` one is.
       const regrace = new Date(Date.parse(RESTORE_NOW) + 24 * 3600_000).toISOString();
       const stateOf = (d: string) =>
-        entries.some((e) => e.kind === "execute" && e.id === d)
+        madeUp.some((e) => e.kind === "execute" && e.id === d)
           ? "executed"
           : entries.some((e) => e.kind === "cancel" && e.id === d)
             ? "cancelled"
             : "pending";
       const again = (d: string) =>
-        leftIntent.has(d) && stateOf(d) === "pending" && (confirmedSeqOf.get(d) ?? 0) > backup.end;
-      seen.intentConfirmedAgain += [...confirmedSeqOf.keys()].filter(again).length;
+        (leftIntent.has(d) || unsure(d)) &&
+        stateOf(d) === "pending" &&
+        (confirmedSeqOf.get(d) ?? 0) > backup.end;
+      seen.intentConfirmedAgain += [...confirmedSeqOf.keys()].filter(
+        (d) => leftIntent.has(d) && again(d),
+      ).length;
       expect(
         (await anchor.read(TENANT as never)).deletions.map((e) => ({
           deletion: e.deletion,
@@ -718,6 +740,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
             dueAt: (a.due ?? DUE) as never,
             confirmedSeq: out.seq as never,
             sources: [...out.plan.sources],
+            sourceIds: [...out.plan.sources]
+              .sort((a, b) => a - b)
+              .map((seq) => ({ seq, id: sourceIdOf(seq) })),
             positions: out.plan.positions.map((x) => ({ seq: x.seq, path: x.path })) as never,
           });
           confirmed.push(id);
@@ -946,6 +971,31 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     });
   });
 
+  // The same with the entries of a release before 0.6.0 (03-deletion «Source data is recognized by
+  // its ID»): what the backup lacks the confirmation of is not carried out at once.
+  it("a restore whose register has no source IDs gives the deletions the backup lacks a grace period, and agrees with the reference evaluator", async () => {
+    const before = { restored: seen.restored, unsure: seen.unsure };
+    const runs = Math.ceil(RUNS / 5);
+    await fc.assert(
+      fc.asyncProperty(
+        scenario(isState),
+        fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+        fc.nat(),
+        fc.nat(),
+        fc.boolean(),
+        async ({ ops, decisions }, picks, mask, cut, due) =>
+          checkSample(ops, decisions, picks, mask, cut, due, true),
+      ),
+      { numRuns: runs, ...(SEED !== undefined ? { seed: SEED } : {}) },
+    );
+    expect(seen.restored - before.restored).toBeGreaterThanOrEqual(Math.ceil(runs / 3));
+    if (process.env["RESTORE_DELETIONS_STATS"])
+      appendFileSync(
+        process.env["RESTORE_DELETIONS_STATS"],
+        `${schema.kind} earlier ${JSON.stringify({ runs, restored: seen.restored - before.restored, unsure: seen.unsure - before.unsure })}\n`,
+      );
+  });
+
   // The history of the two cases below: #51 writes f2 and f3 at a version before #31, so its f3 is
   // a candidate of a conflict item; D1 deletes #11's words (S10), D2 #51's (S40).
   const orphanHistory = (() => {
@@ -1087,6 +1137,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           dueAt: DUE as never,
           confirmedSeq: out.seq as never,
           sources: [...out.plan.sources],
+          sourceIds: [...out.plan.sources]
+            .sort((a, b) => a - b)
+            .map((seq) => ({ seq, id: sourceIdOf(seq) })),
           positions: out.plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
         });
         entries.push({
@@ -1224,6 +1277,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     expect({ samples: seen.samples - at.samples, restored: seen.restored - at.restored }).toEqual({
       samples: 1,
       restored: 1,
+    });
+    // Its entry without the source's ID: confirmed again, and due after a new grace period.
+    const unsure = seen.unsure;
+    await checkSample(ops, decisions, [127171147], 0, 0, true, true);
+    expect({ restored: seen.restored - at.restored, unsure: seen.unsure - unsure }).toEqual({
+      restored: 2,
+      unsure: 1,
     });
   });
 });
