@@ -120,7 +120,7 @@ function giverOn(state: RowState, f: FieldId, s: Interval): ItemRef | undefined 
  * need not be a boundary any more. With them, the givers of the neighbouring stretches there (a
  * no_value write-back, the revoke leaving a hole).
  */
-function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
+export function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
   const out: ItemRef[] = [];
   const segs = state.pieces([valid]);
   const valued = state.decidingFields();
@@ -156,6 +156,24 @@ function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
     }
   }
   return out;
+}
+
+/**
+ * What the gaps of an entity rest on (09 §3.5, `results/<i>/existence`): the revokes leaving them,
+ * and what gives their ends on every field that decides "has a value".
+ */
+export function gapGivers(state: RowState, gaps: IntervalSet): ItemRef[] {
+  return uniqueRefs(
+    gaps.flatMap((g) => [
+      ...state.piecesIn([g]).flatMap((s) =>
+        state.decidingFields().flatMap((r) => {
+          const h = state.fieldState(r, s, EVERYTHING);
+          return h.kind === "hole" ? [refOf(h.by)] : [];
+        }),
+      ),
+      ...state.decidingFields().flatMap((r) => endGivers(state, r, [g])),
+    ]),
+  );
 }
 
 /**
@@ -290,22 +308,7 @@ export function rowResult(
     recreated.length > 0 ||
     gapsChanged;
   const gaps =
-    listed && after.isState
-      ? {
-          gaps: va.gaps,
-          deps: uniqueRefs(
-            va.gaps.flatMap((g) => [
-              ...after.piecesIn([g]).flatMap((s) =>
-                after.decidingFields().flatMap((r) => {
-                  const h = after.fieldState(r, s, EVERYTHING);
-                  return h.kind === "hole" ? [refOf(h.by)] : [];
-                }),
-              ),
-              ...after.decidingFields().flatMap((r) => endGivers(after, r, [g])),
-            ]),
-          ),
-        }
-      : undefined;
+    listed && after.isState ? { gaps: va.gaps, deps: gapGivers(after, va.gaps) } : undefined;
   return {
     listed,
     existedBefore: vb.exists,

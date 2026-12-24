@@ -854,11 +854,11 @@ export function overwrittenBy(state: RowState, d: Draft, curAt: Limit): Overwrit
  * The stretches with, where one ends on the first or last day of the write overwriting it, the
  * write's own item there and what gave the item that day (`items`: the write's, numbered).
  */
-export function withOwnEnds(
+export function withOwnEnds<T extends Pick<Overwritten, "field" | "valid" | "deps">>(
   state: RowState,
-  overwritten: readonly Overwritten[],
+  overwritten: readonly T[],
   items: readonly Item[],
-): Overwritten[] {
+): T[] {
   return overwritten.map((o) => {
     const ends = [startOf(o.valid), o.valid[o.valid.length - 1]?.to ?? null];
     const own = ends.flatMap((p) =>
