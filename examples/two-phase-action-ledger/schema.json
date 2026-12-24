@@ -1,0 +1,126 @@
+{
+  "slot": "action_ledger",
+  "base_version": null,
+  "timezone": "UTC",
+  "description": "Two-phase external action ledger separating dispatched, unknown_timeout, confirmed, and failed outcomes for AI agents",
+  "tables": [
+    {
+      "name": "action_intents",
+      "kind": "base",
+      "description": "Current lifecycle state of each paid or mutating external action keyed by stable operation ID",
+      "time": { "type": "state", "granularity": "date" },
+      "entity_key": ["action_id"],
+      "fields": [
+        {
+          "name": "action_id",
+          "type": "text",
+          "description": "Stable operation ID and external provider idempotency key",
+          "required": true
+        },
+        {
+          "name": "provider",
+          "type": "text",
+          "description": "External system name (e.g. stripe, quickbooks, sevdesk)",
+          "required": true
+        },
+        {
+          "name": "operation",
+          "type": "text",
+          "description": "Action name (e.g. create_payout, post_voucher)",
+          "required": true
+        },
+        {
+          "name": "amount",
+          "type": "decimal",
+          "scale": 2,
+          "rounding": "half_up",
+          "description": "Monetary exposure of the action",
+          "required": true
+        },
+        {
+          "name": "currency",
+          "type": "text",
+          "description": "ISO 4217 currency code",
+          "required": true
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "values": [
+            "planned",
+            "dispatched",
+            "unknown_timeout",
+            "confirmed",
+            "failed",
+            "reconciled_manual"
+          ],
+          "description": "Explicit outcome state; network timeout after send is unknown_timeout, never failed",
+          "required": true
+        },
+        {
+          "name": "provider_ref",
+          "type": "text",
+          "description": "External charge, voucher, or receipt ID once verified"
+        },
+        {
+          "name": "last_error",
+          "type": "text",
+          "description": "Timeout, refusal, or reconciliation diagnostic note"
+        }
+      ]
+    },
+    {
+      "name": "spend_decisions",
+      "kind": "base",
+      "description": "Downstream spend-gate or follow-on decisions that declare premises on action_intents rows",
+      "time": { "type": "event", "field": "decision_date" },
+      "fields": [
+        {
+          "name": "decision_date",
+          "type": "date",
+          "description": "Date the spend-gate decision was logged",
+          "required": true
+        },
+        {
+          "name": "decision_id",
+          "type": "text",
+          "description": "Unique decision identifier",
+          "required": true
+        },
+        {
+          "name": "action_id",
+          "type": "text",
+          "description": "Related action_intents action_id",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "type": "enum",
+          "values": ["hold_for_reconciliation", "approved_follow_on", "blocked_stale_state"],
+          "description": "Spend-gate ruling",
+          "required": true
+        },
+        {
+          "name": "note",
+          "type": "text",
+          "description": "Human-readable rationale"
+        }
+      ]
+    },
+    {
+      "name": "intent_summary",
+      "kind": "derived",
+      "description": "Exposure totals grouped by explicit lifecycle status and currency",
+      "rule": {
+        "sql": "SELECT status AS status, currency AS currency, count(*) AS intent_count, sum(amount) AS total_amount FROM action_intents GROUP BY status, currency",
+        "time_dependency": "now"
+      },
+      "fields": [
+        { "name": "status", "description": "Action lifecycle state" },
+        { "name": "currency", "description": "ISO 4217 currency code" },
+        { "name": "intent_count", "description": "Count of actions currently in this state" },
+        { "name": "total_amount", "description": "Total monetary exposure currently in this state" }
+      ]
+    }
+  ]
+}

@@ -142,6 +142,7 @@ Las ediciones en inglés (`docs/`) y chino (`docs/zh-CN/`) se mantienen sincroni
 - **Nuevo en saveslot:** [`docs/guide/`](../guide/README.md) — problema, recorrido completo, conceptos y arquitectura.
 - **Conectar un agente o app:** [Guía de integración](../integration/README.md).
 - **Reglas y contratos exactos:** [`docs/spec/`](../spec/README.md).
+- **Ejemplos ejecutables:** [`examples/`](../../examples/) — flujos MCP locales para conciliación de facturas y acciones externas en dos fases.
 
 ## Ayuda y contribuciones
 

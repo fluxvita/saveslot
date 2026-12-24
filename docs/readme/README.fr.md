@@ -142,6 +142,7 @@ Les éditions anglaise (`docs/`) et chinoise (`docs/zh-CN/`) sont maintenues en 
 - **Découvrir saveslot :** [`docs/guide/`](../guide/README.md) — problème, parcours complet, concepts et architecture.
 - **Connecter un agent ou une application :** [Guide d'intégration](../integration/README.md).
 - **Règles et contrats exacts :** [`docs/spec/`](../spec/README.md).
+- **Exemples exécutables :** [`examples/`](../../examples/) — workflows MCP locaux pour le rapprochement de factures et les actions externes en deux phases.
 
 ## Aide et contributions
 

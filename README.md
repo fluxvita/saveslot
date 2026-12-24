@@ -142,6 +142,7 @@ Both English (`docs/`) and Chinese (`docs/zh-CN/`) editions are maintained in lo
 - **New to saveslot:** [`docs/guide/`](docs/guide/README.md) — problem, walkthrough, concepts, and architecture.
 - **Connecting an agent or app:** [Integration guide](docs/integration/README.md).
 - **Exact rules & contracts:** [`docs/spec/`](docs/spec/README.md).
+- **Runnable examples:** [`examples/`](examples/) — local MCP workflows for dirty invoice reconciliation and two-phase external actions.
 
 ## Getting help and contributing
 

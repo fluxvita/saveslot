@@ -142,6 +142,7 @@ Englische (`docs/`) und chinesische (`docs/zh-CN/`) Ausgaben werden synchron gep
 - **Neu bei saveslot:** [`docs/guide/`](../guide/README.md) — Problemstellung, Walkthrough, Konzepte und Architektur.
 - **Agent oder App anbinden:** [Integrationsleitfaden](../integration/README.md).
 - **Exakte Regeln & Verträge:** [`docs/spec/`](../spec/README.md).
+- **Ausführbare Beispiele:** [`examples/`](../../examples/) — lokale MCP-Workflows für Rechnungsabgleich und zweiphasige externe Aktionen.
 
 ## Hilfe und Mitwirken
 
