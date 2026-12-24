@@ -39,7 +39,7 @@ Follow this workflow strictly:
    - Whenever the user manually corrects a field locally (for example recategorizing an invoice or fixing a misread amount locally) and wants that value protected from future upstream syncs, read the row first and write via record_write with ver and user_message evidence (not record_upsert).
    - On later record_upsert syncs:
      - If upstream re-sends the same value it last delivered, SaveSlot returns unchanged and preserves the human edit without opening a pending item.
-     - Only when upstream sends a new value different from what it last delivered does SaveSlot open a conflict item in pending_list while keeping the human edit in effect. Show the user pending_show and ask whether to keep_effective or take_candidate.
+     - Only when upstream sends a new value different from what it last delivered does SaveSlot open a conflict item in pending_list while keeping the human edit in effect. Show the user pending_show and ask whether to keep_effective, take_candidate, or take_previous.
    - If record_upsert returns skipped (revoked), leave it skipped unless the user explicitly asks to undo the revoke.
 
 6. Reporting and audit:
