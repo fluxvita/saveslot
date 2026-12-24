@@ -305,6 +305,117 @@ describe("history as_of: what a removed contribution gave is not given, the row 
   );
 });
 
+describe("a stretch with no value a cancellation recorded: its ends go with existence too", () => {
+  // The cancellation records the note's stretch with no value again; its start is where the row
+  // starts, which only the first write states, and that write is deleted afterwards.
+  for (const kept of [false, true])
+    it(
+      `as_of and changes do not give the day only the removed write states${kept ? ", a later value kept" : ""}`,
+      async () => {
+        const DAY = "2026-11-03";
+        const a = await w("DELETED-WORDS: budget is 5000 from november 3", [
+          { intent: "insert", table: "budget", valid_from: DAY, set: { amount: "5000" } },
+        ]);
+        const entity = a.ops[0].target.entity as string;
+        let ver = a.ops[0].ver;
+        if (kept) {
+          const k = await w("3000 for five days", [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              ver,
+              valid_from: "2026-11-20",
+              valid_to: "2026-11-25",
+              set: { amount: "3000" },
+            },
+          ]);
+          ver = k.ops[0].ver;
+        }
+        await w("NOTE-WORDS: a note for five days", [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: "2026-11-10",
+            valid_to: "2026-11-15",
+            set: { note: "n" },
+          },
+        ]);
+        const first = await deleteSource("NOTE-WORDS");
+        const id = first.deletion.id;
+        const c: Any = await cancelPending(s.store, anchor, ctx() as never, {
+          id,
+          request: { content: JSON.stringify({ id, decision: "cancel" }) },
+        });
+        const op = Number(String(c.item_ver).split(".")[1]);
+        // Nothing of the first write deleted yet: the day is given.
+        expect((await asOf("budget", { entity }, op)).rows[0].valid_from).toBe(DAY);
+        await deleteSource("DELETED-WORDS");
+        const r = await asOf("budget", { entity }, op);
+        expect(text(r.rows)).not.toContain(DAY);
+        expect(text((await changesSince("budget", 0)).changes)).not.toContain(DAY);
+        // What kept content states is still given.
+        expect(r.rows.map((x: Any) => [x.valid_from, x.valid_to, x.values.note])).toContainEqual([
+          "2026-11-10",
+          "2026-11-15",
+          "n",
+        ]);
+      },
+      T,
+    );
+});
+
+describe("an item's stretches: a cut only removed content states goes with its day", () => {
+  it(
+    "the merge base's: the removed write's stretch and its neighbours are one, marked",
+    async () => {
+      const a = await w("budget is 5000 from november 1", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-01", set: { amount: "5000" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const set = (words: string, ver: string, amount: string, from: string, to: string) =>
+        w(words, [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: from,
+            valid_to: to,
+            set: { amount },
+            acknowledge: ["overwrite"],
+          },
+        ]);
+      const x = await set("DELETED-WORDS", a.ops[0].ver, "4000", "2026-11-10", "2026-11-20");
+      const base = x.ops[0].ver as string;
+      await set("one for the month", base, "1", "2026-11-05", "2026-11-28");
+      const c = await set("two for the month", base, "2", "2026-11-05", "2026-11-28");
+      const id = c.ops[0].fields.amount[0].item as string;
+      const previous = async () =>
+        ((await pending(s.store, ctx(), { id } as never)) as Any).previous as Any;
+      const spans = (p: Any) => p.spans.map((y: Any) => [y.valid_from, y.valid_to, y.values]);
+      const whole = [
+        ["2026-11-05", "2026-11-10", { amount: "5000" }],
+        ["2026-11-10", "2026-11-20", { amount: "4000" }],
+        ["2026-11-20", "2026-11-28", { amount: "5000" }],
+      ];
+      expect(spans(await previous())).toEqual(whole);
+      const del = await deleteSource("DELETED-WORDS");
+      const p = await previous();
+      expect(spans(p)).toEqual([["2026-11-05", "2026-11-28", {}]]);
+      expect(p).toMatchObject({ exists: true, partially_deleted: true });
+      await cancelPending(s.store, anchor, ctx() as never, {
+        id: del.deletion.id,
+        request: { content: JSON.stringify({ id: del.deletion.id, decision: "cancel" }) },
+      });
+      expect(spans(await previous())).toEqual(whole);
+    },
+    T,
+  );
+});
+
 describe("history changes: the side a removed contribution gave is not given, the entry marked", () => {
   it(
     "the correction and the deletion, each with the removed side left out",

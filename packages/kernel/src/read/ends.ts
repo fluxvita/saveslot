@@ -326,6 +326,16 @@ function underVotes(cells: readonly EndCell[], p: string, side: "from" | "to"): 
 }
 
 /**
+ * Whether the day P where two stretches of a row meet is withheld, seen from either of them: for a
+ * reader that gives both ends of every stretch, which then runs the two together.
+ */
+export const pointWithheld = (
+  t: CompiledBaseTable,
+  cells: readonly EndCell[],
+  p: string,
+): boolean => rowEndWithheld(t, cells, p, true) || rowEndWithheld(t, cells, p, false);
+
+/**
  * For each stretch, whether its start and its end are withheld (by the point), and whether its
  * start is withheld as its own item gives it (`ownFromWithheld`, for whether it is listed).
  */
