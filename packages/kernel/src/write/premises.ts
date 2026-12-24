@@ -197,7 +197,7 @@ export const givenPremiseVers = (ops: OpPremises): string[] =>
  * Whether the premises operation `hit` (the same content under the same request key) took by the
  * fallback stand as it saw or left them, so that this request is that one sent again (04-contract
  * §14 «Exception one»). A premise stands when its target is the one recorded, and the version the
- * fallback gives now reads where the one recorded did, or is `hit` itself. `hit` itself, once read,
+ * fallback gives now is the one recorded, or is `hit` itself. `hit` itself, once read,
  * does not when another write had changed the premise before `hit` unseen: the caller has read that
  * change since. When the premise locates another target now, or none, it stands while neither has
  * changed since `hit`: what changed the target was `hit`. No request comes to that in this version
@@ -245,12 +245,17 @@ export async function premisesStand(
       if (now !== undefined && now === then) {
         const f = await fallback(now, verTableOf(t));
         if (f === undefined || was === undefined) return false;
-        // Where each reads (04-contract §15): a restore between them changes the count alone.
-        const seen = seenOfVer({ op: f.found, restoreCount: f.restoreCount }, current)?.seen;
-        const then = { op: was.ver.op, restoreCount: was.ver.restore_count };
-        if (seen === seenOfVer(then, current)?.seen) continue;
+        // The same version: given alike, or under two counts and each still its own operation
+        // (04-contract §15). Versions older than that all read at the restore point, different ones
+        // too: not told apart, so not taken for the same.
+        const seen = seenOfVer({ op: f.found, restoreCount: f.restoreCount }, current);
+        const saw = seenOfVer({ op: was.ver.op, restoreCount: was.ver.restore_count }, current);
+        if (f.found === was.ver.op)
+          if (f.restoreCount === was.ver.restore_count || (seen?.own && saw?.own)) continue;
+        // The caller's own write is of this timeline whatever its count.
+        const isHit = f.found === hit && (!f.read || seen?.own === true);
         const unseen = was.since !== undefined && was.since !== hit;
-        if (seen !== hit || (f.read && unseen)) return false;
+        if (!isHit || (f.read && unseen)) return false;
         continue;
       }
       for (const id of new Set([then, now])) {

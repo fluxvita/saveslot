@@ -4,8 +4,16 @@
 
 import { createHash } from "node:crypto";
 
-import { createOpsContext, encode, query, schemaDraft, write } from "@fluxvita/saveslot-kernel";
+import {
+  createOpsContext,
+  encode,
+  flushReads,
+  query,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { insertRows } from "./testing/copy-log.fixture.ts";
 import {
   AFTER_DUE,
   type Any,
@@ -80,6 +88,25 @@ const send = (ops: Any[], more: Any = {}): Promise<Any> =>
 const read = () => query(h.store, ctx(), { table: "money.keyed" } as Any);
 const jots = async (): Promise<number> =>
   ((await query(h.store, ctx(), { table: "money.jots" } as Any)) as Any).rows.length;
+const flushing = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: "system",
+    trigger: "flushReads",
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: h.now(),
+    confirmation: null,
+  } as Any);
+/** The backup put back with its record of reads, which the history's own backup leaves out. */
+const restoreWithReads = async () => {
+  await flushReads(h.store, flushing());
+  const reads = await h.rows<Any>("SELECT * FROM last_read");
+  await h.restore(await h.backup());
+  await h.store.write((tx) => insertRows(tx as never, "last_read", reads));
+};
 const setFood = (amount: number, more: Any = {}) =>
   send([{ intent: "update", ...FOOD, set: { category: "food", amount }, ...FROM }], more);
 const jot = (premise: Any = FOOD) => ({
@@ -172,6 +199,25 @@ describe("sent again: the first receipt, nothing written", () => {
         replayed: true,
       });
       expect(await jots()).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "two restores in between, nothing read since",
+    async () => {
+      await setFood(1);
+      const bodies = [[jot()], [change, jot()]];
+      for (const body of bodies) {
+        const n = bodies.indexOf(body);
+        const first = await send(body, { text: `once ${n}` });
+        for (let k = 0; k < 2; k++) await h.restore(await h.backup());
+        expect(await send(body, { text: `once ${n}` })).toMatchObject({
+          seq: first.seq,
+          replayed: true,
+        });
+      }
+      expect(await jots()).toBe(2);
     },
     T,
   );
@@ -292,6 +338,22 @@ describe("the premise changed by another write since", () => {
         expect(await post()).toMatchObject({ seq: second.seq, replayed: true });
       }
       expect(await jots()).toBe(4);
+    },
+    T,
+  );
+
+  it(
+    "read before two restores that kept it: a new request, though both versions now read at the restore point",
+    async () => {
+      await setFood(1);
+      const first = await again([jot()]);
+      await changed();
+      await read();
+      for (let n = 0; n < 2; n++) await restoreWithReads();
+      const second = await again([jot()]);
+      expect(second.replayed).toBeUndefined();
+      expect(second.seq).toBeGreaterThan(first.seq);
+      expect(await jots()).toBe(2);
     },
     T,
   );
