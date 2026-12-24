@@ -176,17 +176,91 @@ async function targetOf(
   return id;
 }
 
+type OpPremises = readonly {
+  readonly index: number;
+  readonly premises?: readonly NormalizedPremise[];
+}[];
+
+/** Whether a premise of the request takes its version by the fallback. */
+export const premisesByFallback = (ops: OpPremises): boolean =>
+  ops.some((o) => o.premises?.some((p) => p.ver === undefined && p.target.kind !== "name"));
+
+/** The versions the request gives its premises, for its request key. In request order. */
+export const givenPremiseVers = (ops: OpPremises): string[] =>
+  ops.flatMap((o) =>
+    (o.premises ?? []).flatMap((p, j) =>
+      p.ver !== undefined ? [`${o.index}/${j}:v${p.ver.op}.${p.ver.restoreCount}`] : [],
+    ),
+  );
+
 /**
- * The version each premise of the request rests on, for its request key (04-contract §14 «Exception one»):
- * given, or what the fallback gives now. In request order. One that cannot be resolved yet (no such
- * target, a key several entities hold, no fallback) is left out. Mostly the request is then refused
- * at step 5; not when an earlier op of the request makes it resolvable (creates the entity, or
- * revokes one of the key's holders): sent again, the request then has another key and is written
- * twice (#1511).
+ * Whether the premises operation `hit` (the same content under the same request key) took by the
+ * fallback stand as it saw or left them, so that this request is that one sent again (04-contract
+ * §14 «Exception one»). A premise stands when its target is the one recorded, and the version the
+ * fallback gives now is the one recorded or `hit` itself. When it locates another target now, or
+ * none, it stands while neither has changed since `hit`: what changed the target was `hit`.
+ */
+export async function premisesStand(
+  tx: ReadTx,
+  hit: OpNumber,
+  ops: OpPremises,
+  tableOf: (id: TableId) => CompiledBaseTable | undefined,
+  fallback: (
+    target: string,
+    verTable: string,
+  ) => Promise<{ readonly found: number; readonly restoreCount: number } | undefined>,
+): Promise<boolean> {
+  const blocks = await tx.query<{ path: string; body: string }>(
+    `SELECT path, body FROM log_content
+     WHERE seq = $1 AND path LIKE 'ops/%/premises/%' AND body IS NOT NULL`,
+    [hit],
+  );
+  const recorded = new Map(
+    blocks.rows.map((x) => [
+      x.path,
+      JSON.parse(x.body) as {
+        row?: string;
+        entity?: string;
+        ver: { op: number; restore_count: number };
+      },
+    ]),
+  );
+  for (const o of ops) {
+    for (const [j, p] of (o.premises ?? []).entries()) {
+      if (p.ver !== undefined || p.target.kind === "name") continue;
+      const t = tableOf(p.table);
+      if (t === undefined) return false;
+      const was = recorded.get(`ops/${o.index}/premises/${j}`);
+      const then = was?.row ?? was?.entity;
+      const found = await targetOf(tx, p, t, "");
+      const now = typeof found === "string" ? found : undefined;
+      if (now !== undefined && now === then) {
+        const f = await fallback(now, verTableOf(t));
+        const same = f?.found === was?.ver.op && f?.restoreCount === was?.ver.restore_count;
+        if (f === undefined || (!same && f.found !== hit)) return false;
+        continue;
+      }
+      // Not recorded: an op by external key that entered no event. It rests on nothing of `hit`.
+      for (const id of new Set([then, now])) {
+        if (id === undefined) continue;
+        const versions = await rowVersions(tx, verTableOf(t), id);
+        const stretches = await stretchesOf(tx, t.id, id);
+        if (await rowChangedAfter(tx, t.id, id, versions, stretches, hit)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * The version each premise rests on, as request keys had it up to 0.6.0: given, or what the
+ * fallback gives now. Used to find a write recorded by such a version within the key's window
+ * (04-contract §14 «Exception one»); to be dropped in 0.7.0. One that cannot be resolved (no such
+ * target, no fallback) is left out. In request order.
  */
 export async function premiseVersForKey(
   tx: ReadTx,
-  ops: readonly { readonly index: number; readonly premises?: readonly NormalizedPremise[] }[],
+  ops: OpPremises,
   tableOf: (id: TableId) => CompiledBaseTable | undefined,
   fallback: (
     target: string,

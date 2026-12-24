@@ -159,10 +159,13 @@ import {
   alignedTo,
   coveredItems,
   fanInAfter,
+  givenPremiseVers,
   hull,
   itemKey,
   type PremiseRefusal,
   pointOf,
+  premisesByFallback,
+  premisesStand,
   premiseVersForKey,
   type RecordedHere,
   type ResolvedPremise,
@@ -2103,41 +2106,48 @@ async function writeIn(
     readonly corroboration: ItemRef;
   }[] = [];
 
-  // Step 2: the request key in its window. With premises, the version each rests on is part of
-  // it, a fallback's as resolved now (04-contract §14 «Exception one»): a restatement sent again after its
-  // premise changed is not the first one again.
-  const premiseVers = await premiseVersForKey(
-    tx,
-    req.ops,
-    (id) =>
-      receiptNames.tables.find((t) => t.id === id && t.kind === "base") as
-        | CompiledBaseTable
-        | undefined,
-    async (target, verTable) => {
-      const f = await fallback(tx, input, task ?? null, { kind: "ver", target }, () =>
-        verFromWrite(tx, verTable, target, actor, task ?? null),
-      );
-      // The ver as it was given: a read's own count, or the count at the caller's write.
-      return "found" in f
-        ? { ...f, restoreCount: f.restoreCount ?? restoreAt(restores, f.found).restoreCount }
-        : undefined;
-    },
-    restore,
-  );
-  const rk = requestKeyOf(
-    actor,
-    task ?? null,
-    premiseVers.length === 0 || req.requestKey.idempotencyKey !== undefined
-      ? req.requestKey
-      : { ...req.requestKey, content: canonicalize([req.requestKey.content, premiseVers]) },
-  );
+  // Step 2: the request key in its window. The versions the request gives its premises are part of
+  // it; one taken by the fallback is not, for the request may have made it itself: it is compared
+  // with what the write found rested on (04-contract §14 «Exception one»), so that a restatement
+  // sent again after its premise changed is not the first one again.
+  const keyWith = (vers: readonly string[]) =>
+    requestKeyOf(
+      actor,
+      task ?? null,
+      vers.length === 0 || req.requestKey.idempotencyKey !== undefined
+        ? req.requestKey
+        : { ...req.requestKey, content: canonicalize([req.requestKey.content, [...vers]]) },
+    );
+  const premiseTable = (id: TableId) =>
+    receiptNames.tables.find((t) => t.id === id && t.kind === "base") as
+      | CompiledBaseTable
+      | undefined;
+  const premiseFallback = async (target: string, verTable: string) => {
+    const f = await fallback(tx, input, task ?? null, { kind: "ver", target }, () =>
+      verFromWrite(tx, verTable, target, actor, task ?? null),
+    );
+    // The ver as it was given: a read's own count, or the count at the caller's write.
+    return "found" in f
+      ? { ...f, restoreCount: f.restoreCount ?? restoreAt(restores, f.found).restoreCount }
+      : undefined;
+  };
+  const rk = keyWith(givenPremiseVers(req.ops));
   // A request of writes by external key only has no request key of its own (04-write-and-read
   // «Idempotency»: the key makes it idempotent, the same contents again are `unchanged`); an explicit
   // idempotency key is used as ever.
   const byKeyOnly = req.ops.every((o) => o.target.kind === "external_key");
   const keyed = !byKeyOnly || req.requestKey.idempotencyKey !== undefined;
-  const found =
+  let found =
     keyed && rk.key !== missedKey ? await findWriteRequest(tx, rk, now, input.windows) : undefined;
+  if (keyed && req.requestKey.idempotencyKey === undefined && premisesByFallback(req.ops)) {
+    if (found === undefined) {
+      const before = keyWith(
+        await premiseVersForKey(tx, req.ops, premiseTable, premiseFallback, restore),
+      );
+      if (before.key !== rk.key) found = await findWriteRequest(tx, before, now, input.windows);
+    } else if (!(await premisesStand(tx, found.op, req.ops, premiseTable, premiseFallback)))
+      found = undefined;
+  }
   if (found !== undefined) await inRangeOrRefused(tx, found.op, input.params, visible);
   // The original write a pending deletion lists: not written again, nothing of it given back
   // (03-deletion «Resending during the grace period»).
