@@ -2861,11 +2861,14 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     };
 
     it.each([
-      ["with the source data and not the deletion: restored after it", true],
-      ["with the deletion in it: refused after it too", false],
-    ])(
+      ["the oldest with the source data: restored after it", ["older"], true],
+      ["one of the refused backup's own timeline: restored after it", ["first"], true],
+      ["the last before the deletion, on its timeline: refused after it too", ["before"], false],
+      ["that one, then the oldest: restored after them", ["before", "older"], true],
+      ["one with the deletion in it: refused after it too", ["there"], false],
+    ] as const)(
       "all of the deletion's source data in the backup; first another one, %s",
-      async (_, helps) => {
+      async (_, via, helps) => {
         await met(live.store, "Ana", "met Ana at the gym");
         await met(live.store, "Di", "met Di at the pool");
         await met(live.store, "Bo", "met Bo at the cafe");
@@ -2878,16 +2881,18 @@ describe("a seq given twice: the high water mark behind the log when a backup is
         const on = await putBack(older, true);
         await restore(on, anchor, NOW as never);
         await keep(on, await met(on, "Ana", "met Ana again at the shop"));
+        const before = await backup(on);
         await confirmed([await sourceSaying(on, "met Ana at the gym")], on);
         await runDueDeletions(on, anchor, { tenant: TENANT, now: LATER });
         const there = await backup(on);
         const s = await putBack(first, true);
         await restore(s);
         const carriedOut = await backup(s);
-        expect(new Set([older, first, there, carriedOut]).size).toBe(4);
+        const taken = { older, first, before, there };
+        expect(new Set([...Object.values(taken), carriedOut]).size).toBe(5);
         await restore(await putBack(there, true));
         await refusedAt(carriedOut, LATER);
-        await restore(await putBack(helps ? first : there, true));
+        for (const one of via) await restore(await putBack(taken[one], true));
         if (!helps) return refusedAt(carriedOut, LATER);
         const store = await putBack(carriedOut, true);
         await restore(store);
@@ -2914,6 +2919,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       const a = await said("lunch was 45");
       const withFirst = await backup();
       const b = await said("lunch was 50");
+      const withBoth = await backup();
       const on = await putBack(older, true);
       await restore(on, anchor, NOW as never);
       await saidOn(on, ["a note", "lunch was 99"]);
@@ -2938,7 +2944,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       expect(Math.min(...wrong.positions.map((p) => p.seq))).toBeLessThan(
         Math.min(...own.positions.map((p) => p.seq)),
       );
-      return { withFirst, confirmedThere, part, own, wrong };
+      return { withBoth, confirmedThere, part, own, wrong };
     }
     it.each([
       ["without IDs, the backup with the user's confirmation", "confirmedThere"],
@@ -2947,13 +2953,13 @@ describe("a seq given twice: the high water mark behind the log when a backup is
         "part",
       ],
     ] as const)(
-      "an entry of a release before 0.6.0, %s: restored after one with the source data and not the deletion",
+      "an entry of a release before 0.6.0, %s: restored after the oldest one with all the source data",
       async (_, which) => {
         const c = await listByTheSeqAlone();
         if (which === "part")
           await anchor.putDeletion(TENANT, { ...c.wrong, sourceIds: c.own.sourceIds } as never);
         await refusedAt(c[which], FAR);
-        await restore(await putBack(c.withFirst, true), anchor, FAR);
+        await restore(await putBack(c.withBoth, true), anchor, FAR);
         const store = await putBack(c[which], true);
         await restore(store, anchor, FAR);
         expect(await holds(store, "lunch was 45")).toBe(false);

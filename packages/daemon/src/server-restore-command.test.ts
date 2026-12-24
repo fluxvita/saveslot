@@ -419,10 +419,13 @@ describe("saveslot server restore", () => {
         }),
       );
     expect(told(true)).toContain("The backup itself may be good");
-    expect(told(true)).toContain("from before these deletions that has what they deleted");
+    expect(told(true)).toContain(
+      "the oldest backup that already has all that these deletions deleted",
+    );
+    expect(told(true)).toContain("do the same with another such backup; if none helps, report it");
     expect(told(true)).toContain("with the server not started in between");
     // Another backup in its place while a restore is under way is what the way on there warns of.
-    expect(told(false)).not.toContain("a backup from before these deletions");
+    expect(told(false)).not.toContain("the oldest backup");
   });
 
   it("the deletions carried out again are listed under their own heading", () => {
