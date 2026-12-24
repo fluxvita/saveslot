@@ -52,7 +52,8 @@ export function endOrigins(
  * piece boundary: every item seen with the point as an end); otherwise the writer's item goes on
  * underneath and is hidden there (cut: the items applied after the writer's operation, on the
  * entry's field or on existence, with the point as an end). Never by `givers`: another field's
- * item or an earlier one says nothing about where this field's stretch ends.
+ * item or an earlier one says nothing about where this field's stretch ends. Each is followed to
+ * the write that stated the day (`endOrigins`), here and in `proposalEndSources`.
  */
 export function endSources(
   state: RowState,
@@ -113,7 +114,7 @@ export function endSources(
         .map(refOf),
     );
   }
-  return out;
+  return endOrigins(state, out, [e.valid.from, e.valid.to]);
 }
 
 /**
@@ -146,7 +147,7 @@ export function proposalEndSources(
     if (outer !== undefined && within(outer, area)) continue;
     out.push(...proposal.filter((x) => bounds(x.valid as IntervalSet, p)).map(refOf));
   }
-  return out;
+  return endOrigins(state, out, [e.valid.from, e.valid.to]);
 }
 
 /**
