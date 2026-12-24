@@ -169,7 +169,7 @@ const EN: OAuthTexts = {
 const ZH: OAuthTexts = {
   htmlLang: "zh-CN",
   title: "授权访问 SaveSlot",
-  switchAccount: "切换账号",
+  switchAccount: "切换账户",
   hintDiffers: (hint) => `应用要求的账户：${hint}。`,
   switching: "正在重新登录",
   switchingLink: "继续",
