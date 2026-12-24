@@ -282,7 +282,11 @@ Each tenant is upgraded the first time it is opened, under the tenant's lock. Th
 
 Keep the snapshots until you are sure you will not go back, then delete them: what users delete after the upgrade is still in them.
 
-**Restoring a tenant from a backup made before the upgrade.** From 0.6.0 the deletion register records by their IDs which sentences a deletion is of; the entries of earlier versions get the IDs when 0.6.0 first opens the tenant. When an entry has none and the backup does not have the confirmation of its deletion, what `saveslot server restore` finds may be another sentence, so it does not erase it at once, even when the deletion had been carried out before: the content cannot be read any more, the deletion has 24 hours of grace again (or until its registered due time, when that is later), and the user can cancel it if it is not what they deleted. After such a restore, ask the tenant's user to look at their pending deletions.
+**Restoring a tenant from a backup made before the upgrade.** From 0.6.0 the deletion register records by their IDs which sentences a deletion is of; the entries of earlier versions get the IDs when 0.6.0 first opens the tenant. When an entry has none and the backup does not have the confirmation of its deletion, what `saveslot server restore` finds may be another sentence, so it does not erase it at once, even when the deletion had been carried out before: the content cannot be read any more, the deletion has 24 hours of grace again (or until its registered due time, when that is later). After such a restore, ask the tenant's user to look at their pending deletions:
+
+- First see whether it is something they deleted themselves. If they are not sure, they should not cancel: it is erased when it is due.
+- Cancel only when it is certainly not something they deleted.
+- Cancelling cancels the whole deletion, also for what it was really of. If an earlier backup or another one is restored after that, something deleted before the upgrade can be back: look for it, and delete it again.
 
 **Going back to 0.5.4**
 
