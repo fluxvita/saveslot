@@ -1744,7 +1744,7 @@ interface WriteResult extends CommonResult {
   /** 回执里省略的部分。两种情形会出现：
    *  replayed：按日志重建不出的——affected_reads；derived_values（派生值的改前改后值）；before_values（改前值所出自的贡献已被删除）；
    *    skipped_spans（undo 跳过的部分的区间）；
-   *    deleted_content（这次写入自己的内容已被删除的部分）；unrecorded_ops（没进事件的按来源键 op：unchanged、skipped）；
+   *    deleted_content（被删除拿走的内容，不论是这次写入的，还是回执引用的别的写入的；这次写入本身是否被删，看 original_deleted）；unrecorded_ops（没进事件的按来源键 op：unchanged、skipped）；
    *    existing_keys（existing_keys 与 similar_keys：由写入那一刻的状态算出，不进事件）。
    *  回执超出外化面的结果预算：写入已生效，不报错，截短并列明——field_results、derived_values、affected_reads、lists（各列表的后几条，含 premise_affected.rows）。
    *  link 从不截。
@@ -1822,6 +1822,7 @@ type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "
  *  被拿走的生效项与证据被删的候选、待确认项都是它。撤回删除之后回到原来的结果码。 */
 type TimelineResultCode = Exclude<FieldResultCode, "noop"> | "dropped" | "removed";
 
+/** 列了 deleted_content 的重放里，除 result 外的键都可能没有，必有的也一样：它所出自的内容已被删除拿走（04-contract 第 14 节）。 */
 type FieldResult =
   | { result: "applied";
       before?: Value;            // 新增、或这里原来没有值时不给
@@ -1845,6 +1846,7 @@ type FieldResult =
 /** 回执 resolved 里一个字段的解析结果，首次回执与重放按日志给出同样的内容（写入头的原始传参与基础写入里各项的区间）。
  *  不给的情形：无操作的字段（日志里只留字段名，没有区间）；undo 的 op（区间由写回求出，不是从传参解析出来的，整个 op 没有 resolved）；
  *  原始传参已被隐私删除的 op（整个 op 没有，列在 deleted_content 下）。
+ *  重放时，区间因删除而读不到的那一项同样不给；next_change 或 filled 认不出还是不是当时那个时单独不给；都列 deleted_content（04-contract 第 14 节）。
  *  "*"（撤销的"存在"）给 from_as、to_as 与区间，不给 next_change：Value 对"存在"没有定义。 */
 interface ResolvedInterval extends Interval {
   /** 调用方是怎么给起点、终点的（与事件格式的 mode 同名）。corrected_span = correct 且两端都没传：包含"现在"、以挡点为界的那一段。 */

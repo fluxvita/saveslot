@@ -123,7 +123,11 @@ export type FieldResultCode = FieldStatus | "noop";
  */
 export type TimelineResultCode = Exclude<FieldResultCode, "noop"> | "dropped" | "removed";
 
-/** 04-contract-types §5.1 `FieldResult`: a field's result in a write receipt. */
+/**
+ * 04-contract-types §5.1 `FieldResult`: a field's result in a write receipt. In a replay
+ * (`replayed`) that lists `deleted_content`, any key but `result` may be absent, required ones too:
+ * a deletion took what it was read from. Look at `replayed` before reading them.
+ */
 export type FieldResult =
   | {
       result: "applied";
@@ -155,7 +159,11 @@ export type FieldResult =
     }
   | { result: "awaiting"; item: ItemId; impact: AwaitingImpact };
 
-/** 04-contract-types §5.1 `ResolvedInterval`: the interval a state-table field resolved to. */
+/**
+ * 04-contract-types §5.1 `ResolvedInterval`: the interval a state-table field resolved to. In a
+ * replay that lists `deleted_content`, a field's entry, its `next_change` or its `filled` may be
+ * absent for that reason.
+ */
 export interface ResolvedInterval extends Interval {
   from_as: ValidFromMode;
   to_as: ValidToMode;
@@ -336,6 +344,10 @@ export interface WriteResult extends CommonResult {
     skipped?: number;
   };
   replayed?: true;
+  /**
+   * What the receipt leaves out. `deleted_content`, in a replay: content a deletion took, of this
+   * write or of another its receipt referred to; with `original_deleted`, this write itself.
+   */
   omitted?: WriteOmitted[];
   /**
    * The viewer's page of what the write touched (13-web-viewer/01-origins §2): the record, else the

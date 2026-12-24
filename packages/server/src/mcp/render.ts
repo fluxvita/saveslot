@@ -2492,8 +2492,15 @@ function pending(r: R, now: Date): Line[] {
 
 // --- write and resolve ---------------------------------------------------------------------------
 
-/** One field's result in a receipt (05 §6 `record_write`). */
-function fieldResult(f: string, x: unknown): Part[] {
+/** Whether a deletion took some of what this receipt gave at first (05 §6 «Replay»). */
+const partDeleted = (r: R): boolean =>
+  r["replayed"] === true && arr(r["omitted"]).includes("deleted_content");
+
+/**
+ * One field's result in a receipt (05 §6 `record_write`). `cut`: a replay some of whose content a
+ * deletion took (`partDeleted`), where a value not given is one deleted, not the lack of one.
+ */
+function fieldResult(f: string, x: unknown, cut: boolean): Part[] {
   const c = obj(x);
   const period = isObj(c["valid"]) ? t` ${periodOf(c["valid"])}` : [];
   const result = str(c["result"]) ?? "applied";
@@ -2506,7 +2513,10 @@ function fieldResult(f: string, x: unknown): Part[] {
   // A stale ver, this field untouched since (04-contract §5.4 `applied`).
   const merged =
     c["merged"] === true ? t` (nobody changed this field since the version you gave: merged)` : [];
-  return t`${fieldOf(f)}${period} ${before}${fieldValue(c["after"])}${merged}`;
+  const lost =
+    cut && f !== "*" && !["after", "no_value", "uncovered"].some((k) => Object.hasOwn(c, k));
+  const after = lost ? t`(a value deleted since)` : fieldValue(c["after"]);
+  return t`${fieldOf(f)}${period} ${before}${after}${merged}`;
 }
 
 /** The conflict item's decisions (05 §6 `record_write`: "To resolve"). */
@@ -2560,6 +2570,23 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
     .map(obj)
     .find((p) => p["id"] === item);
   const version = ref?.["item_ver"] !== undefined ? t` (version ${idOf(ref["item_ver"])})` : [];
+  // A replay, what it was compared with taken by a deletion since: that it is a candidate, and
+  // where, without the values.
+  if (
+    partDeleted(r) &&
+    ["item", "effective", "current_ver", "previous"].some((k) => !Object.hasOwn(c, k))
+  ) {
+    const where = item !== undefined ? t` in conflict item ${idOf(item)}${version}` : [];
+    const ended = closedRef(ref, true);
+    return [
+      t`  ${fieldOf(f)}: not in effect: it became a candidate${where}. Some of what it was compared with has been deleted since.`,
+      ...(ended.length > 0
+        ? ended
+        : item !== undefined
+          ? [t`  pending_show ${idOf(item)} shows how it stands now.`]
+          : [t`  pending_list shows the items open now.`]),
+    ];
+  }
   // Taking it would be high impact: what it would change.
   const taking = isObj(c["impact"])
     ? [t`  Taking your value would:`, ...impactLines(c["impact"], "    ")]
@@ -2607,10 +2634,16 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
     .map(obj)
     .find((p) => p["id"] === item);
   const version = ref?.["item_ver"] !== undefined ? t` (version ${idOf(ref["item_ver"])})` : [];
+  const cut = partDeleted(r);
   const what = join(
     parts.map(({ f, c }) => {
       const period = isObj(c["valid"]) ? t` ${periodOf(c["valid"])}` : [];
-      const value = Object.hasOwn(c, "after") ? t` ${fieldValue(c["after"])}` : t` no value`;
+      // A replay whose value a deletion took does not say it had none.
+      const value = Object.hasOwn(c, "after")
+        ? t` ${fieldValue(c["after"])}`
+        : cut
+          ? []
+          : t` no value`;
       return t`${fieldOf(f)}${period}${value}`;
     }),
     t`; `,
@@ -2620,6 +2653,16 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
   const closed = closedRef(ref, true);
   if (closed.length > 0) {
     return [t`  ${what}: awaited confirmation in ${idOf(item)}${version}.`, ...closed];
+  }
+  // A replay, what it would change taken by a deletion since: never asked about as if it changed
+  // nothing.
+  if (cut && (item === undefined || !isObj(first.c["impact"]))) {
+    return [
+      t`  ${what}: awaited confirmation${item !== undefined ? t` in ${idOf(item)}${version}` : []}, not in effect. Some of what it would change has been deleted since.`,
+      item !== undefined
+        ? t`  pending_show ${idOf(item)} shows what it would change now: look at it before asking the user.`
+        : t`  pending_list shows the items open now.`,
+    ];
   }
   // Only the user in person may confirm it (05 §6 "Items only the user in person can confirm"):
   // in a write receipt, every item of cause other_writer.
@@ -2733,6 +2776,12 @@ function resolvedLines(x: R): Line[] {
 
 function receiptOps(r: R): Line[] {
   const out: Line[] = [];
+  const cut = partDeleted(r);
+  if (cut && !isObj(r["original_deleted"])) {
+    out.push(
+      t`Some of what this receipt gave at first has been deleted since and is left out; the write itself was recorded. Read the record for how it is now.`,
+    );
+  }
   for (const [at, o] of arr(r["ops"]).entries()) {
     const x = obj(o);
     if (!Object.hasOwn(x, "target")) {
@@ -2756,7 +2805,7 @@ function receiptOps(r: R): Line[] {
       const fields: Part[][] = [];
       for (const [f, v] of Object.entries(obj(x["fields"]))) {
         for (const one of Array.isArray(v) ? v : [v]) {
-          const p = fieldResult(f, one);
+          const p = fieldResult(f, one, cut);
           if (p.length > 0) fields.push(p);
         }
       }
