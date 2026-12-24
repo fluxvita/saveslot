@@ -714,16 +714,25 @@ export async function changesInTx(
       [ops] as never,
     );
     const kind = new Map(r.rows.map((x) => [Number(x.op), CLOSING_INTENT[x.type]]));
-    const written = await tx.query<{ op: unknown; target_row: string; body: string | null }>(
-      `SELECT e.op, e.target_row, c.body FROM log_events e
-         JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
-       WHERE e.op = ANY($1) AND e.type = 'write.base' AND e.target_table = $2 ORDER BY e.seq`,
+    const written = await tx.query<{ op: unknown; seq: unknown; target_row: string }>(
+      `SELECT op, seq, target_row FROM log_events
+       WHERE op = ANY($1) AND type = 'write.base' AND target_table = $2 ORDER BY seq`,
       [ops, t.id] as never,
     );
-    const own = new Map<string, string>();
+    const targets = await tx.query<{ seq: unknown; body: string | null }>(
+      `SELECT c.seq, c.body FROM ${readableContentOf("$1", "x.path = 'target'")} c`,
+      [written.rows.map((x) => Number(x.seq))] as never,
+    );
+    const recorded = new Map(
+      targets.rows.map((x) => [
+        Number(x.seq),
+        x.body === null ? undefined : (JSON.parse(x.body) as { intent?: VersionIntent }).intent,
+      ]),
+    );
+    const own = new Map<string, VersionIntent>();
     for (const x of written.rows) {
-      const intent = x.body === null ? undefined : JSON.parse(x.body).intent;
-      if (typeof intent === "string") own.set(`${Number(x.op)}/${x.target_row}`, intent);
+      const intent = recorded.get(Number(x.seq));
+      if (intent !== undefined) own.set(`${Number(x.op)}/${x.target_row}`, intent);
     }
     for (const c of closing) c.intent = kind.get(c.op) ?? own.get(`${c.op}/${c.row}`) ?? "update";
   }
