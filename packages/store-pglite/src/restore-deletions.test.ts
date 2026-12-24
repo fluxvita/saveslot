@@ -2015,6 +2015,183 @@ describe("a register entry whose confirmation is of another timeline than the re
   );
 });
 
+describe("two deletions on a row one of whose sentences took it back", () => {
+  const LONG = 120_000;
+  /** The row a lunch was written to, and its `ver`. */
+  const rowOfLunch = async (text: string) => {
+    const r = (await query(live.store, ctx(), { table: "lunches" })) as unknown as {
+      rows: { row: string; ver: string; values: { amount: string } }[];
+    };
+    const row = r.rows.find((x) => x.values.amount === text);
+    if (row === undefined) throw new Error("no such lunch");
+    return row;
+  };
+  /** One sentence that revokes the rows of `texts`; its source's ID. */
+  const revokes = async (sentence: string, texts: readonly string[]) => {
+    const rows = await Promise.all(texts.map(rowOfLunch));
+    await write(live.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: sentence }],
+      ops: rows.map((r) => ({ table: "lunches", intent: "revoke", row: r.row, ver: r.ver })),
+    } as never);
+    return sourceOf(sentence);
+  };
+  const sourceOf = (text: string) =>
+    live.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ source_id: string }>(
+            `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+             WHERE c.path = 'text' AND c.body LIKE $1`,
+            [`%${text}%`],
+          )
+        ).rows[0]?.source_id as string,
+    );
+  /** `sources` deleted in this order: confirmed all, then carried out all. */
+  const deleteAll = async (sources: readonly string[]) => {
+    const made: DeletionEntry[] = [];
+    for (const s of sources) made.push(await confirmed([s]));
+    for (const d of made)
+      await executeDeletion(live.store, anchor, { tenant: TENANT, id: d.deletion, now: LATER });
+  };
+  const gone = async (store: TenantStore, texts: readonly string[]) => {
+    for (const x of texts)
+      expect(
+        (
+          await store.read((tx) =>
+            tx.query("SELECT 1 FROM log_content WHERE strpos(body, $1) > 0 LIMIT 1", [x]),
+          )
+        ).rows,
+      ).toEqual([]);
+  };
+
+  it.each(["the revoking sentence first", "the writing sentence first"])(
+    "%s: a backup from before both is restored",
+    async (which) => {
+      const wrote = await said("lunch was 45");
+      const revoked = await revokes("never mind that one", ["lunch was 45"]);
+      const at = await backup();
+      await deleteAll(which.startsWith("the revoking") ? [revoked, wrote] : [wrote, revoked]);
+      const store = await putBack(at);
+      const r = await restore(store);
+      expect([...r.deletions.executed].sort()).toEqual(
+        (await anchor.read(TENANT)).deletions.map((e) => e.deletion as string).sort(),
+      );
+      await gone(store, ["lunch was 45", "never mind"]);
+      expect(await lunches(store)).toEqual([]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    LONG,
+  );
+
+  it.each([
+    ["a correction", "correct", ["undone", "taken"]],
+    ["a correction", "correct", ["taken", "undone"]],
+    ["a correction", "correct", ["undone", "wrote"]],
+    ["a revocation", "revoke", ["undone", "taken"]],
+    ["a revocation", "revoke", ["taken", "undone"]],
+    ["a revocation", "revoke", ["undone", "wrote"]],
+  ] as const)(
+    "%s undone (%s), the sentences deleted in the order %j: a backup from before both is restored",
+    async (_, intent, order) => {
+      const wrote = await said("lunch was 45");
+      const row = await rowOfLunch("lunch was 45");
+      const one = async (text: string, op: Record<string, unknown>) =>
+        (await write(live.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text }],
+          ops: [{ table: "lunches", row: row.row, ...op }],
+        } as never)) as unknown as { seq: number; ops: { ver: string }[] };
+      const second = await one("second thought", {
+        intent,
+        ver: row.ver,
+        ...(intent === "correct" ? { set: { amount: "lunch was 50" } } : {}),
+      });
+      await one("undo that", { ver: second.ops[0]?.ver, revert: { undo: second.seq } });
+      const by = {
+        wrote,
+        taken: await sourceOf("second thought"),
+        undone: await sourceOf("undo that"),
+      };
+      const at = await backup();
+      await deleteAll(order.map((x) => by[x]));
+      const store = await putBack(at);
+      await restore(store);
+      await gone(
+        store,
+        order.map(
+          (x) => ({ wrote: "lunch was 45", taken: "second thought", undone: "undo that" })[x],
+        ),
+      );
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    LONG,
+  );
+
+  it(
+    "a sentence that revoked ten rows, its deletion pending, on each row one deletion withdrawn before another was carried out: restored by the groups of each row alone, the rows together being past the bound",
+    async () => {
+      // One more try for each row: past the bound (8) in one group.
+      const ROWS = 10;
+      const texts = Array.from({ length: ROWS }, (_, i) => `lunch was ${10 + i}`);
+      const pairs: [string, string][] = [];
+      for (const [i, text] of texts.entries()) {
+        const wrote = await said(text);
+        const row = await rowOfLunch(text);
+        await write(live.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: `rather ${30 + i}` }],
+          ops: [
+            {
+              table: "lunches",
+              intent: "correct",
+              row: row.row,
+              ver: row.ver,
+              set: { amount: `rather ${30 + i}` },
+            },
+          ],
+        } as never);
+        pairs.push([wrote, await sourceOf(`rather ${30 + i}`)]);
+      }
+      const revoked = await revokes(
+        "never mind any of them",
+        texts.map((_, i) => `rather ${30 + i}`),
+      );
+      await confirmed([revoked]);
+      const made: [DeletionEntry, DeletionEntry][] = [];
+      for (const [a, b] of pairs) made.push([await confirmed([a]), await confirmed([b])]);
+      const at = await backup();
+      for (const [, b] of made) await withdrawn(b);
+      for (const [a] of made)
+        await executeDeletion(live.store, anchor, { tenant: TENANT, id: a.deletion, now: LATER });
+      const store = await putBack(at);
+      const r = await restore(store, anchor, NOW as never);
+      expect(r.deletions.cancelled).toHaveLength(ROWS);
+      expect(r.deletions.executed).toHaveLength(ROWS);
+      await gone(store, texts);
+      await quietOpen(store);
+    },
+    LONG,
+  );
+
+  it(
+    "a sentence that revoked two rows, deleted before the two that wrote them: restored",
+    async () => {
+      const wrote = [await said("lunch was 45"), await said("lunch was 12")];
+      const revoked = await revokes("never mind both", ["lunch was 45", "lunch was 12"]);
+      const at = await backup();
+      await deleteAll([revoked, ...wrote]);
+      const store = await putBack(at);
+      await restore(store);
+      await gone(store, ["lunch was 45", "lunch was 12", "never mind"]);
+      await quietOpen(store);
+    },
+    LONG,
+  );
+});
+
 describe("a seq given twice: the high water mark behind the log when a backup is put back", () => {
   const LONG = 120_000;
   const HOUR = 3_600_000;

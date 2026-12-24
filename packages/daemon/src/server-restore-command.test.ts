@@ -312,6 +312,27 @@ describe("saveslot server restore", () => {
     },
   );
 
+  it("deleted content left in every order tried: at the bound, it is not said to be in the backup", () => {
+    const told = (search?: { tried: number; bound: boolean; limit: number }) =>
+      restoreRefusal(
+        new RestoreError(
+          "positions_not_cleared",
+          "refused",
+          ["pi_0000000000000001"],
+          undefined,
+          search,
+        ),
+      );
+    const said = "is in the restored database";
+    const at = told({ tried: 8, bound: true, limit: 8 });
+    expect(at).not.toContain(said);
+    expect(at).toContain("did not try them all");
+    for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
+      expect(told(search)).toContain(said);
+      expect(told(search)).not.toContain("did not try them all");
+    }
+  });
+
   describe("whether anything was written, told by every refusal of the flow", () => {
     const codes: Record<RestoreErrorCode, true> = {
       deletion_again_not_implemented: true,
