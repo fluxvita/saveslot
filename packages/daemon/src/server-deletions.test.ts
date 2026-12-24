@@ -286,9 +286,9 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
     T,
   );
 
-  it(
-    "the cell on another server than the one the row records, or none recorded there: nothing dropped, still at ③; that one again: done, whatever the deployment records by then",
-    async () => {
+  it.each([true, false])(
+    "the cell on another server than the one the row records, or none recorded there: nothing dropped, still at ③; that one again: still there while the deployment records another, done once it records that one, or none (recorded: %s)",
+    async (records) => {
       const { db, user, exists, open, identity, d } = await deployment();
       try {
         const robin = await user("robin");
@@ -321,7 +321,17 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
           });
         }
         await server(its);
+        // The row's server, still up, while the servers were started on another since.
         await forget(db);
+        await record(db, { by: "system_identifier", value: "7002" });
+        expect(await d.carryOut(robin)).toBe("retry");
+        expect(await exists(robin)).toBe(true);
+        expect(await d.status(s.deletion)).toMatchObject({
+          state: "purging",
+          waiting: "other_server",
+        });
+        await forget(db);
+        if (records) await record(db, await identity());
         expect(await d.carryOut(robin)).toMatchObject({ deletion: s.deletion });
         expect(await exists(robin)).toBe(false);
       } finally {
@@ -652,7 +662,7 @@ describe.skipIf(cell === undefined || second === undefined)(
 
     /** A deployment on the first server, and a tenant of it stopped at ③ by a connection open. */
     async function stopped() {
-      const { first, other, run, serve, add } = await deployed();
+      const { control, first, other, run, serve, add } = await deployed();
       const robin = await add("robin");
       // The server started once: which server the cell is on is recorded.
       await (await serve(first)).s.close();
@@ -676,7 +686,7 @@ describe.skipIf(cell === undefined || second === undefined)(
       const exists = async () =>
         (await pg.admin("SELECT 1 FROM pg_database WHERE datname = $1", [databaseOf(robin)])).rows
           .length === 1;
-      return { first, other, run, serve, robin, deletion, exists };
+      return { control, first, other, run, serve, robin, deletion, exists };
     }
 
     it.each(["made by this version", "upgraded from format 5"])(
@@ -803,6 +813,36 @@ describe.skipIf(cell === undefined || second === undefined)(
           (await x.run(x.other, ["tenant", "delete", "--status", x.deletion])).out,
       };
     }
+
+    it(
+      "moved with its databases, the servers started there, and a round run on the former server, still up: nothing dropped on either; that one in use again: dropped there",
+      async () => {
+        const { control, first, serve, robin, deletion, exists } = await waiting();
+        await moveAlong(robin, deletion);
+        const config = readServerConfig(first);
+        const db = await openControlDatabase(config.control.cell, control, {});
+        try {
+          const onFirst = cellBackend(config, () => {});
+          const d = deletionsOf(config, db, onFirst, () => cellIdentityOf(onFirst, config));
+          expect(await d.carryOut(robin)).toBe("retry");
+          expect(await d.status(deletion)).toMatchObject({
+            state: "purging",
+            waiting: "other_server",
+          });
+        } finally {
+          await db.close();
+        }
+        expect([await exists(), await isThere(robin)]).toEqual([true, true]);
+        const a = await serve(first);
+        try {
+          await a.told("tenant_deleted", deletion);
+        } finally {
+          await a.s.close();
+        }
+        expect(await exists()).toBe(false);
+      },
+      3 * T,
+    );
 
     it(
       "that server gone for good: --database-missing again ends it, none on the one in use, the receipt saying it was declared",

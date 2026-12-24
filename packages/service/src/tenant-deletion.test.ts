@@ -14,7 +14,7 @@ import {
   type TenantRef,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { oneTransaction } from "../../test-backend/src/one-transaction.fixture.ts";
 import { recordedCellItem } from "./config-fingerprint.ts";
@@ -60,6 +60,8 @@ const unreachable = new Set<string>();
 const missing = new Set<string>();
 /** Databases whose connection is lost once open, at its next write. */
 const lost = new Set<string>();
+/** Databases that open, then answer no read until their connection is cut. */
+const mute = new Set<string>();
 /** A database's name answered by another's storage. */
 const redirect = new Map<string, string>();
 /** Told of each opening, by the database's name. */
@@ -78,6 +80,16 @@ const backend: StorageBackend = {
       { kind: "pglite", dir: join(root, ref.cell, redirect.get(ref.database) ?? ref.database) },
       opts,
     );
+    if (mute.has(ref.database)) {
+      let cut: (e: Error) => void = () => {};
+      const ended = new Promise<never>((_, no) => {
+        cut = no;
+      });
+      ended.catch(() => {});
+      const connected: TenantStore = store;
+      connected.read = () => ended;
+      connected.sever = () => cut(Object.assign(new Error("cut"), { code: "connection_failed" }));
+    }
     if (lost.has(ref.database)) {
       store.write = async () => {
         throw Object.assign(new Error("lost"), { code: "connection_failed" });
@@ -141,6 +153,8 @@ interface Cell {
   elsewhere?: "drop" | "residue";
   /** Why ① cannot say it is on the recorded server. */
   unknown?: DeletionWaiting;
+  /** Asked which server it is, it never answers. */
+  silent?: boolean;
   /** What is on the server in use, once the former one is declared gone; none when left out. */
   here?: "same" | "not_in_use" | DeletionWaiting | Error | { names?: string[]; beyond?: string[] };
   onDrop?: () => Promise<unknown>;
@@ -173,6 +187,7 @@ function deletions(
     // Reads what is recorded, as the server does; a read it may not make here fails, and says no.
     recordedServer: async (c, { tx } = {}) => {
       await recordedCellItem(db, tx);
+      if (cell.silent === true) return new Promise<never>(() => {});
       if (cell.unknown !== undefined) return cell.unknown;
       return c === CELL || c === "cell_b" ? { server: SERVER } : undefined;
     },
@@ -1839,6 +1854,67 @@ describe("carrying it out", () => {
         onOpen = () => {};
         for (const n of names) unreachable.delete(n);
       }
+    },
+    T,
+  );
+
+  it.each([
+    ["the freeze read back", "read"],
+    ["which server it is", "server"],
+    ["which server it is, the database not there", "missing"],
+  ] as const)(
+    "a cell that stops answering once opened, at %s: the round ends in time, the deletion as it was, the control database answers meanwhile; done at the next",
+    async (_, at) => {
+      const db = oneTransaction(control);
+      const cell: Cell = { dropped: [], residues: 0 };
+      const d = deletions(cell, db);
+      const a = await account();
+      const other = await account();
+      await d.start({ tenant: a.tenant }, { graceS: 0 });
+      await d.start({ tenant: other.tenant }, { graceS: 0 });
+      const name = dbOf(a.entry);
+      if (at === "read") mute.add(name);
+      else cell.silent = true;
+      if (at === "missing") missing.add(name);
+      const opened: string[] = [];
+      onOpen = (database) => opened.push(database);
+      const began = Date.now();
+      let answered: number | undefined;
+      try {
+        const round = d.scan(
+          () => {},
+          (_, f) => {
+            throw f;
+          },
+        );
+        await vi.waitFor(() => expect(db.open()).toBe(1), { timeout: 10_000, interval: 5 });
+        // As an authentication's read, which waits for the one connection.
+        const read = db
+          .read((tx) => tx.query("SELECT 1"))
+          .then(() => {
+            answered = Date.now() - began;
+          });
+        await round;
+        await read;
+        // The wait is 2 s here (`freezeLockWaitMs`), once a round for the cell.
+        expect(answered).toBeLessThan(8_000);
+        expect(await rowOf(a.tenant)).toMatchObject({ state: "deleting" });
+        expect(await rowOf(other.tenant)).toMatchObject({ state: "deleting" });
+        expect(opened).toEqual([name]);
+        expect(await d.status(a.tenant)).not.toHaveProperty("waiting");
+      } finally {
+        onOpen = () => {};
+        mute.delete(name);
+        missing.delete(name);
+        cell.silent = false;
+      }
+      await d.scan(
+        () => {},
+        (_, f) => {
+          throw f;
+        },
+      );
+      expect(await rowOf(a.tenant)).toBeUndefined();
     },
     T,
   );

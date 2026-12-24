@@ -146,8 +146,9 @@ export interface TenantDeletionDeps {
    * Step ③: drops the tenant's databases (its own, staging, scratch), each not there as dropped.
    * A reason: the connection it would drop on is not, or not surely, to `server`, the one ①
    * recorded on the directory row, where a database not there is none dropped: nothing was done.
-   * With `inUse` (the former server declared gone), it must be the one the deployment records too,
-   * else `not_in_use`: the former one may still be up, and the databases on the one in use.
+   * It must be the one the deployment records too, when it records one: the former one may still be
+   * up, and the databases on the one in use. Another is `other_server`; with `inUse` (the former
+   * server declared gone), `not_in_use`, also when none is recorded.
    */
   readonly dropDatabases: (
     entry: TenantEntry,
@@ -493,7 +494,10 @@ export class TenantDeletions {
       if (code === "store_not_found") {
         if (sqlStateOf(e) !== "3D000") return { kind: "no_meta" };
         if (entry.ref.kind === "postgres") {
-          const on = await this.#d.recordedServer(entry.ref.cell, { tx }).catch(() => undefined);
+          const { cell } = entry.ref;
+          const on = await this.#asked(cell, undefined, () =>
+            this.#d.recordedServer(cell, { tx }),
+          ).catch(() => undefined);
           if (typeof on === "object") return { kind: "missing" };
           return on === undefined ? { kind: "unreachable" } : { kind: "unreachable", why: on };
         }
@@ -502,6 +506,36 @@ export class TenantDeletions {
       return { kind: "unreachable" };
     }
     return { kind: "open", store };
+  }
+
+  /**
+   * `doing`, waited for as long as a write of the freeze is; past that, `late`'s error. For what asks
+   * the cell while a transaction of the control database is open: a server that stops answering
+   * would hold it, and whatever else needs that connection, until TCP gives up.
+   */
+  async #within<T>(doing: () => Promise<T>, late: () => Error): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, no) => {
+      timer = setTimeout(() => no(late()), this.#d.freezeLockWaitMs ?? FREEZE_LOCK_WAIT_MS);
+    });
+    try {
+      return await Promise.race([doing(), timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * `doing`, a question to `cell` under a row lock of the control database, on `store`'s connection when
+   * given one; no answer in time: that connection cut, the cell taken as silent for the rest of the round,
+   * and `RetryLater`.
+   */
+  #asked<T>(cell: string, store: TenantStore | undefined, doing: () => Promise<T>): Promise<T> {
+    return this.#within(doing, () => {
+      store?.sever?.();
+      this.#silent.add(cell);
+      return new RetryLater();
+    });
   }
 
   /** The deletion the tenant's `meta` records a freeze for; undefined when none. */
@@ -526,27 +560,20 @@ export class TenantDeletions {
     params: readonly string[],
     unmarked: boolean,
   ): Promise<void> {
-    const within = async (doing: () => Promise<unknown>) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timedOut = new Promise<never>((_, no) => {
-        timer = setTimeout(() => {
-          store.sever?.();
-          no(unavailable("unreachable", "the tenant's storage is busy"));
-        }, this.#d.freezeLockWaitMs ?? FREEZE_LOCK_WAIT_MS);
+    const within = <T>(doing: () => Promise<T>) =>
+      this.#within(doing, () => {
+        store.sever?.();
+        return unavailable("unreachable", "the tenant's storage is busy");
       });
-      try {
-        await Promise.race([doing(), timedOut]);
-      } finally {
-        clearTimeout(timer);
-      }
-    };
     const once = () => within(() => store.write((tx) => tx.query(sql, [...params])));
     try {
       await once();
     } catch (e) {
       if ((e as { code?: unknown } | null)?.code !== "tenant_sealed" || !unmarked) throw e;
-      const seal = await store.read((tx) =>
-        tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [META_KEYS.sealed]),
+      const seal = await within(() =>
+        store.read((tx) =>
+          tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [META_KEYS.sealed]),
+        ),
       );
       const id = seal.rows[0]?.value;
       if (id !== undefined) await within(async () => store.unseal?.(id));
@@ -1378,14 +1405,15 @@ export class TenantDeletions {
           } else {
             if (p.kind === "missing") return "database_missing";
             if (p.kind === "no_meta") return "freeze_missing";
-            if ((await this.#freezeOf(p.store)) !== d.id) return "freeze_missing";
+            const frozen = await this.#asked(row.cell, p.store, () => this.#freezeOf(p.store));
+            if (frozen !== d.id) return "freeze_missing";
           }
           // Passed: the server it was judged on goes on the row, for ③ to know it again by. What
           // the deployment records is written anew by a start on another address, the row is not.
-          const server = await this.#d.recordedServer(row.cell, {
-            tx,
-            store: p.kind === "open" ? p.store : undefined,
-          });
+          const on = p.kind === "open" ? p.store : undefined;
+          const server = await this.#asked(row.cell, on, () =>
+            this.#d.recordedServer(row.cell, { tx, store: on }),
+          );
           if (server === undefined) return "retry";
           return typeof server === "object" ? server : { waits: server };
         };
