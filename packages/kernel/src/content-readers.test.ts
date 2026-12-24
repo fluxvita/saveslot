@@ -365,6 +365,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { deletionExternalChanges: 1, untrusted: 4 },
     },
     "write/receipt.ts": { why: META, readers: { readReceipt: 1 } },
+    "write/receipt-taken.ts": {
+      why: "a replayed receipt: the items' target blocks (metadata), and which of a row's blocks a deletion lists or has cleared, by path alone, never a body",
+      readers: { takenOf: 1, takenWrites: 1 },
+    },
     "write/resolve.ts": {
       why: META,
       readers: { liveIndices: 3, itemEvent: 1, itemVerFromOwn: 1, readResolution: 1 },
