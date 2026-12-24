@@ -733,6 +733,13 @@ async function endsResting(
     restated.has(`${g.event}/${g.target}/${g.k}`);
   const out: BlockAddress[] = [];
   const atWrite = stateFromRecord(shape, records);
+  // One replay for each earlier deletion or cancellation, not one for each block it gave.
+  const states = new Map<Seq, Promise<RowState>>();
+  const after = (seq: Seq) => {
+    const s = states.get(seq) ?? stateAfter(seq);
+    states.set(seq, s);
+    return s;
+  };
   for (const o of records) {
     if (!("ack" in o) || o.ack === undefined) continue;
     const own = atWrite.items.filter((x) => x.event === o.event);
@@ -764,7 +771,7 @@ async function endsResting(
   for (const x of items.rows) {
     const b = JSON.parse(x.body) as { valid?: Valid; deps?: readonly unknown[] };
     if (b.valid === undefined || b.deps === undefined) continue;
-    const state = x.after === null ? atWrite : await stateAfter(Number(x.after) as Seq);
+    const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
     const v = iv(b.valid);
     if (endOrigins(state, b.deps.map(refIn), [v.from, v.to]).some(away))
       out.push({ seq: Number(x.seq) as Seq, path: x.path });
@@ -780,7 +787,7 @@ async function endsResting(
     const prefix = at.slice(0, -"target".length);
     for (const [path, body] of Object.entries(e.blocks)) {
       if (!path.startsWith(prefix) || path === at) continue;
-      const state = await stateAfter(e.header.seq);
+      const state = await after(e.header.seq);
       const field = /^fields\/(f\d+)\/\d+$/.exec(path.slice(prefix.length));
       const b = body as { valid?: Valid; gaps?: readonly Valid[] };
       const from =
