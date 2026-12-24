@@ -35,7 +35,8 @@ vi.setConfig({ testTimeout: 600_000 });
 fc.configureGlobal({ interruptAfterTimeLimit: 550_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(60);
-const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+/** Drawn here when none is given, so that a run that passes can say which it was too. */
+const SEED = Number(process.env["PROP_SEED"] ?? Math.floor(Math.random() * 2 ** 31));
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
@@ -351,11 +352,11 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
       }),
       {
         numRuns: RUNS,
-        ...(SEED !== undefined ? { seed: SEED } : {}),
+        seed: SEED,
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       },
     );
-    console.log(name, JSON.stringify({ samples, hits, kept }));
+    console.log(name, JSON.stringify({ seed: SEED, samples, hits, kept }));
     // A deletion carried out with another confirmed before it: where the days could be left.
     if (process.env["PROP_PATH"] === undefined) {
       expect(hits / samples).toBeGreaterThan(0.4);
