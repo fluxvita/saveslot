@@ -1006,9 +1006,12 @@ describe.skipIf(residueCell === undefined || second === undefined)(
   "the cell on another server between the drop and the instance's step",
   () => {
     const pg = testPostgres(residueCell);
-    it(
-      "nothing run there: still at ③",
-      async () => {
+    it.each([
+      ["the cell leads to another server", "cell"],
+      ["the servers were started on another one, which the deployment records now", "record"],
+    ] as const)(
+      "%s: nothing run there, still at ③",
+      async (_, moved) => {
         const control = pg.name();
         const db = await openControlDatabase(pg.cell, control, { create: true });
         try {
@@ -1031,14 +1034,24 @@ describe.skipIf(residueCell === undefined || second === undefined)(
           // ③'s first connection to the first server, its next ones to the second, once ① is past.
           let past = false;
           let asked = 0;
+          let recorded = false;
           const config: ServerConfig = {
             ...fixed,
             get cell() {
-              return past && asked++ > 0 ? (second as ServerConfig["cell"]) : fixed.cell;
+              return past && asked++ > 0 && moved === "cell"
+                ? (second as ServerConfig["cell"])
+                : fixed.cell;
             },
           };
           const watched: ControlDb = {
-            read: (fn) => db.read(fn),
+            read: async (fn) => {
+              if (moved === "record" && asked === 2 && !recorded) {
+                recorded = true;
+                await forget(db);
+                await record(db, { by: "system_identifier", value: "7002" });
+              }
+              return db.read(fn);
+            },
             write: async (fn) => {
               const r = await db.write(fn);
               past = (await stateOf(db, tenant))?.state === "purging";
@@ -1050,6 +1063,7 @@ describe.skipIf(residueCell === undefined || second === undefined)(
           if (s.kind === "no_tenant") throw new Error("a tenant");
           expect(await d.carryOut(tenant)).toBe("retry");
           expect(asked).toBe(2);
+          expect(recorded).toBe(moved === "record");
           const left = await pg.admin("SELECT 1 FROM pg_database WHERE datname = $1", [
             databaseOf(tenant),
           ]);

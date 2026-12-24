@@ -484,11 +484,24 @@ export class TenantDeletions {
     });
   }
 
+  /** The same under a row lock of the control database: waited for as `#asked` does, one that comes later closed. */
+  #openInTime(ref: TenantEntry["ref"]): Promise<TenantStore> {
+    const opening = this.#open(ref);
+    return this.#within(
+      () => opening,
+      () => {
+        opening.then((store) => store.close()).catch(() => {});
+        if (ref.kind === "postgres") this.#silent.add(ref.cell);
+        return new RetryLater();
+      },
+    );
+  }
+
   /** Opens the tenant's storage, as §9 «A tenant database that cannot be reached and one that is not there» tells its outcomes apart. */
   async #probe(entry: TenantEntry, tx?: ReadTx): Promise<Probe> {
     let store: TenantStore;
     try {
-      store = await this.#open(entry.ref);
+      store = await (tx === undefined ? this.#open(entry.ref) : this.#openInTime(entry.ref));
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code === "store_not_found") {

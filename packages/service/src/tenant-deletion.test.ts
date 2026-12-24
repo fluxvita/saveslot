@@ -62,6 +62,10 @@ const missing = new Set<string>();
 const lost = new Set<string>();
 /** Databases that open, then answer no read until their connection is cut. */
 const mute = new Set<string>();
+/** Of those, the ones whose connection was cut. */
+const severed = new Set<string>();
+/** Waited for before an opening goes on, by the database's name. */
+let stalled: (database: string) => Promise<void> | undefined = () => undefined;
 /** A database's name answered by another's storage. */
 const redirect = new Map<string, string>();
 /** Told of each opening, by the database's name. */
@@ -70,6 +74,7 @@ const backend: StorageBackend = {
   open: async (ref: TenantRef, opts) => {
     if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
     onOpen(ref.database);
+    await stalled(ref.database);
     if (unreachable.has(ref.database)) {
       throw Object.assign(new Error("gone"), { code: "connection_failed" });
     }
@@ -88,7 +93,10 @@ const backend: StorageBackend = {
       ended.catch(() => {});
       const connected: TenantStore = store;
       connected.read = () => ended;
-      connected.sever = () => cut(Object.assign(new Error("cut"), { code: "connection_failed" }));
+      connected.sever = () => {
+        severed.add(ref.database);
+        cut(Object.assign(new Error("cut"), { code: "connection_failed" }));
+      };
     }
     if (lost.has(ref.database)) {
       store.write = async () => {
@@ -1901,6 +1909,7 @@ describe("carrying it out", () => {
         expect(await rowOf(a.tenant)).toMatchObject({ state: "deleting" });
         expect(await rowOf(other.tenant)).toMatchObject({ state: "deleting" });
         expect(opened).toEqual([name]);
+        expect(severed.has(name)).toBe(at === "read");
         expect(await d.status(a.tenant)).not.toHaveProperty("waiting");
       } finally {
         onOpen = () => {};
@@ -1914,6 +1923,56 @@ describe("carrying it out", () => {
           throw f;
         },
       );
+      expect(await rowOf(a.tenant)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a database found missing, whose opening again under the row lock is never answered: the round ends in time, the deletion as it was; a store that comes later is closed",
+    async () => {
+      const db = oneTransaction(control);
+      const d = deletions({ dropped: [], residues: 0 }, db);
+      const a = await account();
+      await d.start({ tenant: a.tenant }, { graceS: 0 });
+      const name = dbOf(a.entry);
+      missing.add(name);
+      let answer: () => void = () => {};
+      const answered = new Promise<void>((ok) => {
+        answer = ok;
+      });
+      let openings = 0;
+      stalled = (database) => (database === name && ++openings === 2 ? answered : undefined);
+      const closed = vi.fn();
+      const open = backend.open;
+      const spy = vi.spyOn(backend, "open").mockImplementation(async (ref, o) => {
+        const store = await open(ref, o);
+        const close = store.close.bind(store);
+        store.close = async () => {
+          await close();
+          closed();
+        };
+        return store;
+      });
+      try {
+        const began = Date.now();
+        expect(await d.carryOut(a.tenant)).toBe("retry");
+        // The wait is 2 s here (`freezeLockWaitMs`).
+        expect(Date.now() - began).toBeLessThan(8_000);
+        expect(openings).toBe(2);
+        expect(db.open()).toBe(0);
+        expect(await rowOf(a.tenant)).toMatchObject({ state: "deleting" });
+        expect(closed).not.toHaveBeenCalled();
+        missing.delete(name);
+        answer();
+        await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+      } finally {
+        answer();
+        spy.mockRestore();
+        stalled = () => undefined;
+        missing.delete(name);
+      }
+      expect(await d.carryOut(a.tenant)).toHaveProperty("deletion");
       expect(await rowOf(a.tenant)).toBeUndefined();
     },
     T,
