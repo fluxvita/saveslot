@@ -256,8 +256,8 @@ const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
  * Only the identity and the interval of these blocks are read, never a value. A cell no
  * contribution gave that a deletion's confirmation or cancellation recorded (from its `results`)
  * has `own` (its ends are the cell's own bounds, resolved, not stated) and `listed`, any block of
- * that event's results for its row and target listed by a deletion still pending confirmed after
- * the cell (more withheld rather than any given). It is found by the operation that recorded the
+ * that event's results for its row and target, or for the row's existence, listed by a deletion
+ * still pending confirmed after the cell (more withheld rather than any given). It is found by the operation that recorded the
  * cell (`rec_from`): a cell of this kind that a later write records again (what is left of it after
  * a cut) would lose it. This version does not reach that state, as a deletion or cancellation on a
  * row written after an earlier deletion is refused (`ops_after_deletion`); to be revisited when
@@ -278,8 +278,10 @@ export const cellEnds = (v: string, withholding: boolean): string =>
      FROM log_events de
      JOIN log_content rt ON rt.seq = de.seq AND rt.path LIKE 'results/%/target'
        AND ${v}.row_id IN (rt.body::jsonb ->> 'entity', rt.body::jsonb ->> 'row')
-     JOIN log_content rb ON rb.seq = de.seq AND rb.path LIKE left(rt.path, -length('target'))
-       || CASE WHEN ${v}.field_id = 'existence' THEN 'existence' ELSE 'fields/' || ${v}.field_id || '/%' END
+     -- A field's cell goes with existence's block as well: a stretch with no value may have no
+     -- block of the field's own and starts or ends where the row does.
+     JOIN log_content rb ON rb.seq = de.seq AND (rb.path = left(rt.path, -length('target')) || 'existence'
+       OR rb.path LIKE left(rt.path, -length('target')) || 'fields/' || ${v}.field_id || '/%')
      WHERE de.op = ${v}.rec_from AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
      HAVING count(*) > 0
    ) WHEN ${v}.src_field IS NULL THEN NULL ELSE (
