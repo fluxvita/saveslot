@@ -245,6 +245,64 @@ async function lastSeq(): Promise<number> {
   return Number(rows[0]?.seq);
 }
 
+describe("a number a double does not hold", () => {
+  it("reaches the slot with every digit it was written with (#1270)", async () => {
+    const { sourceAccount, token } = await source();
+    const draft = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: layoutDocument("money", [
+        {
+          name: "entries",
+          kind: "base",
+          description: "Entries",
+          time: { type: "none" },
+          fields: [
+            { name: "entry_id", type: "text", required: true, description: "ID" },
+            { name: "count", type: "integer", description: "Count" },
+            { name: "amount", type: "decimal", scale: 9, description: "Amount" },
+            { name: "cost", type: "quantity", unit: "CNY", scale: 2, description: "Cost" },
+          ],
+          external_key: ["entry_id"],
+        },
+      ]),
+    });
+    expect(draft.status).toBe(200);
+    const slot = await userSlot();
+    const sub = await core.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "money",
+      sourceTable: "entries",
+      fields: ["count", "amount", "cost"],
+      targetSlot: slot,
+      connection: await issue(),
+    });
+    const op = (id: string, count: string, amount: string, cost: string) =>
+      `{"intent":"update","table":"money.entries","external_key":{"entry_id":"${id}"},"set":{"count":${count},"amount":${amount},"cost":{"value":${cost},"unit":"CNY"}}}`;
+    const [count, amount, cost] = [
+      "9007199254740993",
+      "1234567890.123456789",
+      "12345678901234567.89",
+    ];
+    const reply = await call(core, "POST", "/v1/writes", {
+      token,
+      rawBody: `{"ops":[${op("numbers", count, amount, cost)},${op("strings", `"${count}"`, `"${amount}"`, `"${cost}"`)}]}`,
+    });
+    expect(reply.status).toBe(200);
+    await core.idle();
+    expect(errors).toEqual([]);
+    const values = { count, amount, cost: { value: cost, unit: "CNY" } };
+    const rows = (await rowsOf(`${slot}.entries`)).map((r) => r.values);
+    expect(rows).toHaveLength(2);
+    for (const id of ["numbers", "strings"])
+      expect(rows.find((r) => r["entry_id"] === id)).toMatchObject(values);
+    expect((await core.subscriptions("acc_ada")).find((x) => x.id === sub.id)).toMatchObject({
+      lastError: null,
+      skipped: 0,
+    });
+  });
+});
+
 describe("subscribing", () => {
   it("refuses a source account, slot or table that is not there", async () => {
     const { sourceAccount } = await source();
