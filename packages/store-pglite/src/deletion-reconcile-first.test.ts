@@ -10,14 +10,22 @@
 
 import {
   type AnchorStore,
+  applyEvents,
   cancelDeletion,
   cancelSlotDeletion,
   type RegistryMismatch,
+  readEvents,
+  reconcileDeletionRegistry,
+  runDueDeletions,
+  schemaDraft,
   type TenantStore,
+  wholeSlotTombstones,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { insertRows } from "./testing/copy-log.fixture.ts";
 import {
   AFTER_DUE,
+  type Backup,
   type CommitFault,
   DeletionHistory,
   faulty,
@@ -37,6 +45,7 @@ afterEach(() => h.end());
 const RAIN = "it rained all day";
 const TEA = "tea at the station";
 const SOUP = "soup at noon";
+const PLUM = "plum jam on toast";
 const MINUTE = 60_000;
 const later = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
 
@@ -245,12 +254,12 @@ describe("a register the log cannot have reached", () => {
 
 describe("a cancellation of a deletion the register has closed, pending in the log", () => {
   /** The cancellation of `id`, and what it told its host. */
-  const cancel = async (kind: "privacy" | "slot", id: string) => {
+  const cancel = async (kind: "privacy" | "slot", id: string, store = h.store) => {
     const told: (readonly RegistryMismatch[])[] = [];
     const o = { onRegistryMismatch: (m: readonly RegistryMismatch[]) => told.push(m) };
     const error = await (kind === "slot"
-      ? cancelSlotDeletion(h.store, h.anchor, h.ctx(), { deletion: id }, o)
-      : cancelDeletion(h.store, h.anchor, h.ctx(), {
+      ? cancelSlotDeletion(store, h.anchor, h.ctx(), { deletion: id }, o)
+      : cancelDeletion(store, h.anchor, h.ctx(), {
           id,
           request: { content: `cancel ${id}` },
           ...o,
@@ -292,9 +301,9 @@ describe("a cancellation of a deletion the register has closed, pending in the l
   );
 
   it.each(["privacy", "slot"] as const)(
-    "%s, executed, the register not to be read before the commit: cancelled in the log, the entry stays executed and is reported",
+    "%s, executed, the register not to be read before the commit: cancelled in the log, the entry stays executed, the host told",
     async (kind) => {
-      const { id } = await closed(kind, "executed");
+      const { id, slot } = await closed(kind, "executed");
       let reads = 0;
       const late = anchorWith({
         read: async (tenant) => {
@@ -304,12 +313,122 @@ describe("a cancellation of a deletion the register has closed, pending in the l
       });
       const own = h.anchor;
       const r = await through(late, () => cancel(kind, id));
-      expect(r).toEqual({ error: undefined, told: [] });
+      expect(r).toEqual({
+        error: undefined,
+        told: [[{ deletion: id, registry: "executed", log: "cancelled", kind, ...slot }]],
+      });
       expect(reads).toBeGreaterThan(1);
       expect(await h.logged()).toEqual({ [id]: "cancelled" });
       expect(await h.registered()).toEqual({ [id]: "executed" });
       // The next confirmation finds them apart.
       expect((await h.privacy(SOUP)).error).toMatchObject({ code: "internal" });
+    },
+    T,
+  );
+
+  /** Backup `b` in the tenant's place without the restore procedure. */
+  const swapped = async (b: Backup): Promise<TenantStore> => {
+    await h.target.reset();
+    await h.target.store.write(async (tx) => {
+      await insertRows(tx, "log_events", b.events);
+      await insertRows(tx, "log_content", b.content);
+      await applyEvents(tx, await readEvents(tx, 1, b.upto as never), {
+        deletedSlots: await wholeSlotTombstones(tx),
+      });
+    });
+    return h.target.store;
+  };
+  /**
+   * A deletion confirmed, then a backup from before its source restored: `executed` in the register
+   * by the mark alone. The backup with it pending is then put in place without the procedure.
+   */
+  const markedOnly = async (kind: "privacy" | "slot") => {
+    const before = await h.backup();
+    if (kind === "slot")
+      await schemaDraft(h.store, h.ctx(), {
+        document: {
+          slot: "garden",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "notes",
+              kind: "base",
+              description: "one row per note",
+              time: { type: "none" },
+              fields: [{ name: "what", type: "text", required: true, description: "what it was" }],
+            },
+          ],
+        },
+      } as never);
+    await h.note(kind === "slot" ? "garden.notes" : "diary.notes", "plum", PLUM);
+    const id = await done(kind === "slot" ? h.whole("garden") : h.privacy(PLUM));
+    const pending = await h.backup();
+    const { deletions } = await h.restore(before);
+    // A whole slot's is made up with a tombstone in a log without the slot, marked all the same.
+    expect(deletions[kind === "slot" ? "executed" : "marked"]).toEqual([id]);
+    expect((await h.register())[id]).toMatchObject({
+      state: "executed",
+      absentAtRestore: expect.any(Number),
+    });
+    return { id, store: await swapped(pending) };
+  };
+
+  it.each([
+    ["privacy", "the register read before the commit"],
+    ["privacy", "read only after it"],
+    ["slot", "the register read before the commit"],
+    ["slot", "read only after it"],
+  ] as const)(
+    "%s, executed by a restore's mark alone and not due: cancelled in both, %s; the content is kept",
+    async (kind, when) => {
+      const { id, store } = await markedOnly(kind);
+      const own = h.anchor;
+      let reads = 0;
+      const late = anchorWith({
+        read: async (tenant) => {
+          if (reads++ === 0) throw new Error("the anchor is out of reach");
+          return own.read(tenant);
+        },
+      });
+      const run = () => cancel(kind, id, store);
+      const r = when.startsWith("read only") ? await through(late, run) : await run();
+      expect(r).toEqual({ error: undefined, told: [] });
+      expect(await h.logged(store)).toEqual({ [id]: "cancelled" });
+      expect(await h.registered()).toEqual({ [id]: "cancelled" });
+      expect(
+        await reconcileDeletionRegistry({ store, anchor: h.anchor, tenant: TENANT as never }),
+      ).toMatchObject({ kind: "agrees" });
+      const scan = await runDueDeletions(store, h.anchor, {
+        tenant: TENANT as never,
+        now: AFTER_DUE,
+      });
+      expect(scan).toMatchObject({ executed: [], failed: [] });
+      expect(await h.holds(PLUM, store)).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion so marked, listed by a whole slot's deletion carried out: refused",
+    async () => {
+      const { id, store } = await markedOnly("privacy");
+      const e = (await h.register())[id];
+      if (e === undefined) throw new Error("no entry");
+      const whole = {
+        ...e,
+        deletion: `pi_${"9".repeat(16)}`,
+        kind: "slot",
+        slotId: `sl_${"9".repeat(16)}`,
+        deletions: [{ deletion: id, kind: "privacy" }],
+        sources: [],
+        positions: [],
+      };
+      const { absentAtRestore: _, sourceIds: __, ...carriedOut } = whole;
+      await h.anchor.putDeletion(TENANT as never, carriedOut as never);
+      const r = await cancel("privacy", id, store);
+      expect(r.error).toMatchObject({ code: "internal", detail: { reason: "inconsistent" } });
+      expect(await h.logged(store)).toEqual({ [id]: "pending" });
     },
     T,
   );

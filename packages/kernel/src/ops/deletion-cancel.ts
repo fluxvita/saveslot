@@ -946,7 +946,7 @@ export async function cancelDeletion(
           expires_at: d.dueAt,
         } as never);
       }
-      await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, input);
+      await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, ctx.now, input);
       const plan = await planCancellation(tx, d);
       const { seq, derived } = await appendCancellation(tx, plan, {
         actor: ctx.actor,
@@ -985,7 +985,7 @@ export async function cancelDeletion(
     },
   );
   if (cancelled !== undefined) {
-    await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id);
+    await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id, ctx.now, input);
     await advanceToEnd(store, anchor, ctx.tenant as TenantId, input);
   }
   return noteEffect(receipt, effect);

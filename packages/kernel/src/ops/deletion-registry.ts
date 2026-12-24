@@ -388,17 +388,23 @@ export interface RegistryRefusal {
   /**
    * Told of the deletions a confirmation or a cancellation is refused for, before it throws: IDs,
    * states and kinds only. The refusal's answer does not name the restore procedure, so the host
-   * reports it as it reports a tenant that does not open for the same.
+   * reports it as it reports a tenant that does not open for the same. Told too, nothing refused, of
+   * one cancelled in the log whose entry, read only after the commit, has it carried out.
    */
   readonly onRegistryMismatch?: ((mismatches: readonly RegistryMismatch[]) => void) | undefined;
 }
 
-function refuse(mismatches: readonly RegistryMismatch[], o: RegistryRefusal): never {
+/** Tells the host of `mismatches`; a report that fails is not the call's. */
+function tell(mismatches: readonly RegistryMismatch[], o: RegistryRefusal): void {
   try {
     o.onRegistryMismatch?.(mismatches);
   } catch {
-    // A report that fails is not the refusal's.
+    // The host's own.
   }
+}
+
+function refuse(mismatches: readonly RegistryMismatch[], o: RegistryRefusal): never {
+  tell(mismatches, o);
   const which = mismatches.map((m) => `${m.deletion} (${m.registry}, log ${m.log})`).join(", ");
   throw new WriteError(
     "internal",
@@ -428,15 +434,50 @@ export async function registerIntent(
 }
 
 /**
- * Before the cancellation of deletion `id`, pending in the log, writes anything: refused when the
- * register has that deletion closed, `executed` or `cancelled`, which a pending one cannot have
- * reached (03-deletion «The deletion register: restoring a backup does not bring deletions back»).
- * That entry alone is looked at, and a register that cannot be read does not stop a cancellation.
+ * Whether the register has entry `e` carried out at `now`. Not where a restore alone wrote it
+ * `executed`, its log having nothing of the deletion (the "absent at restore" mark), and it is not due
+ * yet: a further restore takes it as pending (`restoreEntries`), and the user may still withdraw it.
+ * It is where a whole slot's deletion carried out lists it, whose tombstone carries it out.
+ */
+function carriedOutInRegister(
+  e: DeletionEntry,
+  entries: readonly DeletionEntry[],
+  now: string,
+): boolean {
+  const markedAlone = (x: DeletionEntry) =>
+    x.absentAtRestore !== undefined && Date.parse(x.dueAt) > Date.parse(now);
+  if (e.state !== "executed") return false;
+  return (
+    !markedAlone(e) ||
+    entries.some(
+      (x) =>
+        x.slotId !== undefined &&
+        x.state === "executed" &&
+        !markedAlone(x) &&
+        (x.deletions ?? []).some((d) => d.deletion === e.deletion),
+    )
+  );
+}
+
+const mismatchOf = (e: DeletionEntry, log: LogDeletionState): RegistryMismatch => ({
+  deletion: e.deletion,
+  registry: e.state,
+  log,
+  kind: e.kind,
+  ...(e.slotId === undefined ? {} : { slotId: e.slotId }),
+});
+
+/**
+ * Before the cancellation, at `now`, of deletion `id`, pending in the log, writes anything: refused
+ * when the register has that deletion closed, carried out (`carriedOutInRegister`) or `cancelled`,
+ * which a pending one cannot have reached (03-deletion «The deletion register: restoring a backup does
+ * not bring deletions back»). A register that cannot be read does not stop a cancellation.
  */
 export async function refuseClosedInRegister(
   anchor: AnchorStore,
   tenant: TenantId,
   id: string,
+  now: string,
   o: RegistryRefusal,
 ): Promise<void> {
   const deletions = await anchor.read(tenant).then(
@@ -444,25 +485,30 @@ export async function refuseClosedInRegister(
     () => [],
   );
   const e = deletions.find((x) => x.deletion === id);
-  if (e === undefined || (e.state !== "executed" && e.state !== "cancelled")) return;
-  const slot = e.slotId === undefined ? {} : { slotId: e.slotId };
-  refuse([{ deletion: e.deletion, registry: e.state, log: "pending", kind: e.kind, ...slot }], o);
+  if (e === undefined) return;
+  if (e.state === "cancelled" || carriedOutInRegister(e, deletions, now))
+    refuse([mismatchOf(e, "pending")], o);
 }
 
 /**
- * Once a cancellation committed, its register entry `cancelled`; never over `executed`, which would
- * hide that the log went back (the entry could not be read before the commit). A failure is left to
- * the reconciliation, which moves `pending` to `cancelled`: the log has the event.
+ * Once a cancellation made at `now` committed, its register entry `cancelled`; never over one carried
+ * out, which would hide that the log went back (the entry could not be read before the commit): the
+ * host is told of that one instead. A failure is left to the reconciliation, which moves `pending` to
+ * `cancelled`: the log has the event.
  */
 export async function registerCancelled(
   anchor: AnchorStore,
   tenant: TenantId,
   id: string,
+  now: string,
+  o: RegistryRefusal,
 ): Promise<void> {
   try {
-    const entry = (await anchor.read(tenant)).deletions.find((x) => x.deletion === id);
-    if (entry !== undefined && entry.state !== "executed")
-      await anchor.putDeletion(tenant, { ...entry, state: "cancelled" });
+    const { deletions } = await anchor.read(tenant);
+    const entry = deletions.find((x) => x.deletion === id);
+    if (entry === undefined) return;
+    if (carriedOutInRegister(entry, deletions, now)) tell([mismatchOf(entry, "cancelled")], o);
+    else await anchor.putDeletion(tenant, { ...entry, state: "cancelled" });
   } catch {
     // The next reconciliation.
   }

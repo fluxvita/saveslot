@@ -357,7 +357,7 @@ export async function cancelSlotDeletion(
         expires_at: d.dueAt,
       } as never);
     }
-    await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, o);
+    await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, ctx.now, o);
     const key = requestKeyOf(ctx.actor, ctx.task, {
       content: JSON.stringify({ deletion: d.id }),
     });
@@ -377,7 +377,7 @@ export async function cancelSlotDeletion(
     return { receipt: await cancelledReceipt(tx, after), seq: s, restores: rc, cancelled: d };
   });
   if (cancelled !== undefined) {
-    await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id);
+    await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id, ctx.now, o);
     await advanceToEnd(store, anchor, ctx.tenant as TenantId, o);
   }
   return noteEffect(receipt, {
