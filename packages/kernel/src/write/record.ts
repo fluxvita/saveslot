@@ -864,11 +864,11 @@ const recreatedIn = (b: Readonly<Blocks>) =>
 /**
  * The deletion events of a row's or entity's log as records (09 §5.9), in log order: every
  * `deletion.confirmed`, `deletion.cancelled` and `deletion.executed`, and every `item.refreshed`
- * that re-gives candidates. For the deletion replay; no judgement reads them yet, and
- * `decodeRecords` still refuses a log with them (the judge does not replay deletions). A block
- * path outside 09 §5.9 is refused rather than passed over: a shape this version does not produce
- * (a candidate put back and judged again at a cancellation, a decision on a row a pending deletion
- * affects) must not be read as if it were absent.
+ * that re-gives candidates. For the deletion replay: `decodeRecords` reads of them only the
+ * candidates given again, and refuses a log with a `deletion.executed`. A block path outside 09
+ * §5.9 is refused rather than passed over: a shape this version does not produce (a candidate put
+ * back and judged again at a cancellation, a decision on a row a pending deletion affects) must not
+ * be read as if it were absent.
  */
 export function decodeDeletionRecords(
   ctx: RowContext,
@@ -1355,8 +1355,8 @@ export function decodeRecords(
           kind: "take_candidate",
           unit: it.unit,
           candidates,
-          // By its index, which it keeps when another leaves the item.
-          take: it.candidates.find((c) => c.index === tk.candidate)?.event as Seq,
+          // By its index, which it keeps when another leaves the item; given twice, the last counts.
+          take: it.candidates.findLast((c) => c.index === tk.candidate)?.event as Seq,
           mergeBase: tk.merge_base_op,
           cover: tk.items.map((e) => {
             const { later: _, ...rest } = entryIn(e);

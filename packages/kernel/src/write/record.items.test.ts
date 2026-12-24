@@ -492,6 +492,24 @@ describe("resolutions and what the scenarios do not reach", () => {
     expect(decodeRecords(ctx, evs)).toEqual(state.records);
   });
 
+  it("a take of an index its item gave twice takes the write given last", () => {
+    // #41 merges into #36's item as candidate 1; here the item's creation gave index 1 as well.
+    const ctx = ctxOf("event");
+    const inputs = [
+      write(10, { f2: "1" }),
+      write(20, { f2: "2" }, { seen: 10, ack: true }),
+      write(35, { f2: "9" }, { seen: 10 }),
+      write(40, { f2: "3" }, { seen: 10 }),
+      take(50, [36, 41], 41, { fields: ["f2"] }),
+    ];
+    const evs = logEvents(ctx, inputs, replay(ctx.shape, inputs).judgements).map((e) =>
+      e.header.type === "item.created"
+        ? { ...e, blocks: { ...e.blocks, "candidates/1": e.blocks["candidates/0"] } }
+        : e,
+    );
+    expect(decodeRecords(ctx, evs).at(-1)).toMatchObject({ kind: "take_candidate", take: 41 });
+  });
+
   it("a take that fills a revoke: take.filled written on existence entries, and read back", () => {
     // #20 revokes [11-03, 11-05); #30 writes 5 over [11-01, 11-09), filling it; #40 did not see
     // #30: a candidate; #50 takes it, its stretch meeting #21 (09 §5.8 `filled`).
