@@ -138,7 +138,7 @@ export const DOMAIN_ERROR_REASONS = {
   ],
   field_unmatched: [],
   confirmation_mismatch: ["changed", "restored"],
-  item_closed: ["resolved", "superseded", "expired"],
+  item_closed: ["resolved", "superseded", "expired", "cancelled"],
   preview_outdated: [],
   partially_shown: [],
 } as const satisfies Record<string, readonly string[]>;

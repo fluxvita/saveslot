@@ -2758,7 +2758,7 @@ interface SlotsCancelDeletionParams {
   deletion: ItemId;
 }
 
-/** 撤回之后的样子；已撤回的再撤回一次返回同一结果（不记事件）。 */
+/** 撤回之后的样子；已撤回的再撤回一次返回同一结果（不记事件）；日志里没有这次撤回时报 item_closed（cancelled）。 */
 interface SlotsCancelDeletionResult {
   deletion: ItemId;
   seq: Seq;                     // 撤回事件的操作号
@@ -2798,9 +2798,10 @@ interface SlotsDeletionStatusResult {
   /** 只在执行之前给：执行之后 slot 的名字已随删除清空。 */
   name?: SlotName;
   state: "pending" | "cancelled" | "executed";
-  confirmed_at: Instant;
+  /** 日志里没有这次确认时不给：只有已撤回的删除、恢复过较早的备份之后才会这样（04-contract 第 17 节）。 */
+  confirmed_at?: Instant;
   expires_at: Instant;          // 立即删除的是确认的时刻
-  cancelled_at?: Instant;       // cancelled 时
+  cancelled_at?: Instant;       // cancelled 时，且日志里有这次撤回
   executed_at?: Instant;        // executed 时：墓碑的记录时刻
   /** 已到期而还没执行（如删表一直等不到锁）。 */
   overdue?: true;
@@ -2837,14 +2838,14 @@ interface SlotsListDeletionsParams {
 }
 
 interface SlotsListDeletionsResult extends PageResult {
-  /** 按确认的先后倒序。 */
+  /** 按确认的先后倒序；没有 confirmed_at 的排在最后，按删除 ID 排。 */
   deletions: Array<{
     deletion: ItemId;
     slot_id: SlotId;
     /** 这个 slot 还在时给（待执行，或已撤回而之后没被执行）；执行之后不给。 */
     name?: SlotName;
     state: "pending" | "cancelled" | "executed";
-    confirmed_at: Instant;
+    confirmed_at?: Instant;     // 同 SlotsDeletionStatusResult，cancelled_at 也是
     expires_at: Instant;
     cancelled_at?: Instant;
     executed_at?: Instant;
@@ -3015,7 +3016,7 @@ type ValidationDetailCode =
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail`（含新的 `item_ver`） |
 | `partially_shown` | — | `target: TargetRef`、`field`、`length`、`shown` |
-| `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?`（形状同事项详情）；`expired`（`deletion` 的宽限期已过；`slots.cancel_deletion` 撤回一次已过宽限期的整个 slot 的删除也报它）：已执行给 `resolution`（执行一支），尚未执行给 `expires_at`；`slots.cancel_deletion` 只给 `expires_at` |
+| `item_closed` | `resolved` / `superseded` / `expired` / `cancelled` | `resolution?` / `superseded?`（形状同事项详情）；`expired`（`deletion` 的宽限期已过；`slots.cancel_deletion` 撤回一次已过宽限期的整个 slot 的删除也报它）：已执行给 `resolution`（执行一支），尚未执行给 `expires_at`；`slots.cancel_deletion` 只给 `expires_at`；`cancelled`（只有 `slots.cancel_deletion` 报：这次删除已撤回，而日志里没有这次撤回，给不出第一次的结果）：不附别的 |
 | `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`（含新的 `dc_`） |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
@@ -3048,7 +3049,7 @@ type ValidationDetailCode =
 | `delete` | `handle_expired`、`preview_outdated`；整个 slot 的删除另有 `invalid_argument`（`migration_in_progress`）、`insufficient_scope`（`required_scope: "user_session"`） |
 | `connections.*` | `not_found`（含 `connections.issue`、`connections.update` 的 `slots` 里不存在的 slot：`slot`）；`connections.update`：`invalid_argument`（`mutually_exclusive`、`missing`、`empty_slots`、`connection_inactive`、`duplicate_name`） |
 | `slots.remove` | `not_found`（`slot`） |
-| `slots.cancel_deletion` | `insufficient_scope`（连接实例，先于查 ID）、`not_found`（`deletion`）、`item_closed`（`expired`） |
+| `slots.cancel_deletion` | `insufficient_scope`（连接实例，先于查 ID）、`not_found`（`deletion`）、`item_closed`（`expired`、`cancelled`） |
 | `slots.deletion_status` | `not_found`（连接实例：不论 ID，`item`，与 ID 不存在时相同；用户会话：`deletion`） |
 | `slots.list_deletions` | `insufficient_scope`（连接实例）、`handle_expired` |
 | `deletions.overdue` | `insufficient_scope`（连接实例）、`invalid_argument`（给了参数：它不带参数） |
