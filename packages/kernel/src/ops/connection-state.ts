@@ -14,7 +14,7 @@
 // Only revocations and changes of range are kept: they take access back. An issue or a rename
 // after the backup is lost with it, as any write after the backup is.
 
-import type { Instant } from "@fluxvita/saveslot-contract-core";
+import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, type NewEvent } from "../log/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
@@ -62,6 +62,21 @@ async function changedConnections(tx: ReadTx): Promise<string[]> {
   const ids = new Set(r.rows.map((x) => (JSON.parse(x.body) as { principal: string }).principal));
   return [...ids].sort();
 }
+
+/** The `seq` of the log's last change of range of each connection that has one. */
+async function lastRangeChanges(tx: ReadTx): Promise<Map<string, number>> {
+  const r = await tx.query<{ seq: unknown; body: string }>(
+    `SELECT e.seq, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
+      WHERE e.type = 'principal.scope_changed' AND c.body IS NOT NULL ORDER BY e.seq`,
+  );
+  return new Map(
+    r.rows.map((x) => [(JSON.parse(x.body) as { principal: string }).principal, Number(x.seq)]),
+  );
+}
+
+/** The slots two ranges both have; absent: all. */
+const inBoth = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
+  a === undefined ? b : b === undefined ? a : a.filter((x) => b.includes(x));
 
 const entryOf = (c: LoggedConnection): PrincipalEntry =>
   stateEntry(c.id, c.state, c.scopes, c.slots);
@@ -166,16 +181,23 @@ export async function impossibleConnections(
  * 03-deletion «Connection state» (the table there), the events wanted appended in this transaction. A
  * re-entry after they committed finds nothing to append. An entry normal running cannot have left
  * is refused before the flow begins (`impossibleConnections`); none is acted on here.
+ *
+ * `known`: the high water the restore numbered on from. A change of range writes the anchor before
+ * it commits, so an anchor store that has seen a `seq` has every change up to it. The log's last
+ * change of a connection's range past `known` is one the anchor store may not have: it may be the
+ * older of the two (put back from an earlier backup), and the connection gets the slots both have.
  */
 export async function reapplyConnectionState(
   tx: Tx,
   anchor: AnchorStore,
   tenant: TenantId,
   now: Instant,
+  known: Seq,
 ): Promise<ReappliedState> {
   const entries = (await anchor.read(tenant)).principals;
   const events: { event: NewEvent; who: ReappliedConnection; kind: "revoked" | "ranges" }[] = [];
   const ctx = { now, ruleset_version: RULESET_VERSION };
+  const changed = await lastRangeChanges(tx);
   for (const entry of entries) {
     const logged = await loggedConnection(tx, entry.principal);
     // Not in the restored log: it cannot authenticate. Revoked there: a revocation stays.
@@ -201,8 +223,9 @@ export async function reapplyConnectionState(
     if (entry.state === "disabled") continue;
     // Active in the anchor; disabled in the log is narrower: left as it is.
     if (logged.state !== "active") continue;
-    const target = entry.slots === undefined ? undefined : await existingSlots(tx, entry.slots);
+    const held = entry.slots === undefined ? undefined : await existingSlots(tx, entry.slots);
     const current = logged.slots === undefined ? undefined : await existingSlots(tx, logged.slots);
+    const target = (changed.get(entry.principal) ?? 0) > known ? inBoth(held, current) : held;
     if (sameList(target, current)) continue;
     events.push({
       kind: "ranges",

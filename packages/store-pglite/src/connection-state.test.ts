@@ -4,7 +4,7 @@
 // opening corrects it from the log, and a restore of an older copy of the tenant's storage puts
 // back what the copy lacks, once however often the flow is taken up. Fictional IDs and names.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -471,6 +471,54 @@ describe("the restore flow", () => {
     },
     T,
   );
+
+  describe("with an anchor store put back from before the log's last change of a range", () => {
+    /** Ranges by the slots' names, for the cases. */
+    const range = (names: readonly string[] | "all") =>
+      names === "all" ? names : names.map((n) => (n === "A" ? A : B));
+    const cases = [
+      ["narrowed", ["A", "B"], ["A"], ["A"]],
+      ["narrowed from all", "all", ["B"], ["B"]],
+      ["moved to another slot", ["A"], ["B"], []],
+      ["widened to all", ["A"], "all", ["A"]],
+    ] as const;
+    it.each(
+      cases.flatMap((c) => [[...c, "at once"] as const, [...c, "stopped and taken up"] as const]),
+    )(
+      "%s since (%j to %j): the slots both have, %j; restored %s",
+      async (_, before, since, wanted, how) => {
+        const file = join(root, "anchor.json");
+        // Changed twice, so that the anchor store has an entry of it whatever `before` is.
+        await change(store, tablet, [A, B]);
+        if (before !== "all" && before.length === 2) await change(store, tablet, [A]);
+        await change(store, tablet, range(before));
+        const kept = readFileSync(file);
+        await change(store, tablet, range(since));
+        writeFileSync(file, kept);
+        anchor = openFileAnchorStore(file);
+        const run = (revokedCleanup: () => Promise<void> = async () => {}) =>
+          restoreTenant({ store, anchor, tenant: TENANT, now: NOW, revokedCleanup });
+        if (how !== "at once")
+          await expect(run(() => Promise.reject(new Error("stopped")))).rejects.toThrow("stopped");
+        const end = await tail(store);
+        const r = await run();
+        if (how !== "at once") {
+          expect(r).toMatchObject({ resumed: true, reapplied: { ranges: [] } });
+          expect(await tail(store)).toBe(end);
+        }
+        expect((await connections(store)).get(tablet)?.slots).toEqual(range(wanted));
+        // The next opening takes the log's.
+        await reconcileDeletionRegistry({ store, anchor, tenant: TENANT });
+        expect((await anchor.read(TENANT)).principals.find((e) => e.principal === tablet)).toEqual({
+          principal: tablet,
+          state: "active",
+          scopes: SCOPES,
+          slots: range(wanted),
+        });
+      },
+      T,
+    );
+  });
 
   it(
     "revokes nothing of a connection the restored log has disabled",

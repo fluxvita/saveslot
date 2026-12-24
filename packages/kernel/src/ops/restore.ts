@@ -156,7 +156,16 @@ const NOTHING_REAPPLIED: DeletionsReapplied = {
 async function restoredEventOf(
   store: TenantStore,
   restore: RestoreId,
-): Promise<{ readonly seq: Seq; readonly restoreCount: number; readonly at: Instant } | undefined> {
+): Promise<
+  | {
+      readonly seq: Seq;
+      readonly restoreCount: number;
+      readonly at: Instant;
+      /** The high water it numbered on from: what the anchor had seen when the restore began. */
+      readonly highWater: Seq;
+    }
+  | undefined
+> {
   return store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; header: string }>(
       "SELECT seq, header FROM log_events WHERE type = 'tenant.restored' ORDER BY seq DESC",
@@ -165,10 +174,16 @@ async function restoredEventOf(
       const h = JSON.parse(row.header) as {
         restore_id?: string;
         restore_count?: number;
+        high_water?: number;
         at: Instant;
       };
       if (h.restore_id === restore) {
-        return { seq: Number(row.seq), restoreCount: h.restore_count ?? 0, at: h.at };
+        return {
+          seq: Number(row.seq) as Seq,
+          restoreCount: h.restore_count ?? 0,
+          at: h.at,
+          highWater: (h.high_water ?? 0) as Seq,
+        };
       }
     }
     return undefined;
@@ -330,7 +345,7 @@ async function runFlow(
 
   // Step 3.
   const reapplied = await o.store.write((tx) =>
-    reapplyConnectionState(tx, o.anchor, o.tenant, o.now),
+    reapplyConnectionState(tx, o.anchor, o.tenant, o.now, event.highWater),
   );
   if (o.revokedCleanup !== undefined) {
     await o.revokedCleanup(
