@@ -1112,7 +1112,7 @@ interface SlotDeletionPreviewResult extends CommonResult {
 }
 ```
 
-`deletion_preview` 的结果按 `kind` 取 `DeletionPreviewResult` 或 `SlotDeletionPreviewResult`；`preview_outdated` 附的新预览也一样。
+`deletion_preview` 的结果按 `kind` 取 `DeletionPreviewResult` 或 `SlotDeletionPreviewResult`；`preview_outdated` 附的新预览也一样，它的 `confirm` 与 `confirm_expires_at` 与它并列（第 9 节）。
 
 ```json
 { "kind": "slot", "slot_id": "sl_4KTZ8M2Q9VHB3XCD" }
@@ -3017,7 +3017,7 @@ type ValidationDetailCode =
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail`（含新的 `item_ver`） |
 | `partially_shown` | — | `target: TargetRef`、`field`、`length`、`shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` / `cancelled` | `resolution?` / `superseded?`（形状同事项详情）；`expired`（`deletion` 的宽限期已过；`slots.cancel_deletion` 撤回一次已过宽限期的整个 slot 的删除也报它）：已执行给 `resolution`（执行一支），尚未执行给 `expires_at`；`slots.cancel_deletion` 只给 `expires_at`；`cancelled`（只有 `slots.cancel_deletion` 报：这次删除已撤回，而日志里没有这次撤回，给不出第一次的结果）：不附别的 |
-| `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`（含新的 `dc_`） |
+| `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`，其中不含 `confirm` 与 `confirm_expires_at`；这两项与 `preview` 并列，是新的 `dc_` 的。这次删除现在会被拒绝时，没有新预览，这三项都不给，改给 `preview_refused`：会得到的那个错误（`code`、`reason?` 与该错误自己的字段） |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |

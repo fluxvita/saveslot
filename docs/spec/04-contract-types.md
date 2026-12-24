@@ -1110,7 +1110,7 @@ interface SlotDeletionPreviewResult extends CommonResult {
 }
 ```
 
-The result of `deletion_preview` is a `DeletionPreviewResult` or a `SlotDeletionPreviewResult` by `kind`; so is the new preview carried by `preview_outdated`.
+The result of `deletion_preview` is a `DeletionPreviewResult` or a `SlotDeletionPreviewResult` by `kind`; so is the new preview carried by `preview_outdated`, whose `confirm` and `confirm_expires_at` are beside it (section 9).
 
 ```json
 { "kind": "slot", "slot_id": "sl_4KTZ8M2Q9VHB3XCD" }
@@ -3017,7 +3017,7 @@ The accompanying fields of each error code:
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail` (with the new `item_ver`) |
 | `partially_shown` | — | `target: TargetRef`, `field`, `length`, `shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` / `cancelled` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed; also `slots.cancel_deletion` on a whole-slot deletion past its grace period): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at`; `slots.cancel_deletion` gives only `expires_at`; `cancelled` (`slots.cancel_deletion` only: the deletion is cancelled already, and the log does not have the cancellation its first result would be given from): nothing else |
-| `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult` (with the new `dc_`) |
+| `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`, without `confirm` and `confirm_expires_at`; these two are beside `preview`, of the new `dc_`. When the deletion would be refused now, there is no new preview and none of the three is given: `preview_refused` instead, the error it would be refused with (`code`, `reason?` and that error's own fields) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `artifact_outdated` | — | `current_rev`, `current_rev_token` (section 10) |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
