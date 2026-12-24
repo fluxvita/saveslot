@@ -44,7 +44,7 @@ export const SLOT_DOCUMENT_GUIDE: string = [
   '- `min` / `max` on an `integer`, `decimal` or `quantity` field: the range of its values. `scale` (decimal places, 0–12) with `rounding` (`"half_up"` or `"half_even"`) on `quantity` and `decimal`.',
   '- `duplicate_keys` (not on a state table): groups of fields, as `[["date", "food"]]`; a new record matching one opens a pending item; it is never refused.',
   '- `together` on a table: groups of fields only meaningful together, as `[["start", "end"]]`, one unit when writes conflict; not the `external_key` fields.',
-  "- A linked table (a channel's table in this slot): channel_tables gives each table's link as one line, `link: provider …, target …`; slot_change's `document` parameter says how to write it.",
+  "- A linked table (a channel's table in this slot): copy the `link` channel_tables gives for the table; slot_change's `document` parameter says how to write it.",
   "",
   "## A derived table",
   "",
