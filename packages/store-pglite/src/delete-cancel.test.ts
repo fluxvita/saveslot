@@ -1179,6 +1179,9 @@ describe("the shapes this version refuses", () => {
         "not_implemented",
         "ops_after_deletion",
       ]);
+      // It says that the deletion goes on, and when.
+      expect(e?.message).toContain("The deletion is still pending");
+      expect(e?.message).toContain(receipt.deletion.expires_at);
       expect(await tail()).toBe(at);
       expect(await registryState(receipt.deletion.id)).toBe("pending");
     },

@@ -116,6 +116,7 @@ export function PrivacyDeletionPreviewBody({
             {s.privacyDeleteHandleExpires(formattedPreviewExpires)}
           </div>
         )}
+        <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
         {preview.local_deferred === true && (
           <div className="wv-rev-meta">{s.privacyDeleteLocalDeferred}</div>
         )}
@@ -781,6 +782,9 @@ export function PrivacyDeletionModal({
                 </div>
                 {receiptLocalClockPast && !cancelClosed && (
                   <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>
+                )}
+                {!receiptLocalClockPast && (
+                  <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
                 )}
               </div>
             ) : null}

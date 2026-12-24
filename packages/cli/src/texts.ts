@@ -710,6 +710,8 @@ export const TEXTS = {
   cancelledBefore: s(
     "nothing was done; when it was cancelled is not in the log, as an older backup was restored",
   ),
+  // A privacy deletion's way back ends with a write to its rows (07-scope-v1 «Cancellations in this version»).
+  cancelBeforeWriting: s("If you may change your mind, cancel first, then write"),
   cancelUnknown: s(
     "the connection broke before the answer: it is not known whether the deletion was cancelled. Run saveslot deletion cancel <pi_…> again: one cancelled already gives its receipt again",
   ),

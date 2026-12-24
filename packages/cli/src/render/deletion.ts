@@ -371,6 +371,12 @@ export function deletionPreview(p: DeletionPreviewResult, o: { handle: boolean }
     ...artifactsReferencing([words(TEXTS.deletionArtifacts)], arr(r["affected_artifacts"])),
     ...warningsAndNotices(p),
   );
+  // An older service does not give it.
+  if (r["grace_until"] !== undefined) {
+    out.push(
+      t`If confirmed now, it can be cancelled until ${time(String(r["grace_until"] ?? ""))}, unless a row it changes is written to. ${words(TEXTS.cancelBeforeWriting)}`,
+    );
+  }
   if (o.handle) {
     out.push(
       t`To delete: saveslot deletion apply ${confirmHandle(String(r["confirm"] ?? ""))} (valid until ${time(String(r["confirm_expires_at"] ?? ""))})`,
@@ -425,7 +431,8 @@ export function deleteReceipt(d: DeleteResult): Line[] {
     t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${time(String(del["expires_at"] ?? ""))}`,
   );
   out.push(
-    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}: saveslot deletion cancel ${idOf(del["id"])}`,
+    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}, unless a row it changes is written to: saveslot deletion cancel ${idOf(del["id"])}`,
+    [words(TEXTS.cancelBeforeWriting)],
   );
   out.push(
     t`Deleted ${sources(totalOf(r, "sources"))}; ${rows(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,

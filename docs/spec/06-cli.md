@@ -810,11 +810,13 @@ These writes were not in effect and will take effect:
   (none)
 Will not be deleted: the enum values and descriptions in the schema; the metadata kept after deletion (that a row once existed, and by whom it was written how many times)
 Local service: if saveslot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by saveslot
+If confirmed now, it can be cancelled until 11-11 21:05, unless a row it changes is written to. If you may change your mind, cancel first, then write
 To run this deletion: saveslot deletion apply dc_…
 $ saveslot deletion apply dc_…
 (fetches the preview again and shows it once more)
 To confirm the deletion, type delete: delete
-Deleted. It can be cancelled within 24 hours (until 11-11 21:05): saveslot deletion cancel pi_4K…
+Deleted. It can be cancelled until 11-11 21:05, unless a row it changes is written to: saveslot deletion cancel pi_4K…
+If you may change your mind, cancel first, then write
 ```
 
 - The sections of the preview are rendered as in [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md) "What the preview and the receipt must state"; the "writes that were not in effect and will take effect" are on a line of their own, and "(none)" is written when there are none, so that the person knows this item was looked at. The undos, revokes and resolutions a connection made that will, after the deletion, remove values another principal wrote (`now_removes_others`) are on lines of their own when there are any, stating that they take effect as recorded, without the user's confirmation again.

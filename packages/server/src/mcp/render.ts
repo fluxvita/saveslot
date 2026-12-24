@@ -1376,7 +1376,7 @@ const fileRef = (f: R): Part[] =>
 function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   if (d["state"] === "pending")
-    return t`pending deletion (${idOf(d["item"])}, can be undone until ${timeOf(d["expires_at"])})`;
+    return t`pending deletion (${idOf(d["item"])}, can be undone until ${timeOf(d["expires_at"])}, unless a row it changes is written to)`;
   return t`deleted (${timeOf(d["at"])})`;
 }
 
@@ -2369,7 +2369,7 @@ function deletionItem(r: R, now: Date): Line[] {
   const when = open
     ? r["overdue"] === true
       ? t` · overdue: its grace period ended ${until}, not carried out yet; it will be tried again`
-      : t` · it can be cancelled until ${until}`
+      : t` · it can be cancelled until ${until}, unless a row it changes is written to`
     : obj(r["resolution"])["decision"] === "cancel"
       ? []
       : t` · its grace period ended ${until}`;
@@ -4012,6 +4012,9 @@ const AFFECTED_BY_DRAFT_NO_TOOL = () =>
   t`The current revisions of these boards query the tables or fields this change drops or renames; tell the user they may need changing`;
 
 /** The preview of a deletion (05 §6 `source_find` `deletion_preview`). */
+/** A privacy deletion's way back ends with a write to its rows: what to do instead. */
+const CANCEL_BEFORE_WRITING = t`If the user may change their mind, cancel first, then write to those rows.`;
+
 function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
   const totals = obj(r["totals"]);
   const sourcesN = int(totals["sources"]) ?? 0;
@@ -4027,6 +4030,10 @@ function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
     out.push(t`${num(total - shown)} more rows are not listed.`);
   }
   out.push(...deletionSections(r, false), ...remindersOf(r, now));
+  out.push(
+    t`If confirmed now, it can be cancelled until ${timeOf(r["grace_until"])}, unless a row it changes is written to.`,
+    CANCEL_BEFORE_WRITING,
+  );
   const dc = t`${as(String(r["confirm"] ?? ""), confirmHandle)} (valid until ${timeOf(r["confirm_expires_at"])})`;
   out.push(
     who?.delete === false
@@ -4116,7 +4123,8 @@ function deleteReceipt(r: R, now: Date): Line[] {
   const w = obj(d["cancel_with"]);
   need(w["op"] === "resolve" && w["decision"] === "cancel");
   out.push(
-    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it can be cancelled until ${timeOf(d["expires_at"])}: pending_resolve ${idOf(w["id"])} cancel`,
+    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it can be cancelled until ${timeOf(d["expires_at"])}, unless a row it changes is written to: pending_resolve ${idOf(w["id"])} cancel`,
+    CANCEL_BEFORE_WRITING,
   );
   const totals = obj(r["totals"]);
   const rowsN = int(totals["rows"]) ?? 0;

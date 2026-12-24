@@ -306,7 +306,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       x["status"] === "open"
         ? x["overdue"] === true
           ? t` · its grace period ended ${until}; not carried out yet`
-          : t` · can be undone until ${until}`
+          : t` · can be undone until ${until}, unless a row it changes is written to`
         : resolution["decision"] === "cancel"
           ? []
           : t` · its grace period ended ${until}`;
