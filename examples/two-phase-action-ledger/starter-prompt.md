@@ -13,12 +13,13 @@ Before executing any paid or mutating external tool call, follow this strict 4-s
 
 1. Check current exposure and existing state first:
    - Read action_ledger.action_intents for the target action_id, and read action_ledger.intent_summary to check whether any exposure is currently stuck in unknown_timeout.
-   - If the action_id already exists in dispatched, unknown_timeout, or confirmed, NEVER issue a fresh call with a new key.
+   - If the action_id is already dispatched, unknown_timeout, or confirmed, do not send at all (neither with this key nor with a new key); go to step 4.
 
 2. Persist intent BEFORE sending the external request, and check the receipt before calling the provider:
    - Call record_write on action_ledger.action_intents with entity_key { "action_id": "<stable_idempotency_key>" }, an explicit valid_from date (YYYY-MM-DD), status "dispatched", amount, currency, provider, operation, and evidence.
-   - Send the external request ONLY when the write receipt confirms the write was Saved, and keep the returned ver token.
-   - If the write is refused (for example Refused: read_first) or recorded as a candidate (not in effect), another worker already holds this action: re-read the row from SaveSlot and DO NOT send the external request.
+   - Send the external request ONLY when the receipt says "Saved" and the row was created or changed by this write, and keep the returned ver token.
+   - "Saved" with no change means the action was already dispatched: do not send.
+   - If the write is refused (for example Refused: read_first) or recorded as a candidate (not in effect), another worker already holds this action: re-read the row from SaveSlot and do not send.
 
 3. Distinguish ambiguous timeout from confirmed failure:
    - If the external call times out or drops the connection after dispatch, you DO NOT know whether the provider executed it.
