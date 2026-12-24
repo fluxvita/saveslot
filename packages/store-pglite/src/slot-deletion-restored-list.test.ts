@@ -6,6 +6,7 @@
 // whole-slot deletion withdrawn after it) keeps neither from its end. Each history is restored, then
 // carried out when due, exported and imported both ways, and replayed. Fictional names.
 
+import { listSlotDeletions, slotDeletionStatus } from "@fluxvita/saveslot-kernel";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   AFTER_DUE,
@@ -403,6 +404,102 @@ describe("a list that names deletions, imported", () => {
       expect(await h.logged(bare)).toEqual({ ...states, [w]: "executed" });
       expect(await h.registered(TARGET)).toEqual({ ...states, [w]: "executed" });
       await h.consistent(bare, TARGET);
+    },
+    T,
+  );
+});
+
+// A withdrawn whole-slot deletion the restored log knows only from the later one's tombstone
+// (04-contract «slots.list_deletions», «slots.deletion_status», «slots.cancel_deletion»): the log
+// has neither its confirmation nor its withdrawal.
+describe("a withdrawn whole-slot deletion only a tombstone lists: listed, queried, cancelled again", () => {
+  const list = (p: Any = {}) => listSlotDeletions(h.store, h.ctx(), p) as Promise<Any>;
+  const status = (id: string) => slotDeletionStatus(h.store, h.ctx(), { deletion: id });
+  const cancelAgain = (id: string) =>
+    h.withdrawWhole(id).then(
+      () => "cancelled",
+      (e: Any) => ({ code: e.code, ...e.detail }),
+    );
+  const dueOf = async (id: string) => (await h.register())[id]?.dueAt;
+  /** The type of the restored log's event at the `seq` deletion `id` was confirmed at. */
+  const eventAt = async (id: string) =>
+    (
+      await h.rows<{ type: string }>(
+        "SELECT e.type FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
+        [id],
+      )
+    )[0]?.type;
+
+  it(
+    "without the instants the log does not have, last in the list, each once across the pages; its cancellation item_closed (cancelled)",
+    async () => {
+      const slot = await h.slotId("diary");
+      const b = await h.backup();
+      const w1 = (await h.whole("diary")).id;
+      await h.withdrawWhole(w1);
+      const w2 = (await h.whole("diary")).id;
+      await h.withdrawWhole(w2);
+      const w3 = (await h.whole("diary", { immediate: true })).id;
+      const due = { [w1]: await dueOf(w1), [w2]: await dueOf(w2) };
+      await h.restore(b);
+      expect(await h.tombstoneOf(w3)).toEqual({ [w1]: "cancelled", [w2]: "cancelled" });
+      for (const id of [w1, w2]) expect(await eventAt(id)).toBeUndefined();
+      const home = (await h.whole("home")).id;
+
+      const all = await list();
+      const bare = (id: string) => ({
+        deletion: id,
+        slot_id: slot,
+        state: "cancelled",
+        expires_at: due[id],
+      });
+      expect(all.total).toBe(4);
+      expect(all.deletions.map((d: Any) => d.deletion)).toEqual([home, w3, ...[w1, w2].sort()]);
+      expect(all.deletions.slice(2)).toEqual([w1, w2].sort().map(bare));
+      for (const d of all.deletions.slice(0, 2)) expect(d.confirmed_at).toBeDefined();
+      for (const id of [w1, w2]) {
+        expect(await status(id)).toEqual({ kind: "slot", ...bare(id), states: [] });
+        expect(await cancelAgain(id)).toEqual({ code: "item_closed", reason: "cancelled" });
+      }
+      expect((await list({ state: "cancelled" })).deletions).toEqual(all.deletions.slice(2));
+
+      for (const limit of [1, 2, 3]) {
+        const seen: Any[] = [];
+        let position: unknown;
+        do {
+          const p = await list({ limit, ...(position !== undefined ? { position } : {}) });
+          seen.push(...p.deletions);
+          position = p.next_position;
+        } while (position !== undefined && seen.length < 20);
+        expect(seen).toEqual(all.deletions);
+      }
+      await h.consistent();
+    },
+    T,
+  );
+
+  it(
+    "another whole-slot deletion's confirmation at its number is not taken for its own",
+    async () => {
+      const b = await h.backup();
+      const w1 = (await h.whole("diary")).id;
+      await h.withdrawWhole(w1);
+      const w2 = (await h.whole("diary", { immediate: true })).id;
+      await h.restore(b);
+      // The restore numbers past the lost log's end, so no event takes the number: made to, here.
+      const seq = (
+        await h.rows<{ confirmed_seq: unknown }>(
+          "SELECT confirmed_seq FROM deletions WHERE id = $1",
+          [w2],
+        )
+      )[0]?.confirmed_seq;
+      await h.store.write((tx) =>
+        tx.query("UPDATE deletions SET confirmed_seq = $1 WHERE id = $2", [seq, w1] as never),
+      );
+      expect(await eventAt(w1)).toBe("deletion.confirmed");
+      expect(await status(w1)).not.toHaveProperty("confirmed_at");
+      expect(await cancelAgain(w1)).toMatchObject({ code: "item_closed", reason: "cancelled" });
+      expect((await list()).deletions.map((d: Any) => d.deletion)).toEqual([w2, w1]);
     },
     T,
   );

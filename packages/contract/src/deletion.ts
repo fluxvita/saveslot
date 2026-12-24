@@ -334,10 +334,14 @@ export interface SlotsDeletionStatusResult {
   /** Given only before execution: after execution the slot's name has been cleared with the deletion. */
   name?: SlotName;
   state: "pending" | "cancelled" | "executed";
-  confirmed_at: Instant;
+  /**
+   * Not given when the log does not have the confirmation: only for a cancelled deletion, after an
+   * older backup was restored (04-contract §17).
+   */
+  confirmed_at?: Instant;
   /** For an immediate deletion, the instant of confirmation. */
   expires_at: Instant;
-  /** When cancelled. */
+  /** When cancelled, and the log has the cancellation. */
   cancelled_at?: Instant;
   /** When executed: the recording instant of the tombstone. */
   executed_at?: Instant;
@@ -359,14 +363,15 @@ export interface SlotsListDeletionsParams {
 
 /** 04-contract-types §8.10 `SlotsListDeletionsResult`. */
 export interface SlotsListDeletionsResult extends PageResult {
-  /** Newest confirmation first. */
+  /** Newest confirmation first; those without `confirmed_at` last, by deletion ID. */
   deletions: Array<{
     deletion: ItemId;
     slot_id: SlotId;
     /** Given while the slot still exists (pending, or cancelled and not executed since); not after execution. */
     name?: SlotName;
     state: "pending" | "cancelled" | "executed";
-    confirmed_at: Instant;
+    /** As in `SlotsDeletionStatusResult`, and so is `cancelled_at`. */
+    confirmed_at?: Instant;
     expires_at: Instant;
     cancelled_at?: Instant;
     executed_at?: Instant;

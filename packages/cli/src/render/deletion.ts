@@ -528,7 +528,9 @@ function slotDeletionWhen(x: R): Part[] {
       ? t` ${time(String(x["cancelled_at"]))}`
       : state === "executed" && x["executed_at"] !== undefined
         ? t` ${time(String(x["executed_at"]))}`
-        : t`, expires ${time(String(x["expires_at"] ?? ""))}`;
+        : state === "cancelled"
+          ? [] // The log does not have the cancellation (04-contract-types §8.9 `cancelled_at`).
+          : t`, expires ${time(String(x["expires_at"] ?? ""))}`;
   const overdue = x["overdue"] === true ? t` · past its expiry, not yet executed` : [];
   return t`${what}${at}${overdue}`;
 }
@@ -541,7 +543,7 @@ export function slotDeletionStatus(r: SlotsDeletionStatusResult): Line[] {
   const x = r as unknown as R;
   const out: Line[] = [
     t`${idOf(x["deletion"])} deletion of the whole ${deletedSlotOf(x["slot_id"], x["name"])}`,
-    t`  ${slotDeletionWhen(x)} · confirmed ${time(String(x["confirmed_at"] ?? ""))}`,
+    t`  ${slotDeletionWhen(x)}${str(x["confirmed_at"]) !== undefined ? t` · confirmed ${time(String(x["confirmed_at"]))}` : []}`,
   ];
   const states = arr(x["states"]);
   if (states.length > 0) out.push(t`Where it stands:`, ...states.map(deletionStateLine));

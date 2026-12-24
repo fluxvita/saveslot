@@ -1418,6 +1418,12 @@ describe("a whole slot's deletion", () => {
     expect(JSON.parse((await cli(["deletion", "status", DELETION, "--json"])).out)).toEqual(
       status(),
     );
+    // Cancelled, in a log restored from an older backup: the instants it lacks are left out.
+    const bare = { name: undefined, state: "cancelled", confirmed_at: undefined, states: [] };
+    answers = [[200, status(bare)]];
+    const lost = await cli(["deletion", "status", DELETION]);
+    expect(lost.code).toBe(0);
+    expect(lost.out).toBe(`${DELETION} deletion of the whole slot ${SLOT_ID}\n  cancelled\n`);
   });
 
   /** The user session's sign-in, as `saveslot init` leaves it: run with no token. */
@@ -1514,6 +1520,16 @@ describe("a whole slot's deletion", () => {
     );
     expect(lines[2]).toBe(`${DELETION} · slot ${SLOT_ID} · cancelled 2026-12-02T00:00:00.000Z`);
     expect(lines).toContain(`next page: the same command with --cursor ${cursor}`);
+    // Cancelled, in a log restored from an older backup: no instant of it, none made up.
+    const {
+      confirmed_at: _c,
+      states: _s,
+      ...bare
+    } = status({ name: undefined, state: "cancelled" });
+    answers = [[200, { total: 1, deletions: [bare] }]];
+    expect((await cli(["deletion", "list"], asUser)).out).toBe(
+      `1 whole-slot deletions\n${DELETION} · slot ${SLOT_ID} · cancelled\n`,
+    );
     // A state not one of three: a usage error, nothing sent.
     const bad = await cli(["deletion", "list", "--state", "open"], asUser);
     expect(bad.code).toBe(2);

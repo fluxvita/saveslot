@@ -2758,7 +2758,7 @@ interface SlotsCancelDeletionParams {
   deletion: ItemId;
 }
 
-/** How it is after the cancellation; cancelling one already cancelled returns the same result (no event recorded). */
+/** How it is after the cancellation; cancelling one already cancelled returns the same result (no event recorded), or item_closed (cancelled) when the log does not have the cancellation. */
 interface SlotsCancelDeletionResult {
   deletion: ItemId;
   seq: Seq;                     // the operation number of the cancellation event
@@ -2798,9 +2798,10 @@ interface SlotsDeletionStatusResult {
   /** Given only before execution: after execution the slot's name has been cleared with the deletion. */
   name?: SlotName;
   state: "pending" | "cancelled" | "executed";
-  confirmed_at: Instant;
+  /** Not given when the log does not have the confirmation: only for a cancelled deletion, after an older backup was restored (04-contract section 17). */
+  confirmed_at?: Instant;
   expires_at: Instant;          // for an immediate deletion, the instant of confirmation
-  cancelled_at?: Instant;       // when cancelled
+  cancelled_at?: Instant;       // when cancelled, and the log has the cancellation
   executed_at?: Instant;        // when executed: the recording instant of the tombstone
   /** Past its expiry and not yet executed (for example dropping the tables keeps failing to get its lock). */
   overdue?: true;
@@ -2837,14 +2838,14 @@ interface SlotsListDeletionsParams {
 }
 
 interface SlotsListDeletionsResult extends PageResult {
-  /** Newest confirmation first. */
+  /** Newest confirmation first; those without confirmed_at last, by deletion ID. */
   deletions: Array<{
     deletion: ItemId;
     slot_id: SlotId;
     /** Given while the slot still exists (pending, or cancelled and not executed since); not after execution. */
     name?: SlotName;
     state: "pending" | "cancelled" | "executed";
-    confirmed_at: Instant;
+    confirmed_at?: Instant;     // as in SlotsDeletionStatusResult, and so is cancelled_at
     expires_at: Instant;
     cancelled_at?: Instant;
     executed_at?: Instant;
@@ -3015,7 +3016,7 @@ The accompanying fields of each error code:
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
 | `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail` (with the new `item_ver`) |
 | `partially_shown` | — | `target: TargetRef`, `field`, `length`, `shown` |
-| `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed; also `slots.cancel_deletion` on a whole-slot deletion past its grace period): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at`; `slots.cancel_deletion` gives only `expires_at` |
+| `item_closed` | `resolved` / `superseded` / `expired` / `cancelled` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed; also `slots.cancel_deletion` on a whole-slot deletion past its grace period): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at`; `slots.cancel_deletion` gives only `expires_at`; `cancelled` (`slots.cancel_deletion` only: the deletion is cancelled already, and the log does not have the cancellation its first result would be given from): nothing else |
 | `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult` (with the new `dc_`) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `artifact_outdated` | — | `current_rev`, `current_rev_token` (section 10) |
@@ -3048,7 +3049,7 @@ Which operations return which error codes:
 | `delete` | `handle_expired`, `preview_outdated`; a whole-slot deletion also `invalid_argument` (`migration_in_progress`), `insufficient_scope` (`required_scope: "user_session"`) |
 | `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` or `connections.update` that does not exist: `slot`); `connections.update`: `invalid_argument` (`mutually_exclusive`, `missing`, `empty_slots`, `connection_inactive`, `duplicate_name`) |
 | `slots.remove` | `not_found` (`slot`) |
-| `slots.cancel_deletion` | `insufficient_scope` (a connection instance, before the ID is looked up), `not_found` (`deletion`), `item_closed` (`expired`) |
+| `slots.cancel_deletion` | `insufficient_scope` (a connection instance, before the ID is looked up), `not_found` (`deletion`), `item_closed` (`expired`, `cancelled`) |
 | `slots.deletion_status` | `not_found` (a connection instance: whatever the ID, `item`, as for an ID that does not exist; a user session: `deletion`) |
 | `slots.list_deletions` | `insufficient_scope` (a connection instance), `handle_expired` |
 | `deletions.overdue` | `insufficient_scope` (a connection instance), `invalid_argument` (a parameter given: it takes none) |
