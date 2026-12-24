@@ -186,6 +186,8 @@ export async function impossibleConnections(
  * it commits, so an anchor store that has seen a `seq` has every change up to it. The log's last
  * change of a connection's range past `known` is one the anchor store may not have: it may be the
  * older of the two (put back from an earlier backup), and the connection gets the slots both have.
+ * Its anchor entry is narrowed to them too, whether or not the log needs an event: a further restore
+ * before the next opening finds the high water past the change, and takes the entry as it is.
  */
 export async function reapplyConnectionState(
   tx: Tx,
@@ -225,7 +227,11 @@ export async function reapplyConnectionState(
     if (logged.state !== "active") continue;
     const held = entry.slots === undefined ? undefined : await existingSlots(tx, entry.slots);
     const current = logged.slots === undefined ? undefined : await existingSlots(tx, logged.slots);
-    const target = (changed.get(entry.principal) ?? 0) > known ? inBoth(held, current) : held;
+    const older = (changed.get(entry.principal) ?? 0) > known;
+    const target = older ? inBoth(held, current) : held;
+    // Before the commit, as a change of range does: stopped in between, the slots both have are the same.
+    if (older && target !== undefined && !sameList(target, held))
+      await anchor.putPrincipal(tenant, { ...entry, slots: target });
     if (sameList(target, current)) continue;
     events.push({
       kind: "ranges",

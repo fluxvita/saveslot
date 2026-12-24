@@ -507,6 +507,9 @@ describe("the restore flow", () => {
           expect(await tail(store)).toBe(end);
         }
         expect((await connections(store)).get(tablet)?.slots).toEqual(range(wanted));
+        // Restored once more before the tenant is opened, the high water now past the change.
+        expect((await run()).reapplied).toMatchObject({ ranges: [] });
+        expect((await connections(store)).get(tablet)?.slots).toEqual(range(wanted));
         // The next opening takes the log's.
         await reconcileDeletionRegistry({ store, anchor, tenant: TENANT });
         expect((await anchor.read(TENANT)).principals.find((e) => e.principal === tablet)).toEqual({
