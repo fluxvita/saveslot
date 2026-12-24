@@ -954,6 +954,16 @@ async function readDeletion(
   const compiled = body == null ? undefined : (JSON.parse(body) as CompiledSchema);
   const rows: DeletionRow[] = [];
   const listed = new Set<string>();
+  // A cancellation: the restatements the other pending deletions list are read no more, so what an
+  // item was last given is the last one still readable (09 §5.9 «Which items to restate» 1). One
+  // of an item another deletion took away since is among them: it does not put the item back.
+  if (cancel !== undefined) {
+    const pend = await tx.query<{ seq: unknown; path: string }>(
+      "SELECT seq, path FROM pending_blocks WHERE path LIKE 'restated/%' AND deletion_seq <> $1",
+      [cancel.seq],
+    );
+    for (const x of pend.rows) listed.add(`${Number(x.seq)} ${x.path}`);
+  }
   for (const [rowId, tableId] of [...targets].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     const table = compiled?.tables.find((t) => t.id === tableId && t.kind === "base") as
       | CompiledBaseTable
@@ -1038,6 +1048,7 @@ async function readDeletion(
         bySeq,
         written,
         goneBySeq,
+        listed,
       ))
         items.set(k, x);
       const pend = await tx.query<{ seq: unknown; path: string }>(
@@ -1071,10 +1082,11 @@ async function readDeletion(
           ? `${b["event"] as number}/existence/${b["existence"] as number}`
           : `${b["event"] as number}/${b["field"] as string}/${b["k"] as number}`;
       const at = { seq: Number(g.seq), path: g.path, block: b };
-      if (Number(g.seq) !== cancel?.seq) lastRestated.set(k, at);
+      const counts = Number(g.seq) !== cancel?.seq && !listed.has(`${at.seq} ${at.path}`);
+      if (counts) lastRestated.set(k, at);
       if (!givesContent(b)) continue;
       contentHeld.set(k, at);
-      if (Number(g.seq) !== cancel?.seq) contentGiven.set(k, at);
+      if (counts) contentGiven.set(k, at);
     }
     const own = new Set(
       ((p.present["positions"] as { seq: Seq; path: string }[] | undefined) ?? []).map(
@@ -1425,7 +1437,8 @@ async function readSlotTombstone(tx: ReadTx, slot: string): Promise<SlotTombston
  * Each item of a row in effect as the log last gives it without a cancelled deletion's blocks (09
  * §5.9 `deletion.cancelled`; 03-deletion «How the result lands in the log»; 09-event-format «The latest one holds»): the latest of its own
  * blocks and the `restated/<k>` of the deletion and cancellation events before this one, the
- * cancellation applied now and every cancelled deletion left out. Items not in effect so are not in the map; where an
+ * cancellation applied now, every cancelled deletion and the restatements another pending deletion
+ * lists (`listed`) left out. Items not in effect so are not in the map; where an
  * item's content is, `contentGiven` says.
  */
 async function lastGiven(
@@ -1436,7 +1449,8 @@ async function lastGiven(
   events: readonly { seq: unknown }[],
   bySeq: ReadonlyMap<number, Record<string, JsonValue>>,
   written: ReadonlyMap<Seq, { valid: ValidParam | undefined; now: BizPoint } | undefined>,
-  goneBySeq: ReadonlyMap<number, readonly string[]> = new Map(),
+  goneBySeq: ReadonlyMap<number, readonly string[]>,
+  listed: ReadonlySet<string>,
 ): Promise<Map<string, StoredItem>> {
   const isState = table.time.type === "state";
   const r = await tx.query<{ seq: unknown; path: string; body: string }>(
@@ -1450,6 +1464,7 @@ async function lastGiven(
   );
   const byItem = new Map<string, { seq: Seq; path: string; block: Obj }[]>();
   for (const x of r.rows) {
+    if (listed.has(`${Number(x.seq)} ${x.path}`)) continue;
     const b = JSON.parse(x.body) as Obj;
     const k =
       "existence" in b
