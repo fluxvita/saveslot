@@ -346,6 +346,7 @@ describe("saveslot server restore", () => {
     it("a restore begun goes on with the database it began on, then a report", () => {
       const other = /newer backup|the database it had before/;
       expect(told("deletion_again_not_implemented", true)).toMatch(other);
+      expect(told("positions_not_cleared", true)).toMatch(other);
       for (const code of [...all, "connections"] as const) {
         expect(told(code, false)).not.toMatch(other);
         expect(told(code, false)).toContain("put back the same backup the restore began on");
