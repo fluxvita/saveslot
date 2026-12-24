@@ -279,6 +279,11 @@ describe("what the components render from their data", () => {
         block.type,
         expect.stringMatching(/Dec 1[789], 2026, \d\d:\d\d/),
       ]);
+      if (block.type === "table" || block.type === "board")
+        expect([block.type, html]).toEqual([
+          block.type,
+          expect.stringMatching(/title="Dec 1[789], 2026, \d\d:\d\d:04 (GMT|UTC)/),
+        ]);
     }
   });
 

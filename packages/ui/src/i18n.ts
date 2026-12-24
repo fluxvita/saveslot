@@ -609,6 +609,31 @@ export function formatValue(
   return String(val);
 }
 
+/**
+ * What a value's hover text says: `shown`, or for an instant of an `unknown` column the whole of it,
+ * to the second and with the zone it is shown in.
+ */
+export function hoverText(
+  val: string | number | boolean | null | undefined,
+  col: ArtifactColumn | undefined,
+  shown: string,
+  given: ViewerLocale,
+  timeZone?: string,
+): string {
+  if (!isUnknownInstant(val, col)) return shown;
+  return new Intl.DateTimeFormat(normalizeLocale(given) === "en" ? "en-US" : "zh-CN", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZoneName: "shortOffset",
+    ...(timeZone !== undefined ? { timeZone } : {}),
+  }).format(new Date(String(val)));
+}
+
 /** Splits a KPI value into main display text + optional muted unit suffix. */
 export function formatValueParts(
   val: string | number | boolean | null | undefined,
