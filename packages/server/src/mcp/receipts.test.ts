@@ -118,6 +118,12 @@ describe("a replay some of whose content a deletion took (05 §6 «Replay»)", (
     expect(text).not.toContain("—");
   });
 
+  it("an op with no field result left: they were deleted, not that nothing changed", () => {
+    const text = receipt({});
+    expect(text).toContain("its field results have been deleted since");
+    expect(text).not.toContain("no change");
+  });
+
   it("a revoke has no value to miss", () => {
     expect(receipt({ "*": [{ result: "applied" }] })).not.toContain("(a value deleted since)");
   });

@@ -2809,7 +2809,14 @@ function receiptOps(r: R): Line[] {
           if (p.length > 0) fields.push(p);
         }
       }
-      what = fields.length > 0 ? join(fields, t`; `) : t`no change`;
+      what =
+        fields.length > 0
+          ? join(fields, t`; `)
+          : !cut
+            ? t`no change`
+            : Object.keys(obj(x["fields"])).length === 0
+              ? t`its field results have been deleted since`
+              : t`no change among the fields still given`;
     }
     const created = x["created_entity"] === true ? t` · new entity` : [];
     const undo = isObj(x["undo"]) ? x["undo"] : undefined;
@@ -3190,9 +3197,11 @@ function resolve(r: R, now: Date): Line[] {
     r["replayed"] === true
       ? [t`This item was already resolved this way; nothing new was changed.`]
       : [];
-  const receipt = isObj(r["write"])
-    ? [...receiptOps(r["write"]), ...receiptTail(r["write"], now)]
-    : [];
+  // The write is replayed with the decision: what a deletion took of it is told as in a write's.
+  const w = isObj(r["write"])
+    ? { ...r["write"], ...(r["replayed"] === true ? { replayed: true } : {}) }
+    : undefined;
+  const receipt = w !== undefined ? [...receiptOps(w), ...receiptTail(w, now)] : [];
   // take_previous: the writes it took back or hid, as the item's details listed them.
   const reverted = arr(r["reverted_by_previous"]);
   const undid = reverted.length > 0 ? [t`Undid: ${join(reverted.map(revertedWrite), t`; `)}`] : [];

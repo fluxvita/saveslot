@@ -64,6 +64,9 @@ const TEST_DEPS = {
   skills: ["kernel", "server"],
   // The daemon's tests drive the web viewer's client against the real `/web` routes (13-web-viewer).
   daemon: ["web"],
+  // The PGlite tests render a receipt the kernel gave as MCP writes it: what a deletion took of a
+  // receipt sent again is said in its text (replayed-receipt-text.test.ts).
+  "store-pglite": ["server"],
   // The command line's tests render MCP's result samples with both renderers and hold them to
   // the same facts (06-cli §1–2).
   cli: ["server"],

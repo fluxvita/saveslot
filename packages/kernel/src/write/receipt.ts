@@ -1192,15 +1192,18 @@ export async function readReceipt(
     };
     /**
      * What is still told of a contribution whose own block a deletion took: that it awaits, by the
-     * item it went to; and of an undo's write-back, that it took effect otherwise (an undo's parts
-     * either await or are applied). Of any other, nothing.
+     * item it went to; and of a write-back, an undo's or a `take_previous`'s, that it took effect
+     * otherwise (an undo's parts either await or are applied, and a decision's take effect). Of any
+     * other, nothing.
      */
     const takenBlock = (path: string): { status?: FieldResultCode; scope?: "whole" } => {
       if (base !== undefined && itemOf.has(`${base.header.seq}/awaiting`))
         return { status: "awaiting" };
-      return path.startsWith("fields/") && !resolved && head[`ops/${i}/revert`] !== undefined
-        ? { status: "applied" }
-        : {};
+      const writesBack = resolved
+        ? (events[0]?.blocks["target"] as { decision?: string } | undefined)?.decision ===
+          "take_previous"
+        : head[`ops/${i}/revert`] !== undefined;
+      return path.startsWith("fields/") && writesBack ? { status: "applied" } : {};
     };
     const add = (key: string, d: PartDraft, without?: ReadonlySet<TakenKey>) => {
       const r = fieldResult(d, isState, without);
