@@ -188,15 +188,19 @@ const shown = async (t: Target): Promise<(string | undefined)[]> => {
   return out;
 };
 
-const deleteWords = async (text: string): Promise<Any> => {
-  const source = (
-    await rows(
-      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
-       WHERE c.path = 'text' AND c.body LIKE $1`,
-      [`%${JSON.stringify(text)}%`],
-    )
-  )[0]?.["source_id"] as string;
-  const { binding } = await previewDeletion(s.store, { sources: [source] });
+const deleteWords = async (...texts: string[]): Promise<Any> => {
+  const sources: string[] = [];
+  for (const text of texts)
+    sources.push(
+      (
+        await rows(
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+           WHERE c.path = 'text' AND c.body LIKE $1`,
+          [`%${JSON.stringify(text)}%`],
+        )
+      )[0]?.["source_id"] as string,
+    );
+  const { binding } = await previewDeletion(s.store, { sources });
   return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++n}` });
 };
 const execute = (id: string) =>
@@ -575,6 +579,39 @@ describe("other shapes in which a deletion gives a candidate again", () => {
           );
         await sameFromEmpty();
       }
+    },
+    T,
+  );
+
+  it.each([
+    [1, "2"],
+    [2, "3"],
+  ] as const)(
+    "the candidate of index %i taken after the one of index 0 left: the next write is on a row that is there",
+    async (index, amount) => {
+      await fresh();
+      const { row, ver } = await trip();
+      await w({ intent: "revoke", table: "trips", row, ver }, "drop it");
+      for (const x of ["1", "2", "3"])
+        await w({ intent: "update", table: "trips", row, ver, set: { amount: x } }, `it is ${x}`);
+      await execute((await deleteWords("45 for home", "it is 1")).deletion.id);
+      expect((await conflict()).candidates.map((c: Any) => c.index)).toEqual([1, 2]);
+      expect(await decide("take_candidate", index)).toBe("resolved");
+      const taken = await stateOf(row);
+      expect(taken.values.amount).toBe(amount);
+      await w(
+        { intent: "update", table: "trips", row, ver: taken.ver, set: { amount: "9" } },
+        "it is 9",
+      );
+      expect((await stateOf(row)).values.amount).toBe("9");
+      // The write's own record of its target: a row that was there, not one it made.
+      const [target] = await rows(
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+         WHERE e.type = 'write.base' AND c.path = 'target' ORDER BY e.seq DESC LIMIT 1`,
+      );
+      expect(JSON.parse(target?.["body"] as string)).toMatchObject({ row });
+      expect(JSON.parse(target?.["body"] as string)).not.toHaveProperty("created");
+      await sameFromEmpty();
     },
     T,
   );

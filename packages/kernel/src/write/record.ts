@@ -1355,7 +1355,8 @@ export function decodeRecords(
           kind: "take_candidate",
           unit: it.unit,
           candidates,
-          take: it.candidates[tk.candidate]?.event as Seq,
+          // By its index, which it keeps when another leaves the item.
+          take: it.candidates.find((c) => c.index === tk.candidate)?.event as Seq,
           mergeBase: tk.merge_base_op,
           cover: tk.items.map((e) => {
             const { later: _, ...rest } = entryIn(e);
