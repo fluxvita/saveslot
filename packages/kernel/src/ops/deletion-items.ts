@@ -34,6 +34,12 @@ export interface LogItem {
   readonly origin: Seq;
   /** Conflict items: each candidate's block by its index (`candidates/<k>`), as last given. */
   readonly candidates: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
+  /**
+   * By candidate index: every target the item's events gave that candidate, not only those its
+   * last block has: a deletion that took some of them gives the candidate again without them, and
+   * its cancellation puts them back.
+   */
+  readonly candidateHad: ReadonlyMap<number, ReadonlySet<Target>>;
   /** The event each candidate's block is in, by its index. */
   readonly candidateAt: ReadonlyMap<number, Seq>;
   /** Conflict items: the candidates a refresh dropped and none put back since, by index. */
@@ -129,6 +135,7 @@ export function itemsFromLog(
     unit: Unit;
     origin: Seq;
     candidates: Map<number, Readonly<Record<string, unknown>>>;
+    candidateHad: Map<number, Set<Target>>;
     candidateAt: Map<number, Seq>;
     dropped: Set<number>;
     refreshedBy: Set<number>;
@@ -163,6 +170,7 @@ export function itemsFromLog(
         unit: unitIn(t.unit),
         origin: (t.origin_event ?? 0) as Seq,
         candidates: new Map(),
+        candidateHad: new Map(),
         candidateAt: new Map(),
         dropped: new Set(),
         refreshedBy: new Set(),
@@ -178,7 +186,13 @@ export function itemsFromLog(
     for (const [p, b] of Object.entries(e.blocks)) {
       const m = /^candidates\/(\d+)$/.exec(p);
       if (m !== null) {
-        x.candidates.set(Number(m[1]), b as Record<string, unknown>);
+        const k = Number(m[1]);
+        const block = b as Record<string, unknown>;
+        // Another write's candidate under the same index (logs from before 0.5.0) starts anew.
+        const same = x.candidates.get(k)?.["event"] === block["event"];
+        const had = same ? x.candidateHad.get(k) : undefined;
+        x.candidateHad.set(k, new Set([...(had ?? []), ...candidateTargets(block)]));
+        x.candidates.set(k, block);
         x.candidateAt.set(Number(m[1]), e.header.seq);
       }
     }
@@ -203,9 +217,9 @@ export function itemsFromLog(
   };
   for (const x of items.values()) {
     if (x.type === "conflict") {
-      for (const b of x.candidates.values()) {
+      for (const [k, b] of x.candidates) {
         const event = (b as { event: number }).event;
-        for (const target of candidateTargets(b)) put(contributionKey(event, target), x.id);
+        for (const target of x.candidateHad.get(k) ?? []) put(contributionKey(event, target), x.id);
       }
     } else {
       for (const y of [...(written?.items ?? []), ...state.items]) {
@@ -309,13 +323,28 @@ const refOut = (r: ItemRef) =>
     ? { event: r.event, existence: r.k }
     : { event: r.event, field: r.target, k: r.k };
 
-/** A candidate's block re-given on the state after: its items there, what cut them. */
+/** Whether `again` has every target `block` names and others besides. */
+const regained = (
+  block: Readonly<Record<string, unknown>>,
+  again: Readonly<Record<string, unknown>>,
+): boolean => {
+  const now = new Set(candidateTargets(again));
+  const was = candidateTargets(block);
+  return now.size > was.length && was.every((t) => now.has(t));
+};
+
+const hadOf = (x: LogItem, k: number): ReadonlySet<Target> => x.candidateHad.get(k) ?? new Set();
+
+/**
+ * A candidate's block re-given on the state after: its items there on `targets` (every one the
+ * candidate had, `LogItem.candidateHad`), what cut them.
+ */
 function candidateAfter(
   block: Readonly<Record<string, unknown>>,
   state: RowState,
+  targets: ReadonlySet<Target>,
 ): Record<string, unknown> | undefined {
   const event = (block as { event: number }).event;
-  const targets = new Set(candidateTargets(block));
   const mine = state.items.filter(
     (x) => x.event === event && targets.has(x.target) && x.status === "candidate",
   );
@@ -512,8 +541,8 @@ export function itemEventsOf(input: {
     const regiven: Record<string, unknown> = {};
     for (const [k, block] of [...x.candidates].sort(([a], [b]) => a - b)) {
       const event = (block as { event: number }).event;
-      const keys = candidateTargets(block).map((g) => contributionKey(event, g));
-      const again = candidateAfter(block, after);
+      const keys = [...hadOf(x, k)].map((g) => contributionKey(event, g));
+      const again = candidateAfter(block, after, hadOf(x, k));
       if (keys.every((key) => left.has(key)) || again === undefined) {
         dropped.push(k);
         continue;
@@ -526,8 +555,8 @@ export function itemEventsOf(input: {
     const remaining = new Set(
       [...x.candidates]
         .filter(([k]) => !dropped.includes(k))
-        .flatMap(([, b]) =>
-          candidateTargets(b).map((g) => contributionKey((b as { event: number }).event, g)),
+        .flatMap(([k, b]) =>
+          [...hadOf(x, k)].map((g) => contributionKey((b as { event: number }).event, g)),
         ),
     );
     const refs =
@@ -586,7 +615,8 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
  *   superseded, reason `deletion_cancelled`;
  * - an item a deletion superseded whose members are pending again is put back (`restored_items`),
  *   its entries as they were: the state after gives each of its candidates as its blocks do, or
- *   the shape is refused;
+ *   the shape is refused; a candidate that has more of its fields again than its block (the
+ *   deletion that took them cancelled while the item was superseded) is given again whole;
  * - an open item members of which come back is refreshed, `entries_restored` (`entries_deleted`
  *   when some leave too): the candidates dropped whole put back (`restored_candidates`) and given
  *   again by index on the state after, as is a candidate part of which comes back or whose block
@@ -667,7 +697,10 @@ export function cancellationItemEventsOf(input: {
     }
     for (const [k, block] of x.candidates) {
       if (x.dropped.has(k)) continue;
-      const again = candidateAfter(block, after);
+      const again = candidateAfter(block, after, hadOf(x, k));
+      // More of it than its block has: the deletion that took the rest was cancelled while the item
+      // was superseded, when nothing could give it again. The refresh below does.
+      if (again !== undefined && regained(block, again)) continue;
       if (again === undefined || canonicalJson(again) !== canonicalJson(block)) {
         throw notCancelled("restoring an item whose candidates are not as they were", {
           kind: "items_restored",
@@ -730,8 +763,8 @@ export function cancellationItemEventsOf(input: {
     const regiven: Record<string, unknown> = {};
     for (const [k, block] of [...x.candidates].sort(([a], [b]) => a - b)) {
       const event = (block as { event: number }).event;
-      const keys = candidateTargets(block).map((g) => contributionKey(event, g));
-      const again = candidateAfter(block, after);
+      const keys = [...hadOf(x, k)].map((g) => contributionKey(event, g));
+      const again = candidateAfter(block, after, hadOf(x, k));
       const wasDropped = x.dropped.has(k);
       if (wasDropped) {
         // Dropped whole earlier: put back when its members come back.
@@ -750,15 +783,19 @@ export function cancellationItemEventsOf(input: {
       // stands (09 §5.8: a refresh gives again only the candidates it names).
       const at = x.candidateAt.get(k);
       const byCancelled = at !== undefined && input.opOf(at) === input.cancelled;
-      if (byCancelled || keys.some((key) => back.has(key) || left.has(key))) {
+      if (
+        byCancelled ||
+        keys.some((key) => back.has(key) || left.has(key)) ||
+        (restoredNow.has(r.item) && regained(block, again))
+      ) {
         regiven[`candidates/${k}`] = again;
       }
     }
     const remaining = new Set(
       [...x.candidates]
         .filter(([k]) => !dropped.includes(k) && (!x.dropped.has(k) || restored.includes(k)))
-        .flatMap(([, b]) =>
-          candidateTargets(b).map((g) => contributionKey((b as { event: number }).event, g)),
+        .flatMap(([k, b]) =>
+          [...hadOf(x, k)].map((g) => contributionKey((b as { event: number }).event, g)),
         ),
     );
     const refs =
