@@ -70,7 +70,8 @@ type Step =
   | { readonly do: "backup" }
   | { readonly do: "delete"; readonly pick: number }
   | { readonly do: "cancel"; readonly pick: number }
-  | { readonly do: "restore"; readonly pick: number }
+  /** `crash`: the process ended before the high water mark was advanced to the log's end. */
+  | { readonly do: "restore"; readonly pick: number; readonly crash?: boolean }
   | { readonly do: "wait"; readonly hours: number };
 
 const pick = fc.nat({ max: 1000 });
@@ -88,7 +89,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   },
 );
 const steps = fc.array(step, { minLength: 1, maxLength: 6 });
-const restoreStep = fc.record({ do: fc.constant("restore" as const), pick });
+const restoreStep = fc.record({ do: fc.constant("restore" as const), pick, crash: fc.boolean() });
 /** Two or three restores, each after some steps of its own. */
 const history = fc
   .array(fc.tuple(steps, restoreStep), { minLength: 2, maxLength: 3 })
@@ -230,7 +231,7 @@ async function run(todo: readonly Step[]): Promise<Reached> {
         d.withdrawn = true;
       } else {
         const b = backups[s.pick % backups.length] as (typeof backups)[number];
-        await anchor.advanceHighWater(TENANT, (await endOf(store)) as never);
+        if (s.crash !== true) await anchor.advanceHighWater(TENANT, (await endOf(store)) as never);
         await spare.reset();
         await spare.store.write(async (tx) => {
           await insertRows(tx, "log_events", b.events);
@@ -247,6 +248,25 @@ async function run(todo: readonly Step[]): Promise<Reached> {
         await runDueDeletions(live.store, anchor, { tenant: TENANT, now: now() });
         const log = await sentences(live.store);
         const shown = new Set(await read(live.store));
+        // By the text itself, whatever the register says: a deletion due leaves none of it, and what
+        // nobody deleted is there (a `seq` given to two sentences must not take one for the other).
+        const bodies = await live.store.read((tx) =>
+          tx.query<{ body: string }>("SELECT body FROM log_content WHERE body IS NOT NULL"),
+        );
+        for (const [source, text] of textOf) {
+          const x = log.get(source);
+          const d = deletions.get(source);
+          const held = bodies.rows.some((b) => new RegExp(`${text}(?!\\d)`).test(b.body));
+          if (d === undefined && x !== undefined)
+            expect({ text, state: x.state, held, shown: shown.has(text) }).toEqual({
+              text,
+              state: "present",
+              held: true,
+              shown: true,
+            });
+          if (d !== undefined && !d.withdrawn && d.dueAt <= clock)
+            expect({ text, held }).toEqual({ text, held: false });
+        }
         const states = new Map(
           (await anchor.read(TENANT)).deletions.map((e) => [e.deletion as string, e.state]),
         );
@@ -339,6 +359,48 @@ it.each<[string, readonly Step[], Partial<Reached>]>([
   ],
 ])("a deletion %s", async (_, then, want) => {
   expect(await run([...deleted, ...then])).toEqual({ ...NONE, ...want });
+});
+
+/**
+ * After a crash the same `seq` is given to two sentences. `a`, `b`: what is done before the first
+ * restore and after it; `pick`: which sentence is deleted.
+ */
+const say: Step = { do: "say" };
+const save: Step = { do: "backup" };
+const crash = (pick: number): Step => ({ do: "restore", pick, crash: true });
+const before: readonly (readonly Step[])[] = [
+  [],
+  [{ do: "delete", pick: 0 }],
+  [
+    { do: "delete", pick: 0 },
+    { do: "cancel", pick: 0 },
+  ],
+  [
+    { do: "delete", pick: 0 },
+    { do: "cancel", pick: 0 },
+    { do: "delete", pick: 0 },
+  ],
+  [say],
+];
+const families: Record<string, (a: readonly Step[], b: readonly Step[], pick: number) => Step[]> = {
+  "a deletion the older backup lacks, then a sentence with its seq": (a, b, pick) => [
+    ...[say, save, ...a, say, { do: "delete", pick } as const, crash(0)],
+    ...[...b, say, save, say, crash(1)],
+  ],
+  "the same backup twice": (a, b, pick) => [
+    ...[say, save, ...a, say, { do: "delete", pick } as const, ...b, crash(0), crash(0)],
+  ],
+  "an older backup, then the newer one": (a, b, pick) => [
+    ...[say, save, ...a, say, save, crash(0), ...b, say, { do: "delete", pick } as const, crash(1)],
+  ],
+  "an older backup, then the newer one once the deletion is due": (a, b, pick) => [
+    ...[say, save, ...a, say, save, crash(0), ...b, say, { do: "delete", pick } as const],
+    ...[{ do: "wait", hours: 24 } as const, crash(1)],
+  ],
+};
+it.each(Object.entries(families))("after a crash, %s", async (_, of) => {
+  for (const a of before)
+    for (const b of before) for (const pick of [0, 1]) await run(of(a, b, pick));
 });
 
 it.each(SEEDS)(

@@ -68,6 +68,8 @@ export interface DueRun {
     readonly reason: "registry_mismatch" | "error" | "drop_waited";
     readonly error?: unknown;
   }[];
+  /** One was carried out and the high water mark not advanced after it: the last such failure. */
+  readonly highWaterError?: unknown;
 }
 
 /**
@@ -119,6 +121,7 @@ export async function runDueDeletions(
   }
   if (due.length === 0) return { executed, failed };
   const entries = new Map(registry.map((e) => [e.deletion as string, e.state]));
+  let highWater: Pick<DueRun, "highWaterError"> = {};
   for (const d of due) {
     const state = entries.get(d.id);
     // Its confirmation committed, its entry not yet moved to pending by the process that confirmed
@@ -134,7 +137,15 @@ export async function runDueDeletions(
       if (await stillPending(store, d.id)) failed.push({ id: d.id, reason: "registry_mismatch" });
       continue;
     }
-    const run = { tenant: input.tenant, id: d.id, now: input.now, ifDueBy: input.now };
+    const run = {
+      tenant: input.tenant,
+      id: d.id,
+      now: input.now,
+      ifDueBy: input.now,
+      onHighWaterError: (e: unknown) => {
+        highWater = { highWaterError: e };
+      },
+    };
     try {
       if (d.kind === "slot") {
         const r = await executeSlotDeletion(store, anchor, run);
@@ -148,7 +159,7 @@ export async function runDueDeletions(
       failed.push({ id: d.id, reason: "error", error });
     }
   }
-  return { executed, failed };
+  return { executed, failed, ...highWater };
 }
 
 /**

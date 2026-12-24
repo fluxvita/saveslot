@@ -301,6 +301,7 @@ describe("restoreTenant", () => {
         beginRestore: anchor.beginRestore.bind(anchor),
         putDeletion: anchor.putDeletion.bind(anchor),
         putPrincipal: anchor.putPrincipal.bind(anchor),
+        advanceHighWater: anchor.advanceHighWater.bind(anchor),
         endRestore: async () => {
           throw new Error("crash before step 5");
         },
@@ -317,12 +318,13 @@ describe("restoreTenant", () => {
         resumed: true,
         eventWasThere: true,
         restoreCount: 1,
-        restoredSeq: 10,
+        // After the largest `seq` the register names (12), not the high water mark (9).
+        restoredSeq: 13,
         deletions: { marked: [entry.deletion] },
       });
       expect(await restoredEvents()).toHaveLength(1);
       const a = await anchor.read(TENANT);
-      expect([a.restoreInProgress, a.restoreCount, a.highWater]).toEqual([undefined, 1, 10]);
+      expect([a.restoreInProgress, a.restoreCount, a.highWater]).toEqual([undefined, 1, 13]);
       expect(a.deletions).toEqual(marked.deletions);
     },
     T,

@@ -1029,6 +1029,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
+        onHighWaterError: (e) => say("high_water_not_advanced", { code: codeOf(e) }),
         onRequestsCleanupFailed: requestsCleanupFailed,
       });
       if (!r.ok) {
@@ -1064,6 +1065,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
+        onHighWaterError: (e) => say("high_water_not_advanced", { code: codeOf(e) }),
         onRequestsCleanupFailed: requestsCleanupFailed,
       });
       if (stopping !== undefined) {
@@ -1261,6 +1263,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           (r) => {
             executing = false;
             for (const f of r.failed) deferred(f.id, f.reason);
+            if ("highWaterError" in r)
+              say("high_water_not_advanced", { code: codeOf(r.highWaterError) });
             void residue.afterDue(t.tenant, r);
             if (r.executed.length > 0) workOutLeftInEntries();
           },

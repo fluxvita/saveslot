@@ -483,7 +483,7 @@
 | `restore_id` | 这次恢复的 ID，恢复流程靠它判断这条事件是否已经追加过 |
 | `restore_count` | 恢复之后的租户恢复次数（恢复前的值加 1）。对外的 `ver`、事项版本、句柄里的第二个数就是它 |
 | `restored_to` | 恢复出的日志里最后一条事件的 `seq` |
-| `high_water` | 恢复时锚点存储记下的 `seq` 高水位。本事件的 `seq` = max（`restored_to`，`high_water`）+ 1 |
+| `high_water` | 恢复时锚点存储记下的 `seq` 高水位；当时删除登记里出现过的最大 `seq` 更大时，是那个值。本事件的 `seq` = max（`restored_to`，`high_water`）+ 1 |
 
 没有内容块。`verify` 据此认可 `restored_to` 与本事件之间的 `seq` 空档。`restored_to` 也是判定恢复之前发出的 `ver` 时用的恢复点（[`04-contract.md`](04-contract.md) 第 15 节）。
 
@@ -1475,7 +1475,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `due_at` | 宽限期到期时刻 |
 | `sources` | 被删的源数据（`source.recorded` 的 `seq`）。整个 slot 的删除为空数组 |
 | `upto` | 只在整个 slot 的删除里有：位置的序号上限（`seq`），见「整个 slot 的删除」 |
-| `origin` | `request` / `restored_unconfirmed`（登记里有、恢复出的日志里没有，重新生成并给新的宽限期）/ `restored_pending`（登记待执行，沿用原到期时刻）/ `restored_executed`（登记已执行，`due_at` 即本事件的 `at`，墓碑由同一次恢复追加：紧接在本事件之后，或者排在这次恢复在它这一组的行上补的其他确认与撤回之后；整个 slot 的删除，墓碑紧接着、在同一事务里） |
+| `origin` | `request` / `restored_unconfirmed`（登记里有、恢复出的日志里没有，重新生成并给新的宽限期；源数据只凭 `seq` 找到的也是，03-deletion「源数据按 ID 认」）/ `restored_pending`（登记待执行，沿用原到期时刻）/ `restored_executed`（登记已执行，`due_at` 即本事件的 `at`，墓碑由同一次恢复追加：紧接在本事件之后，或者排在这次恢复在它这一组的行上补的其他确认与撤回之后；整个 slot 的删除，墓碑紧接着、在同一事务里） |
 
 `results/<k>/target` 的 `outcome`：`deleted`（整行删除）/ `kept_fields_cleared`（保留，部分字段变空）/ `fields_reverted`（部分字段回到更早的值）/ `resegmented`（状态类表重新分段）/ `sources_changed`（取值没变，这一行因为给出者、判定结果或给出它们的块被重新给出而列出：例如只换了给出它的贡献；给出空洞的撤销被重新解析、空洞仍在原处；或某一项只是被原样重述）。
 

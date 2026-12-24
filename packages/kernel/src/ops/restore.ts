@@ -36,6 +36,7 @@ import {
   reapplyConnectionState,
 } from "./connection-state.ts";
 import { OpsError, RestoreRefusal } from "./errors.ts";
+import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
@@ -240,7 +241,7 @@ async function runFlow(
   // refused, in other orders live could have had: a confirmation or withdrawal this version refuses
   // in every order tried stops the restore here, before anything is written, not halfway through
   // it. Step 4 then appends in the order found.
-  const trial = await trialDeletions({ ...o, asOf });
+  const trial = await trialDeletions({ ...o, asOf, begun: begun !== undefined });
   if (!trial.accepted) {
     const refused = trial.refused;
     const search = { tried: trial.tried, bound: trial.bound, limit: trial.limit };
@@ -311,7 +312,7 @@ async function runFlow(
             restore_id: restore as `rs_${string}`,
             restore_count: a.restoreCount,
             restored_to: tail.seq,
-            high_water: a.highWater,
+            high_water: restoredHighWater(a),
             blocks: {},
           },
         ],
@@ -323,6 +324,9 @@ async function runFlow(
     event = await restoredEventOf(o.store, restore);
     if (event === undefined) throw new OpsError("internal", "tenant.restored was not appended");
   }
+  // Before the register changes: step 4 writes the restored log's own `seq`s over larger ones, which
+  // a run stopped after that and taken up on another backup would no longer find there.
+  await o.anchor.advanceHighWater(o.tenant, event.seq as Seq);
 
   // Step 3.
   const reapplied = await o.store.write((tx) =>

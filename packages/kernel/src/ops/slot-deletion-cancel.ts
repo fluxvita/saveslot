@@ -32,6 +32,7 @@ import { WriteError } from "../write/errors.ts";
 import { requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
+import { type AfterCommit, advanceToEnd } from "./high-water.ts";
 import { residueStatus } from "./purge-residue.ts";
 import { isUser, itemTypes } from "./slot-deletion.ts";
 
@@ -328,6 +329,7 @@ export async function cancelSlotDeletion(
   anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly deletion: string },
+  o: AfterCommit = {},
 ): Promise<SlotDeletionCancelReceipt> {
   const { receipt, cancelled, seq, restores } = await store.write(async (tx) => {
     // 1. The session, before the ID is looked up.
@@ -379,6 +381,7 @@ export async function cancelSlotDeletion(
     } catch {
       // Normal opening's reconciliation moves pending to cancelled (the log has the event).
     }
+    await advanceToEnd(store, anchor, ctx.tenant as TenantId, o);
   }
   return noteEffect(receipt, {
     effect: cancelled !== undefined ? "appended" : "replayed",

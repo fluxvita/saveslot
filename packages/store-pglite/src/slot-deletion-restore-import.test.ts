@@ -355,6 +355,36 @@ describe("whether the restored log has a slot", () => {
   );
 });
 
+describe("a register of a release before 0.6.0, without source IDs", () => {
+  it(
+    "a whole slot's deletion is recognized by its slot, and carries out the deletion it lists: no grace period for either",
+    async () => {
+      await note("diary.notes", "tea", "tea at the station");
+      await note("home.lunches", "soup", "soup at noon");
+      const diary = await slotId("diary");
+      const b = await backup();
+      const p = await privacy("tea at the station");
+      const w = await whole("diary");
+      for (const id of [p, w]) {
+        const { sourceIds: _, ...old } = await entryOf(id);
+        await anchor.putDeletion(TENANT as never, { ...old, state: "executed" } as never);
+      }
+      const store = await putBack(b);
+      const r = await restore(store);
+      expect([...r.deletions.executed].sort()).toEqual([p, w].sort());
+      expect(r.deletions.confirmed).toEqual([]);
+      expect([(await entryOf(p)).state, (await entryOf(w)).state]).toEqual([
+        "executed",
+        "executed",
+      ]);
+      expect(await rows(store, "SELECT id FROM slots WHERE id = $1", [diary])).toEqual([]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+});
+
 describe("each row of the table, restored from a backup", () => {
   /** Two notes with the same `what` (an open item), and one said: the diary as backed up. */
   const written = async () => {

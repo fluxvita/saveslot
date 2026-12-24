@@ -47,6 +47,8 @@ export interface ResolveHooks {
    * (./deletion-cancel.ts). Without it, resolving a `deletion` item is `internal`.
    */
   readonly anchor?: AnchorStore;
+  /** A cancellation's: told when the high water mark could not be advanced after it (`AfterCommit`). */
+  readonly onHighWaterError?: (error: unknown) => void;
   /**
    * The caller takes no decision in the item's `user_session_only` (the web viewer's session,
    * 13-web-viewer/02-sessions §3): one is refused with the error this gives. Judged in the
@@ -69,7 +71,7 @@ export async function resolve(
   // A `deletion` item (its ID the deletion's): ./deletion-cancel.ts.
   const named = normalizeResolve(params);
   if (named.ok && (await store.read((tx) => isDeletion(tx, named.request.id)))) {
-    return resolveDeletion(store, ctx, named.request, hooks.anchor);
+    return resolveDeletion(store, ctx, named.request, hooks);
   }
   const reads = readBufferOf(store);
   // The item's detail a mismatch gives, read in the write's transaction: recorded once that
@@ -171,7 +173,7 @@ async function resolveDeletion(
   store: TenantStore,
   ctx: OpsContext,
   req: NormalizedResolve,
-  anchor: AnchorStore | undefined,
+  { anchor, onHighWaterError }: ResolveHooks,
 ): Promise<ResolveReceipt> {
   // Not visible: not_found before anything else (04-contract `resolve` step 1), so that what the
   // request carries tells nothing of a deletion the caller does not see.
@@ -200,7 +202,16 @@ async function resolveDeletion(
     });
   }
   const task = req.task ?? ctx.task;
-  return cancelDeletion(store, anchor, { ...ctx, task }, { id: req.id, request: req.requestKey });
+  return cancelDeletion(
+    store,
+    anchor,
+    { ...ctx, task },
+    {
+      id: req.id,
+      request: req.requestKey,
+      onHighWaterError,
+    },
+  );
 }
 
 /**

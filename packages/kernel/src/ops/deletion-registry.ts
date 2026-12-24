@@ -34,6 +34,7 @@ import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
 import { correctConnectionState } from "./connection-state.ts";
+import { allIdsKnown, idsFromConfirmation, sourceIdsOf } from "./deleted-sources.ts";
 import {
   checkedAtRestore,
   deletedSlotsOf,
@@ -148,6 +149,7 @@ export async function entryFromLog(
     dueAt: d.dueAt as DeletionEntry["dueAt"],
     confirmedSeq: d.confirmedSeq,
     sources: [...(target?.sources ?? [])],
+    ...(d.kind === "slot" ? {} : await sourceIdsOf(tx, target?.sources ?? [])),
     positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
   };
   if (d.kind !== "slot") return entry;
@@ -356,8 +358,28 @@ export async function reconcileDeletionRegistry(o: {
   return o.store.write(async (tx) => {
     const r = await reconcileRegistryIn(tx, o.anchor, o.tenant);
     if (r.kind !== "agrees") return r;
+    await addSourceIds(tx, o.anchor, o.tenant);
     return { ...r, connections: await correctConnectionState(tx, o.anchor, o.tenant) };
   });
+}
+
+/**
+ * The IDs of the sources of entries an earlier release wrote, from their confirmations in the log
+ * (03-deletion «Source data is recognized by its ID»), on opening: from then on another timeline's
+ * log is read by them. One whose confirmation the log has not, or a restore made, stays without.
+ */
+async function addSourceIds(tx: ReadTx, anchor: AnchorStore, tenant: TenantId): Promise<void> {
+  const without = (await anchor.read(tenant)).deletions.filter(
+    (e) => (e.kind as string) !== "slot" && !allIdsKnown(e),
+  );
+  if (without.length === 0) return;
+  const at = new Map((await loggedDeletions(tx)).map((d) => [d.id, d.confirmedSeq]));
+  for (const e of without) {
+    const confirmed = at.get(e.deletion);
+    if (confirmed === undefined) continue;
+    const ids = await idsFromConfirmation(tx, e, confirmed);
+    if (ids !== undefined) await anchor.putDeletion(tenant, { ...e, ...ids });
+  }
 }
 
 /**

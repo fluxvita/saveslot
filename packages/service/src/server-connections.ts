@@ -88,7 +88,7 @@ export async function revokeServerConnection(o: {
   readonly ctx: OpsContext;
   readonly id: ConnectionId;
   /** Told when the high water mark was not advanced after the revocation committed. */
-  readonly onHighWaterError?: (error: unknown) => void;
+  readonly onHighWaterError?: ((error: unknown) => void) | undefined;
 }): Promise<ConnectionRecord> {
   const connection = await revokeConnection(
     o.store,

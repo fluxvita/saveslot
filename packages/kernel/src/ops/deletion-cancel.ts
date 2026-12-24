@@ -75,6 +75,7 @@ import {
   itemsFromLog,
 } from "./deletion-items.ts";
 import { refuseRowShapes } from "./deletion-plan.ts";
+import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
 
 /** The receipt's `cancelled` (04-contract-types `ResolveReceipt.cancelled`). */
@@ -896,6 +897,8 @@ export async function cancelDeletion(
       readonly idempotencyKey?: string;
       readonly fingerprint?: string;
     };
+    /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
+    readonly onHighWaterError?: ((error: unknown) => void) | undefined;
   },
 ): Promise<CancelReceipt> {
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, input.request);
@@ -986,6 +989,7 @@ export async function cancelDeletion(
     } catch {
       // Normal opening's reconciliation moves pending to cancelled (the log has the event).
     }
+    await advanceToEnd(store, anchor, ctx.tenant as TenantId, input);
   }
   return noteEffect(receipt, effect);
 }

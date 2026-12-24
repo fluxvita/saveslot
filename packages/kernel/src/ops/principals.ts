@@ -40,6 +40,7 @@ import type { AnchorStore, PrincipalEntry, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
+import { type AfterCommit, advanceTo } from "./high-water.ts";
 import { newConnectionId } from "./ids.ts";
 import { begin, sameTenant } from "./management.ts";
 
@@ -353,43 +354,8 @@ export async function changeConnectionSlots(
     committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
-  await advanceAfterCommit(anchor, ctx, committed, o);
+  await advanceTo(anchor, ctx.tenant as TenantId, committed, o);
   return out;
-}
-
-/** What a revocation or a range change tells its caller after it has committed. */
-export interface AfterCommit {
-  /**
-   * Told when the high water mark could not be advanced after the commit (the change stands; the
-   * tenant's close advances it), for the host to report as it reports the close's failure to.
-   */
-  readonly onHighWaterError?: (error: unknown) => void;
-}
-
-/**
- * Once a revocation or a range change commits, the high water mark goes up to its seq (02 §8): a
- * backup older than the change then fails the high water check on opening, so the opening's
- * correction never reads a log that went back past it as a change that did not commit. Left to
- * the tenant's close when this fails, and reported (`onHighWaterError`): the change has committed
- * either way.
- */
-async function advanceAfterCommit(
-  anchor: AnchorStore,
-  ctx: OpsContext,
-  seq: Seq | undefined,
-  o: AfterCommit,
-): Promise<void> {
-  if (seq === undefined) return;
-  try {
-    await anchor.advanceHighWater(ctx.tenant as TenantId, seq);
-  } catch (e) {
-    // The close advances it to the committed tail.
-    try {
-      o.onHighWaterError?.(e);
-    } catch {
-      // A report that fails is not the change's failure.
-    }
-  }
 }
 
 /** A connection's state as the anchor store keeps it (`slots` ascending; absent: all). */
@@ -481,7 +447,7 @@ export async function revokeConnection(
     committed = seq;
     return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
   });
-  await advanceAfterCommit(anchor, ctx, committed, o);
+  await advanceTo(anchor, ctx.tenant as TenantId, committed, o);
   return out;
 }
 
