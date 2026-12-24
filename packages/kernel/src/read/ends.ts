@@ -31,6 +31,12 @@ export interface CellEnds {
   /** A cell a deletion's results gave, no contribution: its ends are its own bounds. */
   readonly own?: boolean;
   /**
+   * With `own`: whether a block of those results has the bound itself. One that has not says
+   * nothing of the day as long as it is kept; listed, it still counts as withheld.
+   */
+  readonly own_from?: boolean | null;
+  readonly own_to?: boolean | null;
+  /**
    * Not a cell: existence a write-back restored, which has none (store/readable-content.ts
    * `restoredExistence`). Its ends are its interval, resolved; it votes only where a revoke cell
    * meets P with an end it does not state (`restoreVotes`).
@@ -77,7 +83,10 @@ function withheld(c: EndCell, side: "from" | "to"): boolean {
 function endsAt(c: EndCell, side: "from" | "to", p: string | null): boolean {
   const e = c.ends;
   if (e === null || e === undefined) return false;
-  if (e.own === true) return side === "to" ? c.vt === p : p !== null && c.vf === p;
+  if (e.own === true) {
+    if (!e.listed && (side === "to" ? e.own_to : e.own_from) !== true) return false;
+    return side === "to" ? c.vt === p : p !== null && c.vf === p;
+  }
   if (side === "to") return p === null ? (e.to ?? null) === null : e.to === p;
   return p !== null && e.from === p;
 }
