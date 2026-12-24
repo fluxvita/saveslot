@@ -8,6 +8,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import type {
   Actor,
+  DeleteConfirm,
   FieldName,
   Instant,
   ItemId,
@@ -198,8 +199,18 @@ export interface ErrorDetails {
   expires_at?: Instant;
 
   // preview_outdated
-  /** The new `deletion_preview` result, of the kind the handle's preview was (with a new `dc_`). */
-  preview?: DeletionPreviewResult | SlotDeletionPreviewResult;
+  /**
+   * The new `deletion_preview` result, of the kind the handle's preview was, without its handle:
+   * the new `dc_` and its expiry are beside it, `confirm` and `confirm_expires_at`.
+   */
+  preview?:
+    | Omit<DeletionPreviewResult, "confirm" | "confirm_expires_at">
+    | Omit<SlotDeletionPreviewResult, "confirm" | "confirm_expires_at">;
+  /** The new preview's handle; given exactly when `preview` is. */
+  confirm?: DeleteConfirm;
+  confirm_expires_at?: Instant;
+  /** Instead of the three: the error the deletion would be refused with now; no new preview. */
+  preview_refused?: { code: ErrorCode; reason?: ErrorReason } & ErrorDetails;
 
   // partially_shown (04-contract «Replacing a text value the caller was shown only in part»), with
   // `target`

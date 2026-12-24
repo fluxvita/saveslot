@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DeleteConfirm, ErrorDetails } from "@fluxvita/saveslot-contract";
 import {
   type AnchorStore,
   createOpsContext,
@@ -14,7 +15,7 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import type { Principal } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
@@ -177,6 +178,109 @@ describe("deletion_preview: grace_until", () => {
       expect(e?.code).toBe("preview_outdated");
       expect(e.detail.confirm).not.toBe(first.confirm);
       expect(e.detail.preview.grace_until).toBe(graceFrom(t));
+    },
+    T,
+  );
+});
+
+describe("preview_outdated: what it carries, as 04-contract-types §9 and `ErrorDetails` say", () => {
+  type Preview = NonNullable<ErrorDetails["preview"]>;
+  const HANDLE = ["confirm", "confirm_expires_at"];
+  let at = 60_000;
+  const next = () => {
+    at += 1_000;
+    return later(at);
+  };
+  const add = (b: string, text: string) =>
+    run(
+      "write",
+      {
+        sv: 1,
+        evidence: [{ kind: "user_message", text }],
+        ops: [{ intent: "insert", table: "ledger.rows", set: { b } }],
+      },
+      next(),
+    );
+  /** The one source recorded so far. */
+  const source = async () =>
+    (await store.read((tx) => tx.query<{ source_id: string }>("SELECT source_id FROM sources")))
+      .rows[0]?.source_id as string;
+  const refused = async (operation: "deletion_preview" | "delete", confirm: string) => {
+    const e = await run(operation, { confirm }, next()).then(
+      () => undefined,
+      (x: Any) => x,
+    );
+    expect(e?.code).toBe("preview_outdated");
+    return e.detail as ErrorDetails;
+  };
+
+  it("the types: the handle beside the preview, not in it", () => {
+    expectTypeOf<Preview>().not.toHaveProperty("confirm");
+    expectTypeOf<Preview>().not.toHaveProperty("confirm_expires_at");
+    expectTypeOf<ErrorDetails["confirm"]>().toEqualTypeOf<DeleteConfirm | undefined>();
+    expectTypeOf<ErrorDetails["confirm_expires_at"]>().toEqualTypeOf<string | undefined>();
+  });
+
+  for (const kind of ["privacy", "slot"] as const)
+    it(
+      `${kind}: the new preview without its handle, the new handle beside it, which confirms`,
+      async () => {
+        const w = await add("7", "it was 7");
+        const slot = (await run("catalog", {}, next())).slots[0].slot_id as string;
+        const params =
+          kind === "slot" ? { kind, slot_id: slot } : { kind, sources: [await source()] };
+        const first = await run("deletion_preview", params, next());
+        const op = w.ops[0];
+        await run(
+          "write",
+          {
+            sv: 1,
+            ops: [
+              {
+                intent: "update",
+                table: "ledger.rows",
+                row: op.target.row,
+                ver: op.ver,
+                set: { c: "x" },
+              },
+            ],
+          },
+          next(),
+        );
+        for (const operation of ["deletion_preview", "delete"] as const) {
+          const d = await refused(operation, first.confirm);
+          expect(Object.keys(d).sort()).toEqual(["confirm", "confirm_expires_at", "preview"]);
+          expect(d.confirm).toMatch(/^dc_/);
+          expect(d.confirm).not.toBe(first.confirm);
+          expect(Date.parse(d.confirm_expires_at as string)).toBeGreaterThan(Date.parse(later(at)));
+          // Every other field of a preview's result, and no handle.
+          expect(Object.keys(d.preview as object).sort()).toEqual(
+            Object.keys(first)
+              .filter((k) => !HANDLE.includes(k))
+              .sort(),
+          );
+          if (operation === "delete") {
+            const done = await run("delete", { confirm: d.confirm }, next());
+            expect(done.deletion.id).toMatch(/^pi_/);
+          }
+        }
+      },
+      T,
+    );
+
+  it(
+    "refused now: preview_refused, the error itself, and none of the three",
+    async () => {
+      await add("7", "it was 7");
+      const params = { kind: "privacy", sources: [await source()] };
+      const first = await run("deletion_preview", params, next());
+      const second = await run("deletion_preview", params, next());
+      await run("delete", { confirm: second.confirm }, next());
+      for (const operation of ["deletion_preview", "delete"] as const) {
+        const d = await refused(operation, first.confirm);
+        expect(Object.keys(d)).toEqual(["preview_refused"]);
+        expect(d.preview_refused).toMatchObject({ code: "not_found", reason: "source" });
+      }
     },
     T,
   );
