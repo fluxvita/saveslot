@@ -31,7 +31,10 @@ import {
 } from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ACTIVITY_LOCK } from "./activity-hub.ts";
+import { EVALUATION_CHANNEL } from "./evaluation-share.ts";
 import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
+import { USER } from "./mock/fixtures.ts";
 import {
   appendMockActivity,
   createMockStore,
@@ -344,6 +347,57 @@ describe("the activity hub in a browser", () => {
     T,
   );
 
+  /** What a page was sent over the browser's channels, as it arrived: its own messages too. */
+  interface Heard {
+    /** When, by the page's clock. */
+    at: number;
+    /** Entries of the long poll, by `seq`. */
+    entries: number[];
+    /** A restore. */
+    restored: boolean;
+    /** An evaluation made: its parameters (`paramsKey`) and when it was sent. */
+    evaluation?: { params: string; startedAt: number };
+  }
+  /** Each page opened in the context keeps what it is sent (`heard`), of either user. */
+  const listen = (context: BrowserContext) =>
+    context.addInitScript(
+      (names) => {
+        const all: Heard[] = [];
+        window.__heard = all;
+        window.__heardOn = names.map((name) => {
+          const channel = new window.BroadcastChannel(name);
+          // biome-ignore lint/suspicious/noExplicitAny: either channel's message
+          channel.onmessage = ({ data }: { data: any }) =>
+            all.push({
+              at: Date.now(),
+              entries: (data.entries ?? []).map((e: { seq: number }) => e.seq),
+              restored: data.t === "restored",
+              ...(data.evaluation === undefined
+                ? {}
+                : { evaluation: { params: data.params, startedAt: data.startedAt } }),
+            });
+          return channel;
+        });
+      },
+      [USER.id, OTHER_USER].flatMap((id) => [
+        `${ACTIVITY_LOCK}:${id}`,
+        `${EVALUATION_CHANNEL}:${id}`,
+      ]),
+    );
+  const heardOf = (page: Page) => page.evaluate(() => window.__heard) as Promise<Heard[]>;
+  /**
+   * Each page has been sent such a message. What a page does next depends on it, so a case waits for
+   * this, and not for a time, before it moves the clocks or lets a held answer go.
+   */
+  const heard = async (pages: Page[], what: string, ok: (h: Heard) => boolean) => {
+    for (const [i, page] of pages.entries())
+      await until(
+        `page ${i} sent ${what}`,
+        () => heardOf(page),
+        (all) => all.some(ok),
+      );
+  };
+
   /** Opens the mock's Artifact in a new page of the context, and waits for its first evaluation. */
   const openArtifact = async (context: BrowserContext, errors: string[], preset = "") => {
     const page = await context.newPage();
@@ -380,6 +434,53 @@ describe("the activity hub in a browser", () => {
       const appStore = scenario.store;
       const context = await (browser as Browser).newContext(ENGLISH);
       await context.clock.install();
+      await listen(context);
+      let held: Array<() => void> = [];
+      let holding = false;
+      await context.route(/\/evaluate$/, async (route) => {
+        if (holding) await new Promise<void>((go) => held.push(go));
+        await route.continue();
+      });
+      /**
+       * The write `seq` is evaluated: sent to every page before the clocks move, and the first
+       * evaluations answered only once every page is past its 2 seconds, so each has found whether
+       * another evaluates. A page counts from when it was sent the write; answered sooner, an
+       * evaluation could be over before the last page's turn, its result still on the way.
+       */
+      const evaluated = async (seq: number) => {
+        const isWrite = (h: Heard) => h.entries.includes(seq);
+        await heard(context.pages(), "the write", isWrite);
+        holding = true;
+        await context.clock.runFor(1_000);
+        await until(
+          "an evaluation for each set of parameters",
+          () => held.length,
+          (n) => n >= 2,
+        );
+        for (const [i, page] of context.pages().entries()) {
+          const at = (await heardOf(page)).find(isWrite)?.at ?? Number.NaN;
+          await until(
+            `page ${i} past its 2 seconds`,
+            () => page.evaluate(() => Date.now()) as Promise<number>,
+            (now) => now >= at + 2_100,
+          );
+        }
+        holding = false;
+        for (const go of held) go();
+        held = [];
+      };
+      /**
+       * Each of these pages shows the evaluation of the data as of that day. Only then do the clocks
+       * run on: a page not yet sent the result looks again after a second, and would evaluate.
+       */
+      const allShow = async (pages: Page[], day: string) => {
+        for (const [i, page] of pages.entries())
+          await until(
+            `page ${i} shows the data as of ${day}`,
+            () => asOf(page),
+            (t) => t?.startsWith(`Data as of ${day}`) === true,
+          );
+      };
       const errors: string[] = [];
       const same = [
         await openArtifact(context, errors),
@@ -394,7 +495,6 @@ describe("the activity hub in a browser", () => {
       );
       const background = same[1] as Page;
       await setHidden(background, true);
-      const before = await Promise.all(same.map(asOf));
       evaluations.length = 0;
       bodies.length = 0;
 
@@ -404,29 +504,16 @@ describe("the activity hub in a browser", () => {
       appendMockActivity(appStore, {
         slot_id: SLOT,
         tables: [{ table_id: TABLE }],
-        at: "2026-12-20T03:04:05.000Z",
+        at: "2026-12-20T12:00:00.000Z",
       });
-      await until(
-        "the poll heard the write",
-        () => appStore.activity.calls.at(-1),
-        (c) => c?.includes("after=101") === true,
-      );
-      // Given to every page over the channel before their clocks move.
-      await new Promise((r) => setTimeout(r, 300));
-      await context.clock.runFor(3_000);
+      await evaluated(101);
       // One for the three pages with the default, one for the page with another period.
       await until(
         "the evaluations",
         () => evaluations.length,
         (n) => n >= 2,
       );
-      for (const [i, page] of same.entries())
-        await until(
-          `page ${i} shows the new evaluation`,
-          () => asOf(page),
-          (t) => t !== before[i],
-        );
-      expect(new Set(await Promise.all(same.map(asOf))).size).toBe(1);
+      await allShow(same, "Dec 20");
       await context.clock.runFor(120_000);
       await setHidden(background, false);
       await context.clock.runFor(60_000);
@@ -442,19 +529,18 @@ describe("the activity hub in a browser", () => {
         () => appStore.activity.waiting,
         (n) => n === 1,
       );
-      appendMockActivity(appStore, { slot_id: SLOT, tables: [{ table_id: TABLE }] });
-      await until(
-        "the poll heard the second write",
-        () => appStore.activity.calls.at(-1),
-        (c) => c?.includes("after=102") === true,
-      );
-      await new Promise((r) => setTimeout(r, 300));
-      await context.clock.runFor(3_000);
+      appendMockActivity(appStore, {
+        slot_id: SLOT,
+        tables: [{ table_id: TABLE }],
+        at: "2026-12-21T12:00:00.000Z",
+      });
+      await evaluated(102);
       await until(
         "one more evaluation for each",
         () => evaluations.length,
         (n) => n >= 4,
       );
+      await allShow(same, "Dec 21");
       await context.clock.runFor(60_000);
       expect(evaluations).toHaveLength(4);
       for (const i of [2, 3])
@@ -525,6 +611,7 @@ describe("the activity hub in a browser", () => {
     (a.spec as Record<string, unknown>)["title"] = title;
   };
   const title = (page: Page) => page.locator(".wv-detail-title").textContent();
+  /** Time for a request that must not come: never for something a case then relies on. */
   const settle = () => new Promise((r) => setTimeout(r, 300));
   const readings = (url: URL) => url.pathname === `/web/artifacts/${ARTIFACT}`;
   /** One page on the Artifact, polling, its opening evaluation more than 30 seconds ago. */
@@ -532,6 +619,7 @@ describe("the activity hub in a browser", () => {
     Object.assign(scenario, { mode, store: createMockStore() });
     const context = await (browser as Browser).newContext(ENGLISH);
     await context.clock.install();
+    await listen(context);
     const errors: string[] = [];
     const page = await openArtifact(context, errors);
     await until(
@@ -544,15 +632,24 @@ describe("the activity hub in a browser", () => {
     bodies.length = 0;
     return { context, page, errors };
   };
-  const writeHeard = async (sc: MockScenario = scenario) => {
+  /** A write in the Artifact's slot, sent to every page. */
+  const writeHeard = async (context: BrowserContext, sc: MockScenario = scenario) => {
     const store = sc.store as NonNullable<MockScenario["store"]>;
     const e = appendMockActivity(store, { slot_id: SLOT, tables: [{ table_id: TABLE }] });
-    await until(
-      "the write heard",
-      () => store.activity.calls.at(-1),
-      (c) => c?.includes(`after=${e.seq}`) === true,
-    );
-    await settle();
+    await heard(context.pages(), "the write", (h) => h.entries.includes(e.seq));
+  };
+  /** A restore, sent to every page. */
+  const restoreHeard = async (context: BrowserContext) => {
+    const restores = async (page: Page) => (await heardOf(page)).filter((h) => h.restored).length;
+    const pages = context.pages();
+    const before = await Promise.all(pages.map(restores));
+    restoreMockActivity(scenario.store as NonNullable<MockScenario["store"]>);
+    for (const [i, page] of pages.entries())
+      await until(
+        `page ${i} sent the restore`,
+        () => restores(page),
+        (n) => n > (before[i] ?? 0),
+      );
   };
 
   it(
@@ -567,8 +664,7 @@ describe("the activity hub in a browser", () => {
         const a = artifactIn(scenario);
         rename(a, name, by);
         if (a.evaluation !== undefined) a.evaluation.etag = `restored${by}`;
-        restoreMockActivity(scenario.store as NonNullable<MockScenario["store"]>);
-        await settle();
+        await restoreHeard(context);
         await context.clock.runFor(35_000);
         await until(
           name,
@@ -596,14 +692,13 @@ describe("the activity hub in a browser", () => {
           body: JSON.stringify({ error: { code: "unavailable", message: "x" } }),
         });
       });
-      await writeHeard();
+      await writeHeard(context);
       await context.clock.runFor(3_000);
       await until(
         "the failure",
         () => failed,
         (n) => n === 1,
       );
-      await settle();
       await context.clock.runFor(31_000);
       await until(
         "read again",
@@ -625,7 +720,7 @@ describe("the activity hub in a browser", () => {
         await route.fulfill({ response });
       });
       await context.clock.runFor(35_000);
-      await writeHeard();
+      await writeHeard(context);
       await context.clock.runFor(3_000);
       await until(
         "the reading held",
@@ -634,7 +729,11 @@ describe("the activity hub in a browser", () => {
       );
       const select = page.locator("select.wv-param-select").first();
       await select.selectOption("last_month");
-      await settle();
+      await heard(
+        [page],
+        "the choice's evaluation",
+        (h) => h.evaluation?.params.includes("last_month") === true,
+      );
       release();
       await until(
         "the third name",
@@ -670,7 +769,7 @@ describe("the activity hub in a browser", () => {
         } else patches.push(route.request().postData() ?? "");
         await route.continue();
       });
-      await writeHeard();
+      await writeHeard(context);
       await context.clock.runFor(3_000);
       await until(
         "the reading held",
@@ -686,13 +785,10 @@ describe("the activity hub in a browser", () => {
         () => title(page),
         (t) => t === "Renamed by another client",
       );
+      const answered = page.waitForResponse((res) => res.request().method() === "PATCH");
       await page.locator(".wv-drawer .wv-btn-primary").last().click();
-      await until(
-        "the change sent",
-        () => patches.length,
-        (n) => n === 1,
-      );
-      await settle();
+      expect((await answered).status()).toBe(409);
+      expect(patches).toHaveLength(1);
       expect(JSON.parse(patches[0] ?? "")).toMatchObject({ base_rev: base });
       expect((a.spec as Record<string, unknown>)["title"]).toBe("Renamed by another client");
       await context.close();
@@ -707,7 +803,11 @@ describe("the activity hub in a browser", () => {
       const { context, page } = await ready();
       const select = page.locator("select.wv-param-select").first();
       await select.selectOption("last_month");
-      await settle();
+      await heard(
+        [page],
+        "the choice's evaluation",
+        (h) => h.evaluation?.params.includes("last_month") === true,
+      );
       const a = artifactIn(scenario);
       rename(a, "Without last month");
       const params = (a.spec as { params: Record<string, { presets?: string[] }> }).params;
@@ -724,7 +824,7 @@ describe("the activity hub in a browser", () => {
         });
       });
       await context.clock.runFor(35_000);
-      await writeHeard();
+      await writeHeard(context);
       await context.clock.runFor(3_000);
       await until(
         "the new name",
@@ -761,7 +861,7 @@ describe("the activity hub in a browser", () => {
       const mine = await title(page);
       const before = [await asOf(page), await asOf(theirs)];
       evaluations.length = 0;
-      await writeHeard(other);
+      await writeHeard(context, other);
       await context.clock.runFor(35_000);
       await until(
         "the other user's evaluation",
@@ -935,12 +1035,17 @@ describe("the activity hub in a browser", () => {
         () => evaluations.length,
         (n) => n > asked,
       );
-      await settle();
+      await heard([linked], "the other page's evaluation", (h) => h.evaluation !== undefined);
       release();
       await until(
         "the link's evaluation",
         () => bodies.filter((b) => b.includes("last_month")).length,
         (n) => n >= 1,
+      );
+      await heard(
+        [linked],
+        "the link's evaluation",
+        (h) => h.evaluation?.params.includes("last_month") === true,
       );
       await settle();
       expect(await linked.locator("select.wv-param-select").first().inputValue()).toBe(
@@ -974,8 +1079,7 @@ describe("the activity hub in a browser", () => {
       const a = artifactIn(scenario);
       rename(a, "As in the backup", 0);
       if (a.evaluation !== undefined) a.evaluation.etag = "restored";
-      restoreMockActivity(scenario.store as NonNullable<MockScenario["store"]>);
-      await settle();
+      await restoreHeard(context);
       await context.clock.runFor(3_000);
       await until(
         "the reading held",
@@ -989,6 +1093,7 @@ describe("the activity hub in a browser", () => {
       );
       await context.clock.runFor(1_000);
       const asked = evaluations.length;
+      const clicked = (await second.evaluate(() => Date.now())) as number;
       await second
         .getByRole("button", { name: /^refresh/i })
         .first()
@@ -998,7 +1103,7 @@ describe("the activity hub in a browser", () => {
         () => evaluations.length,
         (n) => n > asked,
       );
-      await settle();
+      await heard([page], "the later evaluation", (h) => (h.evaluation?.startedAt ?? 0) >= clicked);
       release();
       await until(
         "the Artifact restored",
@@ -1015,7 +1120,6 @@ describe("the activity hub in a browser", () => {
     async (ctx) => {
       if (skip) return ctx.skip();
       const { context, page } = await ready();
-      const appStore = scenario.store as NonNullable<MockScenario["store"]>;
       let release = () => {};
       const gate = new Promise<void>((r) => {
         release = r;
@@ -1031,8 +1135,7 @@ describe("the activity hub in a browser", () => {
         const a = artifactIn(scenario);
         rename(a, name, 0);
         if (a.evaluation !== undefined) a.evaluation.etag = name;
-        restoreMockActivity(appStore);
-        await settle();
+        await restoreHeard(context);
       };
       await restore("As in the backup");
       await context.clock.runFor(3_000);
@@ -1043,7 +1146,6 @@ describe("the activity hub in a browser", () => {
       );
       await restore("As in another backup");
       release();
-      await settle();
       await context.clock.runFor(35_000);
       await until(
         "the last restore's",
