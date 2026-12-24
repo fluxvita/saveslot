@@ -2265,6 +2265,33 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     LONG,
   );
 
+  it(
+    "the trial run numbers as the restore will: a place the register names is not taken by a confirmation it makes again",
+    async () => {
+      const first = await said("lunch was 45");
+      const second = await said("lunch was 12");
+      const own = await confirmed([first]);
+      const withIt = await backup();
+      const other = await confirmed([second]);
+      // An entry the log's confirmation does not agree with: all its places are checked, one of them
+      // where the second confirmation would fall right after the backup's end and the tombstone.
+      const { sourceIds: _, ...old } = await entryOf(own.deletion);
+      const after = { seq: withIt + 2, path: "summary" };
+      await anchor.putDeletion(TENANT, {
+        ...old,
+        state: "executed",
+        sources: [100_000 as never],
+        positions: [...old.positions, after] as never,
+      });
+      const store = await putBack(withIt, true);
+      const r = await restore(store, anchor, NOW as never);
+      expect(r.deletions).toMatchObject({ executed: [own.deletion], confirmed: [other.deletion] });
+      expect(await holds(store, "lunch was 45")).toBe(false);
+      expect(await sourceState(store, second)).toBe("pending_deletion");
+    },
+    LONG,
+  );
+
   describe("an entry without source IDs, as a release before 0.6.0 left it", () => {
     it.each([
       ["carried out", "executed", 0, 24 + 49],

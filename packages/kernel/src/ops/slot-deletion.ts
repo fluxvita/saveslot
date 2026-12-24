@@ -48,7 +48,7 @@ import { profileOf } from "../read/profile.ts";
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, DeletionEntry, ListedDeletionRef } from "../store/anchor.ts";
-import { META_KEYS, STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
+import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { compiledVersions } from "../write/deletion-row.ts";

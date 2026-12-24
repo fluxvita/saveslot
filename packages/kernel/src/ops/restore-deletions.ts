@@ -820,12 +820,6 @@ export async function restoreRowsOf(
       tx,
       entries.filter((e) => (e.kind as string) !== "slot"),
     );
-    // Listed by a whole slot's entry still `executed`: its tombstone carries them out with the slot.
-    const carriedWithSlot = new Set<string>(
-      entries
-        .filter((e) => e.slotId !== undefined && e.state === "executed")
-        .flatMap((e) => (e.deletions ?? []).map((d) => d.deletion)),
-    );
     for (const e of entries) {
       const log = logged.get(e.deletion) ?? "none";
       const wholeSlot = (e.kind as string) === "slot" || slotWide.has(e.deletion);
@@ -850,10 +844,10 @@ export async function restoreRowsOf(
       }
       const found = sources.get(e.deletion) ?? [];
       // Taken for the entry's by the `seq` alone: not carried out on that, but given a grace period.
+      // One a whole slot's tombstone made here lists has no step of its own (`covered` below).
       const unsure =
         log === "none" &&
         (e.state === "executed" || e.state === "pending") &&
-        !carriedWithSlot.has(e.deletion) &&
         found.some((x) => !x.byId);
       const step: RestoreStep = keptWithdrawn(e)
         ? { kind: "mark", state: "cancelled" }

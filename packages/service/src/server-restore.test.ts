@@ -494,7 +494,11 @@ describe("restoreTenantFromBackup", () => {
       const id = await tenant();
       const lunch = await lunchSaid(id);
       await putBack(id, 3);
-      const entry = deletionEntry(1, { state: "executed", sources: [lunch.seq] });
+      const entry = deletionEntry(1, {
+        state: "executed",
+        sources: [lunch.seq as never],
+        sourceIds: [{ seq: lunch.seq as never, id: lunch.source }],
+      });
       await cp.anchors.putDeletion(id, entry);
       const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
       expect(r.deletions).toEqual({
