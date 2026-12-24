@@ -4099,6 +4099,94 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  // The same check (seed 6505 with the stated days apart): #60's days 05-03 and 05-25, its deletion
+  // pending. The deletion of #40, carried out, recorded the stretches of f3 with no value next to
+  // #60's again at its own place, where the row's existence is a block kept: that block states
+  // neither day.
+  it.runIf(isState)(
+    "the days check: another deletion carried out, the pending one's days not given (fixed sample)",
+    async () => {
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: { mode: "given", value: "2026-01-25" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "revoke",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-03-14" },
+            to: { mode: "given", value: "2026-04-07" },
+          },
+        },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          seen: 20,
+          valid: {
+            from: { mode: "given", value: "2026-02-18" },
+            to: { mode: "given", value: "2026-05-01" },
+          },
+          fields: { f2: { value: "5", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 40,
+          event: 41,
+          seen: 20,
+          valid: {
+            from: { mode: "given", value: "2026-02-19" },
+            to: { mode: "given", value: "2026-05-02" },
+          },
+          fields: { f2: { value: "3", sources: ["S40"] } },
+        },
+        {
+          kind: "resolve",
+          op: 50,
+          event: 51,
+          decision: "take_candidate",
+          candidates: [41],
+          unit: "f2",
+          take: 41,
+        },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          valid: {
+            from: { mode: "given", value: "2026-05-03" },
+            to: { mode: "given", value: "2026-05-25" },
+          },
+          fields: { f3: { value: "3", sources: ["S6"], explicit: false } },
+        },
+      ] as unknown as Op[];
+      const decisions = [
+        { after: 516044069, pick: 565129957, kind: "confirm", flag: 4, focus: true },
+        { after: 414981413, pick: 159908273, kind: "keep", flag: 3, focus: false },
+      ] as never;
+      await checkSample(ops, decisions, [1437346243, 929695594, 445627726], 807647184, [
+        {
+          ver: 12,
+          fields: ["f2", "f3"],
+          value: "5",
+          from: "2026-01-01",
+          to: "2026-06-18",
+          acknowledge: true,
+        },
+      ]);
+    },
+  );
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
