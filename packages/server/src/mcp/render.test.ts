@@ -1916,8 +1916,8 @@ describe("a stretch of record time an executed deletion erased (05 §6 `changes`
 
   it("writes its two ends as where the deleted records start and end, not as revoked or restored", () => {
     const x = changes([
-      entry(57, { "*": { after: true }, amount: { after: "150" } }),
-      entry(44, { "*": { before: true } }),
+      entry(57, { "*": { after: true }, amount: { after: "150" } }, "deletion"),
+      entry(44, { "*": { before: true } }, "deletion"),
     ]);
     expect(x).toContain(REMOVED);
     // The end entry: its other fields as any change marked partly deleted (05 §6 `changes`).
@@ -1994,6 +1994,21 @@ describe("a stretch of record time an executed deletion erased (05 §6 `changes`
     expect(line(58)).toContain("restored (");
     expect(line(57)).toContain("restored (");
     expect(x).not.toMatch(/\brevoked\b|removed by|deleted stretch ends/);
+  });
+
+  // The other changes of a row's state (04-contract «The three states of a row»): a deletion
+  // cancelled while another one still takes the row away; the revoke of a row whose required field
+  // was deleted undone; a row recorded as revoked again.
+  it("writes a row's `*` with one side only by its entry's intent, or its value", () => {
+    const x = changes([
+      { ...entry(60, { "*": { before: false } }, "revoke"), partially_deleted: undefined },
+      entry(59, { "*": { before: true }, amount: {} }, "deletion_cancelled"),
+      { ...entry(58, { "*": { after: false } }, "deletion"), partially_deleted: undefined },
+    ]);
+    const line = (n: number) => x.split("\n").find((l) => l.startsWith(`#${n} `));
+    expect(line(60)).toMatch(/no longer recorded$/);
+    expect(line(59)).toContain(`${REMOVED}; amount not shown → —`);
+    expect(line(58)).toMatch(/recorded as revoked from here on$/);
   });
 
   it("still writes a `*` with both sides as revoked or restored", () => {

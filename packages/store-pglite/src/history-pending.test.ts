@@ -17,13 +17,15 @@ import {
   createTenant,
   executeDeletion,
   history,
+  pending,
   previewDeletion,
   query,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cancelDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -90,6 +92,9 @@ const MEMOS = {
     { name: "y", type: "text", description: "another line" },
   ],
 };
+
+/** LUNCH with its two fields one field group. */
+const SNACKS = { ...LUNCH, name: "snacks", together: [["amount", "place"]] };
 
 let s: ReusableStore;
 let dir: string;
@@ -182,7 +187,7 @@ beforeEach(async () => {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [LUNCH, BUDGET, PEOPLE, MEALS, PLANS, MEMOS],
+      tables: [LUNCH, BUDGET, PEOPLE, MEALS, PLANS, MEMOS, SNACKS],
     },
   });
 }, T);
@@ -2042,6 +2047,207 @@ describe("history changes: a row a deletion takes away whole, then brings back o
       const after = await changesSince("lunches", a.seq);
       expect(after.changes).toEqual([]);
       expect(after.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
+
+// The three states of a row and `"*"` (04-contract «The three states of a row»): each change of
+// state, at each operation that can make it. A row of `table`: amount (required) and place.
+describe("history changes: a row's state before and after an operation", () => {
+  async function rowOf(table: string) {
+    const a = await w("A-WORDS: 45 at home", [
+      { intent: "insert", table, set: { amount: "45", place: "home" } },
+    ]);
+    const row = a.ops[0].target.row as string;
+    const v = a.ops[0].ver as string;
+    const op = (words: string, body: object) => w(words, [{ table, row, ...body }]);
+    return { table, row, v, a: a.seq as number, op };
+  }
+  type Row = Awaited<ReturnType<typeof rowOf>>;
+  /** The revoke, then an update at the version before it: a candidate, the row restored by `how`. */
+  async function restored(r: Row, how: "take_candidate" | "take_previous") {
+    await r.op("no lunch then", { intent: "revoke", ver: r.v });
+    await r.op("C-WORDS: at the cafe", { intent: "update", ver: r.v, set: { place: "cafe" } });
+    const { items }: Any = await pending(s.store, ctx(), {});
+    const { item_ver }: Any = await pending(s.store, ctx(), { id: items[0].id });
+    await resolve(s.store, ctx(), { id: items[0].id, decision: how, item_ver } as never);
+  }
+  const cancel = (del: Any) => {
+    const id = del.deletion.id as string;
+    return cancelPending(
+      s.store,
+      anchor,
+      ctx() as never,
+      {
+        id,
+        request: { content: JSON.stringify({ id, decision: "cancel" }) },
+      } as never,
+    );
+  };
+  const execute = (del: Any) =>
+    executeDeletion(s.store, anchor, {
+      tenant: TENANT as never,
+      id: del.deletion.id,
+      now: ctx().now,
+    });
+  /** The newest entry of the row's changes: its intent and fields. */
+  const newest = async (r: Row) => {
+    const [e] = (await changesSince(r.table, 0)).changes;
+    return [e.intent, e.fields];
+  };
+  /** The row's state by `as_of` at the operation `at`. */
+  const stateAt = async (r: Row, at: number) => {
+    const { rows } = await asOf(r.table, { row: r.row }, at);
+    if (rows.length === 0) return "absent";
+    return rows[0].marks?.revoked === undefined ? "present" : "revoked";
+  };
+  /** Each entry's states before and after, as its `"*"` says and as `as_of` gives them. */
+  async function agreesWithAsOf(r: Row) {
+    const { changes } = await changesSince(r.table, 0);
+    const name = (x: unknown) => (x === undefined ? "absent" : x ? "present" : "revoked");
+    for (const e of changes) {
+      const star = e.fields["*"];
+      const [before, after] = [await stateAt(r, e.seq - 1), await stateAt(r, e.seq)];
+      // Without a `"*"`: absent to present, or no change of state.
+      const said = star !== undefined ? [star.before, star.after].map(name) : undefined;
+      expect([e.seq, before, after]).toEqual([
+        e.seq,
+        ...(said ?? [before, before === "absent" ? "present" : before]),
+      ]);
+    }
+  }
+
+  it.each(["take_candidate", "take_previous"] as const)(
+    "absent to revoked at a confirmation, revoked to absent at its cancellation (%s)",
+    async (how) => {
+      const r = await rowOf("lunches");
+      await restored(r, how);
+      // The required amount came from A only: the row is absent. Without C the resolution does
+      // not count, and the revoke is in effect again.
+      const first = await deleteSource("A-WORDS");
+      expect((await newest(r))[1]["*"]).toEqual({ before: true });
+      const second = await deleteSource("C-WORDS");
+      expect(await newest(r)).toEqual(["deletion", { "*": { after: false } }]);
+      await cancel(second);
+      expect(await newest(r)).toEqual(["deletion_cancelled", { "*": { before: false } }]);
+      await agreesWithAsOf(r);
+      // The first carried out: both later entries stay.
+      await execute(first);
+      const { changes } = await changesSince("lunches", 0);
+      expect(changes.map((e: Any) => [e.intent, e.fields])).toEqual([
+        ["deletion_cancelled", { "*": { before: false } }],
+        ["deletion", { "*": { after: false } }],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "present to revoked at a confirmation, revoked to present at its cancellation",
+    async () => {
+      const r = await rowOf("lunches");
+      await restored(r, "take_candidate");
+      const del = await deleteSource("C-WORDS");
+      expect(await newest(r)).toMatchObject(["deletion", { "*": { before: true, after: false } }]);
+      await cancel(del);
+      expect(await newest(r)).toMatchObject([
+        "deletion_cancelled",
+        { "*": { before: false, after: true } },
+      ]);
+      await agreesWithAsOf(r);
+    },
+    T,
+  );
+
+  it(
+    "absent to present at a confirmation, present to absent at its cancellation",
+    async () => {
+      // B, at the version before C and in C's field group, is a candidate. Without A no amount is
+      // in effect; without C, B's is.
+      const r = await rowOf("snacks");
+      await r.op("C-WORDS: at the cafe", { intent: "update", ver: r.v, set: { place: "cafe" } });
+      await r.op("B-WORDS: it was 35", { intent: "update", ver: r.v, set: { amount: "35" } });
+      const first = await deleteSource("A-WORDS");
+      expect((await newest(r))[1]["*"]).toEqual({ before: true });
+      const second = await deleteSource("C-WORDS");
+      expect(await newest(r)).toEqual(["deletion", { amount: { after: "35" } }]);
+      await cancel(second);
+      const gone = ["deletion_cancelled", { "*": { before: true }, amount: { before: "35" } }];
+      expect(await newest(r)).toEqual(gone);
+      await agreesWithAsOf(r);
+      expect(((await query(s.store, ctx(), { table: "snacks" })) as Any).rows).toEqual([]);
+      await execute(first);
+      expect(await newest(r)).toEqual(gone);
+    },
+    T,
+  );
+
+  it(
+    "revoked to absent at the undo of the revoke, the required field deleted: the write's intent",
+    async () => {
+      const r = await rowOf("lunches");
+      const x = await r.op("no lunch then", { intent: "revoke", ver: r.v });
+      const first = await deleteSource("A-WORDS");
+      // Still revoked: no change of state.
+      expect((await newest(r))[1]).not.toHaveProperty("*");
+      const undo = await r.op("it was so after all", {
+        ver: x.ops[0].ver,
+        revert: { undo: x.seq },
+      });
+      expect(await newest(r)).toEqual(["revoke", { "*": { before: false } }]);
+      expect((await changesSince("lunches", undo.seq - 1)).changes).toHaveLength(1);
+      const t: Any = await history(s.store, ctx(), {
+        table: "lunches",
+        row: r.row,
+        mode: "timeline",
+      });
+      expect(t.entries[0]).toMatchObject({ seq: undo.seq, intent: "revoke" });
+      await agreesWithAsOf(r);
+      await execute(first);
+      expect(await newest(r)).toEqual(["revoke", { "*": { before: false } }]);
+    },
+    T,
+  );
+
+  it(
+    "a change of state no operation is to make: given in the same shape, and logged",
+    async () => {
+      const r = await rowOf("lunches");
+      const b = await r.op("35 then", { intent: "correct", ver: r.v, set: { amount: "35" } });
+      // The store broken by hand: every cell closed at the correction.
+      const names = await s.store.read(async (tx) =>
+        tx.query<{ n: string }>(
+          `SELECT table_name AS n FROM information_schema.columns
+           WHERE column_name = 'rec_from' AND table_name LIKE '%__ver'`,
+        ),
+      );
+      expect(names.rows.length).toBeGreaterThan(0);
+      await s.store.write(async (tx) => {
+        for (const { n: name } of names.rows) {
+          await tx.query(`DELETE FROM "${name}" WHERE row_id = $1 AND rec_from = $2`, [
+            r.row,
+            b.seq,
+          ]);
+          await tx.query(`UPDATE "${name}" SET rec_to = $2 WHERE row_id = $1 AND rec_to IS NULL`, [
+            r.row,
+            b.seq,
+          ]);
+        }
+      });
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const got = await changesSince("lunches", 0);
+        expect(got.changes.map((e: Any) => [e.seq, e.intent, e.fields["*"]])).toEqual([
+          [b.seq, "correct", { before: true }],
+          [r.a, "insert", undefined],
+        ]);
+        expect(log.mock.calls).toEqual([
+          [`history changes: a row went from present to absent at a correct (op ${b.seq})`],
+        ]);
+      } finally {
+        log.mockRestore();
+      }
     },
     T,
   );

@@ -635,8 +635,8 @@ export function changesResult(r: ChangesResult): Line[] {
     const x = obj(e);
     // A side from content deleted since is not given (`partially_deleted`): "not shown", as on MCP.
     const deleted = x["partially_deleted"] === true;
-    // A deletion that takes the row away from this operation on (a single `"*"` with `before`
-    // only): nothing is after it, so a field's missing `after` is `—`, not a hidden value.
+    // A row not there from this operation on (a single `"*"` with `before` only): nothing is after
+    // it, so a field's missing `after` is `—`, not a hidden value.
     const star = obj(x["fields"])["*"];
     const removal = isObj(star) && !Object.hasOwn(star, "after");
     const side = (c: R, k: "before" | "after"): Part[] =>
@@ -650,14 +650,17 @@ export function changesResult(r: ChangesResult): Line[] {
           // An end left out (from content a deletion removed) is "(deleted)", not open.
           const period = isObj(c["valid"]) ? t` (${rowPeriodOf(obj(c["valid"]))})` : [];
           if (f === "*") {
-            // A single `"*"` with one side only, or a stretch a deletion's entry leaves with
-            // `before` only: not a revoke (05 §6 `history_changes`, as on MCP).
-            if (!Array.isArray(v) || x["intent"] === "deletion") {
-              if (!Object.hasOwn(c, "after"))
-                return t`removed by a deletion from here on; if that deletion is still pending it can be cancelled (see saveslot pending)${period}`;
-              if (!Array.isArray(v) && !Object.hasOwn(c, "before"))
-                return t`the deleted stretch ends here`;
-            }
+            // One side only: not a revoke (05 §6 `history_changes`, as on MCP).
+            const one = !Array.isArray(v);
+            const byDeletion =
+              x["intent"] === "deletion" || (one && x["intent"] === "deletion_cancelled");
+            if (!Object.hasOwn(c, "after") && byDeletion)
+              return t`removed by a deletion from here on; if that deletion is still pending it can be cancelled (see saveslot pending)${period}`;
+            if (one && !Object.hasOwn(c, "after")) return t`no longer recorded`;
+            if (one && !Object.hasOwn(c, "before"))
+              return c["after"] === false
+                ? t`recorded as revoked from here on`
+                : t`the deleted stretch ends here`;
             // A state table's stretch with `before` only in another entry: it has no record from
             // here on (an undone fill), or what it has is not shown; not a revoke.
             if (!Object.hasOwn(c, "after"))

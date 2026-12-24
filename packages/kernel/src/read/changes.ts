@@ -264,6 +264,27 @@ const CLOSING_INTENT: Readonly<Record<string, VersionIntent>> = {
   "deletion.cancelled": "deletion_cancelled",
   "schema.switched": "schema_switch",
 };
+/**
+ * The `"*"` of an entry on an event or timeless table, from the change of its row's existence
+ * (`targetDelta`): a row is absent (no cell, the side is `undefined`), present (`true`) or recorded
+ * as revoked (`false`), and each side where it is not absent is given (04-contract «The three
+ * states of a row»). None for a row going from absent to present, as an addition does.
+ */
+export function rowStar(existence: {
+  readonly before?: unknown;
+  readonly after?: unknown;
+}): ChangedField | undefined {
+  const { before, after } = existence as { before?: boolean; after?: boolean };
+  if (before === after || (before === undefined && after === true)) return undefined;
+  return {
+    ...(before === undefined ? {} : { before }),
+    ...(after === undefined ? {} : { after }),
+  };
+}
+/** Whether a version's intent is a deletion's: its confirmation or its cancellation. */
+const byDeletion = (intent: string | undefined): boolean =>
+  intent === CLOSING_INTENT["deletion.confirmed"] ||
+  intent === CLOSING_INTENT["deletion.cancelled"];
 export async function changesInTx(
   tx: ReadTx,
   input: HistoryInput,
@@ -557,28 +578,19 @@ export async function changesInTx(
         ).flatMap((d) => (d.comparable ? [[d.field, d] as const] : [])),
       );
       const existence = delta.get("existence");
-      // A cancellation bringing back a row a deletion took away whole always has an entry, even
-      // when none of its fields holds a value or one that can be shown (04-contract «The entries
-      // of changes»): the cells it opens are its own. A write making a row exist is not judged
-      // here: the creation is the row's origin (`row_origins`, below), which a pending deletion
-      // can move to a later write while the cells still start at the earlier one.
+      // A deletion confirmed or cancelled that makes a row go from absent to present always has an
+      // entry, even when none of its fields holds a value or one that can be shown (04-contract
+      // «The entries of changes»): the cells it opens are its own. A write making a row exist is
+      // not judged here: the creation is the row's origin (`row_origins`, below), which a pending
+      // deletion can move to a later write while the cells still start at the earlier one.
       const appeared =
         !state &&
         existence?.before === undefined &&
         existence?.after !== undefined &&
-        cells.some(
-          (c) => Number(c.rec_from) === op && c.intent === CLOSING_INTENT["deletion.cancelled"],
-        );
+        cells.some((c) => Number(c.rec_from) === op && byDeletion(c.intent));
       if (!state) {
-        // A creation (`absent` to `live`) is not a `*` (04-contract §10).
-        if (
-          existence !== undefined &&
-          !(existence.before === undefined && existence.after === true)
-        )
-          fields["*"] = {
-            before: (existence.before ?? true) as boolean,
-            ...(existence.after === undefined ? {} : { after: existence.after as boolean }),
-          };
+        const star = existence === undefined ? undefined : rowStar(existence);
+        if (star !== undefined) fields["*"] = star;
         for (const f of t.fields) {
           const d = delta.get(f.id);
           if (d?.change === "value") fields[f.name] = changed(d.before ?? null, d.after ?? null);
@@ -690,29 +702,54 @@ export async function changesInTx(
   }
 
   // The intent of an operation that only closed cells: the one its own event writes into the
-  // version table (04-contract «The entries of changes»): a deletion confirmed, a deletion cancelled, a
-  // schema switch. A write always opens the cells of what it gives.
-  const closing = [...new Set(found.filter((c) => c.intent === undefined).map((c) => c.op))];
+  // version table (04-contract «The entries of changes»): a deletion confirmed, a deletion
+  // cancelled, a schema switch; or a write's own, the last on the row. A write opens the cells of
+  // what it gives, except one that ends a revoke where the row does not exist without it.
+  const closing = found.filter((c) => c.intent === undefined);
   if (closing.length > 0) {
+    const ops = [...new Set(closing.map((c) => c.op))];
     const r = await tx.query<{ op: unknown; type: string }>(
       `SELECT op, type FROM log_events WHERE op = ANY($1)
          AND type IN ('deletion.confirmed', 'deletion.cancelled', 'schema.switched')`,
-      [closing] as never,
+      [ops] as never,
     );
     const kind = new Map(r.rows.map((x) => [Number(x.op), CLOSING_INTENT[x.type]]));
-    for (const c of found) if (c.intent === undefined) c.intent = kind.get(c.op) ?? "update";
+    const written = await tx.query<{ op: unknown; seq: unknown; target_row: string }>(
+      `SELECT op, seq, target_row FROM log_events
+       WHERE op = ANY($1) AND type = 'write.base' AND target_table = $2 ORDER BY seq`,
+      [ops, t.id] as never,
+    );
+    const targets = await tx.query<{ seq: unknown; body: string | null }>(
+      `SELECT c.seq, c.body FROM ${readableContentOf("$1", "x.path = 'target'")} c`,
+      [written.rows.map((x) => Number(x.seq))] as never,
+    );
+    const recorded = new Map(
+      targets.rows.map((x) => [
+        Number(x.seq),
+        x.body === null ? undefined : (JSON.parse(x.body) as { intent?: VersionIntent }).intent,
+      ]),
+    );
+    const own = new Map<string, VersionIntent>();
+    for (const x of written.rows) {
+      const intent = recorded.get(Number(x.seq));
+      if (intent !== undefined) own.set(`${Number(x.op)}/${x.target_row}`, intent);
+    }
+    for (const c of closing) c.intent = kind.get(c.op) ?? own.get(`${c.op}/${c.row}`) ?? "update";
   }
-  // A row on an event or timeless table goes from present to absent only where a deletion takes it
-  // away whole: at the start of a stretch an executed one erased, or at a pending one's
-  // confirmation (03-deletion «Version table»). Any other operation doing so is a fault.
-  for (const c of found) {
-    const star = c.fields["*"];
-    if (!state && star !== undefined && !Array.isArray(star) && !("after" in star))
-      if (c.intent !== "deletion")
-        throw new RangeError(
-          `a row cannot go from present to absent at a ${c.intent} (op ${c.op})`,
+  // Which of the three a row is before and after an operation (absent, present, revoked) decides
+  // its `"*"` (`rowStar`). A row that goes to or from absent at an operation that is not to do so
+  // is a fault of the kernel's writing: its entry is given in the same shapes, so that the read
+  // never fails on it, and the service log says so.
+  if (!state)
+    for (const c of found) {
+      const star = c.fields["*"] as ChangedField | undefined;
+      if (star === undefined || byDeletion(c.intent)) continue;
+      const lost = !("after" in star) && star.before === true;
+      if (lost || !("before" in star))
+        console.error(
+          `history changes: a row went ${lost ? "from present to absent" : "from absent to revoked"} at a ${c.intent} (op ${c.op})`,
         );
-  }
+    }
 
   // Who and when: the operation's head event.
   const heads = new Map<number, { at: string; actor: string }>();
