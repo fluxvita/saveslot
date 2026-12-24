@@ -32,6 +32,7 @@ import {
   runDueDeletions,
   schemaDraft,
   type TenantStore,
+  type Tx,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
@@ -2323,6 +2324,11 @@ describe("a seq given twice: the high water mark behind the log when a backup is
             });
             expect(await sourceState(store, soup)).toBe("present");
             expect(await holds(store, "with soup")).toBe(true);
+            // The deletion is cancelled as a whole: what it was of is back with a backup that has it.
+            const other = await putBack(c.withOther, true);
+            await restoreAndOpen(other, now);
+            expect(await sourceState(other, c.other)).toBe("present");
+            expect(await holds(other, "lunch was 99")).toBe(true);
           } else {
             const run = { tenant: TENANT, now: at(wantDue - 1) };
             expect((await runDueDeletions(store, anchor, run)).executed).toEqual([]);
@@ -2411,19 +2417,19 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     async () => {
       const source = await said("lunch was 45");
       const seq = (await seqOf(live.store, source)) as never;
-      const format = (n: string) =>
-        live.store.write((tx) =>
-          tx.query("UPDATE meta SET value = $1 WHERE key = 'storage_format'", [n]),
-        );
       expect(await live.store.read((tx) => sourceIdsOf(tx, [seq]))).toEqual({
         sourceIds: [{ seq, id: source }],
       });
-      await format("7");
-      try {
-        expect(await live.store.read((tx) => sourceIdsOf(tx, [seq]))).toEqual({});
-      } finally {
-        await format("8");
-      }
+      // In one transaction, put back before it commits: a store refuses to begin one at another format.
+      const format = (tx: Tx, n: string) =>
+        tx.query("UPDATE meta SET value = $1 WHERE key = 'storage_format'", [n]);
+      const at7 = await live.store.write(async (tx) => {
+        await format(tx, "7");
+        const got = await sourceIdsOf(tx, [seq]);
+        await format(tx, "8");
+        return got;
+      });
+      expect(at7).toEqual({});
     },
     LONG,
   );
