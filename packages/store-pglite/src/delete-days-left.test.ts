@@ -361,9 +361,7 @@ describe.each(["none_required", "one_required"])("%s, an end or a start not give
     T,
   );
 
-  // Known, #1521: not what is wanted. The one place the property (delete-days-left.prop.test.ts)
-  // lets through. When this fails because nothing is left, take the exemption out there (`lessKnown`)
-  // and expect nothing here.
+  // The stretch E would overwrite stops at B's day only by D's own end.
   it(
     "an item's impact entry: the day its stretch ended on",
     async () => {

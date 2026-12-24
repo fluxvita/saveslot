@@ -4,10 +4,8 @@
 // confirmed, withdrawn and carried out in random order. Read from the log's blocks themselves and
 // from an export, not from the positions or the `deps`, so that a dep left out of a block shows.
 // Also: carrying a deletion out changes no value a reader sees, and the log replayed from empty
-// gives the same tables (K12). Let through until #1521 is fixed, and counted: the two ends of the
-// stretch in an `impact/<k>` (what would be overwritten) or a `current/<k>` of an `item.refreshed`,
-// nothing else; not a `previous/<k>`, where no day was seen left. The values against the reference
-// evaluator are replay-deletion.prop.test.ts and delete-log.prop.test.ts. Fictional names.
+// gives the same tables (K12). The values against the reference evaluator are
+// replay-deletion.prop.test.ts and delete-log.prop.test.ts. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,6 +63,8 @@ interface W {
   readonly from: string;
   /** Absent: no end given. */
   readonly to?: string;
+  /** `acknowledge`: it overwrites what it meets, and keeps that; `stale`: with the first `ver`. */
+  readonly how?: "acknowledge" | "stale";
 }
 interface Sample {
   readonly writes: readonly W[];
@@ -79,19 +79,29 @@ const sample: fc.Arbitrary<Sample> = fc
       minLength: 2,
       maxLength: 4,
     }),
+    how: fc.array(fc.constantFrom(undefined, undefined, "acknowledge", "stale"), {
+      minLength: 5,
+      maxLength: 5,
+    }),
     open: fc.array(fc.integer({ min: 0, max: 3 }), { minLength: 5, maxLength: 5 }),
     steps: fc.array(fc.record({ pick: fc.nat(), cancel: fc.integer({ min: 0, max: 3 }) }), {
       minLength: 3,
       maxLength: 9,
     }),
   })
-  .map(({ days, kinds, open, steps }) => ({
+  .map(({ days, kinds, how, open, steps }) => ({
     writes: (["both", ...kinds] as W["kind"][]).map((kind, i) => {
       const [from, to] = [days[2 * i] as string, days[2 * i + 1] as string].sort() as [
         string,
         string,
       ];
-      return { kind, from, ...(open[i] === 0 || (i === 0 && open[i] !== 1) ? {} : { to }) };
+      const as = i === 0 ? undefined : (how[i] as W["how"]);
+      return {
+        kind,
+        from,
+        ...(open[i] === 0 || (i === 0 && open[i] !== 1) ? {} : { to }),
+        ...(as === undefined || (kind === "revoke" && as === "acknowledge") ? {} : { how: as }),
+      };
     }),
     steps: steps.map((s) => ({ pick: s.pick, cancel: s.cancel === 0 })),
   }));
@@ -124,24 +134,6 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 }, 120_000);
 
-/** The ends let through (#1521), in the blocks of the log. */
-let letThrough = 0;
-/** A block without the ends #1521 leaves; every other block, and the rest of this one, as it is. */
-const lessKnown = (type: string, path: string, v: Any): Any =>
-  type === "item.refreshed" &&
-  v?.valid !== undefined &&
-  ((/^impact\/\d+$/.test(path) && v.kind === "overwritten_segment") || /^current\/\d+$/.test(path))
-    ? { ...v, valid: { ...v.valid, from: undefined, to: undefined } }
-    : v;
-/** An export's line, its blocks as `lessKnown` leaves them. */
-const lineLessKnown = (line: string): string => {
-  const e = JSON.parse(line) as { h?: { type?: string }; c?: Record<string, Any> };
-  const type = e.h?.type;
-  if (type === undefined || e.c === undefined) return line;
-  const c = Object.entries(e.c).map(([p, x]) => [p, { ...x, v: lessKnown(type, p, x.v) }]);
-  return JSON.stringify({ ...e, c: Object.fromEntries(c) });
-};
-
 /** Every block with one of `days`, as `<event type> <path>`. */
 const blocksWith = (days: readonly string[]) =>
   s.store.read(async (tx) =>
@@ -151,13 +143,7 @@ const blocksWith = (days: readonly string[]) =>
          WHERE c.body IS NOT NULL ORDER BY c.seq, c.path`,
       )
     ).rows
-      .filter((r) => {
-        const v = JSON.parse(r.body) as Any;
-        const rest = JSON.stringify(lessKnown(r.type, r.path, v));
-        if (rest !== JSON.stringify(v))
-          letThrough += [v.valid?.from, v.valid?.to].filter((d) => days.includes(d)).length;
-        return days.some((d) => rest.includes(d));
-      })
+      .filter((r) => days.some((d) => r.body.includes(d)))
       .map((r) => `${r.type} ${r.path}`),
   );
 
@@ -183,6 +169,10 @@ const unlessRefused = async <R>(f: () => Promise<R>): Promise<R | undefined> => 
   }
 };
 
+/** The kinds of block that keep a stretch, seen with a day of a write whose deletion was then carried out. */
+const kept: Record<string, number> = {};
+const KEEP = /^(write\.base ack|item\.\w+ (?:impact|current|previous)|deletion\.\w+ results)\b/;
+
 /** Runs a sample; gives how many deletions were carried out after another was confirmed. */
 async function run(name: string, { writes, steps }: Sample): Promise<number> {
   await s.reset();
@@ -194,6 +184,7 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
   const written: { words: string; days: readonly string[] }[] = [];
   let entity: string | undefined;
   let ver: unknown;
+  let first: unknown;
   for (const [i, w] of writes.entries()) {
     const words = `WORDS-${i}-SAID`;
     const value = `v${i}`;
@@ -208,8 +199,9 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
           {
             table: name,
             intent: entity === undefined ? "insert" : w.kind === "revoke" ? "revoke" : "update",
-            ...(entity === undefined ? {} : { entity, ver }),
+            ...(entity === undefined ? {} : { entity, ver: w.how === "stale" ? first : ver }),
             ...(w.kind === "revoke" ? {} : { set }),
+            ...(w.how === "acknowledge" ? { acknowledge: ["overwrite"] } : {}),
             valid_from: w.from,
             ...(w.to === undefined ? {} : { valid_to: w.to }),
           },
@@ -217,6 +209,7 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
       } as never)) as Any;
       entity ??= r.ops[0].target.entity as string;
       ver = r.ops[0].ver ?? ver;
+      first ??= ver;
       written.push({ words, days: [w.from, ...(w.to === undefined ? [] : [w.to])] });
     } catch (e) {
       // A write the rules refuse (a revoke or a write of `y` alone where the entity has no value).
@@ -238,6 +231,10 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
     );
   const carryOut = async (i: number) => {
     const was = await rows();
+    for (const b of await blocksWith(written[i]?.days ?? [])) {
+      const k = KEEP.exec(b)?.[1];
+      if (k !== undefined) kept[k] = (kept[k] ?? 0) + 1;
+    }
     await executeDeletion(s.store, anchor, {
       tenant: TENANT as never,
       id: pending.get(i) as string,
@@ -278,7 +275,7 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
   for (const i of [...pending.keys()]) await carryOut(i);
   const lines: string[] = [];
   await exportLog(s.store, ctx(), {}, async (l) => {
-    lines.push(lineLessKnown(l));
+    lines.push(l);
   });
   const file = lines.join("\n");
   for (const i of out) {
@@ -296,8 +293,7 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
 
 /**
  * Samples it failed on: a cancellation where another pending deletion took a revoke away; and, the
- * last one, the day of a deleted write left in a `current/<k>` of an `item.refreshed`, which passes
- * only by `lessKnown`. Once #1521 is fixed, `lessKnown` goes and the sample stays.
+ * last one, the day of a deleted write left in a `current/<k>` of an `item.refreshed`.
  */
 const FAILED: Sample[] = [
   {
@@ -346,7 +342,6 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
 
   it("no day only a carried out deletion's write stated is left in the log", async () => {
     let samples = 0;
-    letThrough = 0;
     let hits = 0;
     await fc.assert(
       fc.asyncProperty(sample, async (x) => {
@@ -360,8 +355,12 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       },
     );
-    console.log(name, JSON.stringify({ samples, hits, letThrough }));
+    console.log(name, JSON.stringify({ samples, hits, kept }));
     // A deletion carried out with another confirmed before it: where the days could be left.
-    if (process.env["PROP_PATH"] === undefined) expect(hits / samples).toBeGreaterThan(0.4);
+    if (process.env["PROP_PATH"] === undefined) {
+      expect(hits / samples).toBeGreaterThan(0.4);
+      for (const k of ["write.base ack", "item.created impact", "item.created current"])
+        expect(kept[k] ?? 0, k).toBeGreaterThan(0);
+    }
   });
 });
