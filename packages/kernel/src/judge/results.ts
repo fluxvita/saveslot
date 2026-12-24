@@ -6,6 +6,7 @@
 // worked out separately (`outcomeOf`).
 
 import {
+  type BizPoint,
   canonicalize,
   type FieldId,
   type FieldValue,
@@ -20,6 +21,7 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
+import { endOrigins } from "./ends.ts";
 import { view } from "./judge.ts";
 import type { ItemRef, Restatement } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
@@ -122,16 +124,15 @@ function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
   const out: ItemRef[] = [];
   const segs = state.pieces([valid]);
   const valued = state.decidingFields();
-  const endingAt = (p: string, targets: readonly string[]) => {
-    const there = state.items.filter((x) => x.valid.some((v) => v.from === p || v.to === p));
-    const found = there.filter(
-      (x) => (x.status === "applied" || x.status === "corroborated") && targets.includes(x.target),
+  const endingAt = (p: BizPoint, targets: readonly string[]) => {
+    const found = state.items.filter(
+      (x) =>
+        x.valid.some((v) => v.from === p || v.to === p) &&
+        (x.status === "applied" || x.status === "corroborated") &&
+        targets.includes(x.target),
     );
     // With what gave an item its own end there, followed to the write that stated the day.
-    for (const x of found)
-      for (const y of there)
-        if (!found.includes(y) && x.deps.some((d) => refKey(d) === refKey(refOf(y)))) found.push(y);
-    return found.map(refOf);
+    return endOrigins(state, found.map(refOf), [p]);
   };
   for (const v of valid) {
     for (const [p, side] of [

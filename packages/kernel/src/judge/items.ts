@@ -22,7 +22,7 @@ import {
   minus,
   WHOLE,
 } from "../time/index.ts";
-import { overwrittenEnds } from "./ends.ts";
+import { endOrigins, overwrittenEnds } from "./ends.ts";
 import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
 import { coverageOf, undoResult } from "./revert.ts";
@@ -83,10 +83,15 @@ export const uniq = (xs: readonly ItemRef[]): ItemRef[] => {
   );
 };
 
-/** The contributions that cut a stretch where it is: those giving a blocking point at its ends. */
+/**
+ * The contributions that cut a stretch where it is: those giving a blocking point at its ends, and
+ * what those came from (`endOrigins`).
+ */
 export function cutters(state: RowState, f: FieldId | "any", v: Interval, at: Limit): ItemRef[] {
   if (!state.isState) return [];
-  return [v.from, v.to].flatMap((p) => (p === null ? [] : state.givers(p, f, at)));
+  return [v.from, v.to].flatMap((p) =>
+    p === null ? [] : endOrigins(state, state.givers(p, f, at), [p]),
+  );
 }
 
 /**
@@ -408,7 +413,9 @@ export function awaitingImpact(
         value: was.kind === "value" ? was.value : null,
         ...(was.kind === "no_value" ? { gap: true as const } : {}),
         ...(was.op !== undefined ? { op: was.op } : {}),
-        deps: uniq(o.deps),
+        // `j` is the undo as confirming it would write it: its own items are in no event of the log
+        // yet, and state no day themselves (what gave them their ends is named besides).
+        deps: uniq(o.deps.filter((r) => r.event !== j.record.event)),
       });
     }
   }

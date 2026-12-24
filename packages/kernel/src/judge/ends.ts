@@ -8,6 +8,41 @@ import type { ItemRef } from "./model.ts";
 import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
+ * `refs` with what gave each of them its own end at one of `points`, followed through `deps` to the
+ * write that stated the day (09 §3.5): an end not given is another contribution's, and its day goes
+ * with the write that stated it, whether or not that write still shows on the stretch. The one
+ * place this is worked out, for every block naming where a stretch's ends come from (`ack/<j>`,
+ * `current`, `previous`, `impact`, `results`). `own`: items not in the state yet (a write's own,
+ * while it is judged).
+ */
+export function endOrigins(
+  state: RowState,
+  refs: readonly ItemRef[],
+  points: readonly Interval["from"][],
+  own: readonly Item[] = [],
+): ItemRef[] {
+  const out = new Map(refs.map((r) => [refKey(r), r]));
+  for (const p of points) {
+    if (p === null) continue;
+    const there = new Map(
+      [...state.items, ...own]
+        .filter((x) => bounds(x.valid as IntervalSet, p))
+        .map((x) => [refKey(refOf(x)), x]),
+    );
+    const seen = new Set<string>();
+    const next = refs.map(refKey);
+    for (let key = next.pop(); key !== undefined; key = next.pop()) {
+      const x = there.get(key);
+      if (x === undefined || seen.has(key)) continue;
+      seen.add(key);
+      out.set(key, refOf(x));
+      next.push(...x.deps.map(refKey));
+    }
+  }
+  return [...out.values()];
+}
+
+/**
  * Where the ends of a removal entry's stretch come from (09 §5.8), the same rule on the write side
  * and in a deletion's compatibility with earlier logs (§3.5). At each end that is not open: the
  * item giving the stretch just inside, where the point is an end of its own interval; then, by
@@ -205,5 +240,5 @@ export function overwrittenEnds(
   }
   if (e.op !== undefined && (ruled.from !== null || ruled.to !== null))
     out.push(...endSources(state, at, { ...e, valid: ruled, op: e.op }, null));
-  return out;
+  return endOrigins(state, out, [e.valid.from, e.valid.to]);
 }

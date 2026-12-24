@@ -11,6 +11,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { sameValue } from "../delta/index.ts";
 import {
+  bounds,
   canonical,
   type Interval,
   type IntervalSet,
@@ -24,6 +25,7 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
+import { endOrigins } from "./ends.ts";
 import { JudgeError } from "./errors.ts";
 import type {
   Conflict,
@@ -532,7 +534,11 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
     noop,
     conflicts: withItems,
     erased,
-    overwritten,
+    overwritten: withOwnEnds(
+      state,
+      overwritten,
+      asItems(items, { op: n, index: w.index, event: w.event }),
+    ),
     acknowledged,
     warnings,
     ...(sync !== undefined
@@ -836,9 +842,41 @@ export function overwrittenBy(state: RowState, d: Draft, curAt: Limit): Overwrit
       was: o.was,
       deps: uniqueRefs([
         ...(giver !== undefined ? [giver] : []),
-        ...ends.flatMap((p) => (p === null ? [] : state.givers(p, f, curAt))),
+        ...ends.flatMap((p) =>
+          p === null ? [] : endOrigins(state, state.givers(p, f, curAt), [p]),
+        ),
       ]),
     };
+  });
+}
+
+/**
+ * The stretches with, where one ends on the first or last day of the write overwriting it, the
+ * write's own item there and what gave the item that day (`items`: the write's, numbered).
+ */
+export function withOwnEnds(
+  state: RowState,
+  overwritten: readonly Overwritten[],
+  items: readonly Item[],
+): Overwritten[] {
+  return overwritten.map((o) => {
+    const ends = [startOf(o.valid), o.valid[o.valid.length - 1]?.to ?? null];
+    const own = ends.flatMap((p) =>
+      p === null
+        ? []
+        : endOrigins(
+            state,
+            items
+              .filter(
+                (x) =>
+                  x.target === o.field && bounds(x.valid, p) && !isNothing(meet(x.valid, o.valid)),
+              )
+              .map(refOf),
+            [p],
+            items,
+          ),
+    );
+    return { ...o, deps: uniqueRefs([...o.deps, ...own]) };
   });
 }
 

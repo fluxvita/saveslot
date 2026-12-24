@@ -44,7 +44,7 @@ import {
   supersedes,
   valueToken,
 } from "./state.ts";
-import { asItems, type Draft, numbered, overwrittenBy } from "./write.ts";
+import { asItems, type Draft, numbered, overwrittenBy, withOwnEnds } from "./write.ts";
 
 const etKey = (event: Seq, target: Target) => `${event}/${target}`;
 
@@ -658,7 +658,7 @@ export function judgeRevertOf(
     skipped,
     items,
     erased,
-    overwritten,
+    overwritten: withOwnEnds(state, overwritten, asItems(items, o)),
     acknowledged,
     warnings,
     takesBack,

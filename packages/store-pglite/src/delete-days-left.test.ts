@@ -221,22 +221,38 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
 });
 
 type Said = readonly [name: string, op: Record<string, unknown>];
-/** Writes each op on one entity, the first an insert, every one with the row's `ver` as it is. */
-async function said(name: string, writes: readonly Said[]) {
+const R = { valid_from: "2026-11-04", valid_to: "2027-09-04" };
+/**
+ * Writes each op on one entity, the first an insert, every one with the row's `ver` as it is, or as
+ * it was after the write `seen`; what each gave.
+ */
+async function said(name: string, writes: readonly Said[]): Promise<Record<string, Any>> {
+  const vers: Record<string, unknown> = {};
+  const gave: Record<string, Any> = {};
   let entity: string | undefined;
   let ver: unknown;
-  for (const [x, op] of writes) {
+  for (const [x, { seen, ...op }] of writes) {
     const r = (await write(s.store, ctx(), {
       sv: 2,
       evidence: [{ kind: "user_message", text: `${x}-WORDS` }],
       idempotency_key: `k-${++n}`,
       ops: [
-        { table: name, intent: "update", ...(entity === undefined ? {} : { entity, ver }), ...op },
+        {
+          table: name,
+          intent: "update",
+          ...(entity === undefined
+            ? {}
+            : { entity, ver: seen === undefined ? ver : vers[seen as string] }),
+          ...op,
+        },
       ],
     } as never)) as Any;
     entity ??= r.ops[0].target.entity as string;
     ver = r.ops[0].ver ?? ver;
+    vers[x] = ver;
+    gave[x] = r.ops[0];
   }
+  return gave;
 }
 /** Confirms the deletion of the words of `x`; gives its ID. */
 async function confirm(x: string): Promise<string> {
@@ -349,7 +365,7 @@ describe.each(["none_required", "one_required"])("%s, an end or a start not give
   // lets through. When this fails because nothing is left, take the exemption out there (`lessKnown`)
   // and expect nothing here.
   it(
-    "known: an item's impact entry keeps the day its stretch ended on",
+    "an item's impact entry: the day its stretch ended on",
     async () => {
       await said(name, [
         ["A", { intent: "insert", valid_from: "2025-06-13", set: { x: "a", y: "a" } }],
@@ -362,9 +378,60 @@ describe.each(["none_required", "one_required"])("%s, an end or a start not give
       await carryOut(a);
       await carryOut(b);
       expect(await left(["2025-06-13", "2025-07-04"])).toEqual({
-        blocks: ["item.refreshed impact/0"],
-        exported: ["2025-07-04"],
+        blocks: [],
+        exported: [],
       });
+    },
+    T,
+  );
+
+  // The stretch in `current` and in `impact` stops at C's day by B's and then D's own end.
+  it(
+    "an item's current entry: the day its stretch ended on",
+    async () => {
+      const at = await said(name, [
+        ["A", { intent: "insert", valid_from: "2025-02-04", set: { x: "a", y: "a" } }],
+        ["B", { valid_from: "2025-03-04", set: { x: "b" } }],
+        ["C", { valid_from: "2025-04-13", set: { x: "c" } }],
+        ["D", { valid_from: "2025-02-13", set: { x: "d", y: "d" } }],
+        ["S", { valid_from: "2025-02-20", valid_to: "2025-05-20", set: { y: "s" }, seen: "A" }],
+      ]);
+      expect(at["S"]).toMatchObject({ fields: { y: [{ result: "candidate" }] } });
+      const ids = [await confirm("B"), await confirm("A"), await confirm("C")];
+      for (const id of ids) await carryOut(id);
+      expect(await left(["2025-02-04", "2025-03-04", "2025-04-13"])).toEqual({
+        blocks: [],
+        exported: [],
+      });
+    },
+    T,
+  );
+
+  // The stretches P overwrote end on its own first and last day.
+  it.each([
+    ["as it is", []],
+    ["with a revoke before it", [["R", { intent: "revoke", ...R }]]],
+  ] as [string, Said[]][])(
+    "a write's own acknowledged overwrites, %s",
+    async (_, before) => {
+      await said(name, [
+        ["A", { intent: "insert", valid_from: "2026-09-13", set: { x: "a", y: "a" } }],
+        ...before,
+        [
+          "P",
+          {
+            valid_from: "2026-08-04",
+            valid_to: "2026-11-22",
+            set: { x: "p", y: "p" },
+            acknowledge: ["overwrite"],
+          },
+        ],
+      ]);
+      expect((await blocksWith(["2026-08-04"])).some((b) => b.startsWith("write.base ack/"))).toBe(
+        true,
+      );
+      await carryOut(await confirm("P"));
+      expect(await left(["2026-08-04", "2026-11-22"])).toEqual({ blocks: [], exported: [] });
     },
     T,
   );
