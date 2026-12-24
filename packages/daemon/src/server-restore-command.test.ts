@@ -411,6 +411,20 @@ describe("saveslot server restore", () => {
     });
   });
 
+  it("an executed deletion's places holding content: the backup may be good, and which one to restore first", () => {
+    const told = (beforeWriting: boolean) =>
+      restoreRefusal(
+        Object.assign(new RestoreError("positions_not_cleared", "refused", ["pi_1"]), {
+          beforeWriting,
+        }),
+      );
+    expect(told(true)).toContain("The backup itself may be good");
+    expect(told(true)).toContain("from before these deletions that has what they deleted");
+    expect(told(true)).toContain("with the server not started in between");
+    // Another backup in its place while a restore is under way is what the way on there warns of.
+    expect(told(false)).not.toContain("a backup from before these deletions");
+  });
+
   it("the deletions carried out again are listed under their own heading", () => {
     const tenant = "tn_00000000000000000000000001";
     const none = { confirmed: [], executed: [], cancelled: [], marked: [], corrected: [] };
