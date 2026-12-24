@@ -31,6 +31,11 @@ import { restoreCount } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
 import { requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
+import {
+  type RegistryRefusal,
+  refuseClosedInRegister,
+  registerCancelled,
+} from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { type AfterCommit, advanceToEnd } from "./high-water.ts";
 import { residueStatus } from "./purge-residue.ts";
@@ -329,7 +334,7 @@ export async function cancelSlotDeletion(
   anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly deletion: string },
-  o: AfterCommit = {},
+  o: AfterCommit & RegistryRefusal = {},
 ): Promise<SlotDeletionCancelReceipt> {
   const { receipt, cancelled, seq, restores } = await store.write(async (tx) => {
     // 1. The session, before the ID is looked up.
@@ -352,6 +357,7 @@ export async function cancelSlotDeletion(
         expires_at: d.dueAt,
       } as never);
     }
+    await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, o);
     const key = requestKeyOf(ctx.actor, ctx.task, {
       content: JSON.stringify({ deletion: d.id }),
     });
@@ -371,16 +377,7 @@ export async function cancelSlotDeletion(
     return { receipt: await cancelledReceipt(tx, after), seq: s, restores: rc, cancelled: d };
   });
   if (cancelled !== undefined) {
-    // Committed: the register entry is cancelled. A failure here is left to reconciliation.
-    try {
-      const a = await anchor.read(ctx.tenant as TenantId);
-      const entry = a.deletions.find((x) => x.deletion === cancelled.id);
-      if (entry !== undefined) {
-        await anchor.putDeletion(ctx.tenant as TenantId, { ...entry, state: "cancelled" });
-      }
-    } catch {
-      // Normal opening's reconciliation moves pending to cancelled (the log has the event).
-    }
+    await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id);
     await advanceToEnd(store, anchor, ctx.tenant as TenantId, o);
   }
   return noteEffect(receipt, {

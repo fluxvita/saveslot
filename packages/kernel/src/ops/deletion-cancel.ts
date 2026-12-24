@@ -75,6 +75,11 @@ import {
   itemsFromLog,
 } from "./deletion-items.ts";
 import { refuseRowShapes } from "./deletion-plan.ts";
+import {
+  type RegistryRefusal,
+  refuseClosedInRegister,
+  registerCancelled,
+} from "./deletion-registry.ts";
 import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
 
@@ -899,7 +904,7 @@ export async function cancelDeletion(
     };
     /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
     readonly onHighWaterError?: ((error: unknown) => void) | undefined;
-  },
+  } & RegistryRefusal,
 ): Promise<CancelReceipt> {
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, input.request);
   const { receipt, cancelled, effect } = await store.write(
@@ -941,6 +946,7 @@ export async function cancelDeletion(
           expires_at: d.dueAt,
         } as never);
       }
+      await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, input);
       const plan = await planCancellation(tx, d);
       const { seq, derived } = await appendCancellation(tx, plan, {
         actor: ctx.actor,
@@ -979,16 +985,7 @@ export async function cancelDeletion(
     },
   );
   if (cancelled !== undefined) {
-    // Committed: the registry entry is cancelled. A failure here is left to reconciliation.
-    try {
-      const a = await anchor.read(ctx.tenant as TenantId);
-      const entry = a.deletions.find((x) => x.deletion === cancelled.id);
-      if (entry !== undefined) {
-        await anchor.putDeletion(ctx.tenant as TenantId, { ...entry, state: "cancelled" });
-      }
-    } catch {
-      // Normal opening's reconciliation moves pending to cancelled (the log has the event).
-    }
+    await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id);
     await advanceToEnd(store, anchor, ctx.tenant as TenantId, input);
   }
   return noteEffect(receipt, effect);

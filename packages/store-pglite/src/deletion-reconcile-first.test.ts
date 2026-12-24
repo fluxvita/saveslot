@@ -4,10 +4,17 @@
 // going on, leaves its entry `intent`; the next confirmation removes it before it writes its own, so
 // that no restore makes up a deletion never confirmed beside one that was. One that committed with
 // its answer lost is taken as pending, never removed. A cancellation reconciles nothing: it goes
-// through with the anchor out of reach or another deletion mismatched. The scan corrects what
+// through with the anchor out of reach or another deletion mismatched, and is refused only when the
+// register has that same deletion closed. The scan corrects what
 // differs without a write transaction where nothing does. Fictional names.
 
-import type { AnchorStore, TenantStore } from "@fluxvita/saveslot-kernel";
+import {
+  type AnchorStore,
+  cancelDeletion,
+  cancelSlotDeletion,
+  type RegistryMismatch,
+  type TenantStore,
+} from "@fluxvita/saveslot-kernel";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   AFTER_DUE,
@@ -231,6 +238,78 @@ describe("a register the log cannot have reached", () => {
         [p]: "cancelled",
         [id]: "pending",
       });
+    },
+    T,
+  );
+});
+
+describe("a cancellation of a deletion the register has closed, pending in the log", () => {
+  /** The cancellation of `id`, and what it told its host. */
+  const cancel = async (kind: "privacy" | "slot", id: string) => {
+    const told: (readonly RegistryMismatch[])[] = [];
+    const o = { onRegistryMismatch: (m: readonly RegistryMismatch[]) => told.push(m) };
+    const error = await (kind === "slot"
+      ? cancelSlotDeletion(h.store, h.anchor, h.ctx(), { deletion: id }, o)
+      : cancelDeletion(h.store, h.anchor, h.ctx(), {
+          id,
+          request: { content: `cancel ${id}` },
+          ...o,
+        })
+    ).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    return { error, told };
+  };
+  const closed = async (kind: "privacy" | "slot", state: "executed" | "cancelled") => {
+    const id = await done(kind === "slot" ? h.whole("diary") : h.privacy(RAIN));
+    const entry = (await h.register())[id];
+    if (entry === undefined) throw new Error("no entry");
+    await h.anchor.putDeletion(TENANT as never, { ...entry, state });
+    return { id, slot: entry.slotId === undefined ? {} : { slotId: entry.slotId } };
+  };
+  const cases = [
+    ["privacy", "executed"],
+    ["privacy", "cancelled"],
+    ["slot", "executed"],
+    ["slot", "cancelled"],
+  ] as const;
+
+  it.each(cases)(
+    "%s, %s: refused, the host told which, nothing written",
+    async (kind, state) => {
+      const { id, slot } = await closed(kind, state);
+      const before = await h.anchor.read(TENANT as never);
+      const end = (await h.backup()).upto;
+      const r = await cancel(kind, id);
+      expect(r.error).toMatchObject({ code: "internal", detail: { reason: "inconsistent" } });
+      expect(r.told).toEqual([[{ deletion: id, registry: state, log: "pending", kind, ...slot }]]);
+      expect(await h.anchor.read(TENANT as never)).toEqual(before);
+      expect((await h.backup()).upto).toBe(end);
+      expect(await h.logged()).toEqual({ [id]: "pending" });
+    },
+    T,
+  );
+
+  it.each(["privacy", "slot"] as const)(
+    "%s, executed, the register not to be read before the commit: cancelled in the log, the entry stays executed and is reported",
+    async (kind) => {
+      const { id } = await closed(kind, "executed");
+      let reads = 0;
+      const late = anchorWith({
+        read: async (tenant) => {
+          if (reads++ === 0) throw new Error("the anchor is out of reach");
+          return own.read(tenant);
+        },
+      });
+      const own = h.anchor;
+      const r = await through(late, () => cancel(kind, id));
+      expect(r).toEqual({ error: undefined, told: [] });
+      expect(reads).toBeGreaterThan(1);
+      expect(await h.logged()).toEqual({ [id]: "cancelled" });
+      expect(await h.registered()).toEqual({ [id]: "executed" });
+      // The next confirmation finds them apart.
+      expect((await h.privacy(SOUP)).error).toMatchObject({ code: "internal" });
     },
     T,
   );

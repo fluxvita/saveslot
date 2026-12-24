@@ -57,7 +57,7 @@ import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key
 import type { OpsContext } from "./context.ts";
 import { storageFormat } from "./deleted-sources.ts";
 import { CONFIRM_NOT_GIVEN } from "./deletion.ts";
-import { registerIntent } from "./deletion-registry.ts";
+import { type RegistryRefusal, registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
@@ -626,7 +626,7 @@ export async function confirmSlotDeletion(
     readonly local?: boolean;
     /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
     readonly onHighWaterError?: ((error: unknown) => void) | undefined;
-  },
+  } & RegistryRefusal,
 ): Promise<SlotDeletionReceipt> {
   const b = input.binding;
   const immediate = input.immediate === true;
@@ -739,7 +739,7 @@ export async function confirmSlotDeletion(
       };
       // The registry entry first (the register's table of actions), the registry reconciled before
       // it, with the seq the event will get: under this lock it is the tail's next.
-      await registerIntent(tx, anchor, ctx.tenant as TenantId, entry);
+      await registerIntent(tx, anchor, ctx.tenant as TenantId, entry, input);
       const seq = await appendSlotDeletion(tx, {
         id: b.deletion,
         slot: b.slot,

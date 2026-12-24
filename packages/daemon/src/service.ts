@@ -91,6 +91,7 @@ import {
   localCallers,
   localEntriesLeftBehind,
   localLogEnd,
+  mismatchesOf,
   openLocalTenant,
   probeLocalTenant,
   pruneCredentials,
@@ -273,32 +274,6 @@ export function evalClockStart(v: string): number | undefined {
 class EvalClockRefused extends Error {}
 /** The data directory put elsewhere is not this user's alone (06 §3, §8.1). */
 class DataDirOpen extends Error {}
-
-/**
- * A tenant that does not open for its deletion registry (`log_behind_deletion_registry`): each
- * deletion with the registry's state and the log's and its kind, as `pi_…:registry/log:privacy`, or
- * `pi_…:registry/log:slot:sl_…` for a whole slot's deletion, comma-separated. IDs, states and kinds
- * only: no slot name.
- */
-export function mismatchesOf(r: {
-  readonly mismatches?: readonly {
-    deletion: string;
-    registry: string;
-    log: string;
-    kind: string;
-    slotId?: string;
-  }[];
-}): Record<string, string> {
-  if (r.mismatches === undefined || r.mismatches.length === 0) return {};
-  return {
-    deletions: r.mismatches
-      .map(
-        (m) =>
-          `${m.deletion}:${m.registry}/${m.log}:${m.kind}${m.slotId !== undefined ? `:${m.slotId}` : ""}`,
-      )
-      .join(","),
-  };
-}
 
 /** A stable code for a failure: the store's own code, or a generic one. Never a message. */
 function codeOf(e: unknown): string {

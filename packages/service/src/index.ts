@@ -60,6 +60,7 @@ export * from "./oauth-store.ts";
 export * from "./operations.ts";
 export * from "./rate-limit.ts";
 export * from "./reconcile.ts";
+export * from "./registry-mismatch.ts";
 export * from "./request-id.ts";
 export * from "./request-source.ts";
 export * from "./residue-clean-up.ts";

@@ -86,7 +86,7 @@ import {
   planDeletion,
   previewRows,
 } from "./deletion-plan.ts";
-import { registerIntent } from "./deletion-registry.ts";
+import { type RegistryRefusal, registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
@@ -985,7 +985,7 @@ export async function confirmDeletion(
     readonly immediate?: boolean;
     /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
     readonly onHighWaterError?: ((error: unknown) => void) | undefined;
-  },
+  } & RegistryRefusal,
 ): Promise<DeletionReceipt> {
   const statesInput = {
     id: input.binding.deletion,
@@ -1127,16 +1127,22 @@ export async function confirmDeletion(
       const dueAt = new Date(Date.parse(ctx.now) + GRACE_MS).toISOString();
       // The registry entry first (02 §8), the registry reconciled before it, with the seq the event
       // will get: under this lock it is the tail's next.
-      await registerIntent(tx, anchor, ctx.tenant as TenantId, {
-        deletion: id as never,
-        kind: "privacy",
-        state: "intent",
-        dueAt: dueAt as never,
-        confirmedSeq: plan.self,
-        sources: [...plan.sources],
-        ...ids,
-        positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
-      });
+      await registerIntent(
+        tx,
+        anchor,
+        ctx.tenant as TenantId,
+        {
+          deletion: id as never,
+          kind: "privacy",
+          state: "intent",
+          dueAt: dueAt as never,
+          confirmedSeq: plan.self,
+          sources: [...plan.sources],
+          ...ids,
+          positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
+        },
+        input,
+      );
       const { seq, items, derived } = await appendDeletion(tx, plan, {
         id,
         dueAt,
