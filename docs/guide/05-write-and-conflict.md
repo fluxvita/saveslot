@@ -278,7 +278,7 @@ Taking a candidate and taking the previous value both trigger a new write, with 
 
 `resolve` can carry a piece of evidence or a note (how the user put it). They are always stored as source data and are the operation source of this resolution, and like other source data they can be privacy-deleted later.
 
-`item_ver` guarantees that "what is confirmed is what is executed": if the content of the item changed after you read it (for example, one more candidate), the version no longer matches, and saveslot rejects the call and returns the current content.
+`item_ver` guarantees that "what is confirmed is what is executed": if the content of the item changed after you read it (for example, one more candidate), the version no longer matches, and saveslot rejects the call and returns the current content with the new `item_ver`. So pass `item_ver` on every `resolve`; do not leave it out. After a refusal, tell the user the new content first; only if they still agree once they have seen it, resolve again with the new `item_ver` the refusal gave.
 
 ### A revoke meets a concurrent change
 
