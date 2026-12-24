@@ -25,6 +25,8 @@ import type { NewEvent } from "../log/build.ts";
 import { noteEffect } from "../log/effect.ts";
 import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
 import { digest, limitOf, logPosition, pageAfter, positionOf, rangeOf } from "../read/index.ts";
+import type { KeySpec } from "../read/order-sql.ts";
+import { cmpKeys } from "../read/rows.ts";
 import type { AnchorStore, DeletionId, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
@@ -63,7 +65,8 @@ export interface SlotDeletionStatus {
   /** Before execution only: the slot's name is cleared with the deletion. */
   readonly name?: string;
   readonly state: SlotDeletionStateName;
-  readonly confirmed_at: Instant;
+  /** Not given when the log does not have the confirmation (`SlotDeletionRow`). */
+  readonly confirmed_at?: Instant;
   /** For an immediate deletion, the instant of confirmation. */
   readonly expires_at: Instant;
   readonly cancelled_at?: Instant;
@@ -82,7 +85,8 @@ export interface ListedSlotDeletion {
   /** While the slot still exists (pending, or cancelled and not executed since). */
   readonly name?: string;
   readonly state: SlotDeletionStateName;
-  readonly confirmed_at: Instant;
+  /** Not given when the log does not have the confirmation (`SlotDeletionRow`). */
+  readonly confirmed_at?: Instant;
   readonly expires_at: Instant;
   readonly cancelled_at?: Instant;
   readonly executed_at?: Instant;
@@ -124,18 +128,26 @@ const noSuchDeletion = (extra: { readonly use?: "resolve_cancel" } = {}) =>
     ...extra,
   });
 
-/** A whole slot's deletion as the deletions table and its confirmation event say. */
+/**
+ * A whole slot's deletion as the deletions table and its confirmation event say. One a later
+ * deletion's tombstone lists (`listed`) may have come to the log by that tombstone alone, made up at
+ * a restore of an older backup (03-deletion «An entry for a whole-slot deletion»): it is
+ * `cancelled`, and the log may lack its cancellation, and its confirmation too.
+ */
 interface SlotDeletionRow {
   readonly id: string;
   readonly slot: string;
   readonly state: SlotDeletionStateName;
   readonly dueAt: Instant;
-  readonly confirmed: Seq;
-  readonly confirmedAt: Instant;
+  readonly listed: boolean;
+  /** Its confirmation event in this log; none when the log does not have it. */
+  readonly confirmed?: { readonly seq: Seq; readonly at: Instant };
 }
 
-const ROW_SQL = `SELECT d.id, COALESCE(d.slot_id, e.slot) AS slot, d.state, d.due_at, d.confirmed_seq, e.at
-  FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.kind = 'slot'`;
+const ROW_SQL = `SELECT d.id, COALESCE(d.slot_id, e.slot) AS slot, d.state, d.due_at, d.confirmed_seq,
+         d.closed_by, e.at, e.type
+  FROM deletions d LEFT JOIN log_events e ON e.seq = d.confirmed_seq
+  WHERE d.kind = 'slot' AND (e.seq IS NOT NULL OR d.closed_by IS NOT NULL)`;
 
 type RawRow = {
   id: string;
@@ -143,23 +155,47 @@ type RawRow = {
   state: string;
   due_at: string;
   confirmed_seq: unknown;
-  at: string;
+  closed_by: string | null;
+  at: string | null;
+  type: string | null;
 };
 
-const rowOf = (x: RawRow): SlotDeletionRow => ({
-  id: x.id,
-  slot: x.slot,
-  state: x.state as SlotDeletionStateName,
-  dueAt: x.due_at as Instant,
-  confirmed: Number(x.confirmed_seq) as Seq,
-  confirmedAt: x.at as Instant,
-});
+/** The whole slot deletions `where` picks, with `params`. */
+async function slotDeletionRows(
+  tx: ReadTx,
+  where: string,
+  params: readonly string[],
+): Promise<SlotDeletionRow[]> {
+  const { rows } = await tx.query<RawRow>(`${ROW_SQL} ${where}`, params as never);
+  // The `seq` a tombstone lists may be of the log the restored one replaced: it is this deletion's
+  // confirmation only when the event there says so.
+  const listed = rows.filter((x) => x.closed_by !== null && x.type === "deletion.confirmed");
+  const meta =
+    listed.length === 0
+      ? new Map<Seq, Map<string, JsonValue>>()
+      : await readMetaBlocks(
+          tx,
+          listed.map((x) => Number(x.confirmed_seq) as Seq),
+        );
+  return rows.map((x) => {
+    const seq = Number(x.confirmed_seq) as Seq;
+    const own =
+      x.closed_by === null ||
+      (meta.get(seq)?.get("target") as { deletion?: unknown } | undefined)?.deletion === x.id;
+    return {
+      id: x.id,
+      slot: x.slot,
+      state: x.state as SlotDeletionStateName,
+      dueAt: x.due_at as Instant,
+      listed: x.closed_by !== null,
+      ...(own ? { confirmed: { seq, at: x.at as Instant } } : {}),
+    };
+  });
+}
 
 /** Whole slot deletion `id`, if there is one. */
 async function slotDeletionRow(tx: ReadTx, id: string): Promise<SlotDeletionRow | undefined> {
-  const r = await tx.query<RawRow>(`${ROW_SQL} AND d.id = $1`, [id]);
-  const x = r.rows[0];
-  return x === undefined ? undefined : rowOf(x);
+  return (await slotDeletionRows(tx, "AND d.id = $1", [id]))[0];
 }
 
 /** The slot's name while it exists (pending, or cancelled and not executed since). */
@@ -169,20 +205,19 @@ async function nameOf(tx: ReadTx, slot: string): Promise<string | undefined> {
 }
 
 /**
- * The events of `type` in `slot` whose `target` names deletion `id`, by their metadata (kept by a
- * later tombstone of the slot, 09-event-format «Deleting a whole slot»): the first one's `seq`,
- * instant and metadata blocks.
+ * The first event of `type` after the confirmation of `d` whose `target` names it, by its metadata
+ * (kept by a later tombstone of the slot, 09-event-format «Deleting a whole slot»): its `seq`,
+ * instant and metadata blocks. None without the confirmation: a log is cut at one place.
  */
 async function eventNaming(
   tx: ReadTx,
   type: "deletion.cancelled" | "deletion.executed",
-  slot: string,
-  id: string,
-  after: Seq,
+  d: SlotDeletionRow,
 ): Promise<{ seq: Seq; at: Instant; meta: Map<string, JsonValue> } | undefined> {
+  if (d.confirmed === undefined) return undefined;
   const r = await tx.query<{ seq: unknown; at: string }>(
     "SELECT seq, at FROM log_events WHERE type = $1 AND slot = $2 AND seq > $3 ORDER BY seq",
-    [type, slot, after],
+    [type, d.slot, d.confirmed.seq],
   );
   if (r.rows.length === 0) return undefined;
   const meta = await readMetaBlocks(
@@ -192,7 +227,7 @@ async function eventNaming(
   for (const x of r.rows) {
     const seq = Number(x.seq) as Seq;
     const m = meta.get(seq);
-    if ((m?.get("target") as { deletion?: unknown } | undefined)?.deletion === id)
+    if ((m?.get("target") as { deletion?: unknown } | undefined)?.deletion === d.id)
       return { seq, at: x.at as Instant, meta: m as Map<string, JsonValue> };
   }
   return undefined;
@@ -201,13 +236,18 @@ async function eventNaming(
 /**
  * A cancelled deletion's receipt, from its cancellation event: the same function for the first
  * result and for every one after, so a cancellation sent again gets the first result (04-contract
- * «slots.cancel_deletion»), but the slot's `name` once the slot is gone.
+ * «slots.cancel_deletion»), but the slot's `name` once the slot is gone. With no such event in the
+ * log (`SlotDeletionRow`), there is no first result to give: `item_closed` (`cancelled`).
  */
 async function cancelledReceipt(
   tx: ReadTx,
   d: SlotDeletionRow,
 ): Promise<SlotDeletionCancelReceipt> {
-  const ev = await eventNaming(tx, "deletion.cancelled", d.slot, d.id, d.confirmed);
+  const ev = await eventNaming(tx, "deletion.cancelled", d);
+  if (ev === undefined && d.listed)
+    throw new WriteError("item_closed", "the deletion is already cancelled", {
+      reason: "cancelled",
+    });
   if (ev === undefined)
     throw new WriteError("internal", "a cancelled deletion with no cancellation in the log", {
       reason: "inconsistent",
@@ -235,7 +275,11 @@ async function cancelledReceipt(
  * period (03-deletion «Deleting a whole slot»), so this is all of them.
  */
 async function itemsToRestore(tx: ReadTx, d: SlotDeletionRow): Promise<string[]> {
-  const head = (await readMetaBlocks(tx, [d.confirmed])).get(d.confirmed);
+  if (d.confirmed === undefined)
+    throw new WriteError("internal", "a pending deletion with no confirmation in the log", {
+      reason: "inconsistent",
+    });
+  const head = (await readMetaBlocks(tx, [d.confirmed.seq])).get(d.confirmed.seq);
   const closed = (head?.get("superseded_items") ?? []) as string[];
   if (closed.length === 0) return [];
   const r = await tx.query<{ id: string }>(
@@ -315,7 +359,7 @@ async function appendSlotCancellation(
  *   `use: "resolve_cancel"` and nothing else about it;
  * - cancelled already: the first result again, whatever the time, no event recorded and no
  *   `replayed`, with the slot's current `name`; left out once the slot has since been confirmed
- *   again and executed;
+ *   again and executed; `item_closed` (`cancelled`) when the log does not have the cancellation;
  * - executed, or pending past its expiry: `item_closed` (`expired`) with `expires_at` only.
  * No version is checked. It takes no `Idempotency-Key`. Otherwise, in the tenant's write
  * transaction: `deletion.cancelled` with `restored_items` (the items the confirmation closed, open
@@ -390,14 +434,18 @@ export async function cancelSlotDeletion(
   });
 }
 
-/** When deletion `d` was cancelled or executed, by its event; for a pending one, neither. */
+/**
+ * When deletion `d` was cancelled or executed, by its event; for a pending one, neither, nor for one
+ * whose cancellation the log does not have (`SlotDeletionRow`).
+ */
 async function closedAt(
   tx: ReadTx,
   d: SlotDeletionRow,
 ): Promise<{ cancelled_at?: Instant; executed_at?: Instant }> {
   if (d.state === "pending") return {};
   const type = d.state === "cancelled" ? "deletion.cancelled" : "deletion.executed";
-  const ev = await eventNaming(tx, type, d.slot, d.id, d.confirmed);
+  const ev = await eventNaming(tx, type, d);
+  if (ev === undefined && d.listed) return {};
   if (ev === undefined)
     throw new WriteError("internal", `a ${d.state} deletion with no event closing it`, {
       reason: "inconsistent",
@@ -414,7 +462,7 @@ async function listedOf(tx: ReadTx, d: SlotDeletionRow, now: string): Promise<Li
     slot_id: d.slot,
     ...(name !== undefined ? { name } : {}),
     state: d.state,
-    confirmed_at: d.confirmedAt,
+    ...(d.confirmed !== undefined ? { confirmed_at: d.confirmed.at } : {}),
     expires_at: d.dueAt,
     ...(await closedAt(tx, d)),
     ...(d.state === "pending" && Date.parse(now) >= Date.parse(d.dueAt)
@@ -431,8 +479,8 @@ async function listedOf(tx: ReadTx, d: SlotDeletionRow, now: string): Promise<Li
  * as for an ID that does not exist, whatever the ID. For a user session, an ID that is not a whole
  * slot's deletion is `not_found` (`deletion`). The result: `kind: "slot"`, the deletion, its
  * `slot_id`, the slot's `name` before execution only, the state, the instants of confirmation,
- * expiry and cancellation or execution, `overdue` once past its expiry and not executed, and each
- * place's state (`states`, as in the `delete` receipt; `local` as there).
+ * expiry and cancellation or execution (those the log has), `overdue` once past its expiry and not
+ * executed, and each place's state (`states`, as in the `delete` receipt; `local` as there).
  */
 export async function slotDeletionStatus(
   store: TenantStore,
@@ -461,12 +509,19 @@ export async function slotDeletionStatus(
   });
 }
 
+/** The list's order: the confirmation's `seq`, newest first, 0 without one; then the ID. */
+const LIST_KEYS: readonly KeySpec[] = [
+  { type: "count", dir: "desc" },
+  { type: "text", dir: "asc" },
+];
+
 const STATES: readonly SlotDeletionStateName[] = ["pending", "cancelled", "executed"];
 
 /**
  * The tenant's whole slot deletions (04-contract «slots.list_deletions»), newest confirmation
- * first, filtered by `state`, paged as `connections.list`; those the user holds no receipt for
- * included (confirmed elsewhere, regenerated by a restore, imported). Read-only.
+ * first and those whose confirmation the log does not have last, by ID, filtered by `state`, paged
+ * as `connections.list`; those the user holds no receipt for included (confirmed elsewhere,
+ * regenerated by a restore, imported). Read-only.
  *
  * A user session only: a connection gets `insufficient_scope` (`required_scope: "user_session"`).
  * A page position no longer valid is `handle_expired`, as on other lists. Each entry: the deletion,
@@ -493,27 +548,29 @@ export async function listSlotDeletions(
         reason: "malformed",
         param: "state",
       });
-    const r = await tx.query<RawRow>(
-      `${ROW_SQL} ${state !== undefined ? "AND d.state = $1" : ""} ORDER BY d.confirmed_seq DESC`,
-      state !== undefined ? [state as string] : [],
-    );
-    const rows = r.rows.map(rowOf);
+    const keysOf = (d: SlotDeletionRow) => [d.confirmed?.seq ?? 0, d.id] as const;
+    const rows = (
+      await slotDeletionRows(
+        tx,
+        state !== undefined ? "AND d.state = $1" : "",
+        state !== undefined ? [state as string] : [],
+      )
+    ).sort((a, b) => cmpKeys(LIST_KEYS, keysOf(a), keysOf(b)));
     const limit = limitOf(p as never);
-    const specs = [{ type: "count", dir: "desc" }] as const;
     const identity = digest({ op: "slots.list_deletions", state: (state ?? null) as never });
     const restore = await restoreCount(tx);
     const latest = await logPosition(tx);
     const position = await positionOf(tx, p as never, {
       identity,
-      specs: specs as never,
+      specs: LIST_KEYS,
       restoreCount: restore,
       range: rangeOf(ctx.visibility),
       latest,
     });
     const { page, next } = pageAfter(
-      rows.map((d) => ({ item: d, keys: [d.confirmed as number] })),
+      rows.map((d) => ({ item: d, keys: keysOf(d) })),
       {
-        specs: specs as never,
+        specs: LIST_KEYS,
         identity,
         position,
         seq: position?.seq ?? latest,
