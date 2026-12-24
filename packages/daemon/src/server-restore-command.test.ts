@@ -422,6 +422,9 @@ describe("saveslot server restore", () => {
     expect(told(true)).toContain(
       "the oldest backup that already has all that these deletions deleted",
     );
+    expect(told(true)).toContain(
+      "do this for each deletion in turn, the earliest first: the refusal then names the ones left",
+    );
     expect(told(true)).toContain("do the same with another such backup; if none helps, report it");
     expect(told(true)).toContain("with the server not started in between");
     // Another backup in its place while a restore is under way is what the way on there warns of.

@@ -245,7 +245,7 @@ const restoreOtherBackup = (beforeWriting: boolean): string =>
  * the deletion in it, leaves the list as it is.
  */
 const POSITIONS_WAY_ON =
-  "Nothing was changed; the tenant does not serve until a restore is finished. The backup itself may be good: after several restores, the places the registry has for a deletion can be other content's in this backup. The way on, with the server not started in between: put back the oldest backup that already has all that these deletions deleted, and not the deletions, and run this command; once it is done, put this backup back and run this command again. If it is still refused, do the same with another such backup; if none helps, report it. Or put back the database it had before the restore";
+  "Nothing was changed; the tenant does not serve until a restore is finished. The backup itself may be good: after several restores, the places the registry has for a deletion can be other content's in this backup. The way on, with the server not started in between: put back the oldest backup that already has all that these deletions deleted, and not the deletions, and run this command; once it is done, put this backup back and run this command again. Where no backup has all of it, do this for each deletion in turn, the earliest first: the refusal then names the ones left. If a deletion stays named, do the same with another such backup; if none helps, report it. Or put back the database it had before the restore";
 
 /** What a deletion done after the former server was declared gone says of it. */
 const DECLARED_GONE =

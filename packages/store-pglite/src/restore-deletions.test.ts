@@ -2924,6 +2924,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       await restore(on, anchor, NOW as never);
       await saidOn(on, ["a note", "lunch was 99"]);
       await saidOn(on, ["later on"]);
+      await saidOn(on, ["later still"]);
       const other = await backup(on);
       const d = await confirmed([a, b]);
       await runDueDeletions(live.store, anchor, { tenant: TENANT, now: LATER });
@@ -2932,6 +2933,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       let s = await putBack(withFirst, true);
       await restore(s);
       const part = await backup(s);
+      expect(new Set([older, withFirst, withBoth, other, confirmedThere, part]).size).toBe(6);
       s = await putBack(confirmedThere, true);
       await restore(s);
       await anchor.putDeletion(TENANT, withoutIds(await entryOf(d.deletion)));
@@ -2969,6 +2971,56 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       LONGER,
     );
   });
+
+  it(
+    "a good backup refused over two deletions, no backup with what both deleted and neither of them: done for each in turn from the earliest, the refusal names what is left",
+    async () => {
+      const deleted = async (text: string) => {
+        const source = await said(text);
+        const before = await backup();
+        const d = await confirmed([source]);
+        await runDueDeletions(live.store, anchor, { tenant: TENANT, now: LATER });
+        return { before, id: d.deletion as string };
+      };
+      const kept = await said("lunch was 12");
+      const both = [await deleted("lunch was 45"), await deleted("lunch was 50")];
+      await said("lunch was 80");
+      const done = await backup();
+      // In each entry a place of another timeline's list, which is the kept sentence's here.
+      const place = { seq: await seqOf(live.store, kept), path: "text" };
+      for (const { id } of both) {
+        const e = await entryOf(id);
+        await anchor.putDeletion(TENANT, {
+          ...e,
+          confirmedSeq: 100 as never,
+          positions: [...e.positions, place] as never,
+        });
+      }
+      const refusedOver = (upto: number) =>
+        putBack(upto)
+          .then((store) => restore(store))
+          .then(
+            () => [],
+            (x: RestoreError) => {
+              expect(x.code).toBe("positions_not_cleared");
+              return [...x.deletions].sort();
+            },
+          );
+      const [first, second] = both as [(typeof both)[number], (typeof both)[number]];
+      expect(await refusedOver(done)).toEqual([first.id, second.id].sort());
+      // The second one's has the first deletion in it, refused there as well.
+      expect(await refusedOver(second.before)).toEqual([first.id]);
+      await restore(await putBack(first.before));
+      expect(await refusedOver(done)).toEqual([second.id]);
+      await restore(await putBack(second.before));
+      const store = await putBack(done);
+      await restore(store);
+      for (const text of ["lunch was 45", "lunch was 50"])
+        expect(await holds(store, text)).toBe(false);
+      expect(await holds(store, "lunch was 12")).toBe(true);
+    },
+    LONG,
+  );
 
   it(
     "each step of a deletion advances the high water mark to the log's end; a failure is told and changes nothing else",
