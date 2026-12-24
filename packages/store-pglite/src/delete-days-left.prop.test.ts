@@ -291,7 +291,43 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
   return after;
 }
 
+/** Samples it failed on: a cancellation where another pending deletion took a revoke away. */
+const FAILED: Sample[] = [
+  {
+    writes: [
+      { kind: "both", from: "2025-04-22" },
+      { kind: "x", from: "2025-09-04" },
+      { kind: "x", from: "2025-01-04" },
+      { kind: "revoke", from: "2025-01-13" },
+    ],
+    steps: [0, 492820813, 638463771, 0].map((pick) => ({ pick, cancel: true })),
+  },
+  {
+    writes: [
+      { kind: "both", from: "2025-01-04" },
+      { kind: "x", from: "2025-01-22" },
+      { kind: "x", from: "2025-03-04" },
+      { kind: "revoke", from: "2025-02-22" },
+    ],
+    steps: [1137751422, 269210471, 0, 0, 0].map((pick) => ({ pick, cancel: true })),
+  },
+  {
+    writes: [
+      { kind: "both", from: "2025-04-22", to: "2025-07-04" },
+      { kind: "x", from: "2025-03-13" },
+      { kind: "x", from: "2025-07-22" },
+      { kind: "revoke", from: "2025-06-04" },
+      { kind: "x", from: "2025-01-22" },
+    ],
+    steps: [0, 662653274, 232471063, 1534224489].map((pick) => ({ pick, cancel: true })),
+  },
+];
+
 describe.each(TABLES.map((t) => t.name))("%s", (name) => {
+  it.each(FAILED.map((x, i) => [i, x] as const))("a sample it failed on (%i)", async (_, x) => {
+    await run(name, x);
+  });
+
   it("no day only a carried out deletion's write stated is left in the log", async () => {
     let samples = 0;
     letThrough = 0;
