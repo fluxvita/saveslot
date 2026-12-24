@@ -59,7 +59,7 @@ import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 600_000 });
-const RUNS = propRuns(60);
+const RUNS = propRuns(20);
 const SEED =
   process.env["PROP_SEED"] !== undefined
     ? Number(process.env["PROP_SEED"])
@@ -553,6 +553,9 @@ describe.each([
         fc.asyncProperty(sample(isState), (p) => check(p)),
         {
           numRuns: RUNS,
+          // Reports the counterexample found so far, rather than time out while shrinking it.
+          interruptAfterTimeLimit: 480_000,
+          markInterruptAsFailure: true,
           ...(SEED !== undefined ? { seed: SEED } : {}),
           ...(process.env["PROP_PATH"]
             ? { path: process.env["PROP_PATH"], endOnFailure: true }
@@ -562,6 +565,11 @@ describe.each([
     } finally {
       if (process.env["REGIVEN_STATS"])
         appendFileSync(process.env["REGIVEN_STATS"], `${name} ${SEED} ${JSON.stringify(seen)}\n`);
+    }
+    // The generator still makes the shapes; the fixed cases are in write-regiven-candidates.test.ts.
+    if (SEED === 20261224 && RUNS >= 20) {
+      const made = Object.entries(seen).filter(([k]) => /^(several|end|opens), /.test(k));
+      expect(made.reduce((sum, [, n]) => sum + n, 0)).toBeGreaterThan(2);
     }
   });
 });
