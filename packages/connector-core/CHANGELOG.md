@@ -1,5 +1,12 @@
 # @fluxvita/saveslot-connector-core
 
+## 0.5.1
+
+### Patch Changes
+
+- e45cafe: A JSON number in a connector's write keeps the value it was written with. The gateway read the body's numbers as doubles, so a decimal of more than about 16 digits, or an integer above 2^53 in a decimal field, was kept and synced to the slot changed (`1234567890.123456789` as `1234567890.1234567`), without an error; the same integer in an integer field was refused as `malformed`. Such a number is now judged by its text, as the service judges it, and kept and sent on as a decimal string with every digit; `records()` gives it as that string. A number a double holds exactly is kept as before, so records already kept are not taken as changed. A value an earlier version changed is put right when the connector reports the record again; it cannot be told from the stored value alone. An integer above 2^53 is now taken in an integer field, as the service takes it, and a number of more than 100 characters is refused as `malformed`, as the service refuses it.
+- 83dd2ff: A row someone else made, which a sync later took over by source key, is no longer revoked when its record is deleted at the source. Before, the revoke was at the row's first version, which took away a row the user wrote without asking them. Now that deletion is set aside with the code `made_by_other`, the row stays for the user to remove if they want, and the record shows in `skipped`. It is not tried again, and a record the source makes again with the same key is set aside the same way. Rows a sync made, whether or not the user changed them later, are revoked as before.
+
 ## 0.5.0
 
 ### Minor Changes
