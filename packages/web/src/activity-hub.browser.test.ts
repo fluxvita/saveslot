@@ -31,7 +31,9 @@ import {
 } from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ACTIVITY_LOCK } from "./activity-hub.ts";
 import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
+import { USER } from "./mock/fixtures.ts";
 import {
   appendMockActivity,
   createMockStore,
@@ -380,6 +382,35 @@ describe("the activity hub in a browser", () => {
       const appStore = scenario.store;
       const context = await (browser as Browser).newContext(ENGLISH);
       await context.clock.install();
+      await context.addInitScript((name) => {
+        const heard: number[] = [];
+        const channel = new BroadcastChannel(name);
+        channel.onmessage = (e) => {
+          for (const entry of e.data.entries ?? []) heard.push(entry.seq);
+        };
+        Object.assign(window, { __heard: heard, __heardOn: channel });
+      }, `${ACTIVITY_LOCK}:${USER.id}`);
+      /** Every page has the write before the clocks move: none hears it after another evaluated. */
+      const heardByAll = async (seq: number) => {
+        for (const [i, page] of context.pages().entries())
+          await until(
+            `page ${i} heard the write`,
+            () => page.evaluate(() => window.__heard as number[]),
+            (h) => h.includes(seq),
+          );
+      };
+      /**
+       * Each of these pages shows an evaluation newer than `before`. Only then do the clocks run on:
+       * a page that has not been sent the result looks again after a second, and would evaluate.
+       */
+      const allShowNew = async (pages: Page[], before: Array<string | null>) => {
+        for (const [i, page] of pages.entries())
+          await until(
+            `page ${i} shows the new evaluation`,
+            () => asOf(page),
+            (t) => t !== before[i],
+          );
+      };
       const errors: string[] = [];
       const same = [
         await openArtifact(context, errors),
@@ -406,26 +437,16 @@ describe("the activity hub in a browser", () => {
         tables: [{ table_id: TABLE }],
         at: "2026-12-20T03:04:05.000Z",
       });
-      await until(
-        "the poll heard the write",
-        () => appStore.activity.calls.at(-1),
-        (c) => c?.includes("after=101") === true,
-      );
-      // Given to every page over the channel before their clocks move.
-      await new Promise((r) => setTimeout(r, 300));
-      await context.clock.runFor(3_000);
+      await heardByAll(101);
+      // Past the 2 seconds, not to the second look of a page that found another evaluating.
+      await context.clock.runFor(2_000);
       // One for the three pages with the default, one for the page with another period.
       await until(
         "the evaluations",
         () => evaluations.length,
         (n) => n >= 2,
       );
-      for (const [i, page] of same.entries())
-        await until(
-          `page ${i} shows the new evaluation`,
-          () => asOf(page),
-          (t) => t !== before[i],
-        );
+      await allShowNew(same, before);
       expect(new Set(await Promise.all(same.map(asOf))).size).toBe(1);
       await context.clock.runFor(120_000);
       await setHidden(background, false);
@@ -442,19 +463,20 @@ describe("the activity hub in a browser", () => {
         () => appStore.activity.waiting,
         (n) => n === 1,
       );
-      appendMockActivity(appStore, { slot_id: SLOT, tables: [{ table_id: TABLE }] });
-      await until(
-        "the poll heard the second write",
-        () => appStore.activity.calls.at(-1),
-        (c) => c?.includes("after=102") === true,
-      );
-      await new Promise((r) => setTimeout(r, 300));
-      await context.clock.runFor(3_000);
+      const beforeSecond = await Promise.all(same.map(asOf));
+      appendMockActivity(appStore, {
+        slot_id: SLOT,
+        tables: [{ table_id: TABLE }],
+        at: "2026-12-21T05:06:07.000Z",
+      });
+      await heardByAll(102);
+      await context.clock.runFor(2_000);
       await until(
         "one more evaluation for each",
         () => evaluations.length,
         (n) => n >= 4,
       );
+      await allShowNew(same, beforeSecond);
       await context.clock.runFor(60_000);
       expect(evaluations).toHaveLength(4);
       for (const i of [2, 3])
