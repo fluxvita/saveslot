@@ -712,12 +712,15 @@ function giversOf(tx: ReadTx, day: string | null) {
   };
   /**
    * A cell a contribution gave: its interval block is found as the version table's giver is (the
-   * latest restatement of its item, `restated/<k>` on a deletion or a cancellation, up to the
-   * operation read, else the item's own `span/<target>/<k>`). Up to the read, not up to the cell:
-   * a deletion may restate the item's interval with the cell's bounds, opening no cell, and that
-   * restatement is then what records the end (03-deletion «Version table», "Who gave an end decides": a
-   * resolved end "when the interval block recording it is listed"); not past the read, where a
-   * later restatement would give an end the state read does not have. It gives the day when that block states it
+   * latest restatement of its item, `restated/<k>` on a deletion or a cancellation, up to an
+   * operation, else the item's own `span/<target>/<k>`), up to the cell's own operation and up to
+   * the read; the day is kept when either block gives it from kept content. Up to the cell: the
+   * block it was recorded from. A later deletion may restate the item with the same bounds, opening
+   * no cell, through items that are deleted in turn: that restatement is listed, while the block
+   * the cell came from, and the day in it, depends on no deleted content. Up to the read: the
+   * other way round, the later restatement gives from kept content the bounds a listed block gave
+   * before. Not past the read, where a restatement would give an end the state read does not have.
+   * It gives the day when that block states it
    * (and is not `dropped`); kept when the block is listed by no deletion still pending, or the day
    * is an end the write stated and its contribution is not taken away (`statedKept`). The
    * pending test leaves out "confirmed after the cell" (stricter than the rule: more refused)
@@ -728,6 +731,19 @@ function giversOf(tx: ReadTx, day: string | null) {
     c: EndCellRow,
     side: "from" | "to" | "either" = "either",
     after = false,
+  ): Promise<Giving> => {
+    const [cell, read] = [Number(c.rec_from), Number(c.read_at ?? c.rec_from)];
+    const first = await cellGivingAt(c, cell, side, after);
+    return first === "kept" || read === cell
+      ? first
+      : either(first, await cellGivingAt(c, read, side, after));
+  };
+  /** `cellGiving` by the item's latest block up to the operation `upTo`. */
+  const cellGivingAt = async (
+    c: EndCellRow,
+    upTo: number,
+    side: "from" | "to" | "either",
+    after: boolean,
   ): Promise<Giving> => {
     if (c.src_event === null || c.src_field === null) return "none";
     const b = await tx.query<{ seq: unknown; path: string; body: string | null }>(
@@ -749,7 +765,7 @@ function giversOf(tx: ReadTx, day: string | null) {
            (SELECT seq, path, body, 2 AS o FROM log_content
             WHERE seq = $2 AND path = 'span/' || $3 || '/' || $4::text)
          ) g ORDER BY g.o LIMIT 1`,
-      [Number(c.read_at ?? c.rec_from), Number(c.src_event), c.src_field, c.src_k ?? 0],
+      [upTo, Number(c.src_event), c.src_field, c.src_k ?? 0],
     );
     const g = b.rows[0];
     const body =
@@ -3838,6 +3854,166 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         "deletion.confirmed",
         "deletion.confirmed",
         "deletion.cancelled",
+      ]);
+    },
+  );
+
+  // The deletion property's counterexample (seed 480202): #80 states 11-03 and is taken (#83), the
+  // cell recorded there. The first deletion and its cancellation restate the item, and the second
+  // lists the cancellation's restatement, not the item's own interval: the day is #80's.
+  it.runIf(isState)(
+    "the days check: a cell a later restatement gives again, listed, its own block not: the start is given (fixed sample)",
+    async () => {
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "revoke",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-11-01" },
+            to: { mode: "given", value: "2026-11-07" },
+          },
+          validSources: ["S20"],
+        },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          valid: {
+            from: { mode: "given", value: "2026-11-03" },
+            to: { mode: "given", value: "2026-11-05" },
+          },
+          fields: { f2: { value: "5", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        },
+        { kind: "undo", op: 40, event: 41, target: 30, seen: 30, acknowledge: ["overwrite"] },
+        { kind: "undo", op: 50, event: 51, target: 20, seen: 40, acknowledge: ["overwrite"] },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          valid: {
+            from: { mode: "given", value: "2026-11-01" },
+            to: { mode: "given", value: "2026-11-03" },
+          },
+          fields: { f2: { value: "6", sources: ["S60"] } },
+          acknowledge: ["overwrite"],
+        },
+        { kind: "undo", op: 70, event: 71, target: 50 },
+        {
+          kind: "write",
+          op: 80,
+          event: 81,
+          seen: 40,
+          valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "next_change" } },
+          fields: { f2: { value: "9", sources: ["S3"], explicit: false } },
+        },
+        {
+          kind: "write",
+          op: 90,
+          event: 91,
+          seen: 80,
+          valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+        },
+        {
+          kind: "revoke",
+          op: 100,
+          event: 101,
+          seen: 90,
+          valid: {
+            from: { mode: "given", value: "2026-11-05" },
+            to: { mode: "given", value: "2026-11-07" },
+          },
+          validSources: ["S1"],
+        },
+      ] as unknown as Op[];
+      const decisions = [
+        { after: 1395001297, pick: 2136112738, kind: "take", flag: 0, focus: true },
+      ] as never;
+      await checkSample(ops, decisions, [347281817, 1450414962], 907895795, []);
+    },
+  );
+
+  // The same check (seed 480303): the write-back's stretch up to 11-03, #60's stated end. The
+  // cancelled deletion's restatement, in effect at the operation read, depends on #30's removed
+  // item and is listed; the interval the cell was recorded from is not.
+  it.runIf(isState)(
+    "the days check: a write-back's cell a cancelled deletion restated, listed: the end is given (fixed sample)",
+    async () => {
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "revoke",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-11-01" },
+            to: { mode: "given", value: "2026-11-07" },
+          },
+          validSources: ["S20"],
+        },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          seen: 20,
+          valid: {
+            from: { mode: "given", value: "2026-11-03" },
+            to: { mode: "given", value: "2026-11-05" },
+          },
+          fields: { f2: { value: "5", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        },
+        { kind: "undo", op: 40, event: 41, target: 30, seen: 30, acknowledge: ["overwrite"] },
+        { kind: "undo", op: 50, event: 51, target: 20, seen: 40, acknowledge: ["overwrite"] },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          valid: {
+            from: { mode: "given", value: "2026-11-01" },
+            to: { mode: "given", value: "2026-11-03" },
+          },
+          fields: { f2: { value: "6", sources: ["S60"] } },
+          acknowledge: ["overwrite"],
+        },
+        { kind: "undo", op: 70, event: 71, target: 50 },
+      ] as unknown as Op[];
+      const decisions = [
+        { after: 532338630, pick: 417930605, kind: "undo", flag: 7, focus: false },
+        { after: 883759966, pick: 1075876922, kind: "reject", flag: 7, focus: true },
+      ] as never;
+      await checkSample(ops, decisions, [2147483635, 2021275246, 1603589733], 847258107, [
+        {
+          ver: 146853630,
+          fields: ["f3"],
+          value: "5",
+          revoke: "whole",
+          from: "2026-11-05",
+          to: "2026-11-07",
+        },
       ]);
     },
   );
