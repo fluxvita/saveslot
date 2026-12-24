@@ -196,6 +196,7 @@ form .actions button{flex:1;padding:12px 8px}
 form .actions .primary{flex:2}
 .note{padding:12px 16px;border-radius:10px;background:#f6f4f0;font-size:14px}
 .note.bad{background:#fbe0dd}
+.note code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
 .notice{overflow-wrap:anywhere}
 form{display:flex;flex-direction:column;gap:16px;margin:0}
 .field{display:grid;gap:6px;font-size:13px;font-weight:700}

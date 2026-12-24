@@ -381,7 +381,10 @@ describe("the page", () => {
         const r = await fetch(`${base}${VERIFY}`, {
           headers: { cookie: "sid=s-0", "accept-language": lang },
         });
-        const note = /<p class="note">([^<]*)<\/p>/.exec(await r.text())?.[1] ?? "";
+        const html = /<p class="note">(.*?)<\/p>/.exec(await r.text())?.[1] ?? "";
+        // The command is code that does not wrap, so a narrow screen cannot break it after `--`.
+        expect(html, lang).toContain("<code>saveslot login --device</code>");
+        const note = html.replace(/<\/?code>/g, "");
         for (const part of parts) expect(note, lang).toContain(part);
       }
     },

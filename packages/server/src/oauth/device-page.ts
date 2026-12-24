@@ -170,7 +170,7 @@ function verifyPage(
 ): string {
   const parts = [
     `<h1>${escapeHtml(t.device.title)}</h1>`,
-    `<p class="note">${escapeHtml(t.device.explain)}</p>`,
+    `<p class="note">${escapeHtml(t.device.explain[0])}<code>saveslot login --device</code>${escapeHtml(t.device.explain[1])}</p>`,
   ];
   if (o.problem !== undefined) {
     parts.push(`<p class="note bad" role="alert">${escapeHtml(o.problem)}</p>`);

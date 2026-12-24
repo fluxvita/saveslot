@@ -77,7 +77,8 @@ export interface OAuthTexts {
   /** The device code's verification page (`saveslot login --device`). */
   readonly device: {
     readonly title: string;
-    readonly explain: string;
+    /** The warning, split around the command, which the page shows as code that does not wrap. */
+    readonly explain: readonly [before: string, after: string];
     readonly codeLabel: string;
     readonly approve: string;
     readonly approving: string;
@@ -153,8 +154,10 @@ const EN: OAuthTexts = {
   },
   device: {
     title: "Sign in to the SaveSlot CLI",
-    explain:
-      "This gives the command line full access to your SaveSlot. Approve only if you ran saveslot login --device yourself and the code matches your terminal.",
+    explain: [
+      "This gives the command line full access to your SaveSlot. Approve only if you ran ",
+      " yourself and the code matches your terminal.",
+    ],
     codeLabel: "Terminal code",
     approve: "Sign in",
     approving: "Signing in…",
@@ -225,8 +228,7 @@ const ZH: OAuthTexts = {
   },
   device: {
     title: "登录 SaveSlot 命令行",
-    explain:
-      "命令行将完全访问你的 SaveSlot。只在你自己运行了 saveslot login --device、且代码与终端一致时批准。",
+    explain: ["命令行将完全访问你的 SaveSlot。只在你自己运行了 ", "、且代码与终端一致时批准。"],
     codeLabel: "终端代码",
     approve: "登录",
     approving: "正在登录…",
