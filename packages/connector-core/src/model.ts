@@ -1,6 +1,7 @@
 // Shapes shared by the gateway, the subscriptions and the sync.
 
 import type { CoreDatabase } from "./database.ts";
+import { NumberText } from "./number-text.ts";
 import { digest, type Sealer } from "./seal.ts";
 
 /**
@@ -95,8 +96,9 @@ export function canonical(value: unknown): string {
   );
 }
 
+/** A JSON object: not null, not an array, not a number kept as its text. */
 export function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
+  return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof NumberText);
 }
 
 /** The context a record's data was sealed with, before layout version 4 kept it in the clear. */

@@ -31,6 +31,7 @@ import {
   storable,
   type TableDocument,
 } from "./model.ts";
+import { parseWrite } from "./number-text.ts";
 import { digest, newId } from "./seal.ts";
 import { checkValue, type ValidationDetail } from "./values.ts";
 
@@ -73,7 +74,7 @@ export async function handleGateway(
           ctx,
           connection,
           request.headers.get("idempotency-key"),
-          await body(request),
+          await body(request, parseWrite),
         );
         if (result.changed) onChanged(connection.sourceAccountId);
         return Response.json(result.receipt);
@@ -112,8 +113,14 @@ function slotName(segment: string): string {
   }
 }
 
-async function body(request: Request): Promise<Record<string, unknown>> {
-  const parsed: unknown = await request.json().catch(() => undefined);
+async function body(
+  request: Request,
+  parse: (text: string) => unknown = JSON.parse,
+): Promise<Record<string, unknown>> {
+  const parsed = await request
+    .text()
+    .then((text) => parse(text))
+    .catch(() => undefined);
   if (!isObject(parsed))
     throw new CoreError(400, "invalid_argument", "expected a JSON object", { reason: "malformed" });
   return parsed;
