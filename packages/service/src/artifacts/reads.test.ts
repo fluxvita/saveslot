@@ -921,11 +921,23 @@ describe("artifact.get: the summary's health when the call itself concludes one 
   it(
     "the budget runs out: the stored health; with evaluate done and the check cut, the evaluation's",
     async () => {
-      const cut = await kept("broken");
-      const times = [0, 0, 6_000];
-      const r = await get({ artifact: cut, check: true }, { clock: () => times.shift() ?? 6_000 });
-      expect(r["artifact"].health).toBe("broken");
-      expect(await stored(cut)).toBe("broken");
+      // A query skipped counts as a problem in the check's own answer, and concludes nothing.
+      for (const asked of [{ check: true }, { evaluate: true }, { evaluate: true, check: true }]) {
+        const cut = await kept("ok");
+        // The deadline, the first query, and past the deadline; the second time for a check that
+        // follows an evaluation, whose budget is its own.
+        const times = [0, 0, 6_000, 6_000, 6_000];
+        const r = await get({ artifact: cut, ...asked }, { clock: () => times.shift() ?? 12_000 });
+        if ("evaluate" in asked)
+          expect(
+            Object.values(r["evaluation"].queries as Loose).some(
+              (q) => (q as Loose).status !== "ok",
+            ),
+          ).toBe(true);
+        if ("check" in asked) expect(r["health"]).toBe("broken");
+        expect(r["artifact"].health).toBe("ok");
+        expect(await stored(cut)).toBe("ok");
+      }
       const both = await kept("broken");
       // The evaluation reads the clock three times (its deadline, two queries), then the check.
       const later = [0, 0, 0, 0, 0, 6_000];
@@ -935,6 +947,8 @@ describe("artifact.get: the summary's health when the call itself concludes one 
       );
       expect(b["evaluation"].queries.daily.status).toBe("ok");
       expect(b["artifact"].health).toBe("ok");
+      expect(b["health"]).toBe("broken");
+      expect((b["problems"] as Loose[]).map((x) => x["code"])).toContain("trial_budget_exceeded");
       expect(await stored(both)).toBe("ok");
     },
     T,
@@ -970,14 +984,24 @@ describe("artifact.get: the summary's health when the call itself concludes one 
         { artifact: moved, check: true },
         instead(async (go) => {
           await t.store.write((tx) =>
-            withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
-              a.query(`UPDATE ${S}.artifacts SET rev = 2 WHERE id = $1`, [moved]),
-            ),
+            withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+              await a.query(
+                `INSERT INTO ${S}.artifact_revisions VALUES ($1, 2, $2, NULL, $3, $4, NULL)`,
+                [moved, JSON.stringify({ ...SPEND, title: "Changed meanwhile" }), t.user, NOW],
+              );
+              await a.query(`UPDATE ${S}.artifacts SET rev = 2 WHERE id = $1`, [moved]);
+            }),
           );
           return go();
         }),
       );
-      expect(m["artifact"]).toMatchObject({ rev: 1, health: "ok" });
+      expect(m["artifact"]).toMatchObject({ rev: 1, title: SPEND.title, health: "ok" });
+      expect([(m["spec"] as Loose)["title"], m["health"]]).toEqual([SPEND.title, "ok"]);
+      expect((await get({ artifact: moved }))["artifact"]).toMatchObject({
+        rev: 2,
+        title: "Changed meanwhile",
+        health: "broken",
+      });
     },
     T,
   );
