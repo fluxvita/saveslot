@@ -611,6 +611,13 @@
   color: var(--ss-ink-2);
   font: 500 11px / 1.35 var(--ss-mono);
 }
+button.ss-mark-item-tag {
+  cursor: pointer;
+}
+button.ss-mark-item-tag:hover {
+  border-color: var(--ss-blue);
+  color: var(--ss-ink);
+}
 .ss-mark-more {
   font-size: 11px;
   color: var(--ss-ink-4);

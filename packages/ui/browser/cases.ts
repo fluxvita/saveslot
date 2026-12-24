@@ -206,7 +206,17 @@ export function hostileArtifact(): { spec: Obj; evaluation: Obj } {
     queries: Object.fromEntries(
       [...queries.entries()].map(([q, cols]) => [
         marked(q),
-        { status: "ok", ...rowsFor([...cols], scalar.has(q) ? 1 : 3) },
+        {
+          status: "ok",
+          ...rowsFor([...cols], scalar.has(q) ? 1 : 3),
+          marks_summary: {
+            disputed: 1,
+            awaiting: 0,
+            flagged: 0,
+            premise_changed: 0,
+            items: [marked("pi_1")],
+          },
+        },
       ]),
     ),
   };

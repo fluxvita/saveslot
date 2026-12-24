@@ -231,7 +231,7 @@ const opened: BrowserContext[] = [];
 
 /**
  * The page loaded and rendered, then used as a person would: each chart hovered, each parameter
- * changed and a custom range applied, the refresh pressed, and in the layout editor a block moved,
+ * changed and a custom range applied, the refresh pressed, a mark's pending item opened, and in the layout editor a block moved,
  * a width and a title changed and the update saved.
  */
 async function load(): Promise<Loaded> {
@@ -282,6 +282,7 @@ async function load(): Promise<Loaded> {
   await page.locator(".wv-custom-range .wv-btn-primary").first().click();
   await selects.nth(1).selectOption({ index: 1 });
   await page.locator(".wv-freshness-row .wv-icon-btn").first().click();
+  await page.locator("button.ss-mark-item-tag").first().click();
   await page.locator(".wv-layout-block-controls .wv-btn").nth(1).click();
   await page.locator(".wv-layout-row-grid select").first().selectOption("half");
   await page.locator(".wv-layout-row-grid input").first().fill(`${MARK} title`);
@@ -430,6 +431,30 @@ describe("the Artifact components in a browser, under a strict policy", () => {
       expect(found.fallback).toContain("Data as of");
       // English's formatting too, not the other locale's (its characters, its colon, its units).
       expect(found.fallback).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff01-\uff5e]/);
+    },
+    T,
+  );
+
+  it(
+    "a mark's pending item is given to a host that takes the event, once a click; text for a host that does not",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { page } = await load();
+      const tags = await page.evaluate(() => ({
+        opened: window.__openedItems,
+        perView: [...document.querySelectorAll(".ss-artifact-view")].map((v) => [
+          v.querySelectorAll("button.ss-mark-item-tag").length > 0,
+          v.querySelectorAll("span.ss-mark-item-tag").length > 0,
+        ]),
+        first: document.querySelector("button.ss-mark-item-tag")?.textContent,
+      }));
+      expect(tags.opened).toEqual([tags.first]);
+      expect(tags.first).toContain("pi_1");
+      expect(tags.perView).toEqual([
+        [true, false],
+        [false, true],
+        [false, true],
+      ]);
     },
     T,
   );
