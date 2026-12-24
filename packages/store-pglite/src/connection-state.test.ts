@@ -4,7 +4,7 @@
 // opening corrects it from the log, and a restore of an older copy of the tenant's storage puts
 // back what the copy lacks, once however often the flow is taken up. Fictional IDs and names.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -543,6 +543,122 @@ describe("the restore flow", () => {
           expect(r.rows).toHaveLength(1);
         });
         await restoreTenant({ store, anchor, tenant: TENANT, now: NOW });
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
+  });
+
+  describe("with an older anchor store, in histories where a later run could give access back", () => {
+    const file = () => join(root, "anchor.json");
+    /** The live storage copied, for `putBack`. */
+    async function backup(): Promise<string> {
+      await store.close();
+      const to = join(root, `copy-${++minute}`);
+      cpSync(join(root, "live"), to, { recursive: true });
+      store = await openAt("live", false);
+      return to;
+    }
+    async function putBack(from: string): Promise<void> {
+      await store.close();
+      rmSync(join(root, "live"), { recursive: true, force: true });
+      cpSync(from, join(root, "live"), { recursive: true });
+      store = await openAt("live", false);
+    }
+    /** `changing` run, then the anchor store put back from before it. */
+    async function missed(changing: () => Promise<unknown>): Promise<void> {
+      const kept = readFileSync(file());
+      await changing();
+      writeFileSync(file(), kept);
+      anchor = openFileAnchorStore(file());
+    }
+    const restore = (a: AnchorStore = anchor, cleaned: string[] = []) =>
+      restoreTenant({
+        store,
+        anchor: a,
+        tenant: TENANT,
+        now: NOW,
+        revokedCleanup: async (ids) => {
+          cleaned.push(...ids);
+        },
+      });
+
+    it(
+      "stopped once the high water mark moved, the same backup put back and restored again: narrowed all the same",
+      async () => {
+        await change(store, tablet, [A, B]);
+        await missed(() => change(store, tablet, [A]));
+        const copy = await backup();
+        let moved = false;
+        const stopping = new Proxy(anchor, {
+          get(target, k) {
+            const v = Reflect.get(target, k);
+            if (typeof v !== "function") return v;
+            return async (...x: unknown[]) => {
+              if (moved) throw new Error("stopped");
+              const r = await v.apply(target, x);
+              moved = k === "advanceHighWater";
+              return r;
+            };
+          },
+        });
+        await expect(restore(stopping)).rejects.toThrow("stopped");
+        await putBack(copy);
+        expect(await restore()).toMatchObject({ resumed: true, eventWasThere: false });
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
+
+    it(
+      "no entry of the connection it narrowed: a backup from before that, restored next, has it narrowed",
+      async () => {
+        await change(store, watch, [A]);
+        const older = await backup();
+        await missed(() => change(store, phone, [A]));
+        await restore();
+        await putBack(older);
+        await restore();
+        expect((await connections(store)).get(phone)?.slots).toEqual([A]);
+      },
+      T,
+    );
+
+    it(
+      "an active entry of the connection it revoked: its clean-up is run; a backup from before that, restored next, has it revoked",
+      async () => {
+        await change(store, laptop, [A, B]);
+        const older = await backup();
+        await missed(() => revoke(store, laptop));
+        const cleaned: string[] = [];
+        await restore(anchor, cleaned);
+        expect(cleaned).toEqual([laptop]);
+        await putBack(older);
+        await restore();
+        expect((await connections(store)).get(laptop)?.state).toBe("revoked");
+      },
+      T,
+    );
+
+    it(
+      "the deletion register naming the seq the change took, for a confirmation that never committed: narrowed",
+      async () => {
+        await change(store, tablet, [A, B]);
+        const named = (await tail(store)) + 1;
+        await anchor.putDeletion(TENANT, {
+          deletion: `pi_${"3".repeat(16)}`,
+          kind: "slot",
+          state: "intent",
+          dueAt: "2027-01-01T00:00:00.000Z",
+          confirmedSeq: named,
+          sources: [],
+          positions: [],
+          slotId: B,
+          deletions: [],
+        } as never);
+        await missed(() => change(store, tablet, [A]));
+        expect(await tail(store)).toBe(named);
+        await restore();
         expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
       },
       T,

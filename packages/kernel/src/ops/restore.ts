@@ -2,7 +2,8 @@
 // 流程»; 03-data-model/03-deletion.md «In the restore procedure the register is authoritative and fills in the log», «seq is not reused after a restore»): after a
 // backup, a snapshot or an archive is put back, and before the tenant serves,
 //
-//   1. the anchor's "restore in progress" marker is set and the restore count raised (`beginRestore`);
+//   1. the anchor's "restore in progress" marker is set and the restore count raised (`beginRestore`), and
+//      its connection state brought up to a restored log newer than it (`catchUpConnectionState`);
 //   2. `tenant.restored` is appended (a new node ID, the count, the restore point, the high water
 //      mark; its `seq` follows the larger of the log's end and the high water mark: no `seq` is
 //      reused);
@@ -31,6 +32,7 @@ import type { AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
 import {
   ConnectionStateError,
+  catchUpConnectionState,
   impossibleConnections,
   type ReappliedState,
   reapplyConnectionState,
@@ -156,16 +158,7 @@ const NOTHING_REAPPLIED: DeletionsReapplied = {
 async function restoredEventOf(
   store: TenantStore,
   restore: RestoreId,
-): Promise<
-  | {
-      readonly seq: Seq;
-      readonly restoreCount: number;
-      readonly at: Instant;
-      /** The high water it numbered on from: what the anchor had seen when the restore began. */
-      readonly highWater: Seq;
-    }
-  | undefined
-> {
+): Promise<{ readonly seq: Seq; readonly restoreCount: number; readonly at: Instant } | undefined> {
   return store.read(async (tx) => {
     const r = await tx.query<{ seq: unknown; header: string }>(
       "SELECT seq, header FROM log_events WHERE type = 'tenant.restored' ORDER BY seq DESC",
@@ -174,16 +167,10 @@ async function restoredEventOf(
       const h = JSON.parse(row.header) as {
         restore_id?: string;
         restore_count?: number;
-        high_water?: number;
         at: Instant;
       };
       if (h.restore_id === restore) {
-        return {
-          seq: Number(row.seq) as Seq,
-          restoreCount: h.restore_count ?? 0,
-          at: h.at,
-          highWater: (h.high_water ?? 0) as Seq,
-        };
+        return { seq: Number(row.seq), restoreCount: h.restore_count ?? 0, at: h.at };
       }
     }
     return undefined;
@@ -309,8 +296,12 @@ async function runFlow(
   progress.beforeWriting = false;
   const a = await o.anchor.beginRestore(o.tenant, restore);
 
-  // Step 2.
+  // Before the event is appended and the mark moves: by the mark it had it is told what it lacks.
   let event = await restoredEventOf(o.store, restore);
+  const known = event?.seq as Seq | undefined;
+  await o.store.read((tx) => catchUpConnectionState(tx, o.anchor, o.tenant, known));
+
+  // Step 2.
   const eventWasThere = event !== undefined;
   if (event === undefined) {
     await o.store.write(async (tx) => {
@@ -345,12 +336,11 @@ async function runFlow(
 
   // Step 3.
   const reapplied = await o.store.write((tx) =>
-    reapplyConnectionState(tx, o.anchor, o.tenant, o.now, event.highWater),
+    reapplyConnectionState(tx, o.anchor, o.tenant, o.now),
   );
   if (o.revokedCleanup !== undefined) {
-    await o.revokedCleanup(
-      a.principals.filter((e) => e.state === "revoked").map((e) => e.principal),
-    );
+    const { principals } = await o.anchor.read(o.tenant);
+    await o.revokedCleanup(principals.filter((e) => e.state === "revoked").map((e) => e.principal));
   }
 
   // Step 4.

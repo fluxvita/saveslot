@@ -301,8 +301,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     // `draft` and `compiled` are not: their readers are under SCHEMA_TEXT below.
     "log/actors.ts": { why: META, readers: { actorsAsOf: 1 } },
     "ops/connection-state.ts": {
-      why: "the `principal` block of a revocation or a change of range, metadata no deletion lists or clears; lastRangeChanges takes one that is not there for a change of every connection's range, so that no slot is given back for it",
-      readers: { changedConnections: 1, lastRangeChanges: 1 },
+      why: "the `principal` block of a revocation or a change of range, metadata no deletion lists or clears; one that is not there is taken for a change of every connection, so that no access is given back for it",
+      readers: { lastChanges: 1 },
     },
     "ops/import-event.ts": {
       why: "whether a confirmation the file holds as placeholders is a whole slot's: its `target` (whose `upto` says so), metadata no deletion lists",
