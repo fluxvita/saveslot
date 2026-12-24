@@ -1055,6 +1055,7 @@ export async function reapplyDeletions(o: {
     corrected: [] as DeletionId[],
     slots: [] as SlotReapplied[],
   };
+  await followLog(o);
   for (const row of rows) {
     // Listed by a whole slot's tombstone made here, which writes its entry.
     if (row.coveredBy !== undefined) continue;
@@ -1155,6 +1156,26 @@ export async function reapplyDeletions(o: {
   }
   await checkCleared(o);
   return out;
+}
+
+/**
+ * The entries whose confirmation is of another timeline than the log's take the log's `seq` and
+ * positions (03-deletion «The register entry follows the restored log's confirmation»); state, due
+ * time, source data and mark stay. Before the steps, each entry in a write of its own: a run stopped
+ * between two finds the first as it should be and goes on.
+ */
+async function followLog(o: {
+  readonly store: TenantStore;
+  readonly anchor: AnchorStore;
+  readonly tenant: TenantId;
+}): Promise<void> {
+  const entries = (await o.anchor.read(o.tenant)).deletions;
+  const inLog = await o.store.read((tx) => confirmationsInLog(tx, entries));
+  for (const e of entries) {
+    const own = inLog.get(e.deletion);
+    if (own !== undefined && own.confirmedSeq !== e.confirmedSeq)
+      await o.anchor.putDeletion(o.tenant, { ...e, ...own });
+  }
 }
 
 /** The `seq` of the confirmation of `id`, which the log has. */
@@ -2251,25 +2272,94 @@ async function positionsHeld(
   return store.read((tx) => heldIn(tx, entries));
 }
 
+/** A privacy deletion's confirmation as the log has it. */
+type LoggedConfirmation = Pick<DeletionEntry, "confirmedSeq" | "positions">;
+
 /**
- * `positionsHeld` in `tx`. A whole slot's entry lists no positions: for it, every data block of its
- * slot up to its confirmation's `upto` in the log (03-deletion, the check after re-applying
- * deletions), when the log has the confirmation.
+ * For each privacy deletion of `entries` the log has, its confirmation there. The register's may be
+ * of another timeline: an earlier restore confirmed the deletion again, further on, and a backup
+ * with the first confirmation was put back after it (03-deletion «The register entry follows the
+ * restored log's confirmation»). Only where it is the same deletion: the event names it, and its
+ * source data is the entry's, less what the log has not (a confirmation made again on a backup with
+ * a part of it).
+ */
+async function confirmationsInLog(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+): Promise<Map<string, LoggedConfirmation>> {
+  const byId = new Map(
+    entries.filter((e) => (e.kind as string) !== "slot").map((e) => [e.deletion as string, e]),
+  );
+  const out = new Map<string, LoggedConfirmation>();
+  const logged = (await loggedDeletions(tx)).filter((d) => byId.has(d.id));
+  if (logged.length === 0) return out;
+  const metas = await readMetaBlocks(
+    tx,
+    logged.map((d) => d.confirmedSeq),
+  );
+  const there = new Set(
+    (await sourcesInLog(tx, [...new Set([...byId.values()].flatMap((e) => e.sources))])).map(
+      (s) => s.seq,
+    ),
+  );
+  for (const d of logged) {
+    const e = byId.get(d.id) as DeletionEntry;
+    const m = metas.get(d.confirmedSeq);
+    const target = m?.get("target") as { deletion?: unknown; sources?: Seq[] } | undefined;
+    if (target?.deletion !== d.id) continue;
+    const sources = new Set(target.sources ?? []);
+    const listed = new Set(e.sources);
+    if ([...sources].some((s) => !listed.has(s))) continue;
+    if (e.sources.some((s) => !sources.has(s) && there.has(s))) continue;
+    const positions = (m?.get("positions") ?? []) as unknown as DeletionEntry["positions"];
+    out.set(d.id, {
+      confirmedSeq: d.confirmedSeq,
+      positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
+    });
+  }
+  return out;
+}
+
+/**
+ * The positions of `e` to find cleared in a log with its confirmation `own` (undefined: the log has
+ * none of it, or another deletion's: the entry's). The log's; and the entry's too, but those from
+ * its own confirmation on, where that is of another timeline: in this log those places are other
+ * events', or none's yet.
+ */
+const positionsToClear = (
+  e: DeletionEntry,
+  own: LoggedConfirmation | undefined,
+): DeletionEntry["positions"] => {
+  if (own === undefined) return e.positions;
+  const before = Math.min(e.confirmedSeq, own.confirmedSeq);
+  return [
+    ...own.positions,
+    ...e.positions.filter((p) => e.confirmedSeq === own.confirmedSeq || p.seq < before),
+  ];
+};
+
+/**
+ * `positionsHeld` in `tx`: a privacy deletion's at `positionsToClear`. A whole slot's entry lists no
+ * positions: for it, every data block of its slot up to its confirmation's `upto` in the log
+ * (03-deletion, the check after re-applying deletions), when the log has the confirmation.
  */
 async function heldIn(tx: ReadTx, entries: readonly DeletionEntry[]): Promise<DeletionId[]> {
   const out: DeletionId[] = [];
+  if (entries.length === 0) return out;
+  const inLog = await confirmationsInLog(tx, entries);
   for (const e of entries) {
     if ((e.kind as string) === "slot") {
       if (await slotHeld(tx, e.deletion)) out.push(e.deletion);
       continue;
     }
-    const seqs = [...new Set(e.positions.map((p) => p.seq))];
+    const positions = positionsToClear(e, inLog.get(e.deletion));
+    const seqs = [...new Set(positions.map((p) => p.seq))];
     if (seqs.length === 0) continue;
     const r = await tx.query<{ seq: unknown; path: string }>(
       `SELECT c.seq, c.path FROM ${rawContentOf("$1")} c WHERE c.body IS NOT NULL`,
       [seqs] as never,
     );
-    const listed = new Set(e.positions.map((p) => `${p.seq} ${p.path}`));
+    const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
     if (r.rows.some((x) => listed.has(`${Number(x.seq)} ${x.path}`))) out.push(e.deletion);
   }
   return out;

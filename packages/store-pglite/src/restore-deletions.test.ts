@@ -4,7 +4,7 @@
 // a second store and applying it. Each row of the restore table this version does, re-entry, and
 // a second restore. Fictional names.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -73,7 +73,7 @@ let put: ReusableStore;
 let scratch: ReusableStore;
 let dir: string;
 let anchor: AnchorStore;
-const ctx = () =>
+const ctx = (now = NOW) =>
   createOpsContext({
     tenant: TENANT,
     actor: USER,
@@ -82,7 +82,7 @@ const ctx = () =>
     visibility: { kind: "all" },
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
-    now: NOW,
+    now,
     confirmation: null,
   });
 
@@ -149,10 +149,14 @@ async function said(text: string): Promise<string> {
   );
 }
 
-/** A deletion of `sources` confirmed on the live tenant: its registry entry (pending). */
-async function confirmed(sources: readonly string[]): Promise<DeletionEntry> {
-  const { binding } = await previewDeletion(live.store, { sources: [...sources] });
-  const r = await confirmDeletion(live.store, anchor, ctx(), {
+/** A deletion of `sources` confirmed on the live tenant (or `on`): its registry entry (pending). */
+async function confirmed(
+  sources: readonly string[],
+  on: TenantStore = live.store,
+  now = NOW,
+): Promise<DeletionEntry> {
+  const { binding } = await previewDeletion(on, { sources: [...sources] });
+  const r = await confirmDeletion(on, anchor, ctx(now), {
     binding,
     handle: `dc_${sources.join("_")}`,
   });
@@ -161,8 +165,11 @@ async function confirmed(sources: readonly string[]): Promise<DeletionEntry> {
   return entry;
 }
 
-async function withdrawn(entry: DeletionEntry): Promise<DeletionEntry> {
-  await cancelDeletion(live.store, anchor, ctx(), {
+async function withdrawn(
+  entry: DeletionEntry,
+  on: TenantStore = live.store,
+): Promise<DeletionEntry> {
+  await cancelDeletion(on, anchor, ctx(), {
     id: entry.deletion,
     request: { content: `cancel ${entry.deletion}` },
   });
@@ -181,12 +188,12 @@ const backups = new Map<
 >();
 beforeEach(() => backups.clear());
 
-/** A backup taken now: where it ends. */
-async function backup(): Promise<number> {
-  const upto = await liveEnd();
+/** A backup taken now, of the live tenant or `on`: where it ends. */
+async function backup(on: TenantStore = live.store): Promise<number> {
+  const upto = (await on.read((tx) => readTail(tx)))?.seq ?? 0;
   backups.set(
     upto,
-    await live.store.read(async (tx) => ({
+    await on.read(async (tx) => ({
       events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [upto]))
         .rows,
       content: (
@@ -199,9 +206,10 @@ async function backup(): Promise<number> {
 
 /**
  * The tenant's database put back from the backup that ended at `upto`: the log as that backup took
- * it, applied, in the second store. The live tenant had gone on: the high water mark is its end.
+ * it, applied, in the second store. The live tenant had gone on: the high water mark is its end, or
+ * not even at the backup's (`crashed`: it was not advanced since).
  */
-async function putBack(upto: number): Promise<TenantStore> {
+async function putBack(upto: number, crashed = false): Promise<TenantStore> {
   await put.reset();
   const taken = backups.get(upto);
   if (taken === undefined) throw new Error(`no backup ends at ${upto}`);
@@ -210,7 +218,7 @@ async function putBack(upto: number): Promise<TenantStore> {
     await insertRows(tx, "log_content", taken.content);
     await applyEvents(tx, await readEvents(tx, 1, upto));
   });
-  await anchor.advanceHighWater(TENANT, await liveEnd());
+  if (!crashed) await anchor.advanceHighWater(TENANT, await liveEnd());
   return put.store;
 }
 
@@ -1715,5 +1723,283 @@ describe("a deletion marked absent at restore, not due yet, on a later restore",
       await replaysTheSame(store);
     },
     T,
+  );
+});
+
+describe("a register entry whose confirmation is of another timeline than the restored log's", () => {
+  const LONG = 120_000;
+  const entryOf = async (id: string) =>
+    (await anchor.read(TENANT)).deletions.find((e) => e.deletion === id) as DeletionEntry;
+  const tailOf = async (store: TenantStore) => (await store.read((tx) => readTail(tx)))?.seq ?? 0;
+  const execute = (on: TenantStore, e: DeletionEntry) =>
+    executeDeletion(on, anchor, { tenant: TENANT, id: e.deletion, now: LATER });
+
+  /**
+   * Two lunches; the first deleted, its confirmation in backup `with`; backup `before` restored, which
+   * confirms it again further on; there it is carried out, and the second deleted. No crash.
+   */
+  async function confirmedTwice() {
+    const [first, second] = [await said("lunch was 45"), await said("lunch was 12")];
+    const before = await backup();
+    const own = await confirmed([first]);
+    const withIt = await backup();
+    const on = await putBack(before);
+    await restore(on, anchor, NOW as never);
+    await execute(on, own);
+    const stale = await entryOf(own.deletion);
+    expect(stale.confirmedSeq).toBeGreaterThan(own.confirmedSeq);
+    const other = await confirmed([second], on, LATER);
+    await anchor.advanceHighWater(TENANT, (await tailOf(on)) as never);
+    return { first, second, own, stale, other, withIt };
+  }
+
+  const refused = async (store: TenantStore, id: string) => {
+    const before = await anchor.read(TENANT);
+    const end = await tailOf(store);
+    const e = await restore(store).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(RestoreError);
+    expect(e).toMatchObject({
+      code: "positions_not_cleared",
+      deletions: [id],
+      beforeWriting: true,
+    });
+    expect(await anchor.read(TENANT)).toEqual(before);
+    expect(await tailOf(store)).toBe(end);
+  };
+  /** A block of `store` that is cleared, or was never there, holding content: a bad backup. */
+  const fill = (store: TenantStore, at: { seq: number; path: string }) =>
+    store.write(async (tx) => {
+      const r = await tx.query<{ seq: unknown }>(
+        "UPDATE log_content SET body = $3, checksum_text = 'x', removed_by = NULL WHERE seq = $1 AND path = $2 RETURNING seq",
+        [at.seq, at.path, JSON.stringify("lunch was 45")],
+      );
+      expect(r.rows).toHaveLength(1);
+    });
+
+  it(
+    "carried out since, the next confirmation to make again falling where the register has its own: restored",
+    async () => {
+      const c = await confirmedTwice();
+      const store = await putBack(c.withIt);
+      const r = await restore(store);
+      expect(r.deletions).toMatchObject({
+        executed: [c.own.deletion],
+        confirmed: [c.other.deletion],
+      });
+      expect(await sourceState(store, c.first)).toBe("removed");
+      expect(await sourceState(store, c.second)).toBe("pending_deletion");
+      // The register has the confirmation of the log restored; its due time stays.
+      expect(await entryOf(c.own.deletion)).toEqual({
+        ...c.stale,
+        confirmedSeq: c.own.confirmedSeq,
+        positions: c.own.positions,
+      });
+      expect((await entryOf(c.other.deletion)).dueAt).toBe(c.other.dueAt);
+      await replaysTheSame(store);
+      await quietOpen(store);
+    },
+    LONG,
+  );
+
+  it(
+    "stopped once the register has the log's confirmation, taken up again: as a run not stopped",
+    async () => {
+      const c = await confirmedTwice();
+      const kept = readFileSync(join(dir, "anchor.json"));
+      const whole = await putBack(c.withIt);
+      await restore(whole);
+      const want = {
+        events: (await deletionEvents(whole, c.withIt)).map((e) => [e.seq, e.type, e.target]),
+        entries: (await anchor.read(TENANT)).deletions,
+      };
+      let stops = 0;
+      for (let at = 1; ; at++) {
+        writeFileSync(join(dir, "anchor.json"), kept);
+        anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const store = await putBack(c.withIt);
+        let writes = 0;
+        const stopping = new Proxy(anchor, {
+          get(target, key) {
+            const v = Reflect.get(target, key) as unknown;
+            if (key === "putDeletion")
+              return async (...x: Parameters<AnchorStore["putDeletion"]>) => {
+                await target.putDeletion(...x);
+                if (++writes === at) throw new Error("stopped after a register write");
+              };
+            return typeof v === "function" ? (v as (...y: unknown[]) => unknown).bind(target) : v;
+          },
+        });
+        const e = await restore(store, stopping).then(
+          () => undefined,
+          (x: unknown) => x as Error,
+        );
+        if (e === undefined) break;
+        expect(e.message).toBe("stopped after a register write");
+        stops++;
+        expect((await restore(store)).resumed).toBe(true);
+        expect({
+          events: (await deletionEvents(store, c.withIt)).map((x) => [x.seq, x.type, x.target]),
+          entries: (await anchor.read(TENANT)).deletions,
+        }).toEqual(want);
+      }
+      expect(stops).toBe(2);
+    },
+    LONG,
+  );
+
+  it.each([
+    ["the restore before it corrected the entry", false],
+    ["an entry an earlier version left as it was", true],
+  ])(
+    "two restores after a crash, the first carried out, the second withdrawn (%s): every later restore passes",
+    async (_, left) => {
+      const [first, second] = [await said("lunch was 45"), await said("lunch was 12")];
+      const before = await backup();
+      const d1 = await confirmed([first]);
+      const d2 = await confirmed([second]);
+      const withBoth = await backup();
+      await restore(await putBack(before, true), anchor, NOW as never);
+      const stale = await entryOf(d1.deletion);
+      // Where the other timeline has the second's.
+      expect(stale.confirmedSeq).toBe(d2.confirmedSeq);
+      const on = await putBack(withBoth);
+      await restore(on, anchor, NOW as never);
+      expect(await entryOf(d1.deletion)).toEqual(d1);
+      await withdrawn(d2, on);
+      await execute(on, d1);
+      if (left) await anchor.putDeletion(TENANT, { ...stale, state: "executed" });
+      const now = await backup(on);
+      for (let i = 0; i < 2; i++) {
+        const store = await putBack(now);
+        await restore(store);
+        expect(await sourceState(store, first)).toBe("removed");
+        expect(await sourceState(store, second)).toBe("present");
+        expect(await entryOf(d1.deletion)).toEqual({ ...d1, state: "executed" });
+        await quietOpen(store);
+      }
+    },
+    LONG,
+  );
+
+  it.each([
+    ["the deleted text", "text"],
+    ["the confirmation's own summary, which only the log's place shows", "summary"],
+  ])(
+    "carried out in the log too, %s still holding content there: refused before anything changes",
+    async (_, path) => {
+      const first = await said("lunch was 45");
+      const before = await backup();
+      const own = await confirmed([first]);
+      const withIt = await backup();
+      await restore(await putBack(before), anchor, NOW as never);
+      const stale = await entryOf(own.deletion);
+      const on = await putBack(withIt);
+      await restore(on, anchor, NOW as never);
+      await execute(on, own);
+      const now = await backup(on);
+      // The register as an earlier version left it: the other timeline's confirmation.
+      await anchor.putDeletion(TENANT, { ...stale, state: "executed" });
+      const store = await putBack(now);
+      const at = own.positions.find((p) => p.path === path);
+      await fill(store, at as never);
+      await refused(store, own.deletion);
+    },
+    LONG,
+  );
+
+  it(
+    "a place before both confirmations that only the register lists, holding content: refused",
+    async () => {
+      const c = await confirmedTwice();
+      const store = await putBack(c.withIt);
+      const at = Number(
+        (
+          await store.read((tx) =>
+            tx.query<{ seq: unknown }>("SELECT seq FROM sources WHERE source_id = $1", [c.second]),
+          )
+        ).rows[0]?.seq,
+      );
+      await anchor.putDeletion(TENANT, {
+        ...c.stale,
+        positions: [...c.stale.positions, { seq: at, path: "text" }] as never,
+      });
+      await refused(store, c.own.deletion);
+    },
+    LONG,
+  );
+
+  it.each([
+    ["more in the register, there in the log", (d1: number[], d2: number[]) => [...d1, ...d2]],
+    ["not the log's in the register", () => [100_000]],
+  ])(
+    "the log's deletion of that ID over other source data (%s): the register's places are checked, all of them",
+    async (_, listed) => {
+      const [first, second] = [await said("lunch was 45"), await said("lunch was 12")];
+      const before = await backup();
+      const d1 = await confirmed([first]);
+      const d2 = await confirmed([second]);
+      const withBoth = await backup();
+      await restore(await putBack(before, true), anchor, NOW as never);
+      const stale = await entryOf(d1.deletion);
+      const on = await putBack(withBoth);
+      await restore(on, anchor, NOW as never);
+      await withdrawn(d2, on);
+      await execute(on, d1);
+      const now = await backup(on);
+      // Where the register has its confirmation, the log has the second's, its summary there.
+      await anchor.putDeletion(TENANT, {
+        ...stale,
+        state: "executed",
+        sources: listed([...stale.sources], [...d2.sources]) as never,
+      });
+      await refused(await putBack(now), d1.deletion);
+    },
+    LONG,
+  );
+
+  it(
+    "the event at the log's seq for it is another deletion's: the entry stays as it is",
+    async () => {
+      const first = await said("lunch was 45");
+      const withdrawnOne = await withdrawn(await confirmed([first]));
+      const own = await confirmed([first]);
+      await execute(live.store, own);
+      const store = await putBack(await backup());
+      // As a whole slot's tombstone lists a deletion the log has no confirmation of.
+      await store.write((tx) =>
+        tx.query("UPDATE deletions SET confirmed_seq = $2 WHERE id = $1", [
+          own.deletion,
+          withdrawnOne.confirmedSeq,
+        ]),
+      );
+      const before = (await anchor.read(TENANT)).deletions;
+      await restore(store);
+      expect((await anchor.read(TENANT)).deletions).toEqual(before);
+    },
+    LONG,
+  );
+
+  it(
+    "only some of its source data in the log, confirmed again over those: the log's confirmation is the same deletion",
+    async () => {
+      const early = await said("lunch was 45");
+      const middle = await backup();
+      const late = await said("lunch was 50");
+      const own = await confirmed([early, late]);
+      const withIt = await backup();
+      const on = await putBack(middle);
+      await restore(on, anchor, NOW as never);
+      const partly = await entryOf(own.deletion);
+      const partial = await backup(on);
+      const high = await tailOf(on);
+      await restore(await putBack(withIt), anchor, NOW as never);
+      expect((await entryOf(own.deletion)).positions).toEqual(own.positions);
+      await anchor.advanceHighWater(TENANT, high as never);
+      const again = await putBack(partial);
+      await restore(again, anchor, NOW as never);
+      expect(await entryOf(own.deletion)).toEqual(partly);
+      await quietOpen(again);
+    },
+    LONG,
   );
 });
