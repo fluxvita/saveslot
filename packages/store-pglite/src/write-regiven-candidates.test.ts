@@ -617,6 +617,59 @@ describe("other shapes in which a deletion gives a candidate again", () => {
   );
 });
 
+describe("a required field with a constant for what is there, on an entity a deletion gave a candidate again", () => {
+  it.each(["carried out", "cancelled"] as const)(
+    "%s: the version switches, and every stretch has the constant",
+    async (when) => {
+      await fresh();
+      const t = await budget();
+      await deletionTo(t, when);
+      const amounts = await shown(t);
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: TABLES.map((x) =>
+            x.name === "budgets"
+              ? {
+                  ...x,
+                  fields: [
+                    ...x.fields,
+                    {
+                      name: "currency",
+                      type: "text",
+                      required: true,
+                      backfill: { const: "EUR" },
+                      description: "in what",
+                    },
+                  ],
+                }
+              : x,
+          ),
+        },
+      } as never);
+      for (const { id } of await rows(
+        "SELECT id FROM pending_items WHERE state = 'open' AND type = 'schema_change'",
+      )) {
+        const item: Any = await pending(s.store, ctx(), { id: id as string });
+        await resolve$(s.store, ctx(), {
+          id: item.id,
+          item_ver: item.item_ver,
+          decision: "confirm",
+        } as never);
+      }
+      expect(
+        (await rows("SELECT current_sv FROM slots")).map((x) => Number(x["current_sv"])),
+      ).toEqual([2]);
+      expect(await shown(t)).toEqual(amounts);
+      for (const d of DAYS) expect((await readAt(t, d)).values.currency).toBe("EUR");
+      await sameFromEmpty();
+    },
+    T,
+  );
+});
+
 describe("what this version still refuses on such a row", () => {
   it(
     "a value a person decided against does not come back: after the deletion ran, a second one on the row is refused",

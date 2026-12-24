@@ -194,8 +194,8 @@ async function entityState(
   try {
     ({ records } = await readRowRecords(tx, ctx, entity, await rowEvents(tx, t.id, entity)));
   } catch (e) {
-    // An entity this version does not read after a deletion (a deletion gave an item on it its
-    // candidates again, or left an interval neither readable nor given again): the build fails
+    // An entity this version does not read after a deletion (it left an interval neither readable
+    // nor given again): the build fails
     // (`build_failed`, the earlier version current), and the operator's log says where, why and
     // what can be done instead. Recorded nowhere else: the failure event holds the reason only.
     if (e instanceof WriteError && e.detail["reason"] === "not_implemented")
