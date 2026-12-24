@@ -1700,10 +1700,9 @@ describe("a constant backfill on an entity a deletion touched", () => {
     async ({ lost }) => {
       // A state table with a field group; a conflict whose one candidate spans both fields, half of
       // its words deleted and the deletion carried out: the deletion gave the item its candidates
-      // again (`item.refreshed`), read by index as last given (07-scope-v1 §3.4). `lost`: the
-      // intervals of the write in effect cleared as well with nothing giving them again, a log this
-      // version does not write; the operator's log then gets the table, the entity, the cause and a
-      // way out.
+      // again (`item.refreshed`), read by index as last given (07-scope-v1 §3.4). `lost`:
+      // every interval block and restatement of the log cleared as well, which no version writes;
+      // the operator's log then gets the table, the entity, the cause and a way out.
       const PLAN = {
         name: "plan",
         kind: "base",

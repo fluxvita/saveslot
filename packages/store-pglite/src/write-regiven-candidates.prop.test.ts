@@ -566,10 +566,15 @@ describe.each([
       if (process.env["REGIVEN_STATS"])
         appendFileSync(process.env["REGIVEN_STATS"], `${name} ${SEED} ${JSON.stringify(seen)}\n`);
     }
-    // The generator still makes the shapes; the fixed cases are in write-regiven-candidates.test.ts.
-    if (SEED === 20261224 && RUNS >= 20) {
-      const made = Object.entries(seen).filter(([k]) => /^(several|end|opens), /.test(k));
-      expect(made.reduce((sum, [, n]) => sum + n, 0)).toBeGreaterThan(2);
-    }
+    // The generator still makes each shape, but `opens`: the default samples have none of it, and
+    // what holds it is "an item the deletion itself opened" in write-regiven-candidates.test.ts.
+    if (SEED === 20261224 && RUNS >= 20)
+      for (const shape of isState ? ["several", "end"] : ["several"]) {
+        const made = Object.entries(seen).filter(([k]) => k.startsWith(`${shape}, `));
+        expect({ shape, made: made.reduce((sum, [, n]) => sum + n, 0) > 1 }).toEqual({
+          shape,
+          made: true,
+        });
+      }
   });
 });
