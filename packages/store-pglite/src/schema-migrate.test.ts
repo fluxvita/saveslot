@@ -1689,14 +1689,21 @@ describe("a constant backfill on an entity a deletion touched", () => {
     );
   }
 
-  it(
-    "on an entity a deletion gave candidates again: the build fails, the earlier version current, and its detail says where, why and what instead",
-    async () => {
+  it.each([
+    { name: "on an entity a deletion gave candidates again: the version switches", lost: false },
+    {
+      name: "on an entity this version cannot read: the build fails, the earlier version current, and its detail says where, why and what instead",
+      lost: true,
+    },
+  ])(
+    "$name",
+    async ({ lost }) => {
       // A state table with a field group; a conflict whose one candidate spans both fields, half of
       // its words deleted and the deletion carried out: the deletion gave the item its candidates
-      // again (`item.refreshed`), which this version does not read (07-scope-v1 §3.4). The build
-      // fails, as it did before the entity was read as the write path reads it; the operator's log
-      // gets the table, the entity, the cause and a way out.
+      // again (`item.refreshed`), read by index as last given (07-scope-v1 §3.4). `lost`: the
+      // intervals of the write in effect cleared as well with nothing giving them again, a log this
+      // version does not write; the operator's log then gets the table, the entity, the cause and a
+      // way out.
       const PLAN = {
         name: "plan",
         kind: "base",
@@ -1761,6 +1768,14 @@ describe("a constant backfill on an entity a deletion touched", () => {
       expect(
         await one("SELECT count(*)::int AS n FROM log_events WHERE type = 'item.refreshed'"),
       ).toEqual([{ n: 1 }]);
+      if (lost)
+        await s.store.write(async (tx) => {
+          await tx.query(
+            `UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL,
+                    removed_by = (SELECT max(seq) FROM log_events WHERE type = 'deletion.executed')
+             WHERE path LIKE 'span/%' OR path LIKE 'restated/%'`,
+          );
+        });
       await schemaDraft(s.store, ctx(), {
         document: {
           slot: "pairs",
@@ -1789,6 +1804,16 @@ describe("a constant backfill on an entity a deletion touched", () => {
       const id = `m_${"5".repeat(16)}`;
       await confirmOnly((pairs as { slot_id: string }).slot_id, id);
       const r: Any = await migrationStep(s.store, { id, now: now() });
+      if (!lost) {
+        expect(r.outcome).toBe("switched");
+        const q: Any = await query(s.store, ctx(), {
+          table: "pairs.plan",
+          valid_at: "2026-10-15",
+        } as never);
+        expect(q.rows.map((x: Any) => x.values)).toEqual([{ a: "2", b: "2", owner: "me" }]);
+        await replaysTheSame();
+        return;
+      }
       expect([r.outcome, r.reason]).toEqual(["failed", "build_failed"]);
       expect(r.detail).toContain(`table plan, entity ${entity}: a deletion left this entity`);
       expect(r.detail).toContain("the earlier schema version stays current");
@@ -1801,7 +1826,6 @@ describe("a constant backfill on an entity a deletion touched", () => {
         { sv: 1, state: "current" },
         { sv: 2, state: "failed" },
       ]);
-      await replaysTheSame();
     },
     T,
   );

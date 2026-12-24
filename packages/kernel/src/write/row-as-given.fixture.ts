@@ -46,7 +46,7 @@ export interface AsGivenCheck {
   readonly notRead?: string;
   /**
    * Refused as the write path refuses it today, with the records as written too: a row the item
-   * layer does not decode (a deletion gave an item its candidates again). No difference.
+   * layer does not decode. No difference.
    */
   readonly refused?: string;
   /**
