@@ -220,98 +220,151 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
   }
 });
 
-describe.each(["none_required", "one_required"])("%s, an end not given", (name) => {
+type Said = readonly [name: string, op: Record<string, unknown>];
+/** Writes each op on one entity, the first an insert, every one with the row's `ver` as it is. */
+async function said(name: string, writes: readonly Said[]) {
+  let entity: string | undefined;
+  let ver: unknown;
+  for (const [x, op] of writes) {
+    const r = (await write(s.store, ctx(), {
+      sv: 2,
+      evidence: [{ kind: "user_message", text: `${x}-WORDS` }],
+      idempotency_key: `k-${++n}`,
+      ops: [
+        { table: name, intent: "update", ...(entity === undefined ? {} : { entity, ver }), ...op },
+      ],
+    } as never)) as Any;
+    entity ??= r.ops[0].target.entity as string;
+    ver = r.ops[0].ver ?? ver;
+  }
+}
+/** Confirms the deletion of the words of `x`; gives its ID. */
+async function confirm(x: string): Promise<string> {
+  const source = await s.store.read(
+    async (tx) =>
+      (
+        await tx.query<{ source_id: string }>(
+          `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
+           WHERE c.path = 'text' AND c.body LIKE $1`,
+          [`%${x}-WORDS%`],
+        )
+      ).rows[0]?.source_id as string,
+  );
+  const { binding } = await previewDeletion(s.store, { sources: [source] });
+  const handle = `dc_${++n}`;
+  return ((await confirmDeletion(s.store, anchor, ctx(), { binding, handle })) as Any).deletion.id;
+}
+const carryOut = (id: string) =>
+  executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
+const cancel = (id: string) =>
+  cancelDeletion(s.store, anchor, ctx() as never, { id, request: { content: "cancel" } });
+/** The entity's stretches with a value: from, to, `x`, `y`. */
+const rowsOf = async (name: string) =>
+  (
+    (await query(s.store, ctx(), {
+      table: name,
+      valid_during: ["2024-01-01", null],
+    } as never)) as Any
+  ).rows
+    .map((r: Any) => [r.valid_from, r.valid_to ?? null, r.values.x, r.values.y])
+    .sort();
+/** Where one of `days` still is, in the log's blocks and in an export; replayed, the same tables. */
+async function left(days: readonly string[]) {
+  await scratch.reset();
+  expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual([]);
+  const file = await exported();
+  return { blocks: await blocksWith(days), exported: days.filter((d) => file.includes(d)) };
+}
+
+describe.each(["none_required", "one_required"])("%s, an end or a start not given", (name) => {
   // D's `y` has no end given. With A and B deleted the entity begins on C's day when D is judged, so
   // D's `y` stops there though C wrote only `x`: C's day is D's end in the results of A's deletion.
-  const WRITES = [
-    ["A", "2025-02-04", { x: "a", y: "a" }],
-    ["B", "2025-03-04", { x: "b" }],
-    ["C", "2025-04-13", { x: "c" }],
-    ["D", "2025-02-13", { x: "d", y: "d" }],
-  ] as const;
+  const DELETED_AB = [
+    ["2025-02-13", "2025-04-13", "d", "d"],
+    ["2025-04-13", null, "c", null],
+  ];
   it.each([[["A", "B", "C"]], [["C", "B", "A"]], [["B", "C", "A"]]])(
-    "carried out in the order %j",
+    "an end: carried out in the order %j",
     async (order) => {
-      let entity: string | undefined;
-      let ver: unknown;
-      for (const [x, valid_from, set] of WRITES) {
-        const r = (await write(s.store, ctx(), {
-          sv: 2,
-          evidence: [{ kind: "user_message", text: `${x}-WORDS` }],
-          idempotency_key: `k-${++n}`,
-          ops: [
-            {
-              table: name,
-              ...(entity === undefined ? { intent: "insert" } : { intent: "update", entity, ver }),
-              set,
-              valid_from,
-            },
-          ],
-        } as never)) as Any;
-        entity ??= r.ops[0].target.entity as string;
-        ver = r.ops[0].ver;
-      }
+      await said(name, [
+        ["A", { intent: "insert", valid_from: "2025-02-04", set: { x: "a", y: "a" } }],
+        ["B", { valid_from: "2025-03-04", set: { x: "b" } }],
+        ["C", { valid_from: "2025-04-13", set: { x: "c" } }],
+        ["D", { valid_from: "2025-02-13", set: { x: "d", y: "d" } }],
+      ]);
       const ids: Record<string, string> = {};
-      const confirm = async (x: string) => {
-        const source = await s.store.read(
-          async (tx) =>
-            (
-              await tx.query<{ source_id: string }>(
-                `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
-                 WHERE c.path = 'text' AND c.body LIKE $1`,
-                [`%${x}-WORDS%`],
-              )
-            ).rows[0]?.source_id as string,
-        );
-        const { binding } = await previewDeletion(s.store, { sources: [source] });
-        const d = (await confirmDeletion(s.store, anchor, ctx(), {
-          binding,
-          handle: `dc_${++n}`,
-        })) as Any;
-        ids[x] = d.deletion.id;
-      };
-      const rows = async () =>
-        (
-          (await query(s.store, ctx(), {
-            table: name,
-            valid_during: ["2024-01-01", null],
-          } as never)) as Any
-        ).rows
-          .map((r: Any) => [r.valid_from, r.valid_to ?? null, r.values.x, r.values.y])
-          .sort();
-      const DELETED_AB = [
-        ["2025-02-13", "2025-04-13", "d", "d"],
-        ["2025-04-13", null, "c", null],
-      ];
-      await confirm("B");
-      await confirm("A");
-      expect(await rows()).toEqual(DELETED_AB);
-      await confirm("C");
-      expect(await rows()).toEqual([["2025-02-13", null, "d", "d"]]);
-      await cancelDeletion(s.store, anchor, ctx() as never, {
-        id: ids["C"] as string,
-        request: { content: "cancel" },
-      });
-      expect(await rows()).toEqual(DELETED_AB);
-      await confirm("C");
+      ids["B"] = await confirm("B");
+      ids["A"] = await confirm("A");
+      expect(await rowsOf(name)).toEqual(DELETED_AB);
+      const first = await confirm("C");
+      expect(await rowsOf(name)).toEqual([["2025-02-13", null, "d", "d"]]);
+      await cancel(first);
+      expect(await rowsOf(name)).toEqual(DELETED_AB);
+      ids["C"] = await confirm("C");
       for (const x of order) {
-        await executeDeletion(s.store, anchor, {
-          tenant: TENANT as never,
-          id: ids[x] as string,
-          now: ctx().now,
-        });
-        expect(await rows()).toEqual([["2025-02-13", null, "d", "d"]]);
+        await carryOut(ids[x] as string);
+        expect(await rowsOf(name)).toEqual([["2025-02-13", null, "d", "d"]]);
       }
-      const days = ["2025-02-04", "2025-03-04", "2025-04-13"];
-      const file = await exported();
-      expect({
-        blocks: await blocksWith(days),
-        exported: days.filter((d) => file.includes(d)),
-      }).toEqual({ blocks: [], exported: [] });
-      await scratch.reset();
-      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
-        [],
-      );
+      expect(await left(["2025-02-04", "2025-03-04", "2025-04-13"])).toEqual({
+        blocks: [],
+        exported: [],
+      });
+    },
+    T,
+  );
+
+  it(
+    "a start: a correction with no dates",
+    async () => {
+      // D corrects `y` over the stretch of today, which with A deleted begins where the entity does,
+      // on C's day; E then gives `x` before it, and that day is no boundary any more.
+      await said(name, [
+        ["A", { intent: "insert", valid_from: "2025-02-04", set: { x: "a", y: "a" } }],
+        ["Z", { valid_from: "2025-06-06", set: { x: "z" } }],
+        ["C", { valid_from: "2025-04-13", set: { x: "c" } }],
+        ["D", { intent: "correct", set: { y: "d" } }],
+        ["E", { valid_from: "2025-02-13", set: { x: "e" } }],
+      ]);
+      const a = await confirm("A");
+      expect(await rowsOf(name)).toEqual([
+        ["2025-02-13", "2025-04-13", "e", null],
+        ["2025-04-13", "2025-06-06", "c", "d"],
+        ["2025-06-06", null, "z", "d"],
+      ]);
+      const c = await confirm("C");
+      const now = [
+        ["2025-02-13", "2025-06-06", "e", null],
+        ["2025-06-06", null, "z", "d"],
+      ];
+      expect(await rowsOf(name)).toEqual(now);
+      await carryOut(a);
+      await carryOut(c);
+      expect(await rowsOf(name)).toEqual(now);
+      expect(await left(["2025-02-04", "2025-04-13"])).toEqual({ blocks: [], exported: [] });
+    },
+    T,
+  );
+
+  // Known, #1521: not what is wanted. The one place the property (delete-days-left.prop.test.ts)
+  // lets through. When this fails because nothing is left, take the exemption out there (`lessKnown`)
+  // and expect nothing here.
+  it(
+    "known: an item's impact entry keeps the day its stretch ended on",
+    async () => {
+      await said(name, [
+        ["A", { intent: "insert", valid_from: "2025-06-13", set: { x: "a", y: "a" } }],
+        ["B", { valid_from: "2025-07-04", set: { x: "b" } }],
+        ["D", { valid_from: "2025-03-04", set: { x: "d" } }],
+        ["E", { valid_from: "2025-04-22", valid_to: "2025-08-22", set: { x: "e" } }],
+      ]);
+      const a = await confirm("A");
+      const b = await confirm("B");
+      await carryOut(a);
+      await carryOut(b);
+      expect(await left(["2025-06-13", "2025-07-04"])).toEqual({
+        blocks: ["item.refreshed impact/0"],
+        exported: ["2025-07-04"],
+      });
     },
     T,
   );

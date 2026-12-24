@@ -799,7 +799,9 @@ function graceWrite(
   const after = view(first.replay.state, Object.keys(before.fields) as never, true);
   // Where `a` changed each field's value or whether it has one (its L, by field).
   const changed = new Map<FieldId, IntervalSet | "whole">();
-  const fields = [...new Set([...Object.keys(before.fields), ...Object.keys(after.fields)])];
+  const fields = [
+    ...new Set([...table.fields, ...Object.keys(before.fields), ...Object.keys(after.fields)]),
+  ];
   const pieces = (v: typeof before) => [
     ...Object.values(v.fields).flatMap((xs) => (xs ?? []).flatMap((x) => x.valid)),
     ...v.gaps,
