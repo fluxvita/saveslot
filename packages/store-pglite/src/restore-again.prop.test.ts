@@ -106,9 +106,19 @@ interface Known {
   withdrawn: boolean;
 }
 
-const seen = { restores: 0, waiting: 0, due: 0, withdrawn: 0, back: 0 };
+/** How often a history's restores found a deletion in each state (`back`: `waiting`, marked before). */
+interface Reached {
+  waiting: number;
+  due: number;
+  withdrawn: number;
+  back: number;
+}
+const NONE: Reached = { waiting: 0, due: 0, withdrawn: 0, back: 0 };
+/** The random histories, and those of them that reached each. */
+const seen = { histories: 0, ...NONE };
 
-async function run(todo: readonly Step[]): Promise<void> {
+async function run(todo: readonly Step[]): Promise<Reached> {
+  const reached = { ...NONE };
   let [live, spare] = stores as [ReusableStore, ReusableStore];
   await live.reset();
   const dir = mkdtempSync(join(tmpdir(), "saveslot-restore-again-anchor-"));
@@ -235,7 +245,6 @@ async function run(todo: readonly Step[]): Promise<void> {
         );
         await restoreTenant({ store: live.store, anchor, tenant: TENANT, now: now() as never });
         await runDueDeletions(live.store, anchor, { tenant: TENANT, now: now() });
-        seen.restores++;
         const log = await sentences(live.store);
         const shown = new Set(await read(live.store));
         const states = new Map(
@@ -256,11 +265,11 @@ async function run(todo: readonly Step[]): Promise<void> {
             shown: shown.has(d.text),
             register: states.get(d.id),
           }).toEqual({ deletion: d.id, ...want });
-          if (d.withdrawn) seen.withdrawn++;
+          if (d.withdrawn) reached.withdrawn++;
           else if (d.dueAt > clock) {
-            seen.waiting++;
-            if (back.has(d.id)) seen.back++;
-          } else seen.due++;
+            reached.waiting++;
+            if (back.has(d.id)) reached.back++;
+          } else reached.due++;
         }
         expect(
           await reconcileDeletionRegistry({ store: live.store, anchor, tenant: TENANT }),
@@ -270,23 +279,81 @@ async function run(todo: readonly Step[]): Promise<void> {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  return reached;
 }
+
+async function randomRun(todo: readonly Step[]): Promise<void> {
+  const reached = await run(todo);
+  seen.histories++;
+  for (const k of Object.keys(NONE) as (keyof Reached)[]) if (reached[k] > 0) seen[k]++;
+}
+
+/**
+ * Each outcome by a history made for it, so that none depends on what the random ones happen to
+ * reach. Backup 0 has the first sentence alone, backup 1 the second with its deletion confirmed.
+ */
+const deleted: readonly Step[] = [
+  { do: "say" },
+  { do: "backup" },
+  { do: "say" },
+  { do: "delete", pick: 1 },
+  { do: "backup" },
+];
+it.each<[string, readonly Step[], Partial<Reached>]>([
+  ["not due yet", [{ do: "restore", pick: 1 }], { waiting: 1 }],
+  [
+    "due",
+    [
+      { do: "wait", hours: 25 },
+      { do: "restore", pick: 1 },
+    ],
+    { due: 1 },
+  ],
+  [
+    "withdrawn",
+    [
+      { do: "cancel", pick: 0 },
+      { do: "restore", pick: 1 },
+    ],
+    { withdrawn: 1 },
+  ],
+  [
+    "marked, back before it is due, and again when it is due",
+    [
+      { do: "restore", pick: 0 },
+      { do: "restore", pick: 1 },
+      { do: "wait", hours: 25 },
+      { do: "restore", pick: 1 },
+    ],
+    { waiting: 1, back: 1, due: 1 },
+  ],
+  [
+    "marked, back before it is due, then withdrawn",
+    [
+      { do: "restore", pick: 0 },
+      { do: "restore", pick: 1 },
+      { do: "cancel", pick: 0 },
+      { do: "restore", pick: 1 },
+    ],
+    { waiting: 1, back: 1, withdrawn: 1 },
+  ],
+])("a deletion %s", async (_, then, want) => {
+  expect(await run([...deleted, ...then])).toEqual({ ...NONE, ...want });
+});
 
 it.each(SEEDS)(
   "a deletion is carried out when it is due and never before, over restores in a row (seed %s)",
   async (seed) => {
-    await fc.assert(fc.asyncProperty(history, run), {
+    await fc.assert(fc.asyncProperty(history, randomRun), {
       numRuns: RUNS,
       ...(seed !== undefined ? { seed } : {}),
     });
   },
 );
 
-it("the histories above reach each outcome, a marked deletion back before it is due among them", () => {
+// Guards the generator as a whole; each outcome is reached by the histories made for it above.
+it("the random histories still have deletions waiting at a restore", () => {
   console.log(JSON.stringify(seen));
   if (process.env["PROP_SEED"] !== undefined) return;
   expect(seen.waiting).toBeGreaterThan(0);
-  expect(seen.due).toBeGreaterThan(0);
-  expect(seen.withdrawn).toBeGreaterThan(0);
-  expect(seen.back).toBeGreaterThan(0);
 });
