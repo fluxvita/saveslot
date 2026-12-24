@@ -64,21 +64,25 @@ function pieceState(state: RowState, f: FieldId, s: Interval): string {
 }
 
 /**
+ * The fields apply settles a cell of where there is no value: those that decide "has a value"
+ * (`RowState.decidingFields`), less one a schema switch dropped, which has no cells.
+ */
+const cellFields = (state: RowState): readonly FieldId[] =>
+  state.table.valued.length > 0 ? state.table.valued : state.table.fields;
+
+/**
  * On a state table: the cells apply settles on a piece without a value (apply/settle.ts
  * `settleState`), as one token; empty where the piece has a value. They are those of the fields
- * that decide "has a value" (the required ones, or every field when none is): each one a no_value
+ * that decide "has a value" (`cellFields`): each one a no_value
  * write-back gives, and an `existence` cell marked revoked by the latest revoke there, only where an
  * item in effect on a field lies under it. That last cell depends on more than any field's giver:
  * a deletion changing where a field item under a revoke is in effect moves it.
  */
 function gapCells(state: RowState, s: Interval): string {
-  const t = state.table;
-  const deciding = t.required.length > 0 ? t.required : t.fields;
-  const valued = (f: FieldId) => state.fieldState(f, s, EVERYTHING).kind === "value";
-  if (t.required.length > 0 ? t.required.every(valued) : t.fields.some(valued)) return "";
+  if (state.hasValue(s, EVERYTHING)) return "";
   const out: string[] = [];
   let revoke: ItemRef | undefined;
-  for (const f of deciding) {
+  for (const f of cellFields(state)) {
     const nv = state.noValueBy(f, s, EVERYTHING);
     if (nv !== undefined) out.push(`${f} no_value ${refKey(refOf(nv))}`);
     const st = state.fieldState(f, s, EVERYTHING);
@@ -109,22 +113,26 @@ function giverOn(state: RowState, f: FieldId, s: Interval): ItemRef | undefined 
  * point): at each end, every contribution in effect with an end of its interval there, on the same
  * field or on existence, on both sides, covered ones included; where the end is a boundary between
  * a value and none (a required field without a value on one side), also those on the fields that
- * decide "has a value". With them, the givers of the neighbouring stretches there (a no_value
- * write-back, the revoke leaving a hole).
+ * decide "has a value". With each, what its own end there came from (its `deps`), of any field: an
+ * end not given stops where the entity began to have a value when the item was judged, and that day
+ * need not be a boundary any more. With them, the givers of the neighbouring stretches there (a
+ * no_value write-back, the revoke leaving a hole).
  */
 function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
   const out: ItemRef[] = [];
   const segs = state.pieces([valid]);
-  const valued = state.table.valued.length > 0 ? state.table.valued : state.table.fields;
-  const endingAt = (p: string, targets: readonly string[]) =>
-    state.items
-      .filter(
-        (x) =>
-          (x.status === "applied" || x.status === "corroborated") &&
-          targets.includes(x.target) &&
-          x.valid.some((v) => v.from === p || v.to === p),
-      )
-      .map(refOf);
+  const valued = state.decidingFields();
+  const endingAt = (p: string, targets: readonly string[]) => {
+    const there = state.items.filter((x) => x.valid.some((v) => v.from === p || v.to === p));
+    const found = there.filter(
+      (x) => (x.status === "applied" || x.status === "corroborated") && targets.includes(x.target),
+    );
+    // With what gave an item its own end there, followed to the write that stated the day.
+    for (const x of found)
+      for (const y of there)
+        if (!found.includes(y) && x.deps.some((d) => refKey(d) === refKey(refOf(y)))) found.push(y);
+    return found.map(refOf);
+  };
   for (const v of valid) {
     for (const [p, side] of [
       [v.from, -1],
@@ -263,11 +271,10 @@ export function rowResult(
   // which gives it through the result's gaps (§3.5), with no stretch of a field. Also on an entity
   // with no value anywhere: apply keeps its cells all the same. A revoke's hole is an existence item
   // restated, `existenceTouched`.
-  const deciding = after.table.required.length > 0 ? after.table.required : after.table.fields;
   const gapFromRestated =
     after.isState &&
     after.piecesIn(va.gaps).some((s) =>
-      deciding.some((f) => {
+      cellFields(after).some((f) => {
         const nv = after.noValueBy(f, s, EVERYTHING);
         return nv !== undefined && restatedRefs.has(refKey(refOf(nv)));
       }),
@@ -288,12 +295,12 @@ export function rowResult(
           deps: uniqueRefs(
             va.gaps.flatMap((g) => [
               ...after.piecesIn([g]).flatMap((s) =>
-                after.table.required.flatMap((r) => {
+                after.decidingFields().flatMap((r) => {
                   const h = after.fieldState(r, s, EVERYTHING);
                   return h.kind === "hole" ? [refOf(h.by)] : [];
                 }),
               ),
-              ...after.table.required.flatMap((r) => endGivers(after, r, [g])),
+              ...after.decidingFields().flatMap((r) => endGivers(after, r, [g])),
             ]),
           ),
         }

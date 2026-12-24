@@ -421,6 +421,17 @@ export class RowState {
     );
   }
 
+  /**
+   * State tables: the fields whose state on a stretch decides whether it has a value (`hasValue`):
+   * the required ones without a constant, or with none, every field, one a schema switch dropped
+   * included. What cuts or leaves a gap is found on these.
+   */
+  decidingFields(): readonly FieldId[] {
+    return this.table.valued.length > 0
+      ? this.table.valued
+      : [...this.table.fields, ...this.goneFields()];
+  }
+
   /** Fields the row has items on that the table no longer has (a schema switch dropped them). */
   private goneFields(): FieldId[] {
     const own = new Set<string>(this.table.fields);

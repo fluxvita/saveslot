@@ -5,13 +5,15 @@
 // replay-deletion.prop.test.ts.
 
 import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
-import { evaluateLog, type Op } from "@fluxvita/saveslot-reference";
+import { evaluateLog, type LogEntry, type Op, timeline } from "@fluxvita/saveslot-reference";
 import { EVENT as EVENT_SCHEMA, STATE as STATE_SCHEMA } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
 import { JudgeError } from "./errors.ts";
+import { itemsByRecords } from "./fates.ts";
+import { overlay } from "./given.fixture.ts";
 import { emptyState, judgeOp, stateFromRecord, view } from "./judge.ts";
 import type { JudgeInput, OpRecord, TableShape, WriteInput } from "./model.ts";
-import { contributionKey, replayDeletion } from "./replay-deletion.ts";
+import { contributionKey, deletionResult, replayDeletion } from "./replay-deletion.ts";
 import { givenByRecords } from "./restate.ts";
 import { deletedContributions, judged } from "./scenarios.fixture.ts";
 import { EVERYTHING, type RowState } from "./state.ts";
@@ -1588,5 +1590,91 @@ describe("a take_previous's write-back over a shadow rests on what cuts the shad
       latest,
     );
     expect(second.restated.map((r) => r.item.event)).toContain(51);
+  });
+});
+
+describe("a stretch rests on the write its giver's own end came from, of another field too", () => {
+  // #11 gives f2 and f3 from 02-04, #21 f2 from 03-04, #31 f2 from 04-13, #41 f2 and f3 from 02-13
+  // with no end given. With #11 and #21 deleted the entity begins at #31's day when #41 is judged,
+  // so #41's f3 ends there; #41 then gives f2 before it, and the day is no boundary any more.
+  const from = (value: string) => ({ mode: "given" as const, value: value as BizPoint });
+  const put = (op: number, day: string, fields: readonly FieldId[], open: boolean): Op => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen: op - 10,
+    valid: { from: from(day), to: { mode: open ? "open" : "next_change" } },
+    fields: Object.fromEntries(
+      fields.map((f) => [f, { value: `v${op}`, sources: [`S${op}`] }]),
+    ) as never,
+    acknowledge: ["overwrite"],
+    seenCurrent: true,
+  });
+  const F2 = "f2" as FieldId;
+  const F3 = "f3" as FieldId;
+  const ops = [
+    put(10, "2026-02-04", [F2, F3], true),
+    put(20, "2026-03-04", [F2], false),
+    put(30, "2026-04-13", [F2], false),
+    put(40, "2026-02-13", [F2, F3], false),
+  ];
+  it.each([
+    ["f2 required", STATE_SCHEMA],
+    ["none required", { ...STATE_SCHEMA, required: [] as FieldId[] }],
+  ])("%s: named in the deps; deleted or not, the values are the reference's", (_, schema) => {
+    const { table, steps } = judged(schema, ops, []);
+    expect(steps.map((x) => x.op.op)).toEqual([10, 20, 30, 40]);
+    const kept = steps.map((x) => x.op);
+    const records = steps.map((x) => x.judgement.record);
+    const gone = (...sources: string[]) => deletedContributions(kept, new Set(sources), true);
+    const deletion = (n: number): LogEntry => ({
+      kind: "deletion",
+      op: 100 + n,
+      id: `pi_${n}`,
+      sources: [`S${n}`],
+    });
+    const same = (state: RowState, entries: readonly LogEntry[]) => {
+      const ref = evaluateLog(schema, [...kept, ...entries]).final;
+      const mine = view(state);
+      for (const f of [F2, F3])
+        expect({ f, at: timeline({ fields: mine.fields } as never, f) }).toEqual({
+          f,
+          at: timeline(ref, f),
+        });
+      return mine;
+    };
+    const one = deletionResult(
+      table,
+      records,
+      gone("S10", "S20"),
+      new Set(),
+      itemsByRecords(stateFromRecord(table, records)),
+      () => [],
+    );
+    same(one.replay.state, [deletion(20), deletion(10)]);
+    const cut = one.result.stretches.filter((x) => x.field === F3);
+    expect(cut.map((x) => [x.value, x.valid])).toEqual([
+      ["v40", [{ from: "2026-02-13", to: "2026-04-13" }]],
+      [null, [{ from: "2026-04-13", to: null }]],
+    ]);
+    for (const x of cut)
+      expect(x.deps.map((d) => `${d.event}/${d.target}`).sort()).toContain("31/f2");
+    // #31 deleted too: #41 stays, to no end; and with that deletion cancelled, as before it.
+    const latest = overlay(
+      givenByRecords(records),
+      one.replay.restated,
+      gone("S10", "S20"),
+      records,
+    );
+    const both = replayDeletion(table, records, gone("S10", "S20", "S30"), [], latest);
+    const all = [deletion(20), deletion(10), deletion(30)];
+    expect(same(both.state, all).fields[F3]).toMatchObject([
+      { value: "v40", valid: [{ from: "2026-02-13", to: null }] },
+    ]);
+    expect(both.restated.find((x) => x.item.event === 41 && x.item.target === "f3")).toMatchObject({
+      status: "applied",
+      valid: [{ from: "2026-02-13", to: null }],
+    });
+    same(one.replay.state, [...all, { kind: "cancel", op: 200, id: "pi_30" }]);
   });
 });

@@ -157,6 +157,8 @@ const both = [
   ["event", EVENT, false],
   ["state, group {f2, f3}", { ...STATE, groups: GROUPS }, true],
   ["event, group {f2, f3}", { ...EVENT, groups: GROUPS }, false],
+  // Any field decides "has a value" (05-time «Intervals without a value»).
+  ["state, no required field", { ...STATE, required: [] }, true],
 ] as const;
 
 type Schema = (typeof both)[number][1];
@@ -247,6 +249,9 @@ function compare(
     // the stretch as it is, unless its deps hold that contribution or one the deletion restates.
     if (isState)
       depsComplete(table, records, gone, replayed.restated, res.result.stretches, replayed.state);
+    // The deps of the gaps are complete too (09 §5.9 `results/<k>/existence`).
+    if (isState && res.result.gaps !== undefined)
+      gapsComplete(table, records, gone, replayed.restated, res.result.gaps, replayed.state);
     const refBefore = evaluateLog(schema, kept).final;
     expect(res.outcome === "deleted").toBe(refBefore.exists && !ref.exists);
     if (ref.exists) {
@@ -794,7 +799,9 @@ function graceWrite(
   const after = view(first.replay.state, Object.keys(before.fields) as never, true);
   // Where `a` changed each field's value or whether it has one (its L, by field).
   const changed = new Map<FieldId, IntervalSet | "whole">();
-  const fields = [...new Set([...Object.keys(before.fields), ...Object.keys(after.fields)])];
+  const fields = [
+    ...new Set([...table.fields, ...Object.keys(before.fields), ...Object.keys(after.fields)]),
+  ];
   const pieces = (v: typeof before) => [
     ...Object.values(v.fields).flatMap((xs) => (xs ?? []).flatMap((x) => x.valid)),
     ...v.gaps,
@@ -1083,6 +1090,56 @@ function graceCancel(
   });
   cancelCover.compared++;
   if (c.keptEffective.length > 0) cancelCover.kept++;
+}
+
+/**
+ * See its call: where taking away one more contribution, on existence or on a field that decides
+ * "has a value" (a required one; any with none required), with an end at one of a gap's moves that
+ * gap, the deps hold that contribution, or one that deletion restates. A contribution with no end
+ * there states none of the gaps' days: what a gap is next to, or a gap opened elsewhere, asks for
+ * no dep. Nor does one on another field: with a group, taking it away can put another candidate in
+ * effect, the end still given by the field that decides.
+ */
+function gapsComplete(
+  table: RowState["table"],
+  records: readonly OpRecord[],
+  gone: ReadonlySet<string>,
+  restated: readonly Restatement[],
+  given: { readonly gaps: IntervalSet; readonly deps: Restatement["deps"] },
+  after: RowState,
+): void {
+  const latest = overlay(givenByRecords(records), restated, gone, records);
+  const deps = new Set(given.deps.map((d) => `${d.event}/${d.target}`));
+  const gapsOf = (s: RowState) => view(s, [], true).gaps.map((g) => JSON.stringify(g));
+  const was = gapsOf(after);
+  const ends = (v: IntervalSet) => v.flatMap((x) => [x.from, x.to]).filter((p) => p !== null);
+  const at = ends(given.gaps);
+  const items = after.items.filter(
+    (x) =>
+      (x.status === "applied" || x.status === "corroborated") &&
+      (x.target === "existence" ||
+        table.required.length === 0 ||
+        table.required.includes(x.target as FieldId)) &&
+      ends(x.valid).some((p) => at.includes(p)),
+  );
+  for (const c of new Set(items.map((x) => `${x.event}/${x.target}`))) {
+    if (gone.has(c) || deps.has(c)) continue;
+    let again: ReturnType<typeof replayDeletion>;
+    try {
+      again = replayDeletion(table, records, new Set([...gone, c]), [], latest);
+    } catch (e) {
+      if (e instanceof JudgeError && e.reason === "not_implemented") continue;
+      throw e;
+    }
+    if (again.restated.some((x) => deps.has(`${x.item.event}/${x.item.target}`))) continue;
+    const now = new Set(gapsOf(again.state));
+    const moved = was.filter((g) => !now.has(g));
+    expect({ deleted: c, deps: [...deps], moved }).toEqual({
+      deleted: c,
+      deps: [...deps],
+      moved: [],
+    });
+  }
 }
 
 /** See its call: a listed stretch changed by one more deletion has a cleared dep. */

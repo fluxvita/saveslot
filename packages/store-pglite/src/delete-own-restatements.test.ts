@@ -65,13 +65,13 @@ beforeEach(async () => {
   minute = 0;
 });
 
-type Shape = "plain" | "value" | "group" | "under";
+type Shape = "plain" | "value" | "group" | "same_day" | "under";
 
 /**
  * The history, on a state table with f2, f3 and f4 (f2 and f4 one field group in `group`):
  * f2 1 from 10-01; 2 from 11-01 (S2); 4 from 11-15 (S14); X, 3 from 10-15 to the next change;
  * L, 8 from 10-05 to the next change (its end X's start); in `value`, Y 9 on [10-20, 10-25)
- * undone, its write-back carrying X's value; f3 z from 10-01 (S40). D1 deletes S2 and stays
+ * undone, its write-back carrying X's value; f3 z from 10-03 (S40), in `same_day` from 10-01. D1 deletes S2 and stays
  * pending; D0 deletes S14 and is cancelled while D1 is pending; D2 deletes S40, which holds f3
  * alone. In `under`, the write of 2 cites two sources, and D2 deletes the second instead. Gives D2's
  * receipt, the operation of the write of f3, of L, and the entity.
@@ -179,7 +179,8 @@ async function build(shape: Shape) {
     );
     ver = u.ops[0].ver;
   }
-  const deleted = await update({ f3: "z" }, "2026-10-01", "open", "the zed note");
+  const f3From = shape === "same_day" ? "2026-10-01" : "2026-10-03";
+  const deleted = await update({ f3: "z" }, f3From, "open", "the zed note");
   const sourceOf = async (text: string) =>
     (
       (
@@ -244,12 +245,15 @@ const shown = async () => {
   return out;
 };
 
-for (const shape of ["plain", "value", "group"] as const)
+for (const shape of ["plain", "value", "group", "same_day"] as const)
   it(
     `${shape}: the later deletion lists only the write it deletes, and carrying it out keeps the history before that write`,
     async () => {
       const { anchor, dir, entity, deletedOp, d1, d2, cancel } = await build(shape);
-      // Its list of positions: the deleted write's blocks and its own, nothing else.
+      // Its list of positions: the deleted write's blocks and its own, nothing else. In `same_day`
+      // also the entity's gaps, in the three deletion events before: no field is required here, so
+      // f3 decides where the entity exists as f2 does, and the deleted write begins on the day the
+      // gap ends (09-event-format §3.5: every contribution with an end there, covered ones too).
       const { listed, ofDeleted, own } = await s.store.read(async (tx) => {
         const own = Number(
           (
@@ -274,7 +278,9 @@ for (const shape of ["plain", "value", "group"] as const)
         ).rows.map((x: Any) => Number(x.seq));
         return { listed: positions, ofDeleted, own };
       });
-      expect(listed.filter((p) => !ofDeleted.includes(p.seq) && p.seq !== own)).toEqual([]);
+      expect(
+        listed.filter((p) => !ofDeleted.includes(p.seq) && p.seq !== own).map((p) => p.path),
+      ).toEqual(shape === "same_day" ? Array(3).fill("results/0/existence") : []);
       expect(listed.some((p) => p.path.startsWith("fields/"))).toBe(true);
       // Cancelled first, the pending deletion; then the later one carried out. The history before
       // the deleted write reads as it did just before; the values now are as before.
