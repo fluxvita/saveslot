@@ -170,7 +170,7 @@ describe("every key the built-in guide names compiles (05 §9.1)", () => {
         name: "meals",
         kind: "base",
         description: "Meals eaten",
-        aliases: ["food log"],
+        aliases: ["food log", "runs"],
         label: { "zh-CN": "跑步记录", en: "Runs" },
         time: { type: "event", field: "date" },
         external_key: ["origin", "external_id"],
