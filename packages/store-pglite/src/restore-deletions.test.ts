@@ -2277,6 +2277,26 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     );
 
     it(
+      "is refused where a place in the write of the earliest source data, which only the register lists, holds content",
+      async () => {
+        const c = await partly();
+        const back = await putBack(c.made, true);
+        const own = await confirmationIn(back, c.d.deletion);
+        const value = own.positions.find((p) => p.seq > c.at && p.path.startsWith("fields/"));
+        if (value === undefined) throw new Error("no value of the write listed");
+        await rewrite(
+          back,
+          own.seq,
+          "positions",
+          own.positions.filter((p) => p !== value),
+        );
+        await rewrite(back, value.seq, value.path, { value: "lunch was 45" });
+        await refused(c, back);
+      },
+      LONG,
+    );
+
+    it(
       "is refused, all the register's places looked at, where its confirmation went by the seq alone and lists another's sentence",
       async () => {
         const c = await partly();

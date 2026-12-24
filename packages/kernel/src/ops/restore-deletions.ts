@@ -2410,14 +2410,18 @@ async function confirmationsInLog(
  * Where the log lacks a part of the entry's sources, known by their IDs, and its confirmation is of
  * exactly those it has, the entry's positions before both confirmations are not all this log's: a
  * `seq` given twice is another's here. The confirmation lists what this log has to clear; of the
- * entry's, only those in the events of the sources it has are looked at, the same ones by their
- * IDs. The others are passed over (`passedOver`), for the host to report.
+ * entry's, those in the events of the sources it has are looked at, the same ones by their IDs; and,
+ * where it has the entry's earliest source, those up to the end of the operation that recorded it: a
+ * source's event, with its ID, is written once, so logs that have it are the same up to there. Not up
+ * to a later source it has: the entry's list may come from a log with fewer of them, where a place
+ * before that source is another's. The others are passed over (`passedOver`), for the host to report.
  */
-const positionsToClear = (
+const positionsToClear = async (
+  tx: ReadTx,
   e: DeletionEntry,
   own: LoggedConfirmation | "none" | undefined,
   there: readonly SourceInLog[],
-): { readonly look: DeletionEntry["positions"]; readonly passedOver: number } => {
+): Promise<{ readonly look: DeletionEntry["positions"]; readonly passedOver: number }> => {
   const all = (look: DeletionEntry["positions"]) => ({ look, passedOver: 0 });
   if (own === undefined) return all(e.positions);
   if (own === "none")
@@ -2435,12 +2439,23 @@ const positionsToClear = (
     [...own.deleted].every((x) => has.has(x));
   if (!partly) return all([...own.positions, ...entrys]);
   const listed = new Set(own.positions.map((p) => `${p.seq} ${p.path}`));
-  const same = entrys.filter((p) => has.has(p.seq));
+  const earliest = Math.min(...e.sources);
+  const shared = has.has(earliest) ? await operationEnd(tx, earliest) : 0;
+  const same = (p: { readonly seq: number }) => has.has(p.seq) || p.seq <= shared;
   return {
-    look: [...own.positions, ...same],
-    passedOver: entrys.filter((p) => !has.has(p.seq) && !listed.has(`${p.seq} ${p.path}`)).length,
+    look: [...own.positions, ...entrys.filter(same)],
+    passedOver: entrys.filter((p) => !same(p) && !listed.has(`${p.seq} ${p.path}`)).length,
   };
 };
+
+/** The last `seq` of the operation event `seq` is of. */
+async function operationEnd(tx: ReadTx, seq: number): Promise<number> {
+  const r = await tx.query<{ last: unknown }>(
+    "SELECT max(b.seq) AS last FROM log_events a JOIN log_events b ON b.op = a.op WHERE a.seq = $1",
+    [seq] as never,
+  );
+  return Number(r.rows[0]?.last ?? 0);
+}
 
 /**
  * `positionsHeld` in `tx`: a privacy deletion's at `positionsToClear`. A whole slot's entry lists no
@@ -2461,7 +2476,8 @@ async function heldIn(
       if (await slotHeld(tx, e.deletion)) out.push(e.deletion);
       continue;
     }
-    const { look: positions, passedOver } = positionsToClear(
+    const { look: positions, passedOver } = await positionsToClear(
+      tx,
       e,
       inLog.get(e.deletion),
       sources.get(e.deletion) ?? [],
