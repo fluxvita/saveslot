@@ -178,8 +178,11 @@ async function targetOf(
 
 /**
  * The version each premise of the request rests on, for its request key (04-contract §14 «Exception one»):
- * given, or what the fallback gives now. One that cannot be resolved yet (no such target, no
- * fallback) is left out: the request is refused at step 5 all the same. In request order.
+ * given, or what the fallback gives now. In request order. One that cannot be resolved yet (no such
+ * target, a key several entities hold, no fallback) is left out. Mostly the request is then refused
+ * at step 5; not when an earlier op of the request makes it resolvable (creates the entity, or
+ * revokes one of the key's holders): sent again, the request then has another key and is written
+ * twice (#1511).
  */
 export async function premiseVersForKey(
   tx: ReadTx,

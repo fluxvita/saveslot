@@ -46,7 +46,8 @@ export type Located =
 /**
  * Of the entities holding one key, the one it locates (05-time «Writing by `entity_key`»). Two hold
  * one only after a deletion was cancelled whose key was written again meanwhile: the only one with
- * a value; none with one, the latest written; several with one, none is chosen. `here`: as the
+ * a value; none with one, the one with the latest version (a cancellation gives the entities it
+ * brings back one too: not always the last written); several with one, none is chosen. `here`: as the
  * request's earlier ops left them.
  */
 export async function chooseHolder(

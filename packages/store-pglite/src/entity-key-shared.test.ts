@@ -1,7 +1,7 @@
 // A key written again in a deletion's grace period, and that deletion cancelled: two entities hold
 // one key (03-deletion «Cancelling a deletion and the grace period», 05-time «Writing by
 // `entity_key`»). The cancellation's receipt names them while both have a value; a write, a revoke,
-// a premise and `history` by the key take the only one with a value, else the latest written, and
+// a premise and `history` by the key take the only one with a value, else the one with the latest version, and
 // are refused with the entities when both have one. Every case ends with the log replayed into an
 // empty storage. Fictional data.
 
@@ -203,7 +203,7 @@ describe("by the key", () => {
     ["the first", 0],
     ["the second", 1],
   ] as const)(
-    "none with a value: the latest written, %s",
+    "none with a value, both revoked after the cancellation: the one revoked last, %s",
     async (_, last) => {
       const { first, second } = await two();
       const both = [first, second];
@@ -213,6 +213,25 @@ describe("by the key", () => {
       await read();
       expect((await byKey()).target.entity).toBe(both[last]);
       expect((await w([put(900)])).ops[0].target.entity).toBe(both[last]);
+    },
+    T,
+  );
+
+  it(
+    "none with a value, both revoked before the cancellation: the one it brought back, not the last written",
+    async () => {
+      const first = (await w([put(300)], "the first budget")).ops[0].target.entity;
+      await read();
+      await w([revoke({ entity: first })]);
+      const { id, error } = await h.privacy("the first budget");
+      expect(error).toBeUndefined();
+      const second = (await w([put(500)])).ops[0].target.entity;
+      expect(second).not.toBe(first);
+      await read();
+      await w([revoke({ entity: second })]);
+      expect((await cancel(id)).cancelled.same_key).toBeUndefined();
+      expect((await byKey()).target.entity).toBe(first);
+      expect((await w([put(900)])).ops[0].target.entity).toBe(first);
     },
     T,
   );
