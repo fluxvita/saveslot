@@ -616,7 +616,8 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
  * - an item a deletion superseded whose members are pending again is put back (`restored_items`),
  *   its entries as they were: the state after gives each of its candidates as its blocks do, or
  *   the shape is refused; a candidate that has more of its fields again than its block (the
- *   deletion that took them cancelled while the item was superseded) is given again whole;
+ *   deletion that took them cancelled while the item was superseded) is given again whole, and one
+ *   dropped whole that is a candidate after is put back with it (`restored_candidates`);
  * - an open item members of which come back is refreshed, `entries_restored` (`entries_deleted`
  *   when some leave too): the candidates dropped whole put back (`restored_candidates`) and given
  *   again by index on the state after, as is a candidate part of which comes back or whose block
@@ -767,8 +768,11 @@ export function cancellationItemEventsOf(input: {
       const again = candidateAfter(block, after, hadOf(x, k));
       const wasDropped = x.dropped.has(k);
       if (wasDropped) {
-        // Dropped whole earlier: put back when its members come back.
-        if (keys.some((key) => back.has(key)) && again !== undefined) {
+        // Dropped whole earlier: put back when its members come back. Into an item restored, when it
+        // is a candidate after: what took it may have been cancelled while the item was superseded,
+        // so that its members are not among those coming back now.
+        const comesBack = restoredNow.has(r.item) || keys.some((key) => back.has(key));
+        if (comesBack && again !== undefined) {
           restored.push(k);
           regiven[`candidates/${k}`] = again;
         }
