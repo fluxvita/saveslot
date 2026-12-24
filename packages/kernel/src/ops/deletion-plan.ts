@@ -60,7 +60,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
-import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
+import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { endOrigins, endsOf, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
@@ -775,6 +775,7 @@ async function endsResting(
       spans?: readonly Valid[];
       deps?: readonly unknown[];
     };
+    if (oldPlanNow() && x.path.startsWith("proposed/")) continue;
     const spans = b.spans ?? (b.valid === undefined ? [] : [b.valid]);
     if (spans.length === 0 || b.deps === undefined) continue;
     const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
