@@ -9,6 +9,7 @@ import {
 import type {
   Actor,
   DeleteConfirm,
+  EntityId,
   FieldName,
   Instant,
   ItemId,
@@ -101,6 +102,8 @@ export interface ErrorDetails {
   ops?: number[];
   /** `external_key_*`: the row holding the key. */
   holder?: RowId;
+  /** `entity_key_shared`: the entities with a value that hold the key. */
+  entities?: EntityId[];
   /**
    * `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions);
    * `not_in_this_version` (a write that missed deletions, refused in one of the three cases of

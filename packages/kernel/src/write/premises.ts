@@ -48,7 +48,7 @@ import {
   stretchOf,
   touchedIn,
 } from "./erased-versions.ts";
-import { entitiesByKey } from "./keys.ts";
+import { locateByKey, type WrittenHere } from "./keys.ts";
 import { deletionChanges, rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
 
 /** How many declarations in force may point at one target (02-integrity «Limits»). */
@@ -115,6 +115,8 @@ export interface PremiseContext {
    * (`fanInAfter`, with what this request recorded before it): counted toward the limit.
    */
   readonly fanIn: (target: string) => Promise<number>;
+  /** What the earlier ops of this request left of the entities they wrote: a key several hold. */
+  readonly writtenHere: WrittenHere;
   /** The entity an earlier op of this request created with the key, if any. */
   readonly createdHere: (
     table: TableId,
@@ -153,11 +155,19 @@ async function targetOf(
   p: NormalizedPremise,
   t: CompiledBaseTable,
   at: string,
+  here?: WrittenHere,
 ): Promise<string | PremiseRefusal> {
   let id: string | undefined;
   if (p.target.kind === "entity_key") {
-    const held = await entitiesByKey(tx, t, valuesOf(p.target.key));
-    id = held[0];
+    const located = await locateByKey(tx, t, valuesOf(p.target.key), undefined, here);
+    if (located.shared !== undefined)
+      return {
+        code: "invalid_argument",
+        reason: "entity_key_shared",
+        param: at === "" ? at : `${at}/entity_key`,
+        detail: { entities: located.shared },
+      };
+    id = located.entity;
   } else if (p.target.kind === "name") id = undefined;
   else id = p.target.kind === "row" ? p.target.row : p.target.entity;
   // Not there, or a row of another table: the same answer (04-contract «Nonexistent and invisible report the same error»).
@@ -368,7 +378,7 @@ export async function resolvePremises(
         id = created;
         own = true;
       } else {
-        const found = await targetOf(tx, p, t, at);
+        const found = await targetOf(tx, p, t, at, ctx.writtenHere);
         if (typeof found !== "string") return found;
         id = found;
       }

@@ -16,6 +16,7 @@ import type {
   CompiledBaseField,
   CompiledBaseTable,
   CompiledSchema,
+  EntityId,
   FieldValue,
   Instant,
   JsonValue,
@@ -30,6 +31,7 @@ import {
   type ReadId,
   type ReadRow,
 } from "../audit/index.ts";
+import { chooseHolder } from "../pending/key-holder.ts";
 import {
   fold,
   get,
@@ -272,10 +274,15 @@ export async function historyTarget(
     );
     ids = ids === undefined ? hit : new Set([...ids].filter((x) => hit.has(x)));
   }
-  const [id, other] = [...(ids ?? [])].sort(cmpText);
-  if (id === undefined) throw notFound();
-  if (other !== undefined) throw new ReadError("internal", "two entities with one key");
-  return { named, table: t, kind, id };
+  const at = await chooseHolder(tx, t, [...(ids ?? [])].sort(cmpText) as EntityId[]);
+  if (at.shared !== undefined)
+    throw new ReadError("invalid_argument", "several entities hold this key", {
+      reason: "entity_key_shared",
+      param: "entity_key",
+      entities: at.shared,
+    } as never);
+  if (at.entity === undefined) throw notFound();
+  return { named, table: t, kind, id: at.entity };
 }
 
 // --- reads --------------------------------------------------------------------------------------

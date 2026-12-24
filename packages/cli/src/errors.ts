@@ -306,6 +306,13 @@ export function describeError(
     if (reason === "slot_not_empty" && e.body["cause"] !== "open_schema_change") {
       lines.push(t`  ${words(TEXTS.slotDeleteInstead)}`);
     }
+    // Several entities with a value hold the key given (05-time «Writing by `entity_key`»): which.
+    const entities = Object.hasOwn(e.body, "entities") ? e.body["entities"] : undefined;
+    if (reason === "entity_key_shared" && Array.isArray(entities) && entities.length > 0) {
+      lines.push(
+        t`  held by ${entities.flatMap((x, i) => (i === 0 ? idOf(x) : t`, ${idOf(x)}`))}: name the one meant by its ID instead; to have one again, revoke the other by its ID, through an Agent or with saveslot record write (intent revoke, entity)`,
+      );
+    }
     // The candidates to name with --candidate.
     const choices = Object.hasOwn(e.body, "candidate_choices")
       ? e.body["candidate_choices"]

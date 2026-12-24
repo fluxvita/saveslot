@@ -461,6 +461,19 @@ describe("an error's text (06 §6.3)", () => {
     expect(describeError(e).exit).toBe(5);
   });
 
+  it("entity_key_shared: the entities that hold the key, and what to do", () => {
+    const e = new ContractCallError(400, {
+      code: "invalid_argument",
+      reason: "entity_key_shared",
+      param: "ops/0/entity_key",
+      message: "m",
+      entities: ["e_4KWKRM296X61WJ89DY5XJNVA4A", "e_4KWKRM296X61WJ89DY5XJNVA4B"],
+    });
+    expect(text(e).split("\n")).toContain(
+      "  held by e_4KWKRM296X61WJ89DY5XJNVA4A, e_4KWKRM296X61WJ89DY5XJNVA4B: name the one meant by its ID instead; to have one again, revoke the other by its ID, through an Agent or with saveslot record write (intent revoke, entity)",
+    );
+  });
+
   it("name_pending_deletion: the deletion keeping the name and when it is due, and the command that brings the slot back; 5", () => {
     const e = new ContractCallError(400, {
       code: "invalid_argument",

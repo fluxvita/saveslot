@@ -15,6 +15,7 @@ import type {
   Actor,
   BizTime,
   CommonResult,
+  EntityId,
   FieldName,
   Instant,
   Interval,
@@ -401,6 +402,11 @@ export interface ResolveResult extends CommonResult {
     restored: ItemId[];
     kept_superseded: Array<{ item: ItemId; by: Seq }>;
     kept_effective: Array<{ seq: Seq; target: TargetRef; by: Seq }>;
+    /**
+     * The entity keys that several entities with a value hold now, the key having been written
+     * again in the grace period. Absent when there are none, and in a replayed receipt.
+     */
+    same_key?: Array<{ table: TableName; key: EntityKeyText; entities: EntityId[] }>;
     rejudged: Array<{
       seq: Seq;
       target: TargetRef;

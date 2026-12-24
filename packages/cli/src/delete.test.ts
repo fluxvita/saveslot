@@ -436,6 +436,27 @@ describe("the cancellation's text (06 §4.6, §5.3)", () => {
     ]);
   });
 
+  it("a key several entities now hold: which, and to revoke the one not wanted by its ID", () => {
+    const other = "e_4KWKRM296X61WJ89DY5XJNVA4B";
+    const same = (key: unknown) => {
+      const r = cancelled();
+      (r.cancelled as Record<string, unknown>)["same_key"] = [
+        { table: "health.weight", key, entities: [ENTITY, other] },
+      ];
+      return render(cancelReceipt(r as never), terminal).split("\n");
+    };
+    const lines = same("home");
+    expect(lines).toContain(
+      `Same key: health.weight 「home」 was written again in the grace period, and several records have it now, all counted in lists and totals: ${ENTITY}, ${other}`,
+    );
+    expect(lines).toContain(
+      "  Keep one: revoke the other by its ID, through an Agent or with saveslot record write (intent revoke, entity)",
+    );
+    expect(same({ who: "Ada", place: "home" }).join("\n")).toContain(
+      "health.weight who 「Ada」, place 「home」 was written again",
+    );
+  });
+
   it("replayed: said so, and that the writes and derived values are not listed again", () => {
     const r = cancelled({ replayed: true, omitted: ["lists", "derived_values"] });
     (r.cancelled as Record<string, unknown>)["reverted"] = [];
