@@ -22,6 +22,7 @@ import {
   piecesOver as stretchesOver,
 } from "../pending/index.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { type EndCell, pointWithheld } from "./ends.ts";
 import { decode, selectOf } from "./select.ts";
 
 /**
@@ -114,6 +115,49 @@ export function piecesOver(
     else out.push(piece);
   }
   return out;
+}
+
+/**
+ * `pieces` with those run together that meet at a day only removed content states
+ * (03-data-model/03-deletion «Version table»; ends.ts `pointWithheld`): an item's interval has both
+ * its ends, so a day not given takes its cut along. Of the two, what they have in common is kept: a
+ * field with the same value in both, the write that gave both; the rest is left out and the piece
+ * counts as withheld. The outer ends are the item's own spans, not the cells'.
+ */
+export function joinWithheld(
+  t: CompiledBaseTable,
+  ends: readonly EndCell[],
+  pieces: readonly Piece[],
+): Piece[] {
+  const out: Piece[] = [];
+  for (const p of pieces) {
+    const last = out.at(-1);
+    if (last === undefined || last.to === null || last.to !== p.from) out.push(p);
+    else if (!pointWithheld(t, ends, last.to)) out.push(p);
+    else out[out.length - 1] = joined(last, p);
+  }
+  return out;
+}
+
+function joined(a: Piece, b: Piece): Piece {
+  let values: Record<string, FieldValue> | null = null;
+  if (a.values !== null || b.values !== null) {
+    values = Object.create(null) as Record<string, FieldValue>;
+    for (const [k, v] of Object.entries(a.values ?? {}))
+      if (
+        b.values !== null &&
+        Object.hasOwn(b.values, k) &&
+        JSON.stringify(b.values[k]) === JSON.stringify(v)
+      )
+        values[k] = v;
+  }
+  return {
+    from: a.from,
+    to: b.to,
+    values,
+    ...(a.op !== undefined && a.op === b.op ? { op: a.op } : {}),
+    withheld: true,
+  };
 }
 
 /** An event or timeless row as of the cells given: revoked or not, its values, what gave them. */
