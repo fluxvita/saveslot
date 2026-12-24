@@ -42,6 +42,7 @@ import {
   history,
   JudgeError,
   type NewEvent,
+  pending,
   planDeletionOf,
   previewDeletion,
   type ReadTx,
@@ -576,6 +577,28 @@ interface EndCellRow {
 }
 
 /**
+ * The days stated in the write requests still kept: the `given` ends of each head's
+ * `ops/<i>/valid`, those a deletion still pending lists or an executed one cleared left out. Every
+ * day in these histories comes from one, a resolved end (a default, a correction's, a revoke's or a
+ * write-back's) too, so a read giving any other day gives one only deleted content states. Taken
+ * from the requests alone, not from the blocks a read judges an end by.
+ */
+const daysOfKeptRequests = (store: PgliteTenantStore): Promise<Set<string>> =>
+  store.read(async (tx) => {
+    const r = await tx.query<{ body: string }>(
+      `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+       WHERE e.type = 'write.head' AND c.path LIKE 'ops/%/valid' AND c.body IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)`,
+    );
+    return new Set(
+      r.rows.flatMap(({ body }) => {
+        const v = JSON.parse(body) as Record<"from" | "to", { value?: string } | undefined>;
+        return [v.from?.value, v.to?.value].filter((d) => d !== undefined);
+      }),
+    );
+  });
+
+/**
  * Whether a giver still kept states the end `day` (a date, or `null` for an open end) of `ENTITY`
  * in the state as recorded at one of `ats` (`changes`: the entry's operation, then the one before;
  * `as_of`: the operation read), by the rules of 03-deletion «Version table» ("Who gave an end decides"),
@@ -730,6 +753,7 @@ function giversOf(tx: ReadTx, day: string | null) {
    * the cell came from, and the day in it, depends on no deleted content. Up to the read: the
    * other way round, the later restatement gives from kept content the bounds a listed block gave
    * before. Not past the read, where a restatement would give an end the state read does not have.
+   * Apart from this, every day given is held to the requests kept (`daysOfKeptRequests`).
    * It gives the day when that block states it
    * (and is not `dropped`); kept when the block is listed by no deletion still pending, or the day
    * is an end the write stated and its contribution is not taken away (`statedKept`). The
@@ -816,9 +840,12 @@ function giversOf(tx: ReadTx, day: string | null) {
       const t = r.rows.find((y) => y.seq === x.seq && y.path === `results/${m[1]}/target`);
       const target = t === undefined ? undefined : (JSON.parse(t.body) as Json);
       if (target?.entity !== ENTITY && target?.row !== ENTITY) return false;
-      return c.field_id === "existence"
-        ? x.path === `results/${m[1]}/existence`
-        : x.path.startsWith(`results/${m[1]}/fields/${c.field_id}/`);
+      // A field's cell with no value may have no block of the field's own: it starts or ends where
+      // the row does, so existence's block counts for it too.
+      return (
+        x.path === `results/${m[1]}/existence` ||
+        (c.field_id !== "existence" && x.path.startsWith(`results/${m[1]}/fields/${c.field_id}/`))
+      );
     });
     if (blocks.length === 0) return "none";
     for (const x of blocks) if (await listedAfter(Number(x.seq), x.path, rec)) return "removed";
@@ -1131,6 +1158,32 @@ async function presenceReplays(store: PgliteTenantStore, seen: { presenceChecked
 }
 
 /**
+ * A state-table history with its days spread out: each stated day its own, their order kept, one in
+ * three stated again where its rank comes back. The scenario takes its days from a handful, so a
+ * removed write's day is mostly stated by a kept one as well, and `daysOfKeptRequests` then has
+ * nothing to say. A no-op is left out: whether a value is the one in effect depends on the days.
+ */
+function daysApart<A, B>(ops: readonly A[], stale: readonly B[]): [A[], B[]] {
+  const text = JSON.stringify([ops, stale], (k, v) => (k === "noop" ? undefined : v));
+  const DAY = /"(2026-\d\d-\d\d)"/g;
+  const ranks = [...new Set([...text.matchAll(DAY)].map((m) => m[1] as string))].sort();
+  const spread = new Map<string, string[]>();
+  const out = text.replace(DAY, (_, d: string) => {
+    const had = spread.get(d) ?? [];
+    spread.set(d, had);
+    if (had.length % 3 === 2 || had.length > 23) had.push(had[had.length - 2] as string);
+    else
+      had.push(
+        new Date(Date.UTC(2026, 0, 1 + ranks.indexOf(d) * 24 + had.length))
+          .toISOString()
+          .slice(0, 10),
+      );
+    return JSON.stringify(had.at(-1));
+  });
+  return JSON.parse(out) as [A[], B[]];
+}
+
+/**
  * On a state table, under the deletions pending, checks of the days the reads give.
  *
  * `as_of`, at each operation probed (each `changes` entry's and the one before): every end of a
@@ -1144,6 +1197,8 @@ async function presenceReplays(store: PgliteTenantStore, seen: { presenceChecked
  * it, or one a giver still kept states (`giverStates`, the entry's field, the side after then the
  * side before). `as_of` leaves out such a day where the stretches on both sides of it hold the
  * same value after the operation (merged) and the side before is withheld or not listed (revoked).
+ * Every day either gives, and every day the details of an item give (its previous, effective and
+ * current stretches), is one a request still kept states (`daysOfKeptRequests`).
  * `valid_to_inclusive` is not checked: it is `valid_to` less a day, and `valid_to` is.
  */
 async function changesDaysInAsOf(
@@ -1154,6 +1209,7 @@ async function changesDaysInAsOf(
     endsLeftOut: number;
     asOfEndsChecked: number;
     nothingLeftChecked: number;
+    itemDays: number;
   },
 ) {
   const ctx = READ_CTX();
@@ -1176,6 +1232,24 @@ async function changesDaysInAsOf(
     return r;
   };
   const ENDS = ["valid_from", "valid_to"] as const;
+  const requested = await daysOfKeptRequests(store);
+  const notRequested = (x: unknown) => [...daysUnder(x, ENDS)].filter((d) => !requested.has(d));
+  expect({ changes: notRequested(ch.changes), of: ch.changes }).toEqual({
+    changes: [],
+    of: ch.changes,
+  });
+  const items = await store.read((tx) =>
+    tx.query<{ id: string }>(
+      `SELECT DISTINCT t.body::jsonb ->> 'item' AS id FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       WHERE e.type LIKE 'item.%' AND t.body::jsonb ->> 'item' IS NOT NULL`,
+    ),
+  );
+  for (const { id } of items.rows) {
+    const item: Json = await pending(store, ctx, { id } as never);
+    expect({ notRequested: notRequested(item), item }).toEqual({ notRequested: [], item });
+    seen.itemDays += daysUnder(item, ENDS).size;
+  }
   for (const e of ch.changes as Json[]) {
     if (e.target?.entity !== ENTITY) continue;
     const [at, before] = [await asOf(e.seq), await asOf(e.seq - 1)];
@@ -1209,6 +1283,11 @@ async function changesDaysInAsOf(
     }
   }
   for (const [op, r] of read) {
+    expect({ as_of: op, notRequested: notRequested(r.rows), rows: r.rows }).toEqual({
+      as_of: op,
+      notRequested: [],
+      rows: r.rows,
+    });
     const checked = new Set<string>();
     for (const row of (r.rows ?? []) as Json[]) {
       // A stretch with no value given (a value withheld, its key absent, and every other field
@@ -1454,6 +1533,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     asOfEndsChecked: 0,
     /** `as_of` stretches with every value withheld, checked to have a start of their own given. */
     nothingLeftChecked: 0,
+    /** Days the details of items give, checked against the requests kept. */
+    itemDays: 0,
     /** Samples that sent a stale write after the deletions (`StaleWrite`) and compared after it. */
     stale: 0,
     /** Stale writes taken, by what one of their fields came to: a candidate, or applied. */
@@ -4199,6 +4280,38 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     if (!isState && RUNS >= 60)
       expect({ reached: seen.presenceChecked > 0, counts }).toEqual({ reached: true, counts });
   });
+
+  // The same check of the days given, where it says the most: hardly any day stated twice.
+  it.runIf(isState)(
+    "with the stated days apart: no read gives a day only deleted content states",
+    async () => {
+      const [days, items] = [seen.daysChecked, seen.itemDays];
+      await fc.assert(
+        fc.asyncProperty(
+          scenario(isState),
+          fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+          fc.nat(),
+          staleWrites,
+          async ({ ops, decisions }, picks, mask, stale) => {
+            const [apart, later] = daysApart(ops, stale);
+            await checkSample(apart, decisions, picks, mask, later, true);
+          },
+        ),
+        {
+          numRuns: Math.ceil(RUNS / 3),
+          ...(SEED !== undefined ? { seed: SEED } : {}),
+          ...(process.env["PROP_PATH"]
+            ? { path: process.env["PROP_PATH"], endOnFailure: true }
+            : {}),
+        },
+      );
+      if (RUNS >= 60)
+        expect({
+          days: seen.daysChecked > days,
+          items: seen.itemDays > items,
+        }).toEqual({ days: true, items: true });
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -5678,6 +5791,7 @@ describe("fixed histories through the delete operation's entry", () => {
       endsLeftOut: 0,
       asOfEndsChecked: 0,
       nothingLeftChecked: 0,
+      itemDays: 0,
     };
     await changesDaysInAsOf(r.store, counts);
     expect(counts.daysChecked).toBeGreaterThan(0);
