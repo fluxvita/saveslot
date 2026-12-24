@@ -129,7 +129,7 @@ To keep what was already given valid, change it in two steps. Which keys the fil
 1. Add a new key to the file and point `current` at it, keeping the old one. What is signed from then on uses the new key, and what was signed before the first step still verifies.
 2. After an hour (a paging handle's validity; a login form's is only 30 minutes), remove the old one. Before removing it, think of the dynamically registered hosts: client IDs the old key signed whose grants have ended become invalid with it (see "Dynamic client registration is on by default" above). If there is no hurry to remove it, keep it; keeping it does not affect what is newly signed.
 
-**Settings every process must share.** These must be the same in every process: `SAVESLOT_TRUSTED_PROXIES`, `SAVESLOT_PUBLIC_URL`, `SAVESLOT_ALLOWED_ORIGINS`, `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN`, `SAVESLOT_ARTIFACT_URL`, `SAVESLOT_VIEWER_URL`, `SAVESLOT_WEB_HELP_URL`, `SAVESLOT_WEB_HOME_URL`, the login (the external login's issuer, login address and public keys), which keys the handle signing key file holds, and which PostgreSQL server holds the tenants' databases. saveslot records their hashes in the control database and compares them at start. The server holding the tenants' databases is told apart by its system identifier; a cluster cloned from production (a physical standby, a `pg_basebackup` copy) has production's identifier, so the fingerprint cannot tell a process pointed at the clone from one pointed at production: do not point a test setup on a clone of production at production's control database. To change one of them, stop every process, then start again: the first process up holds the "server is running" lock alone, records the new ones and writes `config_fingerprint_changed` in the service log, with the names of the settings that changed only; the processes started after it are compared with it. While another process runs, a process started with different settings refuses to start (exit code 5), the error naming the settings that differ.
+**Settings every process must share.** These must be the same in every process: `SAVESLOT_TRUSTED_PROXIES`, `SAVESLOT_PUBLIC_URL`, `SAVESLOT_ALLOWED_ORIGINS`, `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN`, `SAVESLOT_ARTIFACT_URL`, `SAVESLOT_VIEWER_URL`, `SAVESLOT_WEB_HELP_URL`, `SAVESLOT_WEB_HOME_URL`, `SAVESLOT_TENANT_DELETION_GRACE`, the login (the external login's issuer, login address and public keys), which keys the handle signing key file holds, and which PostgreSQL server holds the tenants' databases. saveslot records their hashes in the control database and compares them at start. The server holding the tenants' databases is told apart by its system identifier; a cluster cloned from production (a physical standby, a `pg_basebackup` copy) has production's identifier, so the fingerprint cannot tell a process pointed at the clone from one pointed at production: do not point a test setup on a clone of production at production's control database. To change one of them, stop every process, then start again: the first process up holds the "server is running" lock alone, records the new ones and writes `config_fingerprint_changed` in the service log, with the names of the settings that changed only; the processes started after it are compared with it. While another process runs, a process started with different settings refuses to start (exit code 5), the error naming the settings that differ.
 
 **Upgrading to a version that changes the control database's format stops every process.** The control database's format does not change in a rolling update: stop the service, take a snapshot of the control database, then run the new version's `server start` (or `server init`), which upgrades the control database first: `server start` writes `control_upgrading`, `control_upgrade_step` and `control_upgraded` in the service log step by step, each with `tables` naming the set of tables upgraded (the control plane, remote authorization, local accounts and the external login each have a format of their own); `server init` reports one line per set in the terminal, with the format it was upgraded to, and under it one line per step with what the step counted. When a set fails half-way (`control_upgrade_failed` in the log), the new version goes on upgrading at its next start, while the old version refuses a set already upgraded: either fix the cause and start the new version again, or restore the snapshot. On a large database the upgrade takes a while: the process listens only once it is done, so until then a probe fails to connect (it gets no 503), and the startup and liveness probes' limits have to cover it, or the upgrading process is killed, the step rolled back as a whole, and started over after the restart; alternatively, upgrade with `server init` first, then start the service. Another process waits 30 seconds for the lock, exits and is started again by its process manager; leave room for it in the maintenance window.
 
@@ -251,5 +251,55 @@ Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "F
 - **Each tenant is upgraded the first time it is opened**, to format 7, under the tenant's lock, the service log recording the steps as in section 9. The step adds one column to the read records (where an Artifact's reads came from) and rewrites no table, so it takes milliseconds whatever the tenant's size, and needs no room beyond the usual.
 - **Make the `saveslot_app` role, or give saveslot's role `CREATEROLE` so that it makes it, before 0.5.0 first opens a tenant.** Whether a tenant's Artifacts are kept apart by that role is decided when its `saveslot_app` schema is made, which is the first time 0.5.0 opens the tenant (section 1, "Artifacts are kept apart by a role of their own, when there is one"). A tenant first opened without the role has the first layer only until the role is there; then an opening moves it to the second, and the service log (`app_storage_layer`) says so.
 - **An export is a way back to 0.4 only for a tenant that never issued a connection with `saveslot.artifact`, never had a linked table whose provider gives its fields aliases, and never set a slot's `user_session_only`.** Any one of the three takes the tenant's export to event format 3, which 0.4 refuses at import (`unsupported_format`): the connection itself, the linked table's definition (`schema.compiled` at `v` = 4), or the slot policy (`slot.policy_set` at `v` = 4). Clearing `user_session_only` later does not undo it, as the events already written stay in the log. While a deletion is in its grace period, export with `--include-pending-deletion` for 0.4 to import the file.
+
+Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
+
+## 11. Upgrading to 0.6.0
+
+0.6.0 changes the control database's format from 5 to 6, so do as section 2's "Upgrading to a version that changes the control database's format stops every process" says. It also takes the tenant databases' storage format from 7 to 8. There is no way back in place: afterwards 0.5 opens neither, and going back is only by the snapshots taken before.
+
+**Before you stop**
+
+- **Check the connections**: each process now uses 9 connections the limit does not count, where 0.5 used 6 (section 2, "Make sure the database has enough connections").
+- **Check who takes the snapshots**: where tenants have the second layer, dump as a role that can read `saveslot_app` too (section 5).
+- Settings that are new and must be the same in every process: `SAVESLOT_TENANT_DELETION_GRACE`, `SAVESLOT_VIEWER_URL`, `SAVESLOT_WEB_HOME_URL`. All three may be left out.
+
+**The upgrade, in this order**
+
+1. Stop every process, and wait until each has exited. A 0.6.0 process started while a 0.5 one still runs refuses to start (exit code 5) and changes nothing.
+2. With everything stopped, take a snapshot of the control database and of every tenant database (or use the database's own dump). They go back together, so they have to be of the same moment. In server mode saveslot makes no backup of its own.
+3. Start one process of 0.6.0, or run `saveslot server init` first. It upgrades the control database before it serves.
+4. When its `/ready` answers 200, start the others.
+
+Each tenant is upgraded the first time it is opened, under the tenant's lock. The step reads the tenant's log once, only adds tables, a column and indexes, and rewrites nothing, so it is quick: a log of 200,000 events took about 2.5 seconds on a laptop, in local mode. The tenant's requests wait meanwhile. When a tenant's upgrade fails, it stays at format 7 with its data unaffected, and is tried again as section 9 describes.
+
+**Checking that it worked**
+
+- The service log has `control_upgraded` with `tables` `control`, `from` 5 and `to` 6, once. If you ran `server init` first, it is not in the log: `server init` said in the terminal that it upgraded the control plane tables from format 5 to 6.
+- For each tenant opened since, it has `upgraded` with `from` 7 and `to` 8, and no `upgrade_failed`.
+- To see it in the databases: `SELECT value FROM control_meta WHERE key = 'format'` in the control database gives 6, and `SELECT value FROM meta WHERE key = 'storage_format'` in a tenant's database gives 8. A tenant nobody has used since still says 7; that is not a fault.
+- Sign in with one account, read something you know, and run `saveslot verify`. Sign-ins and connections from before keep working.
+
+Keep the snapshots until you are sure you will not go back, then delete them: what users delete after the upgrade is still in them.
+
+**Going back to 0.5.4**
+
+1. Stop every process.
+2. Dump the control database and the tenant databases as they are now. This is only for looking something up later, such as content a deletion takes (below); delete the dump when you no longer need it.
+3. Put back the control database and every tenant database from the snapshots taken before the upgrade, all of them. A tenant database is made with the encoding and locale section 5 gives.
+4. Start 0.5.4. As the control database and the tenant databases are of the same moment, `server restore` is not needed.
+
+Everything written after the upgrade is lost, and with it what was decided since:
+
+- **Content deleted since is back**, and has to be deleted again.
+- **A deletion confirmed before the upgrade and cancelled after it is pending again.** 0.5.4 carries it out once it is due, which may be right after it starts, before anyone can cancel it again. The content is then only in the dump of step 2.
+- **Connections revoked or narrowed since work as they did before**, with their old tokens: revoke or narrow them again.
+- Connections made since are gone, and an app that signed in through OAuth and has renewed its token since has to be authorized again.
+
+The database of an account made after the upgrade stays on the instance with no account to it: drop it yourself.
+
+Putting back only some of the databases does not work: 0.5.4 refuses to start on a control database of format 6 (exit code 5), and refuses a tenant database of format 8 (`format_too_new`), changing nothing.
+
+**An export is a way back for a single tenant only** when none of its tables or fields ever had a display name (`label`) and no whole slot was ever deleted in it, cancelled deletions included. Otherwise the export says event format 4, which 0.5 refuses at import (`unsupported_format`), changing nothing. A deletion by source data still in its grace period does not stand in the way: exported as usual, it is final once imported; exported with `--include-pending-deletion`, it can still be cancelled until it is due.
 
 Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
