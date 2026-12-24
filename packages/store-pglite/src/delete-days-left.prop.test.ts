@@ -311,6 +311,16 @@ const FAILED: Sample[] = [
     ],
     steps: [1137751422, 269210471, 0, 0, 0].map((pick) => ({ pick, cancel: true })),
   },
+  {
+    writes: [
+      { kind: "both", from: "2025-04-22", to: "2025-07-04" },
+      { kind: "x", from: "2025-03-13" },
+      { kind: "x", from: "2025-07-22" },
+      { kind: "revoke", from: "2025-06-04" },
+      { kind: "x", from: "2025-01-22" },
+    ],
+    steps: [0, 662653274, 232471063, 1534224489].map((pick) => ({ pick, cancel: true })),
+  },
 ];
 
 describe.each(TABLES.map((t) => t.name))("%s", (name) => {
