@@ -56,7 +56,7 @@ import {
 import { blockCatalog, CHANNELS_PROVIDER, releasedSkill } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { pageNarrowBy } from "./narrow.ts";
-import { BUDGET, SHORTENED } from "./result-budget.ts";
+import { BUDGET, CUT_LENGTHS, SHORTENED } from "./result-budget.ts";
 import { shownInPart } from "./spec-shown.ts";
 import {
   cells,
@@ -3453,6 +3453,12 @@ function migrationOf(sc: R): Line[] {
  */
 function cancelledLines(r: R): Line[] {
   const c = obj(r["cancelled"]);
+  // The lists the budget cut, by their length before the cut (05 §6: each says how many more).
+  const lengths = CUT_LENGTHS.get(r) ?? {};
+  const more = (k: (typeof CANCELLED_LISTS)[number], text: (n: number) => Line): Line[] => {
+    const n = (lengths[k] ?? 0) - arr(c[k]).length;
+    return n > 0 ? [text(n)] : [];
+  };
   const out: Line[] = [t`Cancelled: what the deletion removed is back.`];
   for (const x of arr(c["rows"])) {
     const row = obj(x);
@@ -3462,6 +3468,7 @@ function cancelledLines(r: R): Line[] {
         : t`${targetOf(row["target"])} does not exist after the cancellation`,
     );
   }
+  out.push(...more("rows", (n) => t`${num(n)} more rows are not listed in this receipt.`));
   const reverted = arr(c["reverted"]);
   if (reverted.length > 0) {
     out.push(
@@ -3471,24 +3478,45 @@ function cancelledLines(r: R): Line[] {
       )}`,
     );
   }
+  out.push(
+    ...more(
+      "reverted",
+      (n) => t`${num(n)} more writes pending again are not listed in this receipt.`,
+    ),
+  );
   const restored = arr(c["restored"]);
   if (restored.length > 0) {
     out.push(
       t`Items put back, undecided: ${join(restored.map(idOf), t`, `)} (pending_list shows them)`,
     );
   }
+  out.push(
+    ...more("restored", (n) => t`${num(n)} more items put back are not listed in this receipt.`),
+  );
   for (const x of arr(c["kept_superseded"])) {
     const k = obj(x);
     out.push(
       t`${idOf(k["item"])} stays superseded by ${op(k["by"])}, written within the grace period`,
     );
   }
+  out.push(
+    ...more(
+      "kept_superseded",
+      (n) => t`${num(n)} more items staying superseded are not listed in this receipt.`,
+    ),
+  );
   for (const x of arr(c["kept_effective"])) {
     const k = obj(x);
     out.push(
       t`${op(k["seq"])} ${targetOf(k["target"])} stays in effect: ${op(k["by"])} was written on it within the grace period`,
     );
   }
+  out.push(
+    ...more(
+      "kept_effective",
+      (n) => t`${num(n)} more writes staying in effect are not listed in this receipt.`,
+    ),
+  );
   for (const x of arr(c["same_key"])) {
     const k = obj(x);
     out.push(
@@ -3501,18 +3529,33 @@ function cancelledLines(r: R): Line[] {
       t`Still pending on the same or connected rows: ${deletionsDue(left)}. They may now hold each other up. If the user wants them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due. Tell the user.`,
     );
   }
-  // The rows resting on what the cancellation changed (04-contract-types `cancelled.premise_affected`).
-  out.push(...derivedLines(c), ...premiseAffectedLines(c));
+  // The derived values counted as a write's receipt does, when the budget cut them.
+  const derivedTotal = lengths["derived"];
+  out.push(...derivedLines(derivedTotal === undefined ? c : { ...c, derived_total: derivedTotal }));
+  // The rows resting on what the cancellation changed (04-contract-types `cancelled.premise_affected`):
+  // their `count` stays whole when their rows are cut, so the line counts those not listed.
+  out.push(...premiseAffectedLines(c));
   const omitted = arr(r["omitted"]);
   if (r["replayed"] === true && omitted.length > 0) {
+    // `omitted` already holds `lists` on a repeated receipt: whether the budget cut it too is
+    // told only by SHORTENED.
     out.push(
-      t`A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.`,
+      t`A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed${SHORTENED.has(r) ? t`; it was also shortened to fit` : []}.`,
     );
   } else if (omitted.includes("lists")) {
     out.push(t`The receipt was shortened to fit; the cancellation took effect.`);
   }
   return out;
 }
+
+/** The lists of `cancelled` the budget may cut (`shortenCancel`), but `rejudged`, never written. */
+const CANCELLED_LISTS = [
+  "rows",
+  "reverted",
+  "restored",
+  "kept_superseded",
+  "kept_effective",
+] as const;
 
 /** The changes a new slot's receipt says by its tables already (05 §6 `slot_create`). */
 const SAID_BY_TABLES: ReadonlySet<unknown> = new Set([

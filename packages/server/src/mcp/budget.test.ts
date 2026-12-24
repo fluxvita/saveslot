@@ -391,7 +391,46 @@ describe("a receipt shortened says what it left out, and nothing it did not see"
     expect((out["cancelled"] as R)["rows"]).toHaveLength(3);
     expect((out["cancelled"] as R)["restored"]).toEqual(r.cancelled.restored);
     expect(out["omitted"]).toEqual(["lists"]);
+    expect(text).toContain("1997 more rows are not listed in this receipt.");
     expect(text).toContain("The receipt was shortened to fit; the cancellation took effect.");
+  });
+
+  // A repeated cancellation's receipt already omits `lists`: shortened too, it still counts the
+  // rows it leaves out and says it was shortened, so that 2,000 rows do not read as 3.
+  it("a repeated cancellation's receipt, shortened: it counts the rows left out and says so", async () => {
+    const row = (i: number) => ({
+      target: { table: "lunches", row: `r_${String(i).padStart(26, "0")}` },
+      ver: `v${i}.0`,
+    });
+    const r = {
+      id: `pi_${"K".repeat(16)}`,
+      type: "deletion",
+      decision: "cancel",
+      item_ver: `iv_${"K".repeat(16)}.43.0`,
+      status: "resolved",
+      replayed: true,
+      omitted: ["lists", "derived_values"],
+      cancelled: {
+        rows: Array.from({ length: 2000 }, (_, i) => row(i)),
+        reverted: [],
+        restored: [`pi_${"B".repeat(16)}`],
+        kept_superseded: [],
+        kept_effective: [],
+        rejudged: [],
+        derived: [],
+      },
+    };
+    const budget = 6_000;
+    expect(renderResult("pending_resolve", r)).not.toContain("also shortened");
+    const out = await fit("pending_resolve", r, budget, async () => ({}));
+    const text = renderResult("pending_resolve", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect((out["cancelled"] as R)["rows"]).toHaveLength(3);
+    expect(out["omitted"]).toEqual(["lists", "derived_values"]);
+    expect(text).toContain("1997 more rows are not listed in this receipt.");
+    expect(text).toContain(
+      "A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed; it was also shortened to fit.",
+    );
   });
 
   // Thousands of items rendered: real work, which on a busy machine has outrun the default limit.

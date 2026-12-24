@@ -21,7 +21,7 @@ import { ContractError, type Operation } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { narrowBy } from "./narrow.ts";
 import { type RenderFor, renderResult } from "./render.ts";
-import { SHORTENED } from "./result-budget.ts";
+import { CUT_LENGTHS, SHORTENED } from "./result-budget.ts";
 
 export { BUDGET } from "./result-budget.ts";
 
@@ -202,19 +202,29 @@ const CANCEL_LISTS = [
 
 /**
  * A deletion's `cancel` receipt shortened (05 §3; `omitted: "lists"`, #1142): its lists keep their
- * first entries, the largest cut first, only until the text fits; then the premise rows the same.
- * The item, the decision and its version always stay.
+ * first entries, the largest cut first, only until the text fits; then the premise rows the same
+ * (their `count` stays whole). Each list cut keeps its length before the cut (`CUT_LENGTHS`). The
+ * item, the decision and its version always stay.
  */
 function shortenCancel(tool: ToolName, r: R, budget: number): R {
   const ok = (x: R) => fits(tool, x, budget);
   const omitted = new Set<string>(Array.isArray(r["omitted"]) ? (r["omitted"] as string[]) : []);
-  const done = (c: R): R => ({ ...r, cancelled: c, omitted: [...omitted] });
+  // Each list cut keeps its length before the cut, for the text to count what it leaves out.
+  const before: Record<string, number> = {};
+  // Marked before it is measured, so that the text measured is the text sent.
+  const done = (c: R): R => {
+    const out = { ...r, cancelled: c, omitted: [...omitted] };
+    SHORTENED.add(out);
+    CUT_LENGTHS.set(out, { ...before });
+    return out;
+  };
   let c = r["cancelled"] as R;
   const size = (x: unknown) => JSON.stringify(x ?? null).length;
   const lists = CANCEL_LISTS.filter((k) => Array.isArray(c[k]) && (c[k] as unknown[]).length > KEPT)
     .map((k) => ({ k, size: size(c[k]) }))
     .sort((a, b) => b.size - a.size);
   for (const { k } of lists) {
+    before[k] = (c[k] as unknown[]).length;
     c = { ...c, [k]: (c[k] as unknown[]).slice(0, KEPT) };
     omitted.add("lists");
     if (ok(done(c))) return done(c);
