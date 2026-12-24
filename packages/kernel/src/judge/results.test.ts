@@ -952,6 +952,40 @@ describe("a stretch's deps at its ends, by the definition (09 §3.5)", () => {
   });
 });
 
+describe("a stretch's deps at its ends, besides what ends there (09 §3.5)", () => {
+  it("what gives the stretch next to it, with no end of its own there", () => {
+    // #21 lies over #11, which goes on on both sides of it; #31, inside #21, is deleted.
+    const r = run(
+      STATE,
+      [
+        w(10, 0, { f2: "1" }),
+        w(20, 10, { f2: "2" }, { from: "11-01", to: "11-20", ack: true }),
+        w(30, 20, { f2: "3" }, { from: "11-05", to: "11-10", ack: true }),
+      ],
+      ["S30f2"],
+    );
+    const x = r.result.stretches.find((y) => y.value === "2");
+    expect(x?.valid).toEqual([{ from: d("11-01"), to: d("11-20") }]);
+    expect(x?.deps).toContainEqual({ event: 11, target: "f2", k: 0 });
+  });
+
+  it("where no field is required, an item on a field a schema switch dropped since", () => {
+    // The entity begins on the day of #11, on f3, which the table no longer has.
+    const { table, steps } = judged(
+      { ...STATE, required: [] },
+      [w(10, 0, { f3: "1" }, { to: "11-01" }), w(20, 10, { f2: "2" }, { from: "11-10" })],
+      [],
+    );
+    const records = steps.map((x) => x.judgement.record);
+    const now = { ...table, fields: table.fields.filter((f) => f !== "f3") };
+    expect(now.valued).toEqual([]);
+    const state = new RowState(now, records);
+    const x = rowResult(state, state, [], [{ from: null, to: null }]);
+    expect(x.gaps?.gaps).toContainEqual({ from: null, to: d("10-01") });
+    expect(x.gaps?.deps).toContainEqual({ event: 11, target: "f3", k: 0 });
+  });
+});
+
 describe("a stretch that becomes a gap, every field's stretches as they were", () => {
   // #10 f2=1, f3=a from 10-01; #20 revokes [11-01, 11-07); #30 (seen #10) writes f2=2 there: a
   // candidate (it met the revoke); #40 (seen #20) writes f2=1 from 11-01 to the next change,
