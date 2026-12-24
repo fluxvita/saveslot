@@ -196,8 +196,10 @@ export async function impossibleConnections(
  *
  * What an earlier run of the same restore put back (`reapplyConnectionState`) is past the mark too,
  * and changes nothing: the entry and the log agree there but for slots the log does not have, which
- * the tenant's next opening takes off the entry as well. It is not told apart by the restore's own
- * event: an anchor store backed up while the restore ran lacks what the user changed once it ended.
+ * the tenant's next opening takes off the entry as well (stopped again, and a newer copy that has
+ * such a slot put back, the connection goes without it: less, never more). It is not told apart by
+ * the restore's own event: an anchor store backed up while the restore ran lacks what the user
+ * changed once it ended.
  */
 export async function catchUpConnectionState(
   tx: ReadTx,
