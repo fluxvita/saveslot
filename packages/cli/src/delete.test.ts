@@ -917,18 +917,18 @@ describe("saveslot delete --source", () => {
     ]);
     // Past its expiry it can no longer be cancelled: said so, not "until" a moment gone.
     expect(r.out).not.toContain("can be cancelled until");
-    expect(r.out).not.toContain("can be undone until");
+    expect(r.out).not.toContain("can be cancelled until");
     expect(r.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z; not carried out yet");
     // In its grace period with no decisions in the detail, as the service gives it to a credential
     // without saveslot.delete (it keeps only the decisions the credential may take): it can still
-    // be undone until its expiry. And from a service that gives no states (an older one): the
+    // be cancelled until its expiry. And from a service that gives no states (an older one): the
     // detail without its places' lines.
     const { states: _, ...noStates } = detail;
     answers = [[200, { ...noStates, overdue: undefined, decisions: [] }]];
     const grace = await cli(["deletion", "status", DELETION]);
     expect([grace.code, grace.err]).toEqual([0, ""]);
     expect(grace.out).toContain(
-      "can be undone until 2026-11-11T08:00:00.000Z, unless a row it changes is written to",
+      "can be cancelled until 2026-11-11T08:00:00.000Z, unless a row it changes is written to",
     );
     expect(grace.out.split("\n").filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual(
       [],
@@ -954,7 +954,7 @@ describe("saveslot delete --source", () => {
       ],
     ];
     const done = await cli(["deletion", "status", DELETION]);
-    expect(done.out).not.toContain("can be undone until");
+    expect(done.out).not.toContain("can be cancelled until");
     expect(done.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z");
     expect(done.out).not.toContain("not carried out yet");
   });

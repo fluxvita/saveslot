@@ -1188,6 +1188,60 @@ describe("the shapes this version refuses", () => {
     T,
   );
 
+  it(
+    "an open item on the row the deletion changes: every decision refused in the grace period (pending_deletion_target), so none takes the cancellation away; it goes through",
+    async () => {
+      const { row, first } = await lunch();
+      // From the first version: a candidate against the 35.
+      await w(
+        [{ intent: "update", table: "lunches", row, ver: first.ops[0].ver, set: { amount: "30" } }],
+        "lunch was 30",
+      );
+      const item = async () =>
+        ((await pending(s.store, ctx(), {})) as Any).items.find(
+          (x: Any) => x.type === "conflict",
+        ) as Any;
+      expect(await item()).toBeDefined();
+      const receipt = await deleteWords("lunch was 45");
+      const open = await item();
+      expect(open).toBeDefined();
+      const at = await tail();
+      for (const decision of [
+        { decision: "keep_effective" },
+        { decision: "take_candidate", candidate: 0 },
+        { decision: "take_previous" },
+      ]) {
+        const e = await thrown(() =>
+          resolve$(s.store, ctx(), { id: open.id, item_ver: open.item_ver, ...decision } as Any),
+        );
+        expect(e?.detail?.reason, decision.decision).toBe("pending_deletion_target");
+      }
+      expect(await tail()).toBe(at);
+      expect((await cancel(receipt.deletion.id)).status).toBe("resolved");
+    },
+    T,
+  );
+
+  it(
+    "cancelled first, then written to: a new deletion that touches the row is refused, ops_after_deletion, whichever words it is of",
+    async () => {
+      const { row } = await lunch();
+      const receipt = await deleteWords("no, lunch was 35");
+      const out = await cancel(receipt.deletion.id);
+      const ver = out.cancelled.rows[0].ver as string;
+      await w(
+        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "40" } }],
+        "it was 40",
+      );
+      for (const words of ["no, lunch was 35", "lunch was 45", "it was 40"]) {
+        const e = await thrown(() => deleteWords(words));
+        expect(e?.detail?.kind, words).toBe("ops_after_deletion");
+      }
+      expect(await amounts()).toEqual(["40"]);
+    },
+    T,
+  );
+
   // The budget (a state table): one write's words deleted and carried out, its tombstone clearing
   // blocks of the entity's own (a value, an interval); another's deletion then cancelled.
   const REVOKE = "no budget in the first week of november";

@@ -783,7 +783,7 @@ export function PrivacyDeletionModal({
                 {receiptLocalClockPast && !cancelClosed && (
                   <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>
                 )}
-                {!receiptLocalClockPast && (
+                {!receiptLocalClockPast && !cancelClosed && (
                   <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
                 )}
               </div>

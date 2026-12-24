@@ -1376,7 +1376,7 @@ const fileRef = (f: R): Part[] =>
 function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   if (d["state"] === "pending")
-    return t`pending deletion (${idOf(d["item"])}, can be undone until ${timeOf(d["expires_at"])}, unless a row it changes is written to)`;
+    return t`pending deletion (${idOf(d["item"])}, can be cancelled until ${timeOf(d["expires_at"])}, unless a row it changes is written to)`;
   return t`deleted (${timeOf(d["at"])})`;
 }
 
