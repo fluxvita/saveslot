@@ -20,13 +20,13 @@
         {
           "name": "provider",
           "type": "text",
-          "description": "External system name (e.g. stripe, quickbooks, sevdesk)",
+          "description": "External system name (e.g. acme-pay, ledger-api)",
           "required": true
         },
         {
           "name": "operation",
           "type": "text",
-          "description": "Action name (e.g. create_payout, post_voucher)",
+          "description": "Action name (e.g. create_disbursement, post_voucher)",
           "required": true
         },
         {

@@ -1,8 +1,8 @@
 # Starter Prompt: Two-Phase External Action Ledger (Ambiguous Timeouts & Spend Gates)
 
-Use this workflow when an AI agent calls paid, rate-limited, or mutating external APIs (payouts, invoice posting, CRM writes) and needs a durable local state ledger that separates **unknown timeouts** from **confirmed failures**.
+Use this workflow when an AI agent calls paid, rate-limited, or mutating external APIs (disbursements, invoice posting, CRM writes) and needs a durable local state ledger that separates **unknown timeouts** from **confirmed failures**.
 
-> Boundary note: SaveSlot is a state ledger, not a distributed execution lock or payment gateway. Your caller must still send the same `action_id` as the provider's `Idempotency-Key` and query the provider's receipt API to resolve `unknown_timeout`.
+> Boundary note: SaveSlot is a state ledger, not a distributed execution lock or payment gateway. Your caller must check the `dispatched` write receipt before sending, send the same `action_id` as the provider's `Idempotency-Key`, and query the provider's receipt API to resolve `unknown_timeout`.
 
 ---
 
@@ -15,9 +15,10 @@ Before executing any paid or mutating external tool call, follow this strict 4-s
    - Read action_ledger.action_intents for the target action_id, and read action_ledger.intent_summary to check whether any exposure is currently stuck in unknown_timeout.
    - If the action_id already exists in dispatched, unknown_timeout, or confirmed, NEVER issue a fresh call with a new key.
 
-2. Persist intent BEFORE sending the external request:
+2. Persist intent BEFORE sending the external request, and check the receipt before calling the provider:
    - Call record_write on action_ledger.action_intents with entity_key { "action_id": "<stable_idempotency_key>" }, an explicit valid_from date (YYYY-MM-DD), status "dispatched", amount, currency, provider, operation, and evidence.
-   - Save the returned ver token.
+   - Send the external request ONLY when the write receipt confirms the write was Saved, and keep the returned ver token.
+   - If the write is refused (for example Refused: read_first) or recorded as a candidate (not in effect), another worker already holds this action: re-read the row from SaveSlot and DO NOT send the external request.
 
 3. Distinguish ambiguous timeout from confirmed failure:
    - If the external call times out or drops the connection after dispatch, you DO NOT know whether the provider executed it.
