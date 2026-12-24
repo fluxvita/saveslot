@@ -655,7 +655,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `sql_timeout` | 建议加条件或缩小时间范围 |
 | `draft_outdated` | `base_version`：给出当前版本，"请用 slot_definition 取回最新文档后重新修改"；`migrating`："ledger 正在迁移到 v2，完成后再提交"（第一版不给进度）；`table_written`："budgets 在草稿提交之后有了写入，这份草稿里按"从未被写入"编译的改动不能再确认；请 reject 它，或提交新的草稿" |
 | `field_unmatched` | "f3 duration 未出现；要改名请带回 id，要删除请列入 drop_fields" |
-| `confirmation_mismatch` | "pi_… 的内容已变（…），请把新内容告诉用户后再处理"，附新版本与新内容 |
+| `confirmation_mismatch` | "pi_… 的内容已变（…），请把新内容告诉用户后再处理"，附新版本与新内容；写明不带这里给出的新版本，原样重发不会有任何变化，用户重新决定之后带它再处理 |
 | `partially_shown` | "r_… 的 note 有 2,992 个字符，你看到的是前 2,000 个；照你看到的写回会丢掉其余部分。请在命令行读全（saveslot record read），或问用户；只有其余部分确实不要了，才带 acknowledge: ["discard_unseen"] 和当前 ver 再写一次"（`record_upsert` 的记录不带 ver） |
 | `item_closed` | 说明当前状态："pi_… 已于 … 按 keep_effective 解决" / "pi_… 已被 #63 取代（该字段已被改过）" / "这项删除的撤回期已过"（已执行的写"这项删除已于 … 执行，不能撤回"）/ "这项删除已经撤回了"（`cancelled`：整个 slot 的删除，日志里没有它的撤回，所以不给时刻） |
 | `preview_outdated` | "预览之后又有写入改到了删除范围，影响已变"，给出新预览与新的 `dc_`，请把新范围告诉用户后再删；带着新预览的报错放不进结果预算时只写它的总量、不给新的 `dc_`，请告诉用户范围已变，每次少选几条源数据重新预览（第 3 节「结果预算」） |

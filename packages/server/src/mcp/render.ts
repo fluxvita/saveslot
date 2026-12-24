@@ -4860,7 +4860,7 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
     preview_outdated: () =>
       t`What the deletion would do has changed since the preview (the new preview is above): tell the user the new range, and carry it out with the new dc_ only once they agree.`,
     confirmation_mismatch: () =>
-      t`The item changed after you read it (its current content is above): tell the user what changed, and resolve it with the new item_ver only once they decide again.`,
+      t`The item changed after you read it (its current content is above). Sending the same call again changes nothing until it carries the new item_ver given above: tell the user what changed, and resolve it with that item_ver only once they decide again.`,
     partially_shown: () =>
       t`Nothing was written. Read it whole on the command line (saveslot record read), or ask the user; only if the user agrees the rest is to go, write again with acknowledge: ["discard_unseen"] and the current ver.`,
   } satisfies Partial<Record<ErrorCode, () => Part[]>>) as [string, () => Part[]][],
