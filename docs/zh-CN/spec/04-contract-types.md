@@ -3082,7 +3082,7 @@ interface ArtifactSummary {
   rev_token: string;                   // 当前修订的标记，"<rev>.<恢复次数>"（如 "3.0"）；修改时作 base_rev 带回（12-artifacts/04-lifecycle §1）
   updated_at: Instant;
   updated_by: Actor;
-  /** 最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值与健康检查写下（04-contract 第 18 节）。写它不生成修订、不改 updated_at / updated_by；只在算出它的修订仍是当前修订时写（按修订号比较后写入）。 */
+  /** 最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值与健康检查写下（04-contract 第 18 节）。写它不生成修订、不改 updated_at / updated_by；只在算出它的修订仍是当前修订时写（按修订号比较后写入）。`artifact.get` 自己得出这样的结论时，它的结果里是那个结论。 */
   health: "ok" | "broken" | "source_removed";
   link?: string;                       // 查看的地址；没有配置地址时、本机模式不给（13-web-viewer/01-origins §2）
 }

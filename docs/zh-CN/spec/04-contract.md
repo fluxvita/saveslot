@@ -1033,7 +1033,7 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 
 **健康检查**
 
-`artifact.health` 用当前修订、参数默认值做一次求值与绑定检查（规则同保存时的试跑与绑定），除了下面的 `ArtifactSummary.health` 不保存任何东西；给出总的状态（`ok`、`broken`、`source_removed`），以及每个问题的 `path`、错误码、受影响的区块。`artifact.get` 带 `check: true` 时做同样的检查，结果里另带 `health` 与 `problems`：MCP 的 `artifact_get` 靠它给出失效的查询与区块，`artifact.health` 作为单独的操作留给 HTTP 与 CLI。`ArtifactSummary.health` 是最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值，以及健康检查（`artifact.health` 与带 `check` 的 `get`）写下；用了别的参数、或有查询被跳过的求值不改它。
+`artifact.health` 用当前修订、参数默认值做一次求值与绑定检查（规则同保存时的试跑与绑定），除了下面的 `ArtifactSummary.health` 不保存任何东西；给出总的状态（`ok`、`broken`、`source_removed`），以及每个问题的 `path`、错误码、受影响的区块。`artifact.get` 带 `check: true` 时做同样的检查，结果里另带 `health` 与 `problems`：MCP 的 `artifact_get` 靠它给出失效的查询与区块，`artifact.health` 作为单独的操作留给 HTTP 与 CLI。`ArtifactSummary.health` 是最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值，以及健康检查（`artifact.health` 与带 `check` 的 `get`）写下；用了别的参数、或有查询被跳过的求值不改它。带 `evaluate` 或 `check` 的 `artifact.get` 自己得出了这样的结论时，它结果里的摘要给这个结论，不给调用之前存下的；结论没有写下（见下，或写入失败）时也一样：摘要说的就是得出结论的那个修订。
 
 写下它（`artifact.evaluate`、带 `evaluate` 或 `check` 的 `artifact.get`、`artifact.health`，都只要 `saveslot.read`）**不是修改**：不生成修订，不改 `updated_at`、`updated_by`。它是一次比较后写入：只在算出它的那个修订仍是当前修订时写（写入的条件里带那个修订号），否则不写。所以对修订 3 的求值在更新到修订 4 之后才做完，不会盖掉修订 4 的结论。
 

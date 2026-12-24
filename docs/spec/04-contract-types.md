@@ -3082,7 +3082,7 @@ interface ArtifactSummary {
   rev_token: string;                   // the current revision's token, "<rev>.<restore count>" (such as "3.0"); passed back as base_rev when changing it (12-artifacts/04-lifecycle §1)
   updated_at: Instant;
   updated_by: Actor;
-  /** The latest conclusion, not live: written only by evaluations with the parameters at their defaults done within the budget, and by health checks (04-contract section 18). Writing it makes no revision and does not change updated_at / updated_by; it is written only while the revision it was computed from is still the current revision (written after comparing the revision number). */
+  /** The latest conclusion, not live: written only by evaluations with the parameters at their defaults done within the budget, and by health checks (04-contract section 18). Writing it makes no revision and does not change updated_at / updated_by; it is written only while the revision it was computed from is still the current revision (written after comparing the revision number). In the answer of an artifact.get that reached such a conclusion itself: that conclusion. */
   health: "ok" | "broken" | "source_removed";
   link?: string;                       // the address to view it at; absent when no address is configured, and in local mode (13-web-viewer/01-origins §2)
 }

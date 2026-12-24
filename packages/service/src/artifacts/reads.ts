@@ -840,19 +840,25 @@ async function evaluateOnce(c: ArtifactCall, again: boolean): Promise<unknown> {
 
 // --- artifact.health ---------------------------------------------------------------------------
 
-async function check(
-  c: ArtifactCall,
-  s: ArtifactSetting,
-  found: Seen,
-): Promise<{ health: StoredHealth; problems?: ArtifactProblem[] }> {
+/** A health check's answer, and whether it is a conclusion (every query reached in the budget). */
+interface Checked {
+  readonly answer: { health: StoredHealth; problems?: ArtifactProblem[] };
+  readonly concluded: boolean;
+}
+
+async function check(c: ArtifactCall, s: ArtifactSetting, found: Seen): Promise<Checked> {
   const { spec } = specOf(found.artifact.spec);
   const r = await evaluateAs(c, s, found, found.artifact.rev, spec, undefined);
   const h = healthOf(spec, r.evaluated);
   // Its slot gone meanwhile (frozen or removed: seen in the transaction that wrote the health, or,
   // with no complete conclusion to write, read again after the queries): the answer is that check's,
   // as a call made a moment later would get it, not what queries on a slot gone concluded.
-  if (await slotWent(c, s, found, h.complete ? h.health : undefined)) return slotGoneHealth(c);
-  return { health: h.health, ...(h.problems.length > 0 ? { problems: h.problems } : {}) };
+  if (await slotWent(c, s, found, h.complete ? h.health : undefined))
+    return { answer: slotGoneHealth(c), concluded: true };
+  return {
+    answer: { health: h.health, ...(h.problems.length > 0 ? { problems: h.problems } : {}) },
+    concluded: h.complete,
+  };
 }
 
 /**
@@ -866,7 +872,9 @@ function slotGoneHealth(c: ArtifactCall): { health: StoredHealth } {
 
 export async function artifactHealth(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
-  return onSlotAsItIs(async () => check(c, s, await seen(c, s, c.params["artifact"])));
+  return onSlotAsItIs(
+    async () => (await check(c, s, await seen(c, s, c.params["artifact"]))).answer,
+  );
 }
 
 // --- artifact.get ------------------------------------------------------------------------------
@@ -1011,6 +1019,9 @@ async function getOnce(c: ArtifactCall): Promise<unknown> {
   // Whether the slot went during the call (frozen or removed): then the whole answer is as a call a
   // moment later would get it, the evaluation, the health and the summary alike.
   let went = false;
+  // The health this call concluded of the current revision, the one the summary is of, written or
+  // not (04-contract §18 «Health check»).
+  let concluded: StoredHealth | undefined;
   const gone: Seen = { ...found, slot: undefined };
   const shownRevision = { rev: shown.rev, spec: shown.spec, baselines: shown.baselines };
   const evaluate = (f: Seen) =>
@@ -1023,11 +1034,13 @@ async function getOnce(c: ArtifactCall): Promise<unknown> {
       went = true;
       e = await evaluate(gone);
     }
+    concluded = e.health;
     out["evaluation"] = e.result;
   }
   if (c.params["check"] === true) {
     // Its slot known gone already: not checked again on it.
-    const h = await check(c, s, went ? gone : found);
+    const { answer: h, concluded: complete } = await check(c, s, went ? gone : found);
+    if (complete) concluded = h.health;
     // `check` answers a slot gone during it so (`slotGoneHealth`); the evaluation given before it
     // is then given again as the slot gone.
     if (!went && found.slot !== undefined && h.health === "source_removed") {
@@ -1042,7 +1055,7 @@ async function getOnce(c: ArtifactCall): Promise<unknown> {
   out["artifact"] = await summaryOf(
     c,
     s,
-    found.artifact,
+    concluded === undefined ? found.artifact : { ...found.artifact, health: concluded },
     restores,
     actors,
     new Map(
