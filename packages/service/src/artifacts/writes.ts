@@ -35,6 +35,7 @@ import {
   type ReadEntry,
   randomCrockford,
   readTail,
+  type SlotState,
   visibleSlots,
 } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, type AppTx, withAppStorage } from "../app-storage.ts";
@@ -62,6 +63,7 @@ import {
   settingOf,
   slotGiven,
   slotNamed,
+  standing,
   summaryOf,
 } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
@@ -340,6 +342,11 @@ interface Trial {
  * bindings. A query that failed is `query_failed` (with its `sql_reason`, `line`); one not run in
  * the budget is `trial_budget_exceeded` at the first such. The reads are kept with `rev` 0 when the
  * save is refused here; otherwise by the caller once the save is done.
+ *
+ * Before it is refused, the slot is looked at again (04-lifecycle §2): frozen or removed since `slot`
+ * was read, the refusal is `o.gone`'s, as when it goes later; frozen and live again, the trial run is
+ * done again, whole, and what it found before says nothing of the Spec. The reads of every run are
+ * the save's, kept alike.
  */
 async function trial(
   c: ArtifactCall,
@@ -347,8 +354,11 @@ async function trial(
   o: {
     readonly artifact: string;
     readonly rev: number;
-    readonly slot: { slot: string; timezone: string };
+    readonly slot: SlotState;
     readonly spec: ArtifactSpec;
+    readonly key: RequestKey;
+    /** What the slot gone is answered with. */
+    readonly gone: "slot" | "artifact";
   },
 ): Promise<Trial> {
   const reads: ReadEntry[] = [];
@@ -368,26 +378,53 @@ async function trial(
         });
       }
   };
-  const params = resolveParams(o.spec, undefined, { timezone: o.slot.timezone, at: c.ctx.now });
-  if (!params.ok) throw new Error("a Spec's defaults do not resolve");
-  const seq = await c.tenant.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
-  let evaluated: Evaluated;
   try {
-    evaluated = await evaluateQueries({
-      store: c.tenant.store,
-      ctx: { ...c.ctx, visibility: narrowed(c.ctx, o.slot.slot) },
-      spec: o.spec,
-      params: params.params,
-      origin: { artifact: o.artifact, rev: o.rev, trial: true },
-      budgetMs: ARTIFACT_BUDGET_MS[s.mode],
-      ...(c.tenant.linked !== undefined ? { linked: c.tenant.linked } : {}),
-      ...(c.clock !== undefined ? { clock: c.clock } : {}),
-      deferReads: (e) => reads.push(e),
-    });
+    for (let slot = o.slot; ; ) {
+      const r = await trialOnce(c, s, { ...o, slot }, reads);
+      if (!("details" in r)) return { ...r, keep };
+      const now = await c.tenant.store.read(async (tx) => {
+        const live = await liveSlot(tx, slot.slot);
+        // Gone: the same request, sent twice at once, may have been carried out before it went.
+        if (live === undefined && (await keyRecorded(tx, s, c, o.key)))
+          throw new KeyTaken("the request key is recorded");
+        return live;
+      });
+      if (now === undefined) throw notFound(o.gone);
+      if (standing({ slot }, now) === "same") throw failed(r.details);
+      slot = now;
+    }
   } catch (e) {
     await keep(0);
     throw e;
   }
+}
+
+/** One run of the trial: what it found, or what it refuses the Spec for. Its reads go to `reads`. */
+async function trialOnce(
+  c: ArtifactCall,
+  s: ArtifactSetting,
+  o: {
+    readonly artifact: string;
+    readonly rev: number;
+    readonly slot: SlotState;
+    readonly spec: ArtifactSpec;
+  },
+  reads: ReadEntry[],
+): Promise<Omit<Trial, "keep"> | { readonly details: readonly SpecDetail[] }> {
+  const params = resolveParams(o.spec, undefined, { timezone: o.slot.timezone, at: c.ctx.now });
+  if (!params.ok) throw new Error("a Spec's defaults do not resolve");
+  const seq = await c.tenant.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+  const evaluated = await evaluateQueries({
+    store: c.tenant.store,
+    ctx: { ...c.ctx, visibility: narrowed(c.ctx, o.slot.slot) },
+    spec: o.spec,
+    params: params.params,
+    origin: { artifact: o.artifact, rev: o.rev, trial: true },
+    budgetMs: ARTIFACT_BUDGET_MS[s.mode],
+    ...(c.tenant.linked !== undefined ? { linked: c.tenant.linked } : {}),
+    ...(c.clock !== undefined ? { clock: c.clock } : {}),
+    deferReads: (e) => reads.push(e),
+  });
   const details: SpecDetail[] = [];
   for (const [name, f] of evaluated.failures)
     details.push({
@@ -404,15 +441,11 @@ async function trial(
   if (first !== undefined)
     details.push({ path: `/queries/${first}`, code: "trial_budget_exceeded" });
   if (details.length === 0) details.push(...checkBindings(o.spec, evaluated.results));
-  if (details.length > 0) {
-    await keep(0);
-    throw failed(details);
-  }
+  if (details.length > 0) return { details };
   return {
     evaluated,
     seq,
     warnings: [...specWarnings(o.spec), ...trialWarnings(o.spec, evaluated.results)],
-    keep,
   };
 }
 
@@ -477,9 +510,10 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
       withAppStorage(tx, s.role, (a) => recordOf(a, c.ctx, k)),
     );
     if (prior !== undefined) return replayed(c, s, prior);
-    const slot = await c.tenant.store.read(async (tx) =>
-      slotNamed(await visibleSlots(tx, c.ctx.visibility), want),
-    );
+    const slot = await c.tenant.store.read(async (tx) => {
+      const named = slotNamed(await visibleSlots(tx, c.ctx.visibility), want);
+      return named === undefined ? undefined : liveSlot(tx, named.slot);
+    });
     if (slot === undefined) throw notFound("slot");
     const text = content.spec;
     const spec = checked(text);
@@ -500,7 +534,7 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
     const id = `ar_${randomCrockford(16)}`;
     // Before the trial run: what fails after it keeps its reads (with 0) in the `catch` below.
     const restores = await restoresOf(c);
-    const t = await trial(c, s, { artifact: id, rev: 1, slot, spec });
+    const t = await trial(c, s, { artifact: id, rev: 1, slot, spec, key: k, gone: "slot" });
     try {
       await c.tenant.store.write(async (tx) => {
         if (await keyRecorded(tx, s, c, k)) throw new KeyTaken("the request key is recorded");
@@ -575,7 +609,14 @@ async function revise(
   const spec = checked(text);
   const before = { spec: checked(found.artifact.spec), baselines: found.artifact.baselines };
   const rev = found.artifact.rev + 1;
-  const t = await trial(c, s, { artifact: found.artifact.id, rev, slot: found.slot, spec });
+  const t = await trial(c, s, {
+    artifact: found.artifact.id,
+    rev,
+    slot: found.slot,
+    spec,
+    key: k,
+    gone: "artifact",
+  });
   try {
     await c.tenant.store.write(async (tx) => {
       if (await keyRecorded(tx, s, c, k)) throw new KeyTaken("the request key is recorded");

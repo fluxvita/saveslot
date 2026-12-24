@@ -80,7 +80,7 @@
   }
   ```
 
-- **试跑的读取来源**：新建时，Artifact ID 在试跑之前分配。试跑的读取带 `trial: true`；保存成功时 `rev` 是这次保存生成的修订号，没成功时没有修订，`rev` 为 0，`artifact` 是为这次尝试分配的 ID（新建失败时这个 ID 不指向任何 Artifact）。
+- **试跑的读取来源**：新建时，Artifact ID 在试跑之前分配。试跑的读取带 `trial: true`；保存成功时 `rev` 是这次保存生成的修订号，没成功时没有修订，`rev` 为 0，`artifact` 是为这次尝试分配的 ID（新建失败时这个 ID 不指向任何 Artifact）。试跑重做过时（[`04-lifecycle.md`](04-lifecycle.md) §2），每一轮的读取都算这次保存的，`rev` 相同。
 
 - **由服务端填写**；调用方在任何请求里带了这一项，报 `invalid_argument`。它不占用调用方自报的 `task`：`task` 照旧由调用方给，参与它原有的兜底语义（[`../04-contract-types.md`](../04-contract-types.md) §1.7）。名字不用 `via`（事件格式已用于 `item.resolved` 与 `principal`），也不用 `source`（读取记录里已表示读的是源数据原文）。
 - 读取来源是一个对象，以后加键不改读取记录的存储格式；`read_log` 里存它的那一列本身是存储格式 7 加的（[`../02-architecture.md`](../02-architecture.md) §8）。
