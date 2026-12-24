@@ -124,7 +124,8 @@ export function scopeSources(
 /**
  * The unit's stretches on `scope` (WHOLE on event and timeless tables) as of `at`, each with the
  * contributions its value and ends come from. `scopeDeps`: what gives the scope's own ends (the
- * candidates or proposal), counted where a stretch ends at the scope's edge.
+ * candidates or proposal), counted where a stretch ends at the scope's edge, with what those came
+ * from (`endOrigins`).
  */
 export function unitEntries(
   state: RowState,
@@ -136,7 +137,9 @@ export function unitEntries(
   const area = state.isState ? scope : [WHOLE];
   const pieces = state.isState ? state.piecesIn(area) : [WHOLE];
   const atEdge = (v: Interval) =>
-    state.isState && area.some((a) => a.from === v.from || a.to === v.to) ? [...scopeDeps] : [];
+    state.isState && area.some((a) => a.from === v.from || a.to === v.to)
+      ? endOrigins(state, scopeDeps, [v.from, v.to])
+      : [];
   const out: UnitEntry[] = [];
   if (unit === "existence") {
     // A revoked stretch: a revoke is what a field defining "has a value" takes its state from (on
@@ -320,9 +323,14 @@ export function candidateImpact(
     );
     if (!erases) return [];
     // Each stretch names the candidate item that would overwrite it among its deps, so a reader
-    // tells which candidate's impact it is (04-contract-types `candidate_impact`).
+    // tells which candidate's impact it is (04-contract-types `candidate_impact`), with what gave the
+    // candidate the day where the stretch ends on its edge (`endOrigins`).
     return items.flatMap((x) =>
-      segmentsOf(state, x, at).map((e) => ({ ...e, deps: uniq([...e.deps, refOf(x)]) })),
+      segmentsOf(state, x, at).map((e) => {
+        const v = e.kind === "overwritten_segment" ? e.valid : undefined;
+        const own = endOrigins(state, [refOf(x)], [v?.from ?? null, v?.to ?? null]);
+        return { ...e, deps: uniq([...e.deps, ...own]) };
+      }),
     );
   });
 }
