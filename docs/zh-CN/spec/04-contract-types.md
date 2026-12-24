@@ -1169,7 +1169,7 @@ type ItemDetail = AwaitingDetail | FlaggedDetail | ConflictDetail | SchemaChange
 
 interface ItemBase {
   id: ItemId;
-  item_ver: ItemVer;             // 查看详情算读到了它
+  item_ver: ItemVer;             // 查看详情算读到了它；confirmation_mismatch 附带的 current 不算（contract 第 2 节）
   /** 事项里的值、单位、字段名所属的 schema 版本：事项最后一次处于未决时的当前版本。未决的就是当前版本；
    *  已关掉的是关掉它的那次操作之前的版本（被切换取代的是切换之前那一版，已删的字段照那一版的名字）。列表与详情都给。 */
   sv: Sv;

@@ -1167,7 +1167,7 @@ type ItemDetail = AwaitingDetail | FlaggedDetail | ConflictDetail | SchemaChange
 
 interface ItemBase {
   id: ItemId;
-  item_ver: ItemVer;             // viewing the details counts as having read it
+  item_ver: ItemVer;             // viewing the details counts as having read it; the current a confirmation_mismatch gives does not (contract section 2)
   /** The schema version that the values, units and field names in the item belong to: the current version at the last time the item was open. For an open item, the current version;
    *  for a closed one, the version before the operation that closed it (for one superseded by a switch, the version before the switch, with dropped fields under their names in that version). Given in both the list and the details. */
   sv: Sv;

@@ -1431,6 +1431,94 @@ describe("confirmation_mismatch gives the item as it is now, not a read of its v
     },
     T,
   );
+
+  it(
+    "refused with an old item_ver after looking at the new version under the same task: a resend without it takes that look",
+    async () => {
+      // The caller read the item (the receipt of c), it changed, and the caller looked again.
+      const { b, c, row, item } = await disputed();
+      await update(row, { b: "9.6" }, verAt(b), { actor: OTHER });
+      const looked = (await pending$(s.store, ctxOf(USER), { id: item })) as { item_ver: string };
+      // The old version, passed: refused.
+      expect(
+        await refusal(
+          resolve$(s.store, ctxOf(USER), {
+            id: item,
+            decision: "keep_effective",
+            item_ver: verOfItem(c, item),
+          }),
+        ),
+      ).toMatchObject({ code: "confirmation_mismatch", reason: "changed" });
+      // Left out: the fallback takes the look, and the decision is carried out on the new content.
+      expect(
+        await resolve$(s.store, ctxOf(USER), { id: item, decision: "keep_effective" }),
+      ).toMatchObject({
+        status: "resolved",
+        warnings: [{ code: "item_ver_fallback", item_ver: looked.item_ver }],
+      });
+    },
+    T,
+  );
+
+  it(
+    "refused with an item_ver handed over, by a caller that never read the item: a resend without it is read_first",
+    async () => {
+      const { b, c, row, item } = await disputed();
+      await update(row, { b: "9.6" }, verAt(b), { actor: OTHER });
+      expect(
+        await refusal(
+          resolve$(s.store, ctxOf(OTHER), {
+            id: item,
+            decision: "keep_effective",
+            item_ver: verOfItem(c, item),
+          }),
+        ),
+      ).toMatchObject({ code: "confirmation_mismatch", reason: "changed" });
+      expect(
+        await refusal(resolve$(s.store, ctxOf(OTHER), { id: item, decision: "keep_effective" })),
+      ).toMatchObject({ code: "read_first" });
+      expect((await itemRow(item))?.state).toBe("open");
+    },
+    T,
+  );
+
+  it(
+    "refused, then the item closed by someone else on the new content: the same decision is a replay, another is item_closed",
+    async () => {
+      for (const [taken, same] of [
+        ["keep_effective", true],
+        ["take_candidate", false],
+      ] as const) {
+        const { b, row, item } = await disputed();
+        await update(row, { b: "9.6" }, verAt(b), { actor: OTHER });
+        expect(
+          await refusal(resolve$(s.store, ctxOf(USER), { id: item, decision: "keep_effective" })),
+        ).toMatchObject({ code: "confirmation_mismatch", reason: "changed" });
+        // Someone else looks at the item and closes it.
+        const seen = (await pending$(s.store, ctxOf(OTHER), { id: item })) as {
+          item_ver: string;
+        };
+        const closed = await resolve$(s.store, ctxOf(OTHER), {
+          id: item,
+          decision: taken,
+          item_ver: seen.item_ver,
+          ...(taken === "take_candidate" ? { candidate: 0 } : {}),
+        });
+        // The refused caller's resend is answered by step 2, whatever item_ver it carries: a replay
+        // of the other's resolution (not its own decision carried out), or item_closed.
+        if (same) {
+          expect(
+            await resolve$(s.store, ctxOf(USER), { id: item, decision: "keep_effective" }),
+          ).toEqual({ ...closed, replayed: true });
+        } else {
+          expect(
+            await refusal(resolve$(s.store, ctxOf(USER), { id: item, decision: "keep_effective" })),
+          ).toMatchObject({ code: "item_closed", reason: "resolved" });
+        }
+      }
+    },
+    T,
+  );
 });
 
 describe("how a resolved item closed: its details and item_closed give the same resolution", () => {
