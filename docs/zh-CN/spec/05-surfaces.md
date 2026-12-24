@@ -648,7 +648,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `field_unmatched` | "f3 duration 未出现；要改名请带回 id，要删除请列入 drop_fields" |
 | `confirmation_mismatch` | "pi_… 的内容已变（…），请把新内容告诉用户后再处理"，附新版本与新内容 |
 | `partially_shown` | "r_… 的 note 有 2,992 个字符，你看到的是前 2,000 个；照你看到的写回会丢掉其余部分。请在命令行读全（saveslot record read），或问用户；只有其余部分确实不要了，才带 acknowledge: ["discard_unseen"] 和当前 ver 再写一次"（`record_upsert` 的记录不带 ver） |
-| `item_closed` | 说明当前状态："pi_… 已于 … 按 keep_effective 解决" / "pi_… 已被 #63 取代（该字段已被改过）" / "这项删除的撤回期已过"（已执行的写"这项删除已于 … 执行，不能撤回"） |
+| `item_closed` | 说明当前状态："pi_… 已于 … 按 keep_effective 解决" / "pi_… 已被 #63 取代（该字段已被改过）" / "这项删除的撤回期已过"（已执行的写"这项删除已于 … 执行，不能撤回"）/ "这项删除已经撤回了"（`cancelled`：整个 slot 的删除，日志里没有它的撤回，所以不给时刻） |
 | `preview_outdated` | "预览之后又有写入改到了删除范围，影响已变"，给出新预览与新的 `dc_`，请把新范围告诉用户后再删；带着新预览的报错放不进结果预算时只写它的总量、不给新的 `dc_`，请告诉用户范围已变，每次少选几条源数据重新预览（第 3 节「结果预算」） |
 | `handle_expired` | 给出重新获取的方法；已执行过的删除确认附删除 ID |
 | `insufficient_scope` | 需要哪个 scope；需要用户会话的写"这项操作只能由用户本人在命令行里做"；`resolve` 的处理方式因 slot 策略要用户会话的，`undo_revoke_others`（会去掉别的写入方写下的值）或 `user_session_only`（拿掉或改掉东西的结构改动，slot 策略把它留给用户），写明这一项要用户本人确认或处理：本机模式给命令，服务器模式给确认页地址（`confirm_url`）；要说出是哪个事项，并写明 `reject`（冲突、已标记事项上不去掉东西的处理方式）这个连接照样能做；不建议重试；`all_slots`："这项操作需要能访问全部 slot 的连接；这个连接只能访问指定的几个 slot" |

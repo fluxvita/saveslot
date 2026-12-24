@@ -1268,6 +1268,14 @@ describe("saveslot deletion cancel", () => {
         3,
         ["error item_closed (expired): the deletion's grace period is over"],
       ],
+      [
+        { code: "item_closed", reason: "cancelled", message: "the deletion is already cancelled" },
+        3,
+        [
+          "error item_closed (cancelled): the deletion is already cancelled",
+          `  ${TEXTS.cancelledBefore}`,
+        ],
+      ],
       [{ code: "not_found", message: "no such item" }, 4, ["error not_found: no such item"]],
       [
         { code: "insufficient_scope", message: "needs saveslot.delete" },

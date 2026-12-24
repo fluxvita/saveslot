@@ -284,6 +284,9 @@ export function describeError(
     ) {
       lines.push(t`  ${words(TEXTS.graceEnded)} ${time(e.body["expires_at"])}`);
     }
+    // A whole slot's deletion cancelled already, its cancellation not in the log (04-contract §17).
+    if (e.code === "item_closed" && reason === "cancelled")
+      lines.push(t`  ${words(TEXTS.cancelledBefore)}`);
     // A target a deletion still pending affects: which, when it is due, and the two ways on (06 §5.3).
     const deletions = Object.hasOwn(e.body, "deletions") ? e.body["deletions"] : undefined;
     if (reason === "pending_deletion_target" && Array.isArray(deletions) && deletions.length > 0) {
