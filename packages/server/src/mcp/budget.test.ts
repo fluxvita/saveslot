@@ -647,6 +647,8 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
         user_session_only: ["confirm"],
         confirm_url: `https://${"h".repeat(60)}.example/confirm/${"A".repeat(22)}`,
       },
+      // Never left out (05 §3): the link line counts against the room the two lists leave.
+      link: `https://${"h".repeat(60)}.example/view/slots/sl_${"7".repeat(16)}`,
       impact: {
         ...(pending["impact"] as R),
         rows_affected: 9_999_999,
@@ -661,6 +663,8 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
     const out = budgetFor("slot_change", BUDGET).finish(r);
     expect(out["warnings"]).toEqual(r["warnings"]);
     expect((out["impact"] as R)["derived_changed"]).toEqual((r["impact"] as R)["derived_changed"]);
+    expect(out["link"]).toBe(r["link"]);
+    expect(renderStrict("slot_change", out)).toContain(r["link"] as string);
     // With the cut parts gone, room to spare: no cut rule for these two is needed yet.
     const { affected_artifacts: _a, artifacts_omitted: _o, ...rest } = out;
     const least = { ...rest, omitted: ["changes", "document"] };
