@@ -16,7 +16,7 @@
 // Only revocations and changes of range are kept: they take access back. An issue or a rename
 // after the backup is lost with it, as any write after the backup is.
 
-import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
+import type { Instant } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, type NewEvent } from "../log/index.ts";
 import { RULESET_VERSION } from "../rules/version.ts";
@@ -61,7 +61,7 @@ async function loggedConnection(tx: ReadTx, id: string): Promise<LoggedConnectio
  * One that is not there all the same (a damaged log) does not say whose change it was, and counts as
  * every connection's: passed over, access taken back could be given again.
  */
-async function lastChanges(tx: ReadTx, before = Number.POSITIVE_INFINITY) {
+async function lastChanges(tx: ReadTx) {
   const r = await tx.query<{ seq: unknown; body: string | null }>(
     `SELECT e.seq, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
       WHERE e.type IN ('principal.revoked', 'principal.scope_changed') ORDER BY e.seq`,
@@ -70,7 +70,6 @@ async function lastChanges(tx: ReadTx, before = Number.POSITIVE_INFINITY) {
   let every: readonly string[] | undefined;
   for (const x of r.rows) {
     const seq = Number(x.seq);
-    if (seq >= before) break;
     if (x.body !== null) {
       last.set((JSON.parse(x.body) as { principal: string }).principal, seq);
       continue;
@@ -195,18 +194,19 @@ export async function impossibleConnections(
  * numbers on from: that one counts a `seq` the deletion register only names, which a change of range
  * may have taken since. Stopped, the next run finds the mark where it was, or these entries.
  *
- * `begun`: the `seq` of this restore's own event, when a run before appended it to this log: what
- * is after it is this restore's, taken from the anchor.
+ * What an earlier run of the same restore put back (`reapplyConnectionState`) is past the mark too,
+ * and changes nothing: the entry and the log agree there but for slots the log does not have, which
+ * the tenant's next opening takes off the entry as well. It is not told apart by the restore's own
+ * event: an anchor store backed up while the restore ran lacks what the user changed once it ended.
  */
 export async function catchUpConnectionState(
   tx: ReadTx,
   anchor: AnchorStore,
   tenant: TenantId,
-  begun: Seq | undefined,
 ): Promise<void> {
   const { highWater, principals } = await anchor.read(tenant);
   const held = new Map(principals.map((e) => [e.principal as string, e]));
-  for (const [id, seq] of await lastChanges(tx, begun)) {
+  for (const [id, seq] of await lastChanges(tx)) {
     if (seq <= highWater) continue;
     const logged = await loggedConnection(tx, id);
     // Disabled in the log is narrower than an active entry already, and is left so (the table).

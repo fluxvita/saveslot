@@ -28,6 +28,8 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { databaseOf, TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
+import { maintenanceSql } from "../../test-backend/src/second-connection.fixture.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const T = 120_000;
@@ -551,18 +553,27 @@ describe("the restore flow", () => {
 
   describe("with an older anchor store, in histories where a later run could give access back", () => {
     const file = () => join(root, "anchor.json");
+    /** The closed storage at `from` copied to `to`: its database, on PostgreSQL. */
+    async function copy(from: string, to: string): Promise<void> {
+      if (TEST_BACKEND === "postgres") {
+        await maintenanceSql(`DROP DATABASE IF EXISTS "${databaseOf(to)}"`);
+        await maintenanceSql(`CREATE DATABASE "${databaseOf(to)}" TEMPLATE "${databaseOf(from)}"`);
+        return;
+      }
+      rmSync(to, { recursive: true, force: true });
+      cpSync(from, to, { recursive: true });
+    }
     /** The live storage copied, for `putBack`. */
     async function backup(): Promise<string> {
       await store.close();
       const to = join(root, `copy-${++minute}`);
-      cpSync(join(root, "live"), to, { recursive: true });
+      await copy(join(root, "live"), to);
       store = await openAt("live", false);
       return to;
     }
     async function putBack(from: string): Promise<void> {
       await store.close();
-      rmSync(join(root, "live"), { recursive: true, force: true });
-      cpSync(from, join(root, "live"), { recursive: true });
+      await copy(from, join(root, "live"));
       store = await openAt("live", false);
     }
     /** `changing` run, then the anchor store put back from before it. */
@@ -633,6 +644,50 @@ describe("the restore flow", () => {
         const cleaned: string[] = [];
         await restore(anchor, cleaned);
         expect(cleaned).toEqual([laptop]);
+        await putBack(older);
+        await restore();
+        expect((await connections(store)).get(laptop)?.state).toBe("revoked");
+      },
+      T,
+    );
+
+    /** A restore finished and the tenant opened again, the anchor store then put back from its middle. */
+    async function finishedSince(changing: () => Promise<unknown>): Promise<void> {
+      let during: Buffer | undefined;
+      await restoreTenant({
+        store,
+        anchor,
+        tenant: TENANT,
+        now: NOW,
+        revokedCleanup: async () => {
+          during = readFileSync(file());
+        },
+      });
+      await reconcileDeletionRegistry({ store, anchor, tenant: TENANT });
+      await changing();
+      writeFileSync(file(), during as Buffer);
+      anchor = openFileAnchorStore(file());
+      expect((await anchor.read(TENANT)).restoreInProgress).toBeDefined();
+    }
+
+    it(
+      "the anchor store of a restore under way, finished and narrowed since: taken up again, narrowed all the same",
+      async () => {
+        await change(store, tablet, [A, B]);
+        await finishedSince(() => change(store, tablet, [A]));
+        expect(await restore()).toMatchObject({ resumed: true, eventWasThere: true });
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
+
+    it(
+      "the anchor store of a restore under way, finished and revoked since: taken up again, then a backup from before that, has it revoked",
+      async () => {
+        await change(store, laptop, [A, B]);
+        const older = await backup();
+        await finishedSince(() => revoke(store, laptop));
+        await restore();
         await putBack(older);
         await restore();
         expect((await connections(store)).get(laptop)?.state).toBe("revoked");

@@ -297,11 +297,10 @@ async function runFlow(
   const a = await o.anchor.beginRestore(o.tenant, restore);
 
   // Before the event is appended and the mark moves: by the mark it had it is told what it lacks.
-  let event = await restoredEventOf(o.store, restore);
-  const known = event?.seq as Seq | undefined;
-  await o.store.read((tx) => catchUpConnectionState(tx, o.anchor, o.tenant, known));
+  await o.store.read((tx) => catchUpConnectionState(tx, o.anchor, o.tenant));
 
   // Step 2.
+  let event = await restoredEventOf(o.store, restore);
   const eventWasThere = event !== undefined;
   if (event === undefined) {
     await o.store.write(async (tx) => {
