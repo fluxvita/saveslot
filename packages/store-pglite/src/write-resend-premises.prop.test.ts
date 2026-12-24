@@ -20,6 +20,7 @@ type Key = (typeof KEYS)[number];
 
 type Part =
   | { readonly k: "set"; readonly key: Key; readonly amount: number }
+  | { readonly k: "note"; readonly key: Key; readonly note: string }
   | { readonly k: "jot"; readonly on: readonly Key[]; readonly byId: boolean };
 /** The requests sent, each again and again: every order of a change and what rests on it. */
 const BODIES: readonly (readonly Part[])[] = [
@@ -42,6 +43,7 @@ const BODIES: readonly (readonly Part[])[] = [
 type Step =
   | { readonly k: "send"; readonly body: number }
   | { readonly k: "mine" | "other"; readonly key: Key; readonly amount: number }
+  | { readonly k: "note"; readonly key: Key }
   | { readonly k: "read" };
 const step: fc.Arbitrary<Step> = fc.oneof(
   { weight: 5, arbitrary: fc.record({ k: fc.constant("send" as const), body: fc.nat(3) }) },
@@ -53,10 +55,32 @@ const step: fc.Arbitrary<Step> = fc.oneof(
       amount: fc.constantFrom(100, 200, 300, 400),
     }),
   },
-  { weight: 2, arbitrary: fc.constant({ k: "read" as const }) },
+  // Another's change of a field no request of the caller's changes: with it unread, the caller's
+  // change of the same entity takes effect.
+  {
+    weight: 2,
+    arbitrary: fc.record({ k: fc.constant("note" as const), key: fc.constantFrom(...KEYS) }),
+  },
+  { weight: 3, arbitrary: fc.constant({ k: "read" as const }) },
 );
 
-const seen = { sent: 0, replayed: 0, anew: 0, ownChange: 0 };
+/**
+ * Sent at the end of every history, from the state the random steps left: a request that changes
+ * its own premise, twice; and one that does so over another's unseen change, twice with a read
+ * between.
+ */
+const TAIL: readonly Step[] = [
+  { k: "read" },
+  { k: "mine", key: "food", amount: 999 },
+  { k: "send", body: 1 },
+  { k: "send", body: 1 },
+  { k: "note", key: "food" },
+  { k: "send", body: 2 },
+  { k: "read" },
+  { k: "send", body: 2 },
+];
+
+const seen = { sent: 0, replayed: 0, anew: 0, ownChange: 0, readAfter: 0 };
 
 async function run(steps: readonly Step[]): Promise<void> {
   await h.begin();
@@ -76,6 +100,7 @@ async function run(steps: readonly Step[]): Promise<void> {
             fields: [
               { name: "category", type: "text", required: true, description: "the category" },
               { name: "amount", type: "integer", description: "how much" },
+              { name: "note", type: "text", description: "a note" },
             ],
           },
           {
@@ -103,20 +128,24 @@ async function run(steps: readonly Step[]): Promise<void> {
     /** The last change of each entity, and the last one the caller has seen, as operations. */
     const last: Record<string, number> = {};
     const known: Record<string, number> = {};
+    /** Whether the caller has read the entity since its own last change of it. */
+    const readSince: Record<string, boolean> = {};
     const ids: Record<string, string> = {};
     let texts = 0;
     let jots = 0;
     const read = async (actor: string) => {
       await query(h.store, ctx(actor), { table: "money.keyed" } as Any);
-      if (actor === ME) Object.assign(known, last);
+      if (actor !== ME) return;
+      Object.assign(known, last);
+      for (const key of KEYS) readSince[key] = true;
     };
     const opOf = (p: Part): Any =>
-      p.k === "set"
+      p.k !== "jot"
         ? {
             intent: "update",
             table: "keyed",
             entity_key: { category: p.key },
-            set: { category: p.key, amount: p.amount },
+            set: { category: p.key, ...(p.k === "set" ? { amount: p.amount } : { note: p.note }) },
             valid_from: "2026-11-01",
           }
         : {
@@ -134,13 +163,22 @@ async function run(steps: readonly Step[]): Promise<void> {
         evidence: [{ kind: "user_message", text }],
         ops: parts.map(opOf),
       } as Any) as Promise<Any>;
-    /** Takes in what a new write's receipt reports; what the caller knew when each premise was judged. */
-    const took = (r: Any, actor: string, parts: readonly Part[]): Record<string, number> => {
-      const rests: Record<string, number> = {};
+    /**
+     * Takes in what a new write's receipt reports. For each premise, the last change the caller knew
+     * when it sent the request, and whether there was a later one, not seen.
+     */
+    type Rests = Record<string, { readonly known: number; readonly unseen: boolean }>;
+    const took = (r: Any, actor: string, parts: readonly Part[]): Rests => {
+      const rests: Rests = {};
+      const at = { last: { ...last }, known: { ...known } };
       parts.forEach((p, i) => {
         if (p.k === "jot") {
           jots++;
-          for (const [j, key] of p.on.entries()) rests[`${i}/${j}`] = known[key] as number;
+          for (const [j, key] of p.on.entries())
+            rests[`${i}/${j}`] = {
+              known: at.known[key] as number,
+              unseen: at.last[key] !== at.known[key],
+            };
           return;
         }
         const op = r.ops[i];
@@ -150,7 +188,9 @@ async function run(steps: readonly Step[]): Promise<void> {
           .some((x) => x.result === "applied");
         if (!changed) return;
         last[p.key] = r.seq;
-        if (actor === ME) known[p.key] = r.seq;
+        if (actor !== ME) return;
+        known[p.key] = r.seq;
+        readSince[p.key] = false;
       });
       return rests;
     };
@@ -159,15 +199,17 @@ async function run(steps: readonly Step[]): Promise<void> {
       took(await post(ME, `first ${key}`, parts), ME, parts);
     }
     /** The latest new write of each body: its operation, and what its premises rested on. */
-    const latest = new Map<number, { seq: number; rests: Record<string, number> }>();
+    const latest = new Map<number, { seq: number; rests: Rests }>();
     const list = async () =>
       ((await query(h.store, ctx(ME), { table: "money.jots" } as Any)) as Any).rows.length;
-    for (const s of steps) {
+    for (const s of [...steps, ...TAIL]) {
       if (s.k === "read") await read(ME);
       else if (s.k !== "send") {
         const actor = s.k === "mine" ? ME : OTHER;
         if (actor === OTHER) await read(OTHER);
-        const parts = [{ k: "set" as const, key: s.key, amount: s.amount }];
+        const parts: Part[] = [
+          s.k === "note" ? { ...s, note: `note ${texts}` } : { ...s, k: "set" as const },
+        ];
         took(await post(actor, `change ${++texts}`, parts), actor, parts);
       } else {
         const parts = BODIES[s.body] as readonly Part[];
@@ -175,12 +217,15 @@ async function run(steps: readonly Step[]): Promise<void> {
         const premises = parts.flatMap((p, i) =>
           p.k === "jot" ? p.on.map((key, j) => ({ at: `${i}/${j}`, key })) : [],
         );
-        // Sent before, and nothing the caller has learnt since is another's change of a premise.
-        const same =
-          before !== undefined &&
-          premises.every(
-            ({ at, key }) => known[key] === before.rests[at] || known[key] === before.seq,
-          );
+        // Sent before, and nothing the caller has learnt since is another's change of a premise: one
+        // made after that write, or one made before it, unseen then and read since.
+        const learnt = ({ at, key }: { at: string; key: Key }): boolean => {
+          const was = before?.rests[at];
+          if (known[key] === was?.known) return false;
+          return known[key] !== before?.seq || (was?.unseen === true && readSince[key] === true);
+        };
+        const same = before !== undefined && !premises.some(learnt);
+        if (premises.some((p) => learnt(p) && known[p.key] === before?.seq)) seen.readAfter++;
         const r = await post(ME, `body ${s.body}`, parts);
         seen.sent++;
         expect({ replayed: r.replayed === true, ...(same ? { seq: r.seq } : {}) }).toEqual({
@@ -189,7 +234,8 @@ async function run(steps: readonly Step[]): Promise<void> {
         });
         if (same) {
           seen.replayed++;
-          if (premises.some(({ at, key }) => known[key] !== before.rests[at])) seen.ownChange++;
+          if (premises.some(({ at, key }) => known[key] !== before.rests[at]?.known))
+            seen.ownChange++;
         } else {
           if (before !== undefined) seen.anew++;
           latest.set(s.body, { seq: r.seq, rests: took(r, ME, parts) });
@@ -211,7 +257,7 @@ it("sent again: once when nothing seen changed, anew when another's change was r
     ...(SEED !== undefined ? { seed: SEED } : {}),
   });
   console.log(JSON.stringify(seen));
-  expect(seen.replayed).toBeGreaterThan(RUNS);
-  expect(seen.anew).toBeGreaterThan(RUNS / 4);
-  expect(seen.ownChange).toBeGreaterThan(RUNS / 4);
+  // Each history ends with TAIL, so these hold whatever the random steps are.
+  expect(seen.ownChange).toBeGreaterThanOrEqual(RUNS);
+  expect(seen.readAfter).toBeGreaterThanOrEqual(RUNS);
 }, 1_800_000);

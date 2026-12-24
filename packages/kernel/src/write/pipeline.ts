@@ -2128,7 +2128,11 @@ async function writeIn(
     );
     // The ver as it was given: a read's own count, or the count at the caller's write.
     return "found" in f
-      ? { ...f, restoreCount: f.restoreCount ?? restoreAt(restores, f.found).restoreCount }
+      ? {
+          ...f,
+          restoreCount: f.restoreCount ?? restoreAt(restores, f.found).restoreCount,
+          read: "read" in f.origin,
+        }
       : undefined;
   };
   const rk = keyWith(givenPremiseVers(req.ops));
@@ -2145,7 +2149,9 @@ async function writeIn(
         await premiseVersForKey(tx, req.ops, premiseTable, premiseFallback, restore),
       );
       if (before.key !== rk.key) found = await findWriteRequest(tx, before, now, input.windows);
-    } else if (!(await premisesStand(tx, found.op, req.ops, premiseTable, premiseFallback)))
+    } else if (
+      !(await premisesStand(tx, found.op, req.ops, premiseTable, premiseFallback, current))
+    )
       found = undefined;
   }
   if (found !== undefined) await inRangeOrRefused(tx, found.op, input.params, visible);
@@ -4047,9 +4053,9 @@ async function inRangeOrRefused(
  * by itself). Only when the original write's slot and every table it wrote are within what the
  * caller can see (04-contract «Names are resolved only within the visible range»): a caller that cannot see them gets no
  * receipt of theirs, and goes on to be refused as before. Not for a request with premises and no
- * explicit key: its key takes the versions its premises rest on (04-contract §14 «Exception one»), which
- * need its tables resolved; such a request is looked up after normalizing, as before. A key looked
- * up and found for no operation is given to `missed`.
+ * explicit key: once its key hits, its premises are compared (04-contract §14 «Exception one»), which
+ * needs its tables resolved; such a request is looked up after normalizing, as before. A key
+ * looked up and found for no operation is given to `missed`.
  */
 /**
  * Whether the caller's range covers table `table` of slot `slot` by its ID (04-write-and-read

@@ -41,6 +41,7 @@ beforeEach(async () => {
           fields: [
             { name: "category", type: "text", required: true, description: "the category" },
             { name: "amount", type: "integer", description: "how much" },
+            { name: "note", type: "text", description: "a note" },
           ],
         },
         {
@@ -159,6 +160,23 @@ describe("sent again: the first receipt, nothing written", () => {
   );
 
   it(
+    "a restore in between, the entity read under the new count",
+    async () => {
+      await setFood(1);
+      const first = await send([jot()], { text: "once" });
+      await h.restore(await h.backup());
+      expect(await send([jot()], { text: "once" })).toMatchObject({ seq: first.seq });
+      await read();
+      expect(await send([jot()], { text: "once" })).toMatchObject({
+        seq: first.seq,
+        replayed: true,
+      });
+      expect(await jots()).toBe(1);
+    },
+    T,
+  );
+
+  it(
     "the premise's version given, the entity not written, a row bound by name, an idempotency key",
     async () => {
       const { ops } = await setFood(1);
@@ -245,6 +263,35 @@ describe("the premise changed by another write since", () => {
       const second = await again([jot()]);
       expect(second.replayed).toBeUndefined();
       expect(await jots()).toBe(2);
+    },
+    T,
+  );
+
+  it(
+    "a change made before the write, the write changing the premise too: once read, a new request",
+    async () => {
+      for (const [n, body] of [ops, [jot(), change]].entries()) {
+        await setFood(n + 1);
+        const { seq } = await other({
+          intent: "update",
+          entity_key: FOOD.entity_key,
+          set: { category: "food", note: `theirs ${n}` },
+          ...FROM,
+        });
+        const post = () => send(body, { text: `once ${n}` });
+        const first = await post();
+        const { state } = first.ops.find((o: Any) => o.premises !== undefined).premises[0];
+        expect(state).toBe("changed");
+        expect(first.seq).toBeGreaterThan(seq);
+        expect(await post()).toMatchObject({ seq: first.seq, replayed: true });
+        await read();
+        const second = await post();
+        expect(second.replayed).toBeUndefined();
+        expect(second.seq).toBeGreaterThan(first.seq);
+        await read();
+        expect(await post()).toMatchObject({ seq: second.seq, replayed: true });
+      }
+      expect(await jots()).toBe(4);
     },
     T,
   );

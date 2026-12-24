@@ -197,8 +197,12 @@ export const givenPremiseVers = (ops: OpPremises): string[] =>
  * Whether the premises operation `hit` (the same content under the same request key) took by the
  * fallback stand as it saw or left them, so that this request is that one sent again (04-contract
  * §14 «Exception one»). A premise stands when its target is the one recorded, and the version the
- * fallback gives now is the one recorded or `hit` itself. When it locates another target now, or
- * none, it stands while neither has changed since `hit`: what changed the target was `hit`.
+ * fallback gives now reads where the one recorded did, or is `hit` itself. `hit` itself, once read,
+ * does not when another write had changed the premise before `hit` unseen: the caller has read that
+ * change since. When the premise locates another target now, or none, it stands while neither has
+ * changed since `hit`: what changed the target was `hit`. No request comes to that in this version
+ * (a key field does not change, a revoked entity keeps its key); it is there for a key that
+ * locates another entity, or several, after the write.
  */
 export async function premisesStand(
   tx: ReadTx,
@@ -208,7 +212,10 @@ export async function premisesStand(
   fallback: (
     target: string,
     verTable: string,
-  ) => Promise<{ readonly found: number; readonly restoreCount: number } | undefined>,
+  ) => Promise<
+    { readonly found: number; readonly restoreCount: number; readonly read: boolean } | undefined
+  >,
+  current: Pick<RestorePoint, "restoreCount" | "point">,
 ): Promise<boolean> {
   const blocks = await tx.query<{ path: string; body: string }>(
     `SELECT path, body FROM log_content
@@ -222,6 +229,7 @@ export async function premisesStand(
         row?: string;
         entity?: string;
         ver: { op: number; restore_count: number };
+        since?: number;
       },
     ]),
   );
@@ -236,11 +244,15 @@ export async function premisesStand(
       const now = typeof found === "string" ? found : undefined;
       if (now !== undefined && now === then) {
         const f = await fallback(now, verTableOf(t));
-        const same = f?.found === was?.ver.op && f?.restoreCount === was?.ver.restore_count;
-        if (f === undefined || (!same && f.found !== hit)) return false;
+        if (f === undefined || was === undefined) return false;
+        // Where each reads (04-contract §15): a restore between them changes the count alone.
+        const seen = seenOfVer({ op: f.found, restoreCount: f.restoreCount }, current)?.seen;
+        const then = { op: was.ver.op, restoreCount: was.ver.restore_count };
+        if (seen === seenOfVer(then, current)?.seen) continue;
+        const unseen = was.since !== undefined && was.since !== hit;
+        if (seen !== hit || (f.read && unseen)) return false;
         continue;
       }
-      // Not recorded: an op by external key that entered no event. It rests on nothing of `hit`.
       for (const id of new Set([then, now])) {
         if (id === undefined) continue;
         const versions = await rowVersions(tx, verTableOf(t), id);
