@@ -63,15 +63,24 @@ async function changedConnections(tx: ReadTx): Promise<string[]> {
   return [...ids].sort();
 }
 
-/** The `seq` of the log's last change of range of each connection that has one. */
-async function lastRangeChanges(tx: ReadTx): Promise<Map<string, number>> {
-  const r = await tx.query<{ seq: unknown; body: string }>(
-    `SELECT e.seq, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
-      WHERE e.type = 'principal.scope_changed' AND c.body IS NOT NULL ORDER BY e.seq`,
+/**
+ * The `seq` of the log's last change of range of a connection, 0 for none. Read from the `principal`
+ * block, metadata, which no deletion clears. One that is not there all the same (a damaged log) does
+ * not say whose change it was, and counts as every connection's: passed over, a slot taken back
+ * could be given again.
+ */
+async function lastRangeChanges(tx: ReadTx): Promise<(id: string) => number> {
+  const r = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT e.seq, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
+      WHERE e.type = 'principal.scope_changed' ORDER BY e.seq`,
   );
-  return new Map(
-    r.rows.map((x) => [(JSON.parse(x.body) as { principal: string }).principal, Number(x.seq)]),
-  );
+  let unknown = 0;
+  const last = new Map<string, number>();
+  for (const x of r.rows) {
+    if (x.body === null) unknown = Number(x.seq);
+    else last.set((JSON.parse(x.body) as { principal: string }).principal, Number(x.seq));
+  }
+  return (id) => Math.max(unknown, last.get(id) ?? 0);
 }
 
 /** The slots two ranges both have; absent: all. */
@@ -199,7 +208,7 @@ export async function reapplyConnectionState(
   const entries = (await anchor.read(tenant)).principals;
   const events: { event: NewEvent; who: ReappliedConnection; kind: "revoked" | "ranges" }[] = [];
   const ctx = { now, ruleset_version: RULESET_VERSION };
-  const changed = await lastRangeChanges(tx);
+  const lastChange = await lastRangeChanges(tx);
   for (const entry of entries) {
     const logged = await loggedConnection(tx, entry.principal);
     // Not in the restored log: it cannot authenticate. Revoked there: a revocation stays.
@@ -227,7 +236,7 @@ export async function reapplyConnectionState(
     if (logged.state !== "active") continue;
     const held = entry.slots === undefined ? undefined : await existingSlots(tx, entry.slots);
     const current = logged.slots === undefined ? undefined : await existingSlots(tx, logged.slots);
-    const older = (changed.get(entry.principal) ?? 0) > known;
+    const older = lastChange(entry.principal) > known;
     const target = older ? inBoth(held, current) : held;
     // Before the commit, as a change of range does: stopped in between, the slots both have are the same.
     if (older && target !== undefined && !sameList(target, held))

@@ -521,6 +521,32 @@ describe("the restore flow", () => {
       },
       T,
     );
+
+    it.each(["cleared", "missing"] as const)(
+      "the change's `principal` block %s, whose it was not known: the slots both have all the same",
+      async (how) => {
+        const file = join(root, "anchor.json");
+        await change(store, tablet, [A]);
+        await change(store, tablet, [A, B]);
+        const kept = readFileSync(file);
+        await change(store, tablet, [A]);
+        writeFileSync(file, kept);
+        anchor = openFileAnchorStore(file);
+        await store.write(async (tx) => {
+          const at = `path = 'principal' AND seq =
+            (SELECT max(seq) FROM log_events WHERE type = 'principal.scope_changed')`;
+          const r = await tx.query(
+            how === "cleared"
+              ? `UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, removed_by = seq WHERE ${at} RETURNING seq`
+              : `DELETE FROM log_content WHERE ${at} RETURNING seq`,
+          );
+          expect(r.rows).toHaveLength(1);
+        });
+        await restoreTenant({ store, anchor, tenant: TENANT, now: NOW });
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
   });
 
   it(
