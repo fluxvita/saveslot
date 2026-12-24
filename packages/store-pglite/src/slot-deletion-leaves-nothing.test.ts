@@ -86,6 +86,7 @@ const document = (base: number | null, o: { second?: boolean; third?: boolean } 
       kind: "base",
       description: m("about_trips"),
       time: { type: "event", field: m("on") },
+      duplicate_keys: [[m("on"), m("km")]],
       fields: [
         field("on", "date", { required: true }),
         field("km", "integer", { required: true }),
@@ -139,12 +140,12 @@ const as = (task: string | null, actor = `u_${"1".repeat(26)}`) =>
   });
 
 let keys = 0;
-/** One write whose evidence says `word`, with an idempotency key of its own. */
-const said = async (word: string, op: Any, sv = 1): Promise<Any> => {
+/** One write whose evidence says `word`, then `more`, with an idempotency key of its own. */
+const said = async (word: string, op: Any, more: Any[] = []): Promise<Any> => {
   const r: Any = await write(h.store, as("writing"), {
-    sv,
+    sv: 1,
     idempotency_key: m(`key${++keys}`),
-    evidence: [{ kind: "user_message", text: `${m(`said_${word}`)} was said` }],
+    evidence: [{ kind: "user_message", text: `${m(`said_${word}`)} was said` }, ...more],
     ops: [op],
   } as Any);
   return { seq: r.seq, ver: r.ops[0].ver, ...r.ops[0].target };
@@ -263,6 +264,35 @@ const lived = async (): Promise<{ slot: string; entity: string }> => {
     ver: trip.ver,
     set: { [m("km")]: 7710013 },
   });
+  // The same day and distance twice: the second is flagged as a possible duplicate.
+  for (const word of ["twin", "twin_again"])
+    await said(word, {
+      intent: "insert",
+      table: TRIPS,
+      set: { [m("on")]: "2031-05-08", [m("km")]: 7710014 },
+    });
+  // A file, when the words were said, and a name the caller gave the op.
+  await said(
+    "filed",
+    {
+      intent: "insert",
+      table: TRIPS,
+      set: { [m("on")]: "2031-05-09", [m("km")]: 7710015 },
+      as: m("op_name"),
+    },
+    [
+      {
+        kind: "file_ref",
+        name: m("file_name"),
+        mime: "text/plain",
+        size: 10,
+        sha256: "A".repeat(64),
+        origin: `/${m("file_origin")}/notes`,
+        excerpt: m("file_excerpt"),
+      },
+      { kind: "agent_note", text: m("noted"), stated_at: "2034-01-02T03:04:05.000Z" },
+    ],
+  );
   const card = await said("card", {
     intent: "update",
     table: CARDS,
@@ -287,7 +317,11 @@ const lived = async (): Promise<{ slot: string; entity: string }> => {
     valid_to: "2031-09-25",
   });
   const { items } = (await pending(h.store, as("writing"), { slot: m("slot") } as Any)) as Any;
-  expect(items.map((x: Any) => x.type).sort()).toEqual(["awaiting_confirmation", "conflict"]);
+  expect(items.map((x: Any) => x.type).sort()).toEqual([
+    "awaiting_confirmation",
+    "conflict",
+    "flagged",
+  ]);
   const conflict = items.find((x: Any) => x.type === "conflict");
   await resolve(h.store, as("writing"), {
     id: conflict.id,
@@ -363,8 +397,13 @@ describe("a whole slot's deletion carried out", () => {
         ]),
       );
       const exported = await exportedMarks();
-      for (const x of ["said_first", "slot", "decided", "constant", "about_slot_again", "writing"])
-        expect([...exported, ...(before["log_content"] ?? [])]).toContain(m(x));
+      const found = [...exported, ...(before["log_content"] ?? [])];
+      for (const x of [
+        ...["said_first", "slot", "decided", "constant", "about_slot_again", "writing"],
+        ...["file_name", "file_origin", "file_excerpt", "op_name"],
+      ])
+        expect(found).toContain(m(x));
+      expect(found).toContain("2034-01");
 
       const d = await h.whole(m("slot"), { immediate: how === "immediately" });
       expect(d.error).toBeUndefined();
