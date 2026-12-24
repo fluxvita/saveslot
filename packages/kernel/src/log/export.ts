@@ -19,7 +19,9 @@
 // apply; with such a list the export format is 2.
 //
 // The event format (§8 `event_format`, §1.7): the lowest event format version covering every event
-// of the file, so that a kernel that cannot replay one of them refuses the file at its manifest.
+// of the file, so that a kernel that cannot replay one of them refuses the file at its manifest. A
+// file that holds an event of a whole-slot deletion says at least 4, though a lower version covers
+// those events: 0.4 and 0.5 replay them, but their deletion register cannot take them.
 
 import {
   canonicalize,
@@ -87,6 +89,12 @@ async function pendingDeletions(tx: ReadTx, upto: Seq): Promise<string[]> {
   return [...pending];
 }
 
+/**
+ * The least `event_format` of a file that holds an event of a whole-slot deletion (09 §8): the
+ * version 0.6.0 adds. Fixed, not `EVENT_FORMAT`: a later version does not raise it.
+ */
+const WHOLE_SLOT_EVENT_FORMAT = 4;
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -94,14 +102,15 @@ const isObj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !
  * The whole-slot deletions the manifest lists (09 §8 `slot_deletions`), ascending by confirmation:
  * each executed by `upto`; each pending (neither executed nor cancelled by `upto`) when this file
  * writes at least one block of its slot as a placeholder, which it does only without
- * `include_pending_deletion`.
+ * `include_pending_deletion`. `inFile`: whether the file holds an event of a whole-slot deletion
+ * (its confirmation, cancellation or tombstone), listed or not.
  */
 async function slotDeletions(
   tx: ReadTx,
   after: Seq,
   upto: Seq,
   included: boolean,
-): Promise<ExportSlotDeletion[]> {
+): Promise<{ readonly listed: ExportSlotDeletion[]; readonly inFile: boolean }> {
   const r = await tx.query<{
     seq: unknown;
     type: string;
@@ -117,6 +126,7 @@ async function slotDeletions(
   const confirmed = new Map<string, { seq: Seq; slot: string; upto: Seq }>();
   const executed = new Map<string, Seq>();
   const cancelled = new Set<string>();
+  let inFile = false;
   for (const row of r.rows) {
     const t = row.body === null ? undefined : decodeCanonical(row.body);
     if (!isObj(t) || typeof t["deletion"] !== "string") continue;
@@ -127,7 +137,8 @@ async function slotDeletions(
     } else if (confirmed.has(id)) {
       if (row.type === "deletion.executed") executed.set(id, n(row.seq));
       if (row.type === "deletion.cancelled") cancelled.add(id);
-    }
+    } else continue;
+    if (n(row.seq) > after) inFile = true;
   }
   const out: ExportSlotDeletion[] = [];
   for (const [deletion, c] of confirmed) {
@@ -146,7 +157,7 @@ async function slotDeletions(
     )
       out.push({ ...common, state: "pending" });
   }
-  return out;
+  return { listed: out, inFile };
 }
 
 /**
@@ -162,7 +173,8 @@ async function writesPlaceholder(
   after: Seq,
   upto: Seq,
 ): Promise<boolean> {
-  let at = { seq: after, path: "" };
+  // After the whole of event `after`, whose blocks the segment before this one holds.
+  let at = { seq: after + 1, path: "" };
   for (;;) {
     const r = await tx.query<{ seq: unknown; type: string; path: string }>(
       `SELECT c.seq, e.type, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
@@ -185,11 +197,12 @@ const LATER_TYPES = [...new Set(EVENT_FORMAT_VERSIONS.slice(1).flatMap((a) => Ob
 
 /**
  * The lowest event format version covering every event after `after` up to `upto` (09 §8
- * `event_format`, §1.7): the highest version any of them belongs to, 1 for none. Read in batches,
- * the headers of the types a later version adds a `v` of only, until the highest version is found.
+ * `event_format`, §1.7): the highest version any of them belongs to, `least` for none. Read in
+ * batches, the headers of the types a later version adds a `v` of only, until the highest version is
+ * found.
  */
-async function coveringVersion(tx: ReadTx, after: Seq, upto: Seq): Promise<number> {
-  let covering = 1;
+async function coveringVersion(tx: ReadTx, after: Seq, upto: Seq, least: number): Promise<number> {
+  let covering = least;
   let at = after;
   while (covering < EVENT_FORMAT) {
     const r = await tx.query<{ seq: unknown; type: string; header: string }>(
@@ -281,12 +294,12 @@ export async function exportStart(tx: ReadTx, params: ExportParams): Promise<Exp
   const uptoHash = last.rows[0]?.header_hash;
   if (uptoHash === undefined) throw new ExportError("corrupt_log", "the log's end has no header");
 
-  const slots = await slotDeletions(tx, after, upto, included);
+  const { listed: slots, inFile } = await slotDeletions(tx, after, upto, included);
   const manifest = {
     saveslot_export: slots.length > 0 ? 2 : 1,
     ...(slots.length > 0 ? { slot_deletions: slots } : {}),
     tenant_id: tenantId,
-    event_format: await coveringVersion(tx, after, upto),
+    event_format: await coveringVersion(tx, after, upto, inFile ? WHOLE_SLOT_EVENT_FORMAT : 1),
     restore_count: restoreCount,
     ...(after > 0 ? { after } : {}),
     upto,

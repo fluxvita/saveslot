@@ -395,8 +395,10 @@ jobs:
       #   format 5 to 6);
       # - 0.4.3 (packages/daemon/src/previous-release-0.4.test.ts): the stop-all upgrade from 0.4
       #   to the version that adds Artifacts (control format 4 to 5 both ways, storage format 6
-      #   to 7, the event format version 3 of an export).
-      SAVESLOT_TEST_PREVIOUS_VERSIONS: 0.3.0 0.4.3
+      #   to 7, the event format version 3 of an export);
+      # - 0.5.3 (packages/store-pglite/src/export-whole-slot-format.test.ts): an export with a
+      #   whole slot's deletion, refused by 0.5 at its manifest.
+      SAVESLOT_TEST_PREVIOUS_VERSIONS: 0.3.0 0.4.3 0.5.3
       SAVESLOT_TEST_PREVIOUS_REQUIRED: "1"
       PGDG_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
     steps:
