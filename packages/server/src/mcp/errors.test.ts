@@ -145,7 +145,7 @@ describe("refusals as text: what the samples do not show", () => {
         ...(deletions === undefined ? {} : { deletions }),
       });
     expect(say(["pi_D3X7T10N0000AAAA"]).split("\n").at(-1)).toBe(
-      "Nothing was cancelled. Tell the user: the same record has later deletions still in their grace period. Cancelling it first (pending_resolve pi_D3X7T10N0000AAAA cancel) and then this one again may go through. It brings back what that one removed, to be deleted again if it should still go: do it only if the user asks.",
+      "Nothing was cancelled. Tell the user: later deletions touch the same records and are still in their grace period. Cancelling it first (pending_resolve pi_D3X7T10N0000AAAA cancel) and then this one again may go through. It brings back what that one removed, to be deleted again if it should still go: do it only if the user asks.",
     );
     expect(say(["pi_D3X7T10N0000BBBB", "pi_D3X7T10N0000AAAA"])).toContain(
       "(pending_resolve pi_D3X7T10N0000BBBB cancel, then pending_resolve pi_D3X7T10N0000AAAA cancel)",

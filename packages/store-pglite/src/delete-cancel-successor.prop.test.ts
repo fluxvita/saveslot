@@ -159,6 +159,72 @@ describe("a refused cancellation naming the row's later pending deletions (07-sc
   });
 });
 
+describe("deletions over two rows, a refused cancellation naming those to cancel first (07-scope-v1 «Cancellations in this version»)", () => {
+  const TEXTS = ["three", "five", "nine early", "nine wide"].flatMap((t) => [t, `${t} #2`]);
+  const over = fc.record({
+    // Three or four deletions, each of one source of each row or of one of the two.
+    texts: fc.shuffledSubarray(TEXTS, { minLength: 6, maxLength: 8 }),
+    sizes: fc.array(fc.constantFrom(1, 2, 2), { minLength: 3, maxLength: 4 }),
+    order: fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+  });
+  it("cancelling these in the order given, the last confirmed first, each goes through and then the refused one", async () => {
+    let named = 0;
+    let past = 0;
+    await fc.assert(
+      fc.asyncProperty(over, async ({ texts, sizes, order }) => {
+        await h.reset();
+        await h.history(false);
+        await h.history(false, false, " #2");
+        const pool = [...texts];
+        const ds: { id: string; rows: Set<boolean> }[] = [];
+        for (const n of sizes) {
+          const of = pool.splice(0, n);
+          if (of.length === 0) break;
+          const { id } = await h.deleteAll(of, `D${ds.length + 1}`);
+          ds.push({ id, rows: new Set(of.map((t) => t.endsWith("#2"))) });
+        }
+        const at = (id: string) => ds.findIndex((d) => d.id === id);
+        const pending = new Set(ds.map((d) => d.id));
+        for (const k of order) {
+          const d = ds[k % ds.length] as (typeof ds)[number];
+          if (!pending.has(d.id)) continue;
+          const e = await h.refused(d.id);
+          if (e === undefined) {
+            pending.delete(d.id);
+            continue;
+          }
+          const first = e.detail?.deletions as string[] | undefined;
+          if (first === undefined) continue;
+          named++;
+          if (first.some((x) => [...(ds[at(x)]?.rows ?? [])].every((r) => !d.rows.has(r)))) past++;
+          const where = { texts, sizes, order, k };
+          expect({ where, first: first.map(at) }).toEqual({
+            where,
+            first: [...new Set(first.map(at))].sort((a, b) => b - a),
+          });
+          for (const x of [...first, d.id]) {
+            const r = await h.refused(x);
+            expect({ where, x: at(x), refused: r?.detail?.kind ?? r?.message }).toEqual({
+              where,
+              x: at(x),
+              refused: undefined,
+            });
+            pending.delete(x);
+          }
+        }
+        expect(await h.replaysTheSame()).toEqual([]);
+      }),
+      { numRuns: RUNS, ...(SEED !== undefined ? { seed: SEED } : {}) },
+    );
+    if (process.env["PROP_OUTCOMES"] !== undefined)
+      appendFileSync(
+        process.env["PROP_OUTCOMES"],
+        `${JSON.stringify({ seed: SEED, named, past })}\n`,
+      );
+    expect(named).toBeGreaterThan(0);
+  });
+});
+
 describe("cancellations in a random order and a restore from a random backup", () => {
   it("restores what live did, in the registry's order where that is accepted, with the same events, and is never refused", async () => {
     await fc.assert(
