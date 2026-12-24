@@ -160,7 +160,7 @@ describe("a sql result over the budget", () => {
     expect(text).not.toContain(CURSOR);
     expect(text).toContain(`Showing the first ${shown} rows${CUT}; there are more.`);
     expect(text).toContain(
-      "; for the latest first, ORDER BY the date DESC with a condition on it.",
+      "; for the latest first, ORDER BY a time column DESC with a condition on it.",
     );
   });
 
