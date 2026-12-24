@@ -174,6 +174,14 @@ export function ParamsBar({
           // The range shown may still be one of those: the list then says its dates, not the name
           // of another range, and each range it offers can be chosen.
           const unknownSelected = !isCustomSelected && !isDateRangePreset(selectValue);
+          // Its only name, so with the years when it is over two; none while the evaluation shown
+          // is still of the range before.
+          const unknownDates =
+            resolved?.kind !== "date_range" || resolved.preset !== selectValue
+              ? "—"
+              : resolved.from.slice(0, 4) === resolved.to.slice(0, 4)
+                ? resolvedDates
+                : `${resolved.from} – ${resolved.to}`;
 
           return (
             <div key={key} className="wv-param-chip">
@@ -216,7 +224,7 @@ export function ParamsBar({
                 >
                   {unknownSelected && (
                     <option value={selectValue} disabled>
-                      {resolvedDates ?? "—"}
+                      {unknownDates}
                     </option>
                   )}
                   {offeredPresets.map((p) => (
@@ -294,7 +302,7 @@ export function ParamsBar({
                     <span className="td-bad">{draftCustom.error}</span>
                   )}
                 </span>
-              ) : resolvedDates !== undefined ? (
+              ) : resolvedDates !== undefined && !unknownSelected ? (
                 <span className="wv-param-dates num">{resolvedDates}</span>
               ) : null}
             </div>

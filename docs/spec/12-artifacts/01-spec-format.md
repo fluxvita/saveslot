@@ -175,6 +175,7 @@ A successful save may carry them; they do not stop the save. They are added to t
 - **When a renderer, showing an Artifact, meets something it does not know** (saved or given by a newer version), it shows it as below; where only one place is affected, the rest renders as usual:
   - A key it does not know: ignored. This is for display only; validation on saving still refuses unknown keys (§6).
   - An enumeration value it does not know (a new value of a known key): where it decides a block's kind or how the block is drawn, that block shows "Update required"; elsewhere the key is treated as not written.
+  - A date range preset it does not know: not offered in the parameter bar; when it is the range shown, the bar gives its start and end dates in place of a name, and an evaluation made for another parameter's change is sent it unchanged.
   - A kind of parameter it does not know: the parameter bar shows its `label`, not its value, and it cannot be changed; an evaluation leaves its value out, and the service takes the default.
   - A query state in the evaluation result it does not know: the blocks that reference the query show "This value needs an update to be shown"; a cell encoding it does not know: that cell shows the same sentence.
   - A `spec_version` newer than the renderer knows: the whole Artifact shows only "Update required", and no block is drawn.
