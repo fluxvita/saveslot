@@ -955,7 +955,7 @@ async function readDeletion(
   const rows: DeletionRow[] = [];
   const listed = new Set<string>();
   // A cancellation: the restatements the other pending deletions list are read no more, so what an
-  // item was last given is the last one still readable (09 §5.9 «Which items to restate» 1). One
+  // item was last given is the last one still readable (09 §5.9 «Which items are restated» 1). One
   // of an item another deletion took away since is among them: it does not put the item back.
   if (cancel !== undefined) {
     const pend = await tx.query<{ seq: unknown; path: string }>(
