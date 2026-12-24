@@ -97,6 +97,28 @@ describe("formatValue & formatValueParts", () => {
   });
 });
 
+describe("an instant in a column of type unknown (03-data-model/11-restricted-sql «The type of a result column»)", () => {
+  const at = "2026-12-18T06:59:04.000Z";
+  const col = { name: "event_time", type: "unknown" } as const;
+  const zone = { timeZone: "Asia/Singapore" };
+
+  it("is shown as a time in the reader's zone, with its year, not as its UTC text", () => {
+    expect(formatValue(at, col, { locale: "en", ...zone })).toBe("Dec 18, 2026, 14:59");
+    expect(formatValue(at, col, { locale: "zh-CN", ...zone })).toBe("2026年12月18日 14:59");
+    // The day is the reader's; midnight is 00:00.
+    expect(formatValue("2026-12-18T16:00:00Z", col, { locale: "en", ...zone })).toBe(
+      "Dec 19, 2026, 00:00",
+    );
+  });
+
+  it("anything else in such a column, and an instant in a text column, stays as it is", () => {
+    for (const text of ["2026-12-18", "2026-12-18T06:59", "at 2026-12-18T06:59:04Z", "tea", ""])
+      expect(formatValue(text, col, { locale: "en", ...zone })).toBe(text);
+    expect(formatValue(null, col, { locale: "en" })).toBe("No record yet");
+    expect(formatValue(at, { name: "note", type: "text" }, { locale: "en", ...zone })).toBe(at);
+  });
+});
+
 describe("normalizeMarks (strict #607 alignment) & multi-query merging", () => {
   it("handles InputMarks + possibly_affected + partially_deleted", () => {
     const norm = normalizeMarks({

@@ -16,6 +16,7 @@ import {
   formatValue,
   getStrings,
   hasCrossYearDates,
+  isUnknownInstant,
   toLocalDateKey,
   type ViewerLocale,
 } from "../i18n.ts";
@@ -724,6 +725,12 @@ export function BoardBlockView({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
+  /** A card's title or meta: the value as it is, an instant as a time. */
+  const cardText = (r: QueryRow, column: string, none: string): string => {
+    const raw = r[column];
+    const col = colMap.get(column);
+    return isUnknownInstant(raw, col) ? formatValue(raw, col, { locale }) : String(raw ?? none);
+  };
   const declared = Array.isArray(block.groups) ? block.groups : [];
   const seen = new Set<string>(declared);
   const groups = [...declared];
@@ -778,7 +785,7 @@ export function BoardBlockView({
                 <div className="ss-empty-compact is-centered">{s.noRecords}</div>
               ) : (
                 visible.map((r) => {
-                  const titleText = String(r[block.title_column] ?? "—");
+                  const titleText = cardText(r, block.title_column, "—");
                   const valText =
                     block.value_column !== undefined
                       ? formatValue(r[block.value_column], colMap.get(block.value_column), {
@@ -786,7 +793,7 @@ export function BoardBlockView({
                         })
                       : "";
                   const metaText =
-                    block.meta_column !== undefined ? String(r[block.meta_column] ?? "") : "";
+                    block.meta_column !== undefined ? cardText(r, block.meta_column, "") : "";
                   const hasVal = valText !== "";
                   const hasMeta = metaText !== "";
 
