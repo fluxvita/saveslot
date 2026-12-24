@@ -1,0 +1,216 @@
+// The days a write stated are nowhere in the log once every deletion is carried out (09-event-format
+// §3.5, §5.9 `results/<k>/existence`: its `deps` are the revokes that left the gaps and the
+// contributions that cut them short), on a state table where another deletion was confirmed first.
+// Which fields decide where the entity exists differs by table: a required one, a required one with
+// a constant for the rows written before it, or any field where none is required. Fictional names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  exportLog,
+  previewDeletion,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const T = 120_000;
+const TENANT = `tn_${"4".repeat(26)}`;
+const table = (name: string, x: Record<string, unknown>) => ({
+  name,
+  kind: "base",
+  description: "a plan over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "x", type: "text", description: "one line", ...x },
+    { name: "y", type: "text", description: "another line" },
+  ],
+});
+const TABLES = [
+  table("none_required", {}),
+  table("one_required", { required: true }),
+  table("required_with_constant", {}),
+];
+/** The last table's field made required, with a constant for the rows written before it was. */
+const REQUIRED_LATER = [
+  ...TABLES.slice(0, 2),
+  table("required_with_constant", { required: true, backfill: { const: "none" } }),
+];
+
+let s: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+let n = 0;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: `u_${"1".repeat(26)}`,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-10T08:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+beforeAll(async () => {
+  s = await openReusable("saveslot-delete-days-left-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-delete-days-left-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: TABLES },
+  });
+  const d: Any = await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: 1, timezone: "UTC", tables: REQUIRED_LATER },
+  });
+  if (d.outcome === "pending")
+    await resolve(s.store, ctx(), {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    } as never);
+}, T);
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const DAYS = { P: ["2026-03-12", "2026-03-16"], Y: ["2026-09-05", "2026-09-15"] } as const;
+type Name = keyof typeof DAYS;
+
+/** Every block with one of `days`, as `<event type> <path>`. */
+const blocksWith = (days: readonly string[]) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query<{ type: string; path: string; body: string }>(
+        `SELECT e.type, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE c.body IS NOT NULL ORDER BY c.seq, c.path`,
+      )
+    ).rows
+      .filter((r) => days.some((d) => r.body.includes(d)))
+      .map((r) => `${r.type} ${r.path}`),
+  );
+const exported = async () => {
+  const lines: string[] = [];
+  await exportLog(s.store, ctx(), {}, async (l) => {
+    lines.push(typeof l === "string" ? l : JSON.stringify(l));
+  });
+  return lines.join("\n");
+};
+
+/** What P does: a write apart from the first one's stretch, one cut out of it, or a revoke. */
+const WHAT: Record<string, { first: string; op: Record<string, unknown>; set?: unknown }> = {
+  "a write of the other field before the entity's first day": {
+    first: "2026-05-01",
+    op: { intent: "update" },
+    set: { y: "P" },
+  },
+  "a write before the entity's first day": { first: "2026-05-01", op: { intent: "update" } },
+  "a write inside its stretch": { first: "2026-01-01", op: { intent: "update" } },
+  "a revoke inside its stretch": { first: "2026-01-01", op: { intent: "revoke" } },
+};
+
+describe.each(TABLES.map((t) => t.name))("%s", (name) => {
+  for (const [what, { first, op, set: only }] of Object.entries(WHAT)) {
+    // Without the required field, a write where the entity has no value is refused.
+    if (only !== undefined && name !== "none_required") continue;
+    for (const steps of [
+      ["-P", "!P"],
+      ["-Y", "-P", "!Y", "!P"],
+      ["-Y", "-P", "!P", "!Y"],
+      ["-P", "-Y", "!P", "!Y"],
+      ["-Y", "+Y", "-P", "!P"],
+      ["-P", "+P", "-Y", "-P", "!Y", "!P"],
+    ])
+      it(
+        `${what}: ${steps.join(" ")}`,
+        async () => {
+          const words = (x: string, o: Record<string, unknown>) =>
+            write(s.store, ctx(), {
+              sv: 2,
+              evidence: [{ kind: "user_message", text: `${x}-WORDS` }],
+              idempotency_key: `k-${++n}`,
+              ops: [{ table: name, ...o }],
+            }) as Promise<Any>;
+          const a = await words("A", { intent: "insert", valid_from: first, set: { x: "a" } });
+          const entity = a.ops[0].target.entity as string;
+          let ver = a.ops[0].ver;
+          for (const x of ["P", "Y"] as const) {
+            const [valid_from, valid_to] = DAYS[x];
+            const o = x === "P" ? op : { intent: "update" };
+            const set =
+              o["intent"] === "revoke"
+                ? {}
+                : { set: x === "P" && only !== undefined ? only : { x, y: x } };
+            const r = await words(x, { ...o, ...set, entity, ver, valid_from, valid_to });
+            ver = r.ops[0].ver ?? ver;
+          }
+          expect(await blocksWith(DAYS.P)).not.toEqual([]);
+          const ids: Record<string, string> = {};
+          const out = new Set<Name>();
+          for (const step of steps) {
+            const x = step[1] as Name;
+            const id = ids[x] as string;
+            if (step[0] === "-") {
+              const source = await s.store.read(
+                async (tx) =>
+                  (
+                    await tx.query<{ source_id: string }>(
+                      `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
+                       WHERE c.path = 'text' AND c.body LIKE $1`,
+                      [`%${x}-WORDS%`],
+                    )
+                  ).rows[0]?.source_id as string,
+              );
+              const { binding } = await previewDeletion(s.store, { sources: [source] });
+              const d = (await confirmDeletion(s.store, anchor, ctx(), {
+                binding,
+                handle: `dc_${++n}`,
+              })) as Any;
+              ids[x] = d.deletion.id;
+            } else if (step[0] === "+") {
+              await cancelDeletion(s.store, anchor, ctx() as never, {
+                id,
+                request: { content: JSON.stringify({ id, decision: "cancel" }) },
+              });
+            } else {
+              await executeDeletion(s.store, anchor, {
+                tenant: TENANT as never,
+                id,
+                now: ctx().now,
+              });
+              out.add(x);
+            }
+          }
+          const file = await exported();
+          for (const x of out)
+            expect({
+              deleted: x,
+              blocks: await blocksWith(DAYS[x]),
+              exported: DAYS[x].filter((d) => file.includes(d)),
+            }).toEqual({ deleted: x, blocks: [], exported: [] });
+        },
+        T,
+      );
+  }
+});
