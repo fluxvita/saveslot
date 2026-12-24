@@ -43,11 +43,14 @@ let root: string;
 let store: TenantStore;
 let anchor: AnchorStore;
 let cursors: CursorKeys;
+/** Local mode: what a preview says of the next start (`local_deferred`). */
+let local: boolean;
 
 const served = (): ServedTenant => ({
   tenant: TENANT,
   store,
   anchor,
+  ...(local ? { local: true } : {}),
   connections: {
     issue: async () => {
       throw new Error("not here");
@@ -71,6 +74,7 @@ const later = (ms: number) => new Date(Date.parse(START) + ms).toISOString();
 const graceFrom = (now: string) => new Date(Date.parse(now) + GRACE_MS).toISOString();
 
 beforeEach(async () => {
+  local = false;
   root = mkdtempSync(join(tmpdir(), "saveslot-deletion-preview-grace-"));
   store = await testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
   anchor = scratchAnchorStore();
@@ -221,10 +225,16 @@ describe("preview_outdated: what it carries, as 04-contract-types §9 and `Error
     expectTypeOf<ErrorDetails["confirm_expires_at"]>().toEqualTypeOf<string | undefined>();
   });
 
-  for (const kind of ["privacy", "slot"] as const)
+  for (const [kind, mode] of [
+    ["privacy", "a server's"],
+    ["privacy", "local"],
+    ["slot", "a server's"],
+    ["slot", "local"],
+  ] as const)
     it(
-      `${kind}: the new preview without its handle, the new handle beside it, which confirms`,
+      `${kind}, ${mode} tenant: the new preview without its handle, the new handle beside it, which confirms`,
       async () => {
+        local = mode === "local";
         const w = await add("7", "it was 7");
         const slot = (await run("catalog", {}, next())).slots[0].slot_id as string;
         const params =
@@ -252,6 +262,7 @@ describe("preview_outdated: what it carries, as 04-contract-types §9 and `Error
           expect(Object.keys(d).sort()).toEqual(["confirm", "confirm_expires_at", "preview"]);
           expect(d.confirm).toMatch(/^dc_/);
           expect(d.confirm).not.toBe(first.confirm);
+          expect((d.preview as Any).local_deferred).toBe(local ? true : undefined);
           expect(Date.parse(d.confirm_expires_at as string)).toBeGreaterThan(Date.parse(later(at)));
           // Every other field of a preview's result, and no handle.
           expect(Object.keys(d.preview as object).sort()).toEqual(

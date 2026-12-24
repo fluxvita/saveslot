@@ -467,7 +467,12 @@ function previewOf(
   };
 }
 
-async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome> {
+/** The preview `plan` gives, with local mode's note where `local`, and what its handle binds. */
+async function outcomeOf(
+  tx: ReadTx,
+  plan: DeletionPlan,
+  local: boolean | undefined,
+): Promise<PreviewOutcome> {
   // The result names the slot as every result does (04-contract-types `DeletionPreviewResult`);
   // the binding keeps its ID.
   const name = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name;
@@ -477,14 +482,17 @@ async function outcomeOf(tx: ReadTx, plan: DeletionPlan): Promise<PreviewOutcome
     });
   }
   return {
-    preview: {
-      ...previewOf(
-        plan,
-        await writersOf(tx, [...impactOps(plan.items), ...removesOthersOps(plan)]),
-        await notDeletedOf(tx, plan.sourceIds),
-      ),
-      slot: name,
-    },
+    preview: withLocal(
+      {
+        ...previewOf(
+          plan,
+          await writersOf(tx, [...impactOps(plan.items), ...removesOthersOps(plan)]),
+          await notDeletedOf(tx, plan.sourceIds),
+        ),
+        slot: name,
+      },
+      local,
+    ),
     binding: {
       deletion: `pi_${randomCrockford(16)}`,
       slot: plan.slot,
@@ -502,7 +510,7 @@ export async function previewDeletion(
   params: { readonly sources: readonly string[] },
   o: { readonly visibility?: Visibility; readonly local?: boolean } = {},
 ): Promise<PreviewOutcome> {
-  const out = await withPlan(store, async (tx, derive) =>
+  return withPlan(store, async (tx, derive) =>
     outcomeOf(
       tx,
       await derive(
@@ -511,9 +519,9 @@ export async function previewDeletion(
           ...(o.visibility !== undefined ? { visibility: o.visibility } : {}),
         }),
       ),
+      o.local,
     ),
   );
-  return { ...out, preview: withLocal(out.preview, o.local) };
 }
 
 /**
@@ -539,18 +547,6 @@ export async function repreviewDeletion(
     readonly visibility?: Visibility;
     /** Local mode (`local_deferred`). */
     readonly local?: boolean;
-  },
-): Promise<PreviewOutcome> {
-  const out = await repreviewIn(store, input);
-  return { ...out, preview: withLocal(out.preview, input.local) };
-}
-
-async function repreviewIn(
-  store: TenantStore,
-  input: {
-    readonly binding: DeletionBinding;
-    readonly expired?: boolean;
-    readonly visibility?: Visibility;
   },
 ): Promise<PreviewOutcome> {
   return withPlan(store, async (tx, derive) => {
@@ -586,7 +582,7 @@ async function repreviewIn(
         preview_refused: { code: e.code, ...(e.detail as Record<string, unknown>) },
       } as never);
     }
-    const now = await outcomeOf(tx, plan);
+    const now = await outcomeOf(tx, plan, input.local);
     if (plan.hash !== input.binding.hash || plan.slot !== input.binding.slot) {
       throw new WriteError("preview_outdated", "what the preview lists has changed", {
         preview: now.preview as unknown as JsonValue,
@@ -1116,7 +1112,7 @@ export async function confirmDeletion(
         });
       }
       if (plan.hash !== input.binding.hash || plan.slot !== input.binding.slot) {
-        const fresh = await outcomeOf(tx, plan);
+        const fresh = await outcomeOf(tx, plan, input.local);
         throw outdated({
           preview: fresh.preview as unknown as JsonValue,
           binding: fresh.binding as unknown as JsonValue,
