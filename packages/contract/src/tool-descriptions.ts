@@ -172,7 +172,7 @@ export const TOOL_DESCRIPTIONS = {
     returns: [
       "each table's kind (base: writable; derived: computed",
       { text: "; linked: from a provider", needs: "channel_list" },
-      ") and time (event, state or none), rows and time range, columns with their rules, and table rules.",
+      ") and time (event, state or none), rows and time range, columns with their rules (`2dp`: 2 decimal places), and table rules.",
     ],
   },
   slot_definition: {

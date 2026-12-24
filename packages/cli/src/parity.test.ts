@@ -267,3 +267,122 @@ describe("a source that produced more than the 50 listed (04-contract-types `Sou
     expect(mcp).toContain("58 more not listed");
   });
 });
+
+/**
+ * `slot describe` gives MCP's `slot_describe` text (06-cli §4.3), so beyond the facts above the two
+ * are compared line by line on a result with every part of the layout: a data profile of one row
+ * and its range, every column part, every table rule, a derived table's rule, a linked table and a
+ * state table. The boundaries differ by surface and are taken out first.
+ */
+describe("slot describe and slot_describe, line by line (06-cli §4.3)", () => {
+  const RESULT = {
+    level: "table",
+    tables: [
+      {
+        table: "health.runs",
+        slot: "health",
+        sv: 3,
+        timezone: "Asia/Shanghai",
+        kind: "base",
+        description: "each run",
+        aliases: ["jog", "跑步"],
+        label: { en: "Runs", "zh-CN": "跑步记录" },
+        time: { type: "event", field: "date" },
+        entity_key: ["date"],
+        external_key: ["source", "source_id"],
+        duplicate_keys: [["date", "distance"]],
+        together: [["source", "source_id"]],
+        fields: [
+          { name: "date", type: "date", description: "the day", required: true },
+          {
+            name: "distance",
+            type: "quantity",
+            unit: "km",
+            description: "how far",
+            required: true,
+            min: 0,
+            precision: { scale: 2, rounding: "half_even" },
+            aliases: ["km run"],
+            label: { en: "Distance" },
+          },
+          { name: "effort", type: "integer", description: "how hard", min: 1, max: 10 },
+          { name: "mood", type: "enum", values: ["good", "bad"], description: "mood" },
+          {
+            name: "shoe",
+            type: "ref",
+            ref: { table: "gear", target: "row" },
+            description: "shoe",
+          },
+          { name: "source", type: "text", description: "where from" },
+          { name: "source_id", type: "text", description: "its ID there" },
+        ],
+        profile: { rows: 1, time_range: { from: "2026-11-01", to: "2026-11-01" } },
+      },
+      {
+        table: "health.weekly_mileage",
+        slot: "health",
+        sv: 3,
+        timezone: "Asia/Shanghai",
+        kind: "derived",
+        description: "per week",
+        fields: [{ name: "total", type: "quantity", unit: "km", description: "the total" }],
+        rule: {
+          id: "weekly",
+          version: 1,
+          sql: "SELECT 1",
+          time_dependency: "bucketed",
+          depends_on: ["runs.distance"],
+        },
+        profile: { rows: 4 },
+      },
+      {
+        table: "health.steps",
+        slot: "health",
+        sv: 3,
+        timezone: "Asia/Shanghai",
+        kind: "linked",
+        description: "steps",
+        time: { type: "event", field: "date" },
+        fields: [{ name: "date", type: "date", description: "the day" }],
+        link: { provider: "channels", target: "watch/steps", facts: { rows: 132 } },
+      },
+      {
+        table: "plan.budgets",
+        slot: "plan",
+        sv: 2,
+        timezone: "UTC",
+        kind: "base",
+        description: "budgets",
+        time: { type: "state", granularity: "date" },
+        entity_key: ["category"],
+        fields: [
+          { name: "category", type: "text", description: "the category", required: true },
+          { name: "amount", type: "decimal", description: "how much", precision: { scale: 2 } },
+        ],
+        profile: { rows: 30, time_range: { from: "2026-10-01" } },
+      },
+    ],
+  };
+  // MCP's first line says what its boundary tags are; the terminal has no such tags.
+  const lines = (text: string) =>
+    text
+      .replace(/<\/?untrusted-data-[0-9a-f]+>/g, "")
+      .replace(/[「」]/g, "")
+      .split("\n")
+      .filter((l) => !l.startsWith("The text inside the <untrusted-data-"));
+
+  it("says the same, line for line, a derived table's rule line also giving the rule", () => {
+    const cli = lines(render(catalogTables(structuredClone(RESULT) as never), terminal));
+    const mcp = lines(renderStrict("slot_describe", structuredClone(RESULT) as never, NOW));
+    // What differs on purpose: the command line's rule line also gives how it depends on time
+    // and the rule's original text (06-cli §4.3).
+    const rule = "  rule weekly v1 · depends on runs.distance";
+    expect(mcp).toContain(rule);
+    expect(cli).toContain("  rule weekly v1 (bucketed) · depends on runs.distance: SELECT 1");
+    expect(
+      cli.map((l) =>
+        l === "  rule weekly v1 (bucketed) · depends on runs.distance: SELECT 1" ? rule : l,
+      ),
+    ).toEqual(mcp);
+  });
+});

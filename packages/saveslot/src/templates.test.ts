@@ -179,7 +179,7 @@ describe("the templates, end to end", () => {
       "  distance | quantity 「km」 6dp | required, ≥ 「0」 | 「距离」 · label: 「en Distance, zh-CN 距离」",
     );
     expect(lines).toContain("  duplicate keys: date + distance");
-    expect(lines.some((l) => l.startsWith("Table weekly_mileage (derived, read-only) · "))).toBe(
+    expect(lines.some((l) => l.startsWith("Table weekly_mileage (derived · read-only) · "))).toBe(
       true,
     );
     expect(
