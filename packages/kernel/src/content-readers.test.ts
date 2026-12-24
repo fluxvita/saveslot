@@ -355,7 +355,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       },
     },
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
-    "write/premises.ts": { why: META, readers: { reasonOf: 1 } },
+    "write/premises.ts": { why: META, readers: { premisesStand: 1, reasonOf: 1 } },
     "write/reads.ts": {
       why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot`,
       readers: { readSlots: 1, eventsAt: 1, rowEvents: 1, svFromWrite: 1, deletionChanges: 2 },
