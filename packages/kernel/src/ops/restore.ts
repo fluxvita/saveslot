@@ -41,6 +41,7 @@ import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
   heldBeforehand,
+  type PositionsPassedOver,
   RestoreDeletionsError,
   reapplyDeletions,
   refusedRows,
@@ -121,6 +122,12 @@ export interface RestoreInput {
    * must be idempotent.
    */
   readonly revokedCleanup?: (connections: readonly string[]) => Promise<void>;
+  /**
+   * Told, before anything is written, of the deletions some of whose positions in the register are
+   * not looked at, the restored log having a part of their source data only (03-deletion, the check
+   * for content held). IDs and counts, for the host to log.
+   */
+  readonly onPositionsPassedOver?: (deletions: readonly PositionsPassedOver[]) => void;
   /** For tests: the IDs a new restore takes. */
   readonly ids?: { readonly restore?: RestoreId; readonly node?: NodeId };
 }
@@ -229,7 +236,8 @@ async function runFlow(
       stop.kind,
     );
   }
-  const held = await heldBeforehand({ ...o, asOf });
+  const passedOver: PositionsPassedOver[] = [];
+  const held = await heldBeforehand({ ...o, asOf, onPassedOver: (p) => passedOver.push(p) });
   if (held.length > 0) {
     throw new RestoreError(
       "positions_not_cleared",
@@ -291,6 +299,7 @@ async function runFlow(
   }
   // Step 1. A marker already set is left as it is: `beginRestore` returns the anchor unchanged
   // then, so the restore count is raised once for a restore however often it is taken up.
+  if (passedOver.length > 0) o.onPositionsPassedOver?.(passedOver);
   progress.beforeWriting = false;
   const a = await o.anchor.beginRestore(o.tenant, restore);
 

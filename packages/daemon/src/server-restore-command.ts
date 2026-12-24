@@ -178,6 +178,14 @@ async function restoreHeld(
       now: (io.now ?? (() => new Date().toISOString()))(),
       ...(oauth === undefined ? {} : { oauth }),
       ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
+      onPositionsPassedOver: (deletions) => {
+        for (const d of deletions)
+          logLine(io)("restore_positions_not_checked", {
+            tenant,
+            deletion: d.deletion,
+            positions: String(d.positions),
+          });
+      },
       onAppStorage: (app) => logLine(io)("app_storage_layer", layerFields(tenant, app)),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));

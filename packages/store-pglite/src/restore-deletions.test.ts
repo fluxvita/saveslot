@@ -2147,6 +2147,149 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     LONG,
   );
 
+  describe("a backup with a part of the deletion's source data and its confirmation of that part", () => {
+    /**
+     * As above: `first` and `other` deleted on one timeline, carried out on `newer`, which has `first`
+     * and another sentence under the `seq` of `other`; a backup taken there after that. Then the other
+     * timeline's backup restored: the register has its positions.
+     */
+    async function partly() {
+      const first = await said("lunch was 45");
+      const older = await backup();
+      const kept = await saidOn(live.store, ["lunch was 12", "with soup"]);
+      const newer = await backup();
+      const on = await putBack(older, true);
+      await restore(on, anchor, NOW as never);
+      const [other] = (await saidOn(on, ["lunch was 99"])) as [string];
+      await saidOn(on, ["lunch was 80"]);
+      const withOther = await backup(on);
+      const d = await confirmed([first, other], on);
+      const told: unknown[] = [];
+      const run = (store: TenantStore) =>
+        restoreTenant({
+          store,
+          anchor,
+          tenant: TENANT,
+          now: LATER,
+          onPositionsPassedOver: (x) => told.push(...x),
+        });
+      const store = await putBack(newer, true);
+      await run(store);
+      const pending = await backup(store);
+      await quietOpen(store);
+      await runDueDeletions(store, anchor, { tenant: TENANT, now: LATER });
+      const made = await backup(store);
+      expect(made).toBeGreaterThan(pending);
+      await restoreAndOpen(await putBack(withOther, true));
+      const at = await seqOf(live.store, first);
+      return { first, kept, d, newer, pending, made, told, run, at };
+    }
+    /** A block of the restored log rewritten: a bad backup. */
+    const rewrite = (store: TenantStore, seq: number, path: string, body: unknown) =>
+      store.write(async (tx) => {
+        const r = await tx.query(
+          `UPDATE log_content SET body = $3, checksum = NULL, checksum_text = 'x', removed_by = NULL
+            WHERE seq = $1 AND path = $2 RETURNING seq`,
+          [seq, path, JSON.stringify(body)],
+        );
+        expect(r.rows).toHaveLength(1);
+      });
+    /** The confirmation the log has of `id`: its `seq` and its blocks. */
+    const confirmationIn = (store: TenantStore, id: string) =>
+      store.read(async (tx) => {
+        const r = await tx.query<{ seq: unknown; path: string; body: string }>(
+          `SELECT c.seq, c.path, c.body FROM log_content c JOIN deletions d ON d.confirmed_seq = c.seq
+            WHERE d.id = $1 AND c.path IN ('target', 'positions')`,
+          [id],
+        );
+        const of = (path: string) =>
+          JSON.parse(r.rows.find((x) => x.path === path)?.body as string) as never;
+        return {
+          seq: Number(r.rows[0]?.seq),
+          target: of("target") as { sources: number[] },
+          positions: of("positions") as { seq: number; path: string }[],
+        };
+      });
+    const refused = async (c: Awaited<ReturnType<typeof partly>>, store: TenantStore) => {
+      const before = await anchor.read(TENANT);
+      const told = c.told.length;
+      const e = await c.run(store).catch((x: unknown) => x);
+      expect(e).toMatchObject({
+        code: "positions_not_cleared",
+        deletions: [c.d.deletion],
+        beforeWriting: true,
+      });
+      expect(await anchor.read(TENANT)).toEqual(before);
+      // Refused: nothing was passed over in a restore made.
+      expect(c.told).toHaveLength(told);
+    };
+
+    it.each([
+      ["carried out there", "made", true],
+      ["confirmed there, not carried out", "pending", true],
+      // Its positions are worked out again from the log: nothing of the register's to pass over.
+      ["not confirmed there", "newer", false],
+    ] as const)(
+      "is restored, %s: the register's places for the rest are another's there; passed over: told of",
+      async (_, which, tells) => {
+        const c = await partly();
+        const told = c.told.length;
+        const back = await putBack(c[which], true);
+        await c.run(back);
+        await quietOpen(back);
+        expect(await holds(back, "lunch was 45")).toBe(false);
+        for (const k of c.kept) expect(await sourceState(back, k)).toBe("present");
+        expect(await holds(back, "with soup")).toBe(true);
+        expect(await lunches(back)).toEqual(["lunch was 12"]);
+        expect(c.told.slice(told)).toEqual(
+          tells ? [{ deletion: c.d.deletion, positions: expect.any(Number) }] : [],
+        );
+        expect(JSON.stringify(c.told)).not.toContain("lunch");
+        await replaysTheSame(back);
+      },
+      LONG,
+    );
+
+    it(
+      "is refused where a place its own confirmation lists holds content",
+      async () => {
+        const c = await partly();
+        const back = await putBack(c.made, true);
+        await rewrite(back, c.at, "text", "lunch was 45");
+        await refused(c, back);
+      },
+      LONG,
+    );
+
+    it(
+      "is refused where a place of the source data it has, which only the register lists, holds content",
+      async () => {
+        const c = await partly();
+        const back = await putBack(c.made, true);
+        const own = await confirmationIn(back, c.d.deletion);
+        const left = own.positions.filter((p) => p.seq !== c.at);
+        expect(left.length).toBeLessThan(own.positions.length);
+        await rewrite(back, own.seq, "positions", left);
+        await rewrite(back, c.at, "text", "lunch was 45");
+        await refused(c, back);
+      },
+      LONG,
+    );
+
+    it(
+      "is refused, all the register's places looked at, where its confirmation went by the seq alone and lists another's sentence",
+      async () => {
+        const c = await partly();
+        const back = await putBack(c.made, true);
+        const own = await confirmationIn(back, c.d.deletion);
+        expect(own.target.sources).toEqual([c.at]);
+        await rewrite(back, own.seq, "target", { ...own.target, sources: [...c.d.sources] });
+        await refused(c, back);
+      },
+      LONG,
+    );
+  });
+
   it(
     "a deletion made again over a part of its source data, another's under the seq of the rest: either timeline's backup is restored",
     async () => {
