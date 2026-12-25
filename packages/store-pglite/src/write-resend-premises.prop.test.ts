@@ -5,7 +5,13 @@
 // had seen by reading or by writing. The cases it must cover are fixed ones
 // (write-resend-premises.test.ts). `PROP_SEED` fixes the seed, `PROP_RUNS` the histories.
 
-import { createOpsContext, query, schemaDraft, write } from "@fluxvita/saveslot-kernel";
+import {
+  createOpsContext,
+  issueConnection,
+  query,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { type Any, DeletionHistory, TENANT } from "./testing/deletion-history.fixture.ts";
@@ -14,7 +20,7 @@ const RUNS = Number(process.env["PROP_RUNS"] ?? 20);
 const SEED = process.env["PROP_SEED"] !== undefined ? Number(process.env["PROP_SEED"]) : undefined;
 const h = new DeletionHistory();
 const ME = `u_${"2".repeat(26)}`;
-const OTHER = `u_${"3".repeat(26)}`;
+const OTHER = `ci_${"3".repeat(26)}` as const;
 const KEYS = ["food", "travel"] as const;
 type Key = (typeof KEYS)[number];
 
@@ -85,6 +91,13 @@ const seen = { sent: 0, replayed: 0, anew: 0, ownChange: 0, readAfter: 0 };
 async function run(steps: readonly Step[]): Promise<void> {
   await h.begin();
   try {
+    // Another writer: a connection, registered as any that writes.
+    await issueConnection(h.store, h.ctx() as never, {
+      id: OTHER,
+      name: "another agent",
+      scopes: ["saveslot.read", "saveslot.write"],
+      via: "token",
+    });
     await schemaDraft(h.store, h.ctx(), {
       document: {
         slot: "money",

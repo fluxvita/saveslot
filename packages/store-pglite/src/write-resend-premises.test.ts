@@ -8,6 +8,7 @@ import {
   createOpsContext,
   encode,
   flushReads,
+  issueConnection,
   query,
   schemaDraft,
   write,
@@ -28,12 +29,19 @@ beforeAll(() => h.open(), T);
 afterAll(() => h.close(), T);
 afterEach(() => h.end());
 
-const OTHER = `u_${"3".repeat(26)}`;
+const OTHER = `ci_${"3".repeat(26)}` as const;
 const FOOD = { table: "keyed", entity_key: { category: "food" } };
 const FROM = { valid_from: "2026-11-01" };
 
 beforeEach(async () => {
   await h.begin();
+  // Another writer: a connection, registered as any that writes.
+  await issueConnection(h.store, ctx() as never, {
+    id: OTHER,
+    name: "another agent",
+    scopes: ["saveslot.read", "saveslot.write"],
+    via: "token",
+  });
   await schemaDraft(h.store, h.ctx(), {
     document: {
       slot: "money",
