@@ -726,6 +726,42 @@ describe("a source's changes", () => {
     ]);
   });
 
+  // One batch deleting a row the user made and a row the sync made: the first is set aside, and
+  // the second is still revoked in the same write, at the version the sync wrote.
+  it("in one batch, set aside a row the user made and still revoke a row the sync made", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    expect(await rowsOf(`${slot}.sleep`)).toEqual([]);
+    await asUser("POST", "/v1/writes", {
+      ops: [
+        {
+          intent: "update",
+          table: `${slot}.sleep`,
+          external_key: { origin: sourceAccount, record_id: "n1" },
+          set: { minutes: 380 },
+        },
+      ],
+    });
+    await write(core, token, [nightOp("n1", { minutes: 400 }), nightOp("n2", { minutes: 300 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400", n2: "300" });
+    const n2 = (await rowsOf(`${slot}.sleep`)).find((r) => r.values["record_id"] === "n2");
+    revokes.length = 0;
+    await write(core, token, [revokeOp("n1"), revokeOp("n2")]);
+    await core.idle();
+    expect(revokes).toEqual([{ row: n2?.row, ver: n2?.ver }]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 0,
+      skipped: 1,
+      lastError: null,
+    });
+    expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+      ['["n1"]', "made_by_other"],
+    ]);
+  });
+
   // A sync after the user's correction answers with the row's current version, which already
   // has the correction in it: the deletion must still be revoked at a version before it.
   for (const [what, fields, change] of [
