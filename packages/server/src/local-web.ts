@@ -9,6 +9,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Api, handleApi } from "./api.ts";
+import { keepIdleConnections } from "./idle-connections.ts";
 import { requestTarget } from "./request-host.ts";
 import { sendWebError } from "./web.ts";
 import { serveWebFile, VIEWER_API_HEADERS, VIEWER_HEADERS } from "./web-files.ts";
@@ -99,7 +100,7 @@ export async function listenLocalViewer(o: {
       res.end();
     });
   };
-  const v4 = createServer(handler);
+  const v4 = keepIdleConnections(createServer(handler));
   await new Promise<void>((resolve, reject) => {
     v4.once("error", reject);
     v4.listen(0, "127.0.0.1", () => {
@@ -108,7 +109,7 @@ export async function listenLocalViewer(o: {
     });
   });
   const port = (v4.address() as { port: number }).port;
-  let v6: Server | undefined = createServer(handler);
+  let v6: Server | undefined = keepIdleConnections(createServer(handler));
   try {
     await new Promise<void>((resolve, reject) => {
       v6?.once("error", reject);
