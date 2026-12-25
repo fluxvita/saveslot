@@ -169,7 +169,8 @@ async function restoreHeld(
       throw e;
     },
   );
-  const backend = io.backend ?? cellBackend(config, logLine(io), io.formatUpgrade);
+  const warn = logLine(io);
+  const backend = io.backend ?? cellBackend(config, warn, io.formatUpgrade);
   try {
     const r = await restoreTenantFromBackup({
       control,
@@ -178,7 +179,15 @@ async function restoreHeld(
       now: (io.now ?? (() => new Date().toISOString()))(),
       ...(oauth === undefined ? {} : { oauth }),
       ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
-      onAppStorage: (app) => logLine(io)("app_storage_layer", layerFields(tenant, app)),
+      onPositionsPassedOver: (deletions) => {
+        for (const d of deletions)
+          warn("restore_positions_not_checked", {
+            tenant,
+            deletion: d.deletion,
+            positions: String(d.positions),
+          });
+      },
+      onAppStorage: (app) => warn("app_storage_layer", layerFields(tenant, app)),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));
     io.out(TEXTS.server.restored(tenant, r));
