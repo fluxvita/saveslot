@@ -5,6 +5,9 @@
 // entity, the second write's withdrawn, in the orders that leave the rows; four of 0.5.4 are longer
 // ones where the cancellation does not name the entity in its results, or left the version table
 // apart too: a cell naming the revoke, one closed and opened again for it, a gap cut in two by it.
+// Four more of 0.5.4: the leftover beside a stretch left without a value, or the only item the
+// entity has a stretch from; and, after it was left, a field added to the table, which leaves the
+// rows without cells of that field and the version table of before the switch wrong as well.
 // Fictional names.
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -126,7 +129,7 @@ async function carryOut(x: Sample) {
 }
 async function writeTo(table: string) {
   await write(s.store, ctx(), {
-    sv: 1,
+    sv: Number((await rowsOf("SELECT max(sv) AS sv FROM schema_versions"))[0].sv),
     evidence: [{ kind: "user_message", text: "a write after" }],
     idempotency_key: `after-${second}`,
     ops: [
@@ -160,7 +163,14 @@ describe.each(samples)("%s", (_, x) => {
       expect(await repairSources(s.store)).toEqual({ repaired: [], failed: [] });
       expect(await sources()).toEqual(once);
       await carryOut(x);
-      await writeTo(x.table);
+      expect(await mismatches()).toEqual([]);
+      // The write that created it deleted and carried out too, none of its values left: writes to it
+      // are refused on a store built from its log alone as well (07-scope).
+      if (x.name.startsWith("nothing but the leftover"))
+        await expect(writeTo(x.table)).rejects.toMatchObject({
+          detail: { reason: "not_implemented", kind: "executed_deletion_on_row" },
+        });
+      else await writeTo(x.table);
     },
     T,
   );
@@ -229,6 +239,43 @@ describe("one of them", () => {
         failed: 1,
       });
       expect(await sources()).toEqual(left);
+    },
+    T,
+  );
+
+  it(
+    "a value would be read again without the leftover: left as it is and reported",
+    async () => {
+      const beside = samples.find(([, y]) => y.name === "beside a stretch without a value");
+      const y = beside?.[1] as Sample;
+      await load(y);
+      const had = await read(y.table);
+      expect(had).toHaveLength(1);
+      // The leftover made to reach over the stretch with the value, in every table alike.
+      await s.store.write(async (tx) => {
+        await tx.query("UPDATE base_sources SET valid_to = NULL WHERE field_id = 'existence'");
+        await tx.query(
+          `DELETE FROM t_t2_v1__ver WHERE rec_to IS NULL AND field_id <> 'existence'
+             AND valid_from = $1`,
+          [had[0].valid_from],
+        );
+        await tx.query(
+          "UPDATE t_t2_v1__ver SET valid_to = NULL WHERE rec_to IS NULL AND field_id = 'existence'",
+        );
+        await tx.query("DELETE FROM t_t2_v1");
+      });
+      const all = async () => [
+        await sources(),
+        await rowsOf("SELECT to_jsonb(v) AS r FROM t_t2_v1__ver v ORDER BY 1"),
+        await read(y.table),
+      ];
+      const left = await all();
+      expect(left[2]).toEqual([]);
+      expect(await repairSources(s.store)).toEqual({
+        repaired: [],
+        failed: [{ id: await entity() }],
+      });
+      expect(await all()).toEqual(left);
     },
     T,
   );
