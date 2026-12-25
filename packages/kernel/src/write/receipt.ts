@@ -76,11 +76,15 @@ import { type EntityKeyText, keyFields, keyOf } from "./keys.ts";
 import { namedAsWritten } from "./named-as-written.ts";
 import { tableShape } from "./plan.ts";
 import { actorsOf, eventsAt, rowEvents } from "./reads.ts";
+import { erasedFor, NOTHING_TAKEN, type Taken, takenOf, takenWrites } from "./receipt-taken.ts";
 import type { StoredEvent } from "./record.ts";
 import { readRowRecords } from "./row-as-given.ts";
 import { recordsInShape } from "./switched.ts";
 
 export type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop";
+
+/** A key a part must have, which a deletion took (04-contract «A replay after a deletion»). */
+type TakenKey = "valid" | "item" | "effective" | "current_ver" | "previous" | "impact";
 
 /** A field's result as the receipt assembles it, every key optional; `fieldResult` checks it. */
 interface PartDraft {
@@ -112,7 +116,11 @@ interface PartDraft {
 
 type Previous = NonNullable<PartDraft["previous"]>;
 
-/** 04-contract-types §5.1 `FieldResult`: by its result, with what each result must give. */
+/**
+ * 04-contract-types §5.1 `FieldResult`: by its result, with what each result must give. A replayed
+ * receipt can lack keys typed here as given: those whose content a deletion took, with
+ * `deleted_content` in `omitted` (`fieldResult` lets no other through).
+ */
 export type FieldResult =
   | {
       readonly result: "applied";
@@ -159,11 +167,17 @@ const MUST: ReadonlyMap<string, readonly (keyof PartDraft)[]> = new Map([
 /**
  * A part as the contract has it. A candidate or awaiting part without what it must give, or a
  * state table's part (other than noop) without its interval, is the log and the receipt
- * disagreeing: an internal error, not a receipt with a hole in it.
+ * disagreeing: an internal error, not a receipt with a hole in it. But for the keys of `taken`: a
+ * deletion took their content since, and the caller says so in `omitted`.
  */
-function fieldResult(d: PartDraft, isState: boolean): FieldResult {
-  const missing = (MUST.get(d.result) ?? []).filter((k) => d[k] === undefined);
-  if (isState && d.result !== "noop" && d.valid === undefined) missing.push("valid");
+function fieldResult(
+  d: PartDraft,
+  isState: boolean,
+  taken: ReadonlySet<TakenKey> = new Set(),
+): FieldResult {
+  const must = [...(MUST.get(d.result) ?? [])];
+  if (isState && d.result !== "noop") must.push("valid");
+  const missing = must.filter((k) => d[k] === undefined && !taken.has(k as TakenKey));
   if (missing.length > 0) {
     throw new WriteError(
       "internal",
@@ -586,7 +600,7 @@ function givenBy(
   unit: readonly string[],
   part: Span | undefined,
   target: string,
-): { readonly op: OpNumber; readonly value: FieldValue } | undefined {
+): { readonly op: OpNumber; readonly value: FieldValue; readonly taken: boolean } | undefined {
   const pieces = part !== undefined ? piecesOver(table, cells, [part], unit) : [rowOf(cells, unit)];
   const giver = latestGiver(pieces);
   if (giver === undefined) return undefined;
@@ -596,11 +610,11 @@ function givenBy(
     piece === undefined || piece.revoked || piece.noValue || target === "existence"
       ? undefined
       : piece.cells.find((c) => c.field_id === target);
+  // Of a value a deletion took since (`rowCellsAt`, `withheld`): not given (`taken`).
+  const taken = piece?.cells.some((c) => c.withheld === true) === true;
   if (cell === undefined || cell.src_event === null || cell.src_field === null) {
-    return { op, value: null };
+    return { op, value: null, taken };
   }
-  // The value the cell holds, as the details read it: still there when the contribution's source
-  // is deleted later (the content block, not the version table, is what a deletion clears).
   const f = table.fields.find((x) => x.id === target);
   const value =
     f === undefined
@@ -609,7 +623,7 @@ function givenBy(
           f,
           selectOf(f).map((_, i) => cell[`c_${f.id}_${i}`]),
         );
-  return { op, value };
+  return { op, value, taken };
 }
 
 /** `ops/<i>/valid` (09 §5.7): how the caller gave the interval. */
@@ -632,6 +646,11 @@ interface RawValid {
  * (a no-op: the log keeps only its name); none at all without the raw interval (an undo, whose
  * interval comes from its write-backs; or the block deleted). "*" (existence) has no
  * `next_change`: a value of existence is not defined.
+ *
+ * On a replay, what a deletion took since is left out, and `took` told (04-contract «A replay
+ * after a deletion»): a field an interval of which cannot be read; the stretch at the end when its value or
+ * its lack of one came from a write taken (`writes`) or the version table is erased there; the
+ * stretches filled when the row before the op cannot be rebuilt as it was.
  */
 async function resolvedOf(
   tx: ReadTx,
@@ -647,9 +666,21 @@ async function resolvedOf(
     readonly byDate: boolean;
     /** This op created the entity (its `write.base` target): nothing was there to fill. */
     readonly created: boolean;
+    /** The paths of the op's `write.base` that cannot be read. */
+    readonly unread: ReadonlySet<string>;
+    /** The writes on the row a deletion took content of since (`takenWrites`). */
+    readonly writes: ReadonlySet<number>;
+    /** The version table is erased at the operation. */
+    readonly erased: boolean;
+    readonly took: () => void;
   },
 ): Promise<Record<string, ResolvedInterval> | undefined> {
   if (o.valid === undefined) return undefined;
+  const cut = new Set(
+    [...o.unread].flatMap(
+      (p) => /^(?:span|fields)\/(f\d+|existence)\/|^(existence)\//.exec(p)?.slice(1) ?? [],
+    ),
+  );
   const byTarget = new Map<string, { span: Span; applied: boolean }[]>();
   for (const [p, b] of Object.entries(o.blocks)) {
     const m = /^span\/(f\d+|existence)\/(\d+)$/.exec(p);
@@ -660,7 +691,7 @@ async function resolvedOf(
       seen_valid?: { from: string; to?: string };
     };
     const at = sp.valid ?? sp.seen_valid;
-    if (at === undefined) continue;
+    if (at === undefined || cut.has(target)) continue;
     const item = o.blocks[
       target === "existence" ? `existence/${m[2]}` : `fields/${target}/${m[2]}`
     ] as { status?: string } | undefined;
@@ -668,9 +699,15 @@ async function resolvedOf(
     xs.push({ span: spanIn(at), applied: item?.status === "applied" });
     byTarget.set(target, xs);
   }
+  if (cut.size > 0) o.took();
   if (byTarget.size === 0) return undefined;
-  const after = await rowCellsAt(tx, o.table, o.rowId, o.op);
-  const valuedBefore = o.created ? [] : await valuedBeforeSeq(tx, o.table, o.rowId, o.baseSeq);
+  const after = await rowCellsAt(tx, o.table, o.rowId, o.op, { withheld: o.writes.size > 0 });
+  // Not worked out from what a deletion left: a stretch it emptied would read as filled.
+  const before = [...o.writes].some((e) => e < o.baseSeq);
+  const applies = [...byTarget].some(([t, xs]) => t !== "existence" && xs.some((x) => x.applied));
+  if (before && applies && !o.created) o.took();
+  const valuedBefore =
+    o.created || before ? [] : await valuedBeforeSeq(tx, o.table, o.rowId, o.baseSeq);
   const out: Record<string, ResolvedInterval> = {};
   for (const [target, xs] of byTarget) {
     const from = xs.some((x) => x.span.from === null)
@@ -691,8 +728,11 @@ async function resolvedOf(
     // The stretch starting at the end, which the write left: at a default end there always is
     // one; at an end the caller gave, only when something is recorded from there on (a value, or
     // a revoke's hole), as the row stood right after this operation.
+    const atEnd = target !== "existence" && to !== null;
+    if (atEnd && o.erased) o.took();
     const recordedAfter =
       to !== null &&
+      !o.erased &&
       (o.valid.to.mode === "next_change" ||
         (o.valid.to.mode === "given" &&
           after.some(
@@ -701,23 +741,34 @@ async function resolvedOf(
           )));
     if (target !== "existence" && recordedAfter && to !== null) {
       const piece = piecesOver(o.table, after, [{ from: to, to: null }], [target])[0];
-      const cell =
-        piece === undefined || piece.revoked || piece.noValue
-          ? undefined
-          : piece.cells.find((c) => c.field_id === target);
-      const f = o.table.fields.find((x) => x.id === target);
-      const value =
-        cell === undefined || f === undefined
-          ? null
-          : decodeColumns(
-              f,
-              selectOf(f).map((_, i) => cell[`c_${f.id}_${i}`]),
-            );
-      next = { at: to, value: valueIn(value) };
+      const by = piece?.cells.filter((c) => c.field_id === target || c.field_id === "existence");
+      if (
+        by?.some(
+          (c) =>
+            c.withheld === true ||
+            (c.field_id === "existence" && o.writes.has(Number(c.src_event))),
+        )
+      ) {
+        o.took();
+      } else {
+        const cell =
+          piece === undefined || piece.revoked || piece.noValue
+            ? undefined
+            : piece.cells.find((c) => c.field_id === target);
+        const f = o.table.fields.find((x) => x.id === target);
+        const value =
+          cell === undefined || f === undefined
+            ? null
+            : decodeColumns(
+                f,
+                selectOf(f).map((_, i) => cell[`c_${f.id}_${i}`]),
+              );
+        next = { at: to, value: valueIn(value) };
+      }
     }
     const applied = xs.filter((x) => x.applied).map((x) => x.span);
     const filled: Span[] =
-      target === "existence" || applied.length === 0 || o.created
+      target === "existence" || applied.length === 0 || o.created || before
         ? []
         : minus(canonical(applied as readonly Span[] as IntervalSet), valuedBefore).map((h) => ({
             from: h.from,
@@ -863,6 +914,21 @@ export async function readReceipt(
   const itemIds = [
     ...new Set(itemEvents.map((e) => (e.blocks["target"] as { item: string }).item)),
   ];
+  // What deletions took since of what the receipt gives: left out, and told in `omitted`.
+  const taken: Taken = o.replayed
+    ? await takenOf(
+        tx,
+        op,
+        events.map((e) => e.header.seq as number),
+        itemIds,
+      )
+    : NOTHING_TAKEN;
+  let contentLeftOut = false;
+  let partLeftOut = false;
+  let outcomeLeftOut = false;
+  const took = () => {
+    contentLeftOut = true;
+  };
   // The items' entries as of this operation, read as the pending details read them.
   const entries = await itemEntries(tx, itemIds, op);
   // Every principal the receipt names, as of this operation (04-contract-types §1.6): the same
@@ -893,6 +959,10 @@ export async function readReceipt(
     if (t.type === "awaiting_confirmation") itemOf.set(`${t.origin_event}/awaiting`, t.item);
   }
 
+  const candidatesTaken = itemEvents.some((e) =>
+    [...taken.of(e.header.seq)].some((p) => p.startsWith("candidates/")),
+  );
+
   const later = bases.flatMap((b) => {
     const rv = b.blocks["revert"] as { items: { event: number; later?: true }[] } | undefined;
     return (rv?.items ?? []).filter((x) => x.later).map((x) => x.event);
@@ -917,9 +987,44 @@ export async function readReceipt(
     g.rows.add((t.row ?? t.entity) as string);
     targetsOf.set(t.table, g);
   }
-  for (const [id, g] of targetsOf)
+  const erased = new Set<string>();
+  const verLost = new Set<string>();
+  const writesOf = new Map<string, ReadonlySet<number>>();
+  for (const [id, g] of targetsOf) {
     for (const [row, v] of await versAsOf(tx, g.table, [...g.rows], op, o.restoreCount))
       verOf.set(`${id}/${row}`, v);
+    if (!o.replayed) continue;
+    for (const [row, e] of await erasedFor(tx, g.table, [...g.rows], op)) {
+      if (e.at) erased.add(row);
+      const v = verOf.get(`${id}/${row}`);
+      if (!e.at && (v === undefined || !e.moved.has(Number(/^v(\d+)\./.exec(v)?.[1])))) continue;
+      verLost.add(`${id}/${row}`);
+      // The cells that gave the version then are gone, and another would answer. What the log still
+      // tells: a row this operation gave a value, or revoked, has it as its version. Not an undo's
+      // write-back to no value, nor its taking back a revoke: on a row with nothing left these take
+      // effect and open no cell. Outside a stretch erased, the cells this operation opened are
+      // there, so a version moved is not its own.
+      const applied =
+        e.at &&
+        bases.some((b) => {
+          const t = b.blocks["target"] as { row?: string; entity?: string; intent?: Intent };
+          return (
+            (t.row ?? t.entity) === row &&
+            Object.entries(b.blocks).some(([p, x]) => {
+              const { status, ...given } = x as { status?: string };
+              return (
+                status === "applied" &&
+                ((/^fields\/f\d+\/\d+$/.test(p) && "value" in given) ||
+                  (/^existence\/\d+$/.test(p) && t.intent === "revoke"))
+              );
+            })
+          );
+        });
+      verOf.set(`${id}/${row}`, applied ? `v${op}.${o.restoreCount}` : undefined);
+      if (!applied) took();
+    }
+    for (const row of g.rows) writesOf.set(row, await takenWrites(tx, g.table, row, op));
+  }
   for (let i = 0; i < request.op_count; i++) {
     // No target: a write by key that entered no event (09 §4.2): the pipeline's, or its index.
     if (!resolved && head[`ops/${i}/target`] === undefined) {
@@ -953,6 +1058,7 @@ export async function readReceipt(
     const base = resolved
       ? bases[i]
       : bases.find((b) => (b.blocks["target"] as { op_index: number }).op_index === i);
+    let leftHere = false;
     // By field name, built as entries: a name like `__proto__` stays a key of its own.
     const fields = new Map<string, FieldResult | StatePart[]>();
     const rowVer = verOf.get(`${t.table}/${rowId}`);
@@ -966,13 +1072,14 @@ export async function readReceipt(
       (t.ver?.basis === "explicit" || t.ver?.basis === "fallback") &&
       t.ver.current !== true &&
       head[`ops/${i}/revert`] === undefined;
+    const writes = writesOf.get(rowId) ?? new Set<number>();
     // The row's cells as this request left them, for who gave what a candidate met (as the item's
     // details read them, ../pending/cells.ts; the same moment as `effective`, `current_ver` and the
     // item's contents, 01-objects «No expiry»): read once, and only when the op has a candidate.
     const before =
       base !== undefined &&
       Object.values(base.blocks).some((b) => (b as { status?: string })?.status === "candidate")
-        ? await rowCellsAt(tx, table, rowId, op)
+        ? await rowCellsAt(tx, table, rowId, op, { withheld: writes.size > 0 })
         : undefined;
 
     /** How the receipt writes field names, intervals and actors (as the pending details do). */
@@ -1002,12 +1109,15 @@ export async function readReceipt(
       target: string,
       event: number,
       part: Span,
+      without: Set<TakenKey>,
     ): Promise<Partial<PartDraft>> => {
       const x = entries.get(item);
       if (x === undefined) return {};
+      const lacks = (group: string) => taken.entries(item, group);
       const on = (b: Blocks) =>
         !isState || b["valid"] === undefined || overlaps(spanIn(b["valid"] as never), part);
-      if (status !== "candidate") return { impact: impactOf(x, x.impact) };
+      if (lacks("impact")) without.add("impact");
+      if (status !== "candidate") return lacks("impact") ? {} : { impact: impactOf(x, x.impact) };
       // On the unit "existence" the entries say where the row has a value; on fields, the values.
       const onExistence =
         x.current.some((b) => b["field"] === "existence") ||
@@ -1030,14 +1140,21 @@ export async function readReceipt(
           : isState
             ? bs.some((b) => b["value"] !== null && b["value"] !== undefined)
             : true;
-      const impact = impactOf(x, candidateImpactBlocks(x, event));
+      const impact = lacks("impact") ? {} : impactOf(x, candidateImpactBlocks(x, event));
+      const gone = erased.has(rowId) || given?.taken === true;
+      if (gone) without.add("effective");
+      // Who gave it is told by the same cells: gone with them once they are erased.
+      if (erased.has(rowId)) took();
+      if (rowVer === undefined && verLost.has(`${t.table}/${rowId}`)) without.add("current_ver");
+      const cutPrevious = lacks("previous") || lacks("current");
+      if (cutPrevious) without.add("previous");
       return {
         // The target field's value on the `by` stretch (none when it has no value, `by` is a
         // revoke, or the target is existence); the whole picture is the item's ConflictDetail.
-        effective: valueIn(given?.value ?? null),
+        ...(gone ? {} : { effective: valueIn(given?.value ?? null) }),
         ...(rowVer !== undefined ? { current_ver: rowVer } : {}),
         ...(top !== undefined ? { by: { seq: top, actor: actorOut(actors.get(top) ?? "") } } : {}),
-        ...(x.mergeBase !== undefined
+        ...(x.mergeBase !== undefined && !cutPrevious
           ? {
               previous:
                 isState && !onExistence
@@ -1073,8 +1190,24 @@ export async function readReceipt(
         ...(Object.keys(impact).length > 0 ? { impact } : {}),
       };
     };
-    const add = (key: string, d: PartDraft) => {
-      const r = fieldResult(d, isState);
+    /**
+     * What is still told of a contribution whose own block a deletion took: that it awaits, by the
+     * item it went to; and of a write-back, an undo's or a `take_previous`'s, that it took effect
+     * otherwise (an undo's parts either await or are applied, and a decision's take effect). Of any
+     * other, nothing.
+     */
+    const takenBlock = (path: string): { status?: FieldResultCode; scope?: "whole" } => {
+      if (base !== undefined && itemOf.has(`${base.header.seq}/awaiting`))
+        return { status: "awaiting" };
+      const writesBack = resolved
+        ? (events[0]?.blocks["target"] as { decision?: string } | undefined)?.decision ===
+          "take_previous"
+        : head[`ops/${i}/revert`] !== undefined;
+      return path.startsWith("fields/") && writesBack ? { status: "applied" } : {};
+    };
+    const add = (key: string, d: PartDraft, without?: ReadonlySet<TakenKey>) => {
+      const r = fieldResult(d, isState, without);
+      if (without !== undefined && without.size > 0) took();
       if (r.result === "candidate" || r.result === "awaiting") pendingStatus = true;
       if (!isState) {
         fields.set(key, r);
@@ -1086,13 +1219,14 @@ export async function readReceipt(
     if (base !== undefined) {
       const b = base.blocks;
       const event = base.header.seq;
-      const paths = Object.keys(b).sort();
+      const unread = taken.of(event);
+      const paths = [...new Set([...Object.keys(b), ...unread])].sort();
       for (const p of paths) {
         const m = /^fields\/(f\d+)\/(\d+)$/.exec(p);
         const ex = /^existence\/(\d+)$/.exec(p);
         if (m === null && ex === null) continue;
-        const block = b[p] as {
-          status: FieldResultCode;
+        const block = (b[p] ?? takenBlock(p)) as {
+          status?: FieldResultCode;
           value?: FieldValue;
           no_value?: true;
           uncovered?: true;
@@ -1105,6 +1239,16 @@ export async function readReceipt(
           | { valid?: { from: string; to?: string }; seen_valid?: { from: string; to?: string } }
           | undefined;
         const at = span?.valid ?? span?.seen_valid;
+        // Its result is in the content taken, and nothing else tells it: the part is left out.
+        if (block.status === undefined) {
+          took();
+          partLeftOut = true;
+          leftHere = true;
+          continue;
+        }
+        const without = new Set<TakenKey>();
+        if (unread.has(p)) took();
+        if (unread.has(`span/${target}/${k}`)) without.add("valid");
         const item =
           block.status === "candidate"
             ? itemOf.get(`${event}/${target}/${k}`)
@@ -1113,22 +1257,31 @@ export async function readReceipt(
               : undefined;
         const part: Span = isState ? spanIn(at) : { from: null, to: null };
         const details =
-          item === undefined ? {} : await itemDetails(item, block.status, target, event, part);
-        add(m !== null ? name(target) : "*", {
-          result: block.status,
-          ...(block.status === "applied" && stale ? { merged: true as const } : {}),
-          ...("value" in block ? { after: valueIn(block.value as FieldValue) } : {}),
-          ...(block.no_value ? { no_value: true as const } : {}),
-          ...(block.uncovered ? { uncovered: true as const } : {}),
-          ...(item !== undefined ? { item } : {}),
-          ...details,
-          // State tables: each part's interval. A revoke of the whole entity has no span: its part
-          // is the whole time (04-contract-types §1.3 `Interval`, both ends null); any other part
-          // without one is left without, and refused as such above.
-          ...(isState && (at !== undefined || block.scope === "whole")
-            ? { valid: iv(spanIn(at)) }
-            : {}),
-        });
+          item === undefined
+            ? {}
+            : await itemDetails(item, block.status, target, event, part, without);
+        // The item is found by its candidate's entry; its contents go with it.
+        if (item === undefined && block.status === "candidate" && candidatesTaken)
+          for (const x of ["item", "effective", "current_ver", "previous"] as const) without.add(x);
+        add(
+          m !== null ? name(target) : "*",
+          {
+            result: block.status,
+            ...(block.status === "applied" && stale ? { merged: true as const } : {}),
+            ...("value" in block ? { after: valueIn(block.value as FieldValue) } : {}),
+            ...(block.no_value ? { no_value: true as const } : {}),
+            ...(block.uncovered ? { uncovered: true as const } : {}),
+            ...(item !== undefined ? { item } : {}),
+            ...details,
+            // State tables: each part's interval. A revoke of the whole entity has no span: its part
+            // is the whole time (04-contract-types §1.3 `Interval`, both ends null); any other part
+            // without one is left without, and refused as such above.
+            ...(isState && (at !== undefined || block.scope === "whole")
+              ? { valid: iv(spanIn(at)) }
+              : {}),
+          },
+          without,
+        );
       }
     }
     // A state table gives each field as an array of parts (04-contract-types §5.1 `fields`).
@@ -1183,28 +1336,46 @@ export async function readReceipt(
             name,
             byDate,
             created: (base.blocks["target"] as { created?: true }).created === true,
+            unread: taken.of(base.header.seq),
+            writes,
+            erased: erased.has(rowId),
+            took,
           })
         : undefined;
+    // The head's data blocks the op's result reads: how the interval was given, the temporary name.
+    const headUnread = taken.of(events[0]?.header.seq ?? 0);
+    if (headUnread.has(`ops/${i}/valid`) || headUnread.has(`ops/${i}/refs`)) took();
     const created = (base?.blocks["target"] as { created?: true } | undefined)?.created === true;
     const ver = rowVer;
     // The key of an entity located or created by key, from the event that created it.
-    const key = t.by_entity_key ? await keyOf(tx, table, rowId as EntityId) : undefined;
+    const readable = t.by_entity_key ? await keyOf(tx, table, rowId as EntityId) : undefined;
+    // The key of another write's content is taken with it (09 §5.7: the write that created it).
+    const whole = readable !== undefined && keyFields(table).every((f) => readable[f.id] != null);
+    if (o.replayed && t.by_entity_key && !whole) took();
+    const key = o.replayed && !whole ? undefined : readable;
     // A write by external key: what it came to (04-contract §5.4):
     // created, or updated when some field took effect (applied or corroborated), else pending.
     // Any row holding an external key gives it (04-contract §1 «Row»: with its ID, its key), as it
     // was at this operation: a replay's receipt is the first one again (04-contract §14).
-    const externalKey = isState ? undefined : await externalKeyOf(tx, table, rowId, op);
-    const outcome = !t.by_external_key
-      ? undefined
-      : created
-        ? ("created" as const)
-        : [...fields.values()].some((x) =>
-              (Array.isArray(x) ? x : [x]).some(
-                (y: { result: string }) => y.result === "applied" || y.result === "corroborated",
-              ),
-            )
-          ? ("updated" as const)
-          : ("pending" as const);
+    // Read from the row as the entity's key is: not given when a deletion since took what it stood on.
+    const keyTaken = !isState && table.external_key !== undefined && writes.size > 0;
+    if (keyTaken) took();
+    const externalKey = isState || keyTaken ? undefined : await externalKeyOf(tx, table, rowId, op);
+    const results = [...fields.values()].flatMap(
+      (x) => (Array.isArray(x) ? x : [x]) as FieldResult[],
+    );
+    const effective = results.some((y) => y.result === "applied" || y.result === "corroborated");
+    // Not told by the parts left when one was left out, unless one of them settles it.
+    const unsettled = leftHere && !created && !effective;
+    if (unsettled && t.by_external_key) outcomeLeftOut = true;
+    const outcome =
+      !t.by_external_key || unsettled
+        ? undefined
+        : created
+          ? ("created" as const)
+          : effective
+            ? ("updated" as const)
+            : ("pending" as const);
     ops.push({
       target: {
         table: qualifiedTable(o.slotName, table),
@@ -1264,10 +1435,18 @@ export async function readReceipt(
     );
     for (const x of r.rows) info.set(x.id, x);
   }
+  // A part left out may be the one that waited: an item this write opened or joined tells (a flagged
+  // one is no part of the write).
+  if (partLeftOut && itemIds.some((id) => info.get(id)?.type !== "flagged")) pendingStatus = true;
   const pending: PendingRef[] = [];
   const superseded: WriteReceipt["superseded"][number][] = [];
   for (const id of touched as ItemId[]) {
     const x = info.get(id);
+    if (x === undefined || x.reason === null) {
+      throw new WriteError("internal", `item ${id} of a write's receipt is not in the store`, {
+        reason: "inconsistent",
+      });
+    }
     const mine = [...itemEvents, ...settled].filter(
       (e) => (e.blocks["target"] as { item: string }).item === id,
     );
@@ -1276,22 +1455,22 @@ export async function readReceipt(
     if (gone !== undefined) {
       superseded.push({
         item: id,
-        type: x?.type ?? "conflict",
+        type: x.type,
         reason: (gone.blocks["target"] as { reason?: SupersededReason }).reason ?? "overwritten",
       });
       continue;
     }
     pending.push({
       id,
-      type: x?.type ?? "conflict",
-      reason: x?.reason ?? "stale_write",
+      type: x.type,
+      reason: x.reason,
       ...(kinds.has("item.created") && !o.replayed
         ? { item_ver: itemVer(id, op, o.restoreCount) }
         : {}),
       // Opened by this write, its contents are given whole as of the request's end: not a join.
       ...(kinds.has("item.merged") && !kinds.has("item.created") ? { merged: true as const } : {}),
       ...(kinds.has("item.refreshed") ? { refreshed: true as const } : {}),
-      ...(o.replayed && x !== undefined
+      ...(o.replayed
         ? { state: x.state, ...(x.decision !== null ? { decision: x.decision } : {}) }
         : {}),
     });
@@ -1315,13 +1494,16 @@ export async function readReceipt(
       });
       return affected !== undefined ? { premise_affected: affected } : {};
     })()),
-    ...(byExternalKey ? { external_key_summary: keySummary(ops, unrecordedLeftOut) } : {}),
+    ...(byExternalKey && !outcomeLeftOut
+      ? { external_key_summary: keySummary(ops, unrecordedLeftOut) }
+      : {}),
     ...(o.replayed ? { replayed: true as const } : {}),
-    ...(o.replayed && (keysLeftOut || derivedWritten > 0 || unrecordedLeftOut)
+    ...(o.replayed && (keysLeftOut || derivedWritten > 0 || unrecordedLeftOut || contentLeftOut)
       ? {
           omitted: [
             ...(keysLeftOut ? ["existing_keys" as const] : []),
             ...(derivedWritten > 0 ? ["derived_values" as const] : []),
+            ...(contentLeftOut ? ["deleted_content" as const] : []),
             ...(unrecordedLeftOut ? ["unrecorded_ops" as const] : []),
           ],
         }

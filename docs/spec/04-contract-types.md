@@ -1742,7 +1742,7 @@ interface WriteResult extends CommonResult {
   /** The parts omitted from the receipt. It appears in two cases:
    *  replayed: what cannot be rebuilt from the log: affected_reads; derived_values (the values of derived fields before and after); before_values (the contribution the before value came from has been deleted);
    *    skipped_spans (the intervals of the parts an undo skipped);
-   *    deleted_content (the part of this write's own content that has been deleted); unrecorded_ops (ops by external key that did not enter an event: unchanged, skipped);
+   *    deleted_content (content a deletion has taken, of this write or of another one its receipt refers to; original_deleted tells whether this write itself is deleted); unrecorded_ops (ops by external key that did not enter an event: unchanged, skipped);
    *    existing_keys (existing_keys and similar_keys: computed from the state at the moment of the write, not entered into events).
    *  The receipt exceeds the result budget of the surface: the write has taken effect, no error is reported, the receipt is truncated and the truncation is listed: field_results, derived_values, affected_reads, lists (the last entries of each list, including premise_affected.rows).
    *  link is never truncated.
@@ -1820,6 +1820,7 @@ type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "
  *  whether a contribution in effect that was taken away or a candidate or awaiting item whose evidence was deleted. After the deletion is cancelled, the original result code is back. */
 type TimelineResultCode = Exclude<FieldResultCode, "noop"> | "dropped" | "removed";
 
+/** In a replay that lists deleted_content, any key but result may be absent, the required ones too: a deletion took what it was read from (04-contract section 14). */
 type FieldResult =
   | { result: "applied";
       before?: Value;            // not given when added, or when there was no value here before
@@ -1843,6 +1844,7 @@ type FieldResult =
 /** The resolution result of one field in the receipt's resolved; the first receipt and a replay give the same content from the log (the original parameters of the write header and the interval of each item in the base write).
  *  Cases where it is not given: a field with a no-op (the log keeps only the field name, with no interval); an undo op (the interval is obtained from the write-back, not resolved from the parameters, and the whole op has no resolved);
  *  an op whose original parameters have been privacy-deleted (the whole op has none, listed under deleted_content).
+ *  In a replay, an entry is also not given when its interval can no longer be read because of a deletion, and next_change or filled alone when it can no longer be told to be that of then; deleted_content is listed (04-contract section 14).
  *  "*" (the "existence" of a revoke) gives from_as, to_as and the interval, and does not give next_change: Value is not defined for "existence". */
 interface ResolvedInterval extends Interval {
   /** How the caller gave the start and the end (same names as mode in the event format). corrected_span = correct with neither end passed: the span that contains "now" and is bounded by stop points. */

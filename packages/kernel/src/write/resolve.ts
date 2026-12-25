@@ -97,6 +97,7 @@ import {
 } from "./reads.ts";
 import type { PendingRef } from "./receipt.ts";
 import { actorsOf, itemVer, readReceipt, type WriteReceipt, withDerived } from "./receipt.ts";
+import { takenOf } from "./receipt-taken.ts";
 import { encodeResolution, type RowContext } from "./record.ts";
 import { givenItems, refProblems, tableInRange } from "./refs.ts";
 import { findRequest, requestKeyOf } from "./request-key.ts";
@@ -353,9 +354,15 @@ async function readResolution(
   // take_previous: what the item's details listed it would take back, at the version the decision
   // bound (its contents are in the log: a replay reads the same, nothing judged again).
   let previous: { seq: number; actor: Actor; fields: string[] }[] | undefined;
+  // The writes reverted are named by the item's entries: one a deletion took since, and the list is
+  // not given (04-contract §14 «A replay after a deletion»).
+  let previousTaken = false;
   if (t.decision === "take_previous" && t.item_op !== undefined && item?.table != null) {
     const e = (await itemEntries(tx, [t.item], t.item_op)).get(t.item);
-    if (e !== undefined) {
+    previousTaken =
+      o.replayed &&
+      (await takenOf(tx, t.item_op as OpNumber, [], [t.item])).entries(t.item, "impact");
+    if (e !== undefined && !previousTaken) {
       const table = o.slot.compiled.tables.find((x) => x.id === item.table);
       const writers = [...e.actorOfOp.values()];
       const names = await actorsAsOf(tx, [...new Set(writers)], op);
@@ -406,7 +413,7 @@ async function readResolution(
             ...(write.premise_affected !== undefined
               ? { premise_affected: write.premise_affected }
               : {}),
-            ...(write.omitted !== undefined ? { omitted: write.omitted } : {}),
+            ...omittedWith(write.omitted, previousTaken),
           },
         }
       : {}),
@@ -426,6 +433,17 @@ async function readResolution(
   }
   return receipt;
 }
+
+/** The triggered write's `omitted`, with `deleted_content` when the resolution left some out too. */
+const omittedWith = (
+  omitted: WriteReceipt["omitted"],
+  taken: boolean,
+): Pick<WriteReceipt, "omitted"> =>
+  taken && omitted?.includes("deleted_content") !== true
+    ? { omitted: [...(omitted ?? []), "deleted_content"] }
+    : omitted !== undefined
+      ? { omitted }
+      : {};
 
 /**
  * The item version a decision binds (04-contract §6; §2 «Fallback»): the one brought back, or else the
