@@ -133,14 +133,25 @@ export const NO_VALUE = "no_value";
  */
 export const valueToken = (v: FieldValue): string => (v === null ? "none" : `v:${valueText(v)}`);
 
+/** Each item's `valueToken`, kept: a replay compares the same values again for every write. */
+const tokens = new WeakMap<Item, string>();
+const tokenOf = (x: Item, v: FieldValue): string => {
+  const known = tokens.get(x);
+  if (known !== undefined) return known;
+  const token = valueToken(v);
+  tokens.set(x, token);
+  return token;
+};
+
 export type FieldState =
   | { readonly kind: "value"; readonly value: FieldValue; readonly by: Item }
   | { readonly kind: "none" }
   | { readonly kind: "hole"; readonly by: Item };
 
-function itemsOf(records: readonly OpRecord[]): Item[] {
+/** The items of the records from the `start`th on. */
+function itemsOf(records: readonly OpRecord[], start = 0): Item[] {
   const out: Item[] = [];
-  for (const r of records) {
+  for (const r of records.slice(start)) {
     if (r.kind === "reject" || r.kind === "keep_effective") continue;
     // A confirmation executes the awaiting write as proposed: for the conflict criterion its
     // items are written the way that write was (a default end or not). Write-backs of reverts
@@ -247,8 +258,9 @@ export function later(a: Item, b: Item): boolean {
 }
 
 /**
- * How many items the states have gone through to find what gives a piece its value, for the test
- * that holds the cost of a replay (state-lookups.test.ts); read by nothing else.
+ * How many items the states have gone through to find what gives a piece its value, and pieces to
+ * find where a field changes, for the test that holds the cost of a replay (state-lookups.test.ts);
+ * read by nothing else.
  */
 export const work = { items: 0 };
 
@@ -257,6 +269,52 @@ interface LastOn {
   readonly points: readonly BizPoint[];
   /** One more than `points`. */
   readonly on: readonly (Item | undefined)[];
+}
+
+/**
+ * What is worked out of a field as of a limit: by field, then by the limit (`RowState.limitKey`),
+ * the ones asked for last at the end.
+ */
+type Kept<V> = Map<string, Map<string | number, V>>;
+
+/** How many limits of a field a state hands on to the one made from it. */
+const HANDED_ON = 12;
+
+function find<V>(kept: Kept<V>, f: string, key: string | number): V | undefined {
+  const of = kept.get(f);
+  const v = of?.get(key);
+  if (of !== undefined && v !== undefined) {
+    of.delete(key);
+    of.set(key, v);
+  }
+  return v;
+}
+
+function keep<V>(kept: Kept<V>, f: string, key: string | number, v: V): V {
+  const of = kept.get(f);
+  if (of === undefined) kept.set(f, new Map([[key, v]]));
+  else of.set(key, v);
+  return v;
+}
+
+/** Of a field, the one as of the most items, fewer than `n`. */
+function before<V>(kept: Kept<V>, f: string, n: number): { n: number; v: V } | undefined {
+  let out: { n: number; v: V } | undefined;
+  for (const [m, v] of kept.get(f) ?? []) {
+    if (typeof m === "number" && m < n && (out === undefined || m > out.n)) out = { n: m, v };
+  }
+  return out;
+}
+
+/** The sorted `points` with the ends of `v` among them. */
+function withEnds(points: readonly BizPoint[], v: IntervalSet): readonly BizPoint[] {
+  let out = points;
+  for (const p of v.flatMap((x) => [x.from, x.to])) {
+    if (p === null) continue;
+    const n = upTo(out, p);
+    if (out[n - 1] !== p) out = [...out.slice(0, n), p, ...out.slice(n)];
+  }
+  return out;
 }
 
 /** How many of the sorted `points` are at or before `p`. */
@@ -289,8 +347,18 @@ export class RowState {
 
   // A state never changes once made (a replay makes a new one for each operation), so what is
   // worked out from it is kept with it.
-  /** By field and limit: what `best` finds, worked out for the whole timeline at once. */
-  private readonly lastOns = new Map<string, LastOn>();
+  /** What `best` finds, worked out for the whole timeline at once. */
+  private readonly lastOns: Kept<LastOn> = new Map();
+  /** `changePoints`, and `impactPoints` of a field that does not define "has a value". */
+  private readonly changes: Kept<readonly BizPoint[]> = new Map();
+  private readonly impacts: Kept<readonly BizPoint[]> = new Map();
+  /**
+   * Whether a limit sees the first so many items and nothing else changes with it, so that what
+   * holds as of n items differs from what held as of fewer only where the items between lie. State
+   * tables, the items in the order written, with no schema switch's constant (seen by every limit)
+   * and no registration of a revert (it takes away an item written earlier, wherever that lies).
+   */
+  private readonly follows: boolean;
   private ownPoints: readonly BizPoint[] | undefined;
   private gone: readonly FieldId[] | undefined;
 
@@ -299,16 +367,20 @@ export class RowState {
     records: readonly OpRecord[],
     extra: readonly Item[] = [],
     extraRegs: readonly { item: Item; reg: Registration }[] = [],
+    /** A state of the same table whose records are the first of these, and with none tried. */
+    from?: RowState,
   ) {
     this.table = table;
     this.records = records;
     this.extra = extra;
     this.extraRegs = extraRegs;
-    this.items = [...itemsOf(records), ...extra];
+    const base = from?.follows === true && from.extra.length === 0 ? from : undefined;
+    this.items = [...(base?.items ?? []), ...itemsOf(records, base?.records.length ?? 0), ...extra];
     const regs = new Map<string, Registration[]>();
     const add = (x: { item: Item; reg: Registration }) =>
       regs.set(refKey(x.item), [...(regs.get(refKey(x.item)) ?? []), x.reg]);
-    for (const r of records) {
+    // `base` follows: its records register nothing.
+    for (const r of records.slice(base?.records.length ?? 0)) {
       const revert =
         (r.kind === "undo" || r.kind === "take_previous") && r.status === "applied"
           ? r.revert
@@ -332,6 +404,51 @@ export class RowState {
     for (const g of table.groups) for (const f of g) units.set(f, [...g].sort());
     for (const f of table.fields) if (!units.has(f)) units.set(f, [f]);
     this.unitOf = units;
+    this.follows =
+      this.isState &&
+      regs.size === 0 &&
+      this.items.every((x, i) => {
+        // Those of `base` are.
+        if (base !== undefined && i < base.items.length) return true;
+        const prev = this.items[i - 1];
+        return (
+          x.schemaConst === undefined &&
+          (prev === undefined || prev.op < x.op || (prev.op === x.op && prev.index <= x.index))
+        );
+      });
+    if (base === undefined || !this.follows) return;
+    // What `base` worked out as of its items holds here: they are the first of these.
+    const hand = <V>(kept: Kept<V>, to: Kept<V>) => {
+      for (const [f, of] of kept) to.set(f, new Map([...of].slice(-HANDED_ON)));
+    };
+    hand(base.lastOns, this.lastOns);
+    hand(base.changes, this.changes);
+    hand(base.impacts, this.impacts);
+    if (base.ownPoints !== undefined) {
+      const added = this.items.slice(base.items.length);
+      this.ownPoints = withEnds(
+        base.ownPoints,
+        added.flatMap((x) => x.valid),
+      );
+    }
+  }
+
+  /** The state with one more record, going on from what this one worked out. */
+  append(record: OpRecord): RowState {
+    return new RowState(this.table, [...this.records, record], [], [], this);
+  }
+
+  /** What stands for a limit in `Kept`: how many items it sees where the state `follows`. */
+  private limitKey(at: Limit): string | number {
+    if (!this.follows) return `${at.upTo} ${at.request?.op ?? ""} ${at.request?.below ?? ""}`;
+    let lo = 0;
+    let hi = this.items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.sees(this.items[mid] as Item, at)) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
   }
 
   /** The same state with `extra` items written (a tentative judgement), and their registrations. */
@@ -341,6 +458,7 @@ export class RowState {
       this.records,
       [...this.extra, ...extra],
       [...this.extraRegs, ...regs],
+      this,
     );
   }
 
@@ -361,7 +479,7 @@ export class RowState {
   pieces(extra: readonly IntervalSet[] = []): Interval[] {
     if (!this.isState) return [WHOLE];
     if (extra.length === 0) return cut(this.points());
-    return cut(cutPoints([...extra, ...this.items.map((x) => x.valid)]));
+    return cut(withEnds(this.points(), extra.flat()));
   }
 
   /** The ends of every item's interval, sorted. */
@@ -383,7 +501,17 @@ export class RowState {
 
   /** The pieces lying inside `a`. */
   piecesIn(a: IntervalSet): Interval[] {
-    return this.pieces([a]).filter((s) => within(s, a));
+    if (!this.isState) return this.pieces([a]).filter((s) => within(s, a));
+    const points = withEnds(this.points(), a);
+    const out: Interval[] = [];
+    for (const v of canonical(a)) {
+      const first = v.from === null ? 0 : upTo(points, v.from);
+      const last = v.to === null ? points.length : upTo(points, v.to) - 1;
+      for (let i = first; i <= last; i++) {
+        out.push({ from: points[i - 1] ?? null, to: points[i] ?? null });
+      }
+    }
+    return out;
   }
 
   /**
@@ -414,17 +542,18 @@ export class RowState {
    * gone through once for each limit, and not once for each piece.
    */
   private lastOn(f: FieldId, at: Limit): LastOn {
-    const key = `${f} ${at.upTo} ${at.request?.op ?? ""} ${at.request?.below ?? ""}`;
-    const known = this.lastOns.get(key);
+    const key = this.limitKey(at);
+    const known = find(this.lastOns, f, key);
     if (known !== undefined) return known;
+    const earlier = typeof key === "number" ? before(this.lastOns, f, key) : undefined;
+    if (earlier !== undefined) {
+      const since = this.items.slice(earlier.n, key as number);
+      return keep(this.lastOns, f, key, this.laidOver(f, earlier.v, since));
+    }
     const found: { x: Item; regs: readonly Registration[] }[] = [];
     for (const x of this.items) {
       work.items++;
-      if (x.status !== "applied" || !this.sees(x, at)) continue;
-      const counts =
-        (x.target === f && (x.content.kind === "value" || x.content.kind === "no_value")) ||
-        x.content.kind === "revoke";
-      if (counts) found.push({ x, regs: this.registrations(x, at) });
+      if (this.gives(x, f) && this.sees(x, at)) found.push({ x, regs: this.registrations(x, at) });
     }
     const points = cutPoints(
       found.flatMap(({ x, regs }) => [x.valid, ...regs.map((r) => r.valid)]),
@@ -455,9 +584,43 @@ export class RowState {
         }
       }
     }
-    const out = { points, on };
-    this.lastOns.set(key, out);
-    return out;
+    return keep(this.lastOns, f, key, { points, on });
+  }
+
+  /** `lastOn` with the items written `since`: each that counts gives every piece it covers. */
+  private laidOver(f: FieldId, was: LastOn, since: readonly Item[]): LastOn {
+    let { points, on } = was;
+    for (const x of since) {
+      work.items++;
+      if (!this.gives(x, f)) continue;
+      for (const v of x.valid) {
+        // The points and pieces before its start and after its end stay, cut there.
+        const head = v.from === null ? 0 : upTo(points, v.from);
+        const tail = v.to === null ? points.length : upTo(points, v.to);
+        const starts = v.from !== null && points[head - 1] === v.from;
+        points = [
+          ...points.slice(0, starts ? head - 1 : head),
+          ...(v.from === null ? [] : [v.from]),
+          ...(v.to === null ? [] : [v.to]),
+          ...points.slice(tail),
+        ];
+        on = [
+          ...(v.from === null ? [] : on.slice(0, starts ? head : head + 1)),
+          x,
+          ...(v.to === null ? [] : on.slice(tail)),
+        ];
+      }
+    }
+    return { points, on };
+  }
+
+  /** Whether an item, where nothing after it counts, is what `best` finds. */
+  private gives(x: Item, f: FieldId): boolean {
+    return (
+      x.status === "applied" &&
+      ((x.target === f && (x.content.kind === "value" || x.content.kind === "no_value")) ||
+        x.content.kind === "revoke")
+    );
   }
 
   /** `best`, item by item: what `lastOn` is worked out to be the same as. */
@@ -576,19 +739,12 @@ export class RowState {
     // Where the entity has a value, a field the filling writes did not give is empty, not a hole
     // (05-time «Intervals without a value»: "An optional field that is not carried is empty").
     if (this.isState && s.kind === "hole") return "none";
-    return s.kind === "value" ? valueToken(s.value) : s.kind;
+    return s.kind === "value" ? tokenOf(s.by, s.value) : s.kind;
   }
 
   /** Value change points of a field, value ↔ no value included (05-time «State of a state table»). */
-  changePoints(f: FieldId, at: Limit): BizPoint[] {
-    const segs = this.pieces();
-    const out: BizPoint[] = [];
-    for (let i = 1; i < segs.length; i++) {
-      const a = segs[i - 1] as Interval;
-      const b = segs[i] as Interval;
-      if (b.from !== null && this.token(f, a, at) !== this.token(f, b, at)) out.push(b.from);
-    }
-    return out;
+  changePoints(f: FieldId, at: Limit): readonly BizPoint[] {
+    return this.changing(this.changes, f, at, (a, b) => a !== b);
   }
 
   /**
@@ -596,19 +752,62 @@ export class RowState {
    * counts only on the fields that define "has a value" (the required ones; every field when none
    * is required); other fields are compared only between points where the entity has a value.
    */
-  impactPoints(f: FieldId, at: Limit): BizPoint[] {
-    const defines = this.defines(f);
-    const segs = this.pieces();
-    const out: BizPoint[] = [];
-    for (let i = 1; i < segs.length; i++) {
-      const a = this.token(f, segs[i - 1] as Interval, at);
-      const b = this.token(f, segs[i] as Interval, at);
-      const from = (segs[i] as Interval).from;
-      if (from === null || a === b) continue;
-      if (!defines && (a === NO_VALUE || b === NO_VALUE)) continue;
-      out.push(from);
+  impactPoints(f: FieldId, at: Limit): readonly BizPoint[] {
+    if (this.defines(f)) return this.changePoints(f, at);
+    return this.changing(
+      this.impacts,
+      f,
+      at,
+      (a, b) => a !== b && a !== NO_VALUE && b !== NO_VALUE,
+    );
+  }
+
+  /**
+   * The points where the field's tokens on the two sides `differ`. Where the state `follows`, from
+   * those as of fewer items, looked at again only where the items since lie, their ends included.
+   */
+  private changing(
+    kept: Kept<readonly BizPoint[]>,
+    f: FieldId,
+    at: Limit,
+    differ: (a: string, b: string) => boolean,
+  ): readonly BizPoint[] {
+    if (!this.isState) return [];
+    const key = this.limitKey(at);
+    const known = find(kept, f, key);
+    if (known !== undefined) return known;
+    const points = this.points();
+    /** Those among the points from the `from`th on, before the `to`th. */
+    const among = (from: number, to: number): BizPoint[] => {
+      const out: BizPoint[] = [];
+      let a: string | undefined;
+      for (let i = from; i < to; i++) {
+        work.items++;
+        const p = points[i] as BizPoint;
+        a ??= this.token(f, { from: points[i - 1] ?? null, to: p }, at);
+        const b = this.token(f, { from: p, to: points[i + 1] ?? null }, at);
+        if (differ(a, b)) out.push(p);
+        a = b;
+      }
+      return out;
+    };
+    const earlier = typeof key === "number" ? before(kept, f, key) : undefined;
+    if (earlier === undefined) return keep(kept, f, key, among(0, points.length));
+    let out = earlier.v;
+    const since = this.items.slice(earlier.n, key as number);
+    for (const v of canonical(since.flatMap((x) => x.valid))) {
+      /** How many of `ps` are before the start, and at or before the end. */
+      const span = (ps: readonly BizPoint[]): [number, number] => {
+        const n = v.from === null ? 0 : upTo(ps, v.from);
+        return [
+          v.from !== null && ps[n - 1] === v.from ? n - 1 : n,
+          v.to === null ? ps.length : upTo(ps, v.to),
+        ];
+      };
+      const [head, tail] = span(out);
+      out = [...out.slice(0, head), ...among(...span(points)), ...out.slice(tail)];
     }
-    return out;
+    return keep(kept, f, key, out);
   }
 
   /**
@@ -711,10 +910,11 @@ export class RowState {
     afterAt: Limit,
   ): BizPoint[] {
     const now = new Set(after.impactPoints(f, afterAt));
-    return before.filter((p) =>
-      this.defines(f) && this.hasValueBoundary(p, at)
-        ? !after.definingChangeAt(p, afterAt)
-        : !now.has(p),
+    // Where `f` still changes, nothing is gone: defining "has a value", it is such a field itself.
+    return before.filter(
+      (p) =>
+        !now.has(p) &&
+        !(this.defines(f) && this.hasValueBoundary(p, at) && after.definingChangeAt(p, afterAt)),
     );
   }
 
