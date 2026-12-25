@@ -71,7 +71,39 @@ async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
     "SELECT id, due_at, confirmed_seq FROM deletions WHERE state = 'pending' AND kind = 'privacy' ORDER BY confirmed_seq",
   );
   if (pending.rows.length === 0) return NONE;
-  const own = pending.rows.map((d) => Number(d.confirmed_seq));
+  const touched = await rowsAffected(
+    tx,
+    pending.rows.map((d) => Number(d.confirmed_seq)),
+  );
+  const by = new Map<string, { id: ItemId; due: string }[]>();
+  for (const d of pending.rows) {
+    for (const k of touched.get(Number(d.confirmed_seq)) ?? [])
+      by.set(k, [...(by.get(k) ?? []), { id: d.id as ItemId, due: d.due_at }]);
+  }
+  return {
+    on(table, row) {
+      const ds = by.get(key(table, row));
+      if (ds === undefined) return undefined;
+      return {
+        deletions: ds.map((x) => x.id),
+        // The latest due (instants compare as text).
+        expiresAt: ds
+          .map((x) => x.due)
+          .sort()
+          .at(-1) as Instant,
+      };
+    },
+  };
+}
+
+/**
+ * The rows and entities each privacy deletion affects, as its confirmation (its seq, `own`) lists
+ * them, whatever became of it since: by that seq, each row as one key of its table and its ID.
+ */
+export async function rowsAffected(
+  tx: ReadTx,
+  own: readonly number[],
+): Promise<Map<number, Set<string>>> {
   const blocks = await tx.query<{ seq: unknown; path: string; body: string }>(
     `SELECT seq, path, body FROM ${rawContentOf(
       "$1",
@@ -120,27 +152,13 @@ async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
       ]);
     }
   }
-  const by = new Map<string, { id: ItemId; due: string }[]>();
-  for (const d of pending.rows) {
-    const seq = Number(d.confirmed_seq);
+  const out = new Map<number, Set<string>>();
+  for (const seq of own) {
     const rows = new Set(rowsOf.get(seq));
     for (const e of eventsOf.get(seq) ?? []) for (const k of rowOfEvent.get(e) ?? []) rows.add(k);
-    for (const k of rows) by.set(k, [...(by.get(k) ?? []), { id: d.id as ItemId, due: d.due_at }]);
+    out.set(seq, rows);
   }
-  return {
-    on(table, row) {
-      const ds = by.get(key(table, row));
-      if (ds === undefined) return undefined;
-      return {
-        deletions: ds.map((x) => x.id),
-        // The latest due (instants compare as text).
-        expiresAt: ds
-          .map((x) => x.due)
-          .sort()
-          .at(-1) as Instant,
-      };
-    },
-  };
+  return out;
 }
 
 /**

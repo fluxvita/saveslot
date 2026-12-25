@@ -427,6 +427,12 @@ export interface ResolveResult extends CommonResult {
       item?: { id: ItemId; item_ver: ItemVer };
     }>;
     derived: DerivedChange[];
+    /**
+     * The deletions left on the same rows, the last confirmed first, when one confirmed after the
+     * cancelled one is among them and a row has two or more left: they may now refuse each other.
+     * One that cannot be cancelled is carried out at `expires_at`. Absent when there are none.
+     */
+    still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;
   };
   replayed?: true;

@@ -1337,6 +1337,9 @@ interface DeletionDetail extends ItemBase {
    *  sources: in the order of the confirmation event's target; rows: in the order of results/<k> in the confirmation event, k ascending as a number, sources_changed rows included (the same rows as totals.rows). */
   sources: SourceId[];
   rows: TargetRef[];
+  /** The deletions to cancel before this one, the last confirmed first: given while this one can be cancelled, where a row it affects has three or more deletions that can still be cancelled (itself included), being those of them confirmed after it.
+   *  Cancelling this one first may go through and leave the others impossible to cancel (data-model 03-deletion "Cancelling a deletion and the grace period"). Given in the details only; not given when there are none. */
+  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
   states: DeletionState[];
 }
 
@@ -2033,6 +2036,9 @@ interface ResolveResult extends CommonResult {
     rejudged: Array<{ seq: Seq; target: TargetRef; from_item: ItemId;
                       result: "dropped" | "corroborated" | "reopened"; item?: { id: ItemId; item_ver: ItemVer } }>;
     derived: DerivedChange[];
+    /** The deletions left on the rows of the one cancelled, the last confirmed first: given where one confirmed after it is among them and a row has two or more left that can still be cancelled. They may now refuse each other: cancel the last confirmed first; one that cannot be cancelled is carried out at expires_at.
+     *  As they stand when the receipt is given, on a replay too. Not given when there are none. */
+    still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // the undo changed or restored the value of a premise: the dependent rows newly flagged and whose flag was removed
   };
   replayed?: true;
