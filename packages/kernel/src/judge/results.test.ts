@@ -4,8 +4,10 @@ import type { BizPoint } from "@fluxvita/saveslot-contract-core";
 import type { Op, TableSchema } from "@fluxvita/saveslot-reference";
 import { EVENT, STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
+import { endSources, proposalEndSources } from "./ends.ts";
 import { itemsByRecords } from "./fates.ts";
-import type { Restatement } from "./model.ts";
+import { candidateImpact, scopeOf, unitEntries } from "./items.ts";
+import type { ItemRef, Restatement } from "./model.ts";
 import { deletionResult } from "./replay-deletion.ts";
 import { givenByRecords } from "./restate.ts";
 import { rowResult } from "./results.ts";
@@ -950,6 +952,117 @@ describe("a stretch's deps at its ends, by the definition (09 §3.5)", () => {
     });
     expect(s?.deps).toContainEqual({ event: 31, target: "f3", k: 0 });
   });
+});
+
+describe("a stretch's deps at its ends, besides what ends there (09 §3.5)", () => {
+  it("what gives the stretch next to it, with no end of its own there", () => {
+    // #21 lies over #11, which goes on on both sides of it; #31, inside #21, is deleted.
+    const r = run(
+      STATE,
+      [
+        w(10, 0, { f2: "1" }),
+        w(20, 10, { f2: "2" }, { from: "11-01", to: "11-20", ack: true }),
+        w(30, 20, { f2: "3" }, { from: "11-05", to: "11-10", ack: true }),
+      ],
+      ["S30f2"],
+    );
+    const x = r.result.stretches.find((y) => y.value === "2");
+    expect(x?.valid).toEqual([{ from: d("11-01"), to: d("11-20") }]);
+    expect(x?.deps).toContainEqual({ event: 11, target: "f2", k: 0 });
+  });
+
+  it("where no field is required, an item on a field a schema switch dropped since", () => {
+    // The entity begins on the day of #11, on f3, which the table no longer has.
+    const { table, steps } = judged(
+      { ...STATE, required: [] },
+      [w(10, 0, { f3: "1" }, { to: "11-01" }), w(20, 10, { f2: "2" }, { from: "11-10" })],
+      [],
+    );
+    const records = steps.map((x) => x.judgement.record);
+    const now = { ...table, fields: table.fields.filter((f) => f !== "f3") };
+    expect(now.valued).toEqual([]);
+    const state = new RowState(now, records);
+    const x = rowResult(state, state, [], [{ from: null, to: null }]);
+    expect(x.gaps?.gaps).toContainEqual({ from: null, to: d("10-01") });
+    expect(x.gaps?.deps).toContainEqual({ event: 11, target: "f3", k: 0 });
+  });
+});
+
+it("an entry's end is followed to the write that stated the day (09 §5.8)", () => {
+  // #21 gives no end and stops at 10-20, where #11 begins: the day is #11's.
+  const { table, steps } = judged(
+    STATE,
+    [
+      w(10, 0, { f2: "1" }, { from: "10-20" }),
+      {
+        ...w(20, 10, { f2: "2" }),
+        valid: { from: { mode: "given", value: d("10-10") }, to: { mode: "next_change" } },
+      } as Op,
+    ],
+    [],
+  );
+  const records = steps.map((x) => x.judgement.record);
+  const state = new RowState(table, records);
+  const own = state.items.filter((x) => x.event === 21 && x.target === "f2");
+  const valid = { from: d("10-10"), to: d("10-20") };
+  expect(own.map((x) => x.valid)).toEqual([[valid]]);
+  const events = (xs: readonly ItemRef[]) => [...new Set(xs.map((x) => x.event))].sort();
+  // What a revoke or an undo would remove, and what a write awaiting confirmation would overwrite.
+  const at = { upTo: 20 as never };
+  const removed = { field: "f2" as never, valid, op: 20 as never, gap: false };
+  expect(events(endSources(state, at, removed, null))).toEqual([11, 21]);
+  expect(events(proposalEndSources(state, { field: "f2" as never, valid }, own))).toEqual([11, 21]);
+});
+
+it("an item's own end is followed to the write that stated the day (09 §3.5)", () => {
+  // #31 gives no end and stops at 11-10, where #21 begins; the entry shows what was there as of
+  // #11, which neither #21 nor its day is part of.
+  const { table, steps } = judged(
+    STATE,
+    [
+      w(10, 0, { f2: "1" }),
+      w(20, 10, { f2: "2" }, { from: "11-10" }),
+      {
+        ...w(30, 20, { f2: "3" }),
+        valid: { from: { mode: "given", value: d("11-01") }, to: { mode: "next_change" } },
+      } as Op,
+    ],
+    [],
+  );
+  const records = steps.map((x) => x.judgement.record);
+  const state = new RowState(table, records);
+  const own = { event: 31, target: "f2", k: 0 } as ItemRef;
+  const scope = scopeOf(state, [own]);
+  expect(scope).toEqual([{ from: d("11-01"), to: d("11-10") }]);
+  const unit = { fields: ["f2" as never] };
+  const [entry, ...rest] = unitEntries(state, unit, scope, { upTo: 10 as never }, [own]);
+  expect(rest).toEqual([]);
+  expect(entry?.deps.map((x) => x.event).sort()).toEqual([11, 21, 31]);
+});
+
+it("a candidate's own end is followed to what gave the row its value there (09 §5.8)", () => {
+  // On the version #31 saw the row has a value from 11-10 on, by #11 on f3: #31, giving no end,
+  // stops there. #21 has given it one from 11-05 since, so nothing on f2 has that day any more.
+  const { table, steps } = judged(
+    { ...STATE, required: [] },
+    [
+      w(10, 0, { f3: "a" }, { from: "11-10" }),
+      w(20, 10, { f2: "2" }, { from: "11-05" }),
+      {
+        ...w(30, 10, { f2: "3" }),
+        valid: { from: { mode: "given", value: d("11-01") }, to: { mode: "next_change" } },
+      } as Op,
+    ],
+    [],
+  );
+  const records = steps.map((x) => x.judgement.record);
+  const state = new RowState(table, records);
+  const own = { event: 31, target: "f2", k: 0 } as ItemRef;
+  expect(scopeOf(state, [own])).toEqual([{ from: d("11-01"), to: d("11-10") }]);
+  const entry = candidateImpact(state, [own], { upTo: 20 as never }).find(
+    (x) => x.kind === "overwritten_segment" && x.valid?.to === d("11-10"),
+  );
+  expect(entry?.deps.map((x) => x.event).sort()).toEqual([11, 21, 31]);
 });
 
 describe("a stretch that becomes a gap, every field's stretches as they were", () => {

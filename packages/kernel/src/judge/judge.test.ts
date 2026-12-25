@@ -843,7 +843,14 @@ describe("review cases", () => {
     const j = last(js);
     expect(j.acknowledged).toBe(true);
     expect(j.record.kind === "write" ? j.record.ack : []).toEqual([
-      { field: "f2", valid: iv("10-20", "11-01"), value: "1", op: 10, deps: [ref(11, "f2")] },
+      // It starts on the write's own first day.
+      {
+        field: "f2",
+        valid: iv("10-20", "11-01"),
+        value: "1",
+        op: 10,
+        deps: [ref(11, "f2"), ref(31, "f2")],
+      },
       {
         field: "f2",
         valid: iv("11-01", "11-05"),
@@ -867,10 +874,23 @@ describe("review cases", () => {
       [iv("11-20", "11-25"), true],
     ]);
     // One stretch per item written back: the 5000 one and the no-value one both overwrite 4800.
+    // The write-backs state no day and are not named, only what they have their ends from.
     const deps = [ref(13, "f2"), ref(43, "f2")];
     expect(j.record.kind === "undo" ? j.record.ack : []).toEqual([
-      { field: "f2", valid: iv("11-10", "11-20"), value: "4800", op: 42, deps },
-      { field: "f2", valid: iv("11-20", "11-25"), value: "4800", op: 42, deps },
+      {
+        field: "f2",
+        valid: iv("11-10", "11-20"),
+        value: "4800",
+        op: 42,
+        deps,
+      },
+      {
+        field: "f2",
+        valid: iv("11-20", "11-25"),
+        value: "4800",
+        op: 42,
+        deps,
+      },
     ]);
   });
 

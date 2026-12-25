@@ -6,6 +6,7 @@
 // worked out separately (`outcomeOf`).
 
 import {
+  type BizPoint,
   canonicalize,
   type FieldId,
   type FieldValue,
@@ -20,6 +21,7 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
+import { endOrigins } from "./ends.ts";
 import { view } from "./judge.ts";
 import type { ItemRef, Restatement } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
@@ -118,20 +120,19 @@ function giverOn(state: RowState, f: FieldId, s: Interval): ItemRef | undefined 
  * need not be a boundary any more. With them, the givers of the neighbouring stretches there (a
  * no_value write-back, the revoke leaving a hole).
  */
-function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
+export function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
   const out: ItemRef[] = [];
   const segs = state.pieces([valid]);
   const valued = state.decidingFields();
-  const endingAt = (p: string, targets: readonly string[]) => {
-    const there = state.items.filter((x) => x.valid.some((v) => v.from === p || v.to === p));
-    const found = there.filter(
-      (x) => (x.status === "applied" || x.status === "corroborated") && targets.includes(x.target),
+  const endingAt = (p: BizPoint, targets: readonly string[]) => {
+    const found = state.items.filter(
+      (x) =>
+        x.valid.some((v) => v.from === p || v.to === p) &&
+        (x.status === "applied" || x.status === "corroborated") &&
+        targets.includes(x.target),
     );
     // With what gave an item its own end there, followed to the write that stated the day.
-    for (const x of found)
-      for (const y of there)
-        if (!found.includes(y) && x.deps.some((d) => refKey(d) === refKey(refOf(y)))) found.push(y);
-    return found.map(refOf);
+    return endOrigins(state, found.map(refOf), [p]);
   };
   for (const v of valid) {
     for (const [p, side] of [
@@ -155,6 +156,24 @@ function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
     }
   }
   return out;
+}
+
+/**
+ * What the gaps of an entity rest on (09 §3.5, `results/<i>/existence`): the revokes leaving them,
+ * and what gives their ends on every field that decides "has a value".
+ */
+export function gapGivers(state: RowState, gaps: IntervalSet): ItemRef[] {
+  return uniqueRefs(
+    gaps.flatMap((g) => [
+      ...state.piecesIn([g]).flatMap((s) =>
+        state.decidingFields().flatMap((r) => {
+          const h = state.fieldState(r, s, EVERYTHING);
+          return h.kind === "hole" ? [refOf(h.by)] : [];
+        }),
+      ),
+      ...state.decidingFields().flatMap((r) => endGivers(state, r, [g])),
+    ]),
+  );
 }
 
 /**
@@ -289,22 +308,7 @@ export function rowResult(
     recreated.length > 0 ||
     gapsChanged;
   const gaps =
-    listed && after.isState
-      ? {
-          gaps: va.gaps,
-          deps: uniqueRefs(
-            va.gaps.flatMap((g) => [
-              ...after.piecesIn([g]).flatMap((s) =>
-                after.decidingFields().flatMap((r) => {
-                  const h = after.fieldState(r, s, EVERYTHING);
-                  return h.kind === "hole" ? [refOf(h.by)] : [];
-                }),
-              ),
-              ...after.decidingFields().flatMap((r) => endGivers(after, r, [g])),
-            ]),
-          ),
-        }
-      : undefined;
+    listed && after.isState ? { gaps: va.gaps, deps: gapGivers(after, va.gaps) } : undefined;
   return {
     listed,
     existedBefore: vb.exists,
