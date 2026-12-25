@@ -90,6 +90,8 @@ export async function slotState(tx: ReadTx, id: string): Promise<SlotState | und
 
 /** The slots with a current definition that the caller can see, with their visible tables. */
 export async function visibleSlots(tx: ReadTx, visibility: Visibility): Promise<VisibleSlot[]> {
+  const ids = visibility.kind === "scoped" ? visibility.slots.map((s) => s.slot) : undefined;
+  if (ids?.length === 0) return [];
   const r = await tx.query<{
     id: string;
     name: string;
@@ -100,8 +102,9 @@ export async function visibleSlots(tx: ReadTx, visibility: Visibility): Promise<
     `SELECT s.id, s.name, s.timezone, s.current_sv, c.body
      FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.state = 'current'
      JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     WHERE s.frozen_by IS NULL
+     WHERE s.frozen_by IS NULL${ids ? " AND s.id = ANY($1)" : ""}
      ORDER BY s.id`,
+    ids ? ([ids] as never) : [],
   );
   const out: VisibleSlot[] = [];
   for (const x of r.rows) {

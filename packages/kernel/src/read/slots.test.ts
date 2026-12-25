@@ -47,6 +47,35 @@ const scoped = (table: { table: TableId; fields?: readonly string[] }): Visibili
   slots: [{ slot: "sl_a" as SlotId, tables: [table] }],
 });
 
+describe("the schemas a scoped read loads", () => {
+  it("binds only the named slot IDs before loading the compiled schemas", async () => {
+    const calls: { sql: string; params: readonly unknown[] }[] = [];
+    const traced: ReadTx = {
+      query: async (sql, params = []) => {
+        calls.push({ sql, params });
+        return tx.query(sql, params);
+      },
+    };
+    const result = await visibleSlots(traced, {
+      kind: "scoped",
+      slots: [{ slot: "sl_a" as SlotId }, { slot: "sl_b" as SlotId }],
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.params).toEqual([["sl_a", "sl_b"]]);
+    expect(calls[0]?.sql).toMatch(/s\.id\s*=\s*ANY\(\$1/i);
+    expect(result.map((s) => s.name)).toEqual(["health"]);
+  });
+
+  it("reads no schemas for an empty scope", async () => {
+    const empty: ReadTx = {
+      query: async () => {
+        throw new Error("unexpected schema read");
+      },
+    };
+    expect(await visibleSlots(empty, { kind: "scoped", slots: [] })).toEqual([]);
+  });
+});
+
 describe("visibility by field", () => {
   it("is refused as an internal error, whichever fields are named, in the words it has today", async () => {
     for (const fields of [["f1"], [], ["f1", "f2"]]) {
