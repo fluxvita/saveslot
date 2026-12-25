@@ -436,14 +436,14 @@ describe("a cancellation with a write in the grace period that saw what the dele
   });
 });
 
-describe("an item's interval as written, once what gives its end is deleted, is read as the log last gave it", () => {
+describe("a write part candidate and part corroboration when written, once what told the parts apart is deleted, counts as a candidate on the whole target", () => {
   // f2 and f3 one group. #10 f2=1, f3=a from 10-01; #20 revokes [11-01, 11-07) (S20); #30 writes
   // f2=2, f3=b on [11-03, 11-05); #40 (seen 0) f2=9 on [11-01, 11-03): a candidate; #50 (seen
   // #10) f2=1 from 11-01, pointing at its evidence: a candidate on [11-01, 11-07) (its end the
   // revoke's), a corroboration from 11-07. #53 takes #50. A deletes S20, then B deletes S10, then
-  // B is cancelled: as A alone, with #51's blocks as A restated them. Its candidate's end 11-07
-  // came from the revoke, which is deleted: its interval is A's restatement [11-01, 11-03), so
-  // from 11-05 #51 was a corroboration when written and the take does not land there.
+  // B is cancelled: as A alone. The end 11-07 between #51's two parts came from the revoke, which
+  // is deleted: all of #51 counts as the candidate taken, so the take lands from 11-01 on, past
+  // 11-05 too, where the value is 1 either way.
   const ops: Op[] = [
     {
       ...w(10, 0, { f2: "1", f3: "a" }, { ack: true }),
@@ -481,7 +481,7 @@ describe("an item's interval as written, once what gives its end is deleted, is 
     } as Op,
   ];
   const schema = { ...STATE, groups: [["f2", "f3"]] } as typeof STATE;
-  it("the take lands on [11-01, 11-05), as the reference evaluator gives it", () => {
+  it("the take lands from 11-01 on, whatever the order, as the reference evaluator gives it", () => {
     const { table, steps } = judged(schema, ops, []);
     expect(steps).toHaveLength(ops.length);
     const records = steps.map((x) => x.judgement.record);
@@ -522,10 +522,11 @@ describe("an item's interval as written, once what gives its end is deleted, is 
       { kind: "deletion", op: 62, id: "pi_b", sources: ["S10"] },
       { kind: "cancel", op: 63, id: "pi_b" },
     ]).final;
-    expect(at54(cB.replay.state.items)).toEqual([
-      ["applied", [{ from: d("11-01"), to: d("11-05") }]],
-    ]);
+    expect(at54(cB.replay.state.items)).toEqual([["applied", [{ from: d("11-01"), to: null }]]]);
+    expect(at54(cB.replay.state.items)).toEqual(at54(alone.state.items));
     expect(at54(cB.replay.state.items)).toEqual(at54(ref.items));
+    // The value is 1 throughout, as #51 repeats it: only who gives it follows from the rule.
+    expect(ref.fields["f2"]?.map((x) => x.value)).toEqual(["1", "1"]);
   });
 });
 

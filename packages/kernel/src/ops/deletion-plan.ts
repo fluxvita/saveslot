@@ -1063,7 +1063,6 @@ export async function planDeletionOf(
             new Set(),
             inputs.keptEffective,
             undefined,
-            undefined,
             replayOthers,
           ).state
         : stateFromRecord(shape, records);
@@ -1098,7 +1097,6 @@ export async function planDeletionOf(
               new Set(),
               inputs.keptEffective,
               undefined,
-              undefined,
               replayOthers,
             ).restated,
             new Set(),
@@ -1115,7 +1113,6 @@ export async function planDeletionOf(
               baseline,
               new Set(),
               inputs.keptEffective,
-              undefined,
               undefined,
               replayOthers,
             ).restated
@@ -1256,7 +1253,6 @@ export async function planDeletionOf(
             then.latest,
             new Set(),
             then.keptEffective,
-            undefined,
             undefined,
             replayOthers,
           ).state;

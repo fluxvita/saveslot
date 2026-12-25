@@ -141,6 +141,12 @@ interface Recorded {
    */
   readonly writeTime: Map<string, (Block & { status: Status; content: ItemContent })[]>;
   /**
+   * What a write's stretches on a target rest on where they were told apart when written, part
+   * corroborating and part a change (09 §5.7 `span` `deps`): the contributions that gave its
+   * default end, and those that changed the field in its interval after the version seen.
+   */
+  readonly cutBy: Map<string, ReadonlySet<string>>;
+  /**
    * Every interval block each item was given, in log order: by its write, by deletion
    * confirmations (`by`: the deletion ID) and by cancellations (`by`: "cancel"); `dropped` marks
    * a restatement as dropped. The block as last given is read from it (`latestBlocks`).
@@ -243,6 +249,7 @@ function emptyRecorded(): Recorded {
   return {
     judged: new Set(),
     writeTime: new Map(),
+    cutBy: new Map(),
     history: new Map(),
     removed: new Set(),
     cancelled: new Set(),
@@ -666,25 +673,19 @@ class Replay {
     const key = etKey(event, target);
     const base = this.rec.writeTime.get(key);
     if (base === undefined) return undefined;
-    // The status is the write's own (its status blocks go only with its own sources). The
-    // interval of an item's write-time block is not to be trusted once a contribution giving one
-    // of its ends is in the deleted set (pending or carried out alike: by the deleted set, not by whether it ran): then it is read from the
-    // block as last given. Approximated by ends: an end neither the write's own (its start, its
-    // explicit ends) nor an end of any item of this replay that may give it.
-    const latest = latestBlocks(this.rec, key);
-    const own = this.items.filter((x) => etKey(x.event, x.target) === key);
-    const ownEnds = new Set(
-      own.flatMap((x) => [...(x.from !== null ? [x.from] : []), ...x.explicitEnds]),
-    );
-    const others = [...this.items, ...this.shadows].filter(
-      (x) => etKey(x.event, x.target) !== key && mayGiveEnd(x, target, this.schema.required),
-    );
-    const at = (b: { k: number; valid: IvSet }) => {
-      const ends = b.valid.flatMap((v) => [v.from, v.to]).filter((q): q is Point => q !== null);
-      const lost = ends.some((q) => !ownEnds.has(q) && !others.some((x) => endsAt(x, q)));
-      return lost ? (latest.find((l) => l.k === b.k)?.valid ?? b.valid) : b.valid;
-    };
-    const hit = base.filter((b) => !isEmpty(intersect(at(b), valid)));
+    // By the write as it was written, never by a block a deletion gave since (the answer would
+    // follow the order of the deletions). Once a contribution its stretches were told apart by is
+    // in the deleted set, pending or carried out alike, they cannot be told apart any more: a
+    // write with a candidate among them counts as one on the whole target.
+    if (
+      base.some((b) => b.status === "candidate") &&
+      [...(this.rec.cutBy.get(key) ?? [])].some((k) => {
+        const at = k.indexOf("/");
+        return this.deletedItem(Number(k.slice(0, at)), k.slice(at + 1) as Target);
+      })
+    )
+      return "candidate";
+    const hit = base.filter((b) => !isEmpty(intersect(b.valid, valid)));
     const pool = hit.length > 0 ? hit : base;
     if (pool.some((b) => b.status === "candidate")) return "candidate";
     if (pool.some((b) => b.status === "awaiting")) return "awaiting";
@@ -1412,6 +1413,8 @@ class Replay {
       };
       const eq = normalize(segs.filter((s) => visFor(s, cur) === v));
       const changed = subtract(res.valid, eq);
+      if (!this.rec.judged.has(n) && !isEmpty(changed))
+        this.rec.cutBy.set(key, this.cutBy(f, res, seen, cur));
       if (isEmpty(changed) || !res.defaultEnd) {
         corroborate(eq, res.explicitEnds, out);
         for (const piece of pieces(changed)) {
@@ -1452,6 +1455,41 @@ class Replay {
       return;
     }
     this.ordinary(o, f, input, res.valid, res.defaultEnd, res.from, true, seen, cur, out);
+  }
+
+  /** See `Recorded.cutBy`: field `f`, the interval `res` the write resolved to. */
+  cutBy(
+    f: FieldId,
+    res: { readonly valid: IvSet; readonly defaultEnd: boolean },
+    seen: number,
+    cur: number,
+  ): ReadonlySet<string> {
+    const on = (x: Item) => x.target === f || x.target === "existence";
+    const out = this.items.filter(
+      (x) =>
+        x.op > seen &&
+        x.op <= cur &&
+        x.status === "applied" &&
+        on(x) &&
+        !isEmpty(intersect(x.valid, res.valid)),
+    );
+    const end = res.defaultEnd ? (res.valid.at(-1)?.to ?? null) : null;
+    if (end !== null) {
+      // Where the entity begins or stops having a value, the fields that decide that give the end
+      // too (05-time «State of a state table: per field, per instant»).
+      const segs = this.segments();
+      const none = (s: Iv | undefined) => s === undefined || this.vis(f, s, seen) === NO_VALUE;
+      const edge = none(segs.find((s) => s.to === end)) !== none(segs.find((s) => s.from === end));
+      const { required } = this.schema;
+      const decides = (x: Item) =>
+        edge && (required.length === 0 || required.includes(x.target as FieldId));
+      out.push(
+        ...this.items.filter(
+          (x) => x.op <= seen && effective(x.status) && endsAt(x, end) && (on(x) || decides(x)),
+        ),
+      );
+    }
+    return new Set(out.map((x) => etKey(x.event, x.target)));
   }
 
   ordinary(

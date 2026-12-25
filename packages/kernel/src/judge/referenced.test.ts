@@ -276,7 +276,6 @@ describe("a deletion's replay of awaiting revokes it would put in effect, on a t
         undefined,
         undefined,
         undefined,
-        undefined,
         others(confirms) as never,
       );
     } catch (e) {
