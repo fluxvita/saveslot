@@ -96,7 +96,7 @@ export function isKnownBlock(raw: unknown): raw is Block {
   }
 }
 
-function isDateRangePreset(v: unknown): v is DateRangePreset {
+export function isDateRangePreset(v: unknown): v is DateRangePreset {
   return typeof v === "string" && KNOWN_PRESETS.has(v);
 }
 
