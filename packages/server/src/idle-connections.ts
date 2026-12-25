@@ -3,11 +3,11 @@
 import type { Server } from "node:http";
 
 /**
- * Longer than proxies and load balancers usually keep a connection to a service idle (75 s at
- * most by default for the common ones), so that they close it and not saveslot: a request sent as
- * saveslot closes is lost. Longer, too, than the process may be held up by one piece of work: Node
- * closes the connections past their limit before it reads what came on them meanwhile, and its
- * default is 5 s.
+ * Whoever sends the requests should close an idle connection first: one sent as saveslot closes is
+ * lost. This is longer than some proxies keep theirs by default (nginx: 60 s) and shorter than
+ * others (Caddy: 2 minutes), whose limit has to be set below it (the self-hosting guide). Longer,
+ * too, than the process may be held up by one piece of work: Node closes the connections past their
+ * limit before it reads what came on them meanwhile, and its default is 5 s.
  */
 export const IDLE_CONNECTION_MS = 80_000;
 

@@ -136,7 +136,7 @@ SELECT pg_reload_conf();
 
 **健康检查指向 `/ready`。** 负载均衡器的健康检查、容器的就绪探针都问 `GET /ready`（不需要令牌）：进程就绪时回 200，启动中、停止中、失败时回 503。镜像自带的健康检查已经指向它。`/health` 在任何状态下都回 200，只在响应体里报状态，不适合给负载均衡器用。
 
-**让代理先断开它到 saveslot 的空闲连接。** saveslot 会关掉空闲满 80 秒的连接。反向代理或负载均衡器保留它到 saveslot 的空闲连接的时间要设得比这短，例如 60 秒：连接正被 saveslot 关掉时，代理在上面发来的请求会失败。
+**让代理先断开它到 saveslot 的空闲连接。** saveslot 会关掉空闲满 80 秒的连接。反向代理或负载均衡器保留它到 saveslot 的空闲连接的时间要设得比这短，例如 60 秒：连接正被 saveslot 关掉时，代理在上面发来的请求会失败。不要以为默认值一定够短：nginx 默认保留 60 秒，Caddy 默认 2 分钟。Caddy 在 `reverse_proxy` 的 `transport http` 块里写 `keepalive 60s`。
 
 **停止要给够时间。** saveslot 收到终止信号之后先照常服务 `SAVESLOT_SHUTDOWN_DRAIN` 秒（缺省 10），让负载均衡器把它摘掉；再等进行中的请求做完，至多 `SAVESLOT_SHUTDOWN_TIMEOUT` 秒（缺省 30）；最后至多 10 秒关掉租户、放锁。容器的终止宽限期不要短于这三段之和：Kubernetes 默认的 `terminationGracePeriodSeconds` 是 30 秒，按缺省值要设到 50 秒以上；`docker stop` 默认只等 10 秒，用 compose 的 `stop_grace_period` 加长（[`deploy/compose.yaml`](../../../deploy/compose.yaml) 里已写）。宽限期一到，进程被强行结束，还没落盘的读取记录随之丢失。
 

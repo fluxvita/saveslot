@@ -390,7 +390,7 @@ describe("runServer: what answers which request", () => {
     const r = await send(s, { path: "/health" });
     expect(r.status).toBe(200);
     expect(JSON.parse(r.body)).toMatchObject({ state: "ready", version: "0.0.0-test" });
-    // How long an idle connection is kept, longer than a proxy usually does.
+    // How long an idle connection is kept.
     expect(r.headers["keep-alive"]).toBe("timeout=80");
   });
 
