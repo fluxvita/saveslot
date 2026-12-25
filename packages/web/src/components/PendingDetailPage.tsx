@@ -840,7 +840,9 @@ export function PendingDetailContent({
         <div className="wv-banner wv-banner-warn" role="status">
           <div className="wv-produced-list">
             <span>
-              {s.pendingBlockedBanner(
+              {(detail.type === "schema_change"
+                ? s.pendingSwitchBlockedBanner
+                : s.pendingBlockedBanner)(
                 formatInstantShort(detail.blocked.expires_at, locale, { includeYear: true }),
               )}
             </span>

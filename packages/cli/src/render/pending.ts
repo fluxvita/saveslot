@@ -148,6 +148,17 @@ export function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknow
   )}; due ${one ? [] : t`at the latest `}${time(String(expiresAt ?? ""))}): decide after ${one ? t`it has run` : t`they have all run`}${cancel}`;
 }
 
+/**
+ * A draft whose switch a deletion still pending holds up (06 §5.1): it would rebuild or drop a table
+ * the deletion affects, which could then not be cancelled. The draft stays as it is.
+ */
+export function switchBlockedBy(deletions: unknown, expiresAt: unknown): Line {
+  const ids = arr(deletions);
+  const one = ids.length <= 1;
+  const all = (x: (id: unknown) => Part[]) => join(ids.map(x), t`, `);
+  return t`cannot be confirmed for now: its switch rebuilds or drops a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`} (${all((x) => [idOf(x)])}; due ${one ? [] : t`at the latest `}${time(String(expiresAt ?? ""))}), and ${one ? t`it` : t`they`} could not be cancelled after that: confirm this same draft after ${one ? t`it has run` : t`they have all run`}; cancelling ${one ? t`it` : t`them`} (${all((x) => t`saveslot deletion cancel ${idOf(x)}`)}) brings back what ${one ? t`it` : t`they`} removed`;
+}
+
 /** `saveslot pending` (06 §4.5, §5.1): oldest first, each with how long it has been open. */
 export function pendingList(r: PendingListResult, now: Date): Line[] {
   // Its status (06 §5.1, `--status all`): an open item for how long; a closed one says so, and
@@ -166,7 +177,7 @@ export function pendingList(r: PendingListResult, now: Date): Line[] {
   const out: Line[] = [t`${num(items.length)} pending items`];
   for (const x of items) {
     out.push(
-      t`${idOf(x["id"])} ${codeOf(x["type"], TYPES)} · ${itemTarget(x["target"], x["slot"])} · ${codeOf(x["reason"], REASONS)} · ${state(x)}${x["overdue"] === true ? t` · overdue: past its time, not yet deleted` : []}${x["blocked"] === true ? t` · no decision for now: a deletion still pending affects its target (pending show says which)` : []}`,
+      t`${idOf(x["id"])} ${codeOf(x["type"], TYPES)} · ${itemTarget(x["target"], x["slot"])} · ${codeOf(x["reason"], REASONS)} · ${state(x)}${x["overdue"] === true ? t` · overdue: past its time, not yet deleted` : []}${x["blocked"] !== true ? [] : x["type"] === "schema_change" ? t` · cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pending show says which)` : t` · no decision for now: a deletion still pending affects its target (pending show says which)`}`,
     );
   }
   const next = str((r as unknown as R)["next_cursor"]);
@@ -363,7 +374,9 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
   if (x["status"] === "open" && isObj(x["blocked"])) {
     const b = obj(x["blocked"]);
     out.push(
-      t`  no decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"])}`,
+      x["type"] === "schema_change"
+        ? t`  ${switchBlockedBy(b["deletions"], b["expires_at"])}`
+        : t`  no decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"])}`,
     );
   }
   const decisions = arr(x["decisions"]).map((d) => [codeOf(d, DECISION)]);

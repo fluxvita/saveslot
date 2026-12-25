@@ -331,6 +331,8 @@ Cancelling is also computed by the definition: treat that deletion as if it had 
 
 **During the grace period, no decision can be made on the rows affected by this deletion.** The conflicts and items awaiting confirmation on those rows cannot be handled for the time being, and a write on them cannot be undone (`undo`) either; ordinary writes go on as usual. The item's details say which deletion blocks it and when that deletion expires. To handle them, wait for the expiry, or cancel the deletion first. This is the rule because a decision is made by a person looking at the data of that moment, and during the grace period what they see is the state after the deletion, which would change back once the deletion is cancelled.
 
+**During the grace period, a schema change that would leave this deletion with no way to be cancelled cannot be confirmed either**: one that drops the table an affected row is in, or rebuilds it (other than by only adding optional fields without a `backfill`). The draft stays and can be rejected; once the deletion is executed at expiry or cancelled, the same draft can be confirmed.
+
 ### At expiry: physical erasure
 
 After 24 hours, saveslot appends an "expiry physical erasure" event, also called the **tombstone**, and empties, one by one, the content blocks listed in the deletion event. The emptied positions keep a mark "removed by #n"; the mark contains no content and no value computed from content.

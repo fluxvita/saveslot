@@ -514,6 +514,41 @@ describe("pending (06 §5.1)", () => {
     );
   });
 
+  it("a draft whose switch a deletion still pending holds up: not confirmable for now, why, both ways on, and reject", () => {
+    const items = (LIST as unknown as { items: Record<string, unknown>[] }).items;
+    const listed = { items: [{ ...items[0], type: "schema_change", blocked: true }] };
+    expect(render(pendingList(listed as never, NOW), terminal)).toContain(
+      " · cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pending show says which)",
+    );
+    const detail = (deletions: string[]) =>
+      render(
+        pendingDetail(
+          {
+            ...AWAITING,
+            type: "schema_change",
+            changes: [],
+            decisions: ["reject"],
+            blocked: {
+              reason: "pending_deletion",
+              deletions,
+              expires_at: "2026-11-11T21:05:00.000Z",
+            },
+          } as never,
+          NOW,
+        ),
+        terminal,
+      )
+        .split("\n")
+        .slice(-2);
+    expect(detail(["pi_4KWKRM296X61WJ8V"])).toEqual([
+      "  cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: confirm this same draft after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
+      "  choices: reject",
+    ]);
+    expect(detail(["pi_4KWKRM296X61WJ8V", "pi_5KWKRM296X61WJ8V"])[0]).toContain(
+      "deletions still pending affect (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z), and they could not be cancelled after that: confirm this same draft after they have all run",
+    );
+  });
+
   it("resolved and superseded items say how they closed; no choices left", () => {
     const resolved = {
       ...AWAITING,

@@ -144,13 +144,15 @@ export function isUserSessionOnlyDecision(detail: ItemDetail, decision: Decision
 
 /**
  * Returns the decisions the viewer may submit directly for `detail`.
- * Strictly filters out `user_session_only` decisions, closed/blocked items, and server-reported
+ * Strictly filters out `user_session_only` decisions, closed items, blocked ones (a blocked
+ * `schema_change` keeps what the server lists: `reject`), and server-reported
  * `overdue` deletions. Never disables `cancel` based on the local computer clock (the server's
  * `item_closed` (`expired`) answer is authoritative).
  */
 export function viewerSubmittableDecisions(detail: ItemDetail): Decision[] {
   if (detail.status !== "open") return [];
-  if (detail.blocked !== undefined) return [];
+  // A draft a pending deletion holds up can still be rejected.
+  if (detail.blocked !== undefined && detail.type !== "schema_change") return [];
   if (detail.type === "deletion" && detail.overdue === true) return [];
   return detail.decisions.filter((d) => !isUserSessionOnlyDecision(detail, d));
 }

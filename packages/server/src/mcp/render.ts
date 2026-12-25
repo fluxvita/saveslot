@@ -2281,14 +2281,31 @@ function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Par
     return t`${subject} is affected by a deletion still pending: decide after it has run.`;
   }
   const one = ids.length === 1;
-  const which = join(ids.map(idOf), t`, `);
-  const due = t`due ${one ? [] : t`at the latest `}${timeOf(expiresAt)}`;
   const decide = one ? t`decide after it has run.` : t`decide after they have all run.`;
-  const cancel = t` Cancelling ${one ? t`it` : t`them`} (${join(
+  return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${whichAndDue(ids, expiresAt)}): ${decide}${cancelling(ids)}`;
+}
+
+/**
+ * A draft whose switch a deletion still pending holds up (05 §6 `pending_list`): it would rebuild or
+ * drop a table the deletion affects, which could then not be cancelled. The draft stays as it is.
+ */
+function switchBlockedBy(deletions: unknown, expiresAt: unknown): Part[] {
+  const ids = arr(deletions);
+  const one = ids.length <= 1;
+  const which = ids.length > 0 ? t` (${whichAndDue(ids, expiresAt)})` : [];
+  return t`its switch rebuilds or drops a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. Confirm this same draft after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids) : []}`;
+}
+
+const whichAndDue = (ids: readonly unknown[], expiresAt: unknown): Part[] =>
+  t`${join(ids.map(idOf), t`, `)}; due ${ids.length === 1 ? [] : t`at the latest `}${timeOf(expiresAt)}`;
+
+/** The other way on: cancelling them, what that brings back, who asks for it, and what it needs. */
+function cancelling(ids: readonly unknown[]): Part[] {
+  const one = ids.length === 1;
+  return t` Cancelling ${one ? t`it` : t`them`} (${join(
     ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
     t`, `,
   )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`;
-  return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${which}; ${due}): ${decide}${cancel}`;
 }
 
 /**
@@ -2302,6 +2319,14 @@ function choicesOf(r: R): Line[] {
   // Blocked: no decision for now, whatever the scope (04-contract «An item whose target is affected by a deletion that is still pending»).
   if (isObj(r["blocked"])) {
     const b = obj(r["blocked"]);
+    // A draft held up can still be rejected (the detail's decisions say whether by this one).
+    if (r["type"] === "schema_change") {
+      const left = arr(r["decisions"]).map((d) => [codeIn(d, DECISIONS)]);
+      return [
+        t`  Cannot be confirmed for now: ${switchBlockedBy(b["deletions"], b["expires_at"])}`,
+        ...(left.length > 0 ? [t`  Choices: ${join(left, t` / `)}`] : []),
+      ];
+    }
     return [t`  No decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"])}`];
   }
   const decisions = arr(r["decisions"]);
@@ -2553,20 +2578,22 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
     const open = x["status"] === undefined || x["status"] === "open";
     // Blocked by a deletion still pending: no decision named, and the detail says which deletion.
     const decide =
-      open && x["blocked"] === true
-        ? t` · no decision for now: a deletion still pending affects its target (pending_show ${idOf(x["id"])} says which)`
-        : open && x["type"] === "deletion"
-          ? x["overdue"] === true
-            ? []
-            : t` · in its grace period (pending_show ${idOf(x["id"])} shows until when)`
-          : open && takes !== undefined && !mayDecide(x["type"], who)
-            ? t` · this connection cannot decide on it (needs ${codeIn(DECISION_SCOPE.get(String(x["type"])), SCOPES)})`
-            : open && takes !== undefined
-              ? t` · decide with ${join(
-                  takes.map((d) => [codeIn(d, DECISIONS)]),
-                  t` / `,
-                )}`
-              : [];
+      open && x["blocked"] === true && x["type"] === "schema_change" && mayDecide(x["type"], who)
+        ? t` · cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pending_show ${idOf(x["id"])} says which); it can be rejected`
+        : open && x["blocked"] === true && x["type"] !== "schema_change"
+          ? t` · no decision for now: a deletion still pending affects its target (pending_show ${idOf(x["id"])} says which)`
+          : open && x["type"] === "deletion"
+            ? x["overdue"] === true
+              ? []
+              : t` · in its grace period (pending_show ${idOf(x["id"])} shows until when)`
+            : open && takes !== undefined && !mayDecide(x["type"], who)
+              ? t` · this connection cannot decide on it (needs ${codeIn(DECISION_SCOPE.get(String(x["type"])), SCOPES)})`
+              : open && takes !== undefined
+                ? t` · decide with ${join(
+                    takes.map((d) => [codeIn(d, DECISIONS)]),
+                    t` / `,
+                  )}`
+                : [];
     out.push(
       t`${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)} · ${itemWhere(x)}${itemReason(x)}${status} · opened ${openFor(x["opened_at"], now)} ago${x["overdue"] === true ? t` · overdue, not yet deleted; will be retried` : []}${decide}`,
     );
@@ -3539,7 +3566,11 @@ function schemaChangeItem(r: R, now: Date): Line[] {
     out.push(t`  Not in effect; the slot is unchanged.`);
     // Left to the user in person (`user_session_only`): said by `choicesOf`, not asked or
     // confirmed here; otherwise what is asked or confirmed by whether the change loses data.
-    if (arr(r["decisions"]).length > 0 && !arr(r["user_session_only"]).includes("confirm"))
+    if (
+      arr(r["decisions"]).length > 0 &&
+      !arr(r["user_session_only"]).includes("confirm") &&
+      !isObj(r["blocked"])
+    )
       out.push(t`  ${schemaAsk(r["changes"], r["id"])}`);
     out.push(...choicesOf(r));
   }
@@ -5621,6 +5652,10 @@ function ownNext(error: R): Part[] | undefined {
       return t`This row's source key has moved to ${idOf(error["holder"])}: this row cannot be restored with it.`;
     }
     if (reason === "pending_deletion_target" && arr(error["deletions"]).length > 0) {
+      // A draft's confirmation: no target, the decision is what is refused.
+      if (error["param"] === "decision") {
+        return t`This draft cannot be confirmed for now: ${switchBlockedBy(error["deletions"], error["expires_at"])}`;
+      }
       return blockedBy(t`The target`, error["deletions"], error["expires_at"]);
     }
     if (reason === "premise_self") {

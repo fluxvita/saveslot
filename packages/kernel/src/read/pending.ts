@@ -46,6 +46,7 @@ import {
   readPendingTargets,
   revertedOut,
   type Span,
+  switchBlock,
   targetOut,
 } from "../pending/index.ts";
 import {
@@ -574,6 +575,13 @@ async function listOf(
     entries.values(),
   );
   // The page's open items whose targets pending deletions affect: read once for the page.
+  // The open drafts a pending deletion holds up.
+  const heldUp = new Set<string>();
+  for (const p of page)
+    if (p.x.type === "schema_change" && p.x.state === "open") {
+      const d = await itemDraft(tx, p.x.id);
+      if ((await switchBlock(tx, d.earlier, d.compiled)) !== undefined) heldUp.add(p.x.id);
+    }
   const pendingTargets = page.some((p) => p.x.state === "open" && p.x.target_row !== null)
     ? await readPendingTargets(tx)
     : undefined;
@@ -639,11 +647,12 @@ async function listOf(
     const n = namingOf(place.table, who, place.slot);
     const e = entries.get(x.id);
     const blocked =
-      x.state === "open" &&
-      x.type !== "schema_change" &&
-      x.target_table !== null &&
-      x.target_row !== null &&
-      pendingTargets?.on(x.target_table, x.target_row) !== undefined;
+      heldUp.has(x.id) ||
+      (x.state === "open" &&
+        x.type !== "schema_change" &&
+        x.target_table !== null &&
+        x.target_row !== null &&
+        pendingTargets?.on(x.target_table, x.target_row) !== undefined);
     return {
       id: x.id,
       type: x.type,
@@ -831,13 +840,24 @@ async function detailOf(
   const n = namingOf(inVersion.table, who, inVersion.slot);
   const versionOp = Number(x.version_op);
   const open = x.state === "open";
+  const draft = x.type === "schema_change" ? await itemDraft(tx, x.id) : undefined;
   // An open item whose target a pending deletion affects takes no decision now (04-contract
-  // «An item whose target is affected by a deletion that is still pending»).
-  const blocked =
-    open && x.type !== "schema_change" && x.target_table !== null && x.target_row !== null
-      ? (await readPendingTargets(tx)).on(x.target_table, x.target_row)
-      : undefined;
-  const takes = open && blocked === undefined ? [...(DECISIONS[x.type] ?? [])] : [];
+  // «An item whose target is affected by a deletion that is still pending»); a draft whose switch
+  // one holds up can still be rejected.
+  const blocked = !open
+    ? undefined
+    : draft !== undefined
+      ? await switchBlock(tx, draft.earlier, draft.compiled)
+      : x.target_table !== null && x.target_row !== null
+        ? (await readPendingTargets(tx)).on(x.target_table, x.target_row)
+        : undefined;
+  const takes = !open
+    ? []
+    : blocked === undefined
+      ? [...(DECISIONS[x.type] ?? [])]
+      : draft !== undefined
+        ? (["reject"] as const).slice()
+        : [];
   // 04-contract §6 `undo_revoke_others` and `user_session_only`: what is left to a user session is
   // listed for every viewer; a connection is not offered it, nor what only another connection may
   // take.
@@ -871,8 +891,8 @@ async function detailOf(
     ...closed.out(n.actor),
   };
   const result =
-    x.type === "schema_change"
-      ? { ...common, type: "schema_change" as const, ...(await schemaChangeOf(tx, x.id)) }
+    draft !== undefined
+      ? { ...common, type: "schema_change" as const, ...(await schemaChangeOf(tx, x.id, draft)) }
       : x.type === "flagged"
         ? {
             ...common,
@@ -1141,7 +1161,18 @@ async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
  * ./migration-estimate.ts). Usage is not computed in this version: no `consumers` (as the receipt).
  * `migration` once confirmed, while its migration builds or after it failed.
  */
-async function schemaChangeOf(tx: ReadTx, item: string) {
+interface ItemDraft {
+  /** The operation that submitted it. */
+  readonly op: number;
+  readonly submitted: { readonly draft_id: DraftId; readonly base_version: number };
+  readonly compiled: CompiledSchema;
+  readonly changes: SchemaChangeRecord[];
+  /** The version it was written on. */
+  readonly earlier: CompiledSchema;
+}
+
+/** The draft a `schema_change` item waits on, as the log has it. */
+async function itemDraft(tx: ReadTx, item: string): Promise<ItemDraft> {
   // The item's draft, as its item.created names it; the draft's compiled definition and changes,
   // and the version it was written on, from the operation that submitted it (09 §4.5).
   const r = await tx.query<{ type: string; path: string; body: string | null; op: unknown }>(
@@ -1172,7 +1203,12 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
   if (base == null)
     throw new ReadError("internal", `no version ${submitted.base_version} of ${compiled.slot}`);
   const earlier = JSON.parse(base) as CompiledSchema;
-  const seconds = await rebuildEstimate(tx, earlier, compiled, Number(r.rows[0]?.op));
+  return { op: Number(r.rows[0]?.op), submitted, compiled, changes, earlier };
+}
+
+async function schemaChangeOf(tx: ReadTx, item: ItemId, draft: ItemDraft) {
+  const { submitted, compiled, changes, earlier } = draft;
+  const seconds = await rebuildEstimate(tx, earlier, compiled, draft.op);
   // Its migration, once confirmed: building or failed (none once switched, nor for a draft that
   // rebuilds nothing).
   const m = (
@@ -1207,7 +1243,7 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
           migration: {
             target_sv: compiled.sv,
             state: m === "failed" ? ("failed" as const) : ("building" as const),
-            item: item as never,
+            item,
             ...(failure !== undefined ? { failure } : {}),
           },
         }

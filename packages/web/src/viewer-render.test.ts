@@ -799,6 +799,27 @@ describe("Viewer React rendering contracts", () => {
     expect(blockedHtml).toContain("No decisions can be submitted");
     expect(blockedHtml).not.toContain("style=");
 
+    // A draft a pending deletion holds up: why, the deletion, and Reject alone.
+    const draftHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: {
+          ...mustDetail(MOCK_PENDING_5_ID),
+          decisions: ["reject"],
+          blocked: {
+            reason: "pending_deletion",
+            deletions: [MOCK_PENDING_4_ID],
+            expires_at: "2026-12-28T08:00:00.000Z",
+          },
+        } as never,
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(draftHtml).toContain("rebuilds or drops a table a pending deletion affects");
+    expect(draftHtml).toContain(`href="/pending/${MOCK_PENDING_4_ID}"`);
+    expect(draftHtml).not.toContain("No decisions can be submitted");
+
     // Deletion in grace period shows live countdown + 50/54 truncation + Cancel button.
     const delOpenHtml = renderToStaticMarkup(
       createElement(PendingDetailContent, {

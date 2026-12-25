@@ -43,6 +43,7 @@ import { RebuildFailed } from "../apply/model.ts";
 import { tableChecksum } from "../apply/rebuild.ts";
 import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
+import { switchBlock } from "../pending/index.ts";
 import { firstUnconverted, versionOf } from "../schema/migration-failure.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
@@ -290,6 +291,15 @@ async function buildAndSwitch(
         "build_failed",
         `table ${t}, changed as never written, was written`,
       );
+  // A deletion confirmed since the draft was, in between its confirmation and this build: the switch
+  // would take its cancellation away. The deletion stands, the earlier version stays, and the change
+  // is submitted again later (07 «Judged again at confirmation»).
+  const blocked = await switchBlock(tx, from.compiled, to.compiled);
+  if (blocked !== undefined)
+    throw new MigrationFailed(
+      "build_failed",
+      `deletion(s) ${blocked.deletions.join(", ")}, confirmed since and pending, affect a table it rebuilds or drops`,
+    );
   // A constraint tightened without a `backfill`: the confirmation counted the positions breaking it
   // (07 «Judged again at confirmation»), and the earlier version took writes after it too. Counted again, on the
   // version switched from, by the same criterion (08 «Failure and crash»).

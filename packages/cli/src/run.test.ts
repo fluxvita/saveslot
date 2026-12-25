@@ -1240,6 +1240,50 @@ describe("pending resolve", () => {
     expect(r.out).toContain("switched to schema v2");
   });
 
+  it("a schema change a deletion still pending holds up: confirming asks and sends nothing, 5; rejecting goes on", async () => {
+    const change = {
+      ...awaiting("iv_A1B2C3D4E5F6G7H8.4.0"),
+      type: "schema_change",
+      reason: "schema_change",
+      target: { slot: "ledger" },
+      draft: "d_70X6PV5TZ2VJ1N8J",
+      target_sv: 2,
+      changes: [],
+      impact: { rows_affected: 0, derived_changed: [] },
+      decisions: ["reject"],
+      blocked: {
+        reason: "pending_deletion",
+        deletions: ["pi_4KWKRM296X61WJ8V"],
+        expires_at: "2026-11-11T21:05:00.000Z",
+      },
+    };
+    queue([change], []);
+    seen.length = 0;
+    asked.length = 0;
+    bodies.length = 0;
+    const no = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
+    expect(no.code).toBe(5);
+    expect([asked, posts()]).toEqual([[], []]);
+    expect(no.err).toContain("cannot be confirmed for now");
+    queue(
+      [change],
+      [
+        [
+          200,
+          {
+            ...resolved("iv_A1B2C3D4E5F6G7H8.5.0"),
+            type: "schema_change",
+            decision: "reject",
+            schema: { switched: false },
+          },
+        ],
+      ],
+    );
+    const yes = await cli(["pending", "resolve", ID, "reject"], { answers: ["y"] });
+    expect(yes.code).toBe(0);
+    expect(posts()).toEqual([{ decision: "reject", item_ver: "iv_A1B2C3D4E5F6G7H8.4.0" }]);
+  });
+
   it("a decision that does not fit the item: the ones that do, nothing sent", async () => {
     const change = { ...awaiting("iv_A1B2C3D4E5F6G7H8.4.0"), type: "schema_change" };
     queue([change], []);

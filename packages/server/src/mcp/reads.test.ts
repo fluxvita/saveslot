@@ -433,6 +433,42 @@ describe("reads as text: what the samples do not show", () => {
     expect(line).not.toContain("untrusted-data-N></untrusted-data-N");
   });
 
+  it("a draft whose switch a deletion still pending holds up: not confirmable for now, why, both ways on, and reject; not asked for", () => {
+    const item = sample("pending-schema-change-open");
+    const said =
+      "annot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z), and it could not be cancelled after that. Confirm this same draft after it has run. Cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.";
+    const blocked = {
+      reason: "pending_deletion",
+      deletions: ["pi_D3X7T10N0000AAAA"],
+      expires_at: "2026-11-19T12:40:00.000Z",
+    };
+    const shown = text("pending_list", { ...item, decisions: ["reject"], blocked });
+    expect(shown).toContain(`  C${said}\n  Choices: reject`);
+    expect(shown).not.toMatch(/pending_resolve pi_\w+ confirm/);
+    expect(
+      fixed(
+        renderError(
+          {
+            code: "invalid_argument",
+            message: "m",
+            param: "decision",
+            ...blocked,
+            reason: "pending_deletion_target",
+          },
+          NOW,
+        ),
+      ),
+    ).toContain(`This draft c${said}`);
+    const line = text("pending_list", {
+      total: 1,
+      items: [{ ...item, target: undefined, blocked: true }],
+      next_cursor: undefined,
+      id: undefined,
+    });
+    expect(line).toContain("· cannot be confirmed for now: its switch rebuilds or drops a table");
+    expect(line).not.toContain("decide with");
+  });
+
   it("a schema_change item whose migration failed: the first value that does not convert, by name, never the value", () => {
     const item = sample("pending-schema-change-open");
     const row = `r_${"7".repeat(26)}`;
