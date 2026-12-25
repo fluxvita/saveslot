@@ -743,7 +743,8 @@ async function evaluation(
       Object.keys(spec.queries).map((q) => [q, { status: "source_removed" as const }]),
     );
   const etag =
-    position?.follows === true
+    // A retry may complete even without a write. Only a full evaluation can skip the next read.
+    position?.follows === true && Object.values(queries).every((q) => q.status === "ok")
       ? positionEtag(c, found, revision.rev, r.params, restores, position.end)
       : resultEtag(c, found.artifact.id, revision.rev, queries);
   const meta =

@@ -57,6 +57,8 @@ saveslot 自带的 HTTP 客户端（`packages/client`）自己就这样做：记
 
 saveslot 自带的 HTTP 客户端自己就这样做：`Retry-After` 不超过 30 秒的就等过去，原样再发，默认最多三次；不带 `Retry-After` 的 429 短暂退避后再发（0.5、1、2 秒）。
 
+页面上的查询失败或跳过时，保留已返回的结果，按正常间隔带上原来的 `etag` 检查。即使没有新的写入，服务端也会重新求值。
+
 ## 6. 上线前数一数应用的请求
 
 [`scripts/count-requests.ts`](../../../scripts/count-requests.ts) 对着本地的 saveslot 服务跑应用的各个流程，报出每个流程发了多少请求。它不依赖仓库里的任何包：复制出去就能跑，在克隆里跑也行。

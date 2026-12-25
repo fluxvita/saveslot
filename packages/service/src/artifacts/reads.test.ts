@@ -702,7 +702,7 @@ describe("artifact.evaluate", () => {
   );
 
   it(
-    "the budget runs out: the queries not reached are skipped, and health is not written",
+    "a check after a skipped query recovers without a write and can then reuse a complete result",
     async () => {
       // The deadline set at 0; the first query begins at 0, the second after the budget.
       const times = [0, 0, 6_000];
@@ -710,6 +710,16 @@ describe("artifact.evaluate", () => {
       const e = (await artifactEvaluate(call({ artifact: B }, { clock }))) as Evaluation;
       expect(e.queries["total"].status).toBe("ok");
       expect(e.queries["daily"]).toEqual({ status: "skipped" });
+      const recovered = (await artifactEvaluate(
+        call({ artifact: B, if_none_match: e.etag }, { web: true }),
+      )) as Evaluation;
+      expect(recovered).toMatchObject({
+        queries: { total: { status: "ok" }, daily: { status: "ok" } },
+      });
+      expect(recovered.etag).not.toBe(e.etag);
+      expect(
+        await artifactEvaluate(call({ artifact: B, if_none_match: recovered.etag }, { web: true })),
+      ).toEqual({ not_modified: true, etag: recovered.etag });
     },
     T,
   );
