@@ -47,6 +47,8 @@ ChatGPT、Claude など普段の AI ツールに話しかけるだけで、顧�
 
 ### 方法 1 · ローカルファースト CLI（組み込み PGlite）
 
+> **動作要件：** macOS または glibc ベースの Linux（Alpine などの musl 系は未対応）、Node `>=24.22.1 <25` または `>=26.12.1`。サーバーモード、他ホスト設定、ヘッドレススクリプト、ソースからのビルドは [`docs/guide/11-deployment.md`](../guide/11-deployment.md) と [`docs/spec/06-cli.md`](../spec/06-cli.md) §3（Linux の `npm install -g` で起きる `EACCES` 対処も含む）を参照してください。
+
 ```sh
 npm install -g @fluxvita/saveslot
 saveslot setup      # running テンプレートを選択し、Claude Code や Codex などのローカルエージェントを自動接続
@@ -56,9 +58,7 @@ saveslot setup      # running テンプレートを選択し、Claude Code や C
 
 > 今朝 5 km を 28 分で走った。かなり楽だった。
 
-ツール実行の確認が出たら許可してください。発言内容が元の引用（証拠）付きで構造化レコードとして保存され、接続済みのどのエージェントからも参照でき、`saveslot query health.runs` でも直接確認できます。
-
-> **動作要件：** macOS または glibc ベースの Linux（Alpine などの musl 系は未対応）、Node `>=24.22.1 <25` または `>=26.12.1`。サーバーモード、他ホスト設定、ヘッドレススクリプト、ソースからのビルドは [`docs/guide/11-deployment.md`](../guide/11-deployment.md) と [`docs/spec/06-cli.md`](../spec/06-cli.md) §3（Linux の `npm install -g` で起きる `EACCES` 対処も含む）を参照してください。
+ツール実行の確認が出たら許可してください。発言内容が元の引用（証拠）付きで構造化レコードとして保存され、接続済みのどのエージェントからも参照でき、`saveslot record read health.runs` でも直接確認できます。ある行の元の発言は `saveslot history show health.runs <行 ID> --sources` で表示できます。
 
 ### 方法 2 · SaveSlot Cloud（ホスト型サーバーモード）
 
