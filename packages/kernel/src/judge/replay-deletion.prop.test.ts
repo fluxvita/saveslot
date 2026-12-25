@@ -53,8 +53,10 @@ const NO_GRACE = {
   effectiveSince: () => 0,
 };
 
-vi.setConfig({ testTimeout: 120_000 });
-fc.configureGlobal({ interruptAfterTimeLimit: 110_000, markInterruptAsFailure: true });
+// About four times the usual time, for a slow machine: on the CI runner the slowest property here
+// (undos, take_previous and confirmed undos) takes 38 to 64 s on Node 24, 34 to 49 s on Node 26.
+vi.setConfig({ testTimeout: 260_000 });
+fc.configureGlobal({ interruptAfterTimeLimit: 240_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(600);
 /** A failing run replayed: `PROP_SEED` and `PROP_PATH` as fast-check printed them. */
