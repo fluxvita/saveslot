@@ -827,7 +827,7 @@ interface AsOfResult extends CommonResult, PageResult {
   /** Something was not given for a deletion: a row carries partially_deleted, or a stretch is not listed (no value and no start given; or, with valid_at, only the end not given could decide whether it hits), these for a deletion still pending; or a row or entity lies at this moment in a stretch an executed deletion erased, and is not listed.
    *  Given when the result is empty too: that is not the target missing then. */
   partially_deleted?: true;
-  other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // with as_of: {task}: the other reads of this target by the same task
+  other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // with as_of: {task}: the other reads of this target by the same task, latest first
 }
 
 /** before / after are not given when there is no value, nor when a contribution a deletion removed gave it (the entry then carries partially_deleted). "*": a boolean, true means exists. */

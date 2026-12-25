@@ -82,6 +82,9 @@ const said = (m: ReadonlyMap<string, () => Part[]>, x: unknown): Part[] | undefi
 const textsBy = <K extends string>(o: Record<K, () => Part[]>): ReadonlyMap<string, () => Part[]> =>
   new Map(Object.entries(o) as [string, () => Part[]][]);
 
+/** How many of a task's other reads `history as-of` names, as MCP does; the rest are counted. */
+const OTHER_READS_NAMED = 3;
+
 /** Why a row is flagged (04-contract-types §3 `FlaggedReason`), as MCP says it. */
 const FLAGGED = textsBy<FlaggedReason>({
   duplicate_keys: () => t`the same duplicate keys as another record`,
@@ -595,17 +598,40 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
   });
 }
 
-/** `saveslot history as-of` (06 §4.7): the rows as they were then, not for writing. */
-export function asOfResult(r: AsOfResult): Line[] {
+/**
+ * `saveslot history as-of` (06 §4.7): the rows as they were then, not for writing. `validAt`, the
+ * `--valid-at` given: taken on state tables only, an empty result then says no stretch held it
+ * rather than that the entity did not exist (05 §6 `history_as_of`).
+ */
+export function asOfResult(r: AsOfResult, validAt?: string): Line[] {
   const at = obj((r as unknown as R)["as_of"]);
   const rows = r.rows;
+  // A task's other reads of the target (`task:…`, latest first): the latest few by name, to see
+  // one of them, and how many in all (the list has no limit); this is the last.
+  const reads = (r.other_reads ?? []).map((x) => obj(x));
+  const others =
+    reads.length === 0
+      ? []
+      : [
+          t`this task read it ${num(reads.length)} more ${reads.length === 1 ? t`time` : t`times`}${reads.length > OTHER_READS_NAMED ? t`, the latest` : []}: ${join(
+            reads
+              .slice(0, OTHER_READS_NAMED)
+              .map((x) => t`${idOf(x["read"])} (${op(x["seq"])}, ${inZone(x["at"], r.timezone)})`),
+            t`, `,
+          )}; this is the last; to see one of them, give read:${idOf(reads[0]?.["read"])} as the point`,
+        ];
   return [
     t`as of ${op(at["seq"])}${at["recorded_at"] !== undefined ? t` (${inZone(at["recorded_at"], r.timezone)})` : []} · schema v${count(r.sv)}`,
+    ...others,
     ...(rows.length > 0
       ? [...columnsOf(rows), ...rowsOf(rows, true)]
       : r.partially_deleted === true
         ? []
-        : [t`it did not exist yet`]),
+        : validAt !== undefined
+          ? [
+              t`nothing recorded then holds ${untrusted(validAt)}: the entity had no records yet, or had no value at that moment; run it without --valid-at to see all its stretches then`,
+            ]
+          : [t`it did not exist yet`]),
     // Left out for what a deletion removed (04-contract `history` as_of): not "nothing then".
     ...(r.partially_deleted === true
       ? [t`part of what was recorded then has since been deleted and is left out`]

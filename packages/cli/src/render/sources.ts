@@ -9,6 +9,7 @@ import {
   SOURCE_LEVELS,
   type SourcesGetResult,
   type SourcesListResult,
+  type TombstoneReason,
 } from "@fluxvita/saveslot-client";
 import { warningsAndNotices } from "./results.ts";
 import { code, handle, join, type Line, name, num, type Part, t, time, untrusted } from "./text.ts";
@@ -28,8 +29,22 @@ function deletionOf(d: unknown): Part[] | undefined {
   const x = obj(d);
   if (x["state"] === "pending")
     return t`pending deletion (${idOf(x["item"])}, can be cancelled until ${time(String(x["expires_at"] ?? ""))}, unless a row it changes is written to)`;
-  return t`deleted (${time(String(x["at"] ?? ""))})`;
+  const reason = x["reason"];
+  const why =
+    typeof reason === "string" && Object.hasOwn(REMOVED_WHY, reason)
+      ? REMOVED_WHY[reason as TombstoneReason]()
+      : reason !== undefined
+        ? [untrusted(String(reason))]
+        : undefined;
+  return t`deleted (${time(String(x["at"] ?? ""))}${why !== undefined ? t`, ${why}` : []})`;
 }
+
+/** Why a source was removed (04-contract-types `TombstoneReason`), as MCP says it. */
+const REMOVED_WHY = {
+  expiry: () => t`its deletion was carried out`,
+  restore_backfill: () => t`deleted before a backup was restored`,
+  import_placeholder: () => t`already deleted in the data imported`,
+} satisfies Record<TombstoneReason, () => Part[]>;
 
 /** `saveslot source find` / `sources search`: a line a source. */
 export function sourcesList(r: SourcesListResult): Line[] {

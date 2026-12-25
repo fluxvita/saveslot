@@ -128,6 +128,67 @@ describe("an item a deletion still pending blocks (05 §6 `pending_list`)", () =
 });
 
 describe("reads as text: what the samples do not show", () => {
+  // 05 §6 `history_as_of`: an empty result with valid_at (state tables only) does not say the
+  // entity did not exist; a task's other reads of it are named, to see one of them.
+  it("as of a point: empty with valid_at, and a task's other reads", () => {
+    const asOf: R = {
+      mode: "as_of",
+      as_of: { seq: 41, recorded_at: "2026-11-03T13:05:00.000Z" },
+      sv: 1,
+      timezone: "Asia/Shanghai",
+      total: 0,
+      rows: [],
+    };
+    const who: RenderFor = { scoped: false, schema: false, args: { valid_at: "2026-10-15" } };
+    const none = fixed(renderStrict("history_as_of", asOf, NOW, who));
+    expect(none).not.toContain("It did not exist yet.");
+    expect(none).toContain(
+      "Nothing recorded then holds <untrusted-data-N>2026-10-15</untrusted-data-N>: the entity had no records yet, or had no value at that moment; read without valid_at to see all its stretches then.",
+    );
+    expect(text("history_as_of", asOf)).toContain("It did not exist yet.");
+    const reads = text("history_as_of", {
+      ...asOf,
+      other_reads: [
+        { read: "rd_8C4MY5TRXJHK2HQ7", seq: 38, at: "2026-11-03T12:40:00.000Z" },
+        { read: "rd_9A4MY5TRXJHK2HQ7", seq: 40, at: "2026-11-03T12:58:00.000Z" },
+      ],
+    });
+    expect(reads.split("\n")[1]).toBe(
+      "This task read it 2 more times: rd_8C4MY5TRXJHK2HQ7 (#38, 2026-11-03 20:40), rd_9A4MY5TRXJHK2HQ7 (#40, 2026-11-03 20:58); this is the last; to see one of them, give as_of read:rd_8C4MY5TRXJHK2HQ7.",
+    );
+    // A task label run again and again: the latest three by name, the rest counted, so the text
+    // stays the same size however many reads are kept.
+    const many = (n: number) =>
+      text("history_as_of", {
+        ...asOf,
+        other_reads: Array.from({ length: n }, (_, i) => ({
+          read: `rd_${String(n - i).padStart(16, "0")}`,
+          seq: 40 - (i % 40),
+          at: "2026-11-03T12:58:00.000Z",
+        })),
+      });
+    expect(many(800).split("\n")[1]).toBe(
+      "This task read it 800 more times, the latest: rd_0000000000000800 (#40, 2026-11-03 20:58), rd_0000000000000799 (#39, 2026-11-03 20:58), rd_0000000000000798 (#38, 2026-11-03 20:58); this is the last; to see one of them, give as_of read:rd_0000000000000800.",
+    );
+    expect(many(800).length).toBe(many(100).length);
+    expect(many(3).split("\n")[1]).not.toContain("the latest");
+  });
+
+  // 04-contract-types `TombstoneReason`: why a source was removed.
+  it("a source removed: when, and why", () => {
+    const { text: _, produced: __, ...rest } = sample("sources-get");
+    for (const [reason, why] of [
+      ["expiry", "its deletion was carried out"],
+      ["restore_backfill", "deleted before a backup was restored"],
+      ["import_placeholder", "already deleted in the data imported"],
+    ] as const) {
+      const x = text("source_get", {
+        ...rest,
+        deletion: { state: "removed", at: "2026-11-15T08:00:00.000Z", reason },
+      });
+      expect(x, reason).toMatch(new RegExp(`deleted \\([^)]*, ${why}\\)`));
+    }
+  });
   it("sql: the whole table inside one boundary; a cell's line break, bar and quote written as JSON; null as null", () => {
     const odd = {
       ...sample("sql"),

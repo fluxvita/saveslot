@@ -249,7 +249,7 @@ export const TOOL_DESCRIPTIONS = {
     effect: "read",
     returns: [
       "each change (#n, when, who, before and after, evidence)",
-      { text: ", the records it was based on", later: "P2" },
+      ", the records it was based on",
       "and the tasks that read it.",
     ],
     facts: [paged("ask for fewer at a time.")],
@@ -260,7 +260,7 @@ export const TOOL_DESCRIPTIONS = {
     notFor: [{ when: "a past business date", use: ["`valid_at` of ", ref("record_read")] }],
     effect: "read",
     returns: ["the rows as then; their `ver` is historical, not for writing."],
-    facts: [paged("ask for one day (`valid_at`).")],
+    facts: [paged("on a state table, ask for one day or moment (`valid_at`).")],
   },
   history_changes: {
     what: ["Lists the changes to a table or row over a stretch of record time."],
