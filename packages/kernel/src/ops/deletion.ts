@@ -1378,12 +1378,26 @@ export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<Delet
   ].sort((a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const affected = {
     ...plan.affected,
-    derived: derived.map((w) => ({
-      table: w.target.table,
-      key: canonicalize(w.groupKey as unknown as JsonValue),
-      emptied: w.target.emptied,
-      checksum: w.checksum?.checksum ?? null,
-    })),
+    // By table and group key: the writes come in the order of the partitions' IDs, and a group with
+    // no partition yet draws a new one in each trial.
+    derived: derived
+      .map((w) => ({
+        table: w.target.table,
+        key: canonicalize(w.groupKey as unknown as JsonValue),
+        emptied: w.target.emptied,
+        checksum: w.checksum?.checksum ?? null,
+      }))
+      .sort((a, b) =>
+        a.table !== b.table
+          ? a.table < b.table
+            ? -1
+            : 1
+          : a.key < b.key
+            ? -1
+            : a.key > b.key
+              ? 1
+              : 0,
+      ),
   };
   return {
     ...plan,
