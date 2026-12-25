@@ -125,6 +125,7 @@ Most of the time an agent wants the answer to a question such as "how much did I
 - **It does not guess**: it matches words only against table names, field names, aliases and option values; it reads no descriptions and runs no model, and the same data and parameters always give the same result. At least one word has to match a table name, a table alias or an option value; a field name alone does not count. It answers only when exactly one table matches best; when several tie, it lists them and asks the agent to call again with `slot.table`; when nothing matches, it lists the closest tables or the slots this user has.
 - **It says what it used**: the result says which table, which fields and which conditions it used, which two dates the period became, and the SQL it ran. To change one thing and ask again, hand that SQL to `sql`.
 - It runs on the path of `sql`: the visible range, the allowlist, the time limit and the read record are those of `sql`; each statement it runs is recorded as `sql` records it, and the user's words are not recorded. A linked table is read as `sql` reads one: the period becomes its `FOR VALID_TIME FROM … TO …`, and without one its default window is read and said.
+- When `groups_truncated` is true, the summary covers the query range but only the earliest 1,000 groups are listed. Ask for a shorter period to see later groups.
 
 ## 5. History: `history`
 

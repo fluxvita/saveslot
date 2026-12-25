@@ -322,3 +322,55 @@ describe("the read record", () => {
     expect((await lookup({ about: "weather" })).entries).toEqual([]);
   });
 });
+
+it("a daily breakdown reports a partial page only when a later group exists", async () => {
+  const { createOpsContext, write } = await import("@fluxvita/saveslot-kernel");
+  const { TENANT } = await import("./testing/sql-tenant.fixture.ts");
+  const ctx = createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 600000,
+    idempotency_key_window: 86400000,
+    now: NOW,
+    confirmation: null,
+  });
+  for (let start = 0; start < 1001; start += 50) {
+    const ops = Array.from({ length: Math.min(50, 1001 - start) }, (_, i) => ({
+      intent: "insert",
+      table: "ledger.spend",
+      set: {
+        category: "rent",
+        date: new Date(Date.UTC(2020, 0, 1 + start + i)).toISOString().slice(0, 10),
+      },
+    }));
+    await write(s.store, ctx, { sv: 1, ops });
+  }
+  for (const [end, n] of [
+    ["2022-09-26", 1000],
+    ["2022-09-27", 1001],
+  ] as const) {
+    const r = await answered({
+      about: "ledger.spend",
+      period: `2020-01-01..${end}`,
+      group_by: "day",
+      rows: 1,
+    });
+    expect(r.summary.count).toBe(n);
+    expect(r.rows?.rows[0]?.[0]).toBe(end);
+    expect(r.groups).toHaveLength(1000);
+    expect(r.groups?.at(-1)?.from).toBe("2022-09-26");
+    if (n === 1000) expect(r).not.toHaveProperty("groups_truncated");
+    else expect(r.groups_truncated).toBe(true);
+  }
+  const last = await answered({
+    about: "ledger.spend",
+    period: "2022-09-27",
+    group_by: "day",
+    rows: 0,
+  });
+  expect(last.groups).toMatchObject([{ from: "2022-09-27", count: 1 }]);
+  expect(last).not.toHaveProperty("groups_truncated");
+}, 120_000);

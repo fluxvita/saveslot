@@ -118,6 +118,7 @@ export type LookupReadResult =
         readonly count: number;
         readonly fields?: readonly LookupFieldSummaryOut[];
       };
+      readonly groups_truncated?: true;
       readonly groups?: readonly {
         readonly from: string;
         readonly count: number;
@@ -812,6 +813,9 @@ export async function lookupInTx(tx: ReadTx, input: LookupInput): Promise<Lookup
     summary: { count, ...(summaryFields !== undefined ? { fields: summaryFields } : {}) },
     ...(groups !== undefined
       ? {
+          ...(groups.result.next_position !== undefined || groups.result.truncated !== undefined
+            ? { groups_truncated: true as const }
+            : {}),
           groups: groups.result.rows.map((r) => ({
             from: String(r[0]),
             count: num(r[1]),

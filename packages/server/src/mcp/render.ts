@@ -1651,6 +1651,10 @@ function lookup(r: R, now: Date): Line[] | Table {
   } else lead.push(summaryOf(summary, state));
   const groups = arr(r["groups"]).map(obj);
   if (groups.length > 0) {
+    if (r["groups_truncated"] === true)
+      lead.push(
+        t`Only the first ${num(groups.length)} groups are shown. Use a shorter period to see later groups.`,
+      );
     lead.push(t`By period:`);
     for (const g of groups) lead.push(t`${timeOf(g["from"])}: ${summaryOf(g, false)}`);
   }
