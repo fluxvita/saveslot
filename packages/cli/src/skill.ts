@@ -11,13 +11,13 @@
 // - A replacement leaves the old directory or the new one: the new one is written in a temporary
 //   directory beside it, the old one is renamed aside, the new one renamed into place, then the old
 //   one deleted; when the second rename fails the first is undone. The manifest is checked again
-//   just before the first rename.
+//   just before the first rename. Temporary directories a crash left beside it are removed.
 
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, readlink, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ALL_TOOLS, renderAgentRules } from "@fluxvita/saveslot-client";
-import { codexHome, userHome, type WritableHost } from "./host-file.ts";
+import { codexHome, processGone, userHome, type WritableHost } from "./host-file.ts";
 import { TEXTS } from "./texts.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -253,6 +253,27 @@ export async function planInstallOf(
   return { kind: "update", dir, files, from: state.version };
 }
 
+/** A temporary directory beside the skill: the new one being written, or the old one set aside. */
+const SIDE = /^\.saveslot-skill-(?:new|old)-(\d+)-[0-9a-f]{12}$/;
+
+/** A temporary directory's name, with this process's ID so a crash's can be told from a live one. */
+const sideName = (kind: "new" | "old"): string =>
+  `.saveslot-skill-${kind}-${process.pid}-${randomBytes(6).toString("hex")}`;
+
+/**
+ * Removes the temporary directories beside the skill that a process no longer running left (a
+ * crash): each holds a `SKILL.md` named saveslot, which a host would read as a second skill.
+ */
+async function clearSides(parent: string): Promise<void> {
+  const names = await readdir(parent).catch(() => [] as string[]);
+  for (const n of names) {
+    const m = SIDE.exec(n);
+    if (m === null || !processGone(Number(m[1]))) continue;
+    const st = await lstat(join(parent, n)).catch(() => undefined);
+    if (st?.isDirectory()) await rm(join(parent, n), { recursive: true, force: true });
+  }
+}
+
 /** Thrown when the directory changed between the plan and the rename: nothing replaced. */
 export class SkillChanged extends Error {
   readonly why: SkillState["kind"];
@@ -269,9 +290,9 @@ export async function applyInstall(
 ): Promise<void> {
   const parent = dirname(plan.dir);
   await mkdir(parent, { recursive: true });
-  const tag = randomBytes(6).toString("hex");
-  const fresh = join(parent, `.saveslot-skill-new-${tag}`);
-  const aside = join(parent, `.saveslot-skill-old-${tag}`);
+  await clearSides(parent);
+  const fresh = join(parent, sideName("new"));
+  const aside = join(parent, sideName("old"));
   try {
     await mkdir(fresh);
     const hashes: Record<string, string> = {};
@@ -329,7 +350,8 @@ export async function applyUninstall(
   const state = await skillState(plan.dir);
   if (!(state.kind === "saveslot" || (state.kind === "edited" && force)))
     throw new SkillChanged(state.kind);
-  const aside = join(dirname(plan.dir), `.saveslot-skill-old-${randomBytes(6).toString("hex")}`);
+  await clearSides(dirname(plan.dir));
+  const aside = join(dirname(plan.dir), sideName("old"));
   await rename(plan.dir, aside);
   await rm(aside, { recursive: true, force: true });
 }

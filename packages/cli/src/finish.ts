@@ -8,6 +8,7 @@
 
 import {
   applyHostFile,
+  codexHomeIgnored,
   type HostFilePlan,
   hostFilePath,
   isWritableHost,
@@ -40,6 +41,14 @@ export interface FinishPlan {
   readonly text: readonly Static[];
   readonly file?: HostFilePlan;
   readonly skill?: InstallPlan;
+  /** A relative `CODEX_HOME`, ignored: said with what is shown and what was done. */
+  readonly note?: Static;
+}
+
+/** What is said for a host when a relative `CODEX_HOME` is ignored (Codex's home is `~/.codex`). */
+export function codexHomeNote(host: string, env: Env): Static | undefined {
+  const v = host === "codex" ? codexHomeIgnored(env) : undefined;
+  return v !== undefined ? TEXTS.codexHomeIgnored(v) : undefined;
 }
 
 /**
@@ -58,9 +67,11 @@ export async function planFinish(
   const path = o.file === false ? undefined : hostFilePath(host, env);
   const dir = o.skill === false || skill === undefined ? undefined : skillTarget(host, env);
   if (path === undefined && dir === undefined) return undefined;
+  const note = codexHomeNote(host, env);
   return {
     host,
     text,
+    ...(note !== undefined ? { note } : {}),
     ...(path !== undefined ? { file: await planHostFile(home, path, text.join("\n")) } : {}),
     ...(dir !== undefined && skill !== undefined
       ? { skill: await planInstall(dir, skill.dir, skill.version) }
@@ -77,7 +88,7 @@ const indent = (text: string): Line[] => text.split("\n").map((l) => t`    ${unt
 
 /** The consent's lines for one host: where each thing goes, and all of what goes there. */
 export function finishShown(p: FinishPlan): Line[] {
-  const out: Line[] = [];
+  const out: Line[] = p.note !== undefined ? [t`  ${words(p.note)}`] : [];
   const f = p.file;
   if (f?.kind === "write") {
     out.push(
@@ -127,7 +138,7 @@ export async function applyFinish(
   p: FinishPlan,
   skill: SkillSource | undefined,
 ): Promise<{ readonly lines: Line[]; readonly placed: boolean; readonly failed: boolean }> {
-  const lines: Line[] = [];
+  const lines: Line[] = p.note !== undefined ? [[words(p.note)]] : [];
   let placed = false;
   let failed = false;
   const f = p.file;
@@ -175,7 +186,7 @@ export async function applyFinish(
 
 /** What is said when the person did not agree, or could not be asked: nothing was written. */
 export function finishNotDone(p: FinishPlan, why: Static): Line[] {
-  const lines: Line[] = [[words(why)]];
+  const lines: Line[] = [...(p.note !== undefined ? [[words(p.note)]] : []), [words(why)]];
   // A section there already, or a skill there already, is said all the same.
   if (p.file?.kind === "same") lines.push(t`${words(TEXTS.finishSame)} ${untrusted(p.file.path)}`);
   return lines;

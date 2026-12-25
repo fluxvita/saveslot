@@ -2,8 +2,6 @@
 // it only dispatches. The service commands go to the `daemon` package, every other command to the
 // `cli` package; `setup`, which spans both, to the `cli` package with the `daemon` package's steps.
 
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { type CliIO, doctorHosts, localSession, run, skillHints } from "@fluxvita/saveslot-cli";
 import {
   daemonVersion,
@@ -16,18 +14,9 @@ import {
   setupLock,
   start,
 } from "@fluxvita/saveslot-daemon";
+import { skillDirOf } from "./skill-dir.ts";
 
-/**
- * saveslot's skill (06-cli §3.5): beside the build in the published package (scripts/bundle-skill.ts
- * copies it there when packed), or the repository's own `skills/saveslot/` in a checkout run from
- * its source or its build; undefined when neither is there.
- */
-const SKILL_DIR = [
-  new URL("../skills/saveslot/", import.meta.url),
-  new URL("../../../skills/saveslot/", import.meta.url),
-]
-  .map((u) => fileURLToPath(u).replace(/\/$/, ""))
-  .find((d) => existsSync(`${d}/SKILL.md`));
+const SKILL_DIR = skillDirOf(import.meta.url);
 
 /** The commands the `daemon` package has. */
 const SERVICE = new Set([

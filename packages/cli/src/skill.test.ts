@@ -193,6 +193,38 @@ describe("installing", () => {
   });
 });
 
+describe("what a crash left beside it", () => {
+  it("temporary directories of a process no longer running go; a running one's and others stay", async () => {
+    const src = source();
+    const parent = temp();
+    const left = (name: string) => {
+      mkdirSync(join(parent, name));
+      writeFileSync(join(parent, name, "SKILL.md"), "---\nname: saveslot\n---\n");
+    };
+    // A process ID no process has: beyond the largest any system gives.
+    left(".saveslot-skill-new-2147483646-0123456789ab");
+    left(".saveslot-skill-old-2147483646-ba9876543210");
+    left(`.saveslot-skill-old-${process.pid}-0123456789ab`);
+    left(".saveslot-skill-mine");
+    const plan = await planInstall(join(parent, "saveslot"), src, "0.5.0");
+    await applyInstall(plan as Extract<typeof plan, { kind: "install" }>, "0.5.0");
+    expect(readdirSync(parent).sort()).toEqual(
+      [
+        `.saveslot-skill-old-${process.pid}-0123456789ab`,
+        ".saveslot-skill-mine",
+        "saveslot",
+      ].sort(),
+    );
+    // Uninstalling clears them too.
+    left(".saveslot-skill-new-2147483646-0123456789ab");
+    const remove = await planUninstall(join(parent, "saveslot"), false);
+    await applyUninstall(remove as Extract<typeof remove, { kind: "remove" }>, false);
+    expect(readdirSync(parent).sort()).toEqual(
+      [`.saveslot-skill-old-${process.pid}-0123456789ab`, ".saveslot-skill-mine"].sort(),
+    );
+  });
+});
+
 describe("uninstalling", () => {
   it("removes saveslot's unedited directory; an edited one only with --force; never another", async () => {
     const src = source();
