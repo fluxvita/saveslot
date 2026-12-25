@@ -1452,6 +1452,7 @@ interface LookupAnswered extends CommonResult {
   /** Given when period was given; applied false means this table has no occurrence-time field or interval (a timeless table, a derived table), the period was not applied, and warnings has period_not_applied. */
   period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
   summary: { count: number; fields?: LookupFieldSummary[] };   // for a state table count is the number of segments, and fields is not given
+  /** More groups follow the ones given. The summary still covers the entire query range. */
   groups_truncated?: true;
   groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;   // when group_by was given and groups came out
   /** The most recent rows, shaped as sql's columns and rows; the whole rows is untrusted text. Not given when the rows parameter is 0. */

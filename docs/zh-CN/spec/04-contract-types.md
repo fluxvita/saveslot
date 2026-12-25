@@ -1454,6 +1454,7 @@ interface LookupAnswered extends CommonResult {
   /** 给了 period 时给出；applied 为 false 表示这张表没有发生时间字段或区间（无时间表、派生表），时段没用上，warnings 里有 period_not_applied。 */
   period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
   summary: { count: number; fields?: LookupFieldSummary[] };   // 状态类表的 count 是段数，不给 fields
+  /** 给出的分组之后还有分组。汇总仍覆盖整个查询范围。 */
   groups_truncated?: true;
   groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;   // 给了 group_by 且分得了组时
   /** 最近的几行，形状同 sql 的 columns 与 rows；整个 rows 是不可信文本。rows 参数为 0 时不给。 */
