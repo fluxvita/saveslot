@@ -80,7 +80,7 @@ The type of the result is `ArtifactEvaluation` ([`../04-contract-types.md`](../0
   }
   ```
 
-- **The read origin of the trial run**: at creation, the Artifact ID is assigned before the trial run. The trial run's reads carry `trial: true`; when the save succeeds, `rev` is the revision number this save made; when it does not, there is no revision, `rev` is 0, and `artifact` is the ID assigned for this attempt (when a creation fails, this ID points to no Artifact).
+- **The read origin of the trial run**: at creation, the Artifact ID is assigned before the trial run. The trial run's reads carry `trial: true`; when the save succeeds, `rev` is the revision number this save made; when it does not, there is no revision, `rev` is 0, and `artifact` is the ID assigned for this attempt (when a creation fails, this ID points to no Artifact). When a trial run was done again ([`04-lifecycle.md`](04-lifecycle.md) §2), the reads of every run are the save's, with the same `rev`.
 
 - **It is filled in by the server**; a caller that brings this item in any request gets `invalid_argument`. It does not take over the `task` the caller reports for itself: `task` is still given by the caller and keeps its existing fallback semantics ([`../04-contract-types.md`](../04-contract-types.md) §1.7). It is not named `via` (the event format already uses that for `item.resolved` and `principal`), nor `source` (which in the read record already means that the original text of source data was read).
 - The read origin is an object, so adding keys later does not change the storage format of the read record; the column of `read_log` that stores it was itself added by storage format 7 ([`../02-architecture.md`](../02-architecture.md) §8).

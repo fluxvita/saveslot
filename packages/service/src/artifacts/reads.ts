@@ -640,7 +640,7 @@ const resultEtag = (
  *   (04-lifecycle §2): what the evaluation concluded may be of the frozen slot.
  */
 type Standing = "same" | "went" | "back";
-function standing(found: Seen, now: SlotState | undefined): Standing {
+export function standing(found: Pick<Seen, "slot">, now: SlotState | undefined): Standing {
   if (now === undefined) return found.slot === undefined ? "same" : "went";
   return found.slot !== undefined && found.slot.lastFreeze === now.lastFreeze ? "same" : "back";
 }
