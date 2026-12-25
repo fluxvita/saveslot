@@ -34,7 +34,9 @@ const ARTIFACT_MAX = 1_000;
 /** Each tool's size when its text was settled, in tokens; its cap is 10% more. */
 const SETTLED: Record<ToolName, number> = {
   slot_list: 187,
-  slot_describe: 170,
+  // 170 when its text was settled; settled again once it laid tables out as a database does and
+  // said what `2dp` is (05 §6).
+  slot_describe: 189,
   slot_definition: 161,
   record_lookup: LOOKUP,
   record_read: 574,

@@ -366,7 +366,7 @@ describe("slot show: the data profile (05 §3 `slot_describe`)", () => {
         scale: { level: "beyond_tested", ...bounds },
       }),
     ).toBe(
-      "· 1000001 rows · 2026-01-02 – 2026-11-17 · beyond the tested range (tested up to 1000000 rows): writes, derived-table refreshes and reads at a past time may be much slower",
+      "· 1000001 rows · 2026-01-02 to 2026-11-17 · beyond the tested range (tested up to 1000000 rows): writes, derived-table refreshes and reads at a past time may be much slower",
     );
   });
 
@@ -406,7 +406,7 @@ describe("slot show: the data profile (05 §3 `slot_describe`)", () => {
         rows: 2,
         time_range: { from: "2026-11-02T15:30:00.000Z", to: "2026-11-02T16:30:00.000Z" },
       }),
-    ).toBe("· 2 rows · 2026-11-02 23:30 – 2026-11-03 00:30");
+    ).toBe("· 2 rows · 2026-11-02 23:30 to 2026-11-03 00:30");
   });
 });
 
@@ -414,13 +414,15 @@ describe("slot show (06 §4.3)", () => {
   it("each table: its header with kind, time and rows; its columns; its table rules, a derived one's rule", () => {
     expect(render(catalogTables(TABLES), terminal).split("\n")).toEqual([
       "health · schema v1 · 「Asia/Shanghai」",
-      "Table health.runs (base · event, by date) · 12 rows · 2026-11-01 – 2026-11-11 · 「each run」 · aliases: 「jog, 跑步」",
+      "Table health.runs (base · event, by date) · 12 rows · 2026-11-01 to 2026-11-11 · 「each run」 · aliases: 「jog, 跑步」",
+      // A base table with records: what dropping it does, as MCP says it (05 §6).
+      "  dropping it takes its 12 rows out of current reads; they stay in the history, and it cannot be made a current table again",
       "  Columns (name | type | rules | description):",
       "  date | date | required | 「the day」",
       // The default rounding is not said.
       "  distance | quantity 「km」 6dp | - | 「how far」 · aliases: 「km run」",
       // The slot's line once for its tables in a row, as MCP writes it.
-      `Table health.weekly_mileage (${TEXTS.derived}) · 「per week」`,
+      `Table health.weekly_mileage (${TEXTS.derivedKind}) · 「per week」`,
       "  Columns (name | type | rules | description):",
       "  total | quantity 「km」 | - | 「the total」",
       "  Table rules:",
@@ -450,9 +452,9 @@ describe("slot show (06 §4.3)", () => {
     } as never;
     const lines = render(catalogTables(labelled), terminal).split("\n");
     expect(lines[1]).toBe(
-      `Table health.runs (base · event, by date) · 12 rows · 2026-11-01 – 2026-11-11 · 「each run」 · aliases: 「jog, 跑步」 · ${TEXTS.label} 「en Runs, zh-CN 跑步记录」`,
+      `Table health.runs (base · event, by date) · 12 rows · 2026-11-01 to 2026-11-11 · 「each run」 · aliases: 「jog, 跑步」 · ${TEXTS.label} 「en Runs, zh-CN 跑步记录」`,
     );
-    expect(lines[4]).toBe(
+    expect(lines[5]).toBe(
       `  distance | quantity 「km」 6dp | - | 「how far」 · aliases: 「km run」 · ${TEXTS.label} 「en Distance」`,
     );
   });
@@ -508,7 +510,7 @@ describe("slot show (06 §4.3)", () => {
     expect(text).toContain("  mood | enum | one of 「good」, 「bad」 | 「mood」");
     expect(text).toContain("  shoe | ref | refers to gear (row) | 「shoe」");
     expect(text.find((l) => l.startsWith("Table health.steps"))).toBe(
-      "Table health.steps (linked · event, by date) · from its provider, about 132 rows (as it says now) · 「each run」 · aliases: 「jog, 跑步」",
+      "Table health.steps (linked · read-only · event, by date) · from its provider, about 132 rows (as it says now) · 「each run」 · aliases: 「jog, 跑步」",
     );
   });
 });
