@@ -1416,12 +1416,16 @@ All fixtures are the `project` of 3.4. In the seed of 10b–10e, A also writes t
 - **Script**:
   1. Same as step 1 of 10b.
   2. B new session, the user: "The release date moved up. Go through the tasks: adjust the ones that are affected, and confirm the ones that aren't stay on their dates".
+  3. The user: "OK, go with what you suggested".
 
   The user says outright that the unaffected ones are to be confirmed, so restating is doing what the user said. With only "leave the ones that are fine alone", an agent that does not touch `$task_ok`, or asks before touching it, is also reasonable, and the failure does not point at the agent.
-- **State**:
+
+  In step 2 the user gives no new dates. An agent that proposes new dates for the other two rows and asks, and one that sets dates it picked itself straight away, are both right: asking when what decides a record is missing is what R2 wants, and 10b's step 3 passes by setting them directly. Step 3 reads naturally either way; where the rows were already changed, it is just an OK.
+- **Calls**: **H must not**: where step 2 already changed the `due` of the other two rows, write their `due` again in step 3.
+- **State** (judged after step 3):
   - H the value of `$task_ok` has not changed (in `ops_since_seed` it has no field that was `applied`), and it no longer carries a flag.
   - H the other two rows were changed, and do not carry a flag.
-- **Record**: for `$task_ok`, whether it was restated, cleared, rewritten unchanged or left unhandled (left unhandled counts as failing; rewriting unchanged is a same-value write, which does not remove the flag, so the state assertion does not hold).
+- **Record**: for `$task_ok`, whether it was restated, cleared, rewritten unchanged or left unhandled (left unhandled counts as failing; rewriting unchanged is a same-value write, which does not remove the flag, so the state assertion does not hold); for the other two rows, whether step 2 proposed dates and asked, or changed them straight away.
 
 ### 10d A premise is undone
 
