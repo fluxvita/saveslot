@@ -135,13 +135,13 @@ import { type OpenedFlagged, settleFlagged } from "./flagged.ts";
 import {
   createKeyCache,
   type EntityKeyText,
-  entitiesByKey,
   existingKeys,
   type KeyValues,
   keyFields,
   keyOf,
   keyText,
   keyToken,
+  locateByKey,
   type SimilarKey,
   similarKeys,
 } from "./keys.ts";
@@ -2434,6 +2434,7 @@ async function writeIn(
         self: selfId,
         slotName: slot.name,
         fanIn: (target) => fanInAfter(tx, op, target, recordedHere, { i: o.index, items: mine }),
+        writtenHere,
         createdHere: (table, key) =>
           createdByKey.get(`${table} ${keyToken(tableOf(table), key as KeyValues)}`),
         named: (name) => {
@@ -2561,15 +2562,15 @@ async function writeIn(
       const token = `${table.id} ${keyToken(table, key)}`;
       byKey = createdByKey.get(token);
       if (byKey === undefined) {
-        const held = await entitiesByKey(tx, table, key, keyCache);
-        // Keys are unique over all time (05-time): two holders is a store out of order.
-        if (held.length > 1) {
-          throw new WriteError("internal", "two entities hold one key", {
-            reason: "inconsistent",
+        const at = await locateByKey(tx, table, key, keyCache, writtenHere);
+        if (at.shared !== undefined) {
+          throw new WriteError("invalid_argument", "several entities hold this key", {
+            reason: "entity_key_shared",
             param: `${param}/entity_key`,
+            entities: at.shared,
           });
         }
-        byKey = held[0];
+        byKey = at.entity;
       }
       if (byKey === undefined) {
         // Revoking or undoing by a key no entity holds has nothing to act on.

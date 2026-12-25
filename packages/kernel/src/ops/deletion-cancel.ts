@@ -60,6 +60,7 @@ import {
   rowInputs,
 } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
+import { type SameKey, sameKeysOf } from "../write/keys.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, readSlots, rowEvents } from "../write/reads.ts";
 import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
@@ -106,6 +107,11 @@ export interface CancelledOut {
     readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
     readonly by: Seq;
   }[];
+  /**
+   * The keys that several entities with a value hold now: written again in the grace period. Not
+   * given when there are none, nor in a replayed receipt (`omitted`: `lists`).
+   */
+  readonly same_key?: readonly SameKey[];
   /** None in this version (04-contract «Candidates judged again at cancel time»). */
   readonly rejudged: readonly never[];
   /** The derived values the cancellation changes (first receipt; a replayed one: none). */
@@ -887,6 +893,19 @@ async function replayedReceipt(
   };
 }
 
+/** The keys the entities a cancellation brought back share with one written since, table by table. */
+async function sameKeysAfter(tx: ReadTx, plan: CancellationPlan): Promise<SameKey[]> {
+  const byTable = new Map<string, string[]>();
+  for (const r of plan.rows)
+    if (r.isState) byTable.set(r.table.id, [...(byTable.get(r.table.id) ?? []), r.id]);
+  const out: SameKey[] = [];
+  for (const [id, entities] of byTable) {
+    const t = plan.schema.tables.find((x) => x.id === id);
+    if (t?.kind === "base") out.push(...(await sameKeysOf(tx, t, entities)));
+  }
+  return out;
+}
+
 /**
  * Cancels deletion `id` (`resolve` `{decision: "cancel"}`). `request`: the request's content for
  * its request key (09 §5.1), as `normalizeResolve` gives it.
@@ -962,6 +981,7 @@ export async function cancelDeletion(
       );
       const rows = await rowsOf(tx, plan.slot, seq, head, rc);
       const slotName = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot;
+      const sameKey = await sameKeysAfter(tx, plan);
       return {
         receipt: {
           id: d.id as never,
@@ -975,6 +995,7 @@ export async function cancelDeletion(
             restored: restoredOf(plan.rows),
             kept_superseded: [],
             kept_effective: [],
+            ...(sameKey.length > 0 ? { same_key: sameKey } : {}),
             rejudged: [],
             derived: derivedChangesOf(derived, plan.schema, slotName),
           },

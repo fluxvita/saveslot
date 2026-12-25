@@ -658,7 +658,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 |---|---|---|---|---|
 | `saveslot deletion preview --source <s_…>…` | `deletion_preview` | `--json` | 预览全文与 `dc_…`（10 分钟内有效） | P3 |
 | `saveslot deletion apply <dc_…>` | `deletion_preview`（`{confirm}`：按这个 `dc_` 重出预览）→ 人确认 → `delete` | `--yes`（跳过展示与提问）、`--now`（只对整个 slot 的删除） | 预览全文、确认提示、删除回执；`dc_` 是整个 slot 的删除的，照 5.3 的整个 slot 一段展示 | P3 |
-| `saveslot deletion cancel <pi_…>` | 按删除的种类：逐条删除是 `resolve`（`deletion` · `cancel`）；整个 slot 的删除是 `slots.cancel_deletion` | `--yes` | 撤回结果。逐条删除：退回原状态的写入、恢复的事项、新 `ver`；（后续：被重新判定的候选及各自的结果，`rejudged`）。整个 slot 的删除：撤回的 slot 名与 ID、恢复为未决的事项；只给用户会话 | P3 |
+| `saveslot deletion cancel <pi_…>` | 按删除的种类：逐条删除是 `resolve`（`deletion` · `cancel`）；整个 slot 的删除是 `slots.cancel_deletion` | `--yes` | 撤回结果。逐条删除：退回原状态的写入、恢复的事项、新 `ver`、此刻被多个实体持有的键（附各实体的 ID 与怎样只留一个）；（后续：被重新判定的候选及各自的结果，`rejudged`）。整个 slot 的删除：撤回的 slot 名与 ID、恢复为未决的事项；只给用户会话 | P3 |
 | `saveslot deletion list` | `slots.list_deletions`（同 `GET /v1/deletions?kind=slot`） | `--state <pending\|cancelled\|executed>` | 整个 slot 的删除，每次一行：删除 ID、slot 名（执行之后只写 `slot_id`）、状态、到期或撤回、执行的时刻，逾期的标"已到期、尚未执行"；含没拿到回执的（另一台设备确认的、恢复或导入带来的）。逐条删除是事项，用 `saveslot pending --type deletion` 列出。只给用户会话 | P3 |
 | `saveslot deletion status <pi_…>` | 按删除的种类：逐条删除是 `pending`（详情，`deletion`）；整个 slot 的删除是 `slots.deletion_status` | — | 宽限期到期时刻、每处的状态（逻辑删除 → 物理删除 → 残留清理；备份保留，没有日期，saveslot 不管理备份）；到期后仍可查。整个 slot 的删除另写 slot 名（执行之后只写 `slot_id`）、状态（宽限期中 / 已撤回 / 已执行）、撤回或执行的时刻，逾期时写"已到期、尚未执行"。凭连接实例令牌问整个 slot 的删除，与 ID 不存在同样回答 | P3 |
 
