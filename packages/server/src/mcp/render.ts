@@ -2657,8 +2657,10 @@ function undoLines(u: R, awaiting: boolean): Line[] {
   const out: Line[] = [];
   for (const s of arr(u["skipped_superseded"])) {
     const x = obj(s);
+    // On a state table, the stretch skipped (04-contract-types §5.1 `undo.skipped_superseded`).
+    const valid = x["valid"] !== undefined ? t` (${periodOf(x["valid"])})` : [];
     out.push(
-      t`  skipped ${fieldOf(x["field"])}: changed since by ${op(x["by"])} (${actorOf(x["actor"])}), no longer what ${op(u["of"])} wrote; to undo it too, write the undo again with include_later: true (it will await confirmation)`,
+      t`  skipped ${fieldOf(x["field"])}${valid}: changed since by ${op(x["by"])} (${actorOf(x["actor"])}), no longer what ${op(u["of"])} wrote; to undo it too, write the undo again with include_later: true (it will await confirmation)`,
     );
   }
   for (const l of awaiting ? [] : arr(u["reverted_later"])) {
