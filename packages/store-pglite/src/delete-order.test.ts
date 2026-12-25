@@ -14,6 +14,7 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  pending,
   previewDeletion,
   query,
   reconcileLog,
@@ -36,12 +37,12 @@ let anchor: AnchorStore;
 let second = 0;
 let n = 0;
 let entity: string;
-const ctx = () =>
+const ctx = (who = "1") =>
   createOpsContext({
     tenant: TENANT,
-    actor: `u_${"1".repeat(26)}`,
+    actor: `u_${who.repeat(26)}`,
     trigger: null,
-    task: "w",
+    task: `w${who}`,
     visibility: { kind: "all" },
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
@@ -64,8 +65,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const rowsOf = async (sql: string, p: readonly unknown[] = []): Promise<Any[]> => [
   ...(await s.store.read((tx) => tx.query(sql, p as never))).rows,
 ];
-const said = async (words: string, op: Record<string, unknown>): Promise<Any> =>
-  write(s.store, ctx(), {
+const said = async (words: string, op: Record<string, unknown>, who = "1"): Promise<Any> =>
+  write(s.store, ctx(who), {
     sv: 1,
     evidence: [{ kind: "user_message", text: `${words}-WORDS` }],
     idempotency_key: `k-${++n}`,
@@ -86,6 +87,8 @@ const verOf = async () => {
  * `then`: F after it, from a day before, with no end given: it stops where D starts.
  */
 let then = false;
+/** Of the cases of a write between the candidate and its take. */
+let covered = false;
 async function history() {
   await s.reset();
   second = 0;
@@ -135,6 +138,41 @@ async function history() {
       valid_from: "2026-03-17",
       set: { amount: "6" },
     });
+    return;
+  }
+  if (covered) {
+    const b = (
+      await said("B", { ...over, ver: a.ver, valid_from: "2026-02-25", valid_to: "2026-05-01" })
+    ).ops[0];
+    await said("D", {
+      entity,
+      intent: "update",
+      ver: a.ver,
+      valid_from: "2026-02-19",
+      valid_to: "2026-04-20",
+      set: { amount: "1" },
+      evidence_by_field: { amount: [0] },
+    });
+    // By someone who has not read the conflict: it stays open.
+    await said(
+      "C",
+      {
+        ...over,
+        ver: b.ver,
+        valid_from: "2026-03-01",
+        valid_to: "2026-05-05",
+        set: { amount: "3" },
+      },
+      "2",
+    );
+    const [open] = await rowsOf("SELECT id FROM pending_items WHERE state = 'open'");
+    const { item_ver } = (await pending(s.store, ctx(), { id: open.id })) as Any;
+    await resolve(s.store, ctx(), {
+      id: open.id,
+      item_ver,
+      decision: "take_candidate",
+      candidate: 0,
+    } as never);
     return;
   }
   const b = (
@@ -245,6 +283,58 @@ describe("a value taken, then a write with no end given that stops where it star
       for (const id of ids.values())
         await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
       expect(await values()).toEqual(expected);
+      expect(await sound()).toEqual([]);
+    },
+    T,
+  );
+});
+
+/** The days the words state, wherever the log still has one. */
+async function left(days: Record<string, readonly string[]>, words: Iterable<string>) {
+  const out: string[] = [];
+  for (const w of words)
+    for (const day of days[w] ?? [])
+      for (const x of await rowsOf(
+        `SELECT e.type, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE c.body LIKE $1`,
+        [`%${day}%`],
+      ))
+        out.push(`${w} ${day}: ${x.type} ${x.path} ${x.body}`);
+  return out;
+}
+
+describe("a value taken where a write after it was said covers a part", () => {
+  // B over A; D, on A's version, says A's value again: a candidate where B is. C over a part of
+  // D's stretch, from inside B. D taken. With B gone, D repeats A, and the take is on C's part
+  // only: it starts on a day C alone stated, and C's deletion alone does not move it.
+  const DAYS = {
+    A: ["2026-01-01"],
+    B: ["2026-02-25", "2026-05-01"],
+    C: ["2026-03-01", "2026-05-05"],
+    D: ["2026-02-19", "2026-04-20"],
+  };
+  beforeAll(() => {
+    covered = true;
+  });
+  afterAll(() => {
+    covered = false;
+  });
+  it.each(["-B", "-B -C", "-C -B", "-B -C -A", "-A -B -C", "-C -A -B", "-B -C +B -B", "-B -D"])(
+    "%s, carried out: no day only the deleted words state is left",
+    async (steps) => {
+      const ids = await go(steps);
+      if (steps === "-B")
+        expect(
+          (
+            await rowsOf(
+              `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+             WHERE e.type = 'deletion.confirmed' AND c.path LIKE 'restated/%'`,
+            )
+          ).filter((x) => x.body.includes('"valid":{"from":"2026-03-01","to":"2026-04-20"}')),
+        ).toHaveLength(1);
+      for (const id of ids.values())
+        await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
+      expect(await left(DAYS, ids.keys())).toEqual([]);
       expect(await sound()).toEqual([]);
     },
     T,
