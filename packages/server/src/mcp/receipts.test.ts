@@ -79,3 +79,76 @@ describe("premise_affected in a receipt (05 §6)", () => {
     );
   });
 });
+
+describe("a replay some of whose content a deletion took (05 §6 «Replay»)", () => {
+  const receipt = (fields: R, more: R = {}): string =>
+    renderStrict(
+      "record_write",
+      {
+        status: "pending",
+        sv: 1,
+        seq: 40,
+        ops: [
+          {
+            target: { table: "money.budgets", entity: "e_4KWKRM296X61WJ89DY5XJNVA4A" },
+            intent: "update",
+            fields,
+          },
+        ],
+        derived: [],
+        derived_total: 0,
+        pending: [],
+        superseded: [],
+        replayed: true,
+        omitted: ["deleted_content"],
+        ...more,
+      },
+      NOW,
+    );
+  const ITEM = "pi_4KWKRM296X61WJ89";
+  const open = (type: string, reason: string) => ({
+    pending: [{ id: ITEM, type, reason, state: "open" }],
+  });
+
+  it("says so once, and that a value left out was deleted, not that there is none", () => {
+    const text = receipt({ amount: [{ result: "applied" }] });
+    expect(text.match(/has been deleted since and is left out/g)).toHaveLength(1);
+    expect(text).toContain("the write itself was recorded");
+    expect(text).toContain("(a value deleted since)");
+    expect(text).not.toContain("—");
+  });
+
+  it("an op with no field result left: they were deleted, not that nothing changed", () => {
+    const text = receipt({});
+    expect(text).toContain("its field results have been deleted since");
+    expect(text).not.toContain("no change");
+  });
+
+  it("a revoke has no value to miss", () => {
+    expect(receipt({ "*": [{ result: "applied" }] })).not.toContain("(a value deleted since)");
+  });
+
+  it("a candidate: its item and where to look, no comparison made up", () => {
+    const text = receipt(
+      { amount: [{ result: "candidate", item: ITEM, after: "1" }] },
+      open("conflict", "concurrent_change"),
+    );
+    expect(text).toContain(`pending_show ${ITEM}`);
+    expect(text).not.toMatch(/it had no value|now it is|undefined|To resolve/);
+  });
+
+  it("a part awaiting confirmation: not asked about as if it changed nothing", () => {
+    const text = receipt(
+      { amount: [{ result: "awaiting", item: ITEM }] },
+      open("awaiting_confirmation", "overwrite"),
+    );
+    expect(text).toContain("look at it before asking the user");
+    expect(text).not.toMatch(/no value|undefined|Once they agree/);
+  });
+
+  it("the write itself deleted: only that is said", () => {
+    const text = receipt({}, { ops: [], original_deleted: { deletion: ITEM } });
+    expect(text).toContain("The original write was deleted");
+    expect(text).not.toContain("the write itself was recorded");
+  });
+});

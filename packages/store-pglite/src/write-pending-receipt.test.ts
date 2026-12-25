@@ -189,7 +189,7 @@ it(
 );
 
 it(
-  "a state entity: a receipt sent again after a deletion confirmed since reads the entity before the write with the deletions pending now taken out (filled)",
+  "a state entity: a receipt sent again after a deletion confirmed since leaves out the stretch filled",
   async () => {
     const { w, del } = await setup({
       name: "budget",
@@ -263,10 +263,11 @@ it(
         x.valid_to,
       ]);
     expect(filled(first)).toEqual([["2026-11-01", "2026-12-01"]]);
-    // Sent again with F2's source pending deletion: October is read with that deletion taken out,
-    // where F3 gives it a value, so November alone is filled again; read before the write as the
-    // log last gave it then, October would have none (F2's block listed, F3 a candidate).
-    expect(filled(again)).toEqual([["2026-11-01", "2026-12-01"]]);
+    // Sent again with F2's source pending deletion: what the entity had before the write can no
+    // longer be read as it was, so the stretch is left out and said to be (04-contract §14 «A
+    // replay after a deletion»), not worked out on what the deletion left.
+    expect(filled(again)).toBeUndefined();
+    expect(again.omitted).toEqual(["deleted_content"]);
   },
   T,
 );
