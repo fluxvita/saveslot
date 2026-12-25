@@ -472,7 +472,7 @@ describe("signed in", () => {
   );
 
   it(
-    "a client ID document, on the deployment's list or not: the page says where the code goes, a loopback callback as this computer",
+    "a client ID document, on the deployment's list or not: the page says where the code goes, a loopback callback as this computer, an app's scheme as this device",
     async () => {
       // The client ID's host vouches for the name, not for the callback: any program on this
       // computer can start a request with a listed app's ID and a loopback callback of its own
@@ -503,6 +503,16 @@ describe("signed in", () => {
       const web = (await shown(await get(query(), "s-user", "en"))).html;
       expect(web).toContain(
         '<p class="sub returns">Returns to <strong>client.example</strong></p>',
+      );
+      // An app's own scheme: the scheme, on this device.
+      redirects = ["com.example.app:/oauth/callback"];
+      await bed.control.write((tx) => tx.exec("DELETE FROM oauth_clients"));
+      const app = query({ redirect_uri: "com.example.app:/oauth/callback" });
+      expect((await shown(await get(app, "s-user", "en"))).html).toContain(
+        '<p class="sub returns">Returns to <strong>com.example.app:</strong> on this device</p>',
+      );
+      expect((await shown(await get(app, "s-user", "zh-CN"))).html).toContain(
+        '<p class="sub returns">完成后回到本机应用 <strong>com.example.app:</strong></p>',
       );
     },
     T,
