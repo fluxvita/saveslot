@@ -333,7 +333,7 @@ describe("a group of tables this version does not know", () => {
       });
       await db.write((tx) =>
         tx.exec(`UPDATE control_meta SET value = '${OAUTH_FORMAT - 1}' WHERE key = 'oauth_format';
-          INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1'), ('sharing_since', '0.6.0');`),
+          INSERT INTO control_meta (key, value) VALUES ('sharing_format', '1'), ('sharing_since', '99.0.0');`),
       );
       const refused = (p: Promise<unknown>) =>
         p.then(
@@ -345,7 +345,7 @@ describe("a group of tables this version does not know", () => {
         await refused(upgradeTables(db, inOrder(f))),
       ]) {
         expect(e).toBeInstanceOf(TableFormatError);
-        expect(e).toMatchObject({ code: "unknown_table_group", group: "sharing", since: "0.6.0" });
+        expect(e).toMatchObject({ code: "unknown_table_group", group: "sharing", since: "99.0.0" });
       }
       // Nothing upgraded: the older group as it was.
       expect(await formatOf(db, "oauth")).toBe(String(OAUTH_FORMAT - 1));

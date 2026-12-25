@@ -1,5 +1,89 @@
 # @fluxvita/saveslot-client
 
+## 0.6.0
+
+### Minor Changes
+
+- 7ab7f05: `saveslot activity list` and `saveslot activity tables <slot>` read `activity` from the command line: the operations after a position (who, when, which tables), and which of a slot's tables changed after one. `activity list --follow` reads on as operations come, with long polls; with `--json` it writes one NDJSON line per entry, carrying the position to read on from after a break. A position a restore or an import invalidated ends it with exit code 3, and an error that can be retried is waited out. `saveslot connection list` shows when a connection last called `activity`. The client has `activity` and `activityTables`.
+- 743f942: **The read audit gives each connection's latest reads in one call.** `reads.list` takes `per_connection` (1 to 50): of the reads the other filters keep, each connection's latest n, and the user session's own latest n as one more reader, all newest first. Until now this took one call per connection, so that one busy agent did not push the others out of a page. It is not paged: with `limit` or `cursor` it is `invalid_argument` (`mutually_exclusive`), outside 1 to 50 `invalid_argument` (`malformed`); the result has no `next_cursor`, and `total` is the number of reads given. Over HTTP it is `GET /v1/reads?per_connection=n`; on the command line, `saveslot reads --per-connection n`.
+- 6a3285d: The outer layer of carrying out a whole slot's deletion: `saveslot slot delete <slot>` shows the slot's deletion preview and asks for the slot's name to confirm it, `--now` with no grace period (`immediate`), `--preview` for the preview and its handle only; `saveslot deletion apply <dc_…>` asks for the slot's name for a whole slot's handle and takes `--now`; the receipt says whether it was deleted and executed, or confirmed with its execution left to due execution. `GET /v1/deletions/overdue` (`deletions.overdue`, the user session's, read without a read record) gives the deletions overdue for physical erasure, either kind, and `saveslot status` and `saveslot doctor` show them with the home's user session, each its kind, its ID, its due time and how long past it, with no slot name; `/health`, which any caller may read, says nothing of them. The client has `deletions.overdue()`. `saveslot deletion apply <dc_…> --now` with a privacy deletion's handle is refused before asking.
+- 1390a00: The outer layer of cancelling, reading and listing a whole slot's deletion: `POST /v1/deletions/{id}/cancellation` (`slots.cancel_deletion`) and `GET /v1/deletions?kind=slot` (`slots.list_deletions`), user sessions only; `GET /v1/deletions/{id}` dispatched by the kind of the ID, a whole slot's for user sessions only (any other caller gets the answer of an ID that is no deletion); the client's `slots.cancelDeletion` and `slots.listDeletions`; and `saveslot deletion cancel`, `deletion status` and the new `deletion list` (a user session's), which dispatch by the kind the service gives the ID and name the slot and its ID when asking. `not_found` gains the reason `deletion`, with `use: "resolve_cancel"` when given a privacy deletion's ID. With the user session, `saveslot deletion cancel` now reads the deletion before asking, a privacy deletion's too; with a connection's token it reads nothing first, as before.
+
+### Patch Changes
+
+- Updated dependencies [2b37113]
+- Updated dependencies [36bb91e]
+- Updated dependencies [0824d6e]
+- Updated dependencies [dc991f3]
+- Updated dependencies [765d384]
+- Updated dependencies [6a451c6]
+- Updated dependencies [4a2fe2f]
+- Updated dependencies [ba96502]
+- Updated dependencies [36156ed]
+- Updated dependencies [3473ff6]
+- Updated dependencies [4a6bd37]
+- Updated dependencies [3d896d8]
+- Updated dependencies [485a7ba]
+- Updated dependencies [3fcf2c6]
+- Updated dependencies [8027344]
+- Updated dependencies [1398447]
+- Updated dependencies [49a981c]
+- Updated dependencies [64923e3]
+- Updated dependencies [7af4cf7]
+- Updated dependencies [743f942]
+- Updated dependencies [ea77697]
+- Updated dependencies [9c83dae]
+- Updated dependencies [2dc58f9]
+- Updated dependencies [6a3285d]
+- Updated dependencies [1390a00]
+- Updated dependencies [2471c46]
+- Updated dependencies [d528f56]
+- Updated dependencies [c74ea3d]
+- Updated dependencies [15d3c43]
+  - @fluxvita/saveslot-contract@0.6.0
+
+## 0.6.0-rc.0
+
+### Minor Changes
+
+- 7ab7f05: `saveslot activity list` and `saveslot activity tables <slot>` read `activity` from the command line: the operations after a position (who, when, which tables), and which of a slot's tables changed after one. `activity list --follow` reads on as operations come, with long polls; with `--json` it writes one NDJSON line per entry, carrying the position to read on from after a break. A position a restore or an import invalidated ends it with exit code 3, and an error that can be retried is waited out. `saveslot connection list` shows when a connection last called `activity`. The client has `activity` and `activityTables`.
+- 743f942: **The read audit gives each connection's latest reads in one call.** `reads.list` takes `per_connection` (1 to 50): of the reads the other filters keep, each connection's latest n, and the user session's own latest n as one more reader, all newest first. Until now this took one call per connection, so that one busy agent did not push the others out of a page. It is not paged: with `limit` or `cursor` it is `invalid_argument` (`mutually_exclusive`), outside 1 to 50 `invalid_argument` (`malformed`); the result has no `next_cursor`, and `total` is the number of reads given. Over HTTP it is `GET /v1/reads?per_connection=n`; on the command line, `saveslot reads --per-connection n`.
+- 6a3285d: The outer layer of carrying out a whole slot's deletion: `saveslot slot delete <slot>` shows the slot's deletion preview and asks for the slot's name to confirm it, `--now` with no grace period (`immediate`), `--preview` for the preview and its handle only; `saveslot deletion apply <dc_…>` asks for the slot's name for a whole slot's handle and takes `--now`; the receipt says whether it was deleted and executed, or confirmed with its execution left to due execution. `GET /v1/deletions/overdue` (`deletions.overdue`, the user session's, read without a read record) gives the deletions overdue for physical erasure, either kind, and `saveslot status` and `saveslot doctor` show them with the home's user session, each its kind, its ID, its due time and how long past it, with no slot name; `/health`, which any caller may read, says nothing of them. The client has `deletions.overdue()`. `saveslot deletion apply <dc_…> --now` with a privacy deletion's handle is refused before asking.
+- 1390a00: The outer layer of cancelling, reading and listing a whole slot's deletion: `POST /v1/deletions/{id}/cancellation` (`slots.cancel_deletion`) and `GET /v1/deletions?kind=slot` (`slots.list_deletions`), user sessions only; `GET /v1/deletions/{id}` dispatched by the kind of the ID, a whole slot's for user sessions only (any other caller gets the answer of an ID that is no deletion); the client's `slots.cancelDeletion` and `slots.listDeletions`; and `saveslot deletion cancel`, `deletion status` and the new `deletion list` (a user session's), which dispatch by the kind the service gives the ID and name the slot and its ID when asking. `not_found` gains the reason `deletion`, with `use: "resolve_cancel"` when given a privacy deletion's ID. With the user session, `saveslot deletion cancel` now reads the deletion before asking, a privacy deletion's too; with a connection's token it reads nothing first, as before.
+
+### Patch Changes
+
+- Updated dependencies [2b37113]
+- Updated dependencies [36bb91e]
+- Updated dependencies [0824d6e]
+- Updated dependencies [dc991f3]
+- Updated dependencies [765d384]
+- Updated dependencies [6a451c6]
+- Updated dependencies [4a2fe2f]
+- Updated dependencies [ba96502]
+- Updated dependencies [36156ed]
+- Updated dependencies [3473ff6]
+- Updated dependencies [4a6bd37]
+- Updated dependencies [3d896d8]
+- Updated dependencies [485a7ba]
+- Updated dependencies [3fcf2c6]
+- Updated dependencies [8027344]
+- Updated dependencies [1398447]
+- Updated dependencies [49a981c]
+- Updated dependencies [64923e3]
+- Updated dependencies [7af4cf7]
+- Updated dependencies [743f942]
+- Updated dependencies [ea77697]
+- Updated dependencies [9c83dae]
+- Updated dependencies [2dc58f9]
+- Updated dependencies [6a3285d]
+- Updated dependencies [1390a00]
+- Updated dependencies [2471c46]
+- Updated dependencies [d528f56]
+- Updated dependencies [c74ea3d]
+- Updated dependencies [15d3c43]
+  - @fluxvita/saveslot-contract@0.6.0-rc.0
+
 ## 0.5.4
 
 ### Patch Changes

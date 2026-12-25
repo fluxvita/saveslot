@@ -1,5 +1,109 @@
 # @fluxvita/saveslot-store-pglite
 
+## 0.6.0
+
+### Patch Changes
+
+- 64a1b65: In local mode, a service killed, or a machine that lost power, in the first moments of a start could leave an empty `postmaster.pid` in the data directory, and no start succeeded after that (`the saveslot service did not start (internal)`). No data was lost. The service now removes this file when it is empty, before the database starts and with the data directory's lock held, and records `empty_lock_file_removed` in its log. A file with content is not touched.
+- 24dd25f: In local mode, the read records kept in memory are now written before every write transaction, in a transaction of their own. Before, only `write`, `resolve` and `reads.list` wrote them first: deletions, restores, imports, schema changes and the slot, policy and connection operations wrote their changes ahead of reads made before them. Server mode writes each read's record when it is made, and is unchanged.
+- 7c69cb2: In server mode, a read's record written after a slot it read was deleted whole no longer brings the slot's IDs, or the `task` of a read of that slot alone, back into the read records: what belongs to the slot is left out, as the deletion would have cleared it. The deletion of a slot, whole or empty, waits at most 5 seconds for a read record being written, as for the drop of its tables.
+- Updated dependencies [8e98aca]
+- Updated dependencies [2b37113]
+- Updated dependencies [8a60b26]
+- Updated dependencies [a514343]
+- Updated dependencies [b45848f]
+- Updated dependencies [ba1826e]
+- Updated dependencies [dc991f3]
+- Updated dependencies [d528f56]
+- Updated dependencies [765d384]
+- Updated dependencies [57cfade]
+- Updated dependencies [4a2fe2f]
+- Updated dependencies [3ca7051]
+- Updated dependencies [1b37163]
+- Updated dependencies [bf5fe99]
+- Updated dependencies [36156ed]
+- Updated dependencies [4a6bd37]
+- Updated dependencies [24afd87]
+- Updated dependencies [ab1fdaf]
+- Updated dependencies [c6fdeb2]
+- Updated dependencies [24dd25f]
+- Updated dependencies [a820791]
+- Updated dependencies [e0b0069]
+- Updated dependencies [3fcf2c6]
+- Updated dependencies [8ee4f58]
+- Updated dependencies [1398447]
+- Updated dependencies [49a981c]
+- Updated dependencies [7c69cb2]
+- Updated dependencies [743f942]
+- Updated dependencies [ea77697]
+- Updated dependencies [273fcf4]
+- Updated dependencies [ac9e8e9]
+- Updated dependencies [bcb3257]
+- Updated dependencies [48c7615]
+- Updated dependencies [b942930]
+- Updated dependencies [a965312]
+- Updated dependencies [d1ef340]
+- Updated dependencies [9c83dae]
+- Updated dependencies [2471c46]
+- Updated dependencies [6c1ab3a]
+- Updated dependencies [15d3c43]
+- Updated dependencies [1d89965]
+- Updated dependencies [591bc7f]
+- Updated dependencies [a5bb2e7]
+  - @fluxvita/saveslot-kernel@0.6.0
+
+## 0.6.0-rc.0
+
+### Patch Changes
+
+- 64a1b65: In local mode, a service killed, or a machine that lost power, in the first moments of a start could leave an empty `postmaster.pid` in the data directory, and no start succeeded after that (`the saveslot service did not start (internal)`). No data was lost. The service now removes this file when it is empty, before the database starts and with the data directory's lock held, and records `empty_lock_file_removed` in its log. A file with content is not touched.
+- 24dd25f: In local mode, the read records kept in memory are now written before every write transaction, in a transaction of their own. Before, only `write`, `resolve` and `reads.list` wrote them first: deletions, restores, imports, schema changes and the slot, policy and connection operations wrote their changes ahead of reads made before them. Server mode writes each read's record when it is made, and is unchanged.
+- 7c69cb2: In server mode, a read's record written after a slot it read was deleted whole no longer brings the slot's IDs, or the `task` of a read of that slot alone, back into the read records: what belongs to the slot is left out, as the deletion would have cleared it. The deletion of a slot, whole or empty, waits at most 5 seconds for a read record being written, as for the drop of its tables.
+- Updated dependencies [8e98aca]
+- Updated dependencies [2b37113]
+- Updated dependencies [8a60b26]
+- Updated dependencies [a514343]
+- Updated dependencies [b45848f]
+- Updated dependencies [ba1826e]
+- Updated dependencies [dc991f3]
+- Updated dependencies [d528f56]
+- Updated dependencies [765d384]
+- Updated dependencies [57cfade]
+- Updated dependencies [4a2fe2f]
+- Updated dependencies [3ca7051]
+- Updated dependencies [1b37163]
+- Updated dependencies [bf5fe99]
+- Updated dependencies [36156ed]
+- Updated dependencies [4a6bd37]
+- Updated dependencies [24afd87]
+- Updated dependencies [ab1fdaf]
+- Updated dependencies [c6fdeb2]
+- Updated dependencies [24dd25f]
+- Updated dependencies [a820791]
+- Updated dependencies [e0b0069]
+- Updated dependencies [3fcf2c6]
+- Updated dependencies [8ee4f58]
+- Updated dependencies [1398447]
+- Updated dependencies [49a981c]
+- Updated dependencies [7c69cb2]
+- Updated dependencies [743f942]
+- Updated dependencies [ea77697]
+- Updated dependencies [273fcf4]
+- Updated dependencies [ac9e8e9]
+- Updated dependencies [bcb3257]
+- Updated dependencies [48c7615]
+- Updated dependencies [b942930]
+- Updated dependencies [a965312]
+- Updated dependencies [d1ef340]
+- Updated dependencies [9c83dae]
+- Updated dependencies [2471c46]
+- Updated dependencies [6c1ab3a]
+- Updated dependencies [15d3c43]
+- Updated dependencies [1d89965]
+- Updated dependencies [591bc7f]
+- Updated dependencies [a5bb2e7]
+  - @fluxvita/saveslot-kernel@0.6.0-rc.0
+
 ## 0.5.4
 
 ### Patch Changes
