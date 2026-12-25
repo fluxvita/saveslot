@@ -460,26 +460,42 @@ describe("the Artifact components in a browser, under a strict policy", () => {
   );
 
   it(
-    "a chart whose chunk does not load says so in its own card, and every other block stays",
+    "a chart whose chunk does not load says so in its own card: the other blocks and a layout being edited stay, and the page loaded again draws it",
     async (ctx) => {
       if (skip) return ctx.skip();
       const context = await (browser as Browser).newContext();
       opened.push(context);
       const page = await context.newPage();
-      let failed = 0;
-      await page.route("**/ChartBlocks*", (route) => {
-        failed++;
-        return route.abort();
-      });
-      await page.goto(`${origin}/`);
-      const said = page.getByText(/This chart did not load|图表没有加载出来/);
       const charts = ECHARTS_KINDS.length * VIEWS;
+      const blocks = (hostileArtifact().spec["blocks"] as unknown[]).length * VIEWS;
+      const cards = page.locator(".ss-bento > *");
+      const said = page.getByText(/This chart did not load|图表没有加载出来/);
+      // The chunk held back, until the layout has been edited.
+      let fail = () => {};
+      const edited = new Promise<void>((r) => {
+        fail = r;
+      });
+      await page.route("**/ChartBlocks*", async (route) => {
+        await edited;
+        await route.abort();
+      });
+      await page.goto(`${origin}/`, { waitUntil: "commit" });
+      const title = page.locator(".wv-layout-row-grid input").first();
+      await title.fill("a title being written");
+      expect(await said.count()).toBe(0);
+      fail();
       await said.nth(charts - 1).waitFor({ timeout: 30_000 });
-      expect(failed).toBeGreaterThan(0);
       expect(await said.count()).toBe(charts);
-      const blocks = (hostileArtifact().spec["blocks"] as unknown[]).length;
-      expect(await page.locator(".ss-bento > *").count()).toBe(blocks * VIEWS);
+      expect(await cards.count()).toBe(blocks);
       expect(await page.locator(".ss-tbl").count()).toBeGreaterThan(0);
+      expect(await title.inputValue()).toBe("a title being written");
+
+      await page.unroute("**/ChartBlocks*");
+      await page.reload();
+      await page.waitForFunction(() => window.__rendered === true, undefined, { timeout: 30_000 });
+      expect(await page.evaluate(() => window.__timedOut)).toBeUndefined();
+      expect(await said.count()).toBe(0);
+      expect(await cards.count()).toBe(blocks);
     },
     T,
   );
