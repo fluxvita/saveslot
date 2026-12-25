@@ -4,7 +4,7 @@
 // time asked. Versions, never values. With `per_connection`, each reader's latest reads in one
 // call, not paged. The ops layer writes the buffered reads first.
 
-import type { EntityId, RowId, SourceId } from "@fluxvita/saveslot-contract-core";
+import type { EntityId, RowId, SourceId, TableId } from "@fluxvita/saveslot-contract-core";
 import { isId } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadOperation, ReadOrigin, ReadValid } from "../audit/index.ts";
 import {
@@ -43,12 +43,19 @@ export interface ReadsListResult {
     readonly slot?: string;
     readonly sv?: number;
     readonly table?: string;
+    /** `table` was dropped since, and has the last name it had: its ID, as another may have the name. */
+    readonly dropped_table?: TableId;
     readonly rows?: readonly {
       readonly target: { readonly table: string; readonly row?: RowId; readonly entity?: EntityId };
       readonly seq: number;
+      readonly dropped_table?: TableId;
     }[];
     readonly rows_total?: number;
-    readonly coarse?: readonly { readonly table: string; readonly pos: number }[];
+    readonly coarse?: readonly {
+      readonly table: string;
+      readonly pos: number;
+      readonly dropped_table?: TableId;
+    }[];
     readonly valid?: ReadValid;
     readonly source?: SourceId;
     readonly fetched_rows?: number;
@@ -172,23 +179,26 @@ export async function readsListInTx(
   if (slotFilter !== undefined && slotId === undefined)
     throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   const tableFilter = text("table");
-  const tableIds =
-    tableFilter === undefined
+  // The table filter knows the names that appear in read records (04-contract, on `nearest`): a
+  // record has its tables' IDs, so those are the names a table has or had, dropped since or not. A
+  // name two tables had is both.
+  const named = tableFilter === undefined ? undefined : await everyTable(tx);
+  const tables =
+    tableFilter === undefined || named === undefined
       ? undefined
-      : new Set(
-          [...tableName]
-            .filter(([, n]) => {
-              const short = n.slice(n.indexOf(".") + 1);
-              return fold(n) === fold(tableFilter) || fold(short) === fold(tableFilter);
-            })
-            .map(([id]) => id),
+      : [...named].filter(([, t]) =>
+          [...t.names].some(
+            (n) => fold(n) === fold(tableFilter) || fold(bareName(n)) === fold(tableFilter),
+          ),
         );
-  // A table no slot has: `unknown_table`, with the nearest names, as wherever a table is named
+  // A name no table had: `unknown_table`, with the nearest names, as wherever a table is named
   // (04-contract-types §9): qualified names for a qualified one, bare names for a bare one.
-  if (tableFilter !== undefined && tableIds !== undefined && tableIds.size === 0) {
+  if (tableFilter !== undefined && named !== undefined && tables?.length === 0) {
     const qualified = tableFilter.includes(".");
     const names = [
-      ...new Set([...tableName.values()].map((n) => (qualified ? n : n.slice(n.indexOf(".") + 1)))),
+      ...new Set(
+        [...named.values()].flatMap((t) => [...t.names].map((n) => (qualified ? n : bareName(n)))),
+      ),
     ];
     throw new ReadError("unknown_table", `unknown table ${JSON.stringify(tableFilter)}`, {
       param: "table",
@@ -199,6 +209,7 @@ export async function readsListInTx(
       ),
     });
   }
+  const tableIds = tables === undefined ? undefined : new Set(tables.map(([id]) => id));
 
   // Slots frozen by a whole slot's deletion, and their tables (04-contract §17 `reads.list`): during
   // the grace period the slot does not exist for any caller. Left out as the records are read, not
@@ -220,8 +231,9 @@ export async function readsListInTx(
   // The filters as SQL over `read_log l` (04-contract §17): a record is kept as the whole read kept
   // it. `at` is the entry's "now", an instant in one form (`toISOString`, as `isInstant` checks it)
   // in a `COLLATE "C"` column, so comparing its text is comparing the instants, as `since` and
-  // `until` are written in the same form. A table: the record's own, or one any of its rows or
-  // table-level records is of.
+  // `until` are written in the same form. A slot or a table: the record's own, one any of its rows
+  // or table-level records is of, or one its shape names (`shapeNames`): a table a statement read and
+  // got no row of is in its shape alone, and so are the slots of a `catalog` of several.
   const p: unknown[] = [];
   const arg = (v: unknown, cast = "") => {
     p.push(v);
@@ -234,23 +246,41 @@ export async function readsListInTx(
   if (originArtifact !== undefined) kept.push(`l.origin->>'artifact' = ${arg(originArtifact)}`);
   if (since !== undefined) kept.push(`l.at >= ${arg(since)}`);
   if (until !== undefined) kept.push(`l.at < ${arg(until)}`);
-  if (slotId !== undefined) kept.push(`l.slot_id = ${arg(slotId)}`);
-  if (tableIds !== undefined) {
-    const t = arg([...tableIds], "::text[]");
+  // The shape (`read_log.shape`, 04-write-and-read «What shape a read record keeps») holds one of
+  // these texts. It holds no text of a caller's, and an ID only quoted, so a text found is the ID.
+  const shapeNames = (texts: readonly string[]) =>
+    `EXISTS (SELECT 1 FROM unnest(${arg(texts, "::text[]")}) q WHERE strpos(l.shape, q) > 0)`;
+  if (slotId !== undefined) {
+    // A read of one slot has it as its own, and everything it read is of it (no reference crosses
+    // slots): only one that has none is looked into.
+    const t = arg([...(await tablesOf(tx, [slotId]))], "::text[]");
     kept.push(
-      `(l.table_id = ANY(${t}) OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id AND r.table_id = ANY(${t})))`,
+      `(l.slot_id = ${arg(slotId)} OR (l.slot_id IS NULL AND (${shapeNames([`"${slotId}"`])}
+        OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id AND r.table_id = ANY(${t})))))`,
+    );
+  }
+  if (tables !== undefined && tableIds !== undefined) {
+    const t = arg([...tableIds], "::text[]");
+    // A statement's shape has a table as `"slot"."table"`: a table's ID alone may be an alias there.
+    const inShape = tables.map(([id, x]) => `"${x.slot}"."${id}"`);
+    kept.push(
+      `(l.table_id = ANY(${t}) OR (l.operation = 'sql' AND ${shapeNames(inShape)})
+        OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id AND r.table_id = ANY(${t})))`,
     );
   }
   // A read that read only frozen slots: what it records of slots (its slot, its table, its source,
-  // the tables of its rows and table-level records) is there and all of it is of frozen slots. A
-  // read that records none (a list over every slot) is not one: it is listed.
+  // the tables of its rows and table-level records, the slots its shape names) is there and all of
+  // it is of frozen slots. A read that records none (a list over every slot) is not one: it is
+  // listed.
   if (frozenSlots.length > 0) {
     const f = arg(frozenSlots, "::text[]");
     const t = arg([...frozenTables], "::text[]");
     const src = arg([...frozenSources], "::text[]");
     kept.push(
       `NOT ((l.slot_id IS NOT NULL OR l.table_id IS NOT NULL OR l.source_id IS NOT NULL
-          OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id))
+          OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id)
+          OR ${shapeNames(frozenSlots.map((x) => `"${x}"`))})
+        AND NOT ${shapeNames(slots.map((x) => `"${x.slot}"`))}
         AND (l.slot_id IS NULL OR l.slot_id = ANY(${f}))
         AND (l.table_id IS NULL OR l.table_id = ANY(${t}))
         AND (l.source_id IS NULL OR l.source_id = ANY(${src}))
@@ -284,8 +314,9 @@ export async function readsListInTx(
       // For user sessions only: the range is all slots.
       range: rangeOf({ kind: "all" }),
       latest,
-      // A whole slot's deletion changes what is listed unless the slot filter names another slot.
-      reach: reachOf({ kind: "all" }, slotId === undefined ? undefined : [slotId]),
+      // A whole slot's deletion changes what is listed under a slot filter too: a read of the slot
+      // filtered by may have read others.
+      reach: reachOf({ kind: "all" }),
       // The state the first page's last read record read: no later than the first page, so a
       // deletion changed since then only ever expires the position once too often, never misses.
       // Looked up by its number, the point the position gives as it is checked (`readPosition`).
@@ -438,6 +469,16 @@ export async function readsListInTx(
     tx,
     page.map((x) => x.entry.actor),
   );
+  // A table no slot has now was dropped: the last name it had, and its ID beside it.
+  const idsShown = page.flatMap(({ entry: e }) => [
+    ...(e.table === undefined ? [] : [e.table]),
+    ...e.rows.map((r) => r.table),
+    ...e.coarse,
+  ]);
+  const past = idsShown.some((id) => !tableName.has(id)) ? await everyTable(tx) : undefined;
+  const tn = (id: string) => tableName.get(id) ?? past?.get(id)?.last ?? id;
+  const dropped = (id: string) =>
+    !tableName.has(id) && past?.has(id) === true ? { dropped_table: id as TableId } : {};
   // Reads are kept from the tenant's creation (no pruning yet).
   const created = await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = 1");
   return {
@@ -445,7 +486,6 @@ export async function readsListInTx(
     ...(next !== undefined ? { next_position: next } : {}),
     covered_since: created.rows[0]?.at ?? input.now,
     reads: page.map(({ entry: e, rowsTotal: rowsCount }) => {
-      const tn = (id: string) => tableName.get(id) ?? id;
       const shown = e.rows.slice(0, ROWS_SHOWN);
       return {
         read: e.read,
@@ -456,7 +496,7 @@ export async function readsListInTx(
         ...(e.selfcheck === true ? { selfcheck: true as const } : {}),
         ...(e.slot !== undefined ? { slot: slotName.get(e.slot) ?? e.slot } : {}),
         ...(e.sv !== undefined ? { sv: e.sv } : {}),
-        ...(e.table !== undefined ? { table: tn(e.table) } : {}),
+        ...(e.table !== undefined ? { table: tn(e.table), ...dropped(e.table) } : {}),
         ...(e.rows.length > 0
           ? {
               rows: shown.map((r) => ({
@@ -467,12 +507,13 @@ export async function readsListInTx(
                     : { row: r.target as RowId }),
                 },
                 seq: Number(r.ver?.op ?? 0),
+                ...dropped(r.table),
               })),
               rows_total: rowsCount,
             }
           : {}),
         ...(e.coarse.length > 0
-          ? { coarse: e.coarse.map((t) => ({ table: tn(t), pos: Number(e.pos) })) }
+          ? { coarse: e.coarse.map((t) => ({ table: tn(t), pos: Number(e.pos), ...dropped(t) })) }
           : {}),
         ...(e.valid !== undefined ? { valid: e.valid } : {}),
         ...(e.source !== undefined ? { source: e.source } : {}),
@@ -481,6 +522,36 @@ export async function readsListInTx(
       };
     }),
   };
+}
+
+/** The name after the slot's. */
+const bareName = (qualified: string) => qualified.slice(qualified.indexOf(".") + 1);
+
+/**
+ * Every table a version in effect, now or before, of a slot that is there has or had, by its ID:
+ * its qualified names, as each of those versions gave them and under the slot's name now, and the
+ * last of the latter. Of a slot frozen by its whole deletion, or deleted whole, none: neither its
+ * names nor its IDs are given to anyone.
+ */
+async function everyTable(
+  tx: ReadTx,
+): Promise<Map<string, { readonly slot: string; readonly names: Set<string>; last: string }>> {
+  const r = await tx.query<{ slot: string; now: string; then: string; id: string; name: string }>(
+    `SELECT s.id AS slot, s.name AS now, c.body::jsonb ->> 'name' AS "then", t ->> 'id' AS id, t ->> 'name' AS name
+     FROM slots s JOIN schema_versions v ON v.slot_id = s.id AND v.switched_seq IS NOT NULL
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     CROSS JOIN LATERAL jsonb_array_elements(c.body::jsonb -> 'tables') t
+     WHERE s.frozen_by IS NULL AND c.body IS NOT NULL ORDER BY s.id, v.switched_seq`,
+  );
+  const out = new Map<string, { slot: string; names: Set<string>; last: string }>();
+  for (const x of r.rows) {
+    const last = `${x.now}.${x.name}`;
+    const was = out.get(x.id) ?? { slot: x.slot, names: new Set<string>(), last };
+    was.names.add(last).add(`${x.then}.${x.name}`);
+    was.last = last;
+    out.set(x.id, was);
+  }
+  return out;
 }
 
 /**

@@ -123,6 +123,29 @@ beforeAll(async () => {
   const actorsOf = [USER, ...connections.map((c) => c.id)];
   const tables = ["health.weights", "health.steps", "ledger.expenses"];
   const entries: ReadEntry[] = [];
+  // Of the reads that have no slot of their own, by turns: a statement over both slots, whose
+  // tables may have given no row; a catalog of both, or of one; a list, which names none.
+  const shapeOf = (i: number): Partial<ReadEntry> => {
+    if (i % 6 !== 0) return {};
+    const [health, ledger] = [ids.get("health"), ids.get("ledger")];
+    const from = (slot: string | undefined, t: string, as: string) =>
+      `SELECT "${as}"."f1" FROM "${slot}"."${ids.get(t)}" AS "${as}"`;
+    return [
+      {
+        operation: "sql" as const,
+        shape: `(${from(health, "health.steps", "t1")}) UNION ALL (${from(ledger, "ledger.receipts", "t2")})`,
+      },
+      {
+        operation: "catalog" as const,
+        shape: JSON.stringify({ level: "list", slots: [health, ledger], tables: [] }),
+      },
+      {
+        operation: "catalog" as const,
+        shape: JSON.stringify({ slots: [ledger], tables: [ids.get("ledger.receipts")] }),
+      },
+      { operation: "pending" as const, shape: '{"list":true,"slot":null}' },
+    ][(i / 6) % 4] as Partial<ReadEntry>;
+  };
   for (let i = 0; i < 240; i++) {
     const t = tables[i % 3] as string;
     const tid = ids.get(t) as never;
@@ -141,6 +164,7 @@ beforeAll(async () => {
       pos: (10 + i) as never,
       operation: "query",
       ...(i % 6 === 0 ? {} : { slot, table: tid, sv: 1 }),
+      ...shapeOf(i),
       ...(i % 9 === 0 ? { valid: { at: "2026-12-01" } as never } : {}),
       // A linked table's read, with the rows its provider gave; a source read in full.
       ...(i % 11 === 7 ? { fetchedRows: 40 + (i % 5) } : {}),
@@ -179,6 +203,8 @@ describe("reads.list a page at a time", () => {
     ["a task", () => ({ of_task: "t1" })],
     ["since and until", () => ({ since: "2026-12-11T05:00:00Z", until: "2026-12-12T07:00:00Z" })],
     ["a slot", () => ({ slot: "health" })],
+    ["another slot", () => ({ slot: "ledger" })],
+    ["a slot and a table", () => ({ slot: "health", table: "ledger.receipts" })],
     ["a table by its bare name", () => ({ table: "weights" })],
     ["a table by its qualified name", () => ({ table: "ledger.expenses" })],
     ["a connection and a table", () => ({ connection: "phone", table: "weights" })],
@@ -227,7 +253,10 @@ describe("reads.list a page at a time", () => {
     const all = (await whole({ limit: 200 })).reads as Any[];
     expect(all.some((r) => r.fetched_rows !== undefined)).toBe(true);
     expect(all.some((r) => r.source !== undefined)).toBe(true);
-    const receipts = (await whole({ limit: 200, table: "receipts" })).reads as Any[];
+    // But the statements, whose shape names it.
+    const receipts = ((await whole({ limit: 200, table: "receipts" })).reads as Any[]).filter(
+      (r) => r.operation !== "sql",
+    );
     expect(receipts.length).toBeGreaterThan(0);
     for (const r of receipts) {
       expect(r.table).not.toBe("ledger.receipts");
@@ -272,6 +301,7 @@ describe("reads.list per_connection", () => {
     ["no filter", {}],
     ["a connection", { connection: "desk" }],
     ["a table", { table: "weights" }],
+    ["a slot", { slot: "health" }],
     ["a task and since", { of_task: "t1", since: "2026-12-12T00:00:00Z" }],
   ];
 
