@@ -1569,7 +1569,7 @@ const asText = (col: string, instant: boolean) =>
   instant ? `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `${col}::text`;
 
 /** A row's or entity's open version cells and its row count now. */
-async function cellsOf(
+export async function cellsOf(
   tx: ReadTx,
   table: CompiledBaseTable,
   rowId: string,
