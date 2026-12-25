@@ -16,6 +16,11 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./internal/locale": {
+      "source": "./src/internal/locale.ts",
+      "types": "./dist/internal/locale.d.ts",
+      "default": "./dist/internal/locale.js"
     }
   },
   "files": [

@@ -5,14 +5,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_JSON_DEPTH, nestsDeeperThan } from "@fluxvita/saveslot-contract";
 import { ContractError, isJsonNumber, keepNumberText } from "@fluxvita/saveslot-service";
+import { MAX_BODY_BYTES } from "./internal/limits.ts";
+
+export { MAX_BODY_BYTES };
 
 type Obj = Record<string, unknown>;
 
 /** How long a connection closed before its request arrived whole is kept for the response to be read. */
 const CLOSE_GRACE_MS = 1000;
-
-/** The request body limit (temporary; 08-open-questions, experiment 4). */
-export const MAX_BODY_BYTES = 1024 * 1024;
 
 /** The body's bytes, read as they arrive, cut off past the limit (413 `too_large`). */
 export function readBytes(req: IncomingMessage): Promise<Buffer> {
