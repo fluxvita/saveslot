@@ -30,6 +30,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { viewerPath } from "./boot.ts";
 import type { BrowsingCatalogTable } from "./browsing-contract.ts";
 import type { ViewerLocale } from "./i18n.ts";
+import { getStrings } from "./i18n.ts";
 import {
   buildMockPrivacyDeletionPreview,
   MOCK_PENDING_1_ID,
@@ -128,18 +129,13 @@ describe("Viewer React rendering contracts", () => {
       | undefined;
     readonly theme: ThemeMode;
     readonly locale: ViewerLocale;
-    readonly activeSection: "slots" | "pending" | "artifacts" | "reads" | "connections" | undefined;
+    readonly activeSection: "slots" | "pending" | "artifacts" | undefined;
     readonly pendingCount: number;
     readonly signingOut: boolean;
     readonly onNavigate: (path: string) => void;
     readonly onThemeChange: (mode: ThemeMode) => void;
     readonly onLocaleChange: (locale: ViewerLocale) => void;
     readonly onSignOut: () => void;
-  }>;
-  let SectionPlaceholder: ComponentType<{
-    readonly kind: "pending" | "reads" | "connections" | "row";
-    readonly locale: ViewerLocale;
-    readonly onGoSlots: () => void;
   }>;
   let MarksBadges: ComponentType<{
     readonly marks?: Marks | undefined;
@@ -222,9 +218,6 @@ describe("Viewer React rendering contracts", () => {
     const topBarMod = (await server.ssrLoadModule("/src/components/TopBar.tsx")) as {
       TopBar: typeof TopBar;
     };
-    const sectionMod = (await server.ssrLoadModule("/src/components/SectionPlaceholder.tsx")) as {
-      SectionPlaceholder: typeof SectionPlaceholder;
-    };
     const marksMod = (await server.ssrLoadModule("/src/components/MarksBadges.tsx")) as {
       MarksBadges: typeof MarksBadges;
     };
@@ -255,7 +248,6 @@ describe("Viewer React rendering contracts", () => {
     ArtifactBlocks = blocksMod.ArtifactBlocks;
     NotFoundView = notFoundMod.NotFoundView;
     TopBar = topBarMod.TopBar;
-    SectionPlaceholder = sectionMod.SectionPlaceholder;
     MarksBadges = marksMod.MarksBadges;
     ActivityBanner = activityMod.ActivityBanner;
     TimelineEntryCard = rowDetailMod.TimelineEntryCard;
@@ -467,22 +459,21 @@ describe("Viewer React rendering contracts", () => {
     expect(html).toContain("Pending");
     expect(html).toContain(">3<");
     expect(html).toContain("Artifacts");
-    expect(html).toContain("Read audit");
-    expect(html).toContain("Connections");
+    // No page yet for these two, so no way to them (13-web-viewer/README.md).
+    expect(html).not.toContain("Read audit");
+    expect(html).not.toContain("Connections");
     expect(html.toLowerCase()).not.toContain("export");
     expect(html.toLowerCase()).not.toContain("template");
   });
 
-  it("displays the required read-audit self-view disclosure in both languages", () => {
-    const enHtml = renderToStaticMarkup(
-      createElement(SectionPlaceholder, { kind: "reads", locale: "en", onGoSlots: () => {} }),
+  it("shows no text about how the viewer is being built", () => {
+    const texts = (["en", "zh-CN"] as const).flatMap((l) =>
+      Object.values(getStrings(l)).filter((v): v is string => typeof v === "string"),
     );
-    expect(enHtml).toContain("Does not include your own views in the web viewer.");
-
-    const zhHtml = renderToStaticMarkup(
-      createElement(SectionPlaceholder, { kind: "reads", locale: "zh-CN", onGoSlots: () => {} }),
-    );
-    expect(zhHtml).toContain("这里不含你自己在查看器里的查看。");
+    expect(texts.length).toBeGreaterThan(200);
+    expect(
+      texts.filter((t) => /#\d{2,}|\bPRs?\b|follow-up|TODO|即将接入|后续阶段/.test(t)),
+    ).toEqual([]);
   });
 
   it("renders all 13 Marks keys and all 5 InputMarks keys without dropping or linking linked rows", () => {
