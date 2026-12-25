@@ -31,6 +31,9 @@ export const DOC_TESTS: readonly string[] = [
   "packages/kernel/src/store/format-v1.test.ts",
   "packages/kernel/src/write/literal.test.ts",
   "packages/server/src/mcp/tools.test.ts",
+  "scripts/check-spec-refs.test.ts",
+  "scripts/checks.test.ts",
+  "scripts/smoke-install.test.ts",
 ];
 
 export type Part = "unit" | "prop";
