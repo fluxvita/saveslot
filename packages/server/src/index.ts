@@ -3,6 +3,7 @@
 // The base a receipt's link takes, for the daemon's check of SAVESLOT_VIEWER_URL at start.
 export { VIEWER_BASE } from "@fluxvita/saveslot-contract";
 export * from "./api.ts";
+export * from "./idle-connections.ts";
 export * from "./local.ts";
 export * from "./local-web.ts";
 export { createMcpAdapter, handleMcp, type McpAdapter } from "./mcp/handler.ts";

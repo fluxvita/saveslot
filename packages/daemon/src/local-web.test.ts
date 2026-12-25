@@ -213,6 +213,7 @@ describe("the loopback listener (03-local-access §1)", () => {
       expect(r.headers["referrer-policy"]).toBe("same-origin");
       expect(r.headers["cross-origin-opener-policy"]).toBe("same-origin");
       expect(r.headers["access-control-allow-origin"]).toBeUndefined();
+      expect(r.headers["keep-alive"]).toBe("timeout=80");
     },
   );
 
