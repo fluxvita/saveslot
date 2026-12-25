@@ -21,6 +21,8 @@ Every page reads through the operations of the "What it does" table in [`README.
 | The read audit | `reads.list` |
 | The connections, with their scope, slot range and last use | `connections.list` (read only here) |
 
+The read audit and the connections have no page yet in this version ([`README.md`](README.md) "What is released first"); the table gives what their pages read.
+
 A page reads only what it shows; a list does not fetch each item's details to fill itself.
 
 ## 2. Reads and the read record

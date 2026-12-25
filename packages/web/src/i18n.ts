@@ -26,8 +26,6 @@ export interface ViewerStrings extends UiStrings {
   navArtifacts: string;
   workbench: string;
   openWorkbench: string;
-  navReads: string;
-  navConnections: string;
   backToList: string;
   backToSlots: string;
   modeLocal: string;
@@ -82,8 +80,6 @@ export interface ViewerStrings extends UiStrings {
   tableKindLinked: string;
   tableTabFields: string;
   tableTabRecords: string;
-  tableRecordsPendingTitle: string;
-  tableRecordsPendingDesc: string;
   tableNoFields: string;
   fieldColName: string;
   fieldColType: string;
@@ -110,16 +106,8 @@ export interface ViewerStrings extends UiStrings {
   tableScaleBeyond: string;
   tableDescribedBy: (actor: string, sv: number) => string;
 
-  // Section Shells (PR 2–4 of #639)
   pendingHeading: string;
   pendingSubtitle: string;
-  readsHeading: string;
-  readsSubtitle: string;
-  readsSelfNotice: string;
-  connectionsHeading: string;
-  connectionsSubtitle: string;
-  rowDetailHeading: string;
-  sectionPendingImpl: string;
 
   // Records browsing, marks, row detail, history, sources, activity (PR 2 of #639)
   recordsFilterHeading: string;
@@ -474,8 +462,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     navArtifacts: "页面",
     workbench: "工作台",
     openWorkbench: "在工作台打开",
-    navReads: "读取审计",
-    navConnections: "连接",
     backToList: "返回页面列表",
     backToSlots: "返回数据空间",
     modeLocal: "本地模式",
@@ -534,9 +520,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableKindLinked: "外部只读",
     tableTabFields: "字段与结构",
     tableTabRecords: "记录",
-    tableRecordsPendingTitle: "记录浏览即将接入",
-    tableRecordsPendingDesc:
-      "按字段过滤、排序、游标分页、完整数据标记以及单行历史与来源将在 #639 的下一个 PR 中接入。",
     tableNoFields: "该表暂无已声明的字段。",
     fieldColName: "字段",
     fieldColType: "类型",
@@ -570,14 +553,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
 
     pendingHeading: "待处理事项",
     pendingSubtitle: "确认、裁决冲突、回退与隐私删除撤回；列表不含字段值，需点进详情再处理。",
-    readsHeading: "读取审计",
-    readsSubtitle: "列出连接实例与用户会话的读取记录。",
-    readsSelfNotice: "这里不含你自己在查看器里的查看。",
-    connectionsHeading: "连接列表",
-    connectionsSubtitle: "只读查看已连接客户端的权限范围、Slot 范围与最近使用时间。",
-    rowDetailHeading: "记录详情",
-    sectionPendingImpl:
-      "该页面将在 #639 的后续阶段接入（本 PR 先完成导航骨架、ID 路由与数据空间/表结构浏览）。",
 
     recordsFilterHeading: "按字段筛选",
     recordsAddFilter: "添加条件",
@@ -1015,8 +990,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     navArtifacts: "Artifacts",
     workbench: "Workbench",
     openWorkbench: "Open in workbench",
-    navReads: "Read audit",
-    navConnections: "Connections",
     backToList: "All Artifacts",
     backToSlots: "Back to Slots",
     modeLocal: "Local",
@@ -1080,9 +1053,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableKindLinked: "Linked",
     tableTabFields: "Fields & schema",
     tableTabRecords: "Records",
-    tableRecordsPendingTitle: "Record browsing follows next",
-    tableRecordsPendingDesc:
-      "Per-field filtering, sorting, cursor paging, full data marks, and row history/sources land in the next PR for #639.",
     tableNoFields: "No declared fields on this table.",
     fieldColName: "Field",
     fieldColType: "Type",
@@ -1117,15 +1087,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingHeading: "Pending",
     pendingSubtitle:
       "Confirmations, conflict decisions, reverts, and privacy deletion cancellations. Lists carry no values.",
-    readsHeading: "Read audit",
-    readsSubtitle: "Reads recorded for connections and user sessions.",
-    readsSelfNotice: "Does not include your own views in the web viewer.",
-    connectionsHeading: "Connections",
-    connectionsSubtitle:
-      "Read-only list of connected clients, their scopes, slot range, and last use.",
-    rowDetailHeading: "Record detail",
-    sectionPendingImpl:
-      "This view lands in the follow-up PRs for #639. This first PR sets up the shell, ID routes, and slot/table schema browsing.",
 
     recordsFilterHeading: "Filter by field",
     recordsAddFilter: "Add condition",
