@@ -17,9 +17,11 @@ export type ViewerRoute =
   | { readonly kind: "pending_item"; readonly itemId: string }
   | { readonly kind: "artifacts" }
   | { readonly kind: "artifact"; readonly id: string }
+  | { readonly kind: "reads" }
+  | { readonly kind: "connections" }
   | { readonly kind: "not_found" };
 
-export type NavSection = "slots" | "pending" | "artifacts" | undefined;
+export type NavSection = "slots" | "pending" | "artifacts" | "reads" | "connections" | undefined;
 
 function decodeSegment(raw: string): string | undefined {
   try {
@@ -39,6 +41,8 @@ export function parseRoute(pathname: string): ViewerRoute {
   }
   if (normalized === "/pending") return { kind: "pending_list" };
   if (normalized === "/artifacts") return { kind: "artifacts" };
+  if (normalized === "/reads") return { kind: "reads" };
+  if (normalized === "/connections") return { kind: "connections" };
 
   const segments = normalized.split("/").slice(1);
   if (segments[0] === "slots") {
@@ -91,6 +95,10 @@ export function routeSection(route: ViewerRoute): NavSection {
     case "artifacts":
     case "artifact":
       return "artifacts";
+    case "reads":
+      return "reads";
+    case "connections":
+      return "connections";
     case "not_found":
       return undefined;
   }
@@ -107,6 +115,8 @@ export const pendingItemPath = (itemId: string): string => `/pending/${encodeURI
 export const artifactsPath = (): string => "/artifacts";
 export const artifactPath = (artifactId: string): string =>
   `/artifacts/${encodeURIComponent(artifactId)}`;
+export const readsPath = (): string => "/reads";
+export const connectionsPath = (): string => "/connections";
 
 /** Whether a pathname should be appended to `saveslot open <path>` in local mode hints. */
 export function isDeepViewerPath(pathname: string): boolean {

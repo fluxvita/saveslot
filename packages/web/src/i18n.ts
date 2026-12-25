@@ -7,6 +7,8 @@ import type {
   ItemStatus,
   ItemType,
   NOT_DELETED_KINDS,
+  PrincipalVia,
+  ReadOperation,
   WhereOp,
 } from "@fluxvita/saveslot-contract";
 import {
@@ -24,6 +26,8 @@ export interface ViewerStrings extends UiStrings {
   navSlots: string;
   navPending: string;
   navArtifacts: string;
+  navReads: string;
+  navConnections: string;
   workbench: string;
   openWorkbench: string;
   backToList: string;
@@ -105,6 +109,43 @@ export interface ViewerStrings extends UiStrings {
   tableScaleLarge: string;
   tableScaleBeyond: string;
   tableDescribedBy: (actor: string, sv: number) => string;
+
+  readsHeading: string;
+  readsSubtitle: string;
+  readsSelfNotice: string;
+  readsCoveredSince: (at: string) => string;
+  readsConnectionFilter: string;
+  readsAllReaders: string;
+  readsUserSession: string;
+  readsSelfcheck: string;
+  readsSource: string;
+  readsArtifact: string;
+  readsArtifactTrial: string;
+  readsTask: string;
+  readsEmptyTitle: string;
+  readsEmptyDesc: string;
+  connectionsHeading: string;
+  connectionsSubtitle: string;
+  connectionsShowInactive: string;
+  connectionsEmptyTitle: string;
+  connectionsEmptyDesc: string;
+  connectionScopes: string;
+  connectionSlots: string;
+  connectionAllSlots: string;
+  connectionNoSlots: string;
+  connectionLastUsed: string;
+  connectionNoUse: string;
+  connectionLastActivity: string;
+  connectionCreated: string;
+  connectionRevokedAt: string;
+  readsOperations: Readonly<Record<ReadOperation, string>>;
+  readsRows: (n: number) => string;
+  readsMoreRows: (n: number) => string;
+  readsVersion: (seq: number) => string;
+  readsWholeTable: (table: string, pos: number) => string;
+  readsFetched: (n: number) => string;
+  connectionStates: Readonly<Record<"revoked" | "disabled", string>>;
+  connectionVia: Readonly<Record<PrincipalVia, string>>;
 
   pendingHeading: string;
   pendingSubtitle: string;
@@ -462,6 +503,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     navSlots: "数据空间",
     navPending: "待处理",
     navArtifacts: "页面",
+    navReads: "读取审计",
+    navConnections: "连接",
     workbench: "工作台",
     openWorkbench: "在工作台打开",
     backToList: "返回页面列表",
@@ -553,6 +596,51 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableScaleBeyond: "超出已测规模",
     tableDescribedBy: (actor, sv) => `最近结构说明由 ${actor} 在 v${sv} 更新`,
 
+    readsHeading: "读取审计",
+    readsSubtitle: "哪个连接实例或用户会话，在什么时候读了哪些数据。只列版本，不列值。",
+    readsSelfNotice: "这里不含你自己在查看器里的查看。",
+    readsCoveredSince: (at) => `读取记录保留自 ${at}。`,
+    readsConnectionFilter: "读取方",
+    readsAllReaders: "全部读取方",
+    readsUserSession: "用户会话",
+    readsSelfcheck: "连接自检",
+    readsSource: "源数据原文",
+    readsArtifact: "为 Artifact 求值",
+    readsArtifactTrial: "保存 Artifact 时的试运行",
+    readsTask: "任务",
+    readsEmptyTitle: "没有读取记录",
+    readsEmptyDesc: "在当前筛选下没有读取记录。",
+    connectionsHeading: "连接",
+    connectionsSubtitle:
+      "能访问这些数据的连接实例，以及各自的权限、数据空间范围与最近使用。这里只读。",
+    connectionsShowInactive: "也列出已吊销与已停用的",
+    connectionsEmptyTitle: "没有连接实例",
+    connectionsEmptyDesc: "在当前筛选下没有连接实例。",
+    connectionScopes: "权限",
+    connectionSlots: "数据空间范围",
+    connectionAllSlots: "全部，含以后新建的",
+    connectionNoSlots: "无，看不到任何数据空间",
+    connectionLastUsed: "最近使用",
+    connectionNoUse: "没有留存的使用记录",
+    connectionLastActivity: "最近查询变化",
+    connectionCreated: "创建于",
+    connectionRevokedAt: "吊销于",
+    readsOperations: {
+      query: "查询",
+      sql: "SQL",
+      history: "历史",
+      sources: "源数据",
+      catalog: "目录",
+      pending: "待处理事项",
+      deletion_preview: "删除预览",
+    },
+    readsRows: (n) => `读到 ${n} 个行版本`,
+    readsMoreRows: (n) => `另有 ${n} 个没有列出`,
+    readsVersion: (seq) => `版本 ${seq}`,
+    readsWholeTable: (table, pos) => `${table}：行数多，只记到表（截至版本 ${pos}）`,
+    readsFetched: (n) => `从提供方取回 ${n} 行`,
+    connectionStates: { revoked: "已吊销", disabled: "已停用" },
+    connectionVia: { token: "令牌", oauth: "OAuth 授权" },
     pendingHeading: "待处理事项",
     pendingSubtitle: "确认、裁决冲突、回退与隐私删除撤回；列表不含字段值，需点进详情再处理。",
 
@@ -991,6 +1079,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     navSlots: "Slots",
     navPending: "Pending",
     navArtifacts: "Artifacts",
+    navReads: "Read audit",
+    navConnections: "Connections",
     workbench: "Workbench",
     openWorkbench: "Open in workbench",
     backToList: "All Artifacts",
@@ -1087,6 +1177,53 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableScaleBeyond: "Beyond tested scale",
     tableDescribedBy: (actor, sv) => `Schema described by ${actor} at v${sv}`,
 
+    readsHeading: "Read audit",
+    readsSubtitle:
+      "Which connection or user session read what, and when. Versions only, no values.",
+    readsSelfNotice: "Does not include your own views in the web viewer.",
+    readsCoveredSince: (at) => `Read records are kept since ${at}.`,
+    readsConnectionFilter: "Reader",
+    readsAllReaders: "All readers",
+    readsUserSession: "User session",
+    readsSelfcheck: "Connection self-check",
+    readsSource: "Source text",
+    readsArtifact: "Evaluating the Artifact",
+    readsArtifactTrial: "Trial run when saving the Artifact",
+    readsTask: "Task",
+    readsEmptyTitle: "No reads",
+    readsEmptyDesc: "No read is recorded for these filters.",
+    connectionsHeading: "Connections",
+    connectionsSubtitle:
+      "The connections that can reach this data, with their scopes, slot range and last use. Read only here.",
+    connectionsShowInactive: "Show revoked and disabled ones too",
+    connectionsEmptyTitle: "No connections",
+    connectionsEmptyDesc: "There is no connection for this filter.",
+    connectionScopes: "Scopes",
+    connectionSlots: "Slot range",
+    connectionAllSlots: "All, later ones included",
+    connectionNoSlots: "None: it sees no slot",
+    connectionLastUsed: "Last use",
+    connectionNoUse: "No use on record",
+    connectionLastActivity: "Last check for changes",
+    connectionCreated: "Created",
+    connectionRevokedAt: "Revoked",
+    readsOperations: {
+      query: "Query",
+      sql: "SQL",
+      history: "History",
+      sources: "Sources",
+      catalog: "Catalog",
+      pending: "Pending items",
+      deletion_preview: "Deletion preview",
+    },
+    readsRows: (n) => `${n} row version${n === 1 ? "" : "s"} read`,
+    readsMoreRows: (n) => `${n} more not listed`,
+    readsVersion: (seq) => `version ${seq}`,
+    readsWholeTable: (table, pos) =>
+      `${table}: many rows, recorded for the table only (as of version ${pos})`,
+    readsFetched: (n) => `${n} row${n === 1 ? "" : "s"} fetched from the provider`,
+    connectionStates: { revoked: "Revoked", disabled: "Disabled" },
+    connectionVia: { token: "Token", oauth: "OAuth" },
     pendingHeading: "Pending",
     pendingSubtitle:
       "Confirmations, conflict decisions, reverts, and privacy deletion cancellations. Lists carry no values.",

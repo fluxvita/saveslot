@@ -6,6 +6,8 @@
 //   - `/slots/{slot_id}/tables/{table_id}/rows/{id}`  -> Record detail
 //   - `/pending` and `/pending/{item_id}`             -> Pending items
 //   - `/artifacts` and `/artifacts/{artifact_id}`     -> Artifacts list & detail
+//   - `/reads`                                        -> Read audit
+//   - `/connections`                                  -> Connections list
 // Unrecognized paths and missing/frozen/unauthorized targets all render the unified NotFoundView.
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
@@ -17,9 +19,11 @@ import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
 import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
 import { AsciiAmbientCanvas } from "./components/AsciiAmbientCanvas.tsx";
 import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
+import { ConnectionsPage } from "./components/ConnectionsPage.tsx";
 import { NotFoundView } from "./components/NotFoundView.tsx";
 import { PendingDetailPage } from "./components/PendingDetailPage.tsx";
 import { PendingListPage } from "./components/PendingListPage.tsx";
+import { ReadsPage } from "./components/ReadsPage.tsx";
 import { RowDetailPage } from "./components/RowDetailPage.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
 import { SlotsListPage } from "./components/SlotsListPage.tsx";
@@ -464,6 +468,14 @@ export function App({
             onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
             onUnauthorized={handleUnauthorized}
           />
+        )}
+
+        {state?.kind === "ready" && route.kind === "reads" && (
+          <ReadsPage client={client} locale={locale} onUnauthorized={handleUnauthorized} />
+        )}
+
+        {state?.kind === "ready" && route.kind === "connections" && (
+          <ConnectionsPage client={client} locale={locale} onUnauthorized={handleUnauthorized} />
         )}
 
         {state?.kind === "ready" && route.kind === "not_found" && (

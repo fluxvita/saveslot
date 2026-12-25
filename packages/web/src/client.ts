@@ -23,6 +23,8 @@ import type {
   ArtifactWriteResult,
   AsOfParams,
   AsOfResult,
+  ConnectionsListParams,
+  ConnectionsListResult,
   DeleteConfirm,
   DeleteResult,
   DeletionPreviewResult,
@@ -35,6 +37,8 @@ import type {
   PendingListResult,
   QueryParams,
   QueryResult,
+  ReadsListParams,
+  ReadsListResult,
   ResolveResult,
   SourcesGetResult,
   TimelineParams,
@@ -460,6 +464,26 @@ export class WebClient {
     if (named === undefined) return undefined;
     const { tables } = await this.getTable(named.slot.slot, named.table.table, signal);
     return tables[0] === undefined ? undefined : { slot: named.slot, table: tables[0] };
+  }
+
+  /** `GET /web/connections` (`connections.list`): the connections, without the inactive ones by default. */
+  listConnections(q: ConnectionsListParams & { signal?: AbortSignal } = {}) {
+    const { signal, ...rest } = q;
+    return this.#call<ConnectionsListResult>(
+      "GET",
+      `/web/connections${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /** `GET /web/reads` (`reads.list`): the read records, the newest first; versions, no values. */
+  listReads(q: ReadsListParams & { signal?: AbortSignal } = {}) {
+    const { signal, ...rest } = q;
+    return this.#call<ReadsListResult>(
+      "GET",
+      `/web/reads${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
+    );
   }
 
   /** `GET /web/pending` (`pending` list, optionally with `summary: true` carrying no values). */
