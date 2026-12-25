@@ -433,7 +433,7 @@ export function ArtifactBlocks({
                     className="ss-stats-grid"
                     style={
                       {
-                        "--ss-stat-cols": Math.min(Math.max(b.items.length, 1), 4),
+                        "--ssui-stat-cols": Math.min(Math.max(b.items.length, 1), 4),
                       } as CSSProperties
                     }
                   >
