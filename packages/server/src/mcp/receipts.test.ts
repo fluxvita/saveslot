@@ -112,7 +112,7 @@ describe("a replay some of whose content a deletion took (05 §6 «Replay»)", (
 
   it("says so once, and that a value left out was deleted, not that there is none", () => {
     const text = receipt({ amount: [{ result: "applied" }] });
-    expect(text.match(/has been deleted since and is left out/g)).toHaveLength(1);
+    expect(text.match(/may have been deleted since, and is then left out/g)).toHaveLength(1);
     expect(text).toContain("the write itself was recorded");
     expect(text).toContain("(a value deleted since)");
     expect(text).not.toContain("—");
@@ -120,7 +120,7 @@ describe("a replay some of whose content a deletion took (05 §6 «Replay»)", (
 
   it("an op with no field result left: they were deleted, not that nothing changed", () => {
     const text = receipt({});
-    expect(text).toContain("its field results have been deleted since");
+    expect(text).toContain("no field results given; any there were have been deleted since");
     expect(text).not.toContain("no change");
   });
 
@@ -135,6 +135,26 @@ describe("a replay some of whose content a deletion took (05 §6 «Replay»)", (
     );
     expect(text).toContain(`pending_show ${ITEM}`);
     expect(text).not.toMatch(/it had no value|now it is|undefined|To resolve/);
+  });
+
+  it("a candidate whose version in effect alone is left out: the values given are shown", () => {
+    const text = receipt(
+      {
+        amount: [
+          {
+            result: "candidate",
+            item: ITEM,
+            after: "1",
+            effective: "3",
+            previous: { seq: 5, exists: true, values: { amount: "2" } },
+          },
+        ],
+      },
+      open("conflict", "concurrent_change"),
+    );
+    const plain = text.replace(/<\/?untrusted-data-[0-9a-f]+>/g, "");
+    expect(plain).toContain("it was 2; now it is 3, set. Your value 1 did not take effect");
+    expect(plain).not.toMatch(/ver=|undefined/);
   });
 
   it("a part awaiting confirmation: not asked about as if it changed nothing", () => {
