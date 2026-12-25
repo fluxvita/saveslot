@@ -22,7 +22,15 @@ It is released on a version line of its own, from 0.1.0, apart from the saveslot
 
 ## What you need from the service
 
-Today the service runs locally (`saveslot start`), and its HTTP surface listens on a **unix socket** only: `~/.saveslot/run/saveslot.sock`. Server mode (a hosted or self-hosted service over HTTPS, with OAuth) comes later.
+The service runs in one of two modes, and the SDK works with both:
+
+| | Local mode | Server mode |
+|---|---|---|
+| Started with | `saveslot start`, on the user's computer | `saveslot server start`, on a server (self-hosted or hosted) |
+| Reached at | A **unix socket** only, `~/.saveslot/run/saveslot.sock`, from the same computer | Its HTTPS address, from anywhere |
+| `setBaseUrl` | Any `http://` URL | The server's address, e.g. `https://saveslot.example.com` |
+| `setFetch` | Needed: a `fetch` that goes over the socket (below) | Not needed: the runtime's `fetch` |
+| `platforms` | `Cloud`, for a program on that computer | All of them |
 
 - **A credential.** Issue one for your connector:
 
@@ -30,9 +38,13 @@ Today the service runs locally (`saveslot start`), and its HTTP surface listens 
   saveslot connect http --name "Mail · connector"
   ```
 
-  The default scopes include `saveslot.schema`, which `init` needs to create the slot. In this version a credential sees every slot: `--slots` is refused until server mode (P5). Once the slot exists, you can issue a credential without the schema scope with `--scope -schema`.
+  For a server, log in to it with the command line and name its profile: `saveslot connect http --profile <profile> --name "Mail · connector"`. The token does not expire; the user can revoke it. The SDK takes one token and does not renew it, so an OAuth access token, which expires, is not suited to a connector that keeps running.
 
-- **A way to reach the socket.** Node's `fetch` cannot connect to a unix socket, so give the SDK one that can with `setFetch`, and any `http://` base URL:
+  The default scopes include `saveslot.schema`, which `init` needs to create the slot or to add to it. Once the slot is as the connector declares it, you can issue a credential without the schema scope with `--scope -schema`.
+
+  Without `--slots`, the credential sees every slot, those created later included. With `--slots mail`, it sees only that slot: it writes to it, and with the schema scope adds tables and optional fields to it, but it cannot create a slot. Let a credential of every slot run `init` once, or create the slot yourself, then issue the limited one. For a limited credential a slot outside its range is as one that does not exist, so `init` tries to create it and rejects with `insufficient_scope`.
+
+- **In local mode, a way to reach the socket.** Node's `fetch` cannot connect to a unix socket, so give the SDK one that can with `setFetch`, and any `http://` base URL:
 
   ```ts
   import { request } from "node:http";
@@ -106,7 +118,7 @@ const manifest: ConnectorManifest = {
 | `logo` | Yes | The logo's URL, or a `data:` URI |
 | `version` | Yes | Version, e.g. `1.0.0` |
 | `publisher` | Yes | Who publishes it |
-| `platforms` | Yes | Where it runs: one or more, none twice, from `ConnectorPlatform`: `Cloud` (`cloud`: a server, script or cloud function), `IOS`, `Android`, `Flutter`, `ReactNative`. Only `cloud` works today; a connector on a device needs server mode |
+| `platforms` | Yes | Where it runs: one or more, none twice, from `ConnectorPlatform`: `Cloud` (`cloud`: a server, script or cloud function), `IOS`, `Android`, `Flutter`, `ReactNative`. `cloud` works in both modes; a connector on a device needs server mode, since the local service is reached from its own computer only |
 | `packages` | Device platforms | The package address (package name or app-store address) of each platform listed except `cloud` |
 | `homepage` | No | Homepage or documentation |
 
@@ -305,7 +317,7 @@ A `key` on the call still makes a retry of the same records safe, but is not nee
 |---|---|
 | `setManifest(manifest)` | Required. |
 | `setCredential(credential)` | Required. Sent only in `Authorization`; never in an error message. `build()` refuses one with characters a token cannot have (white space, a line break). |
-| `setBaseUrl(url)` | Required. With the local service, any `http://` URL together with `setFetch`. |
+| `setBaseUrl(url)` | Required. A server's address; with the local service, any `http://` URL together with `setFetch`. |
 | `setProvider(provider)` | Required. Your `ConnectorProvider`. |
 | `setHeaders(headers)` | Extra headers on every request, e.g. tracing. They cannot replace the SDK's own. |
 | `setFetch(fetch)` | The transport; the global `fetch` by default. |
@@ -403,5 +415,5 @@ Limits of today's service (07-scope-v1), and so of this version of the SDK:
 
 - **No aliases** (P2) on tables or fields.
 - **An existing slot only grows**: tables and optional fields are added to it (see [`init()`](#init)), nothing in it is changed or dropped.
-- **Local only**: the service listens on a unix socket; server mode, OAuth and connectors on devices (iOS, Android, Flutter, React Native) come with P5.
-- Creating a slot needs a credential with `saveslot.schema`. A credential sees every slot: `--slots` comes with P5.
+- Creating a slot needs a credential with `saveslot.schema` that is not limited to some slots (`--slots`).
+- **Tested on Node.js only.** The SDKs for iOS, Android and Flutter are in the separate repository; this one has not been run in React Native.
