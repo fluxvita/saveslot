@@ -78,6 +78,12 @@ import {
 } from "./deletion.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
 import {
+  type ClearedStretches,
+  clearedStretches,
+  refreshAfter,
+  stretchAt,
+} from "./derived-ahead.ts";
+import {
   entityKeysAfterClear,
   KeyConversionError,
   keyVersionsOf,
@@ -702,7 +708,7 @@ async function readInputs(
   if (p.type === "deletion.cancelled") return { cancellation: await readCancellation(tx, ev, p) };
   if (p.type === "deletion.executed") return { execution: await readExecution(tx, ev, p) };
   if (p.type === "write.derived") {
-    const derived = await readDerived(tx, ev, p, opts.recomputed);
+    const derived = await readDerived(tx, ev, p, opts);
     return derived === undefined ? {} : { derived };
   }
   if (UPDATES_ITEM.has(p.type)) {
@@ -732,8 +738,9 @@ async function readDerived(
   tx: ReadTx,
   ev: ApplyEvent,
   p: Parsed,
-  given?: ReadonlyMap<string, RecomputedPartition>,
+  opts: ApplyOptions,
 ): Promise<DerivedInput | undefined> {
+  const given = opts.recomputed;
   const slot = ev.header["slot"] as string;
   const cur = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
@@ -784,6 +791,16 @@ async function readDerived(
       : registered?.groupKey != null
         ? (JSON.parse(registered.groupKey) as readonly FieldValueOf[])
         : undefined;
+  const e = key === undefined ? undefined : evaluateRule(schema, table.id);
+  // Within a stretch of a replay (09-event-format «A stretch of a replay whose content is
+  // removed»). A write that gives a result has a `checksum`, which every deletion that takes a
+  // contribution it read lists: it rests on what is gone when that block is. One that emptied its
+  // partition has none, and is left to the end as well.
+  const at =
+    opts.clearedStretches === undefined || e === undefined
+      ? undefined
+      : stretchAt(opts.clearedStretches, e.base, ev.seq, ev.header["op"] as Seq);
+  const deferred = at === "within" && (target["emptied"] === true || removedOf(ev).has("checksum"));
   let recomputed: DerivedInput["recomputed"];
   if (keyFault !== undefined) recomputed = { error: keyFault };
   // No group key (planDerived's `noGroupKey`): its `key` block removed, or the mapping cleared.
@@ -793,8 +810,7 @@ async function readDerived(
     (registered === undefined ? removedOf(ev).has("key") : registered.groupKey === null)
   )
     recomputed = { rows: [] };
-  else if (key !== undefined) {
-    const e = evaluateRule(schema, table.id);
+  else if (key !== undefined && e !== undefined && !deferred) {
     if (key.length !== (table.rule.scope.kind === "tenant" ? 0 : table.rule.scope.key.length)) {
       recomputed = { error: `a key of ${key.length} values` };
     } else {
@@ -861,6 +877,8 @@ async function readDerived(
     recomputed,
     exists,
     heldPending,
+    deferred,
+    rowUnknown: at === "ending",
   };
 }
 
@@ -2758,6 +2776,13 @@ export interface ApplyOptions {
    */
   readonly deletedSlots?: ReadonlySet<string>;
   /**
+   * With `deletedSlots`, a replay's: the stretches of the log over which its base rows are not those
+   * its derived writes were made on (./derived-ahead.ts `clearedStretches`), read once for the whole
+   * replay by a caller that applies it in parts, or whose log is not all appended yet. Read from
+   * the storage where not given.
+   */
+  readonly clearedStretches?: ClearedStretches;
+  /**
    * The rows and entities whose IDs a live write allocated: only the write pipeline gives
    * it, for the events it first appends. A replay, an import, a deletion's or a decision's apply
    * never does, and reads every row in full: what apply makes of the log never depends on it.
@@ -2821,8 +2846,12 @@ function withBackfillAddresses(present: Obj, paths: readonly string[]): Obj {
 export async function applyEvents(
   tx: Tx,
   events: Iterable<ApplyEvent>,
-  opts: ApplyOptions = {},
+  given: ApplyOptions = {},
 ): Promise<void> {
+  const opts: ApplyOptions =
+    given.deletedSlots === undefined || given.clearedStretches !== undefined
+      ? given
+      : { ...given, clearedStretches: await clearedStretches(tx) };
   // A head read for this call's write.base events is kept for this call only (`headEventOf`).
   heads.delete(tx);
   // Each table's count changes of this call, summed and written once, as the first
@@ -2873,6 +2902,14 @@ export async function applyEvents(
         if (!COUNT_FREE.has(c.kind)) await flushCounts();
         await write(tx, ev.seq, c, opts);
       }
+      if (p.type === "deletion.confirmed" && opts.clearedStretches !== undefined)
+        for (const c of await refreshAfter(
+          tx,
+          ev.seq,
+          ev.header["slot"] as string,
+          opts.clearedStretches,
+        ))
+          await write(tx, ev.seq, c, opts);
       await activityWriter.add(activityEvent, await tableActivityOf(tx, activityEvent));
     }
     await flushCounts();

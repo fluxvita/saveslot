@@ -23,6 +23,7 @@
 // read.
 
 import type { ExportManifest, Seq } from "@fluxvita/saveslot-contract-core";
+import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
 import { ApplyError, applyEvents } from "../apply/index.ts";
 import {
   appendExported,
@@ -113,8 +114,9 @@ export async function importIntoStaging(o: {
   }
   await flush();
   const s = reader.end();
+  const cleared = await o.staging.read(clearedStretches);
   for (let from = 1; from <= s.upto; from += size)
-    await replay(o.staging, from, Math.min(s.upto, from + size - 1), s.deletedSlots);
+    await replay(o.staging, from, Math.min(s.upto, from + size - 1), s.deletedSlots, cleared);
   return {
     manifest: s.manifest,
     importedUpto: s.upto,
@@ -146,11 +148,12 @@ async function replay(
   from: Seq,
   to: Seq,
   deletedSlots: ReadonlySet<string>,
+  cleared: ClearedStretches,
 ): Promise<void> {
   try {
     await store.write(async (tx) => {
       for (const e of await readAppended(tx, from, to))
-        await applyEvents(tx, [e], { deletedSlots });
+        await applyEvents(tx, [e], { deletedSlots, clearedStretches: cleared });
     });
   } catch (err) {
     // Neither apply's message nor the storage's goes out: they may quote the file's content.

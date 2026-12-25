@@ -179,6 +179,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does; which items a deletion's restatement gives as having no value (noValueSources: whether the block an item's source rows name holds `no_value` or `uncovered` and no `value`, never the value), to write their source rows as apply does; the result targets of deletion confirmations and cancellations (metadata), to fill deletion_versions as apply does (run)",
       readers: { physicalDefinitions: 1, noValueSources: 1, run: 1 },
     },
+    "apply/derived-ahead.ts": {
+      why: "a replay of a log with content removed: which `write.base` blocks a tombstone cleared or an import left as placeholders (addresses, `removed_by` and `placeholder_of` only), the deletion events' and derived writes' own `target` (metadata), and the current version's compiled definition, as apply/apply.ts reads it",
+      readers: { clearedStretches: 2, refreshAfter: 1, refreshTable: 2 },
+    },
     "apply/entity-keys.ts": {
       why: "the entity key index: an entity's key from the blocks of its creating event as the store holds them, a block a pending deletion lists included (a pending deletion is judged where the index is read, write/keys.ts); `apply` and the upgrade to format 6 set the index by it",
       readers: { storedKeys: 1 },

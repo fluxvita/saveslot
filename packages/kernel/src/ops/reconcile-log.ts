@@ -39,6 +39,7 @@
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";
+import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
 import { readEvents, readTail, wholeSlotTombstones } from "../log/index.ts";
 import { loadRsql } from "../rules/index.ts";
 import { KERNEL_TABLES } from "../store/format-v1.ts";
@@ -111,6 +112,19 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         "log.reconcile: a slot was wholly deleted while it ran; run it again",
       );
   };
+  // Where the base rows of the replay are not those the derived writes were made on: read from the
+  // live log, again when a tombstone was recorded while this runs (the later batches lack what it
+  // cleared; the earlier ones were copied with it).
+  let cleared: { readonly tombstone: number; readonly stretches: ClearedStretches } | undefined;
+  const stretches = async (tx: ReadTx) => {
+    const r = await tx.query<{ last: unknown }>(
+      "SELECT max(seq) AS last FROM log_events WHERE type = 'deletion.executed'",
+    );
+    const tombstone = Number(r.rows[0]?.last ?? 0);
+    if (cleared?.tombstone !== tombstone)
+      cleared = { tombstone, stretches: await clearedStretches(tx) };
+    return cleared.stretches;
+  };
   let done = 0;
   o.onPhase?.("replay", done);
   for (;;) {
@@ -123,16 +137,22 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
     while (done < end) {
       const rows = await o.live.read(async (tx) => {
         await same(tx);
-        return batchOf(tx, done, end, batch);
+        return { ...(await batchOf(tx, done, end, batch)), cleared: await stretches(tx) };
       });
-      done = await copy(o.scratch, rows, deleted);
+      done = await copy(o.scratch, rows, deleted, rows.cleared);
     }
   }
   return o.live.read(async (live) => {
     const end = (await readTail(live))?.seq ?? 0;
     o.onPhase?.("catch_up", end);
     await same(live);
-    while (done < end) done = await copy(o.scratch, await batchOf(live, done, end, batch), deleted);
+    while (done < end)
+      done = await copy(
+        o.scratch,
+        await batchOf(live, done, end, batch),
+        deleted,
+        await stretches(live),
+      );
     o.onPhase?.("compare", end);
     return o.scratch.read((scratch) => compare(live, scratch, end, o.page ?? 1000));
   });
@@ -185,7 +205,12 @@ async function batchOf(tx: ReadTx, from: Seq, end: Seq, batch: number): Promise<
 }
 
 /** Appends a batch's rows to the scratch storage as they are, and applies its events there. */
-async function copy(scratch: TenantStore, b: Batch, deleted: ReadonlySet<string>): Promise<Seq> {
+async function copy(
+  scratch: TenantStore,
+  b: Batch,
+  deleted: ReadonlySet<string>,
+  cleared: ClearedStretches,
+): Promise<Seq> {
   await scratch.write(async (tx) => {
     for (const [table, rows] of [
       ["log_events", b.events],
@@ -203,7 +228,10 @@ async function copy(scratch: TenantStore, b: Batch, deleted: ReadonlySet<string>
     }
     const first = Number(b.events[0]?.["seq"] ?? b.to);
     if (b.events.length > 0)
-      await applyEvents(tx, await readEvents(tx, first, b.to), { deletedSlots: deleted });
+      await applyEvents(tx, await readEvents(tx, first, b.to), {
+        deletedSlots: deleted,
+        clearedStretches: cleared,
+      });
   });
   return b.to;
 }
