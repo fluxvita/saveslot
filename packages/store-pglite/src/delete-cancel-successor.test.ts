@@ -1382,7 +1382,7 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
 
 describe("a refused cancellation names the row's later pending deletions to cancel first (07-scope-v1 «Cancellations in this version»)", () => {
   const FIRST = (ids: readonly string[]) =>
-    `. Later deletions of the same row are still pending: cancelling them first, in this order, and then this one may go through: ${ids.join(", ")}. What they delete comes back: delete it again afterwards if it should still go`;
+    `. Later deletions of the same rows are still pending: cancelling them first, in this order, and then this one may go through: ${ids.join(", ")}. What they delete comes back: delete it again afterwards if it should still go`;
   /** Every order of some of `xs`, none among them. */
   const orders = <X>(xs: readonly X[]): X[][] => [
     [],
@@ -1461,6 +1461,86 @@ it(
       expect([e?.detail?.kind, e?.detail?.deletions]).toEqual([kind, undefined]);
       expect(e?.message).not.toContain("may go through");
     }
+  },
+  T,
+);
+
+it(
+  "a named deletion touches a second row with later deletions still pending: these are named before it, and that way goes through (07-scope-v1 «Cancellations in this version»)",
+  async () => {
+    const B = " #2";
+    await h.history(false);
+    await h.history(false, false, B);
+    const d1 = await h.deleteAll(["three", `nine wide${B}`], "D1");
+    const d2 = await h.deleteAll(["five", `five${B}`], "D2");
+    const d3 = await h.deleteAll([`three${B}`], "D3");
+    const d4 = await h.deleteAll([`nine early${B}`], "D4");
+    const e = await h.refused(d1.id);
+    expect([e?.detail?.kind, e?.detail?.deletions]).toEqual([
+      "cancellation_opens_item",
+      [d4.id, d3.id, d2.id],
+    ]);
+    for (const d of [d4, d3, d2, d1])
+      expect([h.deletions.get(d.id), await h.refused(d.id)]).toEqual([
+        h.deletions.get(d.id),
+        undefined,
+      ]);
+    expect(await replaysTheSame()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "two later deletions each touching both rows: each named once, and that way goes through (07-scope-v1 «Cancellations in this version»)",
+  async () => {
+    await h.history(false);
+    await h.history(false, false, " #2");
+    const d1 = await h.deleteAll(["three"], "D1");
+    const d2 = await h.deleteAll(["five", "five #2"], "D2");
+    const d3 = await h.deleteAll(["nine early", "three #2"], "D3");
+    const e = await h.refused(d1.id);
+    expect([e?.detail?.kind, e?.detail?.deletions]).toEqual([
+      "cancellation_opens_item",
+      [d3.id, d2.id],
+    ]);
+    for (const d of [d3, d2, d1]) expect(await h.refused(d.id)).toBeUndefined();
+    expect(await replaysTheSame()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "the refused deletion's second row, which it is not refused on now: its later ones are named too, as cancelling some of them would have it refused there (07-scope-v1 «Cancellations in this version»)",
+  async () => {
+    await h.history(false);
+    await h.history(false, false, " #2");
+    const d1 = await h.deleteAll(["three", "nine wide #2"], "D1");
+    const d2 = await h.deleteAll(["five", "nine early"], "D2");
+    const d3 = await h.deleteAll(["nine wide", "five #2"], "D3");
+    const d4 = await h.deleteAll(["nine early #2"], "D4");
+    const e = await h.refused(d1.id);
+    expect([e?.detail?.kind, e?.detail?.deletions]).toEqual([
+      "cancellation_opens_item",
+      [d4.id, d3.id, d2.id],
+    ]);
+    for (const d of [d4, d3, d2, d1]) expect(await h.refused(d.id)).toBeUndefined();
+    expect(await replaysTheSame()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "a named deletion's second row, where an earlier one was cancelled before it: none named (07-scope-v1 «Cancellations in this version»)",
+  async () => {
+    await h.history(false);
+    await h.history(false, false, " #2");
+    const d0 = await h.deleteAll(["nine early #2"], "D0");
+    const d1 = await h.deleteAll(["three"], "D1");
+    await h.deleteAll(["five", "five #2"], "D2");
+    await cancel(d0.id);
+    const e = await h.refused(d1.id);
+    expect([e?.detail?.kind, e?.detail?.deletions]).toEqual(["cancellation_opens_item", undefined]);
+    expect(e?.message).not.toContain("may go through");
   },
   T,
 );

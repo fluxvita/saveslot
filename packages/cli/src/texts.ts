@@ -699,6 +699,9 @@ export const TEXTS = {
     "not run: stdin is no terminal to ask on. To cancel without a question: saveslot deletion cancel <pi_…> --yes",
   ),
   graceEnded: s("its grace period ended"),
+  cancelledBefore: s(
+    "nothing was done; when it was cancelled is not in the log, as an older backup was restored",
+  ),
   cancelUnknown: s(
     "the connection broke before the answer: it is not known whether the deletion was cancelled. Run saveslot deletion cancel <pi_…> again: one cancelled already gives its receipt again",
   ),
