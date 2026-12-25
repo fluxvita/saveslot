@@ -6,6 +6,7 @@ import type { ArtifactRevisionEntry } from "@fluxvita/saveslot-contract";
 import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { Overlay } from "./Overlay.tsx";
 
 export function RevisionsDrawer({
   client,
@@ -90,7 +91,7 @@ export function RevisionsDrawer({
   };
 
   return (
-    <div className="wv-overlay" role="dialog" aria-modal="true" aria-label={s.revisionsTitle}>
+    <Overlay label={s.revisionsTitle} onEscape={onClose}>
       <div className="wv-drawer">
         <div className="wv-drawer-head">
           <h2>{s.revisionsTitle}</h2>
@@ -198,6 +199,6 @@ export function RevisionsDrawer({
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

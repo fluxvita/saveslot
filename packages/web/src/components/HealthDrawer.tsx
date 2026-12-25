@@ -4,6 +4,7 @@ import type { ArtifactHealthResult } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { Overlay } from "./Overlay.tsx";
 
 export function HealthDrawer({
   client,
@@ -54,7 +55,7 @@ export function HealthDrawer({
           : "";
 
   return (
-    <div className="wv-overlay" role="dialog" aria-modal="true" aria-label={s.healthTitle}>
+    <Overlay label={s.healthTitle} onEscape={onClose}>
       <div className="wv-drawer">
         <div className="wv-drawer-head">
           <h2>{s.healthTitle}</h2>
@@ -127,6 +128,6 @@ export function HealthDrawer({
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }
