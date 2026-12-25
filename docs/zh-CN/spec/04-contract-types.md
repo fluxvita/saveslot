@@ -3136,7 +3136,7 @@ interface ArtifactSummary {
   updated_at: Instant;
   updated_by: Actor;
   /** 最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值与健康检查写下（04-contract 第 18 节）。写它不生成修订、不改 updated_at / updated_by；只在算出它的修订仍是当前修订时写（按修订号比较后写入）。 */
-  health: "ok" | "broken" | "source_removed";
+  health?: "ok" | "broken" | "source_removed";   // 最近一次结论；成员与他签发的连接实例得不到，不给
   link?: string;                       // 查看的地址；没有配置地址时、本机模式不给（13-web-viewer/01-origins §2）
 }
 ```

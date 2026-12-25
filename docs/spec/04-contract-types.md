@@ -3136,7 +3136,7 @@ interface ArtifactSummary {
   updated_at: Instant;
   updated_by: Actor;
   /** The latest conclusion, not live: written only by evaluations with the parameters at their defaults done within the budget, and by health checks (04-contract section 18). Writing it makes no revision and does not change updated_at / updated_by; it is written only while the revision it was computed from is still the current revision (written after comparing the revision number). */
-  health: "ok" | "broken" | "source_removed";
+  health?: "ok" | "broken" | "source_removed";   // the latest conclusion; not given to a member or a connection it issued
   link?: string;                       // the address to view it at; absent when no address is configured, and in local mode (13-web-viewer/01-origins §2)
 }
 ```
