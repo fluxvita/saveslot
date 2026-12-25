@@ -359,6 +359,14 @@ describe("pending (06 §5.1)", () => {
               compatible_with_old_writes: false,
               destructive: true,
             },
+            {
+              target: { table: "runs", field: "minutes" },
+              from: "duration",
+              change: "rename_field",
+              class: "deterministic",
+              compatible_with_old_writes: false,
+              destructive: false,
+            },
           ],
           impact: { rows_affected: 12, derived_changed: [{ table: "weekly", rows: 3 }] },
         } as never,
@@ -369,6 +377,11 @@ describe("pending (06 §5.1)", () => {
     const lines = text.split("\n");
     expect(lines).toContain(
       "    「runs」.「pace」: drop_field (deterministic) · writes in the earlier version refused · loses data · waits for confirmation",
+    );
+    // A rename by its name before and after (04-contract-types §5.3 `SchemaChange.from`), as
+    // `saveslot slot change` gives it.
+    expect(lines).toContain(
+      "    「runs」.「duration」 → 「minutes」: rename_field (deterministic) · writes in the earlier version refused · loses no data · waits for confirmation",
     );
     expect(lines).toContain(
       "  impact (an estimate made when the draft was submitted): 12 rows to change; derived values change in weekly 3 rows",

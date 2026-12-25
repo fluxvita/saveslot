@@ -288,7 +288,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       const loses = ch["destructive"] === true ? t`loses data` : t`loses no data`;
       const waits = open && ch["auto"] !== true ? t` · waits for confirmation` : [];
       out.push(
-        t`    ${changeTarget(ch["target"])}: ${code(String(ch["change"] ?? ""), CHANGE_CODES)} (${code(String(ch["class"] ?? ""), CLASSES)}) · ${old} · ${loses}${waits}`,
+        t`    ${changeTarget(ch["target"], ch["from"])}: ${code(String(ch["change"] ?? ""), CHANGE_CODES)} (${code(String(ch["class"] ?? ""), CLASSES)}) · ${old} · ${loses}${waits}`,
       );
     }
     const impact = obj(x["impact"]);
