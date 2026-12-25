@@ -571,7 +571,9 @@ function lastOnRow(
 /**
  * The row as the log last gave it, where its items in effect are not those of `replayed`, the
  * replay with the pending deletions: an earlier version confirmed one of them by the rules it had.
- * What the cancellation changes is then told from what is stored, so that it always goes through.
+ * What the cancellation changes is then told from what is stored, or applying it is refused.
+ * Undefined too for a row this reading does not take (an item a deletion refreshed or opened, a
+ * restatement of one): the replay stands, as it does for a row this version recorded.
  */
 async function storedOtherwise(
   tx: ReadTx,
@@ -585,7 +587,13 @@ async function storedOtherwise(
   const own = (await rowEvents(tx, ctx.table, id, { ownOpsOnly: true })).filter((e) =>
     until.has(e.header.seq as number),
   );
-  const given = recordsAsGiven(ctx, id, own, prior);
+  let given: ReturnType<typeof recordsAsGiven>;
+  try {
+    given = recordsAsGiven(ctx, id, own, prior);
+  } catch (e) {
+    if (e instanceof WriteError && e.detail?.["reason"] === "not_implemented") return undefined;
+    throw e;
+  }
   if (given.unknown !== undefined) return undefined;
   const stored = stateFromRecord(ctx.shape, given.records);
   const inEffect = (st: RowState) =>
