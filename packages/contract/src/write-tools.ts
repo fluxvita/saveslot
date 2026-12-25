@@ -355,7 +355,10 @@ function premisesOf(args: Args): WriteToolCall {
 
 /** record_undo's arguments as `write` takes them: one op with `revert` (05 §2 "The `revert` of `write`"). */
 export function undoOf(args: Args): WriteToolCall {
-  const { table, row, entity, entity_key, undo, include_later, ...rest } = args;
+  const { table, row, entity, entity_key, undo: given, include_later, ...rest } = args;
+  // The write's number as the history tools take it, `#41` or `41`, or as a number.
+  const n = typeof given === "string" ? /^\s*#?([1-9][0-9]{0,15})\s*$/.exec(given) : null;
+  const undo = n !== null ? Number(n[1]) : given;
   const op = {
     ...(table !== undefined ? { table } : {}),
     ...(row !== undefined ? { row } : {}),

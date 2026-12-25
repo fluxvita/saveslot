@@ -9,6 +9,7 @@ import { premiseAffectedLines } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
 import { join, type Line, num, type Part, t, untrusted, viewLine } from "./text.ts";
 import {
+  actorOf,
   arr,
   count,
   fieldOf,
@@ -18,6 +19,7 @@ import {
   isObj,
   obj,
   op,
+  periodOf,
   type R,
   targetOf,
 } from "./values.ts";
@@ -57,6 +59,25 @@ function opLines(x: unknown, i: number): Line[] {
         t`, `,
       )}`,
     );
+  // An undo's parts left as they are, changed since by a later write (04-contract-types §5.1).
+  const undo = obj(o["undo"]);
+  for (const k of arr(undo["skipped_superseded"])) {
+    const x = obj(k);
+    const valid = x["valid"] !== undefined ? t` (${periodOf(x["valid"])})` : [];
+    out.push(
+      t`    skipped ${fieldOf(x["field"])}${valid}: changed since by ${op(x["by"])} (${actorOf(x["actor"])}), no longer what ${op(undo["of"])} wrote; to undo it too, run the undo again with "include_later": true (it will wait for the user's confirmation)`,
+    );
+  }
+  // The later writes undone with it; while the undo awaits confirmation, its item lists them.
+  const awaits = fields.some(([, r]) =>
+    (Array.isArray(r) ? r : [r]).some((v) => obj(v)["result"] === "awaiting"),
+  );
+  for (const l of awaits ? [] : arr(undo["reverted_later"])) {
+    const x = obj(l);
+    out.push(
+      t`    also undoes ${op(x["seq"])} (${actorOf(x["actor"])}): ${join(arr(x["fields"]).map(fieldOf), t`, `)}`,
+    );
+  }
   return out;
 }
 

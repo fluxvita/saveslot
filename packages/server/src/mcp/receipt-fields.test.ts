@@ -114,6 +114,18 @@ describe("warnings beyond the samples (05 §4.3)", () => {
   });
 });
 
+describe("an undo (05 §6 record_write)", () => {
+  it("a part skipped on a state table: its stretch", () => {
+    const s = sample(RECEIPTS, "write-undo-skipped");
+    const undo = (s.result["ops"] as R[])[0]?.["undo"] as R;
+    const skipped = (undo["skipped_superseded"] as R[])[0] as R;
+    skipped["valid"] = { valid_from: "2026-11-01", valid_to: "2026-11-08" };
+    expect(plain(text(s))).toContain(
+      "skipped distance (2026-11-01 until 2026-11-08): changed since by #42",
+    );
+  });
+});
+
 describe("notices (05 §4.3)", () => {
   const notice = (slot: unknown, count: number) => ({
     code: "pending_items",
