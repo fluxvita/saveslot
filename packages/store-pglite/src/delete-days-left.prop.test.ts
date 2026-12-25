@@ -249,12 +249,18 @@ const sourceOf = (words: string) =>
       ).rows[0]?.source_id as string,
   );
 
+/** How often a step was left out, by the kind of refusal. */
+const refused: Record<string, number> = {};
 /** A shape this version refuses to delete or withdraw (04-contract): the step is left out. */
 const unlessRefused = async <R>(f: () => Promise<R>): Promise<R | undefined> => {
   try {
     return await f();
   } catch (e) {
-    if (e instanceof WriteError && e.message.includes("is not implemented")) return undefined;
+    if (e instanceof WriteError && e.detail.reason === "not_implemented") {
+      const kind = String((e.detail as { kind?: unknown }).kind);
+      refused[kind] = (refused[kind] ?? 0) + 1;
+      return undefined;
+    }
     throw e;
   }
 };
@@ -314,7 +320,7 @@ const KEPT = [
   "deletion.confirmed restated",
 ];
 const reset = () => {
-  for (const x of [kept, checked, decisions]) for (const k of Object.keys(x)) delete x[k];
+  for (const x of [kept, checked, decisions, refused]) for (const k of Object.keys(x)) delete x[k];
 };
 /** How often a day of another write was looked for in each kind of block. */
 const checked: Record<string, number> = {};
@@ -629,6 +635,40 @@ const FAILED: Sample[] = [
   },
 ];
 
+/** The same, of the property over every operation. */
+const FAILED_EVERY: Record<string, Sample> = {
+  "a take a deletion's replay has land on a part of what it took, cut by a later write": {
+    writes: [
+      { kind: "both", from: "2025-01-04" },
+      { kind: "x", from: "2025-01-22", to: "2025-06-04", how: "acknowledge", other: true },
+      { kind: "correct", from: "", back: 1, how: "acknowledge" },
+      { kind: "x", from: "2025-07-04", to: "2025-08-04", how: "acknowledge" },
+      { kind: "correct", from: "", back: 2, how: "acknowledge" },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "revoke", from: "2025-03-22", to: "2025-09-04" },
+      { kind: "decide", from: "", decide: 2 },
+    ],
+    steps: [
+      { pick: 1657741049, cancel: false },
+      { pick: 1630930695, cancel: true },
+      { pick: 904357730, cancel: true },
+      { pick: 1827786156, cancel: false },
+    ],
+  },
+  "a candidate whose interval ends where a revoke taken does": {
+    writes: [
+      { kind: "both", from: "2025-03-13" },
+      { kind: "correct", from: "", how: "acknowledge", other: true },
+      { kind: "revoke", from: "2025-03-22", to: "2025-09-13", back: 1 },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "undo", from: "", undo: 5, later: true },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "correct", from: "", how: "acknowledge", other: true },
+    ],
+    steps: [0, 0, 0].map((pick) => ({ pick, cancel: true })),
+  },
+};
+
 const FIRST_TO_LAST = [0, 1, 2, 3, 0, 1, 2, 3].map((pick) => ({ pick, cancel: false }));
 /** Samples that make every kind of block with another write's day, whatever is drawn. */
 const EVERY_KIND: Sample[] = [
@@ -721,6 +761,10 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
     await run(name, x);
   });
 
+  it.each(Object.entries(FAILED_EVERY))("a sample it failed on: %s", async (_, x) => {
+    await run(name, x);
+  });
+
   it("no day only a carried out deletion's write stated is left in the log", async () => {
     reset();
     let samples = 0;
@@ -757,6 +801,6 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       },
     );
-    console.log(name, JSON.stringify({ every: SEED, samples, decisions, kept, checked }));
+    console.log(name, JSON.stringify({ every: SEED, samples, decisions, refused, kept, checked }));
   });
 });
