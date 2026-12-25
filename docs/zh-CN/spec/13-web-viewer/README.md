@@ -16,6 +16,7 @@
 | 人的环节 | 确认、冲突裁决、回退；删除的预览、确认与撤回 | `resolve`、`deletion_preview`、`delete` |
 | 跟随变化 | 一个位置之后发生了哪些操作、哪些表变了，让页面能提示可能有更新的数据 | `activity`（`feed`、`tables`） |
 | 管理 | 吊销连接实例、改名、收窄 slot 范围；移除空 slot | `connections.revoke` / `update`、`slots.remove` |
+| 租户与成员 | 切换到自己是成员的租户，只读地看；管理自己租户的成员与邀请（[`07-tenants-and-members.md`](07-tenants-and-members.md)） | `tenants.list` / `rename`、`members.*` |
 | Artifact | 列出、打开、切换参数、调整版式（只改展示部分）、恢复修订、删除、健康检查 | `artifact.list`、`artifact.get`、`artifact.evaluate`、`artifact.update`、`artifact.restore`、`artifact.delete`、`artifact.health`（[`../12-artifacts/`](../12-artifacts/README.md)）；不含 `artifact.create` |
 
 **先发布的范围**：上表的 Artifact、跟随变化与浏览三行；人的环节里的处理待确认事项与按来源删除（[`05-browsing.md`](05-browsing.md)）；以及本目录的机制（两个来源、网页会话、本机访问、打包与开关）。管理在它们之后加入。
@@ -33,3 +34,4 @@
 | [`03-local-access.md`](03-local-access.md) | 本机模式：回环监听、一次性码、短期令牌 |
 | [`04-host-components.md`](04-host-components.md) | 给宿主页面的组件：组件包管什么、接口、给宿主页面的保证与要求、版本与兼容 |
 | [`05-browsing.md`](05-browsing.md) | 浏览与需要人做的步骤：读什么、读取记录、数据标记与背后的事项、不改数据、确认与裁决、删除、变化之后重读、页面地址 |
+| [`07-tenants-and-members.md`](07-tenants-and-members.md) | 别人的租户与成员管理：页面看的是哪个租户、标明是谁的数据、成员看到的页面、成员管理页、哪些步骤要重新验证 |

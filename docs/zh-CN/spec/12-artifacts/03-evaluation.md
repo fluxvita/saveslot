@@ -12,6 +12,7 @@
 |---|---|---|---|---|
 | 所有者 | 用户会话 | 租户的用户主体 | 用户主体 | `artifact` |
 | 所有者 | 网页会话（查看界面，[`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1） | 租户的用户主体 | 不记：用户本人在查看界面里看自己的数据 | — |
+| 成员 | 用户会话或网页会话，针对他是成员的租户（[`../04-contract.md`](../04-contract.md) 第 12 节「成员」） | 这个成员，按他的 slot 范围 | 成员；网页会话也记 | `artifact` |
 | Agent | 连接实例（`artifact_get` 附带求值、`/v1` 求值） | 这个连接实例，按它的 scope 与 slot 范围 | 连接实例 | `artifact` |
 | 保存时的试跑 | 发起保存的凭证 | 发起保存的凭证 | 发起保存的凭证；网页会话不记 | `artifact` + `trial`（§6） |
 
@@ -69,7 +70,7 @@
 
 ## 6. 读取记录与读取来源
 
-- 每条查询照常按 `sql` 的规则记读取（只记版本、不记值，K10）；网页会话的求值不记（§1，[`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1）。
+- 每条查询照常按 `sql` 的规则记读取（只记版本、不记值，K10）；租户自己的用户经网页会话的求值不记，成员的记（§1，[`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1）。
 - 读取记录新增一项 **读取来源**（`origin`），出现在 `reads.list` 结果的每条读取里（[`../04-contract-types.md`](../04-contract-types.md) §8.3）：
 
   ```ts

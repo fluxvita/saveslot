@@ -73,6 +73,7 @@
 | 一项待处理事项 | `/pending/{item_id}` |
 | 一个 Artifact | `/artifacts/{artifact_id}`（[`01-origins.md`](01-origins.md)） |
 
+- 这些是自己租户里的地址；别人的租户在前面加 `/t/{tenant_id}`（[`07-tenants-and-members.md`](07-tenants-and-members.md) §1）。
 - 名字只用来显示，从不进地址。`table_id` 从 `catalog` 取。
 - 已被移除、被冻结、不在这个会话看得到的范围里、或从未存在过的 slot、表、记录或事项，一律答同一个「找不到」页；页面不说是哪一种。
 

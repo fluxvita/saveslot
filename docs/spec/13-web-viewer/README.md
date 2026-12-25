@@ -16,6 +16,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | The steps that need a person | Confirming, deciding conflicts, reverting; previewing, confirming and cancelling a deletion | `resolve`, `deletion_preview`, `delete` |
 | Following changes | Which operations happened after a position and which tables changed, so that a page can say newer data may be there | `activity` (`feed`, `tables`) |
 | Management | Revoking a connection, renaming it, narrowing its slot range; removing an empty slot | `connections.revoke` / `update`, `slots.remove` |
+| Tenants and members | Going to a tenant one is a member of, and looking at it read-only; managing the members and invitations of one's own tenant ([`07-tenants-and-members.md`](07-tenants-and-members.md)) | `tenants.list` / `rename`, `members.*` |
 | Artifacts | Listing, opening, switching parameters, adjusting the layout (the display part only), restoring a revision, deleting, health check | `artifact.list`, `artifact.get`, `artifact.evaluate`, `artifact.update`, `artifact.restore`, `artifact.delete`, `artifact.health` ([`../12-artifacts/`](../12-artifacts/README.md)); not `artifact.create` |
 
 **What is released first**: the Artifacts, Following changes and Browsing rows of the table above; of the steps that need a person, handling pending items and deleting by source data ([`05-browsing.md`](05-browsing.md)); and this directory's mechanisms (the two origins, the web session, local access, packaging and the switch). Management joins after them.
@@ -33,3 +34,4 @@ Operations with heavy consequences, such as issuing a connection, widening a slo
 | [`03-local-access.md`](03-local-access.md) | Local mode: the loopback listener, the one-time code, the short-lived token |
 | [`04-host-components.md`](04-host-components.md) | Components for host pages: what the component package covers, its interface, what it guarantees a host page and what a host page must do, versions and compatibility |
 | [`05-browsing.md`](05-browsing.md) | Browsing and the steps that need a person: what is read, the read record, data marks and their items, no edits to data, confirming and deciding, deleting, reading again after a change, page addresses |
+| [`07-tenants-and-members.md`](07-tenants-and-members.md) | Someone else's tenant, and managing members: which tenant a page looks at, saying whose data it is, the pages a member sees, the page for managing members, and which steps are verified again |

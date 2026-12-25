@@ -73,6 +73,7 @@ Pages have fixed addresses built from IDs only, so a link an Agent gives keeps w
 | A pending item | `/pending/{item_id}` |
 | An Artifact | `/artifacts/{artifact_id}` ([`01-origins.md`](01-origins.md)) |
 
+- These are the addresses in one's own tenant; for someone else's, `/t/{tenant_id}` goes before them ([`07-tenants-and-members.md`](07-tenants-and-members.md) §1).
 - Names are only shown, never part of an address. `table_id` comes from `catalog`.
 - A slot, table, record or item that was removed, is frozen, is outside what the session can see, or never existed is answered by the same "not found" page; the page does not say which.
 
