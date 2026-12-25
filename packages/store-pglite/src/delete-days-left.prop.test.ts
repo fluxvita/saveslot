@@ -667,6 +667,23 @@ const FAILED_EVERY: Record<string, Sample> = {
     ],
     steps: [0, 0, 0].map((pick) => ({ pick, cancel: true })),
   },
+  "a revoke taken a deletion's replay has land only where a write it covered is": {
+    writes: [
+      { kind: "both", from: "2025-03-13" },
+      { kind: "x", from: "2025-01-22", how: "acknowledge", other: true },
+      { kind: "x", from: "2025-04-04", to: "2025-04-13", how: "acknowledge", other: true },
+      { kind: "revoke", from: "2025-03-22", to: "2025-06-22", back: 2 },
+      { kind: "undo", from: "", undo: 0, other: true },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "x", from: "2025-02-13", to: "2025-05-13", how: "acknowledge", other: true },
+      { kind: "revoke", from: "2025-01-04", to: "2025-08-22", other: true },
+    ],
+    steps: [
+      { pick: 0, cancel: true },
+      { pick: 0, cancel: true },
+      { pick: 0, cancel: false },
+    ],
+  },
 };
 
 /** Every decision, whatever is drawn; `decide` is the index in `DECISIONS`. */
