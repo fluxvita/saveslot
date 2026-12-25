@@ -192,6 +192,27 @@ const DRINKS_DAILY = {
     { name: "total", description: "energy from drinks that day" },
   ],
 };
+const TRIPS = {
+  name: "trips",
+  kind: "base",
+  description: "one row per trip",
+  time: { type: "event", field: "day" },
+  fields: [
+    { name: "day", type: "date", required: true, description: "the day" },
+    { name: "km", type: "integer", required: true, description: "how far" },
+    { name: "who", type: "text", description: "with whom" },
+  ],
+};
+const TRIPS_BY_WHO = {
+  name: "trips_by_who",
+  kind: "derived",
+  description: "distance per companion",
+  rule: { sql: "SELECT who, sum(km) AS total FROM trips GROUP BY who", time_dependency: "none" },
+  fields: [
+    { name: "who", description: "with whom" },
+    { name: "total", description: "distance with them" },
+  ],
+};
 /** A draft of `tables` (and `extra`, such as `drop_tables`) on version `base`, confirmed. */
 const switchTo = async (tables: unknown[], base: number, extra: Record<string, unknown> = {}) => {
   const d = (await schemaDraft(s.store, ctx(), {
@@ -474,6 +495,53 @@ describe("a deletion on a table a derived table reads", () => {
         handle: "dc_test",
       }).catch((x: unknown) => x);
       expect((e as Any).code).toBe("preview_outdated");
+    },
+    T,
+  );
+
+  it(
+    "a group with no partition yet, beside others: previewed again with nothing written, the preview is the same, and the confirmation goes through",
+    async () => {
+      // The new partition's ID is drawn at random in each trial: where it falls among the others'
+      // is not to count (one in nine that two previews agree, if it does).
+      await switchTo([TRIPS, TRIPS_BY_WHO], 1);
+      const said = (op: Record<string, unknown>[], text: string): Promise<Any> =>
+        write(s.store, ctx(), {
+          sv: 2,
+          evidence: [{ kind: "user_message", text }],
+          ops: op.map((o) => ({ table: "trips", ...o })),
+        } as never);
+      const r = await said(
+        Array.from({ length: 8 }, (_, i) => ({
+          intent: "insert",
+          set: { day: "2026-11-01", km: i, who: `friend ${i}` },
+        })),
+        "eight trips with friends",
+      );
+      const { target, ver } = r.ops[0];
+      await said(
+        [{ intent: "correct", row: target.row, ver, set: { day: "2026-11-02", km: 40 } }],
+        "the first was 40 on the second",
+      );
+      // Its day and distance stay, its `who` goes: the group of no one, which is new.
+      const sources = [await sourceId("eight trips")];
+      const hashes = new Set<string>();
+      let p: Any;
+      for (let i = 0; i < 12; i++) {
+        p = await previewDeletion(s.store, { sources });
+        hashes.add(p.binding.hash);
+      }
+      expect(hashes.size).toBe(1);
+      const receipt = (await confirmDeletion(s.store, anchor, ctx(), {
+        binding: p.binding as DeletionBinding,
+        handle: "dc_test",
+      })) as Any;
+      const now = (await query(s.store, ctx(), { table: "trips_by_who" } as never)) as Any;
+      expect(now.rows.map((x: Any) => x.values)).toEqual([{ who: null, total: "40" }]);
+      // Nine partitions written: eight emptied, one new.
+      const written = await derivedOf(receipt.seq);
+      expect(written.map((x) => x.emptied).sort()).toEqual([false, ...Array(8).fill(true)]);
+      await replaysTheSame();
     },
     T,
   );
