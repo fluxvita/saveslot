@@ -1,9 +1,9 @@
 // The connector protocol: how a connector describes itself.
 
 /**
- * Where a connector runs. A fixed set: the object is frozen. Only `cloud` (a program that reaches
- * the service where it runs) works with the local service today; a connector on a device needs
- * server mode, which comes later (01-positioning).
+ * Where a connector runs. A fixed set: the object is frozen. `cloud` (a program that reaches the
+ * service where it runs) works in both modes; a connector on a device needs server mode, since the
+ * local service is reached from its own computer only.
  */
 export const ConnectorPlatform = Object.freeze({
   /** A server, a script or a cloud function. */

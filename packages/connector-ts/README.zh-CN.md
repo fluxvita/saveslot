@@ -22,7 +22,15 @@ npm install @fluxvita/saveslot-connector-ts
 
 ## 需要从服务拿到什么
 
-目前服务在本机运行（`saveslot start`），HTTP 接口**只监听 unix socket**：`~/.saveslot/run/saveslot.sock`。服务器模式（托管或自部署、经 HTTPS、带 OAuth）在后续版本。
+服务有两种运行模式，SDK 都能用：
+
+| | 本机模式 | 服务器模式 |
+|---|---|---|
+| 怎么启动 | `saveslot start`，在用户的电脑上 | `saveslot server start`，在服务器上（自部署或托管） |
+| 怎么连 | **只有 unix socket**：`~/.saveslot/run/saveslot.sock`，只能从同一台电脑连 | 它的 HTTPS 地址，从哪里都能连 |
+| `setBaseUrl` | 随便一个 `http://` 地址 | 服务器的地址，如 `https://saveslot.example.com` |
+| `setFetch` | 需要：给一个走 socket 的 `fetch`（见下） | 不需要：用运行时的 `fetch` |
+| `platforms` | `Cloud`，即那台电脑上的程序 | 全部 |
 
 - **凭证**。为你的连接器签发一个：
 
@@ -30,9 +38,13 @@ npm install @fluxvita/saveslot-connector-ts
   saveslot connect http --name "邮件 · 连接器"
   ```
 
-  默认 scope 含 `saveslot.schema`，`init` 建 slot 时需要它。这个版本里凭证能看到所有 slot：`--slots` 在服务器模式（P5）之前会被拒绝。slot 建好之后，可以用 `--scope -schema` 签发一个不带 schema 权限的凭证。
+  连服务器时，先用命令行登录它，再写上它的 profile：`saveslot connect http --profile <profile> --name "邮件 · 连接器"`。这个 token 不过期，用户可以吊销。SDK 只收一个 token、不续期，所以会过期的 OAuth 访问令牌不适合长期运行的连接器。
 
-- **连上 socket 的方式**。Node 自带的 `fetch` 连不了 unix socket，所以用 `setFetch` 给 SDK 一个能连的，基础地址随便给一个 `http://`：
+  默认 scope 含 `saveslot.schema`，`init` 建 slot 或给它加东西时需要它。slot 已经和连接器声明的一致之后，可以用 `--scope -schema` 签发一个不带 schema 权限的凭证。
+
+  不写 `--slots` 时，凭证能看到所有 slot，包括以后新建的。写 `--slots mail` 时只看得到这一个：能往里写，带 schema 权限时也能给它加表和可选字段，但不能新建 slot。先让一个能看到所有 slot 的凭证跑一次 `init`，或者自己建好 slot，再签发这个受限的凭证。对受限的凭证来说，范围外的 slot 和不存在的一样，所以 `init` 会去建它，然后以 `insufficient_scope` 拒绝。
+
+- **本机模式下，连上 socket 的方式**。Node 自带的 `fetch` 连不了 unix socket，所以用 `setFetch` 给 SDK 一个能连的，基础地址随便给一个 `http://`：
 
   ```ts
   import { request } from "node:http";
@@ -106,7 +118,7 @@ const manifest: ConnectorManifest = {
 | `logo` | 是 | logo 的 URL，或 `data:` URI |
 | `version` | 是 | 版本，如 `1.0.0` |
 | `publisher` | 是 | 发布者 |
-| `platforms` | 是 | 运行在哪里：一个或多个、不重复，取自 `ConnectorPlatform`：`Cloud`（`cloud`：服务器、脚本或云函数）、`IOS`、`Android`、`Flutter`、`ReactNative`。目前只有 `cloud` 可用；设备上的连接器需要服务器模式 |
+| `platforms` | 是 | 运行在哪里：一个或多个、不重复，取自 `ConnectorPlatform`：`Cloud`（`cloud`：服务器、脚本或云函数）、`IOS`、`Android`、`Flutter`、`ReactNative`。`cloud` 两种模式都能用；设备上的连接器需要服务器模式，因为本机的服务只能从它自己那台电脑连 |
 | `packages` | 设备平台 | 除 `cloud` 外每个所列平台的包地址（包名或应用商店地址） |
 | `homepage` | 否 | 主页或文档 |
 
@@ -305,7 +317,7 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 |---|---|
 | `setManifest(manifest)` | 必填。 |
 | `setCredential(credential)` | 必填。只放在 `Authorization` 里发送，不会出现在任何报错信息里。含有令牌不可能有的字符（空白、换行）时，`build()` 拒绝。 |
-| `setBaseUrl(url)` | 必填。本机服务时随便给一个 `http://` 地址，再配合 `setFetch`。 |
+| `setBaseUrl(url)` | 必填。服务器的地址；本机服务时随便给一个 `http://` 地址，再配合 `setFetch`。 |
 | `setProvider(provider)` | 必填。你的 `ConnectorProvider`。 |
 | `setHeaders(headers)` | 每个请求附加的头，如链路追踪。不能替换 SDK 自己的头。 |
 | `setFetch(fetch)` | 传输方式，默认用全局 `fetch`。 |
@@ -403,5 +415,5 @@ schema.addSlot("rides", "Asia/Shanghai").addTable({
 
 - **没有别名**（P2），表和字段都没有。
 - **已有的 slot 只会变大**：能给它加表和可选字段（见 [`init()`](#init)），里面已有的东西不改也不删。
-- **只在本机**：服务只监听 unix socket；服务器模式、OAuth 和设备上的连接器（iOS、Android、Flutter、React Native）随 P5 到来。
-- 建 slot 需要带 `saveslot.schema` 的凭证。凭证能看到所有 slot：`--slots` 随 P5 到来。
+- 建 slot 需要带 `saveslot.schema`、并且没有限定 slot 范围（`--slots`）的凭证。
+- **只在 Node.js 上测过**。iOS、Android 与 Flutter 的 SDK 在另一个仓库；这一个还没有在 React Native 里跑过。

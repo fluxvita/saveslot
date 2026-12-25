@@ -354,7 +354,12 @@ export class ConnectorClient {
         throw partError(e, { ...result }, n, parts.length, indexes);
       }
       if (receipt.replayed === true) result.replayed += ops.length;
-      else if (receipt.external_key_summary !== undefined) {
+      // By the part's ops, not by what the receipt carries: the summary counts ops by source key
+      // only (04-contract §5.4), and a part is one table's, so all of its ops are by key or none.
+      else if (
+        receipt.external_key_summary !== undefined &&
+        ops.some((op) => op.external_key !== undefined)
+      ) {
         const c = receipt.external_key_summary;
         result.created += c.created;
         result.updated += c.updated;
@@ -793,8 +798,8 @@ export class ConnectorClientBuilder {
   }
 
   /**
-   * The connection credential for this connector. Required. With the local service, issue it with
-   * `saveslot connect`; give it `saveslot.schema` when `init` has a slot to create.
+   * The connection credential for this connector. Required. Issue it with
+   * `saveslot connect http`; give it `saveslot.schema` when `init` has a slot to create.
    */
   setCredential(credential: string): this {
     this.#credential = credential;
@@ -802,9 +807,9 @@ export class ConnectorClientBuilder {
   }
 
   /**
-   * The service's base URL. Required. The local service listens on a unix socket only: give any
-   * `http://` URL (e.g. `http://saveslot.local`) and a `fetch` that goes over the socket with
-   * `setFetch` (the README shows one).
+   * The service's base URL. Required: a server's address. The local service listens on a unix
+   * socket only: give any `http://` URL (e.g. `http://saveslot.local`) and a `fetch` that goes over
+   * the socket with `setFetch` (the README shows one).
    */
   setBaseUrl(baseUrl: string): this {
     this.#baseUrl = baseUrl;

@@ -1162,6 +1162,27 @@ describe("writes by source key", () => {
     await expect(sdk.write([new Note("n")])).resolves.toMatchObject({ created: 1 });
   });
 
+  it("a write of inserts counts its records as created, whatever summary the answer carries", async () => {
+    const { fn } = fakeService(RIDES_STATE());
+    // The summary counts ops by source key only (04-contract §5.4): all zeros for these.
+    const withSummary = (async (input: URL | string, init?: RequestInit) => {
+      const r = await fn(input, init);
+      if (new URL(String(input)).pathname !== "/v1/writes") return r;
+      const body = (await r.json()) as Record<string, unknown>;
+      const zeros = { created: 0, updated: 0, unchanged: 0, pending: 0, skipped: 0 };
+      return new Response(JSON.stringify({ external_key_summary: zeros, ...body }), {
+        status: r.status,
+      });
+    }) as typeof fetch;
+    const sdk = sdkOn(withSummary, new MailProvider([RIDES, NOTES]));
+    await sdk.init();
+    expect(await sdk.write([new Note("a"), new Note("b"), new Ride("r-1", 1)])).toEqual({
+      ...NONE,
+      records: 3,
+      created: 3,
+    });
+  });
+
   it("the fake refuses what the service refuses of a write by source key", async () => {
     const { fn } = fakeService(RIDES_STATE());
     const post = async (op: Record<string, unknown>, extra: Record<string, unknown>[] = []) => {
