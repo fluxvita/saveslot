@@ -3247,6 +3247,7 @@ type QueryOutcome =
       truncated?: true;
       truncated_by?: "response_size";             // truncated because the whole response exceeds 4 MiB; absent when it exceeds max_rows (12-artifacts/03-evaluation §4)
       marks_summary?: SqlResult["marks_summary"];
+      linked?: SqlResult["linked"];
     }
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }                                       // the time budget of the whole evaluation ran out

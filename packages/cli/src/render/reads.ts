@@ -363,7 +363,7 @@ export function queryResult(r: QueryResult): Line[] {
  * the option for another, and what the provider left out for this caller, its reason inside.
  * `given`: the call gave its own period (`record lookup`), so no default window is said.
  */
-function linkedOf(x: unknown, of: "query" | "sql" | "lookup", given = false): Line[] {
+export function linkedOf(x: unknown, of: "query" | "sql" | "lookup", given = false): Line[] {
   if (!isObj(x)) return [];
   const range = obj(x["range"]);
   const which = of === "sql" ? t`${tableOf(x["table"])}: ` : [];

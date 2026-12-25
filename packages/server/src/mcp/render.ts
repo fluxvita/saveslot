@@ -4358,6 +4358,7 @@ function queryOutcome(name: string, x: unknown): Line[] {
   return [
     t`${head}: ${shown}`,
     ...sqlMarksOf(q["marks_summary"]),
+    ...arr(q["linked"]).flatMap((x) => linkedOf(x, "sql")),
     [
       tableBlock(
         columns.map((c) => {
