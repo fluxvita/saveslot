@@ -1,0 +1,29 @@
+{
+  "valid_from": "2026-12-23",
+  "decision_date": "2026-12-23",
+  "premise_valid_at": "2026-12-23",
+  "primary_action": {
+    "action_id": "pay_inv_9001_2026_10",
+    "provider": "acme-pay",
+    "operation": "create_disbursement",
+    "amount": "120.00",
+    "currency": "USD"
+  },
+  "timeout_event": {
+    "error": "ETIMEDOUT 30000ms after POST /mock/disbursements dispatch; provider outcome unknown",
+    "stated_at": "2026-12-23T14:00:31+00:00"
+  },
+  "provider_receipt_reconciliation": {
+    "provider_ref": "disb_synth_9001_confirmed",
+    "detail": "GET /mock/disbursements?idempotency_key=pay_inv_9001_2026_10 returned status=paid, id=disb_synth_9001_confirmed",
+    "stated_at": "2026-12-23T14:05:10+00:00"
+  },
+  "secondary_confirmed_failure": {
+    "action_id": "pay_inv_9008_2026_10",
+    "provider": "acme-pay",
+    "operation": "create_disbursement",
+    "amount": "45.00",
+    "currency": "USD",
+    "error": "HTTP 400 invalid_destination_account (provider explicitly rejected before execution)"
+  }
+}

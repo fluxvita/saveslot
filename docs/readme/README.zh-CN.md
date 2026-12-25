@@ -142,6 +142,7 @@ saveslot 处于 1.0 之前，小版本间接口可能调整；支持本机模式
 - **初次接触 saveslot：** [`docs/zh-CN/guide/`](../zh-CN/guide/README.md) — 问题背景、端到端示例、核心概念与架构。
 - **接入 Agent 或应用：** [接入指南](../zh-CN/integration/README.md)。
 - **完整规则与契约：** [`docs/zh-CN/spec/`](../zh-CN/spec/README.md)。
+- **可运行示例：** [`examples/`](../../examples/) — 本地 MCP 工作流示例，覆盖发票对账与两阶段外部动作。
 
 ## 求助与参与
 
