@@ -226,6 +226,11 @@ describe("the versions last read, written together", () => {
             );
       });
     const all = "SELECT * FROM last_read ORDER BY actor, task, kind, target";
+    // The tables written here only: a whole reset for each of 60 samples takes minutes on PostgreSQL.
+    const emptied = () =>
+      store.write(async (tx) => {
+        for (const t of ["last_read", "read_log"]) await tx.query(`DELETE FROM ${t}`);
+      });
     const reads = fc.array(
       fc.record({
         task: fc.constantFrom(null, "", "t"),
@@ -250,11 +255,11 @@ describe("the versions last read, written together", () => {
           e.lastRead.map((x) => `${e.task ?? ""} ${x.kind} ${x.target}`),
         );
         if (new Set(keys).size < keys.length) twice++;
-        await rs.reset();
+        await emptied();
         await inTurn(before);
         await inTurn(now);
         const expected = await rowsOf(all);
-        await rs.reset();
+        await emptied();
         await store.write((tx) => writeReads(tx, before));
         await store.write((tx) => writeReads(tx, now));
         expect(await rowsOf(all)).toEqual(expected);
