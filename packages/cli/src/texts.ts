@@ -460,6 +460,7 @@ export const TEXTS = {
   ),
   itemVersion: s("version"),
   rowsWord: s("rows"),
+  rowWord: s("row"),
   rowsAffected: s("rows affected:"),
   derived: s("derived, read-only"),
   /** A linked table: read from its provider, not written here (05 §6 `slot_list`). */
@@ -484,9 +485,16 @@ export const TEXTS = {
   eventBy: s("base · event, by"),
   stateBy: s("base · state, by"),
   noTime: s("base · without time"),
-  linkedEventBy: s("linked · event, by"),
-  linkedStateBy: s("linked · state, by"),
-  linkedNoTime: s("linked · without time"),
+  /** A derived table's kind in `slot describe`, as MCP writes it (05 §6). */
+  derivedKind: s("derived · read-only"),
+  linkedEventBy: s("linked · read-only · event, by"),
+  linkedStateBy: s("linked · read-only · state, by"),
+  linkedNoTime: s("linked · read-only · without time"),
+  /** What dropping a base table does to its records, as MCP's `slot_describe` says it (05 §6). */
+  dropTakes: s("dropping it takes its"),
+  dropConsequence: s(
+    "out of current reads; they stay in the history, and it cannot be made a current table again",
+  ),
   tableHead: s("Table"),
   columnsHead: s("Columns (name | type | rules | description):"),
   tableRulesHead: s("Table rules:"),

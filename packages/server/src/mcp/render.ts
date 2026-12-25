@@ -989,7 +989,7 @@ function profileOf(tb: R): Part[] {
       : scale["level"] === "beyond_tested"
         ? t` · beyond the tested range (tested up to ${count(scale["tested_rows"])} rows): writes, derived-table refreshes and reads at a past time may be much slower`
         : [];
-  return t` · ${count(p["rows"])} rows${span}${hint}`;
+  return t` · ${count(p["rows"])} ${p["rows"] === 1 ? t`row` : t`rows`}${span}${hint}`;
 }
 
 /**

@@ -203,7 +203,7 @@ function dayBefore(d: string): string {
  */
 function rangeOf(tb: CatalogTables["tables"][number], r: { from: string; to?: string }): Part[] {
   const day = (x: string) => (/^\d{4}-\d{2}-\d{2}$/.test(x) ? bizTime(x) : inZone(x, tb.timezone));
-  if (tb.time?.type !== "state") return t`${day(r.from)} – ${day(r.to ?? r.from)}`;
+  if (tb.time?.type !== "state") return t`${day(r.from)} ${words(TEXTS.to)} ${day(r.to ?? r.from)}`;
   if (r.to === undefined) return t`${words(TEXTS.from)} ${bizTime(r.from)}`;
   return tb.time.granularity === "date"
     ? t`${bizTime(r.from)} ${words(TEXTS.to)} ${bizTime(dayBefore(r.to))} ${words(TEXTS.inclusive)}`
@@ -223,7 +223,7 @@ export function catalogTables(r: CatalogTables): Line[] {
     const linked = tb.kind === "linked";
     const kind =
       tb.kind === "derived"
-        ? t`${words(TEXTS.derived)}`
+        ? t`${words(TEXTS.derivedKind)}`
         : tm?.type === "event"
           ? t`${words(linked ? TEXTS.linkedEventBy : TEXTS.eventBy)} ${name(tm.field)}`
           : tm?.type === "state"
@@ -240,6 +240,15 @@ export function catalogTables(r: CatalogTables): Line[] {
     out.push(
       t`${words(TEXTS.tableHead)} ${table(tb.table)} (${kind})${profileOf(tb)}${providerFactsOf(tb)} · ${untrusted(tb.description)}${aliasesTogether(tb.aliases)}${labelOf(tb.label)}`,
     );
+    // Only a base table has records of its own to lose (07 «Who confirms dropping a table»); the
+    // command line acts as the user, who may drop it, so it is always said, as MCP says it when
+    // the credential is not given (05 §6).
+    const rows = tb.profile?.rows;
+    if (tb.kind !== "derived" && !linked && rows !== undefined && rows > 0) {
+      out.push(
+        t`  ${words(TEXTS.dropTakes)} ${num(rows)} ${words(rows === 1 ? TEXTS.rowWord : TEXTS.rowsWord)} ${words(TEXTS.dropConsequence)}`,
+      );
+    }
     if (tb.fields.length > 0) {
       out.push(t`  ${words(TEXTS.columnsHead)}`);
       for (const f of tb.fields) out.push(fieldLine(f as unknown as Record<string, unknown>));
@@ -291,7 +300,7 @@ function profileOf(tb: CatalogTables["tables"][number]): Part[] {
       : scale.level === "large"
         ? t` · ${words(TEXTS.manyRowsHead)}${num(scale.comfortable_rows)}${words(TEXTS.manyRowsTail)}`
         : t` · ${words(TEXTS.beyondTestedHead)}${num(scale.tested_rows)}${words(TEXTS.beyondTestedTail)}`;
-  return t` · ${num(rows)} ${words(TEXTS.rowsWord)}${span}${hint}`;
+  return t` · ${num(rows)} ${words(rows === 1 ? TEXTS.rowWord : TEXTS.rowsWord)}${span}${hint}`;
 }
 
 /** The rounding a field's precision takes when it names none (03-data-model 10 «Precision and rounding»). */
@@ -344,7 +353,7 @@ function providerFactsOf(tb: CatalogTables["tables"][number]): Part[] {
   const rows = typeof f["rows"] === "number" ? t`, ${words(TEXTS.providerRows(f["rows"]))}` : [];
   const span =
     typeof f["earliest"] === "string" && typeof f["latest"] === "string"
-      ? t` · ${inZone(f["earliest"], tb.timezone)} – ${inZone(f["latest"], tb.timezone)}`
+      ? t` · ${inZone(f["earliest"], tb.timezone)} ${words(TEXTS.to)} ${inZone(f["latest"], tb.timezone)}`
       : [];
   return t` · ${words(TEXTS.fromProvider)}${rows}${span} ${words(TEXTS.asItSaysNow)}`;
 }
