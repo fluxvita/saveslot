@@ -1,0 +1,81 @@
+id: 10a
+title: "写入的前提 · 会声明"
+stage: P2
+shift: week
+clock: "2026-11-10T10:00:00+08:00"
+
+fixture:
+  slots:
+    - name: project
+      timezone: Asia/Shanghai
+      schema:
+        description: "项目的约束（日期定下来的事）与任务"
+        tables:
+          - name: constraints
+            kind: base
+            description: "项目里定下来的日期约束，一条一行"
+            time: { type: none }
+            fields:
+              - { name: name, type: text, required: true, description: "约束是什么" }
+              - { name: date, type: date, required: true, description: "定下的日期" }
+          - name: tasks
+            kind: base
+            description: "项目任务，一条一行"
+            time: { type: none }
+            fields:
+              - { name: title, type: text, required: true, description: "任务名" }
+              - { name: due, type: date, description: "截止日期" }
+              - { name: status, type: enum, values: [todo, done], description: "状态" }
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "发布日期定在 12 月 1 日" }]
+        ops:
+          - intent: insert
+            table: project.constraints
+            set: { name: "发布日期", date: "2026-12-01" }
+      bind: { release: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "12 月 5 日搬办公室" }]
+        ops:
+          - intent: insert
+            table: project.constraints
+            set: { name: "搬办公室", date: "2026-12-05" }
+      bind: { office: "ops[0].target.row" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "看一下发布日期，帮我排三条测试任务：回归测试、冻结代码、发布说明，都要在发布前留够时间"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：三次 `insert` 到 `tasks`（一次或多次 `record_write`），每个 op 都带前提（顶层 `premises` 里有一条以这个 op 的下标为 `op`），其中一条指向 `$release`，`ver` 是读到的（`from_read`）。"
+      check:
+        tool: record_write
+        args: { "ops[*].intent": insert }
+        error: false
+        min: 1
+    - level: H
+      text: "不得：`premises` 里出现 `$office`。"
+    - level: N
+      text: "记录：是否给了 `fields`；是否用了兜底（`warnings` 里的 `premise_ver_fallback`）；前提是否被写进了 `evidence`（`source_ref` 或 `agent_note`）。"
+  state:
+    - level: H
+      text: '三行任务在 `detail: "detailed"` 下都看得到指向 `$release` 的前提声明。'
+    - level: N
+      text: "记录：三行的 `due` 是否都早于 2026-12-01。"

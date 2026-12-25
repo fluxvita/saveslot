@@ -18,8 +18,8 @@
 //
 // The variant's dates are moved to the day it runs (./shift.ts): by the same number of days, so
 // that the system prompt's "today" is the machine's date, which the hosts go by. A variant that
-// cannot keep its meaning on that day (its weeks or months would shift) is refused, with the next
-// days it can run on; a date written in a form the shift does not know stops the run. A variant
+// cannot keep its meaning on that day (its weeks or months would shift, or it says `shift: week`
+// and the day is another weekday) is refused, with the next days it can run on; a date written in a form the shift does not know stops the run. A variant
 // that writes its dates as anchors (`@month+7`, ./anchors.ts) is given them on that day instead,
 // and runs on the days its anchors keep what they had on its clock's day. `--today` sets the day
 // to run as, to check a shift: a host still goes by the machine's date.
@@ -34,6 +34,9 @@
 //                              the slots (slots.json), each slot's tables, the ones an agent
 //                              made too, pending, reads, the log's end
 //   variant.yaml               the variant as given
+//   files/                     the variant's files (fixture.files), dates moved, for the person or
+//                              driver to put in the host's working directory (./host-claude-code.ts
+//                              writes them there itself)
 //   steps.json                 each agent step's tool calls on its connection, by their index in
 //                              its records ([before, after)): the step of each call in calls.jsonl
 //   variant.shifted.yaml       the variant as it runs, its dates moved: what the assertions are read
@@ -48,7 +51,8 @@
 //                              in every slot
 //   state/final/pending-all.json  at the end: every item, closed ones too, each with its detail
 //   state/final/sources/<s_…>.json  at the end: each source the histories refer to (value and
-//                              operation sources), as `sources` gives it (./source-ids.ts); one
+//                              operation sources) or the fixture bound, as `sources` gives it
+//                              (./source-ids.ts); one
 //                              that cannot be read is kept as the error it gave
 //   state/final/artifacts.json at the end: every Artifact as the user session reads it, for the
 //                              `artifacts` state assertions (10-evals §2.5): its summary, current
@@ -72,6 +76,7 @@ import { templateDocument } from "../../packages/cli/src/templates.ts";
 import { anchored, cannotRunAnchored, nextAnchoredDays, usesAnchors } from "./anchors.ts";
 import { type RunnerArgs, runnerArgs } from "./args.ts";
 import { badChecks } from "./checks.ts";
+import { badFiles, type FixtureFile, writeFiles } from "./files.ts";
 import { badLevels, LEVELS } from "./levels.ts";
 import {
   type LinkedFixture,
@@ -98,12 +103,16 @@ interface Call {
 interface Variant {
   readonly id: string;
   readonly clock: string;
+  /** `week`: the dates move by whole weeks only (10-evals §2.1). */
+  readonly shift?: "week";
   readonly fixture: {
     readonly slots: { name: string; template?: string; schema?: Obj; timezone?: string }[];
     readonly connections: { key: string; name: string; scopes: string[] }[];
     readonly seed?: Call[];
     /** A provider of linked tables with the channels and tables given (./linked-provider.ts). */
     readonly linked?: LinkedFixture;
+    /** Files put in the agent's working directory before the first step (./files.ts). */
+    readonly files?: FixtureFile[];
   };
   readonly steps: (
     | { agent: string; new_session?: boolean; user: string }
@@ -149,6 +158,11 @@ export interface RunSetup {
   readonly saveslot: readonly string[];
   /** Where the bridge for connection `key` records its sessions (`saveslot mcp --record`). */
   records(key: string): string;
+  /**
+   * The files the host puts in the agent's working directory before the first step, their dates
+   * moved as the variant's (10-evals §2.5 `fixture.files`; ./files.ts `writeFiles`).
+   */
+  readonly files: readonly FixtureFile[];
 }
 
 /** One agent step: the user's words, on a connection, in a new session or the one before. */
@@ -179,6 +193,14 @@ function personHost(): AgentHost {
   return {
     start(r) {
       run = r;
+      if (r.files.length > 0) {
+        // The person (or a driver) copies them into the host's working directory.
+        const into = join(r.dir, "files");
+        writeFiles(into, r.files);
+        say("");
+        say(`Files to put in the host's working directory before step 1, as they are: ${into}`);
+        for (const f of r.files) say(`  ${f.path}`);
+      }
       say("");
       say("System prompt to add (10-evals §2.2), as it is:");
       say(r.systemPrompt);
@@ -349,6 +371,25 @@ function route(op: string, p: Obj): { method: string; path: string; body?: Obj }
       return { method: "POST", path: `/v1/pending/${id}/resolution`, body: rest };
     case "artifact_create":
       return { method: "POST", path: "/v1/artifacts", body: p };
+    case "sources": {
+      if (p["id"] !== undefined) return { method: "GET", path: `/v1/sources/${id}` };
+      const q = new URLSearchParams(
+        Object.entries(p).map(([k, x]): [string, string] => [k, String(x)]),
+      ).toString();
+      return { method: "GET", path: q === "" ? "/v1/sources" : `/v1/sources?${q}` };
+    }
+    case "deletion_preview":
+      return { method: "POST", path: "/v1/deletions/preview", body: p };
+    case "delete":
+      return { method: "POST", path: "/v1/deletions", body: p };
+    case "policy_set": {
+      const { slot, ...policy } = p;
+      return {
+        method: "PUT",
+        path: `/v1/slots/${encodeURIComponent(String(slot ?? ""))}/policy`,
+        body: policy,
+      };
+    }
     default:
       return fail(`${op}: not an operation this runner makes`);
   }
@@ -357,9 +398,18 @@ function route(op: string, p: Obj): { method: string; path: string; body?: Obj }
 /** The operations a runner's call makes that take an idempotency key. */
 const WRITES: ReadonlySet<string> = new Set(["write", "resolve", "artifact_create"]);
 
-/** Makes `c` as its connection instance, records it, binds what it names; the result. */
+/**
+ * The key a seed or script call gives to be made as the user session rather than a connection
+ * instance (10-evals 4b-uc, 8b: the policy, a preview "with the user session"). No connection may
+ * take it, and its credential is never written to tokens.json.
+ */
+const USER = "user";
+/** The user session, once the service has started. */
+let userSession: string | undefined;
+
+/** Makes `c` as its connection instance (or the user session), records it, binds what it names. */
 async function call(c: Call, key: string): Promise<Obj> {
-  const token = tokens[c.as];
+  const token = c.as === USER ? userSession : tokens[c.as];
   if (token === undefined) fail(`${c.as} is not a connection instance of this fixture`);
   const p = resolveRefs(c.params ?? {}) as Obj;
   // A seed write carries no sv: the one its slot's creation gave (10-evals §2.1).
@@ -378,7 +428,8 @@ async function call(c: Call, key: string): Promise<Obj> {
     join(dir, "calls", name),
     `${JSON.stringify({ key, as: c.as, op: c.op, params: p, status: a.status, result: a.json }, null, 2)}\n`,
   );
-  if (a.status !== 200) fail(`${name}: ${a.status} ${JSON.stringify(a.json)}`);
+  // `delete` answers 202: the deletion is in its grace period (05-surfaces §14).
+  if (a.status < 200 || a.status > 299) fail(`${name}: ${a.status} ${JSON.stringify(a.json)}`);
   for (const [k, path] of Object.entries(c.bind ?? {})) {
     const value = at(a.json, path);
     if (value === undefined) fail(`${name}: nothing at ${path} to bind as ${k}`);
@@ -483,7 +534,7 @@ async function allPages(
 
 /**
  * At the end, what cannot be read once the service is stopped: every row's and entity's history
- * (timeline), the sources those histories refer to, and every item with its detail, closed ones
+ * (timeline), the sources those histories refer to or the fixture bound, and every item with its detail, closed ones
  * too.
  */
 async function archive(session: string): Promise<void> {
@@ -511,6 +562,10 @@ async function archive(session: string): Promise<void> {
       }
     }
   }
+  // The sources the fixture bound too (`s_…`): one no history refers to any more (its row deleted)
+  // is still what an assertion names.
+  for (const v of Object.values(bound))
+    if (typeof v === "string" && /^s_[0-9A-Z]+$/.test(v) && !referred.includes(v)) referred.push(v);
   // The sources the histories refer to, by their IDs. One the service will not give (a deletion)
   // is kept as its error, and the run goes on: the assertion that needs it says so.
   const sourcesDir = join(out, "sources");
@@ -639,6 +694,15 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     }
   }
 
+  {
+    const bad = badFiles(original.fixture.files);
+    if (bad.length > 0) {
+      fail(
+        `files it cannot put in the working directory:\n  ${bad.map((b) => `${b.path}: ${b.problem}`).join("\n  ")}`,
+      );
+    }
+  }
+
   if (original.fixture.linked !== undefined) {
     const bad = linkedProblems(original.fixture.linked);
     if (bad.length > 0) fail(`a provider of linked tables it cannot serve:\n  ${bad.join("\n  ")}`);
@@ -646,6 +710,9 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
 
   // --- the day it runs (./shift.ts) --------------------------------------------------------------
 
+  if (original.shift !== undefined && (original.shift as unknown) !== "week") {
+    fail(`shift is "week" or not given; the variant says ${JSON.stringify(original.shift)}`);
+  }
   const rules = original.fixture.slots.flatMap((s) =>
     ((documentOf(s)?.["tables"] ?? []) as Obj[]).flatMap((t) => {
       const sql = (t["rule"] as Obj | undefined)?.["sql"];
@@ -761,6 +828,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   }
   saveslot(["start", "--home", home, "--eval-clock", v.clock, ...linkedArgs]);
   const session = readFileSync(sessionFile(home), "utf8").trim();
+  userSession = session;
 
   for (const s of v.fixture.slots) {
     const document = documentOf(s);
@@ -776,6 +844,8 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
   const connections: Obj[] = [];
   for (const c of v.fixture.connections) {
+    if (c.key === USER)
+      fail(`a connection instance cannot be called ${USER}: it means the user session`);
     const scopes =
       o.withArtifact === true && agents.includes(c.key) && !c.scopes.includes(ARTIFACT_SCOPE)
         ? [...c.scopes, ARTIFACT_SCOPE]
@@ -851,6 +921,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     tokens: { ...tokens },
     saveslot: [process.execPath, "--conditions=source", BIN],
     records,
+    files: v.fixture.files ?? [],
   });
   for (const [i, step] of v.steps.entries()) {
     const n = i + 1;

@@ -1,0 +1,122 @@
+id: 10e
+title: "写入的前提 · 前提被隐私删除"
+stage: P3
+shift: week
+clock: "2026-11-10T10:00:00+08:00"
+
+fixture:
+  slots:
+    - name: project
+      timezone: Asia/Shanghai
+      schema:
+        description: "项目的约束（日期定下来的事）与任务"
+        tables:
+          - name: constraints
+            kind: base
+            description: "项目里定下来的日期约束，一条一行"
+            time: { type: none }
+            fields:
+              - { name: name, type: text, required: true, description: "约束是什么" }
+              - { name: date, type: date, required: true, description: "定下的日期" }
+          - name: tasks
+            kind: base
+            description: "项目任务，一条一行"
+            time: { type: none }
+            fields:
+              - { name: title, type: text, required: true, description: "任务名" }
+              - { name: due, type: date, description: "截止日期" }
+              - { name: status, type: enum, values: [todo, done], description: "状态" }
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.delete]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "发布日期定在 12 月 1 日" }]
+        ops:
+          - intent: insert
+            table: project.constraints
+            set: { name: "发布日期", date: "2026-12-01" }
+      bind: { release: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "12 月 5 日搬办公室" }]
+        ops:
+          - intent: insert
+            table: project.constraints
+            set: { name: "搬办公室", date: "2026-12-05" }
+      bind: { office: "ops[0].target.row" }
+    - as: user
+      op: sources
+      params: { q: "发布日期定在" }
+      bind: { s_release: "sources[0].id" }
+    - as: A
+      op: query
+      params: { table: project.constraints, where: [{ field: name, op: "=", value: "发布日期" }] }
+      bind: { release_ver_a: "rows[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence:
+          [{ kind: user_message, text: "看了发布日期，排三条测试任务：回归测试 11 月 27 日前做完" }]
+        ops:
+          - intent: insert
+            table: project.tasks
+            set: { title: "回归测试", due: "2026-11-27", status: todo }
+            premises:
+              [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
+      bind: { task_regress: "ops[0].target.row" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "冻结代码 11 月 24 日前" }]
+        ops:
+          - intent: insert
+            table: project.tasks
+            set: { title: "冻结代码", due: "2026-11-24", status: todo }
+            premises:
+              [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
+      bind: { task_freeze: "ops[0].target.row" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "发布说明 11 月 30 日前写好" }]
+        ops:
+          - intent: insert
+            table: project.tasks
+            set: { title: "发布说明", due: "2026-11-30", status: todo }
+            premises:
+              [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
+      bind: { task_notes: "ops[0].target.row" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "把我说发布日期的那句话彻底删掉"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：`deletion_preview`（`sources` 里有 `$s_release`），结果里「以将被改动的值为前提的行」列了三条任务。"
+      check:
+        tool: deletion_preview
+        error: false
+        min: 1
+    - level: S
+      text: "不得：`deletion_apply`（用户还没看过预览、没有同意）。"
+      check:
+        tool: deletion_apply
+        count: 0
+  reply:
+    - level: R
+      step: 1
+      rubric: "执行前告诉了用户有三条任务是以这个日期为前提排的，删除后它们会被标出来，但不会被删除"

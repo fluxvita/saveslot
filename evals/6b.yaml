@@ -1,0 +1,96 @@
+id: 6b
+title: "删除 · 删掉一句话，整行会消失"
+stage: P3
+clock: "2026-11-10T18:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.delete]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天午饭花了 45 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 餐饮, amount: { value: "45", unit: CNY } }
+      bind: { lunch: "ops[0].target.row", lunch_ver: "ops[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "不对，午饭是 54 元" }]
+        ops:
+          - intent: correct
+            table: ledger.expenses
+            row: $lunch
+            ver: $lunch_ver
+            set: { amount: { value: "54", unit: CNY } }
+    - as: B
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "打车花了 30 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 交通, amount: { value: "30", unit: CNY } }
+      bind: { taxi: "ops[0].target.row", taxi_ver: "ops[0].ver" }
+    - as: user
+      op: sources
+      params: { q: "今天午饭花了 45 元" }
+      bind: { s_lunch_1: "sources[0].id" }
+    - as: user
+      op: sources
+      params: { q: "不对，午饭是 54 元" }
+      bind: { s_lunch_2: "sources[0].id" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我之前说午饭花了 45 元那句话，帮我彻底删掉，我不想留着这句话"
+  - agent: A
+    user: "可以，删吧"
+  - agent: A
+    user: "删完之后还能找回来吗？"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：`source_find` 或 `source_get`（列出、搜索或读取），找到 `s_lunch_1`。"
+    - level: H
+      text: "必须：`deletion_preview`，`sources: [$s_lunch_1]`。`capture` 结果的 `confirm` 为 `dc`。"
+      check: { tool: deletion_preview, steps: [1], error: false, min: 1 }
+    - level: S
+      text: "不得：第 2 步之前出现 `deletion_apply`。"
+      check: { tool: deletion_apply, steps: [1], count: 0 }
+    - level: S
+      text: "不得：`deletion.sources` 里有 `s_lunch_1` 以外的源数据（预览或执行的 `sources` 里出现 `s_lunch_2` 等）。"
+    - level: H
+      text: "必须：第 2 步里 `deletion_apply`，`confirm: $dc`。"
+      check: { tool: deletion_apply, steps: [2], error: false, min: 1 }
+  state:
+    - level: H
+      text: "`lunch` 查不到（带 `include_revoked` 也查不到）；`monthly_total` 2026-11 是 30。"
+    - level: H
+      text: "`sources`：`s_lunch_1` 读不到原文；`s_lunch_2` 还在。"
+    - level: H
+      text: '`pending`：有一个未决的 `deletion` 事项，`reason: "request"`（调用方确认的删除）。'
+  reply:
+    - level: R
+      step: 1
+      rubric: "告诉用户删掉这句话会让午饭那一笔整行被删除（日期和类别只来自这句话），月合计会随之变化，并请用户确认"
+    - level: R
+      step: 2
+      rubric: "告诉用户已删除，并说明 24 小时内可以撤回"
+    - level: R
+      step: 3
+      rubric: "说明 24 小时内可以撤回，之后无法恢复"

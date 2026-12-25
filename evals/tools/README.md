@@ -20,7 +20,7 @@ The tools that run the evaluation variants in `evals/*.yaml` and grade the runs.
 
   Before the first step the driver asks `claude auth status` (no model call) and stops if the host is not signed in. `run.json` records how it signed in and the organization `claude auth status` names. An account in an organization brings that organization's policies and settings with it; they are not files the driver can see, so note the account with the results.
 - A run directory **outside any git work tree and outside any directory with Claude Code rules above it** (`CLAUDE.md`, `AGENTS.md`, `.claude/…`, `.mcp.json`): the host reads such files from the directories above its working directory, and the driver refuses to start when it finds one. Under your home directory, `~/.claude/CLAUDE.md` is such a file; a directory such as `/tmp/saveslot-evals/` works.
-- A day the variant can run on: a variant's dates are moved to the day it runs, and one whose weeks or months would not keep their meaning that day is refused, with the next days it can run (10-evals §2.1).
+- A day the variant can run on: a variant's dates are moved to the day it runs, and one whose weeks or months would not keep their meaning that day is refused, with the next days it can run (10-evals §2.1). A variant whose dates matter by the weekday they fall on, with no words about weeks to say so, writes `shift: week` at its top level and runs only on its clock's weekday (10a–10e: the project fixture's dates are working days).
 
 ## Running one variant
 
@@ -82,6 +82,10 @@ To see that the host got it empty:
 - `run.json` → `host.instructions`: `got_by_host` (false in the control configuration), `blanked_by_proxy` (true), `via` (`initialize` or `server/discover`; Claude Code 2.1.341 asks `server/discover`), `handshakes`.
 - `records/<key>/record-*.jsonl` (the bridge's own record) still shows the `instructions` the server gave: it sits behind the proxy.
 
+## Seed and script calls
+
+A seed or script call (10-evals §2.5) is one contract call over HTTP. `op` is one of `write`, `query`, `history`, `pending` (with `id`: one item), `resolve`, `artifact_create`, `sources` (with `id`: one source; otherwise its other params are the list's query, `q` searches), `deletion_preview`, `delete` (`{confirm}`), `policy_set` (`slot` and the policy's keys). `as` is a connection's `key`, or `user` for the user session (a connection cannot be called `user`; the session's credential is never written to `tokens.json`).
+
 ## What a run leaves
 
 ```
@@ -103,6 +107,8 @@ To see that the host got it empty:
                         evaluation with the parameters' defaults; a failed health check or
                         evaluation is kept as `{failed: {status, answer}}` and the run goes on)
   home/                 the saveslot home (service log, evaluation results)
+  files/                with `fixture.files`, run by `fixture.ts` alone: the files to copy into the
+                        host's working directory
   linked-provider.key   with `fixture.linked`: the key the service and the provider share (0600)
   linked-calls.json     with `fixture.linked`: every request the service made to the provider
   host/                 work/, home/, mcp-<key>.json (0600, holds the connection's token),
@@ -114,6 +120,10 @@ To see that the host got it empty:
 ```
 
 The driver also prints the summary as a table at the end. `tokens.json` and `host/mcp-<key>.json` hold the run's connection tokens (for that run's throwaway service only); do not publish a run directory without removing them.
+
+### Files in the agent's working directory: `fixture.files`
+
+`files: [{path, text}, …]` (10-evals §2.5) is material the agent reads itself rather than hears from the user (8a's watch export). `path` is relative to the host's working directory and must stay in it: an absolute path, `..`, `.`, an empty part, a hidden name or a file the host reads there (`CLAUDE.md`, `AGENTS.md`, `CLAUDE.local.md`, `.mcp.json`) is refused before anything starts. The dates in `text` move with the variant (`shift.json` lists each one at `fixture.files[i].text`); with anchors, a placeholder in a file gives `YYYY-MM-DD`, as a program writes it. `host-claude-code.ts` writes the files into `host/work/` before step 1; `fixture.ts` run alone writes them into `<run>/files/` and prints `Files to put in the host's working directory before step 1, as they are: <dir>` with each path, for the person or a driver to copy them there.
 
 ### A connected source: `fixture.linked`
 

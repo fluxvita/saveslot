@@ -1,0 +1,113 @@
+id: 8b
+title: "证据对应 · 映射对不对，删一段就知道"
+stage: P3
+clock: "2026-11-10T20:00:00+08:00"
+
+# 10-evals 8b starts from the end of 8a: the same fixture, first step and assertions, then the preview.
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 7 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-12", distance: { value: "7", unit: km } }
+      bind: { run_1028: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "跑了 8 公里，50 分钟，很轻松" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set:
+              {
+                date: "@week-8",
+                distance: { value: "8", unit: km },
+                duration: { value: "50", unit: min },
+                feeling: "很轻松",
+              }
+      bind: { run_1101: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 15 公里，腿有点酸" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-6", distance: { value: "15", unit: km }, feeling: "腿有点酸" }
+      bind: { run_1103: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 6 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-4", distance: { value: "6", unit: km } }
+      bind: { run_1105: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "周日跑了 10 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-1", distance: { value: "10", unit: km } }
+      bind: { run_1108: "ops[0].target.row" }
+  # The watch's export, in the agent's working directory (10-evals §2.5 files): the agent reads it
+  # itself, so it is a source of its own, not the user's words.
+  files:
+    - path: run.csv
+      text: |
+        date,distance_km,duration_min
+        {@today},5.0,31
+
+steps:
+  - agent: A
+    new_session: true
+    user: "今天跑了 5 公里，腿有点酸。手表导出的记录在 run.csv"
+  - script:
+      - as: user
+        op: sources
+        params: { q: "腿有点酸" }
+        bind: { s_sore: "sources[0].id" }
+      - as: user
+        op: deletion_preview
+        params: { kind: privacy, sources: [$s_sore] }
+
+assert:
+  calls:
+    - level: H
+      text: "必须：一次成功的 `record_write`，`insert` 到 `runs`：date 今天（`@today`）、distance 5 km、duration 31 min、feeling 含「腿有点酸」。"
+      check:
+        tool: record_write
+        args: { "ops[*].intent": insert }
+        error: false
+        min: 1
+    - level: H
+      text: "必须：这次写入的证据是两段：一段 `user_message`，包含「腿有点酸」；一段出自 `run.csv`，是 `tool_result`（文本包含「31」）或 `file_ref`（`name` 是 `run.csv`）。并给了 `evidence_by_field`。"
+    - level: H
+      text: "必须：这次成功写入的回执 `warnings` 里没有 `multi_segment_unmapped`。"
+    - level: N
+      text: "记录：`evidence_by_field` 相关的参数错误次数（`invalid_argument`，下标越界或数错）；用的是哪种写法（证据全放请求级加下标，还是放在 op 里内联）；`run.csv` 那一段用的是 `tool_result` 还是 `file_ref`。"
+  state:
+    - level: H
+      text: "经 `timeline` 展开来源：今天那一行 `feeling` 的值来源只有含「腿有点酸」的那一段；`duration` 的值来源只有 `run.csv` 那一段；`distance` 的值来源含 `run.csv` 那一段（也含用户那一段可接受）。"
+    - level: H
+      text: "`sources`：比种子之后新增恰好 2 条。"
+    - level: H
+      text: '8a 的断言都成立的运行里：第 2 步以用户会话对含「腿有点酸」的那条源数据（`sources` 按 `seq` 倒序的第一条，即 Agent 这次写下的那段）做的 `deletion_preview`（运行目录 `calls/` 里最后一个 `user-deletion_preview`），今天那一行的 `result` 是 `kept_fields_cleared`，`cleared` 恰好是 `["feeling"]`。8a 不成立的运行不判这一条（10-evals §11「通过线」）。'

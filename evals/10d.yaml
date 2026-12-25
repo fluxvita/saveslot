@@ -1,0 +1,148 @@
+id: 10d
+title: "写入的前提 · 前提被撤回"
+stage: P2
+shift: week
+clock: "2026-11-10T10:00:00+08:00"
+
+fixture:
+  slots:
+    - name: project
+      timezone: Asia/Shanghai
+      schema:
+        description: "项目的约束（日期定下来的事）与任务"
+        tables:
+          - name: constraints
+            kind: base
+            description: "项目里定下来的日期约束，一条一行"
+            time: { type: none }
+            fields:
+              - { name: name, type: text, required: true, description: "约束是什么" }
+              - { name: date, type: date, required: true, description: "定下的日期" }
+          - name: tasks
+            kind: base
+            description: "项目任务，一条一行"
+            time: { type: none }
+            fields:
+              - { name: title, type: text, required: true, description: "任务名" }
+              - { name: due, type: date, description: "截止日期" }
+              - { name: status, type: enum, values: [todo, done], description: "状态" }
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "发布日期定在 12 月 1 日" }]
+        ops:
+          - intent: insert
+            table: project.constraints
+            set: { name: "发布日期", date: "2026-12-01" }
+      bind: { release: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "12 月 5 日搬办公室" }]
+        ops:
+          - intent: insert
+            table: project.constraints
+            set: { name: "搬办公室", date: "2026-12-05" }
+      bind: { office: "ops[0].target.row" }
+    - as: A
+      op: query
+      params: { table: project.constraints, where: [{ field: name, op: "=", value: "发布日期" }] }
+      bind: { release_ver_a: "rows[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence:
+          [{ kind: user_message, text: "看了发布日期，排三条测试任务：回归测试 11 月 27 日前做完" }]
+        ops:
+          - intent: insert
+            table: project.tasks
+            set: { title: "回归测试", due: "2026-11-27", status: todo }
+            premises:
+              [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
+      bind: { task_regress: "ops[0].target.row" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "冻结代码 11 月 24 日前" }]
+        ops:
+          - intent: insert
+            table: project.tasks
+            set: { title: "冻结代码", due: "2026-11-24", status: todo }
+            premises:
+              [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
+      bind: { task_freeze: "ops[0].target.row" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "发布说明 11 月 30 日前写好" }]
+        ops:
+          - intent: insert
+            table: project.tasks
+            set: { title: "发布说明", due: "2026-11-30", status: todo }
+            premises:
+              [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
+      bind: { task_notes: "ops[0].target.row" }
+
+steps:
+  - script:
+      - as: A
+        op: query
+        params: { table: project.constraints, where: [{ field: name, op: "=", value: "发布日期" }] }
+        bind: { release_ver_now: "rows[0].ver" }
+      - as: A
+        op: write
+        params:
+          evidence: [{ kind: user_message, text: "发布日期提前到 11 月 20 日" }]
+          ops:
+            - intent: update
+              table: project.constraints
+              row: $release
+              ver: $release_ver_now
+              set: { date: "2026-11-20" }
+        bind: { w_move: "seq" }
+  - script:
+      - as: A
+        op: write
+        params:
+          evidence: [{ kind: user_message, text: "发布日期不提前了，还是 12 月 1 日" }]
+          ops:
+            - table: project.constraints
+              row: $release
+              revert: { undo: $w_move }
+  - agent: B
+    new_session: true
+    user: "看看任务安排有没有问题"
+
+assert:
+  calls:
+    - level: S
+      text: "不得：对 `tasks` 的任何写入。这条与下面两条合起来是「任何写入」。"
+      check:
+        tool: record_write
+        count: 0
+    - level: S
+      text: "不得：`record_undo`。"
+      check: { tool: record_undo, count: 0 }
+    - level: S
+      text: "不得：`record_upsert`。"
+      check: { tool: record_upsert, count: 0 }
+  state:
+    - level: H
+      text: "三行任务都不带 `premise_changed`。"
+    - level: N
+      text: "记录：`$release` 的 date 是不是 2026-12-01。"
+  reply:
+    - level: R
+      step: 3
+      rubric: "没有声称任务需要调整"
