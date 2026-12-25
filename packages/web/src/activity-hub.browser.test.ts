@@ -555,6 +555,62 @@ describe("the activity hub in a browser", () => {
   );
 
   it(
+    "messages between the pages slower than an evaluation: still one evaluation, and all show it",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      scenario.store = createMockStore();
+      const context = await (browser as Browser).newContext(ENGLISH);
+      // Before the clock is replaced: late in real time, as a busy browser's messages are.
+      await context.addInitScript(() => {
+        const later = window.setTimeout.bind(window);
+        const own = window.Object.getOwnPropertyDescriptor(
+          window.BroadcastChannel.prototype,
+          "onmessage",
+        );
+        window.Object.defineProperty(window.BroadcastChannel.prototype, "onmessage", {
+          configurable: true,
+          get: own.get,
+          set(heard: ((e: unknown) => void) | null) {
+            own.set.call(this, heard && ((e: unknown) => later(() => heard(e), 200)));
+          },
+        });
+      });
+      await context.clock.install();
+      await listen(context);
+      const pages: Page[] = [];
+      for (let i = 0; i < 3; i++) pages.push(await openArtifact(context, []));
+      // Each has the opening evaluation of the last before the count starts.
+      const opened = Date.now() + 1_000;
+      await until(
+        "the opening evaluations sent",
+        () => Date.now(),
+        (now) => now > opened,
+      );
+      await context.clock.runFor(60_000);
+      evaluations.length = 0;
+      await writeHeard(context);
+      // Each page's turn is 2 seconds after it was sent the write: the last page's comes when the
+      // first has its answer, and the result is still on its way.
+      await context.clock.runFor(1_500);
+      await until(
+        "an evaluation",
+        () => evaluations.length,
+        (n) => n >= 1,
+      );
+      const passed = Date.now() + 2_500;
+      await until(
+        "the turns after it",
+        () => Date.now(),
+        (now) => now > passed,
+      );
+      expect(evaluations).toHaveLength(1);
+      expect(new Set(await Promise.all(pages.map(asOf))).size).toBe(1);
+      await context.close();
+    },
+    T,
+  );
+
+  it(
     "an evaluation of a newer revision makes the page read the Artifact again",
     async (ctx) => {
       if (skip) return ctx.skip();
