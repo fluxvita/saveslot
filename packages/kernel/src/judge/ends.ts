@@ -8,6 +8,41 @@ import type { ItemRef } from "./model.ts";
 import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
+ * `refs` with what gave each of them its own end at one of `points`, followed through `deps` to the
+ * write that stated the day (09 §3.5): an end not given is another contribution's, and its day goes
+ * with the write that stated it, whether or not that write still shows on the stretch. The one
+ * place this is worked out, for every block naming where a stretch's ends come from (`ack/<j>`,
+ * `current`, `previous`, `impact`, `results`). `own`: items not in the state yet (a write's own,
+ * while it is judged).
+ */
+export function endOrigins(
+  state: RowState,
+  refs: readonly ItemRef[],
+  points: readonly Interval["from"][],
+  own: readonly Item[] = [],
+): ItemRef[] {
+  const out = new Map(refs.map((r) => [refKey(r), r]));
+  for (const p of points) {
+    if (p === null) continue;
+    const there = new Map(
+      [...state.items, ...own]
+        .filter((x) => bounds(x.valid as IntervalSet, p))
+        .map((x) => [refKey(refOf(x)), x]),
+    );
+    const seen = new Set<string>();
+    const next = refs.map(refKey);
+    for (let key = next.pop(); key !== undefined; key = next.pop()) {
+      const x = there.get(key);
+      if (x === undefined || seen.has(key)) continue;
+      seen.add(key);
+      out.set(key, refOf(x));
+      next.push(...x.deps.map(refKey));
+    }
+  }
+  return [...out.values()];
+}
+
+/**
  * Where the ends of a removal entry's stretch come from (09 §5.8), the same rule on the write side
  * and in a deletion's compatibility with earlier logs (§3.5). At each end that is not open: the
  * item giving the stretch just inside, where the point is an end of its own interval; then, by
@@ -17,7 +52,8 @@ import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts"
  * piece boundary: every item seen with the point as an end); otherwise the writer's item goes on
  * underneath and is hidden there (cut: the items applied after the writer's operation, on the
  * entry's field or on existence, with the point as an end). Never by `givers`: another field's
- * item or an earlier one says nothing about where this field's stretch ends.
+ * item or an earlier one says nothing about where this field's stretch ends. Each is followed to
+ * the write that stated the day (`endOrigins`), here and in `proposalEndSources`.
  */
 export function endSources(
   state: RowState,
@@ -78,7 +114,7 @@ export function endSources(
         .map(refOf),
     );
   }
-  return out;
+  return endOrigins(state, out, [e.valid.from, e.valid.to]);
 }
 
 /**
@@ -111,7 +147,7 @@ export function proposalEndSources(
     if (outer !== undefined && within(outer, area)) continue;
     out.push(...proposal.filter((x) => bounds(x.valid as IntervalSet, p)).map(refOf));
   }
-  return out;
+  return endOrigins(state, out, [e.valid.from, e.valid.to]);
 }
 
 /**
@@ -161,7 +197,9 @@ const sameState = (a: FieldStateOf, b: FieldStateOf): boolean =>
  *   give it: on each, the item a reader sees on either side with the point as an end
  *   (`stateSources`);
  * - a stretch no write gave (a gap without `op`) has no writer: the field's own state on either
- *   side, as `stateSources`;
+ *   side, as `stateSources`; when no item on the field ends there, every item in effect that does:
+ *   an undo of a revoke gives nothing back under a later write, of whatever field, so what it
+ *   leaves without a value ends where that write begins;
  * - otherwise by `endSources`' rule with the stretch's writer as `op`: its own end, or a cut by a
  *   later item applied on the field or on existence.
  *
@@ -200,10 +238,20 @@ export function overwrittenEnds(
       for (const d of state.table.fields)
         if (state.defines(d)) out.push(...stateSources(state, at, d, p, inner, outer));
     } else if (e.op === undefined) {
-      out.push(...stateSources(state, at, e.field, p, inner, outer));
+      const own = stateSources(state, at, e.field, p, inner, outer);
+      out.push(
+        ...(own.length > 0
+          ? own
+          : state.items
+              .filter(
+                (x) =>
+                  state.sees(x, at) && x.status === "applied" && bounds(x.valid as IntervalSet, p),
+              )
+              .map(refOf)),
+      );
     } else ruled[side] = p;
   }
   if (e.op !== undefined && (ruled.from !== null || ruled.to !== null))
     out.push(...endSources(state, at, { ...e, valid: ruled, op: e.op }, null));
-  return out;
+  return endOrigins(state, out, [e.valid.from, e.valid.to]);
 }

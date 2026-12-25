@@ -333,7 +333,7 @@ describe.each(FAILED)("%j deleted, %i cancelled", (order, back, rows) => {
 it(
   "the other sample: the revoke in the middle, each cancelled first",
   async () => {
-    for (const order of perms([0, 1, 3]))
+    for (const order of perms([0, 2, 3]))
       for (const back of order) {
         await written(OTHER);
         const was = await rowsOf();

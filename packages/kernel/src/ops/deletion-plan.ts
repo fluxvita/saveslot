@@ -62,41 +62,51 @@ import {
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
+import { endOrigins, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type {
   BlockAddress,
+  ItemRef,
   OpRecord,
   Restatement,
   RevertEntry,
   TableShape,
 } from "../judge/index.ts";
-import {
-  endSources,
-  proposalEndSources,
-  scopeSources,
-  stateFromRecord,
-  view,
-} from "../judge/index.ts";
+import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { overlay } from "../judge/restate.ts";
+import { endGivers, gapGivers } from "../judge/results.ts";
 import { undoEntries, writeBackRegistrars } from "../judge/revert.ts";
 import type { RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
+import { withOwnEnds } from "../judge/write.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
+import { type Interval as Stretch, startOf } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
-import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/deletion-row.ts";
+import {
+  compiledVersions,
+  othersOf,
+  type PriorLog,
+  priorDeletions,
+  rowInputs,
+} from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
-import { decodeDeletionRecords, type RowContext, type StoredEvent } from "../write/record.ts";
+import {
+  decodeDeletionRecords,
+  type RowContext,
+  refIn,
+  type StoredEvent,
+} from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
@@ -533,7 +543,7 @@ async function crossesRebuild(
  *   edge.
  *
  * The missing contributions are worked out by the rule this version writes them by, with the same
- * functions (`endSources`, `scopeSources`, `proposalEndSources`), on the row's judged records as of the end of the
+ * functions (`endSources`, `scopeSources`, `overwrittenEnds`), on the row's judged records as of the end of the
  * operation that gave the block: an end by what lies just beyond it, a scope by the writes that
  * keep part of a taken item out of it; never by a date that happens to match, except at a piece
  * boundary of a gap an earlier release wrote piece by piece. The block is listed when one of them
@@ -628,9 +638,15 @@ async function removalEntriesResting(
       if (b.field === undefined || b.field === "existence") continue;
       const field = b.field as FieldId;
       const sourcesOf = (state: RowState) =>
-        proposalEndSources(
+        overwrittenEnds(
           state,
-          { field, valid: iv(b.valid as never) },
+          at,
+          {
+            field,
+            valid: iv(b.valid as never),
+            gap: b.gap === true,
+            ...(typeof b.op === "number" ? { op: b.op as OpNumber } : {}),
+          },
           state.items.filter((y) => y.event === o.event && y.target === field),
         );
       const from = [
@@ -677,6 +693,111 @@ async function removalEntriesResting(
       ...(x.by_deletion && replayed !== undefined ? sourcesOn(replayed) : []),
     ];
     if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
+  }
+  return out;
+}
+
+/**
+ * Compatibility with logs written before 0.6.1 (#1521, #1529): a block keeping a stretch and its
+ * ends named what gives the ends, but not always the write that stated the day, where a giver's own
+ * end is another contribution's, or the day is one of the write's that gives the block. They are
+ * `ack/<j>` of the row's writes; `impact/<k>`, `current/<k>` and `previous/<k>` of its items; and
+ * `results/<i>/*` of the deletions and cancellations on it, those of a gap and at the boundary of a
+ * value besides (#1504).
+ *
+ * What is missing is worked out by the functions this version names them with, on the state the
+ * block was worked out on: the row's records as written, or, for one a deletion or a cancellation
+ * gave, the replay with the deletions pending right after it (`stateAfter`). Nothing is written to
+ * a row after a deletion on it (`ops_after_deletion`), so the records are the same. The block is
+ * listed when one of them is an item this deletion takes away or restates on its own, as one named
+ * in `deps` is (09 §3.5 rule 1). On this version's blocks it gives nothing their `deps` do not
+ * already name.
+ */
+async function endsResting(
+  tx: ReadTx,
+  row: string,
+  rowSeqs: ReadonlySet<number>,
+  records: readonly OpRecord[],
+  shape: TableShape,
+  prior: PriorLog,
+  deleted: ReadonlySet<string>,
+  restatedAlone: readonly Restatement[],
+  stateAfter: (seq: Seq) => Promise<RowState>,
+): Promise<BlockAddress[]> {
+  if (shape.kind !== "state") return [];
+  const restated = new Set(
+    restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
+  );
+  const away = (g: ItemRef) =>
+    deleted.has(contributionKey(g.event, g.target)) ||
+    restated.has(`${g.event}/${g.target}/${g.k}`);
+  const out: BlockAddress[] = [];
+  const atWrite = stateFromRecord(shape, records);
+  // One replay for each earlier deletion or cancellation, not one for each block it gave.
+  const states = new Map<Seq, Promise<RowState>>();
+  const after = (seq: Seq) => {
+    const s = states.get(seq) ?? stateAfter(seq);
+    states.set(seq, s);
+    return s;
+  };
+  for (const o of records) {
+    if (!("ack" in o) || o.ack === undefined) continue;
+    const own = atWrite.items.filter((x) => x.event === o.event);
+    o.ack.forEach((a, j) => {
+      const ends = [startOf(a.valid), a.valid[a.valid.length - 1]?.to ?? null];
+      const named = { ...a, deps: endOrigins(atWrite, a.deps, ends) };
+      if (withOwnEnds(atWrite, [named], own, o.kind !== "write").some((x) => x.deps.some(away)))
+        out.push({ seq: o.event as Seq, path: `ack/${j}` });
+    });
+  }
+  type Valid = { readonly from?: string | null; readonly to?: string | null };
+  const iv = (v: Valid): Stretch => ({
+    from: (v.from ?? null) as BizPoint | null,
+    to: (v.to ?? null) as BizPoint | null,
+  });
+  const items = await tx.query<{ seq: unknown; path: string; body: string; after: unknown }>(
+    `SELECT c.seq, c.path, c.body, dl.seq AS after
+     FROM log_content c JOIN log_events e ON e.seq = c.seq
+       LEFT JOIN log_events dl ON dl.seq = e.op
+         AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')
+     WHERE c.body IS NOT NULL AND c.removed_by IS NULL
+       AND e.type IN ('item.created', 'item.refreshed', 'item.merged')
+       AND c.path ~ '^(impact|current|previous)/[0-9]+$'
+       AND EXISTS (SELECT 1 FROM block_deps d
+                   WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))
+     ORDER BY c.seq, c.path`,
+    [[...rowSeqs] as never],
+  );
+  for (const x of items.rows) {
+    const b = JSON.parse(x.body) as { valid?: Valid; deps?: readonly unknown[] };
+    if (b.valid === undefined || b.deps === undefined) continue;
+    const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
+    const v = iv(b.valid);
+    if (endOrigins(state, b.deps.map(refIn), [v.from, v.to]).some(away))
+      out.push({ seq: Number(x.seq) as Seq, path: x.path });
+  }
+  for (const e of prior.events) {
+    if (e.header.type === "deletion.executed") continue;
+    const at = Object.keys(e.blocks).find((p) => {
+      if (!/^results\/\d+\/target$/.test(p)) return false;
+      const t = e.blocks[p] as { row?: string; entity?: string };
+      return (t.entity ?? t.row) === row;
+    });
+    if (at === undefined) continue;
+    const prefix = at.slice(0, -"target".length);
+    for (const [path, body] of Object.entries(e.blocks)) {
+      if (!path.startsWith(prefix) || path === at) continue;
+      const state = await after(e.header.seq);
+      const field = /^fields\/(f\d+)\/\d+$/.exec(path.slice(prefix.length));
+      const b = body as { valid?: Valid; gaps?: readonly Valid[] };
+      const from =
+        field !== null
+          ? b.valid === undefined
+            ? []
+            : endGivers(state, field[1] as FieldId, [iv(b.valid)])
+          : gapGivers(state, (b.gaps ?? []).map(iv));
+      if (from.some(away)) out.push({ seq: e.header.seq, path });
+    }
   }
   return out;
 }
@@ -825,6 +946,13 @@ export async function planDeletionOf(
     if (b.targets.some((t) => deleted.has(`${b.event}/${t}`))) byRow.set(b.row, b.table);
   }
   const prior = byRow.size === 0 ? { deletions: [], events: [] } : await priorDeletions(tx, slot);
+  // The same as of right after one of them, read once each.
+  const priorsAt = new Map<Seq, Promise<PriorLog>>();
+  const priorAt = (seq: Seq) => {
+    const p = priorsAt.get(seq) ?? priorDeletions(tx, slot, (seq + 1) as Seq);
+    priorsAt.set(seq, p);
+    return p;
+  };
   const versions = await compiledVersions(tx, slot);
   // A slot that never had `undo_revoke_others` at `user_confirms`: nothing for `other_writer` to
   // judge again or to list (decision record undo-of-another-writer-by-policy.md §4).
@@ -1060,6 +1188,39 @@ export async function planDeletionOf(
         inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0 ? state : undefined,
       )),
       ...(await writeBacksResting(tx, records, shape, deleted, restatedAlone)),
+      ...(await endsResting(
+        tx,
+        id,
+        rowSeqs,
+        records,
+        shape,
+        prior,
+        deleted,
+        restatedAlone,
+        async (seq) => {
+          // Without the item events of the deletions after it.
+          const until = events.filter((e) => (e.header.op ?? e.header.seq) <= seq);
+          const then = rowInputs(ctx, until, await priorAt(seq));
+          if ("kind" in then) {
+            throw new WriteError("internal", "a deletion on the row that its log does not read", {
+              reason: "inconsistent",
+              row: id,
+            });
+          }
+          return replayDeletion(
+            shape,
+            records,
+            then.pendingBefore,
+            [],
+            then.latest,
+            new Set(),
+            then.keptEffective,
+            undefined,
+            undefined,
+            replayOthers,
+          ).state;
+        },
+      )),
     );
     rows.push({
       table,

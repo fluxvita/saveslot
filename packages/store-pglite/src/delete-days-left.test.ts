@@ -221,22 +221,38 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
 });
 
 type Said = readonly [name: string, op: Record<string, unknown>];
-/** Writes each op on one entity, the first an insert, every one with the row's `ver` as it is. */
-async function said(name: string, writes: readonly Said[]) {
+const R = { valid_from: "2026-11-04", valid_to: "2027-09-04" };
+/**
+ * Writes each op on one entity, the first an insert, every one with the row's `ver` as it is, or as
+ * it was after the write `seen`; what each gave.
+ */
+async function said(name: string, writes: readonly Said[]): Promise<Record<string, Any>> {
+  const vers: Record<string, unknown> = {};
+  const gave: Record<string, Any> = {};
   let entity: string | undefined;
   let ver: unknown;
-  for (const [x, op] of writes) {
+  for (const [x, { seen, ...op }] of writes) {
     const r = (await write(s.store, ctx(), {
       sv: 2,
       evidence: [{ kind: "user_message", text: `${x}-WORDS` }],
       idempotency_key: `k-${++n}`,
       ops: [
-        { table: name, intent: "update", ...(entity === undefined ? {} : { entity, ver }), ...op },
+        {
+          table: name,
+          intent: "update",
+          ...(entity === undefined
+            ? {}
+            : { entity, ver: seen === undefined ? ver : vers[seen as string] }),
+          ...op,
+        },
       ],
     } as never)) as Any;
     entity ??= r.ops[0].target.entity as string;
     ver = r.ops[0].ver ?? ver;
+    vers[x] = ver;
+    gave[x] = { ...r.ops[0], seq: r.seq };
   }
+  return gave;
 }
 /** Confirms the deletion of the words of `x`; gives its ID. */
 async function confirm(x: string): Promise<string> {
@@ -345,11 +361,9 @@ describe.each(["none_required", "one_required"])("%s, an end or a start not give
     T,
   );
 
-  // Known, #1521: not what is wanted. The one place the property (delete-days-left.prop.test.ts)
-  // lets through. When this fails because nothing is left, take the exemption out there (`lessKnown`)
-  // and expect nothing here.
+  // The stretch E would overwrite stops at B's day only by D's own end.
   it(
-    "known: an item's impact entry keeps the day its stretch ended on",
+    "an item's impact entry: the day its stretch ended on",
     async () => {
       await said(name, [
         ["A", { intent: "insert", valid_from: "2025-06-13", set: { x: "a", y: "a" } }],
@@ -362,9 +376,147 @@ describe.each(["none_required", "one_required"])("%s, an end or a start not give
       await carryOut(a);
       await carryOut(b);
       expect(await left(["2025-06-13", "2025-07-04"])).toEqual({
-        blocks: ["item.refreshed impact/0"],
-        exported: ["2025-07-04"],
+        blocks: [],
+        exported: [],
       });
+    },
+    T,
+  );
+
+  // The stretch in `current` and in `impact` stops at C's day by B's and then D's own end.
+  it(
+    "an item's current entry: the day its stretch ended on",
+    async () => {
+      const at = await said(name, [
+        ["A", { intent: "insert", valid_from: "2025-02-04", set: { x: "a", y: "a" } }],
+        ["B", { valid_from: "2025-03-04", set: { x: "b" } }],
+        ["C", { valid_from: "2025-04-13", set: { x: "c" } }],
+        ["D", { valid_from: "2025-02-13", set: { x: "d", y: "d" } }],
+        ["S", { valid_from: "2025-02-20", valid_to: "2025-05-20", set: { y: "s" }, seen: "A" }],
+      ]);
+      expect(at["S"]).toMatchObject({ fields: { y: [{ result: "candidate" }] } });
+      const ids = [await confirm("B"), await confirm("A"), await confirm("C")];
+      for (const id of ids) await carryOut(id);
+      expect(await left(["2025-02-04", "2025-03-04", "2025-04-13"])).toEqual({
+        blocks: [],
+        exported: [],
+      });
+    },
+    T,
+  );
+
+  // The stretches P overwrote end on its own first and last day.
+  it.each([
+    ["as it is", []],
+    ["with a revoke before it", [["R", { intent: "revoke", ...R }]]],
+  ] as [string, Said[]][])(
+    "a write's own acknowledged overwrites, %s",
+    async (_, before) => {
+      await said(name, [
+        ["A", { intent: "insert", valid_from: "2026-09-13", set: { x: "a", y: "a" } }],
+        ...before,
+        [
+          "P",
+          {
+            valid_from: "2026-08-04",
+            valid_to: "2026-11-22",
+            set: { x: "p", y: "p" },
+            acknowledge: ["overwrite"],
+          },
+        ],
+      ]);
+      expect((await blocksWith(["2026-08-04"])).some((b) => b.startsWith("write.base ack/"))).toBe(
+        true,
+      );
+      await carryOut(await confirm("P"));
+      expect(await left(["2026-08-04", "2026-11-22"])).toEqual({ blocks: [], exported: [] });
+    },
+    T,
+  );
+
+  // The write-back states no day, and the deletion of A restates it: what the undo was confirmed to
+  // overwrite holds nothing of A and stays, with the days of P only, which go with P.
+  it(
+    "an undo's acknowledged overwrites: kept when another write is deleted",
+    async () => {
+      const at = await said(name, [
+        [
+          "A",
+          {
+            intent: "insert",
+            valid_from: "2025-02-22",
+            valid_to: "2025-06-04",
+            set: { x: "a", y: "a" },
+          },
+        ],
+        ["B", { valid_from: "2025-02-04", set: { x: "b", y: "b" }, seen: "A" }],
+        [
+          "P",
+          {
+            valid_from: "2025-07-04",
+            valid_to: "2025-08-13",
+            set: { x: "p", y: "p" },
+            acknowledge: ["overwrite"],
+          },
+        ],
+      ]);
+      await said(name, [
+        [
+          "U",
+          {
+            entity: at["A"].target.entity,
+            ver: at["P"].ver,
+            revert: { undo: at["P"].seq },
+            acknowledge: ["overwrite"],
+          },
+        ],
+      ]);
+      const acks = async () =>
+        s.store.read(async (tx) =>
+          (
+            await tx.query<{ body: string }>(
+              `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+               WHERE c.path LIKE 'ack/%' AND c.body IS NOT NULL
+                 AND c.seq = (SELECT max(seq) FROM log_events WHERE type = 'write.base')
+               ORDER BY c.path`,
+            )
+          ).rows.map((r) => r.body),
+        );
+      const undo = await acks();
+      expect(undo).not.toEqual([]);
+      await carryOut(await confirm("A"));
+      expect(await acks()).toEqual(undo);
+      expect(await left(["2025-02-22", "2025-06-04"])).toEqual({ blocks: [], exported: [] });
+    },
+    T,
+  );
+
+  // An undo of a revoke gives nothing back under Y, so what it leaves of `x` without a value stops
+  // at Y's day, though no contribution on `x` ends there: the refreshed item of E names Y.
+  // Y is refused where a required field leaves the entity without a value.
+  it.runIf(name === "none_required")(
+    "an item's impact entry: a gap that stops where another field's write begins",
+    async () => {
+      const at = await said(name, [
+        ["A", { intent: "insert", valid_from: "2025-07-04", set: { x: "a", y: "a" } }],
+        ["R", { intent: "revoke", valid_from: "2025-01-04" }],
+        ["Y", { valid_from: "2025-02-13", valid_to: "2025-02-22", set: { y: "y" } }],
+        ["C", { valid_from: "2025-04-13", set: { x: "c" } }],
+        ["E", { valid_from: "2025-02-04", valid_to: "2025-06-22", set: { x: "e" } }],
+      ]);
+      await said(name, [
+        [
+          "U",
+          {
+            entity: at["A"].target.entity,
+            ver: at["E"].ver,
+            revert: { undo: at["R"].seq },
+          },
+        ],
+      ]);
+      expect(await blocksWith(["2025-02-13"])).toContain("item.refreshed impact/0");
+      await carryOut(await confirm("Y"));
+      expect(await left(["2025-02-13", "2025-02-22"])).toEqual({ blocks: [], exported: [] });
     },
     T,
   );

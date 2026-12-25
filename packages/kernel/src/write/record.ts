@@ -102,7 +102,7 @@ const refOut = (r: ItemRef): ContributionRef =>
     ? { event: r.event, existence: r.k }
     : { event: r.event, field: r.target, k: r.k };
 
-function refIn(r: unknown): ItemRef {
+export function refIn(r: unknown): ItemRef {
   const x = r as { event: Seq; field?: FieldId; existence?: number; k?: number };
   return x.field !== undefined
     ? { event: x.event, target: x.field, k: x.k ?? 0 }
