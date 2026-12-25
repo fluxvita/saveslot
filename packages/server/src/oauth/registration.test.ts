@@ -438,10 +438,12 @@ describe("the authorization page for a dynamically registered client", () => {
   );
 
   it(
-    "an app the deployment knows by its https redirect's host: the list's name and icon, no claim or note",
+    "an app the deployment knows by its https redirect's host: the list's name and icon, where the code goes, no claim or note",
     async () => {
       known = parseKnownApps(
-        JSON.stringify([{ name: "Listed Agent", icon: LISTED_ICON, hosts: ["agent.example"] }]),
+        JSON.stringify([
+          { name: "Listed Agent", icon: LISTED_ICON, hosts: ["agent.example", "other.example"] },
+        ]),
       );
       try {
         const id = await registered({ client_name: "Other <Name>", redirect_uris: [REDIRECT] });
@@ -453,8 +455,15 @@ describe("the authorization page for a dynamically registered client", () => {
         expect(html).not.toContain("Other &lt;Name&gt;");
         expect(html).not.toContain("SaveSlot hasn&#39;t verified this app’s name");
         expect(html).toMatch(/name="name"[^>]*value="Listed Agent( \d+)?"/);
+        // An entry may name several hosts: the name alone does not say which one gets the code.
+        expect(html).toContain(
+          '<p class="sub returns">Returns to <strong>agent.example</strong></p>',
+        );
         const zh = await (await page(query(id), "zh-CN")).text();
         expect(zh).toContain("授权 Listed Agent 访问 SaveSlot");
+        expect(zh).toContain(
+          '<p class="sub returns">完成后回到 <strong>agent.example</strong></p>',
+        );
         // Loopback and an app's scheme are never known, whatever is listed.
         const loop = "http://127.0.0.1:8787/callback";
         const app = "agent.example://oauth/callback";

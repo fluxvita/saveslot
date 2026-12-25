@@ -471,9 +471,10 @@ function dynamicAsks(t: OAuthTexts, name: string, redirectUri: string): string {
 }
 
 /**
- * Where the code goes, for a client with a client ID document (05 §15): the ID's host vouches for
- * the name, not for the callback, which may be any program on this computer listening on loopback.
- * A dynamically registered client already says it in `dynamicAsks`.
+ * Where the code goes (05 §15), for a client with a client ID document and for any app on the
+ * deployment's list: the ID's host vouches for the name, not for the callback, which may be any
+ * program on this computer listening on loopback; a listed entry may name several hosts. A
+ * dynamically registered client not on the list already says it in `dynamicAsks`.
  */
 function returnsTo(t: OAuthTexts, redirectUri: string): string {
   const u = new URL(redirectUri);
@@ -726,7 +727,7 @@ async function consentPage(
     );
     if (known.operator !== undefined)
       parts.push(`<p class="sub">${escapeHtml(t.operator(known.operator))}</p>`);
-    if (r.client.dynamic !== true) parts.push(returnsTo(t, r.redirectUri));
+    parts.push(returnsTo(t, r.redirectUri));
     // The deployment's notice on what the app gets and how to withdraw (05 §15): plain text, its
     // one link the only markup.
     const notice = noticeFor(known, t.htmlLang === "zh-CN" ? "zh" : "en");
