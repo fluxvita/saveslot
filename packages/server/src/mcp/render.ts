@@ -2572,10 +2572,7 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
   const version = ref?.["item_ver"] !== undefined ? t` (version ${idOf(ref["item_ver"])})` : [];
   // A replay, what it was compared with taken by a deletion since: that it is a candidate, and
   // where, without the values.
-  if (
-    partDeleted(r) &&
-    ["item", "effective", "current_ver", "previous"].some((k) => !Object.hasOwn(c, k))
-  ) {
+  if (partDeleted(r) && ["item", "effective", "previous"].some((k) => !Object.hasOwn(c, k))) {
     const where = item !== undefined ? t` in conflict item ${idOf(item)}${version}` : [];
     const ended = closedRef(ref, true);
     return [
@@ -2595,6 +2592,8 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
   // `effective` is null by the contract (04-contract-types FieldResult), which is not "no value".
   // The row existed at the version given (a revoke of a row that did not exist is no candidate)
   // and was changed since by another write, not revoked (a second revoke would be the same value).
+  // A replay may lack the version alone: what is given is still told.
+  const ver = c["current_ver"] !== undefined ? t`, ver=${idOf(c["current_ver"])}` : [];
   // What to do about it, unless a replayed receipt's item has been closed since.
   const closed = closedRef(ref, true);
   const todo =
@@ -2610,12 +2609,12 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
         ];
   if (f === "*" && (c["after"] === null || c["after"] === undefined) && prev["exists"] !== false) {
     return [
-      t`  The whole row: ${given} it existed; it has been changed since${who}, ver=${idOf(c["current_ver"])}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. pending_show ${idOf(item)} shows its values in effect.`,
+      t`  The whole row: ${given} it existed; it has been changed since${who}${ver}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. pending_show ${idOf(item)} shows its values in effect.`,
       ...todo,
     ];
   }
   return [
-    t`  ${fieldOf(f)}: ${given} ${then}; now it is ${fieldValue(c["effective"])}, set${who}, ver=${idOf(c["current_ver"])}. Your value ${fieldValue(c["after"])} did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the value in effect stays ${fieldValue(c["effective"])}.`,
+    t`  ${fieldOf(f)}: ${given} ${then}; now it is ${fieldValue(c["effective"])}, set${who}${ver}. Your value ${fieldValue(c["after"])} did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the value in effect stays ${fieldValue(c["effective"])}.`,
     ...todo,
   ];
 }
@@ -2779,7 +2778,7 @@ function receiptOps(r: R): Line[] {
   const cut = partDeleted(r);
   if (cut && !isObj(r["original_deleted"])) {
     out.push(
-      t`Some of what this receipt gave at first has been deleted since and is left out; the write itself was recorded. Read the record for how it is now.`,
+      t`Some of what this receipt gave at first may have been deleted since, and is then left out; the write itself was recorded. Read the record for how it is now.`,
     );
   }
   for (const [at, o] of arr(r["ops"]).entries()) {
@@ -2815,7 +2814,7 @@ function receiptOps(r: R): Line[] {
           : !cut
             ? t`no change`
             : Object.keys(obj(x["fields"])).length === 0
-              ? t`its field results have been deleted since`
+              ? t`no field results given; any there were have been deleted since`
               : t`no change among the fields still given`;
     }
     const created = x["created_entity"] === true ? t` · new entity` : [];
