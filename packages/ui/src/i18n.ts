@@ -105,6 +105,7 @@ export interface UiStrings {
   calMonth: (month1to12: number) => string;
   daysDuration: (days: number) => string;
   spansOngoing: string;
+  openPendingItem: (itemId: string) => string;
   marksSummary: (total: number, parts: string[], partiallyDeletedOnly?: boolean) => string;
   marksBreakdown: {
     disputed: (n: number) => string;
@@ -193,6 +194,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     calMonth: (m) => `${m}月`,
     daysDuration: (days) => `${days}天`,
     spansOngoing: "至今",
+    openPendingItem: (itemId) => `打开待处理事项 ${itemId}`,
     marksSummary: (total, parts, partiallyDeletedOnly) => {
       if (partiallyDeletedOnly && total <= 0) return "包含部分已删除的数据";
       return parts.length > 0
@@ -288,6 +290,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     calMonth: (m) => MONTHS_EN[m - 1] ?? String(m),
     daysDuration: (days) => (days === 1 ? "1d" : `${days}d`),
     spansOngoing: "Ongoing",
+    openPendingItem: (itemId) => `Open pending item ${itemId}`,
     marksSummary: (total, parts, partiallyDeletedOnly) => {
       if (partiallyDeletedOnly && total <= 0) return "Contains partly deleted data";
       const head = total === 1 ? "1 marked record" : `${total} marked records`;

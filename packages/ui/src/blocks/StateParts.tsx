@@ -18,9 +18,12 @@ export {
 export function MarksBanner({
   marks,
   locale,
+  onOpenPendingItem,
 }: {
   readonly marks: MarksSummaryInput | undefined;
   readonly locale: ViewerLocale;
+  /** A pending item to open, by its ID. Without it, the IDs are text. */
+  readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
 }) {
   const norm = normalizeMarks(marks);
   if (norm === null) return null;
@@ -47,11 +50,23 @@ export function MarksBanner({
       </span>
       {shownItems.length > 0 && (
         <span className="ss-marks-items">
-          {shownItems.map((itemId) => (
-            <span key={itemId} className="ss-mark-item-tag num">
-              {itemId}
-            </span>
-          ))}
+          {shownItems.map((itemId) =>
+            onOpenPendingItem !== undefined ? (
+              <button
+                key={itemId}
+                type="button"
+                className="ss-mark-item-tag is-action num"
+                aria-label={s.openPendingItem(itemId)}
+                onClick={() => onOpenPendingItem(itemId)}
+              >
+                {itemId}
+              </button>
+            ) : (
+              <span key={itemId} className="ss-mark-item-tag num">
+                {itemId}
+              </span>
+            ),
+          )}
           {extraCount > 0 && <span className="ss-mark-more num">+{extraCount}</span>}
         </span>
       )}

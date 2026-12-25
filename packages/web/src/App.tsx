@@ -461,6 +461,7 @@ export function App({
             locale={locale}
             onBack={() => navigate(artifactsPath())}
             onDeleted={() => navigate(artifactsPath())}
+            onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
             onUnauthorized={handleUnauthorized}
           />
         )}

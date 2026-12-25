@@ -27,6 +27,7 @@ function Page() {
         theme="light"
         onParamsChange={noop}
         onRefresh={noop}
+        onOpenPendingItem={(id) => w.__openedItems.push(id)}
       />
       <ArtifactView
         spec={spec}
@@ -66,7 +67,10 @@ const w = window as unknown as {
   __timedOut?: number;
   __crashed?: string;
   __showTips: () => number[];
+  /** The pending items the first view asked its host to open; the other views take no such event. */
+  __openedItems: string[];
 };
+w.__openedItems = [];
 // A render that throws: told at once, for the test to fail on with the reason.
 window.addEventListener("error", (e) => {
   w.__crashed = String(e.message);
