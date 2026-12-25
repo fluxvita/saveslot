@@ -279,8 +279,8 @@ export async function readRowRecords(
   try {
     given = recordsAsGiven(ctx, id, own, prior);
   } catch (e) {
-    // The item layer's refusals (a deletion gave an item its candidates again): the same as with
-    // the row read as written, named as on a row a carried-out deletion touched where one did.
+    // What this version cannot decode is refused as with the row read as written, named as on a row
+    // a carried-out deletion touched where one did.
     if (
       e instanceof WriteError &&
       e.detail.reason === "not_implemented" &&
