@@ -429,8 +429,9 @@ export interface ResolveResult extends CommonResult {
     derived: DerivedChange[];
     /**
      * The deletions left on the same rows, the last confirmed first, when one confirmed after the
-     * cancelled one is among them and a row has two or more left: they may now refuse each other.
-     * One that cannot be cancelled is carried out at `expires_at`. Absent when there are none.
+     * cancelled one is among them and a row has two or more left, and those on the rows of these,
+     * followed on until none is added: they may now refuse each other. One that cannot be
+     * cancelled is carried out at `expires_at`. Absent when there are none.
      */
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;

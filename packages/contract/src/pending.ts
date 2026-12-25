@@ -360,8 +360,8 @@ export interface DeletionDetail extends ItemBase {
   rows: TargetRef[];
   /**
    * The deletions to cancel before this one, the last confirmed first, with when each is carried
-   * out: cancelling this one first may leave them impossible to cancel. Details only; absent when
-   * there are none.
+   * out, those to cancel before these included: cancelling this one first may leave them
+   * impossible to cancel. Details only; absent when there are none.
    */
   cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
   states: DeletionState[];

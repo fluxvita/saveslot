@@ -452,9 +452,11 @@ describe("the cancellation's text (06 §4.6, §5.3)", () => {
     const r = cancelled();
     (r.cancelled as Record<string, unknown>)["still_pending"] = LATER;
     const lines = render(cancelReceipt(r as never), terminal).split("\n");
-    const at = lines.findIndex((l) => l.startsWith("Still pending on the same rows: "));
+    const at = lines.findIndex((l) =>
+      l.startsWith("Still pending on the same or connected rows: "),
+    );
     expect(lines[at]).toMatch(
-      /^Still pending on the same rows: pi_CCCCCCCCCCCCCCCC \(due .+\), pi_BBBBBBBBBBBBBBBB \(due .+\)$/,
+      /^Still pending on the same or connected rows: pi_CCCCCCCCCCCCCCCC \(due .+\), pi_BBBBBBBBBBBBBBBB \(due .+\)$/,
     );
     expect(lines[at + 1]).toBe(
       "  They may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due",

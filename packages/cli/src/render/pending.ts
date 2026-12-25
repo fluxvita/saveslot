@@ -83,7 +83,7 @@ export function cancelFirstLines(detail: unknown): Line[] {
   const first = arr(obj(detail)["cancel_first"]);
   if (first.length === 0) return [];
   return [
-    t`  deletions of the same rows confirmed after this one: ${deletionsDue(first)}`,
+    t`  deletions of the same or connected rows confirmed after this one: ${deletionsDue(first)}`,
     t`  to have those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due`,
   ];
 }

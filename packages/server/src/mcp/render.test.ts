@@ -2320,7 +2320,7 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
       ],
     };
     expect(detail("open", more)).toContain(
-      `Deletions of the same rows confirmed after this one: pi_${"C".repeat(16)} (due 2026-11-11T10:00:00.000Z), pi_${"B".repeat(16)} (due 2026-11-11T09:00:00.000Z). If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel`,
+      `Deletions of the same or connected rows confirmed after this one: pi_${"C".repeat(16)} (due 2026-11-11T10:00:00.000Z), pi_${"B".repeat(16)} (due 2026-11-11T09:00:00.000Z). If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel`,
     );
     expect(detail("open", { decisions: ["cancel"] })).not.toContain("confirmed after this one");
   });
@@ -3085,7 +3085,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       });
     expect(text(left)).toMatch(
       new RegExp(
-        `Still pending on the same rows: ${PI("C")} \\(due [^)]+\\), ${PI("B")} \\(due [^)]+\\)\\. They may now hold each other up\\..*in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due\\. Tell the user\\.`,
+        `Still pending on the same or connected rows: ${PI("C")} \\(due [^)]+\\), ${PI("B")} \\(due [^)]+\\)\\. They may now hold each other up\\..*in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due\\. Tell the user\\.`,
       ),
     );
     expect(text()).not.toContain("Still pending");

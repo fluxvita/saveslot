@@ -510,7 +510,7 @@ export function cancelReceipt(r: ResolveResult): Line[] {
   const left = arr(c["still_pending"]);
   if (left.length > 0) {
     out.push(
-      t`Still pending on the same rows: ${deletionsDue(left)}`,
+      t`Still pending on the same or connected rows: ${deletionsDue(left)}`,
       t`  They may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due`,
     );
   }

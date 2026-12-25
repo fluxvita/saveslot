@@ -1,4 +1,4 @@
-// The other deletions of the same rows, in the order in which to cancel them, each with when it is
+// The other deletions of the same or connected rows, in the order in which to cancel them, each with when it is
 // carried out: before a deletion is cancelled (`DeletionDetail.cancel_first`), and after
 // (`ResolveResult.cancelled.still_pending`).
 

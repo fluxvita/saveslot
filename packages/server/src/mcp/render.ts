@@ -2463,7 +2463,7 @@ function deletionItem(r: R, now: Date): Line[] {
   const first = arr(r["cancel_first"]);
   if (first.length > 0) {
     out.push(
-      t`  Deletions of the same rows confirmed after this one: ${deletionsDue(first)}. If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due.`,
+      t`  Deletions of the same or connected rows confirmed after this one: ${deletionsDue(first)}. If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due.`,
     );
   }
   return [...out, ...remindersOf(r, now)];
@@ -3374,7 +3374,7 @@ function cancelledLines(r: R): Line[] {
   const left = arr(c["still_pending"]);
   if (left.length > 0) {
     out.push(
-      t`Still pending on the same rows: ${deletionsDue(left)}. They may now hold each other up. If the user wants them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due. Tell the user.`,
+      t`Still pending on the same or connected rows: ${deletionsDue(left)}. They may now hold each other up. If the user wants them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due. Tell the user.`,
     );
   }
   out.push(...derivedLines(c));

@@ -47,12 +47,27 @@ it(
             xs.length === 0
               ? undefined
               : [...xs].reverse().map((x) => ({ deletion: x.id, expires_at: x.due }));
+          // The definition by passes over all of them: whatever `near` one already in is in.
+          const grown = (
+            from: typeof all,
+            near: (x: (typeof all)[0], y: (typeof all)[0]) => boolean,
+          ) => {
+            let now = from;
+            for (;;) {
+              const next = open.filter((y) => now.includes(y) || now.some((x) => near(x, y)));
+              if (next.length === now.length) return next;
+              now = next;
+            }
+          };
+          const share = (x: (typeof all)[0], y: (typeof all)[0], least: number) =>
+            [...x.on].some((r) => y.on.has(r) && open.filter((z) => z.on.has(r)).length >= least);
+          const before3 = (x: (typeof all)[0], y: (typeof all)[0]) =>
+            all.indexOf(y) > all.indexOf(x) && share(x, y, 3);
           for (const k of cancels) {
             for (const d of open) {
-              const said = open.filter(
-                (x) =>
-                  all.indexOf(x) > all.indexOf(d) &&
-                  [...d.on].some((r) => x.on.has(r) && open.filter((y) => y.on.has(r)).length >= 3),
+              const said = grown(
+                open.filter((x) => before3(d, x)),
+                before3,
               );
               if (said.length > 0) before++;
               expect(await first(d.id)).toEqual(listed(said));
@@ -66,7 +81,10 @@ it(
               const left = open.filter((x) => x.on.has(row));
               return left.length >= 2 && left.some((x) => all.indexOf(x) > k);
             });
-            const said = open.filter((x) => rows.some((row) => x.on.has(row)));
+            const said = grown(
+              open.filter((x) => rows.some((row) => x.on.has(row))),
+              (x, y) => share(x, y, 1),
+            );
             if (said.length > 0) after++;
             expect(r.still).toEqual(listed(said));
           }

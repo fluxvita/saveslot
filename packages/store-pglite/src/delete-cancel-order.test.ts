@@ -102,47 +102,79 @@ describe.each([false, true])("three deletions of one row, a field group: %s", (t
   );
 });
 
-describe("judged row by row", () => {
-  beforeEach(() => setup(false), T);
-
-  it(
-    "two deletions on a row: nothing is said, before or after",
-    async () => {
-      await plain();
-      const a = await forget("the amount");
-      const b = await forget("the place");
-      expect([await first(a.id), await first(b.id)]).toEqual([undefined, undefined]);
-      expect(await refused(a.id)).toEqual({ still: undefined });
-    },
-    T,
-  );
-
-  it(
-    "three deletions, two on each of two rows: nothing is said",
-    async () => {
-      await plain();
-      await plain(" there");
-      const a = await forget("the amount");
-      const b = await forget("the place", "the amount there");
-      const c = await forget("the place there");
-      for (const d of [a, b, c]) expect(await first(d.id)).toBeUndefined();
-      expect(await refused(a.id)).toEqual({ still: undefined });
-    },
-    T,
-  );
-
-  it(
-    "later ones on two rows are listed once, and one on another row only is not",
-    async () => {
+describe.each([false, true])(
+  "deletions connected through another row, a field group: %s",
+  (together) => {
+    beforeEach(async () => {
+      await setup(together);
       await entity();
       await entity(" there");
-      const a = await forget("amount of 2", "amount of 2 there");
-      const b = await forget("amount of 1", "amount of 1 there");
-      const c = await forget("place of 3", "place of 3 there");
-      await entity(" elsewhere");
-      await forget("amount of 2 elsewhere");
-      expect(await first(a.id)).toEqual([c, b].map((x) => ({ deletion: x.id, expires_at: x.due })));
-    },
-    T,
-  );
-});
+    }, T);
+    const listed = (...ds: { id: string; due: string }[]) =>
+      ds.map((x) => ({ deletion: x.id, expires_at: x.due }));
+
+    it(
+      "one that is on no row of the one cancelled is named too, and can no longer be cancelled",
+      async () => {
+        const d0 = await forget("amount of 2");
+        const d1 = await forget("amount of 1 there", "amount of 3 there");
+        const d2 = await forget("place of 3", "amount of 2 there");
+        const d3 = await forget("amount of 3", "dates of 3 there");
+        expect((await cancel(d1.id)).still_pending).toEqual(listed(d3, d2, d0));
+        for (const d of [d3, d2, d0])
+          expect(await refused(d.id)).toEqual({ kind: "items_restored" });
+      },
+      T,
+    );
+
+    it(
+      "one to cancel before one of those to cancel first is named too",
+      async () => {
+        const d0 = await forget("amount of 1 there");
+        const d1 = await forget("amount of 2 there");
+        const d2 = await forget("amount of 3 there", "amount of 1");
+        const d3 = await forget("place of 3");
+        const d4 = await forget("amount of 3");
+        // Three on each row, and d2 on both: d3 and d4 are on no row of d1 or d0.
+        expect(await first(d2.id)).toEqual(listed(d4, d3));
+        expect(await first(d1.id)).toEqual(listed(d4, d3, d2));
+        expect(await first(d0.id)).toEqual(listed(d4, d3, d2, d1));
+        // In that order all of them go through.
+        for (const d of [d4, d3, d2, d1, d0])
+          expect(await refused(d.id)).toEqual({ still: undefined });
+      },
+      T,
+    );
+
+    it(
+      "three deletions, two on each of two rows: nothing is said",
+      async () => {
+        await plain();
+        await plain(" there");
+        const a = await forget("the amount");
+        const b = await forget("the place", "the amount there");
+        const c = await forget("the place there");
+        for (const d of [a, b, c]) expect(await first(d.id)).toBeUndefined();
+        expect(await refused(a.id)).toEqual({ still: undefined });
+      },
+      T,
+    );
+
+    it(
+      "later ones on two rows are listed once, and one on another row only is not",
+      async () => {
+        await entity();
+        await entity(" there");
+        const a = await forget("amount of 2", "amount of 2 there");
+        const b = await forget("amount of 1", "amount of 1 there");
+        const c = await forget("place of 3", "place of 3 there");
+        await entity(" elsewhere");
+        await forget("amount of 2 elsewhere");
+        expect(await first(a.id)).toEqual(
+          [c, b].map((x) => ({ deletion: x.id, expires_at: x.due })),
+        );
+      },
+      T,
+    );
+  },
+);
