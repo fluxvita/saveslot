@@ -237,6 +237,7 @@ export function renderForOf(principal: Principal, tenant: ServedTenant): RenderF
     scoped: principal.visibility.kind === "scoped",
     schema: tools.some((t) => t.scope === "saveslot.schema"),
     delete: tools.some((t) => t.name === "deletion_apply"),
+    write: tools.some((t) => t.scope === "saveslot.write"),
     artifact: tools.some((t) => t.name === "artifact_get"),
     local: tenant.local === true,
   };

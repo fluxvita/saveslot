@@ -341,6 +341,54 @@ describe("pending (06 §5.1)", () => {
     expect(detail({ rows_affected: 0, derived_changed: [] }).join("\n")).not.toContain("pauses");
   });
 
+  // Each change and the impact as text, as `saveslot slot change` and MCP give them, not as JSON
+  // (#1142).
+  it("a schema change's detail: each change and the impact as text", () => {
+    const text = render(
+      pendingDetail(
+        {
+          ...AWAITING,
+          type: "schema_change",
+          draft: "d_70X6PV5TZ2VJ1N8J",
+          target_sv: 2,
+          changes: [
+            {
+              target: { table: "runs", field: "pace" },
+              change: "drop_field",
+              class: "deterministic",
+              compatible_with_old_writes: false,
+              destructive: true,
+            },
+            {
+              target: { table: "runs", field: "minutes" },
+              from: "duration",
+              change: "rename_field",
+              class: "deterministic",
+              compatible_with_old_writes: false,
+              destructive: false,
+            },
+          ],
+          impact: { rows_affected: 12, derived_changed: [{ table: "weekly", rows: 3 }] },
+        } as never,
+        NOW,
+      ),
+      terminal,
+    );
+    const lines = text.split("\n");
+    expect(lines).toContain(
+      "    「runs」.「pace」: drop_field (deterministic) · writes in the earlier version refused · loses data · waits for confirmation",
+    );
+    // A rename by its name before and after (04-contract-types §5.3 `SchemaChange.from`), as
+    // `saveslot slot change` gives it.
+    expect(lines).toContain(
+      "    「runs」.「duration」 → 「minutes」: rename_field (deterministic) · writes in the earlier version refused · loses no data · waits for confirmation",
+    );
+    expect(lines).toContain(
+      "  impact (an estimate made when the draft was submitted): 12 rows to change; derived values change in weekly 3 rows",
+    );
+    expect(text).not.toContain('{"');
+  });
+
   it("a schema change's detail: a failed migration, and the first value that does not convert", () => {
     const detail = (migration: Record<string, unknown>) =>
       render(

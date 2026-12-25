@@ -387,7 +387,7 @@ export function slotCreated(r: SchemaDraftResult, chosenTimezone: string | undef
 }
 
 /** What a change of a schema targets: the slot, a table, a field of one, or a table's rule. */
-function changeTarget(x: unknown, from?: unknown): Part[] {
+export function changeTarget(x: unknown, from?: unknown): Part[] {
   const g = (x ?? {}) as Record<string, unknown>;
   // A rename's name before (04-contract-types §5.3 `SchemaChange.from`): "old → new".
   const was = typeof from === "string" ? untrusted(from) : undefined;
