@@ -174,9 +174,10 @@ export function judgeTakeCandidate(
 
 /**
  * What cuts a stretch the take lands on, where an end of it is no end of the items it carries: the
- * writes in effect before the take, on the field or on existence, with the point as an end. In a
- * replay the take lands only on what is covered by one or left by one (`landing`), so its day is
- * that write's (09 §3.5). As written, the take is on the candidates' own stretches: nothing.
+ * writes in effect before the take, on the field or on existence (for a revoke, on any field: one
+ * covers it), with the point as an end. In a replay the take lands only on what is covered by one or
+ * left by one (`landing`), so its day is that write's (09 §3.5). As written, the take is on the
+ * candidates' own stretches: nothing.
  */
 function cutsOf(
   state: RowState,
@@ -200,7 +201,7 @@ function cutsOf(
         (x) =>
           state.sees(x, cur) &&
           x.status === "applied" &&
-          (x.target === target || x.target === "existence") &&
+          (target === "existence" || x.target === target || x.target === "existence") &&
           bounds(x.valid, p as NonNullable<typeof p>),
       ),
     )
