@@ -1390,3 +1390,87 @@ it(
   },
   T,
 );
+
+it(
+  "a linked table whose event time is a moment: the same rows a minute later are not modified, unless the provider leaves something out",
+  async () => {
+    let filtered: Extract<LinkedReadAnswer, { outcome: "rows" }>["filtered"] = [];
+    const pulse: LinkedProvider = {
+      ...unsupportedProvider(),
+      resolve: async () => ({
+        outcome: "resolved",
+        resolution: {
+          fields: [
+            { name: "at", type: "zoned_datetime", description: "the moment" },
+            { name: "bpm", type: "integer", description: "beats a minute" },
+          ],
+          time: { type: "event", field: "at" },
+          structure_version: "1",
+        },
+      }),
+      read: async () => ({
+        outcome: "rows",
+        rows: [{ at: "2026-12-12T08:00:00Z", bpm: "61" }],
+        filtered,
+      }),
+    };
+    const linked = linkedProviders({ channels: pulse });
+    const slot = (
+      (await schemaDraft(
+        t.store,
+        localUserContext(t, { now: NOW }),
+        {
+          document: {
+            slot: "pulse",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "beats",
+                kind: "linked",
+                description: "heart rate, from the watch",
+                link: { provider: "channels", target: "watch/beats" },
+              },
+            ],
+          },
+        } as never,
+        { linked },
+      )) as unknown as { slot_id: string }
+    ).slot_id;
+    const id = `ar_${"8".repeat(16)}`;
+    await put(id, slot, {
+      spec_version: 1,
+      title: "Pulse",
+      queries: { beats: { sql: "SELECT at, bpm FROM beats" } },
+      blocks: [{ id: "l", type: "list", query: "beats", column: "bpm" }],
+    });
+    const later = (ms: number) => new Date(Date.parse(NOW) + ms).toISOString();
+    for (const as of ["user", "connection"] as const) {
+      const check = async (now: string, etag?: string) =>
+        (await artifactEvaluate(
+          call(
+            { artifact: id, ...(etag !== undefined ? { if_none_match: etag } : {}) },
+            { as, now, tenant: { ...served(), linked } },
+          ),
+        )) as Loose;
+      filtered = [];
+      const first = await check(NOW);
+      expect(first.queries.beats.rows).toHaveLength(1);
+      const again = await check(later(60_000));
+      // The range did move: the two instants are told apart only by it.
+      expect(again.queries.beats.linked[0].range).not.toEqual(first.queries.beats.linked[0].range);
+      expect(again.etag).toBe(first.etag);
+      expect(await check(later(60_000), first.etag)).toEqual({
+        not_modified: true,
+        etag: first.etag,
+      });
+      filtered = [
+        { from: "2026-12-08T00:00:00Z", to: "2026-12-09T00:00:00Z", reason: "Missing sample" },
+      ];
+      const less = await check(later(60_000), first.etag);
+      expect(less.queries.beats.linked[0].filtered).toHaveLength(1);
+      expect(less.etag).not.toBe(first.etag);
+    }
+  },
+  T,
+);

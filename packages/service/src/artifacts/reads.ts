@@ -624,13 +624,32 @@ async function positionOf(c: ArtifactCall, found: Seen, spec: ArtifactSpec): Pro
 const localDay = (at: string, timezone: string): string =>
   new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(at));
 
-/** The etag from the result: a connection's always (12-artifacts/03-evaluation §7). */
+/**
+ * A query's outcome without the ranges read from linked tables, for the `etag`: a range ends at the
+ * instant of the read where a table's event time is a moment, so that with it no two evaluations
+ * would be the same. What the provider left out (`filtered`) stays.
+ */
+const withoutRanges = (q: QueryOutcome): QueryOutcome =>
+  q.status !== "ok" || q.linked === undefined
+    ? q
+    : { ...q, linked: q.linked.map(({ range: _, ...rest }) => rest) };
+
+/**
+ * The etag from the result, but for the ranges read from linked tables: a connection's always
+ * (12-artifacts/03-evaluation §7).
+ */
 const resultEtag = (
   c: ArtifactCall,
   id: string,
   rev: number,
   queries: Record<string, QueryOutcome>,
-) => keyedHash(c.cursors.derive(ETAG_PURPOSE), ["result", id, rev, queries]);
+) =>
+  keyedHash(c.cursors.derive(ETAG_PURPOSE), [
+    "result",
+    id,
+    rev,
+    Object.fromEntries(Object.entries(queries).map(([name, q]) => [name, withoutRanges(q)])),
+  ]);
 
 /**
  * How the slot stands once an evaluation of `found` ran, against how `found` read it before:
