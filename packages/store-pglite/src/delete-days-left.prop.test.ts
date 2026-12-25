@@ -210,11 +210,6 @@ const DAY_KINDS: readonly (readonly [RegExp, "said" | "named" | "chain"])[] = [
   [/^write\.base span\//, "chain"],
   [/^deletion\.(confirmed|cancelled) restated\/\d+$/, "chain"],
 ];
-/**
- * Set aside until they are followed too (#1559): these name what gives their ends directly, so a
- * day two contributions away can stay in them. Neither looked at nor counted as left.
- */
-const NOT_YET = /^(item\.\w+ (?:scope_valid|proposed)|deletion\.\w+ restated)\b/;
 /** The kinds of block, as counted, whose days are another write's. */
 const KINDS = [
   "write.base ack",
@@ -223,8 +218,14 @@ const KINDS = [
   "item.created current",
   "item.created impact",
   "item.created previous",
+  "item.created proposed",
+  "item.created scope_valid",
+  "item.merged scope_valid",
+  "item.refreshed scope_valid",
   "deletion.confirmed results",
+  "deletion.confirmed restated",
   "deletion.cancelled results",
+  "deletion.cancelled restated",
 ];
 /** Those of them the fixed samples leave with the day of a deleted write until it is carried out. */
 const KEPT = [
@@ -232,7 +233,9 @@ const KEPT = [
   ...["item.created", "item.merged", "item.refreshed"].flatMap((e) =>
     ["current", "impact", "previous"].map((b) => `${e} ${b}`),
   ),
+  "item.refreshed scope_valid",
   "deletion.confirmed results",
+  "deletion.confirmed restated",
 ];
 const reset = () => {
   for (const x of [kept, checked]) for (const k of Object.keys(x)) delete x[k];
@@ -278,7 +281,7 @@ async function eachDayNamed(written: readonly { days: readonly string[]; seq: nu
         const at = `${b.type} ${b.path}`;
         const how = DAY_KINDS.find(([re]) => re.test(at))?.[1];
         expect(how, `a kind of block with a day, not in the list: ${at}`).toBeDefined();
-        if (how === "said" || NOT_YET.test(at)) continue;
+        if (how === "said") continue;
         const byWrite = (r: string) => opOf.get(Number(r.split("/")[0])) === w.seq;
         // The write's own interval, as written or restated.
         const own = how === "chain" && /^span\//.test(b.path) ? `${Number(b.seq)}` : undefined;
@@ -413,12 +416,10 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
   const file = lines.join("\n");
   for (const i of out) {
     const days = written[i]?.days ?? [];
-    const blocks = await blocksWith(days);
-    const aside = blocks.some((b) => NOT_YET.test(b));
     expect({
       deleted: i,
-      blocks: blocks.filter((b) => !NOT_YET.test(b)),
-      exported: aside ? [] : days.filter((d) => file.includes(d)),
+      blocks: await blocksWith(days),
+      exported: days.filter((d) => file.includes(d)),
     }).toEqual({ deleted: i, blocks: [], exported: [] });
   }
   await scratch.reset();

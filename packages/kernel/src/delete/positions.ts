@@ -172,6 +172,8 @@ let oldPlan = false;
 export function oldPlanForTests(on: boolean): void {
   oldPlan = on;
 }
+/** Whether the switch above is on: the plan's own compatibility leaves the same entries out. */
+export const oldPlanNow = (): boolean => oldPlan;
 
 const SOURCE_PATHS = new Set(["text", "file", "request", "stated_at"]);
 const HEAD_IDS = new Set(["task", "request_key", "idempotency"]);
