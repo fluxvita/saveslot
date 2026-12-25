@@ -134,10 +134,13 @@ export {
   judgeStateFromLog,
   type LoggedEvent,
 } from "./write/log.fixture.ts";
-// A compiled table's shape, for tests that read a row's state back from the log.
+// A compiled table's shape, for tests that read a row's state back from the log. The message of the
+// refusal on a row a deletion touched whose items differ from the source table (store-pglite
+// `expectNoGuard`, delete-op.test).
 export {
   loadRow,
   proposalOwnDepsOnlyForTests,
+  ROW_AS_READ_DIFFERS,
   type WriteInput,
   writeInTx,
 } from "./write/pipeline.ts";

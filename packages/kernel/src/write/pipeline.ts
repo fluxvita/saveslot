@@ -1564,6 +1564,14 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
 }
 
 /**
+ * The message of `heldToSource`'s refusal. Its `detail` is shared with other `not_implemented`
+ * refusals, so tests tell this one by the message; kept in one place so a rewording moves them too.
+ * Exported for tests only (`testing.fixture.ts`), not from the package's index.
+ */
+export const ROW_AS_READ_DIFFERS =
+  "the row as read differs from what the source table holds for it: judging it is not implemented, and reading it again does not change that";
+
+/**
  * A row a deletion touched, as read (`state`, before the request's own operations): its items in
  * effect (event, target, index, status, and on a state table the interval) are the ones the source
  * table holds for it, as `apply` reads them (apply/row-items.ts). They are by construction; where
@@ -1601,11 +1609,11 @@ async function heldToSource(
     tx,
     asWritten.map((e) => e.header.seq as number),
   );
-  throw new WriteError(
-    "internal",
-    "the row as read differs from what the source table holds for it: judging it is not implemented, and reading it again does not change that",
-    { reason: "not_implemented", ...(executed ? { kind: "executed_deletion_on_row" } : {}), param },
-  );
+  throw new WriteError("internal", ROW_AS_READ_DIFFERS, {
+    reason: "not_implemented",
+    ...(executed ? { kind: "executed_deletion_on_row" } : {}),
+    param,
+  });
 }
 
 /**
