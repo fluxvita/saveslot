@@ -870,6 +870,74 @@ describe("a deletion over the budget", () => {
     expect(out["omitted"]).toEqual(expect.arrayContaining(["lists"]));
   });
 
+  it("a receipt cut for its derived values says derived, not lists, and counts the rest", () => {
+    const derived = Array.from({ length: 60 }, (_, i) => ({
+      table: "lunches_by_day",
+      key: { day: `2026-11-${String((i % 28) + 1).padStart(2, "0")}`, n: i },
+      field: "total",
+      before: { value: String(100 + i), unit: "CNY" },
+      after: { value: String(90 + i), unit: "CNY" },
+    }));
+    const big = {
+      ...RECEIPT,
+      totals: { ...(RECEIPT["totals"] as R), derived: derived.length },
+      derived,
+      derived_total: derived.length,
+    };
+    const budget = sizeOfText(renderResult("deletion_apply", big)) - 500;
+    const out = budgetFor("deletion_apply", budget).finish(big);
+    const text = renderResult("deletion_apply", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect(out["omitted"]).toEqual(["rows", "derived"]);
+    expect(out["derived"]).toEqual(derived.slice(0, 3));
+    expect(out["derived_total"]).toBe(60);
+    expect(text).toContain("57 more derived changes are not listed in this receipt.");
+  });
+
+  it("a receipt keeps whole the lists the contract gives no total: boards, cleared keys, what is not deleted", () => {
+    const boards = Array.from({ length: 60 }, (_, i) => ({
+      id: `ar_${String(i).padStart(16, "0")}`,
+      title: `Board ${i}`,
+    }));
+    const cleared = Array.from({ length: 12 }, (_, i) => ({
+      table: `lunches_by_${i}`,
+      count: i + 1,
+    }));
+    // Large enough that the rows must be cut too.
+    const rows = many(RECEIPT["rows"] as R[], 400);
+    const big = {
+      ...RECEIPT,
+      rows,
+      rows_total: rows.length,
+      affected_artifacts: boards,
+      group_keys_cleared: cleared,
+    };
+    const budget = 12_000;
+    expect(sizeOfText(renderResult("deletion_apply", big))).toBeGreaterThan(budget);
+    const out = budgetFor("deletion_apply", budget).finish(big);
+    const text = renderResult("deletion_apply", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect(out["omitted"]).toEqual(["rows"]);
+    expect(out["affected_artifacts"]).toEqual(boards);
+    expect(out["group_keys_cleared"]).toEqual(cleared);
+    expect(out["not_deleted"]).toEqual(RECEIPT["not_deleted"]);
+    for (const k of ["affected_artifacts_total", "group_keys_cleared_total", "not_deleted_total"]) {
+      expect(out).not.toHaveProperty(k);
+    }
+    for (const b of boards) expect(text).toContain(b.id);
+  });
+
+  it("a receipt cut for its warnings says lists and adds no warnings_total, which the contract does not give", () => {
+    const warnings = Array.from({ length: 60 }, (_, i) => ({ code: "ver_fallback", op: i }));
+    const big = { ...RECEIPT, warnings };
+    const budget = sizeOfText(renderResult("deletion_apply", big)) - 200;
+    const out = budgetFor("deletion_apply", budget).finish(big);
+    expect(sizeOfText(renderResult("deletion_apply", out))).toBeLessThanOrEqual(budget);
+    expect(out["omitted"]).toEqual(expect.arrayContaining(["lists"]));
+    expect((out["warnings"] as unknown[]).length).toBeLessThan(60);
+    expect(out).not.toHaveProperty("warnings_total");
+  });
+
   it("a repeated receipt says it was shortened only when the budget shortened it", () => {
     const REPEATED = "does not give the rows' details";
     const ALSO = "it was also shortened to fit";
