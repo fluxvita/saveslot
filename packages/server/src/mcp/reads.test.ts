@@ -161,7 +161,7 @@ describe("reads as text: what the samples do not show", () => {
     const cut = { ...base, truncated: { shown: 2 } };
     // Cut at the budget: said why.
     expect(text("record_sql", cut)).toContain(
-      "Showing the first 2 rows (cut at the result limit of 36000 bytes); there are more. Add conditions or aggregate (max_rows is at most 1,000); for the latest first, ORDER BY the date DESC with a condition on it.",
+      "Showing the first 2 rows (cut at the result limit of 36000 bytes); there are more. Add conditions or aggregate (max_rows is at most 1,000); for the latest first, ORDER BY a time column DESC with a condition on it.",
     );
     // With one, the total.
     const counted = text("record_sql", { ...more, total: 5 });
