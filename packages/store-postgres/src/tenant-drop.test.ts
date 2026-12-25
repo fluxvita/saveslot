@@ -29,6 +29,14 @@ describe("the databases a whole tenant's deletion drops", () => {
     ).toEqual(["t1_reconcile", "t1", `t1_${IMPORT}_reconcile`, `t1_${IMPORT}`]);
   });
 
+  it("have the scratch one of the tenant's own name also where the directory names a staging one alone", () => {
+    expect(tenantDatabases({ tenantDatabase: "t1", database: `t1_${IMPORT}` })).toEqual([
+      "t1_reconcile",
+      `t1_${IMPORT}_reconcile`,
+      `t1_${IMPORT}`,
+    ]);
+  });
+
   it("refuses any other name, nothing dropped", () => {
     for (const o of [
       { tenantDatabase: "t1", database: "t2" },

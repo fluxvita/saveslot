@@ -35,7 +35,9 @@ export interface TenantDrop {
 
 /**
  * The databases a whole tenant's deletion drops, in order: the staging database and its scratch
- * one, then the database the directory names and its scratch one. Each must be the tenant's own
+ * one, then the database the directory names and its scratch one; and the scratch one of the tenant's
+ * own name, which a replay comparison is made under whatever database the directory names since (an
+ * import's swap can leave the staging one there, and nothing else naming the first). Each must be the tenant's own
  * name or a staging database of its shape (an import's swap exchanges the two); else refused
  * (`discard_refused`), nothing dropped.
  */
@@ -55,6 +57,8 @@ export function tenantDatabases(o: TenantDrop): readonly string[] {
   for (const n of o.staging === undefined ? [o.database] : [o.staging, o.database]) {
     out.push(`${n}${SCRATCH_SUFFIX}`, n);
   }
+  const scratch = `${o.tenantDatabase}${SCRATCH_SUFFIX}`;
+  if (!out.includes(scratch)) out.unshift(scratch);
   // A scratch name past PostgreSQL's 63 bytes is no database there can be.
   return out.filter((n) => DATABASE_NAME.test(n));
 }
