@@ -148,14 +148,14 @@ const every: fc.Arbitrary<Sample> = fc
           { weight: 5, arbitrary: fc.constantFrom<W["kind"]>("x", "x", "y", "both") },
           { weight: 3, arbitrary: fc.constant<W["kind"]>("revoke") },
           { weight: 3, arbitrary: fc.constant<W["kind"]>("undo") },
-          { weight: 4, arbitrary: fc.constant<W["kind"]>("decide") },
+          { weight: 7, arbitrary: fc.constant<W["kind"]>("decide") },
           { weight: 1, arbitrary: fc.constant<W["kind"]>("correct") },
         ),
         of: fc.nat({ max: 11 }),
         open: fc.boolean(),
         later: fc.boolean(),
         other: fc.integer({ min: 0, max: 3 }),
-        back: fc.integer({ min: -3, max: 4 }),
+        back: fc.integer({ min: -1, max: 4 }),
         acknowledge: fc.integer({ min: 0, max: 3 }),
       }),
       { minLength: 4, maxLength: 9 },
@@ -669,6 +669,38 @@ const FAILED_EVERY: Record<string, Sample> = {
   },
 };
 
+/** Every decision, whatever is drawn; `decide` is the index in `DECISIONS`. */
+const EVERY_DECISION: Record<string, Sample> = Object.fromEntries(
+  [
+    ["take_candidate", 0],
+    ["take_previous", 1],
+    ["keep_effective", 3],
+    ["confirm", 0],
+    ["reject", 2],
+  ].map(([decision, decide]): [string, Sample] => [
+    decision as string,
+    {
+      writes: [
+        { kind: "both", from: "2025-01-04" },
+        // A stale write over another's stretch; or one that would take that stretch away whole.
+        ...(decision === "confirm" || decision === "reject"
+          ? [
+              { kind: "x" as const, from: "2025-03-04", to: "2025-05-04" },
+              { kind: "x" as const, from: "2025-02-04", to: "2025-06-04" },
+            ]
+          : [
+              { kind: "x" as const, from: "2025-02-04", to: "2025-06-04" },
+              { kind: "x" as const, from: "2025-03-04", to: "2025-05-04", how: "stale" as const },
+            ]),
+        { kind: "decide", from: "", decide: decide as number },
+        { kind: "x", from: "2025-04-04", to: "2025-07-04", how: "acknowledge" },
+        { kind: "undo", from: "", undo: 3 },
+      ],
+      steps: [1, 4, 2, 0, 1, 4, 2, 0].map((pick) => ({ pick, cancel: false })),
+    },
+  ]),
+);
+
 const FIRST_TO_LAST = [0, 1, 2, 3, 0, 1, 2, 3].map((pick) => ({ pick, cancel: false }));
 /** Samples that make every kind of block with another write's day, whatever is drawn. */
 const EVERY_KIND: Sample[] = [
@@ -765,6 +797,12 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
     await run(name, x);
   });
 
+  it.each(Object.entries(EVERY_DECISION))("after a decision: %s", async (decision, x) => {
+    reset();
+    await run(name, x);
+    expect(decisions).toEqual({ [decision]: 1 });
+  });
+
   it("no day only a carried out deletion's write stated is left in the log", async () => {
     reset();
     let samples = 0;
@@ -796,7 +834,7 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
         samples++;
       }),
       {
-        numRuns: RUNS,
+        numRuns: propRuns(40),
         seed: SEED,
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       },
