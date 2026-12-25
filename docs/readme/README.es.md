@@ -47,6 +47,8 @@ Usa ChatGPT, Claude y tus herramientas de IA favoritas para gestionar clientes, 
 
 ### Opción 1 · CLI local-first (PGlite embebido)
 
+> **Requisitos:** macOS o Linux (glibc; musl/Alpine aún no es compatible) con Node `>=24.22.1 <25` o `>=26.12.1`. Para modo servidor, otros hosts, scripts sin terminal o instalación desde el código fuente, consulta [`docs/guide/11-deployment.md`](../guide/11-deployment.md) y [`docs/spec/06-cli.md`](../spec/06-cli.md) §3 (que también cubre `EACCES` con `npm install -g` en Linux).
+
 ```sh
 npm install -g @fluxvita/saveslot
 saveslot setup      # elige la plantilla running; conecta agentes locales como Claude Code y Codex
@@ -56,9 +58,7 @@ Luego dile a tu agente:
 
 > Hoy corrí 5 km en 28 minutos, se sintió ligero.
 
-Si el agente pide permiso para usar las herramientas de saveslot, acéptalo. La carrera queda guardada como una fila estructurada con tus palabras exactas como evidencia: pregúntale a cualquier otro agente conectado o ejecuta `saveslot query health.runs`.
-
-> **Requisitos:** macOS o Linux (glibc; musl/Alpine aún no es compatible) con Node `>=24.22.1 <25` o `>=26.12.1`. Para modo servidor, otros hosts, scripts sin terminal o instalación desde el código fuente, consulta [`docs/guide/11-deployment.md`](../guide/11-deployment.md) y [`docs/spec/06-cli.md`](../spec/06-cli.md) §3 (que también cubre `EACCES` con `npm install -g` en Linux).
+Si el agente pide permiso para usar las herramientas de saveslot, acéptalo. La carrera queda guardada como una fila estructurada con tus palabras exactas como evidencia: pregúntale a cualquier otro agente conectado o ejecuta `saveslot record read health.runs`. Para ver las palabras de las que salió una fila, ejecuta `saveslot history show health.runs <ID de fila> --sources`.
 
 ### Opción 2 · SaveSlot Cloud (modo servidor alojado)
 

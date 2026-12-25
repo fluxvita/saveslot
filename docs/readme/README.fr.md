@@ -47,6 +47,8 @@ Utilisez ChatGPT, Claude et vos outils IA préférés pour gérer des clients, s
 
 ### Option 1 · CLI local-first (PGlite embarqué)
 
+> **Prérequis :** macOS ou Linux (glibc ; musl/Alpine n'est pas encore pris en charge) avec Node `>=24.22.1 <25` ou `>=26.12.1`. Pour le mode serveur, d'autres hôtes, les scripts sans terminal ou l'installation depuis les sources, voir [`docs/guide/11-deployment.md`](../guide/11-deployment.md) et [`docs/spec/06-cli.md`](../spec/06-cli.md) §3 (qui couvre aussi `EACCES` lors de `npm install -g` sous Linux).
+
 ```sh
 npm install -g @fluxvita/saveslot
 saveslot setup      # choisit le modèle running ; connecte les agents locaux tels que Claude Code et Codex
@@ -56,9 +58,7 @@ Dites ensuite à votre agent :
 
 > J'ai couru 5 km ce matin en 28 minutes, très tranquille.
 
-Si votre agent demande l'autorisation d'utiliser les outils saveslot, acceptez. La course est enregistrée sous forme de ligne structurée avec vos mots exacts comme preuve — demandez-la à tout autre agent connecté, ou exécutez `saveslot query health.runs`.
-
-> **Prérequis :** macOS ou Linux (glibc ; musl/Alpine n'est pas encore pris en charge) avec Node `>=24.22.1 <25` ou `>=26.12.1`. Pour le mode serveur, d'autres hôtes, les scripts sans terminal ou l'installation depuis les sources, voir [`docs/guide/11-deployment.md`](../guide/11-deployment.md) et [`docs/spec/06-cli.md`](../spec/06-cli.md) §3 (qui couvre aussi `EACCES` lors de `npm install -g` sous Linux).
+Si votre agent demande l'autorisation d'utiliser les outils saveslot, acceptez. La course est enregistrée sous forme de ligne structurée avec vos mots exacts comme preuve — demandez-la à tout autre agent connecté, ou exécutez `saveslot record read health.runs`. Pour voir les mots dont une ligne est issue, exécutez `saveslot history show health.runs <ID de ligne> --sources`.
 
 ### Option 2 · SaveSlot Cloud (mode serveur hébergé)
 

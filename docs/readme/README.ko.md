@@ -47,6 +47,8 @@ ChatGPT, Claude 등 즐겨 쓰는 AI 도구와 대화하는 것만으로 고객 
 
 ### 방법 1 · 로컬 우선 CLI (내장 PGlite)
 
+> **요구 사항:** macOS 또는 glibc 기반 Linux(Alpine 등 musl 배포판 미지원), Node `>=24.22.1 <25` 또는 `>=26.12.1`. 서버 모드, 기타 호스트, 헤드리스 스크립트, 소스 설치는 [`docs/guide/11-deployment.md`](../guide/11-deployment.md) 및 [`docs/spec/06-cli.md`](../spec/06-cli.md) §3(Linux에서 `npm install -g` 시 `EACCES` 해결 포함)을 참고하세요.
+
 ```sh
 npm install -g @fluxvita/saveslot
 saveslot setup      # running 템플릿을 선택하고 Claude Code, Codex 등 로컬 에이전트를 자동 연결
@@ -56,9 +58,7 @@ saveslot setup      # running 템플릿을 선택하고 Claude Code, Codex 등 �
 
 > 오늘 아침 5km를 28분에 뛰었어. 꽤 가벼웠음.
 
-도구 사용 권한을 허용하면 원문이 증거로 첨부된 구조화 행이 저장됩니다. 연결된 어떤 에이전트에게 물어도 답할 수 있고, `saveslot query health.runs`로 직접 조회할 수도 있습니다.
-
-> **요구 사항:** macOS 또는 glibc 기반 Linux(Alpine 등 musl 배포판 미지원), Node `>=24.22.1 <25` 또는 `>=26.12.1`. 서버 모드, 기타 호스트, 헤드리스 스크립트, 소스 설치는 [`docs/guide/11-deployment.md`](../guide/11-deployment.md) 및 [`docs/spec/06-cli.md`](../spec/06-cli.md) §3(Linux에서 `npm install -g` 시 `EACCES` 해결 포함)을 참고하세요.
+도구 사용 권한을 허용하면 원문이 증거로 첨부된 구조화 행이 저장됩니다. 연결된 어떤 에이전트에게 물어도 답할 수 있고, `saveslot record read health.runs`로 직접 조회할 수도 있습니다. 어떤 행의 근거가 된 원문은 `saveslot history show health.runs <행 ID> --sources`로 볼 수 있습니다.
 
 ### 방법 2 · SaveSlot Cloud (호스팅 서버 모드)
 

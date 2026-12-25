@@ -47,6 +47,8 @@
 
 ### 方式一 · 本机优先 CLI（嵌入式 PGlite）
 
+> **环境要求：** macOS 或使用 glibc 的 Linux（暂不支持 Alpine 等 musl 发行版），Node `>=24.22.1 <25` 或 `>=26.12.1`。服务器模式、其他宿主、无终端脚本或从源码安装，见 [`docs/zh-CN/guide/11-deployment.md`](../zh-CN/guide/11-deployment.md) 与 [`docs/zh-CN/spec/06-cli.md`](../zh-CN/spec/06-cli.md) 第 3 节（Linux 上 `npm install -g` 报 `EACCES` 也在那里）。
+
 ```sh
 npm install -g @fluxvita/saveslot
 saveslot setup      # 模板选 running；自动接入本机找到的 Agent，如 Claude Code 与 Codex
@@ -56,9 +58,7 @@ saveslot setup      # 模板选 running；自动接入本机找到的 Agent，�
 
 > 今天早上跑了 5 公里，28 分钟，挺轻松。
 
-如果 Agent 询问是否允许使用 saveslot 的工具，选允许。这条跑步记录就以结构化行存入数据库，并附上你的原话作为证据——问任何一个接入的 Agent 都能答，或直接运行 `saveslot query health.runs`。
-
-> **环境要求：** macOS 或使用 glibc 的 Linux（暂不支持 Alpine 等 musl 发行版），Node `>=24.22.1 <25` 或 `>=26.12.1`。服务器模式、其他宿主、无终端脚本或从源码安装，见 [`docs/zh-CN/guide/11-deployment.md`](../zh-CN/guide/11-deployment.md) 与 [`docs/zh-CN/spec/06-cli.md`](../zh-CN/spec/06-cli.md) 第 3 节（Linux 上 `npm install -g` 报 `EACCES` 也在那里）。
+如果 Agent 询问是否允许使用 saveslot 的工具，选允许。这条跑步记录就以结构化行存入数据库，并附上你的原话作为证据——问任何一个接入的 Agent 都能答，或直接运行 `saveslot record read health.runs`。要看某一行依据的原话，运行 `saveslot history show health.runs <行 ID> --sources`。
 
 ### 方式二 · SaveSlot Cloud（云端托管服务器模式）
 
