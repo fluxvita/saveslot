@@ -658,6 +658,9 @@ export function ArtifactDetailPage({
   const specDesc = typeof data.spec["description"] === "string" ? data.spec["description"] : "";
 
   const openDrawer = (kind: DrawerKind) => {
+    // From an item of the menu, which goes: the menu's button is what the focus goes back to.
+    if (menuRef.current?.contains(document.activeElement))
+      menuRef.current.querySelector("button")?.focus();
     setMenuOpen(false);
     setDrawerData(data);
     setDrawer(kind);

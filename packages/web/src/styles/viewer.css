@@ -771,14 +771,32 @@ textarea {
 /* Controls Strip (Params + Freshness) */
 
 /* Drawers & Modals */
+/* A modal `<dialog>` (Overlay.tsx) as wide and high as the page: what the browser gives it is undone. */
 .wv-overlay {
   position: fixed;
   inset: 0;
   z-index: 60;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
   background: rgba(10, 12, 18, 0.42);
   backdrop-filter: blur(2px);
-  display: flex;
   justify-content: flex-end;
+}
+
+/* Laid out only while it is open: WebKit does not move the focus into a dialog shown before that. */
+.wv-overlay[open] {
+  display: flex;
+}
+
+/* It dims the page itself. */
+.wv-overlay::backdrop {
+  background: none;
 }
 
 .wv-overlay-center {

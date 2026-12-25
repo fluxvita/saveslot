@@ -9,6 +9,7 @@ import { type WebClient, WebError } from "../client.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatTargetLabel } from "../record-format.ts";
 import { pendingItemPath } from "../routes.ts";
+import { Overlay } from "./Overlay.tsx";
 import { PrivacyDeletionModal } from "./PrivacyDeletionModal.tsx";
 
 export function SourceDrawer({
@@ -71,14 +72,6 @@ export function SourceDrawer({
     return () => controller.abort();
   }, [client, onUnauthorized, reloadTick, sourceId]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !deletionModalOpen) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deletionModalOpen, onClose]);
-
   const handlePendingClick = (e: MouseEvent<HTMLAnchorElement>, itemId: string) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -95,18 +88,7 @@ export function SourceDrawer({
   );
 
   const drawerNode = (
-    <div
-      className="wv-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label={s.sourceDrawerTitle}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-    >
+    <Overlay label={s.sourceDrawerTitle} onEscape={onClose} onBackdrop={onClose}>
       <div className="wv-drawer">
         <header className="wv-drawer-head">
           <div>
@@ -300,7 +282,7 @@ export function SourceDrawer({
           onUnauthorized={onUnauthorized}
         />
       )}
-    </div>
+    </Overlay>
   );
 
   return typeof document !== "undefined" ? createPortal(drawerNode, document.body) : drawerNode;

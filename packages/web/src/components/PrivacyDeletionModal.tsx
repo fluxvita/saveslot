@@ -28,6 +28,7 @@ import {
 import { formatTargetLabel } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
+import { Overlay } from "./Overlay.tsx";
 
 const INITIAL_VISIBLE_ROWS = 50;
 
@@ -490,14 +491,6 @@ export function PrivacyDeletionModal({
     };
   }, [loadPreview]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
   // What Confirm was answered is beside the buttons; bring it into view and move the focus to it.
   useEffect(() => {
     if (refusals === 0) return;
@@ -731,18 +724,7 @@ export function PrivacyDeletionModal({
   );
 
   const modalNode = (
-    <div
-      className="wv-overlay wv-overlay-center"
-      role="dialog"
-      aria-modal="true"
-      aria-label={s.privacyDeleteTitle}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-    >
+    <Overlay label={s.privacyDeleteTitle} centered onEscape={onClose} onBackdrop={onClose}>
       <div className="wv-modal wv-modal-wide">
         <div className="wv-drawer-head">
           <h2>{receipt !== null ? s.privacyDeleteReceiptTitle : s.privacyDeleteTitle}</h2>
@@ -871,7 +853,7 @@ export function PrivacyDeletionModal({
           </div>
         )}
       </div>
-    </div>
+    </Overlay>
   );
 
   return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
