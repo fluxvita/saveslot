@@ -8,8 +8,7 @@
 // - The version table: every cell of the old version's version table, closed or open, carried with
 //   its value converted; cells of a dropped field are not carried; `rec_from`, `rec_to`, the source,
 //   `intent`, `revoked` and `no_value` stay as they are. The history is in the new version's shape
-//   (a premise check reads it). A read as of a moment before the switch is for the retired table
-//   (schema-change-p4.md §3), which is not open yet: it answers `not_in_this_version`.
+//   (a premise check reads it). A read as of a moment before the switch reads the retired table.
 // - The business table: settled for the new definition from the row's items in effect, each
 //   converted from the version it was written in, with the switch's constant `backfill` items as
 //   the event records them. The settled cells are held to the converted open cells: the same cells

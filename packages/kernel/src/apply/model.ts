@@ -174,6 +174,16 @@ export interface PremiseStateChange {
   readonly since: Seq | null;
 }
 
+/** A physical table of a base table (its business table's name), as a tombstone clears it. */
+export interface PhysicalTable {
+  readonly name: string;
+  readonly timeless: boolean;
+  /** A state table: its business table is by `entity_id`, not `row_id`. */
+  readonly state: boolean;
+  /** The `schema.switched` that built the next one: the table is written to no more since. */
+  readonly retired?: Seq;
+}
+
 /** One change to the materialized state. */
 export type Change =
   | { readonly kind: "principal_insert"; readonly row: PrincipalRow }
@@ -417,7 +427,7 @@ export type Change =
       readonly o: Seq;
       readonly c: Seq;
       /** The physical tables (business table names), each with whether it is timeless. */
-      readonly physical: readonly { readonly name: string; readonly timeless: boolean }[];
+      readonly physical: readonly PhysicalTable[];
     }
   /**
    * A slot frozen by a whole-slot deletion's confirmation (`slots.frozen_by`); nothing when the

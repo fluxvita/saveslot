@@ -23,8 +23,8 @@
 //   4a. an index only cancelled deletions gave (§3.5 rule 1): once a block that gave it an interval
 //      is listed, the blocks resting on it, by `deps` or a carried item, are listed with it, to no
 //      new block; nothing is restated for it;
-//   6. what becomes invalid with them (§5.9 «those that become invalid as a consequence»): not worked out here yet, given by the
-//      caller (`invalidated`) until the rule is set;
+//   6. what becomes invalid with them (§5.9 «those that become invalid as a consequence»), worked
+//      out by the caller (`invalidated`): the checksums of the switches that rebuilt a table since;
 //   7. the event's own `summary`.
 // Blocks of the deletion event itself are never listed besides its `summary`: what it gives
 // is what holds after it. Blocks removed by a tombstone are not listed; blocks another pending
