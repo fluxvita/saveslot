@@ -49,6 +49,7 @@ import {
   readTail,
   reconcileLog,
   resolve as resolveOp,
+  schemaDraft,
   WriteError,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
@@ -79,6 +80,7 @@ import {
   bySourceOfOp,
   CHANGES,
   COMPILED,
+  cellsTable,
   citedOf,
   DUE,
   ENTITY,
@@ -480,9 +482,9 @@ async function forcedWholeOf(
  * timeless table revoked before it and after it (apply settles its values from the sources table).
  */
 async function criterionHolds(store: PgliteTenantStore, isState: boolean, seq: number) {
-  const table = isState ? "t_t2_v1__ver" : "t_t1_v1__ver";
   const id = isState ? ENTITY : ROW;
   await store.read(async (tx) => {
+    const table = await cellsTable(tx, isState);
     const listed = (
       await tx.query<{ body: string }>(
         `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
@@ -952,7 +954,7 @@ function giversOf(tx: ReadTx, day: string | null) {
         `SELECT field_id, src_event, src_field, src_k, revoked, rec_from, $2::bigint AS read_at,
                   valid_from::text AS vf, valid_to::text AS vt,
                   ${day === null ? "valid_to IS NULL" : "valid_to::text = $3"} AS at_to
-           FROM t_t2_v1__ver
+           FROM ${await cellsTable(tx, true)}
            WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)
              AND ${day === null ? "valid_to IS NULL" : "(valid_from::text = $3 OR valid_to::text = $3)"}`,
         day === null ? [ENTITY, at] : [ENTITY, at, day],
@@ -1108,7 +1110,10 @@ async function presenceReplays(store: PgliteTenantStore, seen: { presenceChecked
     exists = !(star !== undefined && !Array.isArray(star) && !("after" in star));
   }
   const open = await store.read(async (tx) =>
-    tx.query("SELECT 1 FROM t_t1_v1__ver WHERE row_id = $1 AND rec_to IS NULL LIMIT 1", [ROW]),
+    tx.query(
+      `SELECT 1 FROM ${await cellsTable(tx, false)} WHERE row_id = $1 AND rec_to IS NULL LIMIT 1`,
+      [ROW],
+    ),
   );
   seen.presenceChecked++;
   expect({ exists, from: mine.map((e) => [e.seq, e.intent, e.fields?.["*"]]) }).toEqual({
@@ -1396,6 +1401,8 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
 describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   const seen = {
     samples: 0,
+    /** Samples whose tables were given a field before one of their deletions. */
+    switched: 0,
     compared: 0,
     deletions: 0,
     skipped: 0,
@@ -1528,7 +1535,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const versions = await store.read(async (tx) =>
       (
         await tx.query<{ v: unknown }>(
-          `SELECT DISTINCT rec_from AS v FROM ${isState ? "t_t2_v1__ver" : "t_t1_v1__ver"}
+          `SELECT DISTINCT rec_from AS v FROM ${await cellsTable(tx, isState)}
            WHERE row_id = $1 AND intent <> 'schema_switch' ORDER BY 1`,
           [id],
         )
@@ -1858,6 +1865,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
      * property); else on a state table with two or more only, as the fixed samples were built on.
      */
     carryOutAny = false,
+    /** Before which deletion a switch adds the table an optional field no write sets. */
+    addFieldBefore?: number,
   ): Promise<StaleSent[]> => {
     const sent: StaleSent[] = [];
     seen.samples++;
@@ -1899,6 +1908,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     });
     try {
       for (const [n, pick] of picks.entries()) {
+        if (n === addFieldBefore) {
+          await addField(store);
+          seen.switched++;
+        }
         const cited = (await citedOf(store, isState)).filter(
           (s) => !entries.some((e) => e.kind === "deletion" && e.sources.includes(`S${s}`)),
         );
@@ -4018,6 +4031,37 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  it("the same, the tables given an optional field before one of the deletions", async () => {
+    for (const k of Object.keys(seen)) seen[k as keyof typeof seen] = 0;
+    for (const k of Object.keys(refused)) delete refused[k];
+    const runs = Math.ceil(RUNS / 2);
+    await fc.assert(
+      fc.asyncProperty(
+        scenario(isState),
+        fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+        fc.nat(),
+        fc.nat(),
+        async ({ ops, decisions }, picks, mask, at) => {
+          await checkSample(ops, decisions, picks, mask, [], true, at % picks.length);
+        },
+      ),
+      {
+        numRuns: runs,
+        ...(SEED !== undefined ? { seed: SEED } : {}),
+        ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+      },
+    );
+    const counts = JSON.stringify({ ...seen, refused });
+    if (process.env["DELETE_LOG_STATS"])
+      appendFileSync(process.env["DELETE_LOG_STATS"], `${schema.kind} switched ${counts}\n`);
+    // None refused for the switch, and enough of them compared with one.
+    expect({ refused: refused["schema_switch"] ?? 0, counts }).toEqual({ refused: 0, counts });
+    expect({ switched: seen.switched >= Math.ceil(runs / 4), counts }).toEqual({
+      switched: true,
+      counts,
+    });
+  });
+
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
@@ -4524,6 +4568,37 @@ const opsCtx = (task: string, now: string) =>
     now,
     confirmation: null,
   });
+
+/**
+ * Both tables given an optional field that no write sets, by a schema draft: the rows there are
+ * keep their values, so the reference, which knows no such field, still says what each row is.
+ */
+async function addField(store: PgliteTenantStore) {
+  const note = { name: "d", type: "text", description: "d" };
+  const table = (t: (typeof COMPILED.tables)[number]) => ({
+    name: t.name,
+    kind: t.kind,
+    description: t.description,
+    time: t.time,
+    fields: [...t.fields.map(({ id: _, ...f }) => f), note],
+  });
+  const ctx = opsCtx("add a field", NOW_DELETE);
+  const out = (await schemaDraft(store, ctx, {
+    document: {
+      slot: COMPILED.name,
+      base_version: 1,
+      timezone: COMPILED.timezone,
+      tables: COMPILED.tables.map(table),
+    },
+  } as never)) as { item?: { id: string; item_ver: string } | null };
+  if (out.item != null)
+    await resolveOp(store, ctx, {
+      id: out.item.id,
+      decision: "confirm",
+      item_ver: out.item.item_ver,
+    } as never);
+  expect(await store.read((tx) => cellsTable(tx, true))).toBe("t_t2_v2__ver");
+}
 
 let minuteD = 0;
 const deleteCtx = () =>

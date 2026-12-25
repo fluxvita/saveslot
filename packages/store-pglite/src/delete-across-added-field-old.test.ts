@@ -1,7 +1,9 @@
-// Stores whose tables an earlier release had added a field to (03-data-model/03-deletion.md «The version table when a deletion is executed», a retired table): the replay of their logs is what the release stored, row by row, and
-// the rows written before the field can be deleted now, or the deletion pending over the switch
-// cancelled. The samples are the log and the table rows of twelve stores each, written by the
-// release itself (packages/test-backend/fixtures/added-field/<release>.json.gz). Fictional data.
+// Stores whose tables an earlier release had added a field to (03-data-model/03-deletion.md «The
+// version table when a deletion is executed», a retired table): the replay of their logs is what
+// the release stored, row by row, and the rows written before the field can be deleted now, or the
+// deletion pending over the switch cancelled. The samples are the log and the table rows of twelve
+// stores each, written by the release itself
+// (packages/test-backend/fixtures/added-field/<release>.json.gz). Fictional data.
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -130,9 +132,9 @@ async function left(text: string): Promise<string[]> {
 }
 const sorted = (xs: readonly unknown[]) => xs.map((x) => JSON.stringify(x)).sort();
 
-it("two releases' samples, twelve stores each", () => {
-  expect(releases).toHaveLength(2);
-  expect(samples).toHaveLength(24);
+it("three releases' samples, twelve stores each", () => {
+  expect(releases).toHaveLength(3);
+  expect(samples).toHaveLength(36);
 });
 
 describe.each(samples)("%s", (_, x) => {

@@ -209,6 +209,19 @@ export function joined(xs: { from: string | null; to: string | null }[]) {
   return out;
 }
 
+/**
+ * The version table of the slot's current version: `t_<table>_v1__ver`, or that of the last switch
+ * that rebuilt the table.
+ */
+export async function cellsTable(tx: ReadTx, isState: boolean): Promise<string> {
+  const r = await tx.query<{ t: string }>(
+    `SELECT tablename AS t FROM pg_tables WHERE schemaname = current_schema()
+     AND tablename ~ $1 ORDER BY length(tablename) DESC, tablename DESC LIMIT 1`,
+    [`^t_${isState ? "t2" : "t1"}_v[0-9]+__ver$`],
+  );
+  return r.rows[0]?.t as string;
+}
+
 /** The row or entity as the version table holds it as of operation `at` (open cells if none). */
 export async function fromCells(
   tx: ReadTx,
@@ -217,7 +230,7 @@ export async function fromCells(
   at?: number,
   row?: string,
 ) {
-  const table = isState ? "t_t2_v1__ver" : "t_t1_v1__ver";
+  const table = await cellsTable(tx, isState);
   const id = row ?? (isState ? ENTITY : ROW);
   const when =
     at === undefined
