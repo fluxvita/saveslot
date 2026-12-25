@@ -153,6 +153,124 @@ describe("the cancellation's receipt", () => {
   );
 });
 
+describe("a write resting on the key that changes which entity it locates, sent again", () => {
+  const rent = put(1, {
+    entity_key: { category: "rent", place: "home" },
+    premises: [{ table: "budgets", entity_key: FOOD }],
+  });
+  const valued = (entity: string, amount: number) => ({
+    intent: "update",
+    table: "budgets",
+    entity,
+    set: { ...FOOD, amount },
+    valid_from: "2026-11-01",
+  });
+  /** Only the first has a value, as read. */
+  const onlyFirst = async () => {
+    const both = await two();
+    await w([revoke({ entity: both.second })]);
+    await read();
+    return both;
+  };
+  /** The write, and sent again at once: its receipt. */
+  const twice = async (ops: unknown[]) => {
+    const r = await w(ops, "once");
+    expect(r.replayed).toBeUndefined();
+    expect(await w(ops, "once")).toMatchObject({ seq: r.seq, replayed: true });
+    return r;
+  };
+
+  it(
+    "one of two revoked before the premise: its receipt; once the other has changed since, not",
+    async () => {
+      const { first, second } = await two();
+      const ops = [revoke({ entity: first }), rent];
+      await twice(ops);
+      await w([valued(second, 510)]);
+      const later = await w(ops, "once").catch((e) => ({ code: (e as Any).code }) as Any);
+      expect(later.replayed).toBeUndefined();
+    },
+    T,
+  );
+
+  it.each([
+    ["the first", 0],
+    ["the second", 1],
+  ] as const)(
+    "the other given a value after the premise: two hold the key, and its receipt all the same; once %s has changed since, not",
+    async (_, i) => {
+      const { first, second } = await onlyFirst();
+      const both = [first, second];
+      const ops = [rent, valued(second, 500)];
+      await twice(ops);
+      expect(await refused(byKey())).toEqual(shared("entity_key", both));
+      await w([valued(both[i] as string, 510)]);
+      await read();
+      expect(await refused(w(ops, "once"))).toEqual(shared("ops/0/premises/0/entity_key", both));
+    },
+    T,
+  );
+
+  it(
+    "another write gives the other a value: two hold the key, refused",
+    async () => {
+      const { first, second } = await onlyFirst();
+      await twice([rent]);
+      await w([valued(second, 500)]);
+      await read();
+      expect(await refused(w([rent], "once"))).toEqual(
+        shared("ops/0/premises/0/entity_key", [first, second]),
+      );
+    },
+    T,
+  );
+
+  it(
+    "a deletion cancelled since brings the other back: two hold the key, refused",
+    async () => {
+      const { first, second, id } = await rewritten();
+      await read();
+      await twice([rent]);
+      await cancel(id);
+      await read();
+      expect(await refused(w([rent], "once"))).toEqual(
+        shared("ops/0/premises/0/entity_key", [first, second]),
+      );
+    },
+    T,
+  );
+
+  it(
+    "the entity it revoked before the premise given a value again by another write: revoked again",
+    async () => {
+      const { first, second } = await two();
+      const ops = [revoke({ entity: first }), rent];
+      const r = await twice(ops);
+      await w([valued(first, 310)]);
+      await read();
+      const again = await w(ops, "once");
+      expect(again.replayed).toBeUndefined();
+      expect(again.seq).toBeGreaterThan(r.seq);
+      expect((await byKey()).target.entity).toBe(second);
+    },
+    T,
+  );
+
+  it(
+    "its entity revoked and the other given a value after the premise: the key locates the other, and its receipt; once that one has changed since, not",
+    async () => {
+      const { first, second } = await onlyFirst();
+      const ops = [rent, revoke({ entity: first }), valued(second, 500)];
+      await twice(ops);
+      expect((await byKey()).target.entity).toBe(second);
+      await w([valued(second, 510)]);
+      const later = await w(ops, "once").catch((e) => ({ code: (e as Any).code }) as Any);
+      expect(later.replayed).toBeUndefined();
+    },
+    T,
+  );
+});
+
 describe("by the key", () => {
   it(
     "both with a value: a write, a revoke, a premise and history are refused with the entities; by ID, written",

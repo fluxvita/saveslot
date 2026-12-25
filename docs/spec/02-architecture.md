@@ -1430,7 +1430,7 @@ When system adjudication is added back, two more properties are added: adjudicat
 | A declaration that did not change means the value did not change | After a random sequence of writes, reverts, resolutions, deletions, cancellations, restatements and clears, for each declaration that is still valid and whose state is "unchanged", the value on its range now equals the value on the version seen. The other direction is not required: when "cannot compare", over-reporting is allowed | A premise flag was missed |
 | The recorded flag change = recomputation by the criterion | For each premise change event, recompute it from the live state with an independent plain implementation, and it equals the record | A deviation in the implementation of the detection |
 | Replacing only the provider sets no flag | When a privacy deletion replaces only the contribution that gave the value and the value did not change, no flag is set; a declaration that is still "changed" after the deletion has `since` pointing at this deletion | Comparing by provider instead of by value; `since` pointing at an operation that left nothing behind |
-| A restatement is not treated as a resend | Two literally identical restatements: when the premise changed again between them, the second is not treated as a resend | The request key did not include the resolved premise version |
+| A restatement is not treated as a resend | Two literally identical restatements: when the premise changed again between them, the second is not treated as a resend | The premises were not compared once the request key hit |
 
 ### What the evals require of the implementation
 
