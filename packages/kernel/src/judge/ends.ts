@@ -12,7 +12,8 @@ import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts"
  * write that stated the day (09 §3.5): an end not given is another contribution's, and its day goes
  * with the write that stated it, whether or not that write still shows on the stretch. The one
  * place this is worked out, for every block naming where a stretch's ends come from (`ack/<j>`,
- * `current`, `previous`, `impact`, `results`). `own`: items not in the state yet (a write's own,
+ * `current`, `previous`, `impact`, `proposed`, `scope_valid`, `results`), and for a deletion to
+ * follow a block naming only what gave its interval directly (`restated/<k>`). `own`: items not in the state yet (a write's own,
  * while it is judged).
  */
 export function endOrigins(
@@ -41,6 +42,10 @@ export function endOrigins(
   }
   return [...out.values()];
 }
+
+/** The ends of an interval's stretches, as `endOrigins` takes them (null: open). */
+export const endsOf = (valid: IntervalSet): Interval["from"][] =>
+  valid.flatMap((v) => [v.from, v.to]);
 
 /**
  * Where the ends of a removal entry's stretch come from (09 §5.8), the same rule on the write side

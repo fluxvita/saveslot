@@ -60,9 +60,9 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
-import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
+import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
-import { endOrigins, overwrittenEnds } from "../judge/ends.ts";
+import { endOrigins, endsOf, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type {
   BlockAddress,
@@ -669,7 +669,8 @@ async function removalEntriesResting(
           (at.upTo + 1) as OpNumber,
           0,
         );
-        return scopeSources(state, entries, (b.spans ?? []).map(iv), at);
+        const spans = (b.spans ?? []).map(iv);
+        return endOrigins(state, scopeSources(state, entries, spans, at), endsOf(spans));
       } else {
         if (b.kind !== "overwritten_segment" || b.valid === undefined) return [];
         if (b.field === undefined || b.field === "existence") return [];
@@ -762,22 +763,41 @@ async function endsResting(
          AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')
      WHERE c.body IS NOT NULL AND c.removed_by IS NULL
        AND e.type IN ('item.created', 'item.refreshed', 'item.merged')
-       AND c.path ~ '^(impact|current|previous)/[0-9]+$'
+       AND (c.path = 'scope_valid' OR c.path ~ '^(impact|current|previous|proposed)/[0-9]+$')
        AND EXISTS (SELECT 1 FROM block_deps d
                    WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))
      ORDER BY c.seq, c.path`,
     [[...rowSeqs] as never],
   );
   for (const x of items.rows) {
-    const b = JSON.parse(x.body) as { valid?: Valid; deps?: readonly unknown[] };
-    if (b.valid === undefined || b.deps === undefined) continue;
+    const b = JSON.parse(x.body) as {
+      valid?: Valid;
+      spans?: readonly Valid[];
+      deps?: readonly unknown[];
+    };
+    if (oldPlanNow() && x.path.startsWith("proposed/")) continue;
+    const spans = b.spans ?? (b.valid === undefined ? [] : [b.valid]);
+    if (spans.length === 0 || b.deps === undefined) continue;
     const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
-    const v = iv(b.valid);
-    if (endOrigins(state, b.deps.map(refIn), [v.from, v.to]).some(away))
+    if (endOrigins(state, b.deps.map(refIn), endsOf(spans.map(iv))).some(away))
       out.push({ seq: Number(x.seq) as Seq, path: x.path });
   }
   for (const e of prior.events) {
     if (e.header.type === "deletion.executed") continue;
+    for (const [path, body] of Object.entries(e.blocks)) {
+      if (!/^restated\/\d+$/.test(path)) continue;
+      const b = body as {
+        event: number;
+        valid?: Valid;
+        seen_valid?: Valid;
+        deps?: readonly unknown[];
+      };
+      const v = b.valid ?? b.seen_valid;
+      if (!rowSeqs.has(b.event) || v === undefined || b.deps === undefined) continue;
+      const state = await after(e.header.seq);
+      if (endOrigins(state, b.deps.map(refIn), endsOf([iv(v)])).some(away))
+        out.push({ seq: e.header.seq, path });
+    }
     const at = Object.keys(e.blocks).find((p) => {
       if (!/^results\/\d+\/target$/.test(p)) return false;
       const t = e.blocks[p] as { row?: string; entity?: string };

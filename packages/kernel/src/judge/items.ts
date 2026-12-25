@@ -22,7 +22,7 @@ import {
   minus,
   WHOLE,
 } from "../time/index.ts";
-import { endOrigins, overwrittenEnds } from "./ends.ts";
+import { endOrigins, endsOf, overwrittenEnds } from "./ends.ts";
 import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
 import { coverageOf, undoResult } from "./revert.ts";
@@ -230,7 +230,8 @@ export function scopeOf(state: RowState, refs: readonly ItemRef[]): IntervalSet 
  * What confirming a revert proposal would do, from the judgement of that confirmation on the state
  * now (09 §5.8 `scope_valid`): the union of its write-backs' intervals; the contributions that come
  * from, the proposal's items and those of every entry it takes back (the interval depends on what
- * they are now). Empty when it would write nothing.
+ * they are now), each followed to the write that stated the day it ends on (`endOrigins`). Empty
+ * when it would write nothing.
  */
 export function revertScope(
   state: RowState,
@@ -251,7 +252,8 @@ export function revertScope(
     !sources || r.kind !== "confirm"
       ? []
       : scopeSources(state, entries, valid, { upTo: (r.op - 1) as OpNumber });
-  return { valid, deps: uniq([...proposal, ...taken, ...cut]) };
+  const deps = uniq([...proposal, ...taken, ...cut]);
+  return { valid, deps: sources ? endOrigins(state, deps, endsOf(valid)) : deps };
 }
 
 /**

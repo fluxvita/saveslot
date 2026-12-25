@@ -54,6 +54,7 @@ import { constsOf, rowItems } from "../apply/row-items.ts";
 import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { lastRead, type ReadBuffer } from "../audit/index.ts";
 import { sameValue } from "../delta/index.ts";
+import { endOrigins, endsOf } from "../judge/ends.ts";
 import {
   awaitingImpact,
   conflictImpact,
@@ -752,7 +753,9 @@ export function itemContents(state: RowState, t: TrackedItem, at: Limit): ItemCo
     };
   }
   const scope = scopeFor(state, t);
-  const scopeBlock = state.isState ? { scope: { valid: scope, deps: t.refs } } : {};
+  const scopeBlock = state.isState
+    ? { scope: { valid: scope, deps: endOrigins(state, t.refs, endsOf(scope)) } }
+    : {};
   const current = unitEntries(state, t.unit, scope, at, t.refs);
   if (t.type === "conflict") {
     return {
@@ -795,13 +798,14 @@ function proposedOf(state: RowState, t: TrackedItem) {
     const field = x.target;
     // One entry a span of the proposal's interval. Its `deps` are every contribution its value and
     // interval ends come from (09 §5.8): the proposal's own item, what it carries (an undo's
-    // write-back carries the value it writes back), and what gave its interval its ends.
+    // write-back carries the value it writes back), and what gave its interval its ends, followed
+    // to the write that stated the day.
     const deps = proposalOwnDepsOnly ? [r] : uniqueRefs([r, ...(x.carried ?? []), ...x.deps]);
     return (state.isState ? x.valid : [WHOLE]).map((v) => ({
       field,
       value,
       ...(state.isState ? { valid: v } : {}),
-      deps,
+      deps: state.isState && !proposalOwnDepsOnly ? endOrigins(state, deps, [v.from, v.to]) : deps,
     }));
   });
 }
