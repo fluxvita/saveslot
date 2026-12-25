@@ -2,9 +2,11 @@
 // the same, and which page evaluates. Several pages in a real browser are in
 // ./activity-hub.browser.test.ts.
 
-import { describe, expect, it } from "vitest";
+import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
+import { describe, expect, it, vi } from "vitest";
 import type { ChannelLike, LocksLike } from "./activity-hub.ts";
-import { EvaluationShare, paramsKey } from "./evaluation-share.ts";
+import { MIN_INTERVAL_MS } from "./artifact-refresh.ts";
+import { EvaluationShare, HOLD_MS, paramsKey } from "./evaluation-share.ts";
 
 const spec = {
   params: {
@@ -70,6 +72,44 @@ describe("EvaluationShare.exclusive", () => {
     // The lock is freed just after the result is given.
     await new Promise((r) => setTimeout(r, 0));
     expect(await b.exclusive("ar_1", "p", async () => "b")).toBe("b");
+  });
+
+  it("keeps the lock while the result it sent may be on its way; not when none was sent", async () => {
+    vi.useFakeTimers();
+    try {
+      const locks = fakeLocks();
+      const a = new EvaluationShare({ identity: USER, locks, channel }, () => {});
+      const b = new EvaluationShare({ identity: USER, locks, channel }, () => {});
+      const evaluation = {} as ArtifactEvaluation;
+      const made = async (params: string): Promise<unknown> => {
+        a.publish({ artifact: "ar_1", params, startedAt: 0, evaluation });
+        return "a";
+      };
+      // The page that evaluated goes on at once; another's turn comes before it hears the result.
+      expect(await a.exclusive("ar_1", "p", () => made("p"))).toBe("a");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await b.exclusive("ar_1", "p", async () => "b")).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(HOLD_MS - 1);
+      expect(await b.exclusive("ar_1", "p", async () => "b")).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await b.exclusive("ar_1", "p", async () => "b")).toBe("b");
+      // Long before the next evaluation can be due.
+      expect(HOLD_MS).toBeLessThan(MIN_INTERVAL_MS / 2);
+
+      // A refusal told, a result sent for other parameters, or none: nothing to wait for.
+      for (const other of [
+        async (): Promise<unknown> => a.publish({ artifact: "ar_1", params: "q", limitedUntil: 1 }),
+        () => made("another"),
+        async (): Promise<unknown> => undefined,
+      ]) {
+        await a.exclusive("ar_1", "q", other);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await b.exclusive("ar_1", "q", async () => "b")).toBe("b");
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("pages of two users are apart: another lock, and another channel", async () => {
