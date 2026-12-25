@@ -265,17 +265,26 @@ const RUNTIME_WORDS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Refusals no statement that passed the check causes: a deadlock with another transaction (40P01),
+ * and a table not there (42P01), dropped by another process after this transaction's snapshot
+ * (02-architecture §7 «A read that meets a table another process dropped»).
+ */
+const NOT_THE_STATEMENT = new Set(["40P01", "42P01"]);
+
+/**
  * What a failed statement is to the caller. Whatever the database says, the caller gets `sql_rejected`
  * (or `sql_timeout`) in words of ours: the database's text names generated aliases and internals, so it
  * goes to the log (`log`) and nowhere else. By SQLSTATE: a data error (class 22) and a scalar subquery
  * of several rows (21000) are `runtime`; any other refusal is also `runtime`, the contract's reason
  * for a query that was accepted and failed as it ran. An error that is no refusal of a statement (no
- * SQLSTATE, not a failed query: a lost connection) is not the caller's and is passed on as it is.
+ * SQLSTATE, not a failed query: a lost connection) is not the caller's and is passed on as it is; so
+ * is a refusal another process caused (`NOT_THE_STATEMENT`), for the host to do the read again.
  */
 function failed(e: unknown, elapsed: number, log: (e: unknown) => void): Error {
   const state = sqlStateOf(e);
   const refusedQuery = (e as { code?: unknown } | null)?.code === "query_failed";
-  if (state === undefined && !refusedQuery) return e instanceof Error ? e : new Error(String(e));
+  if (state === undefined ? !refusedQuery : NOT_THE_STATEMENT.has(state))
+    return e instanceof Error ? e : new Error(String(e));
   log(e);
   if (state === "57014") {
     return new ReadError("sql_timeout", "the query ran past its time limit", {

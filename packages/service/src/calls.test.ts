@@ -383,6 +383,16 @@ describe("contractError", () => {
     ]);
   });
 
+  it("a transaction the database ended for a deadlock: unavailable (busy), found under a cause", () => {
+    warnings.length = 0;
+    const e = Object.assign(new Error("raised over"), {
+      cause: Object.assign(new Error("deadlock detected"), { sqlState: "40P01" }),
+    });
+    const c = contractError(e, warn, { tenant: "tn_x" });
+    expect([c.code, c.detail]).toEqual(["unavailable", { reason: "busy", retry_after: 1 }]);
+    expect(warnings).toEqual([["deadlock", { tenant: "tn_x" }]]);
+  });
+
   it("whatever language the database reports in, a slot's table not there is taken as dropped, and named", () => {
     warnings.length = 0;
     const gone = (message: string) => Object.assign(new Error(message), { sqlState: "42P01" });

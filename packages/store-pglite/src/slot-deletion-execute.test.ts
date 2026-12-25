@@ -197,10 +197,10 @@ const replaysTheSame = async () => {
 /**
  * The store with another process holding a read on the slot's tables past the drop's wait: its
  * write transactions' bounded statements (`Tx.execBounded`) fail as PostgreSQL's would, with
- * SQLSTATE 55P03, the transaction left to roll back. `held` false lets them run. Counts the store's
+ * SQLSTATE 55P03 (or 40P01, a deadlock), the transaction left to roll back. `held` false lets them run. Counts the store's
  * write transactions and records each bound handed over.
  */
-const holding = () => {
+const holding = (sqlState: "55P03" | "40P01" = "55P03") => {
   const o = { held: true, writes: 0, bounds: [] as number[] };
   const store = new Proxy(s.store, {
     get(target, k) {
@@ -217,7 +217,7 @@ const holding = () => {
                       // The drop is held, not the lock on the slot's row before it.
                       if (o.held && statements.some((x) => x.startsWith("DROP TABLE")))
                         throw Object.assign(new Error("canceling statement due to lock timeout"), {
-                          sqlState: "55P03",
+                          sqlState,
                         });
                       for (const sql of statements) await t.exec(sql);
                     };
@@ -661,6 +661,27 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
 });
 
 describe("the drop not getting its lock (02-architecture «Dropping a table waits a bounded time»)", () => {
+  it(
+    "ended for a deadlock: deferred the same way, nothing changed; carried out by the next run",
+    async () => {
+      const diary = await slotId("diary");
+      const r = await deleteWhole(diary);
+      const due = r.deletion.expires_at;
+      const before = await lastSeq();
+      const { store, o } = holding("40P01");
+      expect(await run(due, store)).toEqual({
+        executed: [],
+        failed: [{ id: r.deletion.id, reason: "drop_waited" }],
+      });
+      expect(await lastSeq()).toBe(before);
+      expect(await stateOf(r.deletion.id)).toBe("pending");
+      o.held = false;
+      expect((await run(at(due, 60_000), store)).failed).toEqual([]);
+      expect(await stateOf(r.deletion.id)).toBe("executed");
+    },
+    T,
+  );
+
   it(
     "rolled back with nothing changed, deferred (drop_waited), overdue; the next run, the lock let go, carries it out",
     async () => {

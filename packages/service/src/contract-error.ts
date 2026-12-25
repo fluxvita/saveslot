@@ -238,8 +238,14 @@ export function slotTableGone(e: unknown): boolean {
 const LOCK_NOT_AVAILABLE = "55P03";
 
 /**
- * A read-only operation that met its tenant's connection gone, or a table another process dropped
- * (02-architecture §7 «A read that meets a table another process dropped»), nothing given yet: the caller's use lends the tenant
+ * Whether the database ended the transaction for a deadlock with another (40P01): rolled back,
+ * nothing changed by it (02-architecture §7 «Dropping a table and a read can deadlock»).
+ */
+export const deadlocked = (e: unknown): boolean => sqlStateIn(e) === "40P01";
+
+/**
+ * A read-only operation that met its tenant's connection gone, a table another process dropped
+ * (02-architecture §7 «A read that meets a table another process dropped») or a deadlock, nothing given yet: the caller's use lends the tenant
  * once more (opened again when its store is no longer usable) and runs it again, once
  * (server-callers.ts).
  */
@@ -343,6 +349,13 @@ export function contractError(
       ...(o.tenant !== undefined ? { tenant: o.tenant } : {}),
       ...(gone && relation !== undefined ? { relation } : {}),
     });
+    return new ContractError("unavailable", "the tenant is busy; try again", {
+      reason: "busy",
+      retry_after: LOST_RETRY_AFTER,
+    });
+  }
+  if (deadlocked(e)) {
+    warn("deadlock", o.tenant !== undefined ? { tenant: o.tenant } : {});
     return new ContractError("unavailable", "the tenant is busy; try again", {
       reason: "busy",
       retry_after: LOST_RETRY_AFTER,
