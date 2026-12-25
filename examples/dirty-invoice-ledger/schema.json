@@ -1,0 +1,88 @@
+{
+  "slot": "invoices",
+  "base_version": null,
+  "timezone": "UTC",
+  "description": "Structured invoice ledger synced from upstream document or bookkeeping MCP servers, with conflict protection and undo history",
+  "tables": [
+    {
+      "name": "invoices",
+      "kind": "base",
+      "description": "One row per invoice or receipt keyed by upstream origin and stable document ID",
+      "time": { "type": "event", "field": "invoice_date" },
+      "external_key": ["origin", "external_id"],
+      "fields": [
+        {
+          "name": "origin",
+          "type": "text",
+          "description": "Source system name (e.g. paperless, sevdesk, fortnox, quickbooks)",
+          "required": true
+        },
+        {
+          "name": "external_id",
+          "type": "text",
+          "description": "Stable document or voucher ID in the source system",
+          "required": true
+        },
+        {
+          "name": "invoice_date",
+          "type": "date",
+          "description": "Invoice issue date (YYYY-MM-DD)",
+          "required": true
+        },
+        {
+          "name": "vendor",
+          "type": "text",
+          "description": "Vendor or payee name",
+          "required": true
+        },
+        {
+          "name": "amount",
+          "type": "decimal",
+          "scale": 2,
+          "rounding": "half_up",
+          "description": "Total invoice amount",
+          "required": true
+        },
+        {
+          "name": "currency",
+          "type": "text",
+          "description": "ISO 4217 currency code (e.g. USD, EUR, GBP)",
+          "required": true
+        },
+        {
+          "name": "category",
+          "type": "text",
+          "description": "Expense category"
+        },
+        {
+          "name": "tax_amount",
+          "type": "decimal",
+          "scale": 2,
+          "rounding": "half_up",
+          "description": "Tax or VAT portion if stated"
+        },
+        {
+          "name": "document_url",
+          "type": "text",
+          "description": "Link back to the original document in the source system"
+        }
+      ]
+    },
+    {
+      "name": "monthly_by_vendor",
+      "kind": "derived",
+      "description": "Monthly invoice totals grouped by month, currency, and vendor",
+      "rule": {
+        "sql": "SELECT date_trunc('month', invoice_date::timestamp)::date AS month, currency AS currency, vendor AS vendor, count(*) AS invoice_count, sum(amount) AS total_amount FROM invoices GROUP BY date_trunc('month', invoice_date::timestamp)::date, currency, vendor",
+        "time_dependency": "bucketed"
+      },
+      "fields": [
+        { "name": "month", "description": "First day of the invoice month" },
+        { "name": "currency", "description": "ISO 4217 currency code" },
+        { "name": "vendor", "description": "Vendor name" },
+        { "name": "invoice_count", "description": "Number of active invoices in this bucket" },
+        { "name": "total_amount", "description": "Sum of invoice amounts in this bucket" }
+      ]
+    }
+  ]
+}
