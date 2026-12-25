@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import {
   Credentials,
   initLocalHome,
+  mismatchesOf,
   newToken,
   sessionFile,
   tokenHash,
@@ -40,14 +41,7 @@ import { serviceCommand } from "./commands.ts";
 import { LEDGER } from "./contract-suite.fixture.ts";
 import { httpDriver, httpRequest } from "./http-driver.fixture.ts";
 import { daemonVersion, main } from "./main.ts";
-import {
-  lastFailureFile,
-  lockDir,
-  mismatchesOf,
-  pidFile,
-  runService,
-  socketFile,
-} from "./service.ts";
+import { lastFailureFile, lockDir, pidFile, runService, socketFile } from "./service.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 

@@ -8,6 +8,7 @@ import {
   deletionKindOf,
   listSlotDeletions,
   type OpsContext,
+  type RegistryRefusal,
   slotDeletionStatus,
 } from "@fluxvita/saveslot-kernel";
 import type { ServedTenant } from "./callers.ts";
@@ -24,7 +25,7 @@ export interface SlotDeletionKernel {
     tenant: ServedTenant,
     ctx: OpsContext,
     params: { readonly deletion: string },
-    after?: AfterCommit,
+    after?: AfterCommit & RegistryRefusal,
   ): Promise<unknown>;
   /** `slots.deletion_status`, the parameters checked. */
   status(

@@ -2267,6 +2267,47 @@ describe("a seq given twice: the high water mark behind the log when a backup is
   );
 
   it(
+    "stopped before its last step and taken up on a newer backup, the one deletion carried out there and the other not confirmed: restored, and again",
+    async () => {
+      const first = await said("lunch was 45");
+      const second = await said("lunch was 12");
+      const older = await backup();
+      const done = await confirmed([first]);
+      await executeDeletion(live.store, anchor, { tenant: TENANT, id: done.deletion, now: LATER });
+      const newer = await backup();
+      const waiting = await confirmed([second]);
+      const stopping = new Proxy(anchor, {
+        get(target, key) {
+          const v = Reflect.get(target, key) as unknown;
+          if (key === "endRestore") return () => Promise.reject(new Error("stopped"));
+          return typeof v === "function" ? (v as (...y: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      await expect(restore(await putBack(older, true), stopping, NOW as never)).rejects.toThrow(
+        "stopped",
+      );
+      // The register now has the places the stopped run gave.
+      const last = Math.max(
+        ...(await anchor.read(TENANT)).deletions.map((e) => Number(e.confirmedSeq)),
+      );
+      expect(last).toBeGreaterThan(newer);
+      const store = await putBack(newer);
+      const r = await restore(store, anchor, NOW as never);
+      expect(r).toMatchObject({ resumed: true, deletions: { confirmed: [waiting.deletion] } });
+      expect(r.restoredSeq).toBeGreaterThan(last);
+      for (const on of [store, await putBack(await backup(store))]) {
+        if (on !== store) await restore(on, anchor, NOW as never);
+        await quietOpen(on);
+        expect(await holds(on, "lunch was 45")).toBe(false);
+        expect(await sourceState(on, second)).toBe("pending_deletion");
+        expect((await entryOf(done.deletion)).state).toBe("executed");
+        expect((await entryOf(waiting.deletion)).state).toBe("pending");
+      }
+    },
+    LONG,
+  );
+
+  it(
     "the trial run numbers as the restore will: a place the register names is not taken by a confirmation it makes again",
     async () => {
       const first = await said("lunch was 45");
