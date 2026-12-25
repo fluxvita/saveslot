@@ -327,12 +327,15 @@ const SKIPPED: readonly { type: string; path: RegExp }[] = [
   },
 ];
 
-/** A list of positions as (giver, item): the block model's terms. Unknown paths are returned apart. */
+/**
+ * A list of positions as (giver, item): the block model's terms. The checksums of switches
+ * (`<seq> tables/<t>`) are returned apart, and so are unknown paths.
+ */
 async function listedOf(
   tx: ReadTx,
   seq: number,
   idOfSeq: ReadonlyMap<number, string>,
-): Promise<{ listed: string[]; unknown: string[] }> {
+): Promise<{ listed: string[]; checksums: string[]; unknown: string[] }> {
   const r = await tx.query<{ body: string }>(
     "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
     [seq],
@@ -348,6 +351,7 @@ async function listedOf(
     ).rows.map((x) => [Number(x.seq), x.type]),
   );
   const listed = new Set<string>();
+  const checksums: string[] = [];
   const unknown: string[] = [];
   for (const p of positions) {
     const type = types.get(p.seq) ?? "?";
@@ -375,11 +379,13 @@ async function listedOf(
       const target = x.field ?? "existence";
       const k = x.k ?? x.existence ?? 0;
       listed.add(`${idOfSeq.get(p.seq) ?? `?${p.seq}`} ${x.event}/${target}/${k}`);
+    } else if (type === "schema.switched" && /^tables\/t\d+$/.test(p.path)) {
+      checksums.push(`${p.seq} ${p.path}`);
     } else if (!SKIPPED.some((s) => s.type === type && s.path.test(p.path))) {
       unknown.push(`${type} ${p.seq} ${p.path}`);
     }
   }
-  return { listed: [...listed].sort(), unknown };
+  return { listed: [...listed].sort(), checksums: checksums.sort(), unknown };
 }
 
 let main: ReusableStore;
@@ -1384,7 +1390,7 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
     // Rule 1, apart from the delete operation's code: each deletion's list as the block model has it.
     const idOfSeq = new Map(confirmed.map((d) => [d.seq, d.id]));
     for (const d of done) {
-      const { listed, unknown } = await store.read((tx) => listedOf(tx, d.seq, idOfSeq));
+      const { listed, checksums, unknown } = await store.read((tx) => listedOf(tx, d.seq, idOfSeq));
       for (const u of unknown) unknownPaths.add(u);
       const blocks = model.deletions.get(d.id)?.positions ?? new Set();
       const want = [...blocks]
@@ -1393,6 +1399,23 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
       expect({ deletion: d.id, listed: [...new Set(listed)] }).toEqual({
         deletion: d.id,
         listed: [...new Set(want)],
+      });
+      // The checksum a switch recorded for the row's table comes from every row written before it
+      // (09 §5.5): listed for each switch between a write the list takes something of and the deletion.
+      const first = Math.min(
+        ...[...blocks].flatMap((b) => (b.kind === "written" ? [Number(b.item.split("/")[0])] : [])),
+      );
+      const switches = await store.read((tx) =>
+        tx.query<{ seq: unknown }>(
+          "SELECT seq FROM log_events WHERE type = 'schema.switched' AND seq > $1 AND seq < $2",
+          [Number.isFinite(first) ? first : d.seq, d.seq],
+        ),
+      );
+      expect({ deletion: d.id, checksums }).toEqual({
+        deletion: d.id,
+        checksums: switches.rows
+          .map((x) => `${Number(x.seq)} tables/${isState ? "t2" : "t1"}`)
+          .sort(),
       });
     }
   };
