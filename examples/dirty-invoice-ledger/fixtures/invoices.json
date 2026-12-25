@@ -1,0 +1,88 @@
+{
+  "caller_default_currency": "USD",
+  "origin": "paperless",
+  "batch_1_initial": [
+    {
+      "external_id": "9001",
+      "invoice_date": "2026-10-05",
+      "vendor": "Northwind Cloud",
+      "raw_amount": "USD120.00",
+      "raw_tax_amount": "USD9.60",
+      "category": "hosting",
+      "document_url": "https://paperless.local/documents/9001/details",
+      "ocr_excerpt": "INVOICE #NW-9001 | Date: 2026-10-05 | Northwind Cloud | Tax: USD 9.60 | Total: USD 120.00"
+    },
+    {
+      "external_id": "9002",
+      "invoice_date": "2026-10-18",
+      "vendor": "Northwind Cloud",
+      "raw_amount": "80.50",
+      "raw_tax_amount": null,
+      "category": "hosting",
+      "document_url": "https://paperless.local/documents/9002/details",
+      "ocr_excerpt": "INVOICE #NW-9002 | Date: 2026-10-18 | Northwind Cloud | Total: 80.50 (missing currency prefix, OCR misread)"
+    },
+    {
+      "external_id": "9003",
+      "invoice_date": "2026-10-24",
+      "vendor": "Contoso Print",
+      "raw_amount": "EUR45.00",
+      "raw_tax_amount": "EUR8.55",
+      "category": "office",
+      "document_url": "https://paperless.local/documents/9003/details",
+      "ocr_excerpt": "INVOICE #CP-9003 | Date: 2026-10-24 | Contoso Print | VAT: EUR 8.55 | Total: EUR 45.00"
+    },
+    {
+      "external_id": "9004",
+      "invoice_date": "2026-11-03",
+      "vendor": "Northwind Cloud",
+      "raw_amount": "USD120.00",
+      "raw_tax_amount": "USD9.60",
+      "category": "hosting",
+      "document_url": "https://paperless.local/documents/9004/details",
+      "ocr_excerpt": "INVOICE #NW-9004 | Date: 2026-11-03 | Northwind Cloud | Tax: USD 9.60 | Total: USD 120.00"
+    },
+    {
+      "external_id": "9005",
+      "invoice_date": "2026-10-29",
+      "vendor": "Corner Coffee",
+      "raw_amount": "USD14.20",
+      "raw_tax_amount": null,
+      "category": "meals",
+      "document_url": "https://paperless.local/documents/9005/details",
+      "ocr_excerpt": "RECEIPT #CC-9005 | Personal coffee receipt accidentally tagged as invoice"
+    }
+  ],
+  "batch_2_upstream_changes": {
+    "doc_9002_source_ocr_fix": {
+      "external_id": "9002",
+      "invoice_date": "2026-10-18",
+      "vendor": "Northwind Cloud",
+      "raw_amount": "USD85.25",
+      "raw_tax_amount": "USD6.82",
+      "category": "hosting",
+      "document_url": "https://paperless.local/documents/9002/details",
+      "ocr_excerpt": "INVOICE #NW-9002 (SOURCE CORRECTED) | Tax: USD 6.82 | Total: USD 85.25"
+    },
+    "doc_9003_same_value_resync": {
+      "external_id": "9003",
+      "invoice_date": "2026-10-24",
+      "vendor": "Contoso Print",
+      "raw_amount": "EUR45.00",
+      "raw_tax_amount": "EUR8.55",
+      "category": "office",
+      "document_url": "https://paperless.local/documents/9003/details",
+      "ocr_excerpt": "Upstream re-sends unchanged category 'office' after human already corrected category to 'client_print' via record_write"
+    },
+    "doc_9003_new_value_conflict": {
+      "external_id": "9003",
+      "invoice_date": "2026-10-24",
+      "vendor": "Contoso Print",
+      "raw_amount": "EUR45.00",
+      "raw_tax_amount": "EUR8.55",
+      "category": "general_supplies",
+      "document_url": "https://paperless.local/documents/9003/details",
+      "ocr_excerpt": "Upstream later sends a new value 'general_supplies' (different from last delivered 'office') while human value is 'client_print'"
+    }
+  }
+}
