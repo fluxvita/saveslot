@@ -484,6 +484,20 @@ describe("history (06 §4.7)", () => {
     expect(lines[1]).toBe(
       "this task read it 2 more times: rd_8C4MY5TRXJHK2HQ7 (#38, 2026-11-03 20:40), rd_9A4MY5TRXJHK2HQ7 (#40, 2026-11-03 20:58); this is the last; to see one of them, give read:rd_8C4MY5TRXJHK2HQ7 as the point",
     );
+    const many = render(
+      asOfResult({
+        ...(asOf as object),
+        other_reads: Array.from({ length: 812 }, (_, i) => ({
+          read: `rd_${String(812 - i).padStart(16, "0")}`,
+          seq: 40 - (i % 40),
+          at: "2026-11-03T12:58:00.000Z",
+        })),
+      } as never),
+      terminal,
+    ).split("\n");
+    expect(many[1]).toBe(
+      "this task read it 812 more times, the latest: rd_0000000000000812 (#40, 2026-11-03 20:58), rd_0000000000000811 (#39, 2026-11-03 20:58), rd_0000000000000810 (#38, 2026-11-03 20:58); this is the last; to see one of them, give read:rd_0000000000000812 as the point",
+    );
   });
 
   it("as of a point, an end a deletion removed: (deleted), and the result says what was left out", () => {

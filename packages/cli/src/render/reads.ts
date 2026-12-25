@@ -82,6 +82,9 @@ const said = (m: ReadonlyMap<string, () => Part[]>, x: unknown): Part[] | undefi
 const textsBy = <K extends string>(o: Record<K, () => Part[]>): ReadonlyMap<string, () => Part[]> =>
   new Map(Object.entries(o) as [string, () => Part[]][]);
 
+/** How many of a task's other reads `history as-of` names, as MCP does; the rest are counted. */
+const OTHER_READS_NAMED = 3;
+
 /** Why a row is flagged (04-contract-types §3 `FlaggedReason`), as MCP says it. */
 const FLAGGED = textsBy<FlaggedReason>({
   duplicate_keys: () => t`the same duplicate keys as another record`,
@@ -603,16 +606,17 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
 export function asOfResult(r: AsOfResult, validAt?: string): Line[] {
   const at = obj((r as unknown as R)["as_of"]);
   const rows = r.rows;
-  // A task's other reads of the target (`task:…`): which, to see one of them; this is the last.
+  // A task's other reads of the target (`task:…`, latest first): the latest few by name, to see
+  // one of them, and how many in all (the list has no limit); this is the last.
   const reads = (r.other_reads ?? []).map((x) => obj(x));
   const others =
     reads.length === 0
       ? []
       : [
-          t`this task read it ${num(reads.length)} more ${reads.length === 1 ? t`time` : t`times`}: ${join(
-            reads.map(
-              (x) => t`${idOf(x["read"])} (${op(x["seq"])}, ${inZone(x["at"], r.timezone)})`,
-            ),
+          t`this task read it ${num(reads.length)} more ${reads.length === 1 ? t`time` : t`times`}${reads.length > OTHER_READS_NAMED ? t`, the latest` : []}: ${join(
+            reads
+              .slice(0, OTHER_READS_NAMED)
+              .map((x) => t`${idOf(x["read"])} (${op(x["seq"])}, ${inZone(x["at"], r.timezone)})`),
             t`, `,
           )}; this is the last; to see one of them, give read:${idOf(reads[0]?.["read"])} as the point`,
         ];

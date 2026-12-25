@@ -1753,18 +1753,24 @@ function intentOf(x: R): Part[] {
   return t`${codeIn(x["intent"], INTENTS)}${viaOf(x["via"])}`;
 }
 
+/** How many of a task's other reads are named; the rest are counted (`other_reads` has no limit). */
+const OTHER_READS_NAMED = 3;
+
 /**
- * A task's other reads of the target (`as_of: task:…`, 04-contract `other_reads`): which, so that
- * one of them can be seen; this is the last. Read IDs and numbers are saveslot's own.
+ * A task's other reads of the target (`as_of: task:…`, 04-contract `other_reads`, latest first):
+ * the latest few by name, so that one of them can be seen, and how many in all; this is the last.
+ * A task label run again and again reads a row many times and the reads are kept, so the list is
+ * not given whole. Read IDs and numbers are saveslot's own.
  */
 function otherReadsOf(r: R): Line[] {
   const reads = arr(r["other_reads"]).map(obj);
   if (reads.length === 0) return [];
-  const each = reads.map(
-    (x) => t`${idOf(x["read"])} (${op(x["seq"])}, ${inZone(x["at"], r["timezone"])})`,
-  );
+  const each = reads
+    .slice(0, OTHER_READS_NAMED)
+    .map((x) => t`${idOf(x["read"])} (${op(x["seq"])}, ${inZone(x["at"], r["timezone"])})`);
+  const which = reads.length > OTHER_READS_NAMED ? t`, the latest` : [];
   return [
-    t`This task read it ${num(reads.length)} more ${reads.length === 1 ? t`time` : t`times`}: ${join(each, t`, `)}; this is the last; to see one of them, give as_of read:${idOf(reads[0]?.["read"])}.`,
+    t`This task read it ${num(reads.length)} more ${reads.length === 1 ? t`time` : t`times`}${which}: ${join(each, t`, `)}; this is the last; to see one of them, give as_of read:${idOf(reads[0]?.["read"])}.`,
   ];
 }
 
