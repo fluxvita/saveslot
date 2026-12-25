@@ -15,6 +15,7 @@ import {
   ORDERS_TRIED,
   type RestoreRow,
   type RestoreStep,
+  searchGroups,
   searchOrder,
   stepsOf as splitErasures,
 } from "./restore-deletions.ts";
@@ -918,6 +919,58 @@ describe("the groups of steps (groupsOf)", () => {
     const g = await groupsOf(tx(rows), [step("A"), step("B"), step("C")], entries);
     expect(g[0]).toBe(g[1]);
     expect(g[2]).not.toBe(g[0]);
+  });
+});
+
+describe("larger groups, where the smaller ones find no order (searchGroups)", () => {
+  /** Twelve withdrawals, each of source data of its own. */
+  const names = Array.from({ length: 12 }, (_, i) => `D${i + 1}`);
+  const { steps, entries, name } = stepsOf(names.map((d, i) => [d, "cancel", [i + 1]] as const));
+  /** Accepted when `first` comes before `then`; refused at `then` otherwise. */
+  const needs = (first: number, then: number) => {
+    const seen: string[] = [];
+    return {
+      seen,
+      trial: async (o: readonly number[]) => {
+        seen.push(name(o));
+        const [a, b] = [o.indexOf(first), o.indexOf(then)];
+        return b >= 0 && (a < 0 || a > b) ? { at: b } : undefined;
+      },
+    };
+  };
+  const apart = steps.map((_, i) => i);
+  const together = steps.map(() => 0);
+  const pair = steps.map((_, i) => (i === 1 ? 0 : i));
+
+  it("an order only the larger groups have is found", async () => {
+    const t = needs(1, 0);
+    expect((await searchOrder(steps, entries, apart, t.trial)).order).toBeUndefined();
+    const r = await searchGroups(steps, entries, apart, pair, t.trial);
+    expect(r.order?.slice(0, 2)).toEqual([1, 0]);
+    expect(r.order).toHaveLength(12);
+  });
+
+  it("an order the smaller groups have is taken, where the larger reach the bound", async () => {
+    // The last must come before the first: ten others are tried there before it in one group.
+    const t = needs(11, 0);
+    const small = steps.map((_, i) => (i === 11 ? 0 : i));
+    expect(await searchOrder(steps, entries, together, t.trial)).toMatchObject({ bound: true });
+    const r = await searchGroups(steps, entries, small, together, t.trial);
+    expect(r).toMatchObject({ bound: false });
+    expect(r.order).toEqual([...apart.slice(1), 0]);
+  });
+
+  it("the same groups are not searched again; a refusal is the second search's", async () => {
+    const t = needs(1, 0);
+    const once = await searchOrder(steps, entries, apart, t.trial);
+    const n = t.seen.length;
+    expect(await searchGroups(steps, entries, apart, [...apart], t.trial)).toEqual(once);
+    expect(t.seen).toHaveLength(2 * n);
+    const late = needs(11, 0);
+    expect(await searchGroups(steps, entries, apart, together, late.trial)).toMatchObject({
+      tried: ORDERS_TRIED,
+      bound: true,
+    });
   });
 });
 
