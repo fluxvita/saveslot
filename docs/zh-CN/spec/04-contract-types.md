@@ -3245,6 +3245,7 @@ type QueryOutcome =
       truncated?: true;
       truncated_by?: "response_size";             // 截断因为整个响应超过 4 MiB；不给是超过 max_rows（12-artifacts/03-evaluation §4）
       marks_summary?: SqlResult["marks_summary"];
+      linked?: SqlResult["linked"];
     }
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }                                       // 整次求值的时间预算用完

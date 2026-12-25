@@ -3584,6 +3584,30 @@ describe("the Artifact results: what the first review found", () => {
     evaluation: { ...(base["evaluation"] as R), queries },
   });
 
+  it("includes a linked window and omissions in an evaluated query even with no rows", () => {
+    const text = renderStrict(
+      "artifact_get",
+      withQueries({
+        steps: {
+          status: "ok",
+          rows: [],
+          columns: [{ name: "steps", type: "integer" }],
+          linked: [
+            {
+              table: "watch.steps",
+              default_window_hours: 720,
+              range: { from: "2026-11-18T06:00:00.000Z", to: "2026-12-18T06:00:00.000Z" },
+              filtered: [{ reason: "sample gap" }],
+            },
+          ],
+        },
+      }),
+    );
+    expect(outside(text)).toContain("last 30 days");
+    expect(outside(text)).toContain("Not shown to you by the provider");
+    expect(outside(text)).not.toContain("sample gap");
+  });
+
   it("a query skipped by the time budget, or whose slot was removed: said, the rest as usual (04-contract-types §10.4)", () => {
     const t = renderStrict(
       "artifact_get",

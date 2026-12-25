@@ -172,6 +172,46 @@ describe("what the components render from their data", () => {
     expect(unchanged).toContain("wv-spin");
   });
 
+  it("shows the provider window and omissions even for an empty result, without its free text", () => {
+    const evaluation = {
+      ...EVALUATION,
+      queries: {
+        summary: {
+          status: "ok",
+          rows: [],
+          columns: [{ name: "reached", type: "integer" }],
+          linked: [
+            {
+              table: "watch.steps",
+              default_window_hours: 720,
+              range: { from: "2026-11-18T06:00:00.000Z", to: "2026-12-18T06:00:00.000Z" },
+              filtered: [{ reason: "provider-only reason" }],
+            },
+          ],
+        },
+      },
+    };
+    for (const [locale, theme, label] of [
+      ["en", "light", "Default window"],
+      ["zh-CN", "dark", "默认范围"],
+    ]) {
+      const html = render(ui.ArtifactView, {
+        spec: SPEC,
+        evaluation,
+        locale,
+        theme,
+        onParamsChange: noop,
+        onRefresh: noop,
+      });
+      expect(html).toContain(label);
+      expect(html).toContain("watch.steps");
+      expect(html).toContain("2026-11-18");
+      expect(html).toContain("2026-12-18");
+      expect(html).toContain(locale === "en" ? "Filtered" : "已过滤");
+      expect(html).not.toContain("provider-only reason");
+    }
+  });
+
   it("the composite view: the bar and the time, then the blocks; loading until there is an evaluation", () => {
     const html = render(ui.ArtifactView, {
       spec: SPEC,

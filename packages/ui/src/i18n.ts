@@ -82,6 +82,9 @@ export interface UiStrings {
   basedOn: (qs: string[]) => string;
   expandInsight: string;
   collapseInsight: string;
+  linkedDefault: string;
+  linkedRange: string;
+  linkedFiltered: string;
   truncatedBadge: string;
   truncatedResponseSize: string;
   donutTruncated: string;
@@ -172,6 +175,9 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     basedOn: (qs) => `依据查询：${qs.join("、")}`,
     expandInsight: "展开",
     collapseInsight: "收起",
+    linkedDefault: "默认范围",
+    linkedRange: "读取范围",
+    linkedFiltered: "已过滤",
     truncatedBadge: "已截断",
     truncatedResponseSize: "结果过大，仅展示部分数据",
     donutTruncated: "数据过多，无法完整显示占比",
@@ -269,6 +275,9 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     basedOn: (qs) => `Based on: ${qs.join(", ")}`,
     expandInsight: "Expand",
     collapseInsight: "Collapse",
+    linkedDefault: "Default window",
+    linkedRange: "Read window",
+    linkedFiltered: "Filtered",
     truncatedBadge: "Truncated",
     truncatedResponseSize: "The result is too large; only part of it is shown",
     donutTruncated: "Too many records to show proportions accurately",

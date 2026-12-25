@@ -87,6 +87,47 @@ type RenderableBlock =
   | { readonly known: true; readonly block: KnownBlock }
   | { readonly known: false; readonly block: UnknownBlockShape };
 
+/** The provider can apply a shorter range than the dates shown on the page. */
+function LinkedCoverage({
+  queries,
+  evaluation,
+  locale,
+}: {
+  readonly queries: readonly string[];
+  readonly evaluation: ArtifactEvaluation;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  const labels = new Set<string>();
+  for (const name of queries) {
+    const outcome = evaluation.queries[name];
+    if (outcome?.status !== "ok") continue;
+    for (const read of outcome.linked ?? []) {
+      const parts: string[] = [read.table];
+      if (read.range) {
+        const { from, to } = read.range;
+        const hours = read.default_window_hours;
+        parts.push(
+          hours === undefined
+            ? s.linkedRange
+            : hours % 24 === 0
+              ? `${s.linkedDefault} ${s.daysDuration(hours / 24)}`
+              : s.linkedDefault,
+        );
+        const compact = (value: string) => value.replace("T", " ").replace(/(:00)?\.000Z$/, "Z");
+        parts.push(to === undefined ? compact(from) : `${compact(from)} → ${compact(to)}`);
+      }
+      if (read.filtered?.length) parts.push(`${s.linkedFiltered} ${read.filtered.length}`);
+      if (parts.length > 1) labels.add(parts.join(" · "));
+    }
+  }
+  return [...labels].map((label) => (
+    <div className="ss-marks-row" key={label}>
+      {label}
+    </div>
+  ));
+}
+
 function widthClass(w?: string): string {
   if (w === "two_thirds") return "c-8";
   if (w === "half") return "c-6";
@@ -205,6 +246,7 @@ function InsightBlockCard({
         locale={locale}
         onOpenPendingItem={onOpenPendingItem}
       />
+      <LinkedCoverage queries={refQueries} evaluation={evaluation} locale={locale} />
       <ResponseSizeNotice
         show={hasResponseSizeTruncation(refQueries, evaluation)}
         locale={locale}
@@ -343,6 +385,11 @@ export function ArtifactBlocks({
                 locale={locale}
                 onOpenPendingItem={onOpenPendingItem}
               />
+              <LinkedCoverage
+                queries={b.query === undefined ? [] : [b.query]}
+                evaluation={evaluation}
+                locale={locale}
+              />
               <ResponseSizeNotice show={res?.truncatedBy === "response_size"} locale={locale} />
             </div>
           );
@@ -361,6 +408,7 @@ export function ArtifactBlocks({
                 locale={locale}
                 onOpenPendingItem={onOpenPendingItem}
               />
+              <LinkedCoverage queries={refQueries} evaluation={evaluation} locale={locale} />
               <ResponseSizeNotice
                 show={hasResponseSizeTruncation(refQueries, evaluation)}
                 locale={locale}
@@ -409,6 +457,7 @@ export function ArtifactBlocks({
                 locale={locale}
                 onOpenPendingItem={onOpenPendingItem}
               />
+              <LinkedCoverage queries={refQueries} evaluation={evaluation} locale={locale} />
               <ResponseSizeNotice
                 show={hasResponseSizeTruncation(refQueries, evaluation)}
                 locale={locale}
@@ -566,6 +615,11 @@ export function ArtifactBlocks({
                   {hasNote && <div className="ss-note-foot">{b.note}</div>}
                 </>
               )}
+              <LinkedCoverage
+                queries={b.query === undefined ? [] : [b.query]}
+                evaluation={evaluation}
+                locale={locale}
+              />
             </div>
           );
         }
@@ -676,6 +730,11 @@ export function ArtifactBlocks({
               </div>
             )}
             <div className="ss-card-body">{renderCardBody()}</div>
+            <LinkedCoverage
+              queries={b.query === undefined ? [] : [b.query]}
+              evaluation={evaluation}
+              locale={locale}
+            />
             <MarksBanner marks={res.marks} locale={locale} onOpenPendingItem={onOpenPendingItem} />
             <ResponseSizeNotice show={res.truncatedBy === "response_size"} locale={locale} />
             {b.note !== undefined && b.note !== "" && <div className="ss-note-foot">{b.note}</div>}
