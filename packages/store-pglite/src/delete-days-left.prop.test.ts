@@ -570,7 +570,8 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
 /**
  * Samples it failed on: a cancellation where another pending deletion took a revoke away; then the
  * day of a deleted write left in a `current/<k>` of an `item.refreshed`; and in an `impact/<k>` of
- * one, a gap an undo of a revoke leaves up to a write of another field.
+ * one, a gap an undo of a revoke leaves up to a write of another field; and a deletion refused
+ * `items_restored`, its message without the words the others have, taken for a failure.
  */
 const FAILED: Sample[] = [
   {
@@ -632,6 +633,21 @@ const FAILED: Sample[] = [
       { kind: "undo", from: "", undo: 1 },
     ],
     steps: [2, 2].map((pick) => ({ pick, cancel: false })),
+  },
+  {
+    writes: [
+      { kind: "both", from: "2025-03-22" },
+      { kind: "y", from: "2025-04-22", other: true },
+      { kind: "both", from: "2025-01-13", to: "2025-08-22", how: "stale", other: true },
+    ],
+    steps: [
+      { pick: 527968510, cancel: true },
+      { pick: 703932817, cancel: true },
+      { pick: 127374298, cancel: true },
+      { pick: 943008200, cancel: true },
+      { pick: 109465338, cancel: false },
+      { pick: 1722407343, cancel: true },
+    ],
   },
 ];
 
