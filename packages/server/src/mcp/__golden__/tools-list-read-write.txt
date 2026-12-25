@@ -196,7 +196,7 @@
   {
     "name": "history_show",
     "title": "See how one of this user's records changed",
-    "description": "Shows how one record came to be as it is.\nUse for: why a value is what it is, who changed it, what it was; the #n of a write to undo. Not for: the current value → record_read; the user's words by content → source_find.\nEffect: Read-only.\nReturns: each change (#n, when, who, before and after, evidence) and the tasks that read it.\nPages past 36,000 bytes: ask for fewer at a time.",
+    "description": "Shows how one record came to be as it is.\nUse for: why a value is what it is, who changed it, what it was; the #n of a write to undo. Not for: the current value → record_read; the user's words by content → source_find.\nEffect: Read-only.\nReturns: each change (#n, when, who, before and after, evidence), the records it was based on and the tasks that read it.\nPages past 36,000 bytes: ask for fewer at a time.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -247,7 +247,7 @@
   {
     "name": "history_as_of",
     "title": "See this user's records as recorded at a past point",
-    "description": "Shows a record as recorded at a past point.\nUse for: how it looked back then, or to a read or task. Not for: a past business date → `valid_at` of record_read.\nEffect: Read-only.\nReturns: the rows as then; their `ver` is historical, not for writing.\nPages past 36,000 bytes: ask for one day (`valid_at`).",
+    "description": "Shows a record as recorded at a past point.\nUse for: how it looked back then, or to a read or task. Not for: a past business date → `valid_at` of record_read.\nEffect: Read-only.\nReturns: the rows as then; their `ver` is historical, not for writing.\nPages past 36,000 bytes: on a state table, ask for one day or moment (`valid_at`).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -272,7 +272,7 @@
         },
         "valid_at": {
           "type": "string",
-          "description": "State tables: one day of business time; else every stretch known then."
+          "description": "State tables: a day or moment of business time, as the table records; else every stretch known then."
         },
         "limit": {
           "type": "integer",
@@ -324,7 +324,7 @@
         },
         "since": {
           "type": "string",
-          "description": "Start, excluded: `#41`, a moment (no offset: the slot's zone, warned), or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`)."
+          "description": "Start, excluded: `#41` (`#0`: from the beginning), a moment (no offset: the slot's zone, warned), or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`)."
         },
         "until": {
           "type": "string",

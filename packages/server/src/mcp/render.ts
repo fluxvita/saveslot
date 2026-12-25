@@ -46,6 +46,7 @@ import {
   SUPERSEDED_REASONS,
   TIME_DEPENDENCIES,
   type TimelineResultCode,
+  type TombstoneReason,
   VALIDATION_DETAIL_CODES,
   VERSION_INTENTS,
   type Warning,
@@ -1377,8 +1378,16 @@ function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   if (d["state"] === "pending")
     return t`pending deletion (${idOf(d["item"])}, can be cancelled until ${timeOf(d["expires_at"])}, unless a row it changes is written to)`;
-  return t`deleted (${timeOf(d["at"])})`;
+  const why = said(REMOVED_WHY, d["reason"]);
+  return t`deleted (${timeOf(d["at"])}${why !== undefined ? t`, ${why}` : d["reason"] !== undefined ? t`, ${untrusted(String(d["reason"]))}` : []})`;
 }
+
+/** Why a source was removed (04-contract-types `TombstoneReason`), in words. */
+const REMOVED_WHY = textsBy<TombstoneReason>({
+  expiry: () => t`its deletion was carried out`,
+  restore_backfill: () => t`deleted before a backup was restored`,
+  import_placeholder: () => t`already deleted in the data imported`,
+});
 
 /**
  * `source_find` (05 §6): a list or a search, a line a source (its ID, kind, slot, when it
@@ -1748,20 +1757,49 @@ function intentOf(x: R): Part[] {
   return t`${codeIn(x["intent"], INTENTS)}${viaOf(x["via"])}`;
 }
 
-function history(r: R, now: Date): Line[] {
+/** How many of a task's other reads are named; the rest are counted (`other_reads` has no limit). */
+const OTHER_READS_NAMED = 3;
+
+/**
+ * A task's other reads of the target (`as_of: task:…`, 04-contract `other_reads`, latest first):
+ * the latest few by name, so that one of them can be seen, and how many in all; this is the last.
+ * A task label run again and again reads a row many times and the reads are kept, so the list is
+ * not given whole. Read IDs and numbers are saveslot's own.
+ */
+function otherReadsOf(r: R): Line[] {
+  const reads = arr(r["other_reads"]).map(obj);
+  if (reads.length === 0) return [];
+  const each = reads
+    .slice(0, OTHER_READS_NAMED)
+    .map((x) => t`${idOf(x["read"])} (${op(x["seq"])}, ${inZone(x["at"], r["timezone"])})`);
+  const which = reads.length > OTHER_READS_NAMED ? t`, the latest` : [];
+  return [
+    t`This task read it ${num(reads.length)} more ${reads.length === 1 ? t`time` : t`times`}${which}: ${join(each, t`, `)}; this is the last; to see one of them, give as_of read:${idOf(reads[0]?.["read"])}.`,
+  ];
+}
+
+function history(r: R, now: Date, who?: RenderFor): Line[] {
   if (r["mode"] === "changes") return changesOf(r, now);
   need(Array.isArray(r["entries"]) || (r["mode"] === "as_of" && Array.isArray(r["rows"])));
   if (r["mode"] === "as_of") {
     const at = obj(r["as_of"]);
     const rows = arr(r["rows"]);
+    // valid_at is taken on state tables only: an empty result then says no stretch held it, not
+    // that the entity did not exist (05 §6 `history_as_of`).
+    const validAt = who?.args?.["valid_at"];
     return [
       // Before the first operation (`seq` 0) there is no moment to give (04-contract `as_of`).
       t`As of ${op(at["seq"])}${at["recorded_at"] !== undefined ? t` (${inZone(at["recorded_at"], r["timezone"])})` : []} · schema v${count(r["sv"])}`,
+      ...otherReadsOf(r),
       ...(rows.length > 0
         ? [...columnsOf(rows), ...rowsOf(rows, true)]
         : r["partially_deleted"] === true
           ? []
-          : [t`It did not exist yet.`]),
+          : typeof validAt === "string"
+            ? [
+                t`Nothing recorded then holds ${untrusted(validAt)}: the entity had no records yet, or had no value at that moment; read without valid_at to see all its stretches then.`,
+              ]
+            : [t`It did not exist yet.`]),
       // Left out for what a deletion removed (04-contract `history` as_of): not "nothing then".
       ...(r["partially_deleted"] === true
         ? [t`Part of what was recorded then has since been deleted and is left out.`]

@@ -234,7 +234,9 @@ export const TOOL_TEXTS = {
       as_of: [
         "Record time: `#41`, a moment (no offset: the slot's zone, warned), `read:rd_…` (what that read saw) or `task:<label>`; not a business date.",
       ],
-      valid_at: ["State tables: one day of business time; else every stretch known then."],
+      valid_at: [
+        "State tables: a day or moment of business time, as the table records; else every stretch known then.",
+      ],
       limit: LIMIT,
       cursor: CURSOR,
       task: TASK,
@@ -249,7 +251,7 @@ export const TOOL_TEXTS = {
       entity: TARGET.entity,
       entity_key: TARGET.entity_key,
       since: [
-        "Start, excluded: `#41`, a moment (no offset: the slot's zone, warned), or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`).",
+        "Start, excluded: `#41` (`#0`: from the beginning), a moment (no offset: the slot's zone, warned), or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`).",
       ],
       until: ["End, included: `#n` or a moment, as `since`; default the latest."],
       limit: LIMIT,
