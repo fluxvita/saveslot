@@ -65,6 +65,16 @@ export function cellDeletions(o: {
   // For the connection ③ acts on, with the server ① recorded. None recorded: another.
   const is = (server: string | undefined) => (now: CellIdentity) =>
     server === undefined ? "other_server" : compare(server, now);
+  /**
+   * As `is`, and with the server the deployment records too, where it records one: with the instance
+   * moved and the servers started on the new one, the cell's address can come to lead to the former one
+   * again, still up, and what is dropped there leaves the copy in use. The first that is not the same.
+   */
+  const inUseToo =
+    (server: string | undefined, recorded: string | undefined) => (now: CellIdentity) => {
+      const on = is(server)(now);
+      return on !== "same" || recorded === undefined ? on : compare(recorded, now);
+    };
   /** The databases ③ drops, in this server's cell only. */
   const dropOf = (entry: TenantEntry) => {
     if (entry.ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
@@ -94,11 +104,12 @@ export function cellDeletions(o: {
       return on === "same" ? { server: recorded } : on;
     },
     dropDatabases: async (entry, server, inUse) => {
-      const recorded = inUse ? await recordedCellItem(o.db) : undefined;
+      const recorded = await recordedCellItem(o.db);
       let elsewhere = false;
       const r = await dropTenantDatabases(config.cell, dropOf(entry), (now) => {
+        if (!inUse) return inUseToo(server, recorded)(now);
         const on = is(server)(now);
-        if (on !== "same" || !inUse) return on;
+        if (on !== "same") return on;
         const deployed = is(recorded)(now);
         elsewhere = deployed === "other_server";
         return deployed;
@@ -118,7 +129,7 @@ export function cellDeletions(o: {
       compare(server, await clusterIdentityOfStore(store, config.cell)),
     instanceResidue: async (cell, server) => {
       inCell(cell);
-      return instanceResidue(config.cell, is(server));
+      return instanceResidue(config.cell, inUseToo(server, await recordedCellItem(o.db)));
     },
     discardStaging: stagingDiscarder({
       control: ServerControlPlane.over(o.db),
