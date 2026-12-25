@@ -43,8 +43,9 @@ Only the viewer itself is bound by this section. When another host page shows so
 **Who did it** (history, source data, pending items, the read audit):
 
 - When it was the person looking, the page says "you", with or without a name; their connections go by the connection's name as before.
-- When it was the tenant's user and not the person looking, the page gives the name they filled in; when there is none, "this tenant's user" and the first characters of the ID, not a bare ID.
-- A write receipt has the ID only (contract-types §1.6); the page shows it by the same two rules, with the name as last read.
+- When it was a disabled user (`Actor.state` is `disabled`, from an import), the page says "a user from before the import" and the first characters of the ID, whoever is looking.
+- When it was the tenant's present user (no `state`) and not the person looking, the page gives the name they filled in; when there is none, "this tenant's user" and the first characters of the ID, not a bare ID.
+- A write receipt has the ID only (contract-types §1.6); the page shows it by the same rules, with the name as last read.
 
 ## 3. The pages a member sees
 
@@ -112,7 +113,7 @@ Its address is `/members` (or `/t/{tenant_id}/members`). It is only for people w
 | Adding `saveslot.connect` | Confirmed |
 | Narrowing the slot range, taking `saveslot.connect` away | Done directly |
 | Revoking a member, withdrawing an invitation | Done directly, after the page asks once |
-| Changing a label or the tenant's name | Done directly |
+| Changing a label, the tenant's name or your own name | Done directly |
 | A member leaving | Done directly, after the page asks once |
 
 - A change that both widens and narrows is confirmed as a whole, not split in two.

@@ -2522,7 +2522,7 @@ type MemberSlots = Array<{ slot: SlotName; slot_id: SlotId }>;   // 不给 = 全
 
 interface Member {
   id: MemberId; label: string;
-  account?: UntrustedText;      // 他接受邀请时的账户名，只给人看；控制面不知道是谁时不给，另带 unrecognized
+  account?: UntrustedText;      // 他接受邀请时的账户名，只给人看；控制面不知道是谁时不给，另带 unrecognized；不给而没有 unrecognized 的，是账户名已经清掉（architecture §9）
   unrecognized?: true;
   scopes: Scope[];              // saveslot.read，可另有 saveslot.connect
   slots?: MemberSlots;

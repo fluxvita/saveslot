@@ -2520,7 +2520,7 @@ type MemberSlots = Array<{ slot: SlotName; slot_id: SlotId }>;   // not given = 
 
 interface Member {
   id: MemberId; label: string;
-  account?: UntrustedText;      // the account name when they accepted, for people to read; not given when the control plane does not know who it is, and then with unrecognized
+  account?: UntrustedText;      // the account name when they accepted, for people to read; not given when the control plane does not know who it is, and then with unrecognized; not given and without unrecognized: the account name was cleared (architecture §9)
   unrecognized?: true;
   scopes: Scope[];              // saveslot.read, and saveslot.connect when given
   slots?: MemberSlots;
