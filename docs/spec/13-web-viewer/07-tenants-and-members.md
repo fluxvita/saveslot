@@ -40,6 +40,12 @@ On first entering, the page also says once: **what is read here is recorded, and
 
 Only the viewer itself is bound by this section. When another host page shows someone else's data with the component package, saying whose it is is that page's own matter ([`04-host-components.md`](04-host-components.md) §2).
 
+**Who did it** (history, source data, pending items, the read audit):
+
+- When it was the person looking, the page says "you", with or without a name; their connections go by the connection's name as before.
+- When it was the tenant's user and not the person looking, the page gives the name they filled in; when there is none, "this tenant's user" and the first characters of the ID, not a bare ID.
+- A write receipt has the ID only (contract-types §1.6); the page shows it by the same two rules, with the name as last read.
+
 ## 3. The pages a member sees
 
 What a member can do is decided by the table of what each operation gives a member in [`../04-contract.md`](../04-contract.md) section 12, and a web session intersects it with its own set of operations ([`02-sessions.md`](02-sessions.md) §3). The pages go by that, and **show no button that is certain to be refused**:
@@ -73,11 +79,13 @@ Its address is `/members` (or `/t/{tenant_id}/members`). It is only for people w
 
 **The members** (`members.list`), each with:
 
-- The label, and the account name beside it. The label was chosen by the person who manages, the account name comes from the control plane; the two are shown apart, not joined into one.
+- The label, and the account name beside it. The label was chosen by the person who manages, the account name is the one the control plane recorded when the person accepted, and does not follow a later change; the two are shown apart, not joined into one.
 - What it may do: "read-only", and whether it may let its own Agent in (`saveslot.connect`).
 - The slot range: "all slots, including ones created later", or each of them. An empty range says "no slot can be seen now".
 - When it was registered, how many connections it issued, and a link to its read records (`member` of `reads.list`).
 - Its state: valid, revoked, or disabled (after an import).
+
+**Two names** are filled in on this page (`tenants.rename`): the tenant's, and your own. It says that members see them, and that old records change to the new name as well. When your own name was never filled in, the field starts with the account name; **it is stored, and shown to others, only when you save it**. When neither is filled in, the page reminds once before the first invitation is sent, and does not stop it.
 
 **A member that is not recognized**: valid in the log, while the control plane does not know who it is (which happens after the control database is put back from an older backup). The page marks it, says that nobody can get in as it now, and advises revoking it and inviting the person again.
 

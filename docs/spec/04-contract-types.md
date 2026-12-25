@@ -211,13 +211,21 @@ interface TargetRef {
 interface Actor {
   kind: "connection" | "user" | "member" | "system";
   id: string;            // a ConnectionId, a user ID, a member ID ("mb_…"), or "system"
-  name: string;          // the connection name ("MacBook · Claude Code"), the user name, a member's label, or "system"
+  name: string;          // the connection name ("MacBook · Claude Code"), a member's label, the name a user filled in for themselves (their ID when there is none, see below), or "system"
   /** Given when the principal has been revoked (revoked) or deactivated by an import (disabled); not given when normal. The actor of the data it has written does not change, and the name is still displayed as before. */
   state?: "revoked" | "disabled";
 }
 ```
 
 The `Actor` in a write receipt (including a write triggered by `resolve`) takes the form it had at the time of that write operation: `name` is the name given by the last registration or renaming in the log that is not later than this write, and `state` is the state at that time. "This write" means the operation the receipt belongs to, not the earlier operation that `seq` in a field points to: for example, `by: {seq: 11, actor}` says that the value now in effect was given by operation 11, and the name and state of `actor` are still those at the time of this write. The results of read operations and administrative operations take the present ones. So a later renaming or revocation does not change the receipt of a write, and an idempotent replay gives the same principal as well ("The receipt of an idempotent replay" in [`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)).
+
+**A user's name** is not in the log: a genesis and an import register the user with an ID only. The user fills it in with `tenants.rename` (server mode); it is kept in the control plane only (architecture §5 `principal_names`), and the service layer puts it in `Actor.name`:
+
+- **The results of read operations and administrative operations** give the present name, for old records in the history too; when it was never filled in, or was cleared, they give the ID. Whoever can see the record sees the name, members and connections included.
+- **A write receipt always gives the ID**, not the name: the name is not in the log, so there is no "name at the time of the write" to take, and giving the present one would make an idempotent replay differ.
+- The account's name and the display name of an external login are not used in its place: the person has not agreed to show them to others.
+- It goes by the principal's ID: after an import, the user of the tenant the export came from (disabled) is given by ID; when it is the person's own export and the user ID is the same, by the name they filled in for this tenant.
+- Local mode has no control plane and always gives the ID.
 
 ### 1.7 Parameters and results every operation has
 
@@ -2499,12 +2507,12 @@ Example:
 ```ts
 // tenants.list (04-contract section 17)
 interface TenantsListResult {
-  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; manage?: true; unavailable?: true }>;   // own: whether it is the caller's own tenant; manage: the caller has management permission there
+  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; user_name?: UntrustedText; manage?: true; unavailable?: true }>;   // own: whether it is the caller's own tenant; manage: the caller has management permission there; user_name: the name the caller filled in for themselves (§1.6), only on their own tenant
 }
 
 // tenants.rename
-interface TenantsRenameParams { name: string | null }
-interface TenantsRenameResult { tenant: string; name?: UntrustedText }
+interface TenantsRenameParams { name?: string | null; user_name?: string | null }   // at least one; null clears it; one not given is left as it is
+interface TenantsRenameResult { tenant: string; name?: UntrustedText; user_name?: UntrustedText }
 // members.* (04-contract section 17)
 type MemberId = string;       // mb_…
 type InvitationId = string;   // in_ and 16 random characters
@@ -2512,7 +2520,7 @@ type MemberSlots = Array<{ slot: SlotName; slot_id: SlotId }>;   // not given = 
 
 interface Member {
   id: MemberId; label: string;
-  account?: UntrustedText;      // the account name, for people to read; not given when the control plane does not know who it is, and then with unrecognized
+  account?: UntrustedText;      // the account name when they accepted, for people to read; not given when the control plane does not know who it is, and then with unrecognized
   unrecognized?: true;
   scopes: Scope[];              // saveslot.read, and saveslot.connect when given
   slots?: MemberSlots;
@@ -2524,7 +2532,7 @@ interface Invitation {
   id: InvitationId; label: string; scopes: Scope[]; slots?: MemberSlots;
   status: "waiting" | "accepted" | "stalled" | "expired" | "withdrawn";   // members.list does not list withdrawn ones
   created_at: Instant; expires_at: Instant;
-  account?: UntrustedText;      // the account name of the person who accepted: given when accepted or stalled
+  account?: UntrustedText;      // the account name, at that time, of the person who accepted: given when accepted or stalled
   acceptance?: string;          // the same; carried back unchanged at the confirmation
 }
 interface MembersListParams { include_revoked?: boolean; limit?: number; cursor?: Cursor }
