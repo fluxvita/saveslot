@@ -78,6 +78,9 @@ export async function redeemAssertion(
     createdAt: now,
     // Its source: the assertion's platform session (02-architecture §5 `oauth_grants`).
     loginSid: accepted.sid,
+    ...(accepted.authTime === undefined
+      ? {}
+      : { authTime: new Date(accepted.authTime * 1000).toISOString() }),
   });
   let token: string;
   try {

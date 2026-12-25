@@ -15,6 +15,13 @@
 
 import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
 
+/**
+ * The control database's own clock, the transaction's `now()`, in SQL, written as `toISOString`
+ * writes an instant: for instants of different rows that are compared with each other, whichever
+ * process wrote them.
+ */
+export const DATABASE_NOW = `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
 /** The control database as this needs it: the service's `ControlDb`, which imports this module. */
 interface ControlDb {
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>;

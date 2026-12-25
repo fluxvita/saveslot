@@ -131,13 +131,23 @@ export interface CurrentUser {
    * §5 `oauth_grants`).
    */
   readonly sid?: string;
+  /**
+   * When this login was established, by the control database's clock; none for a login from before
+   * its row recorded it.
+   */
+  readonly createdAt?: string;
+  /**
+   * When the person finished signing in: the local accounts' is `createdAt`; the external login's
+   * is its assertion's `auth_time`, by the platform's clock, none when the assertion had none.
+   */
+  readonly authenticatedAt?: string;
 }
 
 /** Options for starting a browser login through an identity provider. */
 export interface BeginLoginOptions {
   /** OAuth client of the authorization request that started this login, when one did. */
   readonly client?: string;
-  /** Ask an external login provider to show sign-in again rather than reuse an existing session. */
+  /** Ask for the person to sign in again rather than reuse the login or platform session there is. */
   readonly promptLogin?: boolean;
   /** Validated `login_hint` from the authorization request (external login only). */
   readonly loginHint?: string;
@@ -174,8 +184,11 @@ export interface IdentityProvider {
    * Sends a browser with no person to sign in, coming back to `returnTo` (a path of this service,
    * checked by `safeReturnTo`). `client` is the OAuth client of the authorization request that
    * started it, when one did; the external login keeps it for the platform (02-architecture §12
-   * «The client that started a login»), the local accounts do not read it. `promptLogin` and `loginHint` ask an
-   * external login provider to re-authenticate or preselect an account; local accounts ignore them.
+   * «The client that started a login»), the local accounts do not read it. `promptLogin` asks
+   * for the person to sign in again: the external login passes it to the platform, and the local
+   * accounts' login page shows its form to a browser already signed in and makes a new login, the
+   * earlier one not ended. `loginHint` asks the platform to preselect an account; the local
+   * accounts ignore it.
    */
   beginLogin(
     req: IdentityRequest,
@@ -214,8 +227,8 @@ export interface IdentityProvider {
   /**
    * An identity assertion for a session (the hosted console's), verified: its user, a session ID,
    * and the assertion's platform session (`sid`) and issue time (`iat`, seconds since the epoch, by
-   * the platform's clock), which a session issued from it is checked against; undefined when it
-   * does not verify. Only the external login has it.
+   * the platform's clock), which a session issued from it is checked against, and when it has one
+   * its `auth_time`, on the same clock; undefined when it does not verify. Only the external login has it.
    */
   acceptAssertion?(
     assertion: string,
@@ -225,7 +238,9 @@ export interface IdentityProvider {
      * by this.
      */
     remote: string,
-  ): Promise<{ user: UserId; session: string; sid: string; iat: number } | undefined>;
+  ): Promise<
+    { user: UserId; session: string; sid: string; iat: number; authTime?: number } | undefined
+  >;
   /**
    * Issues a user session for `user`: its token, shown this once; the control plane keeps only its
    * hash. `grant` names the authorization it came from, when it came from one. In one transaction of

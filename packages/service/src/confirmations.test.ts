@@ -259,9 +259,10 @@ describe("the OAuth tables upgraded from format 4", () => {
   it(
     "makes confirmations, empty, and changes nothing else",
     async () => {
-      // As format 4 left them: no confirmations.
+      // As format 4 left them: no confirmations, and no login instant (format 6's).
       await db.write((tx) =>
         tx.exec(`DROP TABLE confirmations;
+          ALTER TABLE oauth_grants DROP COLUMN auth_time;
           UPDATE control_meta SET value = '4' WHERE key = 'oauth_format';
           INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ('f-1', 'l-1 q', '${later(60)}');`),
       );
@@ -275,7 +276,6 @@ describe("the OAuth tables upgraded from format 4", () => {
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'oauth_format'"),
       );
       expect(meta.rows).toEqual([{ value: String(OAUTH_FORMAT) }]);
-      expect(OAUTH_FORMAT).toBe(5);
       expect(await rows()).toEqual([]);
       const forms = await db.read((tx) => tx.query("SELECT hash FROM web_forms"));
       expect(forms.rows).toEqual([{ hash: "f-1" }]);

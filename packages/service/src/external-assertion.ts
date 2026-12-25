@@ -13,6 +13,7 @@
 //   same; `source_address`, when there, a string that is a single bare IPv4 or IPv6 address
 //   (02-architecture §12 «The browser's source address»), kept in the form `normalizeAddress`
 //   writes;
+// - `auth_time`, when there, whole seconds since the epoch, not later than `iat`;
 // - `purpose` the one this use takes (`authorize` for the login's return, `session` for the
 //   console's exchange), and for `authorize`, `nonce` the state of this login.
 //
@@ -62,6 +63,11 @@ export interface Assertion {
   readonly iat: number;
   readonly name: string | undefined;
   /**
+   * When the person last signed in interactively in this platform session (`auth_time`), in seconds
+   * since the epoch, by the platform's clock. None when the assertion has none.
+   */
+  readonly authTime?: number;
+  /**
    * The browser's source address the platform signed in (`source_address`), normalized; new users
    * are counted by it in place of the request's source. None when the assertion has none.
    */
@@ -99,6 +105,8 @@ export type AssertionRefusal =
   | "nonce"
   /** A `source_address` that is not a single bare address. */
   | "source_address"
+  /** An `auth_time` that is not whole seconds, or is later than `iat`. */
+  | "auth_time"
   /** An assertion that is a logout token. */
   | "logout"
   /** A logout token without `typ` `logout+jwt`. */
@@ -240,6 +248,10 @@ export function verifyAssertion(
   // (02-architecture §12 «Identity provider»).
   const sid = own(claims, "sid");
   if (!text(sid)) return refused("sid");
+  const authTime = own(claims, "auth_time");
+  if (authTime !== undefined && (!seconds(authTime) || authTime < 0 || authTime > iat)) {
+    return refused("auth_time");
+  }
 
   if (own(claims, "purpose") !== o.purpose) return refused("purpose");
   if (o.purpose === "authorize") {
@@ -248,7 +260,16 @@ export function verifyAssertion(
       return refused("nonce");
     }
   }
-  return { subject: sub, sid, jti, exp, iat, name, ...(source === undefined ? {} : { source }) };
+  return {
+    subject: sub,
+    sid,
+    jti,
+    exp,
+    iat,
+    name,
+    ...(authTime === undefined ? {} : { authTime }),
+    ...(source === undefined ? {} : { source }),
+  };
 }
 
 /**

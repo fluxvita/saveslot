@@ -39,9 +39,13 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
  * device code came from: the web login (`login`) and its platform session (`login_sid`), so that a
  * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «Identity provider»). 5 adds
  * `confirmations`, the tokens of the confirmation page for the user in person (02-architecture
- * `confirmations`; 05-surfaces «Confirmation page for the user in person»).
+ * `confirmations`; 05-surfaces «Confirmation page for the user in person»). 6 records in a console
+ * session's grant when the person last signed in (`oauth_grants.auth_time`).
+ *
+ * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
+ * database a build of `main` made in between has to be made again.
  */
-export const OAUTH_FORMAT = 5;
+export const OAUTH_FORMAT = 6;
 
 /** The oldest OAuth format this version upgrades. */
 export const OLDEST_OAUTH_FORMAT = 3;
@@ -93,6 +97,9 @@ const CONFIRMATIONS = [
   `CREATE INDEX confirmations_object ON confirmations (tenant, kind, object, issuer)
   WHERE used_at IS NULL AND voided_at IS NULL`,
 ];
+
+/** What format 6 adds, the same where the tables are made and where they upgrade. */
+const LOGIN_INSTANT = "ALTER TABLE oauth_grants ADD COLUMN auth_time text";
 
 const DDL = `
 CREATE TABLE oauth_clients (
@@ -154,7 +161,7 @@ CREATE TABLE web_forms (
   bound_to text NOT NULL,
   expires_at text NOT NULL
 );
-${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, ...CONFIRMATIONS].join(";\n")};`;
+${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, ...CONFIRMATIONS, LOGIN_INSTANT].join(";\n")};`;
 
 /**
  * The advisory lock taken while the OAuth tables are made or checked: two processes starting at
@@ -176,6 +183,9 @@ const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
  *
  * 4 → 5, one transaction: `confirmations` is made, empty. Nothing else changes, and no row is
  * deleted.
+ *
+ * 5 → 6, one transaction: `oauth_grants.auth_time`, empty for the grants already there. No row is
+ * deleted, and nobody signs in again.
  */
 export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -213,6 +223,7 @@ export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
       for (const sql of CONFIRMATIONS) await tx.query(sql);
     },
   },
+  { from: 5, run: LOGIN_INSTANT },
 ];
 
 /** The OAuth tables as a group of the control database (02-architecture §8). */
@@ -390,6 +401,11 @@ export interface Grant {
    */
   readonly login?: string;
   readonly loginSid?: string;
+  /**
+   * A console session's only: when the person last signed in interactively, its assertion's
+   * `auth_time` as an instant; none when the assertion had none.
+   */
+  readonly authTime?: string;
 }
 
 /** A refresh token, by its hash. */
@@ -492,8 +508,8 @@ function deviceEntry(row: DeviceRow): DeviceEntry {
 async function insertGrant(tx: Tx, g: Grant): Promise<void> {
   await tx.query(
     `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
-         code_hash, login, login_sid)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         code_hash, login, login_sid, auth_time)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       g.id,
       g.kind,
@@ -505,6 +521,7 @@ async function insertGrant(tx: Tx, g: Grant): Promise<void> {
       g.codeHash ?? null,
       g.login ?? null,
       g.loginSid ?? null,
+      g.authTime ?? null,
     ],
   );
 }
@@ -696,9 +713,10 @@ export class OAuthStore {
         id: string;
         login: string | null;
         login_sid: string | null;
+        auth_time: string | null;
       }>(
         `SELECT id, kind, principal, tenant, client_id, resource, created_at, voided_at, code_hash,
-             login, login_sid
+             login, login_sid, auth_time
            FROM oauth_grants WHERE ${column} = $1`,
         [value],
       ),
@@ -717,6 +735,7 @@ export class OAuthStore {
       ...(row.code_hash === null ? {} : { codeHash: row.code_hash }),
       ...(row.login === null ? {} : { login: row.login }),
       ...(row.login_sid === null ? {} : { loginSid: row.login_sid }),
+      ...(row.auth_time === null ? {} : { authTime: row.auth_time }),
     };
   }
 

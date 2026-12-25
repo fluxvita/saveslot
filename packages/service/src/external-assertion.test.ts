@@ -194,6 +194,24 @@ describe("an identity assertion", () => {
     }
   });
 
+  it("with the person's last interactive sign-in, up to when it was issued, is taken with it", () => {
+    const iat = Math.floor(NOW / 1000);
+    const at = (v: unknown) => {
+      const r = check(authorize((c) => ({ ...c, auth_time: v })));
+      return "refused" in r ? r.refused : r.authTime;
+    };
+    expect([iat, iat - 1, iat - 86_400 * 30, 0].map(at)).toEqual([
+      iat,
+      iat - 1,
+      iat - 86_400 * 30,
+      0,
+    ]);
+    // Later than `iat`, by a second even; not whole seconds; not a number.
+    const bad = [iat + 1, iat - 0.5, -1, String(iat), null, [iat], true];
+    expect(bad.map(at)).toEqual(bad.map(() => "auth_time"));
+    expect(check(authorize())).not.toHaveProperty("authTime");
+  });
+
   it("of one purpose is refused where the other is taken", () => {
     const session = signAssertion(GOOD_HEADER, goodClaims(NOW, { purpose: "session" }));
     expect(refusal(check(session, "authorize"))).toBe("purpose");

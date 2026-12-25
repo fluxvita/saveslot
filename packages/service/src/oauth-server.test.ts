@@ -301,7 +301,6 @@ describe("tables", () => {
   it.each([1, 2])(
     "a database of an earlier format (%i: before refresh tokens, before device codes): refused, not upgraded",
     async (earlier) => {
-      expect(OAUTH_FORMAT).toBe(5);
       await control.write((tx) =>
         tx.query("UPDATE control_meta SET value = $1 WHERE key = 'oauth_format'", [
           String(earlier),
@@ -1737,13 +1736,13 @@ describe("the OAuth tables upgraded from format 3", () => {
       try {
         await initControlPlane(db);
         await initOAuthTables(db);
-        // As format 3 left them: no source columns, indexes or constraint, and no
-        // confirmations (format 5's).
+        // As format 3 left them: no source columns, indexes or constraint, no
+        // confirmations (format 5's) and no login instant (format 6's).
         await db.write((tx) =>
           tx.exec(`DROP TABLE confirmations;
             ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
             DROP INDEX oauth_grants_login; DROP INDEX oauth_grants_login_sid;
-            ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid;
+            ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid, DROP COLUMN auth_time;
             ALTER TABLE oauth_codes DROP COLUMN login_sid;
             ALTER TABLE oauth_device_codes DROP COLUMN login_sid;
             UPDATE control_meta SET value = '3' WHERE key = 'oauth_format';
