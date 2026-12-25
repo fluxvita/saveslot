@@ -129,7 +129,7 @@ describe("Viewer React rendering contracts", () => {
       | undefined;
     readonly theme: ThemeMode;
     readonly locale: ViewerLocale;
-    readonly activeSection: "slots" | "pending" | "artifacts" | undefined;
+    readonly activeSection: "slots" | "pending" | "artifacts" | "reads" | "connections" | undefined;
     readonly pendingCount: number;
     readonly signingOut: boolean;
     readonly onNavigate: (path: string) => void;
@@ -459,9 +459,8 @@ describe("Viewer React rendering contracts", () => {
     expect(html).toContain("Pending");
     expect(html).toContain(">3<");
     expect(html).toContain("Artifacts");
-    // No page yet for these two, so no way to them (13-web-viewer/README.md).
-    expect(html).not.toContain("Read audit");
-    expect(html).not.toContain("Connections");
+    expect(html).toContain("Read audit");
+    expect(html).toContain("Connections");
     expect(html.toLowerCase()).not.toContain("export");
     expect(html.toLowerCase()).not.toContain("template");
   });

@@ -348,7 +348,8 @@ export function extractHandleExpiredDeletion(err: unknown): string | undefined {
   return typeof deletion === "string" && deletion !== "" ? deletion : undefined;
 }
 
-function formatError(err: unknown): string {
+/** An error as the pages show it: the service's message and its code. */
+export function formatError(err: unknown): string {
   return err instanceof WebError ? `${err.message} (${err.code})` : String(err);
 }
 

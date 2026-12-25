@@ -2,7 +2,14 @@
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
-import { artifactsPath, type NavSection, pendingListPath, slotsPath } from "../routes.ts";
+import {
+  artifactsPath,
+  connectionsPath,
+  type NavSection,
+  pendingListPath,
+  readsPath,
+  slotsPath,
+} from "../routes.ts";
 import type { WebSession } from "../session.ts";
 import { BrandMarkIcon, MoonIcon, SunIcon } from "./Icons.tsx";
 
@@ -50,6 +57,8 @@ export function TopBar({
       ...(pendingCount > 0 ? { count: pendingCount } : {}),
     },
     { section: "artifacts", label: s.navArtifacts, path: artifactsPath() },
+    { section: "reads", label: s.navReads, path: readsPath() },
+    { section: "connections", label: s.navConnections, path: connectionsPath() },
   ];
 
   return (

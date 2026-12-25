@@ -51,6 +51,7 @@ import type {
 } from "../browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "../session.ts";
 import { challengeOf } from "../signin.ts";
+import { MOCK_CONNECTIONS, MOCK_READS } from "./admin-fixtures.ts";
 import {
   buildMockPrivacyDeletionPreview,
   MOCK_ACTIVITY_ENTRIES,
@@ -1158,6 +1159,24 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     "deletion",
   ]);
   const ITEM_ID_RE = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
+
+  // Both in one page, however small the `limit`.
+  if (path === "/web/connections" && method === "GET") {
+    const all = url.searchParams.get("include_revoked") === "true";
+    const connections = MOCK_CONNECTIONS.filter((c) => all || c.state === undefined);
+    return { status: 200, body: { connections, total: connections.length } };
+  }
+  if (path === "/web/reads" && method === "GET") {
+    const connection = url.searchParams.get("connection");
+    const slot = url.searchParams.get("slot");
+    const reads = MOCK_READS.filter(
+      (r) =>
+        (connection === null || r.actor.id === connection || r.actor.name === connection) &&
+        (slot === null || r.slot === slot),
+    );
+    const body = { reads, total: reads.length, covered_since: "2026-10-01T08:00:00.000Z" };
+    return { status: 200, body };
+  }
 
   if (path === "/web/pending" && method === "GET") {
     const slotFilter = url.searchParams.get("slot");

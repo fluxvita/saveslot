@@ -1,6 +1,6 @@
 // The viewer's entry: mounts the application. All pages are client-side routes of one application
-// (docs/spec/13-web-viewer/01-origins.md §2); for now there is only the placeholder page. What the
-// page does once on loading runs here, before React, which may run an effect twice.
+// (docs/spec/13-web-viewer/01-origins.md §2). What the page does once on loading runs here, before
+// React, which may run an effect twice.
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

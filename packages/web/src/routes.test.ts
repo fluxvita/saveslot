@@ -5,10 +5,12 @@ import { pickDisplayName, shortTableName } from "./labels.ts";
 import {
   artifactPath,
   artifactsPath,
+  connectionsPath,
   isDeepViewerPath,
   parseRoute,
   pendingItemPath,
   pendingListPath,
+  readsPath,
   routeSection,
   rowPath,
   slotPath,
@@ -23,6 +25,8 @@ describe("parseRoute (ID-only addresses)", () => {
     expect(parseRoute("/slots/")).toEqual({ kind: "slots" });
     expect(parseRoute("/pending")).toEqual({ kind: "pending_list" });
     expect(parseRoute("/artifacts")).toEqual({ kind: "artifacts" });
+    expect(parseRoute("/reads")).toEqual({ kind: "reads" });
+    expect(parseRoute("/connections")).toEqual({ kind: "connections" });
   });
 
   it("resolves permanent ID-based detail paths", () => {
@@ -85,19 +89,16 @@ describe("parseRoute (ID-only addresses)", () => {
     expect(parseRoute(pendingItemPath("pi_9"))).toEqual({ kind: "pending_item", itemId: "pi_9" });
     expect(parseRoute(artifactsPath())).toEqual({ kind: "artifacts" });
     expect(parseRoute(artifactPath("ar_9"))).toEqual({ kind: "artifact", id: "ar_9" });
-  });
-
-  it("has no page yet for the read audit or the connections: not found", () => {
-    for (const path of ["/reads", "/connections"]) {
-      expect(parseRoute(path)).toEqual({ kind: "not_found" });
-      expect(routeSection(parseRoute(path))).toBeUndefined();
-    }
+    expect(parseRoute(readsPath())).toEqual({ kind: "reads" });
+    expect(parseRoute(connectionsPath())).toEqual({ kind: "connections" });
   });
 
   it("maps routes to active navigation sections and deep-open paths", () => {
     expect(routeSection(parseRoute("/slots/sl_1/tables/t_1"))).toBe("slots");
     expect(routeSection(parseRoute("/pending/pi_1"))).toBe("pending");
     expect(routeSection(parseRoute("/artifacts/ar_1"))).toBe("artifacts");
+    expect(routeSection(parseRoute("/reads"))).toBe("reads");
+    expect(routeSection(parseRoute("/connections"))).toBe("connections");
     expect(routeSection(parseRoute("/nope"))).toBeUndefined();
 
     expect(isDeepViewerPath("/slots/sl_1")).toBe(true);
