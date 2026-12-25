@@ -301,3 +301,32 @@ describe("an item a cancellation brings back, its block last given listed by a p
     expect([...x.cancelling.returning]).toEqual(["11/f2/0"]);
   });
 });
+
+describe("deletions pending on other rows of the slot", () => {
+  // D_A takes away a write of another row (seq 61); D_B one of this row's.
+  const log = (own: boolean): PriorLog => ({
+    deletions: [
+      { id: DA, seq: 70 as Seq, state: "pending", deleted: new Set(["61/f2"]) },
+      ...(own
+        ? [{ id: DB, seq: 80 as Seq, state: "pending" as const, deleted: new Set(["11/f2"]) }]
+        : []),
+    ],
+    events: [
+      confirmed(70, DA, {}, [{ seq: 61, path: "fields/f2/0" }]),
+      ...(own ? [confirmed(80, DB, {}, [{ seq: 11, path: "fields/f2/0" }])] : []),
+    ],
+  });
+  const before = (own: boolean) => {
+    const x = rowInputs(ctx, written(), log(own));
+    if ("kind" in x) throw new Error("not read");
+    return [...x.pendingBefore];
+  };
+
+  it("take nothing from this row, so it needs no replay for them", () => {
+    expect(before(false)).toEqual([]);
+  });
+
+  it("are left out beside one pending on this row", () => {
+    expect(before(true)).toEqual(["11/f2"]);
+  });
+});
