@@ -83,7 +83,9 @@ const verOf = async () => {
 /**
  * A, then B and C over parts of it; D, written on A's version, says A's value again over a stretch
  * that B and C changed parts of: a candidate there, a corroboration of A in the rest. Taken.
+ * `then`: F after it, from a day before, with no end given: it stops where D starts.
  */
+let then = false;
 async function history() {
   await s.reset();
   second = 0;
@@ -109,6 +111,32 @@ async function history() {
     .ops[0];
   entity = a.target.entity;
   const over = { entity, intent: "update", acknowledge: ["overwrite"], set: { amount: "2" } };
+  if (then) {
+    const x = (await said("B", { ...over, ver: a.ver, valid_from: "2026-04-26" })).ops[0];
+    await said("C", { ...over, ver: x.ver, valid_from: "2026-05-16", set: { amount: "3" } });
+    await said("D", {
+      entity,
+      intent: "update",
+      ver: a.ver,
+      valid_from: "2026-04-11",
+      valid_to: "2026-05-31",
+      set: { amount: "1" },
+      evidence_by_field: { amount: [0] },
+    });
+    const [open] = await rowsOf("SELECT id FROM pending_items WHERE state = 'open'");
+    await resolve(s.store, ctx(), {
+      id: open.id,
+      decision: "take_candidate",
+      candidate: 0,
+    } as never);
+    await said("F", {
+      ...over,
+      ver: await verOf(),
+      valid_from: "2026-03-17",
+      set: { amount: "6" },
+    });
+    return;
+  }
   const b = (
     await said("B", { ...over, ver: a.ver, valid_from: "2026-02-18", valid_to: "2026-03-14" })
   ).ops[0];
@@ -182,6 +210,47 @@ const sound = async () => {
 const ONE = ["A", "B", "C"].flatMap((x) =>
   ["A", "B", "C"].filter((y) => y !== x).flatMap((y) => [`-${x} -${y} +${y}`, `-${y} -${x} +${y}`]),
 );
+/** The entity's values now: from which day which, `null` where it has none. */
+const values = async () => {
+  const out: string[][] = [];
+  for (const [from, , says] of (await now()) as [string, string, string][]) {
+    const v = says.split(" ")[1] as string;
+    if (says.startsWith("f1 ") && out.at(-1)?.[1] !== v) out.push([from, v]);
+  }
+  return out;
+};
+const START = [
+  ["2026-01-01", "1"],
+  ["2026-03-17", "6"],
+  ["2026-04-11", "1"],
+];
+// Deleting B's words first is refused here (`item_numbered_anew`, 07-scope-v1), so these orders.
+describe("a value taken, then a write with no end given that stops where it starts", () => {
+  beforeAll(() => {
+    then = true;
+  });
+  afterAll(() => {
+    then = false;
+  });
+  it.each([
+    ["-C", [...START, ["2026-05-31", "2"]]],
+    ["-C -B", START],
+    ["-C -B +B", [...START, ["2026-05-31", "2"]]],
+  ])(
+    "%s: the value taken stays, whatever the order, pending and carried out",
+    async (steps, expected) => {
+      const ids = await go(steps);
+      expect(await values()).toEqual(expected);
+      expect(await sound()).toEqual([]);
+      for (const id of ids.values())
+        await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
+      expect(await values()).toEqual(expected);
+      expect(await sound()).toEqual([]);
+    },
+    T,
+  );
+});
+
 describe("a taken candidate that partly repeated the value", () => {
   it.each(ONE)(
     "%s: as the one deletion alone",

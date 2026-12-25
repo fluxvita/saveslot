@@ -41,7 +41,7 @@ import { encodeCancellation } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { Restatement } from "../judge/index.ts";
-import { stateFromRecord } from "../judge/index.ts";
+import { type RowState, stateFromRecord } from "../judge/index.ts";
 import { cancellationResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
@@ -53,6 +53,7 @@ import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
+import { canonical } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
 import {
   compiledVersions,
@@ -69,6 +70,7 @@ import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
 import type { RowContext, StoredEvent } from "../write/record.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { ResolveReceipt } from "../write/resolve.ts";
+import { recordsAsGiven } from "../write/row-as-given.ts";
 import type { OpsContext } from "./context.ts";
 import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
 import { refreshDerivedAround } from "./deletion-derived.ts";
@@ -567,6 +569,37 @@ function lastOnRow(
 }
 
 /**
+ * The row as the log last gave it, where its items in effect are not those of `replayed`, the
+ * replay with the pending deletions: an earlier version confirmed one of them by the rules it had.
+ * What the cancellation changes is then told from what is stored, so that it always goes through.
+ */
+async function storedOtherwise(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+  replayed: RowState,
+): Promise<RowState | undefined> {
+  const until = new Set(events.map((e) => e.header.seq as number));
+  const own = (await rowEvents(tx, ctx.table, id, { ownOpsOnly: true })).filter((e) =>
+    until.has(e.header.seq as number),
+  );
+  const given = recordsAsGiven(ctx, id, own, prior);
+  if (given.unknown !== undefined) return undefined;
+  const stored = stateFromRecord(ctx.shape, given.records);
+  const inEffect = (st: RowState) =>
+    JSON.stringify(
+      st.items
+        .filter((x) => x.status === "applied" || x.status === "corroborated")
+        .map((x) => [x.event, x.target, x.k, x.status, canonical([...x.valid])])
+        .map((x) => JSON.stringify(x))
+        .sort(),
+    );
+  return inEffect(stored) === inEffect(replayed) ? undefined : stored;
+}
+
+/**
  * One row's cancellation of `d` worked out on the row's events and the slot's deletions as given:
  * the replays with it and without it, the items as the log has them, judge's result. Undefined
  * when the deletion is not one the row reads (`rowInputs`). Refuses (`WriteError`) a row this
@@ -637,6 +670,7 @@ async function rowCancellation(
         effectiveSince: () => 0,
       },
       replayOthers,
+      await storedOtherwise(tx, ctx, id, events, prior, before),
     );
   } catch (e) {
     if (e instanceof JudgeError && e.reason === "not_implemented") {

@@ -143,7 +143,8 @@ interface Recorded {
   /**
    * What a write's stretches on a target rest on where they were told apart when written, part
    * corroborating and part a change (09 §5.7 `span` `deps`): the contributions that gave its
-   * default end, and those that changed the field in its interval after the version seen.
+   * default end, or both ends of a correction's span, and those that changed the field in its
+   * interval after the version seen.
    */
   readonly cutBy: Map<string, ReadonlySet<string>>;
   /**
@@ -1414,7 +1415,7 @@ class Replay {
       const eq = normalize(segs.filter((s) => visFor(s, cur) === v));
       const changed = subtract(res.valid, eq);
       if (!this.rec.judged.has(n) && !isEmpty(changed))
-        this.rec.cutBy.set(key, this.cutBy(f, res, seen, cur));
+        this.rec.cutBy.set(key, this.cutBy(f, o.valid === "corrected_span", res, seen, cur));
       if (isEmpty(changed) || !res.defaultEnd) {
         corroborate(eq, res.explicitEnds, out);
         for (const piece of pieces(changed)) {
@@ -1460,6 +1461,7 @@ class Replay {
   /** See `Recorded.cutBy`: field `f`, the interval `res` the write resolved to. */
   cutBy(
     f: FieldId,
+    correctedSpan: boolean,
     res: { readonly valid: IvSet; readonly defaultEnd: boolean },
     seen: number,
     cur: number,
@@ -1473,8 +1475,12 @@ class Replay {
         on(x) &&
         !isEmpty(intersect(x.valid, res.valid)),
     );
-    const end = res.defaultEnd ? (res.valid.at(-1)?.to ?? null) : null;
-    if (end !== null) {
+    const resolved = [
+      ...(correctedSpan ? [res.valid[0]?.from ?? null] : []),
+      ...(correctedSpan || res.defaultEnd ? [res.valid.at(-1)?.to ?? null] : []),
+    ];
+    for (const end of resolved) {
+      if (end === null) continue;
       // Where the entity begins or stops having a value, the fields that decide that give the end
       // too (05-time «State of a state table: per field, per instant»).
       const segs = this.segments();
@@ -1819,7 +1825,13 @@ class Replay {
    * (a write's candidates on a unit are all in one item, on existence when the conflict met a
    * revoke, 09 §5.8 `candidates/<k>`).
    */
-  kOf(events: readonly Seq[], unit: ResolveOp["unit"], at: OpNumber): Item[] {
+  kOf(
+    events: readonly Seq[],
+    unit: ResolveOp["unit"],
+    at: OpNumber,
+    /** Asked by a take_candidate. */
+    taking = false,
+  ): Item[] {
     // A candidate when written that is the same as the value before it in this replay still
     // counts (a shadow, in the pool with the status candidate, or a corroboration now): only
     // being deleted takes it out.
@@ -1831,7 +1843,23 @@ class Replay {
     const pool = [...this.items, ...this.shadows];
     const recorded = this.rec.decidedItems.get(at) ?? this.decidedItems.get(at);
     if (recorded !== undefined) {
-      return pool.filter((x) => recorded.has(etKey(x.event, x.target)) && stillCandidate(x));
+      const mine = pool.filter((x) => recorded.has(etKey(x.event, x.target)));
+      if (!taking) return mine.filter(stillCandidate);
+      // A take again: where a write it took only repeats the value there, nothing is taken, the
+      // corroboration says it and keeps its ends; but on what was written over it since, the
+      // value taken has to be written.
+      return mine.flatMap((x) => {
+        if (x.status === "candidate") return [x];
+        if (x.status !== "corroborated" || x.putBack !== undefined) return [];
+        const since = this.items.filter(
+          (y) =>
+            y.status === "applied" &&
+            y.op > x.op &&
+            y.op < at &&
+            (y.target === x.target || y.target === "existence"),
+        );
+        return [{ ...x, valid: union(...since.map((y) => intersect(y.valid, x.valid))) }];
+      });
     }
     // Judged now: the item's candidates as they are, recorded for every replay. A candidate put
     // back by a later cancellation was not in the item then, so it is never in this K.
@@ -2088,7 +2116,7 @@ class Replay {
    */
   takeCandidate(o: ResolveOp, take: Seq, fields: readonly FieldId[]): void {
     const n = o.op;
-    const k = this.kOf(o.candidates, o.unit, o.op);
+    const k = this.kOf(o.candidates, o.unit, o.op, true);
     const takenOp = this.opsByEvent.get(take);
     // The take's range: the taken write's items in K; with none, the same-valued candidates'
     // (where it lands, as below).
@@ -2140,7 +2168,7 @@ class Replay {
           status: "applied",
           valid: part,
           content: { kind: "value", value: input.value },
-          carried: same.map(refOf),
+          carried: same.filter((x) => !isEmpty(x.valid)).map(refOf),
           explicitEnds: [],
           defaultEnd: false,
           from: null,
@@ -2189,7 +2217,7 @@ class Replay {
   takeExistence(o: ResolveOp): void {
     const n = o.op;
     if (o.take === undefined) throw new Error("take_candidate needs `take`");
-    const cands = this.kOf(o.candidates, "existence", o.op);
+    const cands = this.kOf(o.candidates, "existence", o.op, true);
     const rec = this.takeRecord(o, cands);
     // Where writes outside the cover set O cover a taken item, that write stays in effect. A
     // shadow of the taken write is its item in K (03-deletion «Carried values»), as on a field unit.
@@ -2269,7 +2297,7 @@ class Replay {
           k: 0,
           valid: part,
           content: first.content,
-          carried: carried.map(refOf),
+          carried: carried.filter((x) => !isEmpty(x.valid)).map(refOf),
         });
       }
     }
