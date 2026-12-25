@@ -332,6 +332,8 @@ export interface ViewerStrings extends UiStrings {
   pendingDeletionCountdownLabel: string;
   pendingDeletionAbsoluteDeadline: (at: string) => string;
   pendingDeletionGraceEndedNote: string;
+  /** What takes the way back away before the grace period ends. */
+  deletionCancelCondition: string;
   pendingDeletionSourcesHeading: string;
   pendingDeletionRowsHeading: string;
   pendingDeletionTruncated: (shown: number, total: number) => string;
@@ -826,6 +828,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingDeletionAbsoluteDeadline: (at) => `绝对到期时刻：${at}`,
     pendingDeletionGraceEndedNote:
       "当前设备时钟已过到期时刻；若服务端宽限期尚未结束，仍可点击下方按钮尝试撤回。",
+    deletionCancelCondition:
+      "到期之前可以撤回；但删除涉及的记录只要又有写入，就不能再撤回。可能反悔的话，先撤回，再写入。",
     pendingDeletionSourcesHeading: "待删源数据",
     pendingDeletionRowsHeading: "受影响记录",
     pendingDeletionTruncated: (shown, total) => `仅显示前 ${shown} 条（共 ${total} 条）`,
@@ -836,8 +840,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
 
     sourceDeleteAction: "删除此源数据…",
     privacyDeleteTitle: "按源数据隐私删除",
-    privacyDeleteScopeNote:
-      "仅按源数据删除并进入宽限期（宽限期内可撤回）；网页端不支持整空间删除。",
+    privacyDeleteScopeNote: "仅按源数据删除并进入宽限期；网页端不支持整空间删除。",
     privacyDeleteTotals: (sources, rows, derived) =>
       `将影响 ${sources} 条源数据 · ${rows} 条记录 · ${derived} 处派生`,
     privacyDeleteGraceNote: "若现在确认，宽限期将于以下时刻结束：",
@@ -887,7 +890,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "该删除此前已确认提交。请打开下方删除事项查看最新状态；如仍在宽限期内，可在详情页撤回。",
     privacyDeleteRefreshPreview: "刷新预览",
     privacyDeleteReceiptTitle: "已进入删除宽限期",
-    privacyDeleteReceiptDesc: (itemId) => `已创建删除事项 ${itemId}，宽限期内可随时撤回。`,
+    privacyDeleteReceiptDesc: (itemId) => `已创建删除事项 ${itemId}。`,
     privacyDeleteCancelBtn: "撤回删除",
     privacyDeleteCancelling: "撤回中…",
     privacyDeleteCancelledBanner: "删除已撤回，数据已恢复。",
@@ -1378,6 +1381,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingDeletionAbsoluteDeadline: (at) => `Absolute deadline: ${at}`,
     pendingDeletionGraceEndedNote:
       "Your device clock is past the deadline. If the service still has time left, you can still try cancelling below.",
+    deletionCancelCondition:
+      "It can be cancelled until then, unless a row it changes is written to. If you may change your mind, cancel first, then write.",
     pendingDeletionSourcesHeading: "Sources to delete",
     pendingDeletionRowsHeading: "Affected rows",
     pendingDeletionTruncated: (shown, total) => `Showing first ${shown} of ${total}`,
@@ -1390,7 +1395,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceDeleteAction: "Delete source data…",
     privacyDeleteTitle: "Privacy deletion by source",
     privacyDeleteScopeNote:
-      "Deletes by source data with a cancellable grace period. Whole-slot deletion is not available in the web viewer.",
+      "Deletes by source data, after a grace period. Whole-slot deletion is not available in the web viewer.",
     privacyDeleteTotals: (sources, rows, derived) =>
       `Affects ${sources} source(s) · ${rows} row(s) · ${derived} derived`,
     privacyDeleteGraceNote: "If confirmed now, the grace period ends at:",
@@ -1444,8 +1449,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "This confirmation was already processed earlier. Open the deletion item to check its current status or cancel if it is still within the grace period.",
     privacyDeleteRefreshPreview: "Refresh preview",
     privacyDeleteReceiptTitle: "Privacy deletion scheduled",
-    privacyDeleteReceiptDesc: (itemId) =>
-      `Created deletion item ${itemId}. You can cancel it any time before the grace period ends.`,
+    privacyDeleteReceiptDesc: (itemId) => `Created deletion item ${itemId}.`,
     privacyDeleteCancelBtn: "Cancel deletion",
     privacyDeleteCancelling: "Cancelling…",
     privacyDeleteCancelledBanner: "Deletion cancelled and affected data restored.",

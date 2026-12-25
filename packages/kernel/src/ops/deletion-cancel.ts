@@ -187,6 +187,20 @@ const refuse = (kind: string, message: string, detail: Record<string, unknown> =
     ...detail,
   });
 
+/**
+ * The refusal `e` of a cancellation on a row written or decided on since, saying that the deletion
+ * stays pending and when it is carried out; any other error as it is.
+ */
+function stillCarriedOut(e: unknown, dueAt: string): unknown {
+  if (!(e instanceof WriteError)) return e;
+  if ((e.detail as { kind?: unknown } | undefined)?.kind !== "ops_after_deletion") return e;
+  return new WriteError(
+    e.code,
+    `${e.message}. The deletion is still pending, and what it deletes is erased when its grace period ends, ${dueAt}`,
+    e.detail as never,
+  );
+}
+
 /** One row the cancellation touches, worked out. */
 interface CancelRow {
   readonly table: { readonly id: string; readonly name: string };
@@ -1028,7 +1042,9 @@ export async function cancelDeletion(
         } as never);
       }
       await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, ctx.now, input);
-      const plan = await planCancellation(tx, d);
+      const plan = await planCancellation(tx, d).catch((e: unknown) => {
+        throw stillCarriedOut(e, d.dueAt);
+      });
       const { seq, derived } = await appendCancellation(tx, plan, {
         actor: ctx.actor,
         now: ctx.now,

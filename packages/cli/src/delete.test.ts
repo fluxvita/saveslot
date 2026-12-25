@@ -28,6 +28,7 @@ const terminal: Boundary = { kind: "terminal", color: false };
 const preview = (n: number, more: Record<string, unknown> = {}) => ({
   confirm: dc(n),
   confirm_expires_at: "2026-11-11T13:15:00.000Z",
+  grace_until: "2026-11-12T13:05:00.000Z",
   slot: "health",
   kind: "privacy",
   totals: { sources: 1, rows: 1, derived: 0 },
@@ -84,6 +85,7 @@ describe("the preview's text (06 §5.3)", () => {
       "These writes were not in effect and will take effect:",
       "  (none)",
       "Will not be deleted: the enum values and descriptions in the schema; the metadata kept after deletion (that a row once existed, and by whom it was written how many times); the names of connection instances; the task labels and idempotency keys of operations without sources (a schema draft, a confirmed deletion)",
+      "If confirmed now, it can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to. If you may change your mind, cancel first, then write",
     ]);
   });
 
@@ -153,6 +155,9 @@ describe("the preview's text (06 §5.3)", () => {
       `These writes will become awaiting confirmation:\n  #31 health.weight ${ENTITY}: kg 「72」 · now in item pi_8VEZWJ3J7BMKMXTV\n`,
     );
     expect(text).toContain("Items the deletion will supersede:\n  pi_9BEZWJ3J7BMKMXTV conflict\n");
+    expect(text).toContain(
+      "\nIf confirmed now, it can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to. If you may change your mind, cancel first, then write\n",
+    );
     expect(
       text.endsWith(
         `To delete: saveslot deletion apply ${dc(1)} (valid until 2026-11-11T13:15:00.000Z)`,
@@ -372,9 +377,10 @@ describe("the receipt's text (06 §5.3)", () => {
       local_deferred: true,
     });
     const lines = render(deleteReceipt(r as never), terminal).split("\n");
-    expect(lines.slice(0, 5)).toEqual([
+    expect(lines.slice(0, 6)).toEqual([
       `Deleted: ${DELETION} (#42) · its grace period ends 2026-11-12T13:05:00.000Z`,
-      `It can be cancelled until 2026-11-12T13:05:00.000Z: saveslot deletion cancel ${DELETION}`,
+      `It can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to: saveslot deletion cancel ${DELETION}`,
+      TEXTS.cancelBeforeWriting,
       "Deleted 1 source; 1 row affected; 0 derived values recomputed",
       `health.runs ${ROW} kept, some fields cleared · ver v42.0`,
       "  cleared: note",
@@ -911,17 +917,19 @@ describe("saveslot delete --source", () => {
     ]);
     // Past its expiry it can no longer be cancelled: said so, not "until" a moment gone.
     expect(r.out).not.toContain("can be cancelled until");
-    expect(r.out).not.toContain("can be undone until");
+    expect(r.out).not.toContain("can be cancelled until");
     expect(r.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z; not carried out yet");
     // In its grace period with no decisions in the detail, as the service gives it to a credential
     // without saveslot.delete (it keeps only the decisions the credential may take): it can still
-    // be undone until its expiry. And from a service that gives no states (an older one): the
+    // be cancelled until its expiry. And from a service that gives no states (an older one): the
     // detail without its places' lines.
     const { states: _, ...noStates } = detail;
     answers = [[200, { ...noStates, overdue: undefined, decisions: [] }]];
     const grace = await cli(["deletion", "status", DELETION]);
     expect([grace.code, grace.err]).toEqual([0, ""]);
-    expect(grace.out).toContain("can be undone until 2026-11-11T08:00:00.000Z");
+    expect(grace.out).toContain(
+      "can be cancelled until 2026-11-11T08:00:00.000Z, unless a row it changes is written to",
+    );
     expect(grace.out.split("\n").filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual(
       [],
     );
@@ -946,7 +954,7 @@ describe("saveslot delete --source", () => {
       ],
     ];
     const done = await cli(["deletion", "status", DELETION]);
-    expect(done.out).not.toContain("can be undone until");
+    expect(done.out).not.toContain("can be cancelled until");
     expect(done.out).toContain("its grace period ended 2026-11-11T08:00:00.000Z");
     expect(done.out).not.toContain("not carried out yet");
   });

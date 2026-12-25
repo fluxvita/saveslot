@@ -119,6 +119,9 @@ describe("saveslot delete", () => {
     );
     expect(text.out).toContain(`meals ${m.row} whole row deleted: day comes only from`);
     expect(text.out).toContain("These writes were not in effect and will take effect:\n  (none)");
+    expect(text.out).toMatch(
+      /^If confirmed now, it can be cancelled until \S+Z, unless a row it changes is written to\. /m,
+    );
     expect(text.out).toMatch(/\nTo delete: saveslot deletion apply dc_\S+ \(valid until \S+Z\)$/m);
     const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
       rows: { row: string }[];
@@ -135,7 +138,9 @@ describe("saveslot delete", () => {
     expect(yes.code).toBe(0);
     expect(yes.err).toContain(`meals ${m.row} whole row deleted`);
     expect(yes.out).toMatch(/^Deleted: pi_\S+ \(#\d+\) · its grace period ends \S+Z$/m);
-    expect(yes.out).toMatch(/^It can be cancelled until \S+Z: saveslot deletion cancel pi_\S+$/m);
+    expect(yes.out).toMatch(
+      /^It can be cancelled until \S+Z, unless a row it changes is written to: saveslot deletion cancel pi_\S+$/m,
+    );
     expect(yes.out).toContain("Kept after the deletion:");
     const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
       rows: { row: string }[];

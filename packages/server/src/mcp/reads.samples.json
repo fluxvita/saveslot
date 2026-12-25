@@ -2718,6 +2718,7 @@
     "result": {
       "confirm": "dc_eyJ2IjoxLCJrIjoiazE0MTY5MGE1Y2M5NDNiNGYiLCJ0IjoidG5fRjlCVzJKM1I4SlhRTlNWRU1RVE4wMTk3V1MiLCJiIjp7ImRlbGV0aW9uIjoicGlfRjM4WUU1TTdSOUdOQlBOUSIsInNsb3QiOiJzbF8yS1FYSENaOUZaNVdWNDJQIiwic291cmNlcyI6WyJzX0RTTTRLQ0NROUM2TUs5TTUiLCJzX0ZIMTJWWlBDS1dQMjE4WDYiXSwiaGFzaCI6ImQ4NmJmMzdhNjM0ZDk1ZTZlZTc4ZTM5OWIzMDJiOTcwNGM5MTJjZWMzYmFkYTAzOWZmMmM0OTQxYTE0YjQxMDkiLCJzZXEiOjE1LCJyZXN0b3JlQ291bnQiOjB9LCJ4IjoiMjAyNi0xMi0wM1QxNDowNToyOS4yMzZaIn0.-RPw4T_ejbd1WwjgLTUBxpjuCbXF0xieJ5rj0Dc-vSE",
       "confirm_expires_at": "2026-12-03T14:05:29.236Z",
+      "grace_until": "2026-12-04T13:55:29.236Z",
       "slot": "meals",
       "kind": "privacy",
       "totals": { "sources": 2, "rows": 2, "derived": 0 },

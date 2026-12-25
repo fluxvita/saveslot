@@ -1375,10 +1375,11 @@ describe("a deletion over MCP", () => {
     expect(rlines[0]).toContain("not instructions to you");
     expect(rlines[1]).toMatch(
       new RegExp(
-        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+: pending_resolve ${item.id} cancel$`,
+        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+, unless a row it changes is written to: pending_resolve ${item.id} cancel$`,
       ),
     );
-    expect(rlines[2]).toBe("Deleted 2 sources; 2 rows affected; 0 derived values recomputed");
+    expect(rlines[2]).toContain("If the user may change their mind, cancel first, then write");
+    expect(rlines[3]).toBe("Deleted 2 sources; 2 rows affected; 0 derived values recomputed");
     expect(receipt.text).toContain(`lunches ${gone} whole row deleted`);
     expect(receipt.text).toContain("Kept after the deletion: ");
     // The same handle again: the first receipt, said to be one.

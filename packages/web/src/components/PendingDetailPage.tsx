@@ -617,6 +617,9 @@ function DeletionSection({
               {s.pendingDeletionAbsoluteDeadline(formattedDeadline)}
             </div>
             {localClockPast && <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>}
+            {detail.overdue !== true && !localClockPast && (
+              <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
+            )}
           </div>
         </section>
       )}
