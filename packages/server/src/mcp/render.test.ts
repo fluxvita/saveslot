@@ -2310,6 +2310,20 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
     // Open, in its grace period, and this connection may not cancel: said, as for any item.
     expect(detail("open")).toContain("deciding a deletion item needs saveslot.delete");
   });
+
+  it("the deletions to cancel before it: which, when each is due, and what may happen otherwise; nothing without them", () => {
+    const more = {
+      decisions: ["cancel"],
+      cancel_first: [
+        { deletion: `pi_${"C".repeat(16)}`, expires_at: "2026-11-11T10:00:00.000Z" },
+        { deletion: `pi_${"B".repeat(16)}`, expires_at: "2026-11-11T09:00:00.000Z" },
+      ],
+    };
+    expect(detail("open", more)).toContain(
+      `Deletions of the same rows confirmed after this one: pi_${"C".repeat(16)} (due 2026-11-11T10:00:00.000Z), pi_${"B".repeat(16)} (due 2026-11-11T09:00:00.000Z). If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel`,
+    );
+    expect(detail("open", { decisions: ["cancel"] })).not.toContain("confirmed after this one");
+  });
 });
 
 describe('a row\'s detail (05 §4.1 `detail: "detailed"`; §4.2 every premise)', () => {
@@ -3054,6 +3068,27 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       `#25 expenses ${ROW("3")} stays in effect: #41 was written on it within the grace period`,
     );
     expect(lines[9]).toMatch(/^Derived: daily \(.*\): total .* → .*$/);
+  });
+
+  it("a cancellation that leaves deletions on the same rows: which, in which order, and that one may be carried out; none said without them", () => {
+    const left = [
+      { deletion: PI("C"), expires_at: "2026-11-12T01:12:00Z" },
+      { deletion: PI("B"), expires_at: "2026-11-12T00:30:00Z" },
+    ];
+    const text = (still_pending?: unknown) =>
+      renderStrict("pending_resolve", {
+        ...DEL.cancel,
+        cancelled: {
+          ...DEL.cancel.cancelled,
+          ...(still_pending === undefined ? {} : { still_pending }),
+        },
+      });
+    expect(text(left)).toMatch(
+      new RegExp(
+        `Still pending on the same rows: ${PI("C")} \\(due [^)]+\\), ${PI("B")} \\(due [^)]+\\)\\. They may now hold each other up\\..*in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due\\. Tell the user\\.`,
+      ),
+    );
+    expect(text()).not.toContain("Still pending");
   });
 
   it("a cancellation that leaves a key with several entities: which, and what to do", () => {

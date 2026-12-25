@@ -41,6 +41,7 @@ import { RequestGate } from "../request-gate.ts";
 import { pendingItemPath, pendingListPath } from "../routes.ts";
 import type { WebSession } from "../session.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
+import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { ArrowLeftIcon, RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 
@@ -582,10 +583,12 @@ function DeletionSection({
   detail,
   locale,
   nowMs,
+  onOpenPendingItem,
 }: {
   readonly detail: DeletionDetail;
   readonly locale: ViewerLocale;
   readonly nowMs: number;
+  readonly onOpenPendingItem: (itemId: string) => void;
 }) {
   const s = getStrings(locale);
   const countdown = computeGraceCountdown(detail.expires_at, nowMs);
@@ -621,6 +624,12 @@ function DeletionSection({
               <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
             )}
           </div>
+          <DeletionOrderNote
+            text={s.deletionCancelFirst}
+            deletions={detail.cancel_first}
+            locale={locale}
+            onOpenPendingItem={onOpenPendingItem}
+          />
         </section>
       )}
 
@@ -911,7 +920,12 @@ export function PendingDetailContent({
       {detail.type === "flagged" && <FlaggedSection detail={detail} locale={locale} />}
       {detail.type === "schema_change" && <SchemaChangeSection detail={detail} locale={locale} />}
       {detail.type === "deletion" && (
-        <DeletionSection detail={detail} locale={locale} nowMs={nowMs} />
+        <DeletionSection
+          detail={detail}
+          locale={locale}
+          nowMs={nowMs}
+          onOpenPendingItem={onOpenPendingItem}
+        />
       )}
 
       {detail.status === "open" && (
@@ -1073,6 +1087,8 @@ export function PendingDetailPage({
   const [actionNotice, setActionNotice] = useState<{
     readonly tone: "good" | "warn" | "bad";
     readonly text: string;
+    /** The deletions a cancellation left on the same rows. */
+    readonly left?: DeletionDetail["cancel_first"];
   } | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -1231,7 +1247,7 @@ export function PendingDetailPage({
       if (result.cancelled !== undefined) {
         parts.push(s.pendingResolveSuccessCancelled(result.cancelled.rows.length));
       }
-      setActionNotice({ tone, text: parts.join(" ") });
+      setActionNotice({ tone, text: parts.join(" "), left: result.cancelled?.still_pending });
       setNote("");
       onPendingMutated?.();
       await loadDetail();
@@ -1376,6 +1392,12 @@ export function PendingDetailPage({
           <span>{actionNotice.text}</span>
         </div>
       )}
+      <DeletionOrderNote
+        text={s.deletionStillPending}
+        deletions={actionNotice?.left}
+        locale={locale}
+        onOpenPendingItem={onOpenPendingItem}
+      />
 
       {loading && detail === null ? (
         <div className="ss-empty-compact">{s.loading}</div>

@@ -23,7 +23,7 @@ import {
 } from "@fluxvita/saveslot-client";
 import { TEXTS } from "../texts.ts";
 import { artifactsReferencing } from "./artifacts.ts";
-import { deletionStateLine, impactOf, premiseAffectedLines } from "./pending.ts";
+import { deletionStateLine, deletionsDue, impactOf, premiseAffectedLines } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
 import {
   code,
@@ -505,6 +505,13 @@ export function cancelReceipt(r: ResolveResult): Line[] {
     out.push(
       t`Same key: ${tableOf(w["table"])} ${key} was written again in the grace period, and several records have it now, all counted in lists and totals: ${arr(w["entities"]).flatMap((e, i) => (i === 0 ? idOf(e) : t`, ${idOf(e)}`))}`,
       t`  Keep one: revoke the other by its ID, through an Agent or with saveslot record write (intent revoke, entity)`,
+    );
+  }
+  const left = arr(c["still_pending"]);
+  if (left.length > 0) {
+    out.push(
+      t`Still pending on the same rows: ${deletionsDue(left)}`,
+      t`  They may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due`,
     );
   }
   for (const d of arr(c["derived"])) {
