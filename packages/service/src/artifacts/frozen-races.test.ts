@@ -1091,7 +1091,7 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
 
   /**
    * The answer of `f` called first after the cancellation: the health stored is still what the
-   * freezing wrote, which a get's summary, read before its evaluation, gives.
+   * freezing wrote.
    */
   const afterCancelling = async (id: string, f: () => Promise<unknown>) => {
     await setStoredHealth(id, "source_removed");

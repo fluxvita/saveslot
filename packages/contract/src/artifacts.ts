@@ -48,7 +48,10 @@ export interface ArtifactSummary {
   rev_token: string;
   updated_at: Instant;
   updated_by: Actor;
-  /** The latest conclusion, not live (04-contract §18 "Health check"). */
+  /**
+   * The latest conclusion, not live; in an `artifact.get` that reached one itself, that one
+   * (04-contract §18 "Health check").
+   */
   health: ArtifactHealth;
   /** The address to view it at; none in local mode. */
   link?: string;
