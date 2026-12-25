@@ -32,6 +32,13 @@ export interface OAuthTexts {
   readonly dynamicLocal: (who: string) => string;
   readonly dynamicApp: (who: string, scheme: string) => string;
   readonly dynamicNote: string;
+  /**
+   * Where a client with a client ID document sends the code (05 §15): its ID's host is not its
+   * callback's, which may be a program on this computer. `host` and `scheme` escaped by the caller.
+   */
+  readonly returnsWeb: (host: string) => string;
+  readonly returnsLocal: (host: string) => string;
+  readonly returnsApp: (scheme: string) => string;
   readonly cliAsks: string;
   readonly nameLabel: string;
   readonly scopesLabel: string;
@@ -108,6 +115,9 @@ const EN: OAuthTexts = {
   dynamicApp: (who, scheme) => `${who} · This device · ${scheme}`,
   dynamicNote:
     "SaveSlot hasn't verified this app’s name. Continue only if you started this connection.",
+  returnsWeb: (host) => `Returns to ${host}`,
+  returnsLocal: (host) => `Returns to ${host} on this computer`,
+  returnsApp: (scheme) => `Returns to ${scheme} on this device`,
   cliAsks: "Sign in to the SaveSlot CLI",
   nameLabel: "Connection name",
   scopesLabel: "Permissions",
@@ -186,6 +196,9 @@ const ZH: OAuthTexts = {
   dynamicLocal: (who) => `${who} · 本机`,
   dynamicApp: (who, scheme) => `${who} · 本机 ${scheme}`,
   dynamicNote: "应用名称未经核实，仅在你主动发起连接时授权。",
+  returnsWeb: (host) => `完成后回到 ${host}`,
+  returnsLocal: (host) => `完成后回到本机的 ${host}`,
+  returnsApp: (scheme) => `完成后回到本机应用 ${scheme}`,
   cliAsks: "登录 SaveSlot 命令行",
   nameLabel: "连接名称",
   scopesLabel: "权限",

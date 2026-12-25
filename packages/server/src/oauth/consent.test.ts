@@ -444,7 +444,7 @@ describe("signed in", () => {
   );
 
   it(
-    "shows the account only in the header and omits technical return instructions",
+    "shows the account only in the header; the CLI's page, whose callback is always loopback, says nothing of where it returns",
     async () => {
       for (const lang of ["en", "zh-CN"]) {
         for (const q of [
@@ -452,13 +452,58 @@ describe("signed in", () => {
           query({ client_id: "saveslot-cli", redirect_uri: "http://127.0.0.1:49152/callback" }),
         ]) {
           const { html } = await shown(await get(q, "s-user", lang));
-          expect(html).not.toMatch(/You will return to|完成后回到|name-hint|127[.]0[.]0[.]1:49152/);
+          expect(html).not.toMatch(/name-hint/);
           expect(html).toMatch(
             /<header>.*popovertarget="account".*Alex &lt;Example&gt;.*<\/header>/,
           );
           expect(html.match(/Alex &lt;Example&gt;/g)).toHaveLength(1);
         }
+        const cli = await shown(
+          await get(
+            query({ client_id: "saveslot-cli", redirect_uri: "http://127.0.0.1:49152/callback" }),
+            "s-user",
+            lang,
+          ),
+        );
+        expect(cli.html).not.toMatch(/Returns to|完成后回到|127[.]0[.]0[.]1:49152/);
       }
+    },
+    T,
+  );
+
+  it(
+    "a client ID document, on the deployment's list or not: the page says where the code goes, a loopback callback as this computer",
+    async () => {
+      // The client ID's host vouches for the name, not for the callback: any program on this
+      // computer can start a request with a listed app's ID and a loopback callback of its own
+      // (05 §15).
+      const icon = "data:image/png;base64,iVBORw0KGgo=";
+      for (const listed of [false, true]) {
+        known = listed
+          ? parseKnownApps(
+              JSON.stringify([{ name: "Listed Client", icon, hosts: ["client.example"] }]),
+            )
+          : undefined;
+        redirects = ["http://localhost:49152/callback"];
+        await bed.control.write((tx) => tx.exec("DELETE FROM oauth_clients"));
+        const q = query({ redirect_uri: "http://localhost:49152/callback" });
+        const en = (await shown(await get(q, "s-user", "en"))).html;
+        expect(en, `listed ${listed}`).toContain(
+          '<p class="sub returns">Returns to <strong>localhost:49152</strong> on this computer</p>',
+        );
+        const zh = (await shown(await get(q, "s-user", "zh-CN"))).html;
+        expect(zh, `listed ${listed}`).toContain(
+          '<p class="sub returns">完成后回到本机的 <strong>localhost:49152</strong></p>',
+        );
+      }
+      // A web callback: its host.
+      known = undefined;
+      redirects = [REDIRECT];
+      await bed.control.write((tx) => tx.exec("DELETE FROM oauth_clients"));
+      const web = (await shown(await get(query(), "s-user", "en"))).html;
+      expect(web).toContain(
+        '<p class="sub returns">Returns to <strong>client.example</strong></p>',
+      );
     },
     T,
   );

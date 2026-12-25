@@ -470,6 +470,22 @@ function dynamicAsks(t: OAuthTexts, name: string, redirectUri: string): string {
   return t.dynamicApp(who, `<strong>${escapeHtml(u.protocol)}</strong>`);
 }
 
+/**
+ * Where the code goes, for a client with a client ID document (05 §15): the ID's host vouches for
+ * the name, not for the callback, which may be any program on this computer listening on loopback.
+ * A dynamically registered client already says it in `dynamicAsks`.
+ */
+function returnsTo(t: OAuthTexts, redirectUri: string): string {
+  const u = new URL(redirectUri);
+  const where =
+    u.protocol === "https:"
+      ? t.returnsWeb(`<strong>${escapeHtml(u.host)}</strong>`)
+      : u.protocol === "http:"
+        ? t.returnsLocal(`<strong>${escapeHtml(u.host)}</strong>`)
+        : t.returnsApp(`<strong>${escapeHtml(u.protocol)}</strong>`);
+  return `<p class="sub returns">${where}</p>`;
+}
+
 interface Shown {
   readonly request: AuthorizationRequest;
   readonly query: string;
@@ -710,6 +726,7 @@ async function consentPage(
     );
     if (known.operator !== undefined)
       parts.push(`<p class="sub">${escapeHtml(t.operator(known.operator))}</p>`);
+    if (r.client.dynamic !== true) parts.push(returnsTo(t, r.redirectUri));
     // The deployment's notice on what the app gets and how to withdraw (05 §15): plain text, its
     // one link the only markup.
     const notice = noticeFor(known, t.htmlLang === "zh-CN" ? "zh" : "en");
@@ -723,6 +740,7 @@ async function consentPage(
       // The host is the client's only identity, the name is its own claim (05 §15): the host is
       // shown at least as plainly as the name.
       `<h1>${escapeHtml(t.asksAccess(r.client.name))}</h1><p class="host">${escapeHtml(r.client.host ?? "")}</p>`,
+      returnsTo(t, r.redirectUri),
     );
   }
   if (s.problem !== undefined) {
