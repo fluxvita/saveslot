@@ -88,3 +88,7 @@ What a web session that is not the person's (a stolen cookie in server mode, or 
 - **Not**: a whole slot's deletion (§6), the decisions given only to a user session (§5), anything that needs re-verification, or any call on `/v1` ([`02-sessions.md`](02-sessions.md) §1).
 
 The defences are those of the viewer as a whole: the viewer origin apart from the service origin, its content security policy ([`01-origins.md`](01-origins.md)), and a web session voided with the login it came from ([`02-sessions.md`](02-sessions.md) §2.3).
+
+## 10. Drawers and dialogs
+
+What opens over a page (a source's details, a deletion, an Artifact's revisions, health, layout and deletion) is modal, for the keyboard and a screen reader too: opening it moves the focus into it; until it closes nothing of the page behind can be reached; closing it returns the focus to what opened it (to the menu's button, when that was an item of a menu). When one is open over another this holds for the one on top, and closing that returns to the one below. Escape closes the one on top, except the layout editor, which holds an edit that is not saved.

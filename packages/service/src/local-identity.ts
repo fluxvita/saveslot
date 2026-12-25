@@ -47,6 +47,7 @@ import {
   type IdentityResponse,
   type LoginLocked,
   PAGE_HEADERS,
+  PAGE_ICON,
   pageLanguage,
   type SetCookie,
   safeReturnTo,
@@ -475,7 +476,7 @@ export class LocalIdentity implements IdentityProvider {
     const t = TEXT[lang];
     const href = escapeHtml(to);
     const html = `<!doctype html>
-<html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=${href}"><title>${escapeHtml(t.signedIn)}</title></head>
+<html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}<meta http-equiv="refresh" content="0;url=${href}"><title>${escapeHtml(t.signedIn)}</title></head>
 <body><main><h1>${escapeHtml(t.signedIn)}</h1><p><a href="${href}">${escapeHtml(t.goOn)}</a></p></main></body></html>
 `;
     return { kind: "page", status: 200, html, headers: PAGE_HEADERS, cookies };
@@ -501,7 +502,7 @@ export class LocalIdentity implements IdentityProvider {
       sameSite: "Strict",
     };
     const html = `<!doctype html>
-<html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(t.title)}</title></head>
+<html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}<title>${escapeHtml(t.title)}</title></head>
 <body><main><h1>${escapeHtml(t.title)}</h1>${
       notice === undefined ? "" : `<p role="alert">${escapeHtml(t[notice])}</p>`
     }

@@ -435,16 +435,31 @@ export function pageLanguage(acceptLanguage: string | undefined): "en" | "zh" {
   return first.startsWith("zh") ? "zh" : "en";
 }
 
+/** The mark, in a page the service itself makes. */
+export const PAGE_MARK =
+  '<svg width="23" height="23" viewBox="0 0 23 23" aria-hidden="true"><rect width="15" height="7" rx="2" fill="#bcaaf2"/><rect x="16" width="7" height="15" rx="2" fill="#92daa8"/><rect x="8" y="8" width="7" height="7" rx="2" fill="#f2b33d"/><rect y="8" width="7" height="15" rx="2" fill="#8dcfe7"/><rect x="8" y="16" width="15" height="7" rx="2" fill="#f9806b"/></svg>';
+
 /**
- * Headers every page of a provider carries: it loads nothing from anywhere (no script, style, image
- * or frame), posts its forms only to this service, may not be framed, is not sniffed as another
+ * The tab's icon: the mark, written in the page as a `data:` URI (`img-src data:`). Without one the
+ * browser asks for `/favicon.ico`, which the page's policy refuses, and says so in its console.
+ */
+export const PAGE_ICON = `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(
+  PAGE_MARK.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ').replace(
+    ' aria-hidden="true"',
+    "",
+  ),
+)}">`;
+
+/**
+ * Headers every page of a provider carries: it loads nothing from anywhere (no script, style or
+ * frame; an image only as written in the page, for its icon), posts its forms only to this service, may not be framed, is not sniffed as another
  * type, sends a referrer only to this service and is not cached. Not `no-referrer`: under it a
  * browser sends `Origin: null` with a form posted to the same origin, and the sign-in refuses that.
  */
 export const PAGE_HEADERS: readonly (readonly [string, string])[] = [
   [
     "content-security-policy",
-    "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   ],
   ["x-frame-options", "DENY"],
   ["x-content-type-options", "nosniff"],

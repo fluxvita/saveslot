@@ -35,6 +35,8 @@ import {
   type IdentityResponse,
   issueCode,
   type OAuthDeps,
+  PAGE_ICON,
+  PAGE_MARK,
   redirectWith,
   resolveClient,
   SCOPES,
@@ -151,22 +153,12 @@ export function redirectSource(redirectUri: string): string | undefined {
 }
 
 /** The brand mark: four bars around an amber centre. */
-const MARK =
-  '<svg width="23" height="23" viewBox="0 0 23 23" aria-hidden="true"><rect width="15" height="7" rx="2" fill="#bcaaf2"/><rect x="16" width="7" height="15" rx="2" fill="#92daa8"/><rect x="8" y="8" width="7" height="7" rx="2" fill="#f2b33d"/><rect y="8" width="7" height="15" rx="2" fill="#8dcfe7"/><rect x="8" y="16" width="15" height="7" rx="2" fill="#f9806b"/></svg>';
 const CHECK_ICON =
   '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const CROSS_ICON =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
 const ARROW_ICON =
   '<svg class="arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M9 4.5L12.5 8 9 11.5"/></svg>';
-
-/** The tab's icon: the mark, written in the page as a `data:` URI (`img-src data:`), so nothing is loaded. */
-const ICON = `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(
-  MARK.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ').replace(
-    ' aria-hidden="true"',
-    "",
-  ),
-)}">`;
 
 /**
  * The pages' look: a white card on a softly lit ground, the handheld at its corner, amber for the
@@ -258,9 +250,9 @@ export function page(
   head = "",
 ): string {
   return `<!doctype html>
-<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${ICON}${head}<title>${escapeHtml(title)}</title>
+<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}${head}<title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
-</head><body><header>${MARK}saveslot</header>
+</head><body><header>${PAGE_MARK}saveslot</header>
 <main><div class="card"><img class="handheld" src="${HANDHELD_IMAGE}" alt="">${screen === "" ? "" : `<span class="screen" aria-hidden="true">${escapeHtml(screen)}</span>`}
 ${body}
 </div></main><script>${PAGE_SCRIPT}</script></body></html>`;

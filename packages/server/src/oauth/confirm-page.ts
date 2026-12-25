@@ -37,6 +37,7 @@ import {
   kernelCall,
   type Operation,
   PAGE_HEADERS,
+  PAGE_ICON,
   type Principal,
   runOperation,
   type ServedTenant,
@@ -95,7 +96,7 @@ function send(res: ServerResponse, status: number, html: string): number {
 
 function page(t: ConfirmTexts, body: string): string {
   return `<!doctype html>
-<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(t.title)}</title></head>
+<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}<title>${escapeHtml(t.title)}</title></head>
 <body><main><h1>${escapeHtml(t.title)}</h1>
 ${body}
 </main></body></html>

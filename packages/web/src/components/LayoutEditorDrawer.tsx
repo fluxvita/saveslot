@@ -5,6 +5,7 @@ import { LayoutEditor, type LayoutUpdate } from "@fluxvita/saveslot-ui";
 import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { Overlay } from "./Overlay.tsx";
 
 export function LayoutEditorDrawer({
   client,
@@ -62,7 +63,7 @@ export function LayoutEditorDrawer({
   };
 
   return (
-    <div className="wv-overlay" role="dialog" aria-modal="true" aria-label={s.layoutTitle}>
+    <Overlay label={s.layoutTitle}>
       <div className="wv-drawer">
         <div className="wv-drawer-head">
           <h2>{s.layoutTitle}</h2>
@@ -84,6 +85,6 @@ export function LayoutEditorDrawer({
           onReload={onOutdated}
         />
       </div>
-    </div>
+    </Overlay>
   );
 }

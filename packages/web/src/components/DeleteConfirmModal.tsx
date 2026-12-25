@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { Overlay } from "./Overlay.tsx";
 
 export function DeleteConfirmModal({
   client,
@@ -56,12 +57,7 @@ export function DeleteConfirmModal({
   };
 
   return (
-    <div
-      className="wv-overlay wv-overlay-center"
-      role="dialog"
-      aria-modal="true"
-      aria-label={s.deleteTitle}
-    >
+    <Overlay label={s.deleteTitle} centered onEscape={onClose}>
       <div className="wv-modal">
         <div className="wv-drawer-head">
           <h2>{s.deleteTitle}</h2>
@@ -98,6 +94,6 @@ export function DeleteConfirmModal({
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }
