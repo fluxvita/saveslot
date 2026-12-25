@@ -16,6 +16,8 @@ import {
   formatValue,
   getStrings,
   hasCrossYearDates,
+  hoverText,
+  isUnknownInstant,
   toLocalDateKey,
   type ViewerLocale,
 } from "../i18n.ts";
@@ -177,7 +179,7 @@ export function TableBlockView({
                         <td
                           key={`${c.column}:${c.label}`}
                           className={`${ci === 0 ? "sticky-col td-main" : ""} ${isNum ? "r num" : ""} ${raw === null || raw === undefined ? "td-null" : ""} ${!isEnum && tone !== "" ? `td-${tone}` : ""} ${isBarCol ? "ss-bar-col" : ""} ${isBarCol && barPct > 0 ? "ss-bar-cell" : ""}`}
-                          title={text}
+                          title={hoverText(raw, meta, text, locale)}
                         >
                           {isBarCol && barPct > 0 && (
                             <span className="ss-bar-bg" style={{ width: `${barPct}%` }} />
@@ -724,6 +726,14 @@ export function BoardBlockView({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
+  /** A card's title or meta: the value as it is, an instant as a time. */
+  const cardText = (r: QueryRow, column: string, none: string): string => {
+    const raw = r[column];
+    const col = colMap.get(column);
+    return isUnknownInstant(raw, col) ? formatValue(raw, col, { locale }) : String(raw ?? none);
+  };
+  const cardHover = (r: QueryRow, column: string | undefined, shown: string): string =>
+    column === undefined ? shown : hoverText(r[column], colMap.get(column), shown, locale);
   const declared = Array.isArray(block.groups) ? block.groups : [];
   const seen = new Set<string>(declared);
   const groups = [...declared];
@@ -778,7 +788,7 @@ export function BoardBlockView({
                 <div className="ss-empty-compact is-centered">{s.noRecords}</div>
               ) : (
                 visible.map((r) => {
-                  const titleText = String(r[block.title_column] ?? "—");
+                  const titleText = cardText(r, block.title_column, "—");
                   const valText =
                     block.value_column !== undefined
                       ? formatValue(r[block.value_column], colMap.get(block.value_column), {
@@ -786,24 +796,33 @@ export function BoardBlockView({
                         })
                       : "";
                   const metaText =
-                    block.meta_column !== undefined ? String(r[block.meta_column] ?? "") : "";
+                    block.meta_column !== undefined ? cardText(r, block.meta_column, "") : "";
                   const hasVal = valText !== "";
                   const hasMeta = metaText !== "";
 
                   return (
                     <div key={rowKey(r)} className="ss-board-card">
-                      <div className="ss-board-card-title" title={titleText}>
+                      <div
+                        className="ss-board-card-title"
+                        title={cardHover(r, block.title_column, titleText)}
+                      >
                         {titleText}
                       </div>
                       {(hasVal || hasMeta) && (
                         <div className="ss-board-card-meta">
                           {hasVal && (
-                            <span className="ss-board-card-val num" title={valText}>
+                            <span
+                              className="ss-board-card-val num"
+                              title={cardHover(r, block.value_column, valText)}
+                            >
                               {valText}
                             </span>
                           )}
                           {hasMeta && (
-                            <span className="ss-board-card-meta-text" title={metaText}>
+                            <span
+                              className="ss-board-card-meta-text"
+                              title={cardHover(r, block.meta_column, metaText)}
+                            >
                               {metaText}
                             </span>
                           )}
