@@ -25,7 +25,7 @@ Pages, navigation and looks are not specified ([`README.md`](README.md)); what i
 
 **The links an Agent gives** name the tenant as well: the `link` a connection issued by a member gets is an address that begins with `/t/{tenant_id}` ([`01-origins.md`](01-origins.md) §2).
 
-**Which tenants can be entered** is given by `tenants.list` ([`../04-contract.md`](../04-contract.md) section 17). When there is only one's own, the page offers no change of tenant. One the person was just taken back from may still be listed, and entering it gives the "not found" page.
+**Which tenants can be entered** is given by `tenants.list` ([`../04-contract.md`](../04-contract.md) section 17). When there is only one's own, the page offers no change of tenant. A tenant where the person's membership was just revoked may still be listed, and entering it gives the "not found" page.
 
 ## 2. Saying whose data it is
 
@@ -61,7 +61,7 @@ What a member can do is decided by the table of what each operation gives a memb
 
 | The service answers | What the page does |
 |---|---|
-| `not_found` (`tenant`): taken back, or the tenant is gone | At once clears what it shows of this tenant, shows the "not found" page, stops the long poll, and does not try again by itself. It gives a link back to one's own tenant |
+| `not_found` (`tenant`): the membership was revoked, or the tenant is gone | At once clears what it shows of this tenant, shows the "not found" page, stops the long poll, and does not try again by itself. It gives a link back to one's own tenant |
 | `unavailable` (`tenant_unavailable`) | Also clears what it shows, says it is not available for now without guessing why, and tries again after `retry_after` |
 | The slot range changed (the change of the member's own range in `activity`) | Reads the list of slots and the current page again; when the page's slot is no longer in the range, it is the "not found" page |
 
@@ -88,7 +88,7 @@ Its address is `/members` (or `/t/{tenant_id}/members`). It is only for people w
 | Waiting for the other person to accept (`waiting`) | When it expires; withdrawing it |
 | Accepted, waiting to be confirmed (`accepted`) | The person's account name, confirming, withdrawing it. Listed first |
 | The confirmation stopped half way (`stalled`) | It says the person cannot get in yet; confirming once more finishes it, and it can be withdrawn too |
-| Expired (`expired`) | Sending a new one |
+| Expired (`expired`) | Sending a new one, which may have the same label; withdrawing it. One that stopped half way and is past its time is here too, and can no longer be finished |
 
 **Accepting does not turn into access by itself**: between the acceptance and the confirmation the page does not list the person among the members, nor say they have joined. An invitation is not in the log and `activity` has nothing of it, so this page reads again when it is opened and when it comes back to the front, and has a refresh button; it does not poll.
 
@@ -103,7 +103,7 @@ Its address is `/members` (or `/t/{tenant_id}/members`). It is only for people w
 | Widening the slot range, from a list to "all" included | Confirmed |
 | Adding `saveslot.connect` | Confirmed |
 | Narrowing the slot range, taking `saveslot.connect` away | Done directly |
-| Taking a member back, withdrawing an invitation | Done directly, after the page asks once |
+| Revoking a member, withdrawing an invitation | Done directly, after the page asks once |
 | Changing a label or the tenant's name | Done directly |
 | A member leaving | Done directly, after the page asks once |
 
@@ -117,9 +117,9 @@ Its address is `/members` (or `/t/{tenant_id}/members`). It is only for people w
 **Said before an invitation is sent and before it is confirmed**, on the viewer's form and on the confirmation page alike:
 
 - what is given is **all** of the chosen slots, with the history before now and the original text of the source data, not only the values now;
-- after taking someone back, what they have seen, downloaded or let an Agent read is not recovered.
+- after revoking someone, what they have seen, downloaded or let an Agent read is not recovered.
 
-**Before a member is taken back the page asks once, and says**: it holds from their next request on; the connections they issued, so many of them, are revoked with it; it cannot be undone, and coming back takes a new invitation.
+**Before a member is revoked the page asks once, and says**: it holds from their next request on; the connections they issued, so many of them, are revoked with it; it cannot be undone, and coming back takes a new invitation.
 
 ## 6. Leaving
 
@@ -131,5 +131,5 @@ What a web session that is not the person ([`05-browsing.md`](05-browsing.md) §
 
 - **Read** the data in the range of every tenant they are a member of. These reads are recorded, but under this member, and it does not show that it was not the person.
 - **See** the members of their own tenant, the other people's account names and the state of the invitations.
-- **Do damage**: taking members and invitations back, narrowing ranges, leaving someone else's tenant for them. None gives anyone more access, but taking back and leaving cannot be undone and take a new invitation.
+- **Do damage**: revoking members, withdrawing invitations, narrowing ranges, leaving someone else's tenant for them. None gives anyone more access, but revoking and leaving cannot be undone and take a new invitation.
 - **Not do**: send or confirm an invitation, widen a range or add `saveslot.connect`; nor can it read an invitation's link (§5).

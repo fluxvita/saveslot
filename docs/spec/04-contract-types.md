@@ -1099,7 +1099,7 @@ interface SlotDeletionPreviewResult extends CommonResult {
    *  The list is given only to user sessions; a connection instance gets only the count: other principals' IDs and names are not given to connection instances. */
   scoped_connections?: Array<{ id: ConnectionId; name: string }>;
   scoped_connections_total: number;
-  /** Members limited to this slot only: not taken back, they see nothing afterwards; the user decides whether to take them back. Who is given the list is as above. With no members the count is 0. */
+  /** Members limited to this slot only: not revoked, they see nothing afterwards; the user decides whether to revoke them. Who is given the list is as above. With no members the count is 0. */
   scoped_members?: Array<{ id: string; label: UntrustedText }>;
   scoped_members_total: number;
   /** The Artifacts that read this slot (worked out by the service layer from application-layer storage): kept; their Specs are not in the cascade and old revisions keep the original text;
