@@ -15,6 +15,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import {
   CURRENT_FORMAT,
   CURRENT_TABLE_FORMATS,
@@ -417,8 +418,38 @@ function tar(args: string[], cwd: string): void {
 export function packLocalSample(home: string, out: string, expected: SampleExpected): void {
   mkdirSync(out, { recursive: true });
   // Not what a run leaves behind: the socket, the pid file, the logs.
-  tar(["-czf", join(out, "home.tar.gz"), "--exclude", "./run", "--exclude", "./tmp", "."], home);
+  // `--numeric-owner`: no name of the account that made it, which the archive would publish.
+  const archive = join(out, "home.tar.gz");
+  tar(["--numeric-owner", "-czf", archive, "--exclude", "./run", "--exclude", "./tmp", "."], home);
   writeFileSync(join(out, "expected.json"), `${JSON.stringify(expected, null, 2)}\n`);
+}
+
+/**
+ * The user and group names an archive's headers give its members, each once: none when it was
+ * packed by `packLocalSample`. In a tar header, a block of 512 bytes, the member's size is at
+ * 124 in octal, its type at 156, the names at 265 and 297; a pax header's records are its content.
+ */
+export function ownerNamesIn(archive: string): string[] {
+  const b = gunzipSync(readFileSync(archive));
+  const names = new Set<string>();
+  const field = (at: number, length: number) =>
+    b.toString("utf8", at, at + length).replace(/\0.*$/s, "");
+  let at = 0;
+  while (at + 512 <= b.length && b[at] !== 0) {
+    const size = Number.parseInt(field(at + 124, 12).trim() || "0", 8);
+    if (field(at + 257, 5) !== "ustar" || !Number.isSafeInteger(size)) {
+      throw new SampleError(`${archive}: not a tar header at ${at}`);
+    }
+    names.add(field(at + 265, 32)).add(field(at + 297, 32));
+    const type = field(at + 156, 1);
+    if (type === "x" || type === "g") {
+      const records = b.toString("utf8", at + 512, at + 512 + size);
+      for (const m of records.matchAll(/^\d+ [ug]name=(.*)$/gm)) names.add(m[1] as string);
+    }
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  if (at === 0) throw new SampleError(`${archive}: no member`);
+  return [...names].filter((n) => n !== "");
 }
 
 /** Unpacks a local sample's home into `to` (not there yet) and returns what it must hold. */
