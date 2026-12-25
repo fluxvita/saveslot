@@ -347,20 +347,27 @@ describe("saveslot server restore", () => {
   it("deleted content left in every order tried: at the bound, it is not said to be in the backup", () => {
     const told = (search?: { tried: number; bound: boolean; limit: number }) =>
       restoreRefusal(
-        new RestoreError(
-          "positions_not_cleared",
-          "refused",
-          ["pi_0000000000000001"],
-          undefined,
-          search,
+        Object.assign(
+          new RestoreError(
+            "positions_not_cleared",
+            "refused",
+            ["pi_0000000000000001"],
+            undefined,
+            search,
+          ),
+          { beforeWriting: true },
         ),
       );
     const said = "is in the restored database";
     const at = told({ tried: 8, bound: true, limit: 8 });
     expect(at).not.toContain(said);
     expect(at).toContain("but not all of them");
+    // Nor is the way past another timeline's places given: that the content is there is not known.
+    const wayOn = "put back the oldest backup that already has all that these deletions deleted";
+    expect(at).not.toContain(wayOn);
     for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
       expect(told(search)).toContain(said);
+      expect(told(search)).toContain(wayOn);
       expect(told(search)).not.toContain("but not all of them");
     }
   });
@@ -409,6 +416,26 @@ describe("saveslot server restore", () => {
         expect(told(code, false)).toContain("If it is refused again, report it");
       }
     });
+  });
+
+  it("an executed deletion's places holding content: the backup may be good, and which one to restore first", () => {
+    const told = (beforeWriting: boolean) =>
+      restoreRefusal(
+        Object.assign(new RestoreError("positions_not_cleared", "refused", ["pi_1"]), {
+          beforeWriting,
+        }),
+      );
+    expect(told(true)).toContain("The backup itself may be good");
+    expect(told(true)).toContain(
+      "the oldest backup that already has all that these deletions deleted",
+    );
+    expect(told(true)).toContain(
+      "do this for each deletion in turn, the earliest first: the refusal then names the ones left",
+    );
+    expect(told(true)).toContain("do the same with another such backup; if none helps, report it");
+    expect(told(true)).toContain("with the server not started in between");
+    // Another backup in its place while a restore is under way is what the way on there warns of.
+    expect(told(false)).not.toContain("the oldest backup");
   });
 
   it("the deletions carried out again are listed under their own heading", () => {
