@@ -1,5 +1,64 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.6.0-rc.0
+
+### Minor Changes
+
+- a5bb2e7: Server mode: an operator can delete a whole tenant, with `saveslot server tenant delete` (`--tenant`, `--user` or `--subject`; `--preview`, `--grace`, `--yes`, `--database-missing`, `--cancel`, `--status`, `--list`). A deletion freezes the tenant at once: its sign-ins, connections and tokens are refused as a disabled account, a new tenant is not made for its owner, and nothing of it runs in the background; it can be withdrawn until it is due (`SAVESLOT_TENANT_DELETION_GRACE`, 7 days by default, 0 to 21 days). Once due, each server process's scan carries it out in steps that can be taken up again after a crash: the tenant's credentials, its databases (no `FORCE`), the instance's clean-up step (`CHECKPOINT`, `pg_switch_wal()`; what the database role lacks for it is recorded), then its directory row and its account. A deletion whose freeze the tenant's database no longer records, or whose database is gone, is not carried out but left waiting for the operator (`unconfirmed`). The databases are dropped only on the server they were on when the deletion passed its point of no return, also after a restart: with the cell on another server it waits (`other_server`), until the address is put back or the operator declares the former server gone (`--database-missing` again), after which it looks for the tenant's databases on the server in use, drops them there when they are the ones that moved along, and waits (`databases_unrecognized`) when it cannot tell; `identity_unreadable`, until the database role may read the server's system identifier again. The server log gains `tenant_deleted`, `tenant_deletion_overdue`, `tenant_deletion_unconfirmed`, `tenant_deletion_waiting`, `tenant_deletion_failed` and `tenant_deletion_scan_failed`; the command itself writes `tenant_deletion_started`, `tenant_deletion_withdrawn` and `tenant_deletion_declared_missing` on its standard error, to be kept by the deployment. A frozen tenant opened for a revocation carries out nothing on opening; the first use after a withdrawal opens it again (`tenant_reopened` with `why` `withdrawn`). `server user list` shows a deletion's state after the tenant ID.
+  
+  0.6.0 is a stop-all upgrade in server mode: stop every server process, back up the control database and the tenants' databases, then start the new version. Its reason is the control database going from format 5 to 6; each tenant's storage also goes from format 7 to 8 (with `activity`), as it is opened. After it has run, 0.5 refuses to start on the control database and to open an upgraded tenant's storage, so going back to 0.5 means putting back the backups taken before the upgrade. The control database's format 6 gains the tenant directory's deletion columns, the tenant states `deleting`, `purging` and `unconfirmed`, and the tables `deleted_tenants` and `tenant_deletion_keys` (empty: only the operator interface, not provided yet, writes it). `SAVESLOT_TENANT_DELETION_GRACE` joins the settings every process of a deployment must have the same. Each server process counts three more fixed connections (one on which creating a tenant holds its lock, two to carry a deletion out): the connection budget is now `SAVESLOT_TENANT_CONNECTIONS` × processes + 9 × processes + imports at the same time × 3.
+  
+  `server restore` refuses a tenant that was deleted or whose deletion is in progress, and clears a freeze its backup brings back.
+
+### Patch Changes
+
+- 24dd25f: In local mode, the read records kept in memory are now written before every write transaction, in a transaction of their own. Before, only `write`, `resolve` and `reads.list` wrote them first: deletions, restores, imports, schema changes and the slot, policy and connection operations wrote their changes ahead of reads made before them. Server mode writes each read's record when it is made, and is unchanged.
+- 7c69cb2: In server mode, a read's record written after a slot it read was deleted whole no longer brings the slot's IDs, or the `task` of a read of that slot alone, back into the read records: what belongs to the slot is left out, as the deletion would have cleared it. The deletion of a slot, whole or empty, waits at most 5 seconds for a read record being written, as for the drop of its tables.
+- Updated dependencies [8e98aca]
+- Updated dependencies [2b37113]
+- Updated dependencies [8a60b26]
+- Updated dependencies [a514343]
+- Updated dependencies [b45848f]
+- Updated dependencies [ba1826e]
+- Updated dependencies [dc991f3]
+- Updated dependencies [d528f56]
+- Updated dependencies [765d384]
+- Updated dependencies [57cfade]
+- Updated dependencies [4a2fe2f]
+- Updated dependencies [3ca7051]
+- Updated dependencies [1b37163]
+- Updated dependencies [bf5fe99]
+- Updated dependencies [36156ed]
+- Updated dependencies [4a6bd37]
+- Updated dependencies [24afd87]
+- Updated dependencies [ab1fdaf]
+- Updated dependencies [c6fdeb2]
+- Updated dependencies [24dd25f]
+- Updated dependencies [a820791]
+- Updated dependencies [e0b0069]
+- Updated dependencies [3fcf2c6]
+- Updated dependencies [8ee4f58]
+- Updated dependencies [1398447]
+- Updated dependencies [49a981c]
+- Updated dependencies [7c69cb2]
+- Updated dependencies [743f942]
+- Updated dependencies [ea77697]
+- Updated dependencies [273fcf4]
+- Updated dependencies [ac9e8e9]
+- Updated dependencies [bcb3257]
+- Updated dependencies [48c7615]
+- Updated dependencies [b942930]
+- Updated dependencies [a965312]
+- Updated dependencies [d1ef340]
+- Updated dependencies [9c83dae]
+- Updated dependencies [2471c46]
+- Updated dependencies [6c1ab3a]
+- Updated dependencies [15d3c43]
+- Updated dependencies [1d89965]
+- Updated dependencies [591bc7f]
+- Updated dependencies [a5bb2e7]
+  - @fluxvita/saveslot-kernel@0.6.0-rc.0
+
 ## 0.5.4
 
 ### Patch Changes
