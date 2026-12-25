@@ -344,7 +344,15 @@ describe("slot describe and slot_describe, line by line (06-cli §4.3)", () => {
         description: "steps",
         time: { type: "event", field: "date" },
         fields: [{ name: "date", type: "date", description: "the day" }],
-        link: { provider: "channels", target: "watch/steps", facts: { rows: 132 } },
+        link: {
+          provider: "channels",
+          target: "watch/steps",
+          facts: {
+            rows: 132,
+            earliest: "2026-03-02T08:00:00Z",
+            latest: "2026-11-08T08:00:00Z",
+          },
+        },
       },
       {
         table: "plan.budgets",

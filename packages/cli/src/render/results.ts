@@ -353,7 +353,7 @@ function providerFactsOf(tb: CatalogTables["tables"][number]): Part[] {
   const rows = typeof f["rows"] === "number" ? t`, ${words(TEXTS.providerRows(f["rows"]))}` : [];
   const span =
     typeof f["earliest"] === "string" && typeof f["latest"] === "string"
-      ? t` · ${inZone(f["earliest"], tb.timezone)} – ${inZone(f["latest"], tb.timezone)}`
+      ? t` · ${inZone(f["earliest"], tb.timezone)} ${words(TEXTS.to)} ${inZone(f["latest"], tb.timezone)}`
       : [];
   return t` · ${words(TEXTS.fromProvider)}${rows}${span} ${words(TEXTS.asItSaysNow)}`;
 }
