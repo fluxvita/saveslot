@@ -326,6 +326,44 @@ const switched = (op: number, from: number, to: number | null): OpRecord =>
     ],
   }) as unknown as OpRecord;
 
+/**
+ * What `run` gives with every state made anew from its records, and the points a write takes away
+ * (`erasedOf`) found as they are defined: each looked at, none passed over as still changing.
+ */
+function anewEach<T>(run: () => T): { result: T; made: number } {
+  let made = 0;
+  const spies = [
+    vi.spyOn(RowState.prototype, "append").mockImplementation(function (this: RowState, r) {
+      made++;
+      return new RowState(this.table, [...this.records, r]);
+    }),
+    vi.spyOn(RowState.prototype, "with").mockImplementation(function (this: RowState, extra, regs) {
+      made++;
+      return new RowState(this.table, this.records, extra, regs);
+    }),
+    vi.spyOn(RowState.prototype, "erasedOf").mockImplementation(function (
+      this: RowState,
+      f,
+      before,
+      at,
+      after,
+      afterAt,
+    ) {
+      const now = after.impactPoints(f, afterAt);
+      return before.filter((p) =>
+        this.defines(f) && this.hasValueBoundary(p, at)
+          ? !after.definingChangeAt(p, afterAt)
+          : !now.includes(p),
+      );
+    }),
+  ];
+  try {
+    return { result: run(), made };
+  } finally {
+    for (const x of spies) x.mockRestore();
+  }
+}
+
 describe("a state gone on from the one before, against the state made anew", () => {
   const recordsOf = (ops: Op[], decisions: Decision[] = []) => {
     const { table, steps } = judged(STATE, ops, decisions);
@@ -494,6 +532,41 @@ describe("a state gone on from the one before, against the state made anew", () 
       expect(seen.get(k) ?? 0, k).toBeGreaterThan(0);
   });
 
+  // Whether a person is asked to confirm a write rests on this.
+  it.each([
+    ["with a required field", STATE],
+    ["with no required field", { ...STATE, required: [] }],
+    ["with a field group", { ...STATE, groups: [["f2", "f3"]] as const }],
+  ] as const)("judges each write as it arrives the same, its high impact too, %s", (_, schema) => {
+    const seen = { awaiting: 0, acknowledged: 0, none: 0, made: 0 };
+    fc.assert(
+      fc.property(scenario(true), fc.nat({ max: 7 }), ({ ops, decisions }, quiet) => {
+        // Some writes without the acknowledgement they came with, so that they are asked about.
+        const given = ops.map((o, i) => {
+          if (o.kind !== "write" || ((quiet >> (i % 3)) & 1) === 0) return o;
+          const { acknowledge: _, ...rest } = o;
+          return rest as Op;
+        });
+        const run = () => {
+          const { steps, refused } = judged(schema, given, decisions);
+          return { judgements: steps.map((x) => x.judgement), refused };
+        };
+        const on = run();
+        const old = anewEach(run);
+        expect(on).toEqual(old.result);
+        seen.made += old.made;
+        for (const { record, erased } of on.judgements) {
+          if (record.kind !== "write") continue;
+          if (erased.length === 0) seen.none++;
+          else if (record.items.some((x) => x.status === "awaiting")) seen.awaiting++;
+          else seen.acknowledged++;
+        }
+      }),
+      { numRuns: propRuns(300), seed: 1577 },
+    );
+    for (const [k, n] of Object.entries(seen)) expect(n, k).toBeGreaterThan(0);
+  });
+
   it("gives a deletion's replay the same records and restatements", () => {
     let replayed = 0;
     let anew = 0;
@@ -525,26 +598,9 @@ describe("a state gone on from the one before, against the state made anew", () 
           }
         };
         const on = run();
-        const spies = [
-          vi.spyOn(RowState.prototype, "append").mockImplementation(function (
-            this: RowState,
-            r: OpRecord,
-          ) {
-            return new RowState(this.table, [...this.records, r]);
-          }),
-          vi.spyOn(RowState.prototype, "with").mockImplementation(function (
-            this: RowState,
-            ...[extra, regs]: Parameters<RowState["with"]>
-          ) {
-            return new RowState(this.table, this.records, extra, regs);
-          }),
-        ];
-        try {
-          expect(on).toEqual(run());
-          anew += spies[0]?.mock.calls.length ?? 0;
-        } finally {
-          for (const x of spies) x.mockRestore();
-        }
+        const old = anewEach(run);
+        expect(on).toEqual(old.result);
+        anew += old.made;
         if (!("refused" in on)) replayed++;
       }),
       { numRuns: propRuns(150), seed: 1577 },
