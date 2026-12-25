@@ -3,11 +3,9 @@
 //   - `/` and `/slots`                                -> Slots list
 //   - `/slots/{slot_id}`                              -> Slot detail (tables + Artifacts)
 //   - `/slots/{slot_id}/tables/{table_id}`            -> Table schema & records
-//   - `/slots/{slot_id}/tables/{table_id}/rows/{id}`  -> Record detail (PR 2)
-//   - `/pending` and `/pending/{item_id}`             -> Pending items (PR 3)
+//   - `/slots/{slot_id}/tables/{table_id}/rows/{id}`  -> Record detail
+//   - `/pending` and `/pending/{item_id}`             -> Pending items
 //   - `/artifacts` and `/artifacts/{artifact_id}`     -> Artifacts list & detail
-//   - `/reads`                                        -> Read audit (PR 4)
-//   - `/connections`                                  -> Connections list (PR 4)
 // Unrecognized paths and missing/frozen/unauthorized targets all render the unified NotFoundView.
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
@@ -23,7 +21,6 @@ import { NotFoundView } from "./components/NotFoundView.tsx";
 import { PendingDetailPage } from "./components/PendingDetailPage.tsx";
 import { PendingListPage } from "./components/PendingListPage.tsx";
 import { RowDetailPage } from "./components/RowDetailPage.tsx";
-import { SectionPlaceholder } from "./components/SectionPlaceholder.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
 import { SlotsListPage } from "./components/SlotsListPage.tsx";
 import { TableDetailPage } from "./components/TableDetailPage.tsx";
@@ -465,22 +462,6 @@ export function App({
             onBack={() => navigate(artifactsPath())}
             onDeleted={() => navigate(artifactsPath())}
             onUnauthorized={handleUnauthorized}
-          />
-        )}
-
-        {state?.kind === "ready" && route.kind === "reads" && (
-          <SectionPlaceholder
-            kind="reads"
-            locale={locale}
-            onGoSlots={() => navigate(slotsPath())}
-          />
-        )}
-
-        {state?.kind === "ready" && route.kind === "connections" && (
-          <SectionPlaceholder
-            kind="connections"
-            locale={locale}
-            onGoSlots={() => navigate(slotsPath())}
           />
         )}
 
