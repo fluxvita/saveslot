@@ -91,6 +91,7 @@ import { WEB_ISSUER } from "./confirmations.ts";
 import {
   ContractError,
   contractError,
+  deadlocked,
   internalError,
   lostConnectionOf,
   RetryOnLostConnection,
@@ -1654,19 +1655,27 @@ async function operate(o: RunOperation): Promise<unknown> {
       o.warn("tenant_connection_lost", { tenant: o.tenant.tenant, code: gone, after: "effect" });
       throw internalError(e, o.warn);
     }
+    // Likewise a deadlock met by a read made for the answer: the write before it is committed.
+    const ended = deadlocked(e);
+    if (done && !READ_ONLY_OPERATIONS.has(o.operation) && ended) {
+      o.warn("deadlock", { tenant: o.tenant.tenant, after: "effect" });
+      throw internalError(e, o.warn);
+    }
     // A read meeting its tenant's connection gone, nothing given yet: once more, opened again.
     // Or meeting a table another process dropped (its snapshot still had the slot): once more, on
-    // a new snapshot (02-architecture §7 «A read that meets a table another process dropped»).
+    // a new snapshot (02-architecture §7 «A read that meets a table another process dropped»). Or
+    // ended for a deadlock: the same («Dropping a table and a read can deadlock»).
     const cut = lostConnectionOf(e) === "connection_lost";
     const dropped = !cut && slotTableGone(e);
     if (
       o.tenant.retryOnLost === true &&
       READ_ONLY_OPERATIONS.has(o.operation) &&
-      (cut || dropped)
+      (cut || dropped || ended)
     ) {
       // This try given up: logged here, whether or not the next one is answered.
       if (cut)
         o.warn("tenant_connection_lost", { tenant: o.tenant.tenant, code: "connection_lost" });
+      else if (ended) o.warn("deadlock", { tenant: o.tenant.tenant });
       else o.warn("tenant_table_gone", { tenant: o.tenant.tenant });
       throw new RetryOnLostConnection();
     }

@@ -6186,7 +6186,7 @@ describe("runServer: the cell's server told apart", () => {
 // PGlite has one connection to a database.
 describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by another process", () => {
   /** Two servers on one control database; the first's reads held at the slot's table as `gate` says. */
-  async function twoProcesses() {
+  async function twoProcesses(document: object = LEDGER) {
     const c = await controlDb();
     const cfg = config();
     await CursorKeys.createFile(cfg.handleKeyFile);
@@ -6196,11 +6196,13 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by anoth
       reached: () => {},
       release: () => {},
     };
+    let dir: string | undefined;
     type Store = Awaited<ReturnType<TenantPoolOptions["backend"]["open"]>>;
     type Tx = Parameters<Parameters<Store["read"]>[0]>[0];
     const holding: TenantPoolOptions["backend"] = {
       open: async (ref, opts) => {
         const store = await t.backend.open(ref, opts);
+        if (ref.kind === "postgres") dir = join(t.dir, ref.cell, ref.database);
         const held = (tx: Tx): Tx => ({
           ...tx,
           query: (async (sql: string, params?: readonly unknown[]) => {
@@ -6243,6 +6245,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by anoth
       now: NOW,
     });
     const session = await sessionFor(c.store, user);
+    const warned: [string, Readonly<Record<string, string>>][] = [];
     const start = (backend: TenantPoolOptions["backend"]) =>
       runServer({
         config: cfg,
@@ -6250,11 +6253,12 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by anoth
         openControl: () => secondConnection(c.dir),
         backend,
         now: () => NOW,
+        warn: (event, fields) => warned.push([event, fields]),
       });
     const reader = await start(holding);
     const remover = await start(t.backend);
     const on = (s: RunningServer) => httpDriver(() => s.address);
-    const made = await on(remover)(session, "schema_draft", { document: LEDGER });
+    const made = await on(remover)(session, "schema_draft", { document: document as never });
     if (!("result" in made)) throw new Error(`no slot made: ${JSON.stringify(made)}`);
     const slotId = made.result["slot_id"] as string;
     /** The reader's next read held at the slot's table, `at` it; resolves once it is held there. */
@@ -6268,7 +6272,24 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by anoth
       await reader.close();
       await remover.close();
     };
-    return { reader: on(reader), remover: on(remover), session, slotId, hold, gate, close };
+    /** The directory that stands for the tenant's database. */
+    const tenantDir = () => {
+      if (dir === undefined) throw new Error("the reader has not opened the tenant");
+      return dir;
+    };
+    // The reader's store open before a test's locks are taken.
+    await on(reader)(session, "catalog", {});
+    return {
+      reader: on(reader),
+      remover: on(remover),
+      session,
+      slotId,
+      hold,
+      gate,
+      close,
+      warned,
+      tenantDir,
+    };
   }
 
   it(
@@ -6318,6 +6339,98 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by anoth
           result: expect.anything(),
         });
       } finally {
+        await p.close();
+      }
+    },
+    T,
+  );
+
+  // A removal and a transaction that uses the slot's tables in the other order wait for each other;
+  // PostgreSQL ends the one that finds it (40P01), the one that began to wait first: it looks
+  // `deadlock_timeout` (1 s) after that, and the other session is told not to look for a minute.
+  // The other session stands for a third process.
+  const TWO_TABLES = {
+    ...LEDGER,
+    tables: [...LEDGER.tables, { ...LEDGER.tables[0], name: "refunds" }],
+  };
+  /** Resolves once a session of the tenant's database waits for a lock on a table. */
+  const waiting = async (other: Awaited<ReturnType<typeof secondConnection>>) => {
+    for (let i = 0; i < 400; i++) {
+      const { rows } = await other.read((tx) =>
+        tx.query(
+          `SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+        ),
+      );
+      if (rows.length > 0) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error("no session waits for a table's lock");
+  };
+
+  it(
+    "a removal and a read waiting for each other, the removal ended (40P01): busy, nothing changed; sent again, removed",
+    async () => {
+      const p = await twoProcesses(TWO_TABLES);
+      const other = await secondConnection(p.tenantDir());
+      const looker = await secondConnection(p.tenantDir());
+      try {
+        const removal = await other.write(async (tx) => {
+          await tx.exec("SET LOCAL deadlock_timeout = '60s'");
+          await tx.query("SELECT 1 FROM t_t2_v1");
+          const removing = p.remover(p.session, "slots.remove", { slot_id: p.slotId });
+          await waiting(looker);
+          await tx.query("SELECT 1 FROM t_t1_v1");
+          return removing;
+        });
+        expect(removal).toMatchObject({
+          error: { code: "unavailable", reason: "busy", retry_after: 1 },
+        });
+        expect(p.warned.map(([event]) => event)).toContain("deadlock");
+        expect(JSON.stringify(await p.remover(p.session, "catalog", {}))).toContain(p.slotId);
+        expect(await p.remover(p.session, "slots.remove", { slot_id: p.slotId })).toMatchObject({
+          result: expect.anything(),
+        });
+      } finally {
+        await other.close();
+        await looker.close();
+        await p.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a read and a removal waiting for each other, the read ended (40P01): done again on a new snapshot, answered",
+    async () => {
+      const p = await twoProcesses(TWO_TABLES);
+      const other = await secondConnection(p.tenantDir());
+      const looker = await secondConnection(p.tenantDir());
+      const sql = "SELECT count(*) AS n FROM ledger.refunds AS r CROSS JOIN ledger.expenses AS e";
+      try {
+        // As a removal does, its tables dropped one after another; then rolled back, so that the read
+        // done again, which waits for it to end, finds its tables.
+        const undone = new Error("rolled back");
+        let reading: Promise<unknown> | undefined;
+        await other
+          .write(async (tx) => {
+            await tx.exec("SET LOCAL deadlock_timeout = '60s'");
+            await tx.exec("DROP TABLE t_t1_v1");
+            reading = p.reader(p.session, "sql", { sql });
+            await waiting(looker);
+            await tx.exec("DROP TABLE t_t2_v1");
+            throw undone;
+          })
+          .catch((e: unknown) => {
+            if (e !== undone) throw e;
+          });
+        expect(await reading).toMatchObject({ result: expect.anything() });
+        expect(p.warned.filter(([event]) => event === "deadlock")).toEqual([
+          ["deadlock", { tenant: expect.any(String) }],
+        ]);
+      } finally {
+        await other.close();
+        await looker.close();
         await p.close();
       }
     },

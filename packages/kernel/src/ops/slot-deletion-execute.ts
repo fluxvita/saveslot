@@ -31,8 +31,8 @@ import { advanceToEnd } from "./high-water.ts";
 
 /**
  * Why a whole slot's deletion due was not carried out, the deletion staying pending (overdue):
- * `drop_waited`, its tables not dropped within their wait (02-architecture «Dropping a table waits a
- * bounded time»; the service log's `tenant_drop_waited`), the tombstone transaction rolled back with
+ * `drop_waited`, its tables not dropped within their wait, or its transaction ended for a deadlock
+ * (02-architecture «Dropping a table waits a bounded time», «Dropping a table and a read can deadlock»; the service log's `tenant_drop_waited`), the tombstone transaction rolled back with
  * nothing changed. Any other failure is thrown, as by `executeDeletion`.
  */
 export type SlotExecutionDeferral = "drop_waited";
@@ -106,8 +106,8 @@ export async function executeSlotDeletion(
     });
   } catch (e) {
     // The slot's row or the drop did not get its locks within its wait (`Tx.execBounded`, SQLSTATE
-    // 55P03): the store rolled the transaction back whole, nothing changed; the deletion stays
-    // pending.
+    // 55P03), or the database ended it for a deadlock (40P01): the store rolled the transaction
+    // back whole, nothing changed; the deletion stays pending.
     if (lockNotHad(e)) return { execution: "deferred", why: "drop_waited" };
     throw e;
   }
@@ -130,12 +130,15 @@ export async function executeSlotDeletion(
 
 /** A lock not had within its timeout (PostgreSQL's SQLSTATE, as `Tx.execBounded` gives it). */
 const LOCK_NOT_AVAILABLE = "55P03";
+/** A transaction the database ended for a deadlock. */
+const DEADLOCK = "40P01";
 
-/** Whether `e`, or an error it was raised over, is a lock not had within its timeout. */
+/** Whether `e`, or an error it was raised over, is a lock not had: its timeout, or a deadlock. */
 function lockNotHad(e: unknown): boolean {
   let at: unknown = e;
   for (let depth = 0; depth < 8 && at !== null && typeof at === "object"; depth++) {
-    if (sqlStateOf(at) === LOCK_NOT_AVAILABLE) return true;
+    const state = sqlStateOf(at);
+    if (state === LOCK_NOT_AVAILABLE || state === DEADLOCK) return true;
     at = (at as { cause?: unknown }).cause;
   }
   return false;

@@ -780,11 +780,11 @@ describe("a key the provider refuses", () => {
 // physical table; a write is answered busy and not done again; any other table not there is a
 // defect, internal, its relation named. The store refuses every statement so.
 describe("a table not there", () => {
-  const notThere = (relation: string): LocalTenant => {
+  const notThere = (relation: string): LocalTenant =>
+    refusing("42P01", `relation "${relation}" does not exist`);
+  const refusing = (sqlState: string, message: string): LocalTenant => {
     const refuse = (): never => {
-      throw Object.assign(new Error(`relation "${relation}" does not exist`), {
-        sqlState: "42P01",
-      });
+      throw Object.assign(new Error(message), { sqlState });
     };
     const wrap = <T>(
       go: (fn: (tx: never) => Promise<T>) => Promise<T>,
@@ -802,10 +802,11 @@ describe("a table not there", () => {
     tenant: LocalTenant,
     operation: "catalog" | "write" | "slots.remove",
     body: object,
+    retryOnLost = true,
   ) => {
     const seen: [string, Readonly<Record<string, string>>][] = [];
     const outcome = runOperation({
-      tenant: { ...localServedTenant(tenant, credentials), retryOnLost: true },
+      tenant: { ...localServedTenant(tenant, credentials), retryOnLost },
       cursors,
       operation,
       call: kernelCall({
@@ -844,6 +845,23 @@ describe("a table not there", () => {
     expect(write.seen).toEqual([["tenant_table_gone", { tenant: t.tenant, relation: "t_t1_v1" }]]);
     const removal = await run(notThere("t_t1_v1"), "slots.remove", { slot_id: "sl_x" });
     expect(removal.o).not.toBe("done again");
+  });
+
+  // 02-architecture §7 «Dropping a table and a read can deadlock».
+  it("a deadlock: a read is done again, once; a write is not; each answered busy", async () => {
+    const ended = refusing("40P01", "deadlock detected");
+    const read = await run(ended, "catalog", {});
+    expect(read.o).toBe("done again");
+    const busy = { refused: "unavailable", reason: "busy", retry_after: 1 };
+    const second = await run(ended, "catalog", {}, false);
+    expect(second.o).toMatchObject(busy);
+    const write = await run(ended, "write", {
+      sv: 1,
+      ops: [{ table: "home.expenses", intent: "insert", set: { note: "tea" } }],
+    });
+    expect(write.o).toMatchObject(busy);
+    for (const r of [read, second, write])
+      expect(r.seen).toEqual([["deadlock", { tenant: t.tenant }]]);
   });
 
   it("another table: not done again, internal, the relation named", async () => {
