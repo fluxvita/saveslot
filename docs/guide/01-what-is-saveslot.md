@@ -48,6 +48,14 @@ This is also why saveslot can do a few things that are hard to do elsewhere:
 - **Delete a sentence, and it is really gone.** Every value records its sources, so when the user asks for a sentence to be forgotten, the values derived from it are dealt with too.
 - **The data can be taken away whole.** An export is the full timeline; replayed on another backend it yields the same state. It can also be imported into another saveslot that holds no data yet (chapter 11).
 
+### What it is not, and how it fits beside them
+
+One sentence sums up where saveslot sits: **writes behave like version control (with provenance, overwrite protection and revert), storage behaves like a bitemporal ledger (typed and auditable), and reads work like lightweight analytics (restricted SQL and derived summaries).** For the same reason, it deliberately does not try to replace adjacent data systems, and instead works alongside them in layers:
+
+- **Not a fuzzy memory store, though it can serve as its deterministic backbone.** Memory systems handle semantic recall and fuzzy context; saveslot handles structured facts that must be computed accurately, traced across time and protected when several agents write at once.
+- **Not a high-frequency analytical database (OLAP).** saveslot supports exact summaries at a human pace through read-only SQL and derived tables, but does not ingest millions of daily telemetry events or second-by-second sensor series; high-frequency raw streams stay in an external store or data channel and reach a slot through linked tables or distilled summaries.
+- **Not a general-purpose application backend (BaaS) or a heavy multi-user workflow engine.** It does not replace cascading foreign keys, triggers, complex row-level permissions or institutional approval workflows in a conventional relational database; heavy applications keep their operational tables and large reference catalogs in a conventional database and place only the core state governed jointly by people and multiple agents in saveslot.
+
 ## Agents interpret, saveslot enforces
 
 saveslot's core path does not call a model. The work is divided between it and the agent:
@@ -72,7 +80,7 @@ One boundary follows from this and should be known in advance: **saveslot does n
 
 saveslot is a foundation, not the backend of one product. Products for end users are built on top of it.
 
-Take a few familiar kinds of product: an expense tracker, a workout log like Strava, a project tracker like Linear. If they were built so that an agent does the recording and the looking up, they would face the same problems at the data level: values get corrected, their origin must be known, several agents write at once, the user must be able to delete, and to take the data away. saveslot provides these common parts; the product brings the domain knowledge (what counts as an expense, how the weekly distance is computed) and the user experience.
+Take a few familiar kinds of product in personal or lightweight collaborative settings: an expense tracker, a workout log, a project tracker. When built so that several agents do the recording and the looking up, they face the same problems at their core state layer: values get corrected, their origin must be known, several agents write at once, the user must be able to delete, and to take the data away. saveslot provides these general state primitives; the product brings its domain knowledge (what counts as an expense, how weekly distance is computed), its user experience, and any heavy operational tables, reference catalogs or raw high-frequency streams of its own.
 
 Domain knowledge is handed to saveslot as a **schema**: which tables there are, the type and unit of each field, and the rules by which derived data is computed. A schema can be the user's own, or one provided by the project or the community. A group of related tables, together with the original evidence written into them, is called a **slot** (expenses and running are a slot each); which agent is granted access, and which version the schema is at, are both decided per slot (chapter 3).
 
