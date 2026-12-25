@@ -874,7 +874,7 @@ describe("review cases", () => {
       [iv("11-20", "11-25"), true],
     ]);
     // One stretch per item written back: the 5000 one and the no-value one both overwrite 4800.
-    // Each names the write-back over it too, whose ends are the stretch's.
+    // The write-backs state no day and are not named, only what they have their ends from.
     const deps = [ref(13, "f2"), ref(43, "f2")];
     expect(j.record.kind === "undo" ? j.record.ack : []).toEqual([
       {
@@ -882,14 +882,14 @@ describe("review cases", () => {
         valid: iv("11-10", "11-20"),
         value: "4800",
         op: 42,
-        deps: [...deps, ref(51, "f2", 0)],
+        deps,
       },
       {
         field: "f2",
         valid: iv("11-20", "11-25"),
         value: "4800",
         op: 42,
-        deps: [...deps, ref(51, "f2", 1)],
+        deps,
       },
     ]);
   });

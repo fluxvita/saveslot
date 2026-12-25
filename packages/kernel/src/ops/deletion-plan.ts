@@ -746,7 +746,7 @@ async function endsResting(
     o.ack.forEach((a, j) => {
       const ends = [startOf(a.valid), a.valid[a.valid.length - 1]?.to ?? null];
       const named = { ...a, deps: endOrigins(atWrite, a.deps, ends) };
-      if (withOwnEnds(atWrite, [named], own).some((x) => x.deps.some(away)))
+      if (withOwnEnds(atWrite, [named], own, o.kind !== "write").some((x) => x.deps.some(away)))
         out.push({ seq: o.event as Seq, path: `ack/${j}` });
     });
   }

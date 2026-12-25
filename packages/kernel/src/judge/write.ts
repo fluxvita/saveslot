@@ -538,6 +538,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
       state,
       overwritten,
       asItems(items, { op: n, index: w.index, event: w.event }),
+      false,
     ),
     acknowledged,
     warnings,
@@ -852,12 +853,16 @@ export function overwrittenBy(state: RowState, d: Draft, curAt: Limit): Overwrit
 
 /**
  * The stretches with, where one ends on the first or last day of the write overwriting it, the
- * write's own item there and what gave the item that day (`items`: the write's, numbered).
+ * write's own item there and what gave the item that day (`items`: the write's, numbered). A
+ * revert's (`revert`) write-backs state no day themselves and are restated whenever what they go
+ * back to changes: only what gave them the day is named, or a deletion that has nothing to do with
+ * the stretch would clear it (`awaitingImpact` leaves them out too).
  */
 export function withOwnEnds<T extends Pick<Overwritten, "field" | "valid" | "deps">>(
   state: RowState,
   overwritten: readonly T[],
   items: readonly Item[],
+  revert: boolean,
 ): T[] {
   return overwritten.map((o) => {
     const ends = [startOf(o.valid), o.valid[o.valid.length - 1]?.to ?? null];
@@ -876,7 +881,9 @@ export function withOwnEnds<T extends Pick<Overwritten, "field" | "valid" | "dep
             items,
           ),
     );
-    return { ...o, deps: uniqueRefs([...o.deps, ...own]) };
+    const mine = new Set(items.map((x) => x.event));
+    const named = revert ? own.filter((r) => !mine.has(r.event)) : own;
+    return { ...o, deps: uniqueRefs([...o.deps, ...named]) };
   });
 }
 

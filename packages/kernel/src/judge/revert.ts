@@ -658,7 +658,7 @@ export function judgeRevertOf(
     skipped,
     items,
     erased,
-    overwritten: withOwnEnds(state, overwritten, asItems(items, o)),
+    overwritten: withOwnEnds(state, overwritten, asItems(items, o), true),
     acknowledged,
     warnings,
     takesBack,
