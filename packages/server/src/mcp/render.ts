@@ -3433,12 +3433,7 @@ function schemaChange(
       t`The document with IDs filled in can be fetched with slot_definition draft=${idOf(r["draft"])}.`,
     );
   }
-  out.push(
-    ...affectedArtifacts(
-      r["affected_artifacts"],
-      who?.artifact === false ? AFFECTED_BY_DRAFT_NO_TOOL : AFFECTED_BY_DRAFT,
-    ),
-  );
+  out.push(...draftBoards(r, omitted.includes("affected_artifacts"), who?.artifact !== false));
   const shortened =
     omitted.length > 0
       ? [t`The receipt was shortened to fit; the draft was submitted all the same.`]
@@ -4000,6 +3995,27 @@ function affectedArtifacts(x: unknown, lead: () => Part[]): Line[] {
       list.map((a) => t`${idOf(a["id"])} (${untrusted(String(a["title"] ?? ""))})`),
       t`, `,
     )}`,
+  ];
+}
+
+/**
+ * The boards a schema draft affects (04-lifecycle §5), on its receipt. Shortened to fit (05 §3
+ * «Result budget», budget.ts `shortenDraft`): IDs only, then the first that fit with how many
+ * are shown of how many, and how to find the rest, which no read lists again.
+ */
+function draftBoards(r: R, cut: boolean, tools: boolean): Line[] {
+  const lead = tools ? AFFECTED_BY_DRAFT : AFFECTED_BY_DRAFT_NO_TOOL;
+  if (!cut) return affectedArtifacts(r["affected_artifacts"], lead);
+  const ids = arr(r["affected_artifacts"]).map((a) => idOf(obj(a)["id"]));
+  const rest = int(r["artifacts_omitted"]) ?? 0;
+  const listed = ids.length > 0 ? t`: ${join(ids, t`, `)}` : [];
+  if (rest === 0) return [t`${lead()} (IDs only, to fit)${listed}`];
+  const total = ids.length + rest;
+  return [
+    t`${lead()}. Showing ${num(ids.length)} of ${num(total)} boards, IDs only${listed}`,
+    tools
+      ? t`The other ${num(rest)} are not listed, and no read lists them again: artifact_list lists every board, and artifact_get on each shows whether its queries use the tables or fields this change drops or renames.`
+      : t`The other ${num(rest)} are not listed: tell the user ${num(total)} boards may need changing.`,
   ];
 }
 
