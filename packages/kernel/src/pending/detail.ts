@@ -300,12 +300,22 @@ export function impactOut<A, V, I>(e: ItemEntries, n: Naming<A, V, I>, blocks: r
   };
 }
 
-/** The impact entries of one candidate: the overwritten segments naming its write's event. */
+/**
+ * The impact entries of one candidate, by its write's event: the overwritten segments naming one of
+ * the candidate's own items (`candidates/<k>`). Not by the event alone: the same write can have an
+ * item in effect, on another field or stretch, that gives an end of another candidate's segment.
+ */
 export function candidateImpactBlocks(e: ItemEntries, event: number): Blocks[] {
+  type Ref = { event?: number; field?: string; k?: number };
+  const own = new Set(
+    [...e.candidates.values()]
+      .filter((c) => c["event"] === event)
+      .flatMap((c) => ((c["items"] ?? []) as Ref[]).map((x) => `${x.field}/${x.k}`)),
+  );
   return e.impact.filter(
     (b) =>
       b["kind"] === "overwritten_segment" &&
-      ((b["deps"] ?? []) as { event: number }[]).some((d) => d.event === event),
+      ((b["deps"] ?? []) as Ref[]).some((d) => d.event === event && own.has(`${d.field}/${d.k}`)),
   );
 }
 
