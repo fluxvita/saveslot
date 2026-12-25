@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { writeExport } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { it } from "vitest";
 import { PgliteBackend } from "./backend.ts";
 import { clock, writeHistories } from "./testing/write-back-ends.fixture.ts";
@@ -31,10 +32,10 @@ it.runIf(OUT !== undefined)(
     );
     try {
       const now = clock("2026-11-10T08:00:00.000Z");
-      const sent = await writeHistories(store, now);
+      const sent = await writeHistories(store, openFileAnchorStore(join(root, "anchor.json")), now);
       const lines: string[] = [];
       await store.read((tx) =>
-        writeExport(tx, { exportedAt: now() as never }, async (l) => {
+        writeExport(tx, { includePendingDeletion: true, exportedAt: now() as never }, async (l) => {
           lines.push(l.replace(/\n$/, ""));
         }),
       );

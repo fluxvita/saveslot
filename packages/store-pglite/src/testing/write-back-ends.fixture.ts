@@ -5,8 +5,11 @@
 // release's worktree, and by write-back-ends-sample.test.ts. Fictional data.
 
 import {
+  type AnchorStore,
+  confirmDeletion,
   createOpsContext,
   createTenant,
+  previewDeletion,
   schemaDraft,
   type TenantStore,
   write,
@@ -43,7 +46,34 @@ export const CASES: readonly { readonly name: string; readonly deleted: readonly
   { name: "three", deleted: ["fill", "undone"] },
   { name: "four", deleted: ["undone", "fill"] },
   { name: "five", deleted: ["hole"] },
+  { name: "six", deleted: ["fill"] },
 ];
+
+/** The entity whose deletion the writer of the log confirms too, and leaves pending. */
+export const CONFIRMED = "six";
+
+/** Confirms the deletion of the source of `words` said about `name`; gives the deletion's ID. */
+export async function confirmOf(
+  store: TenantStore,
+  anchor: AnchorStore,
+  now: () => string,
+  name: string,
+  words: string,
+  handle: string,
+): Promise<string> {
+  const source = await store.read(async (tx) =>
+    (
+      await tx.query<{ id: string }>(
+        `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+         WHERE c.path = 'text' AND c.body LIKE $1`,
+        [`%"${name}: ${words}"%`],
+      )
+    ).rows.map((x) => x.id),
+  );
+  const { binding } = await previewDeletion(store, { sources: source });
+  const d: Any = await confirmDeletion(store, anchor, contextOf(now()), { binding, handle });
+  return d.deletion.id;
+}
 
 /** The day only the write in the hole of `name`'s entity states. */
 export const dayOf = (name: string) => `2025-05-${11 + CASES.findIndex((c) => c.name === name)}`;
@@ -51,6 +81,8 @@ export const dayOf = (name: string) => `2025-05-${11 + CASES.findIndex((c) => c.
 export interface Sent {
   readonly name: string;
   readonly entity: string;
+  /** The deletion left pending (`CONFIRMED`). */
+  readonly deletion?: string;
 }
 
 /**
@@ -58,7 +90,11 @@ export interface Sent {
  * a revoke meeting the end of the fill ("undone"), taken back: existence is written back in two
  * stretches, which meet where the fill ends.
  */
-export async function writeHistories(store: TenantStore, now: () => string): Promise<Sent[]> {
+export async function writeHistories(
+  store: TenantStore,
+  anchor: AnchorStore,
+  now: () => string,
+): Promise<Sent[]> {
   const ctx = () => contextOf(now());
   await createTenant(store, ctx());
   await schemaDraft(store, ctx(), {
@@ -108,7 +144,13 @@ export async function writeHistories(store: TenantStore, now: () => string): Pro
       valid_to: "2025-07-22",
     });
     await send("back", { revert: { undo: undone.seq } });
-    out.push({ name, entity: entity as unknown as string });
+    out.push({
+      name,
+      entity: entity as unknown as string,
+      ...(name === CONFIRMED
+        ? { deletion: await confirmOf(store, anchor, now, name, "fill", "dc_release") }
+        : {}),
+    });
   }
   return out;
 }

@@ -9,18 +9,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
+  type AnchorStore,
   appendImportEvent,
   cancelDeletion,
-  confirmDeletion,
   executeDeletion,
   importIntoStaging,
-  previewDeletion,
   query,
   type ReadTx,
-  type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import type { PgliteTenantStore } from "./backend.ts";
 import { expectAsGiven } from "./testing/as-given.fixture.ts";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
@@ -28,6 +27,7 @@ import { openReusable, type ReusableStore } from "./testing/reusable-store.fixtu
 import {
   CASES,
   clock,
+  confirmOf,
   contextOf,
   dayOf,
   type Sent,
@@ -57,8 +57,9 @@ afterAll(async () => {
 /** A day in each stretch the history's writes cut the time into. */
 const DAYS = ["01-10", "02-10", "03-10", "04-01", "05-01", "05-20", "07-25", "08-10"];
 
-const NOW = "2026-11-12T08:00:00.000Z";
-const imported = async (store: TenantStore): Promise<Sent[]> => {
+const anchorOf = (name: string) => openFileAnchorStore(join(dir, `${name}.json`));
+const NOW = "2026-11-10T10:00:00.000Z";
+const imported = async (store: PgliteTenantStore): Promise<Sent[]> => {
   const lines = gunzipSync(readFileSync(join(SAMPLE, "log.ndjson.gz")))
     .toString("utf8")
     .split("\n")
@@ -74,7 +75,7 @@ const imported = async (store: TenantStore): Promise<Sent[]> => {
 };
 
 /** Whether the undo's stretches of existence name the write in the hole, in the log as written. */
-const named = (store: TenantStore) =>
+const named = (store: PgliteTenantStore) =>
   store.read(async (tx: ReadTx) =>
     (
       await tx.query<{ n: unknown }>(
@@ -86,10 +87,9 @@ const named = (store: TenantStore) =>
     ).rows.map((x) => Number(x.n)),
   );
 
-async function steps(store: TenantStore, sent: readonly Sent[], anchorName: string) {
+async function steps(store: PgliteTenantStore, sent: readonly Sent[], anchor: AnchorStore) {
   const now = clock(NOW);
   const ctx = () => contextOf(now());
-  const anchor = openFileAnchorStore(join(dir, `${anchorName}.json`));
   const read = async () => {
     const out: Record<string, string> = {};
     for (const d of DAYS) {
@@ -101,24 +101,15 @@ async function steps(store: TenantStore, sent: readonly Sent[], anchorName: stri
     return out;
   };
   let handle = 0;
-  const confirm = async (name: string, words: string): Promise<string> => {
-    const source = await store.read(async (tx: ReadTx) =>
-      (
-        await tx.query<{ id: string }>(
-          `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
-           WHERE c.path = 'text' AND c.body LIKE $1`,
-          [`%"${name}: ${words}"%`],
-        )
-      ).rows.map((x) => x.id),
-    );
-    expect(source).toHaveLength(1);
-    const { binding } = await previewDeletion(store, { sources: source });
-    const d: Any = await confirmDeletion(store, anchor, ctx(), {
-      binding,
-      handle: `dc_${++handle}`,
+  const confirm = (name: string, words: string) =>
+    confirmOf(store, anchor, now, name, words, `dc_${++handle}`);
+  const cancel = (id: string) =>
+    cancelDeletion(store, anchor, ctx(), {
+      id,
+      request: { content: JSON.stringify({ id, decision: "cancel" }) },
     });
-    return d.deletion.id;
-  };
+  // The one the writer of the log confirmed, withdrawn first: deleted again with the others.
+  for (const { deletion } of sent) if (deletion !== undefined) await cancel(deletion);
   const all = async () => {
     const ids: string[] = [];
     for (const { name, deleted } of CASES)
@@ -128,11 +119,7 @@ async function steps(store: TenantStore, sent: readonly Sent[], anchorName: stri
   const written = await read();
   const first = await all();
   const pending = await read();
-  for (const id of first)
-    await cancelDeletion(store, anchor, ctx(), {
-      id,
-      request: { content: JSON.stringify({ id, decision: "cancel" }) },
-    });
+  for (const id of first) await cancel(id);
   const withdrawn = await read();
   for (const id of await all())
     await executeDeletion(store, anchor, { tenant: TENANT as never, id, now: now() });
@@ -165,12 +152,13 @@ it(
     await live.reset();
     const old = await imported(live.store);
     expect(await named(live.store)).toEqual([0]);
-    const before = await steps(live.store, old, "old");
+    const before = await steps(live.store, old, anchorOf("old"));
     await live.reset();
-    const own = await writeHistories(live.store, clock("2026-11-10T08:00:00.000Z"));
+    const anchor = anchorOf("own");
+    const own = await writeHistories(live.store, anchor, clock("2026-11-10T08:00:00.000Z"));
     // Both stretches of each entity.
     expect(await named(live.store)).toEqual([2 * CASES.length]);
-    const after = await steps(live.store, own, "own");
+    const after = await steps(live.store, own, anchor);
     expect(before).toEqual(after);
     expect(after.withdrawn).toEqual(after.written);
     expect(after.carriedOut).toEqual(after.pending);
@@ -190,6 +178,7 @@ it(
     expect(at("two")).toEqual(plan("two", [N, "two b", "two b", N, N]));
     expect(at("three")).toEqual(plan("three", [N, N, N, N, N]));
     expect(at("four")).toEqual(plan("four", [N, N, N, N, N]));
+    expect(at("six")).toEqual(plan("six", [N, N, N, N, N]));
     expect(at("five")).toEqual(plan("five", ["five a", "five b", "five b", "five a", "five a"]));
     // The day stays where the write that states it was not deleted.
     expect(after.left).toEqual(["two", "five"]);
