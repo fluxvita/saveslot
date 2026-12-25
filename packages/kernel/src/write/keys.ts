@@ -29,11 +29,19 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { foldKey, type Match, matchKey } from "@fluxvita/saveslot-schema-core/request";
 import { keyFields, keyToken } from "../apply/key-fields.ts";
+import {
+  chooseHolder,
+  type Located,
+  type ValuedCache,
+  valuedOf,
+  type WrittenHere,
+} from "../pending/key-holder.ts";
 import type { NormalizedField } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { readableContentOf } from "../store/readable-content.ts";
 import { zonedText } from "../time/index.ts";
 
+export type { WrittenHere };
 export { keyFields, keyToken };
 
 export type EntityKey = Readonly<Record<FieldId, NormalizedField>>;
@@ -91,7 +99,7 @@ async function readableKeys(
 }
 
 /**
- * The entities holding this key: one at most, unless the store breaks the key's uniqueness. With a
+ * The entities holding this key: one at most, but after a cancelled deletion (`chooseHolder`). With a
  * cache, as the store was when the request first looked the key up: entities the request creates
  * are the caller's to look up.
  */
@@ -122,6 +130,41 @@ export async function entitiesByKey(
     });
   cache?.holders.set(`${t.id} ${token}`, held);
   return [...held];
+}
+
+/** The entity `key` locates among those of the store (`entitiesByKey`, `chooseHolder`). */
+export async function locateByKey(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  key: KeyValues,
+  cache?: KeyCache,
+  here?: WrittenHere,
+): Promise<Located> {
+  return chooseHolder(tx, t, await entitiesByKey(tx, t, key, cache), cache, here);
+}
+
+/** Keys several entities with a value hold (04-contract-types `ResolveResult.cancelled.same_key`). */
+export interface SameKey {
+  readonly table: string;
+  readonly key: EntityKeyText;
+  readonly entities: readonly EntityId[];
+}
+
+/** Of the keys of `entities` of the table, those that locate none of their holders. */
+export async function sameKeysOf(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  entities: readonly string[],
+): Promise<SameKey[]> {
+  if (keyFields(t).length === 0) return [];
+  const out = new Map<string, SameKey>();
+  const cache = createKeyCache();
+  for (const key of (await keysOf(tx, t, entities)).values()) {
+    const at = await locateByKey(tx, t, key, cache);
+    if (at.shared !== undefined)
+      out.set(keyToken(t, key), { table: t.name, key: keyText(t, key), entities: at.shared });
+  }
+  return [...out.values()];
 }
 
 /** An entity's key, as readable (none when no key field is, or it is no entity of the table). */
@@ -216,10 +259,9 @@ interface RecentRead {
  * of each key looked up (`holders`), each table's latest written keys as far as read (`recent`),
  * whether an entity has a value (`valued`), and each text folded (`foldKey`).
  */
-export interface KeyCache {
+export interface KeyCache extends ValuedCache {
   readonly holders: Map<string, readonly EntityId[]>;
   readonly recent: Map<TableId, RecentRead>;
-  readonly valued: Map<string, boolean>;
   readonly folded: Map<string, readonly number[]>;
 }
 
@@ -272,32 +314,6 @@ async function recent(
   const read = { list, all };
   cache.recent.set(t.id, read);
   return list.slice(0, n);
-}
-
-/**
- * Whether each of `entities` (of the table) has a value over some stretch: a row in the business
- * table. One that has none is revoked as a whole, or over every stretch it had a value.
- */
-async function valuedOf(
-  tx: ReadTx,
-  t: CompiledBaseTable,
-  entities: readonly string[],
-  cache: KeyCache,
-): Promise<ReadonlySet<string>> {
-  const name = t.physical.table;
-  if (!/^t[1-9][0-9]{0,8}$/.test(t.id) || !new RegExp(`^t_${t.id}_v[1-9][0-9]{0,8}$`).test(name)) {
-    throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
-  }
-  const unknown = entities.filter((e) => !cache.valued.has(`${t.id} ${e}`));
-  if (unknown.length > 0) {
-    const r = await tx.query<{ id: string }>(
-      `SELECT DISTINCT entity_id AS id FROM "${name}" WHERE entity_id = ANY($1)`,
-      [unknown] as never,
-    );
-    const yes = new Set(r.rows.map((x) => x.id));
-    for (const e of unknown) cache.valued.set(`${t.id} ${e}`, yes.has(e));
-  }
-  return new Set(entities.filter((e) => cache.valued.get(`${t.id} ${e}`) === true));
 }
 
 function foldedOf(s: string, cache: KeyCache): readonly number[] {

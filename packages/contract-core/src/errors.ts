@@ -43,6 +43,7 @@ export const DOMAIN_ERROR_REASONS = {
     "state_table",
     "granularity",
     "key_field_changed",
+    "entity_key_shared",
     "insert_with_entity_key",
     "candidate_required",
     "derived_table",

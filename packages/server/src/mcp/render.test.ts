@@ -3001,6 +3001,38 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(lines[9]).toMatch(/^Derived: daily \(.*\): total .* → .*$/);
   });
 
+  it("a cancellation that leaves a key with several entities: which, and what to do", () => {
+    const other = `e_${"9".repeat(26)}`;
+    const text = renderStrict("pending_resolve", {
+      id: PI("K"),
+      type: "deletion",
+      decision: "cancel",
+      item_ver: `iv_${"K".repeat(16)}.43.0`,
+      status: "resolved",
+      cancelled: {
+        rows: [{ target: { table: "budgets", entity: ENT }, ver: "v43.0" }],
+        reverted: [],
+        restored: [],
+        kept_superseded: [],
+        kept_effective: [],
+        same_key: [{ table: "budgets", key: "food", entities: [ENT, other] }],
+        rejudged: [],
+        derived: [],
+      },
+    });
+    expect(text).toContain("Several records now have the same key in budgets");
+    expect(text).toContain(`${ENT}, ${other}`);
+    expect(text).toContain("revoke it by its ID (record_write, intent revoke, entity)");
+    const error = renderError({
+      code: "invalid_argument",
+      reason: "entity_key_shared",
+      param: "ops/0/entity_key",
+      entities: [ENT, other],
+    });
+    expect(error).toContain(`Several records hold this key, each with a value: ${ENT}, ${other}`);
+    expect(error).toContain("name it by its ID (entity) instead of the key");
+  });
+
   it("a cancellation sent again: rebuilt from the log, saying which lists it does not give", () => {
     const text = renderStrict("pending_resolve", {
       id: PI("K"),

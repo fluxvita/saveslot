@@ -492,6 +492,14 @@ export function cancelReceipt(r: ResolveResult): Line[] {
     }
   }
   for (const id of arr(c["restored"])) out.push(t`Put back undecided: ${idOf(id)}`);
+  for (const k of arr(c["same_key"])) {
+    const w = obj(k);
+    const key = isObj(w["key"]) ? namedValues(w["key"]) : fieldValue(w["key"]);
+    out.push(
+      t`Same key: ${tableOf(w["table"])} ${key} was written again in the grace period, and several records have it now, all counted in lists and totals: ${arr(w["entities"]).flatMap((e, i) => (i === 0 ? idOf(e) : t`, ${idOf(e)}`))}`,
+      t`  Keep one: revoke the other by its ID, through an Agent or with saveslot record write (intent revoke, entity)`,
+    );
+  }
   for (const d of arr(c["derived"])) {
     const w = obj(d);
     out.push(

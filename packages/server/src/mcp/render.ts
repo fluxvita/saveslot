@@ -3218,6 +3218,12 @@ function cancelledLines(r: R): Line[] {
       t`${op(k["seq"])} ${targetOf(k["target"])} stays in effect: ${op(k["by"])} was written on it within the grace period`,
     );
   }
+  for (const x of arr(c["same_key"])) {
+    const k = obj(x);
+    out.push(
+      t`Several records now have the same key in ${tableOf(k["table"])}, ${keyText(k["key"])}: ${join(arr(k["entities"]).map(idOf), t`, `)}. It was written again in the grace period, and all of them count in lists and totals. Ask the user which to keep, read the other (record_read) and revoke it by its ID (record_write, intent revoke, entity).`,
+    );
+  }
   out.push(...derivedLines(c));
   const omitted = arr(r["omitted"]);
   if (r["replayed"] === true && omitted.length > 0) {
@@ -5394,6 +5400,9 @@ function ownNext(error: R): Part[] | undefined {
     }
     if (reason === "external_key_not_transferable" && error["holder"] !== undefined) {
       return t`This source key came to ${idOf(error["holder"])} when its key was added: it cannot move again.`;
+    }
+    if (reason === "entity_key_shared" && arr(error["entities"]).length > 0) {
+      return t`Several records hold this key, each with a value: ${join(arr(error["entities"]).map(idOf), t`, `)}. To go on with one, name it by its ID (entity) instead of the key. To have one again, ask the user which to keep, read the other (record_read) and revoke it by its ID (record_write, intent revoke, entity).`;
     }
     if (reason === "external_key_transferred" && error["holder"] !== undefined) {
       return t`This row's source key has moved to ${idOf(error["holder"])}: this row cannot be restored with it.`;
