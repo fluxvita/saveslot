@@ -856,9 +856,9 @@
 | `sql_timeout` | 受限 SQL 执行超时 |
 | `draft_outdated` | 草稿的 `base_version` 不是当前版本，或迁移进行中；确认时草稿所改结构的那张表已被写入（`table_written`），`migrate` 对试跑之后的新写入求值失败（`migrate_failed`），草稿要改成的 slot 名已被另一个 slot 用着（`name_taken`），草稿收紧的约束被其间写入的值违反而没给 `backfill`（`backfill_required`），或切换要填的派生表在当前数据上求值出错（`rule_eval_failed`） |
 | `field_unmatched` | 草稿里有已有字段没匹配到、也没列入删除 |
-| `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver` |
+| `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver`；执行待确认的 `policy.set` 或放宽范围的 `connections.update` 时，当前策略或范围已不是发起时记下的（[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §3.1） |
 | `partially_shown` | 写入用来自调用的值替换一个超过外化面显示上限的 `text` 值，而 op 没带 `acknowledge: ["discard_unseen"]`（5.1） |
-| `item_closed` | 事项已用不同处理方式解决、已被取代，`deletion` 的宽限期已过，或整个 slot 的删除已撤回而日志里没有这次撤回（同一处理方式重发是重放，不报错） |
+| `item_closed` | 事项已用不同处理方式解决、已被取代，`deletion` 的宽限期已过，或整个 slot 的删除已撤回而日志里没有这次撤回（同一处理方式重发是重放，不报错）；待确认的操作已不在等待（[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §5） |
 | `preview_outdated` | `dc_` 绑定的影响范围内有晚于预览的写入 |
 | `referenced`、`lease_expired`（后续） | 删除证据被引用挡住；抽取租约失效 |
 
@@ -872,9 +872,9 @@
 
 | 凭证 | 谁持有 | 能做什么 |
 |---|---|---|
-| 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录 | 一切，包括签发与吊销连接实例、审计、导出 |
+| 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录；或部署方的前端经身份声明换得（工作台会话） | 一切，包括签发与吊销连接实例、审计、导出。工作台会话例外：签发连接实例（收紧的条件下除外）、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行，也批准不了待确认的操作（[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md)） |
 | 连接实例 | 一个 Agent 或脚本（本地：写进 MCP 配置的令牌；远程：一次 OAuth 授权，或用户会话签发的静态令牌——给走不了 OAuth 的脚本） | 按 scope 与 slot 范围 |
-| 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合，不含签发连接实例、放宽 slot 范围、改 slot 策略、导出（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
+| 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)、[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md)） |
 
 - actor 一律由凭证得出，请求里不能填。确认与数据真实性委托给调用方，见 architecture §3。
 - **scope**（签发连接实例时选）：
@@ -971,13 +971,14 @@
 | `code` | 什么时候 |
 |---|---|
 | `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；服务器模式下租户属主的账户已停用（`account_disabled`） |
-| `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
+| `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；工作台会话批准待确认的操作（`required_scope: "cli_session"`，[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §6）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
 | `rate_limited` | 限流或配额（`quota`）；同一租户已有一次对拍或导入在跑，或服务器模式下这个租户在这个进程里在途的使用已到上限（[`02-architecture.md`](02-architecture.md) §5「限流与配额」）（`busy`；服务器模式下包括在另一个进程里跑的导入）；`activity` 的长轮询等待数到了某一道上限（`busy`，surfaces 第 14 节） |
 | `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`；`activity` 的位置同此，明细带 `current`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、不带范围的位置） |
 | `not_in_this_version` | 调用了第一版不实现、或这一版尚未提供的参数、取值或操作。`reason` 说明是哪一种，附是哪个；schema 草稿里只对从未被写入的表放开的改动用在写入过的表上时，`reason` 是 `table_written` |
 | `unavailable` | 暂时不能处理：租户被占用或此刻打不开——写入排队、加锁超时、它的存储还没释放；或服务器模式下这次使用撞上租户的连接已断开、确定没有提交，或一次读的读取记录没能在应答之前写进去、这次读不交出内容（`busy`）；租户正在走恢复流程（`restoring`）；租户正在导入（`importing`；服务器模式下，导入可能在另一个进程里，这次使用在租户目录里读到它的占有标记，也可能是写入撞上导入换入期间的封存标记；导入的进程中途退出时，发现它的请求收尾之后照常处理，同时发现的另一个请求回这个原因）；对拍进入比较阶段而排队超时（`reconciling`）；服务刚启动还在补跑到期任务（`starting`）；服务正在停止，不再接新的请求（`stopping`）；服务器模式下处理这次请求的进程比租户存储的格式旧、正在被换下（`outdated`：滚动更新时别的版本已把这个租户升级；照 `retry_after` 重试，换一个进程多半就好，[`05-surfaces.md`](05-surfaces.md) 第 14 节；隔一段时间，例如一分钟，仍是它，说明部署里还留着旧版本，或者服务被回滚到了比数据旧的版本，这不是调用方能修的，交给运维）；外部只读表的提供方：一个都没配，或已登记的外部只读表的提供方不再配置（`linked_not_configured`，不可重试；草稿写了没配的名字、而部署配了别的，报 `validation_failed` `link_provider_unknown`）、暂时取不到或超时（`linked_unreachable`）、它的接口版本不支持这次调用（`linked_unsupported`，不可重试），见 [`02-architecture.md`](02-architecture.md)「外部只读表的提供方」。可重试时附 `retry_after` |
 | `internal` | 服务端内部错误。附 `incident`（供排查的编号，不含用户内容）。确定没有生效时带 `reason: "not_applied"`：持久的影响全都经租户存储的操作（读、`write`、`schema_draft`），这次调用在租户存储里一个写事务都没提交，也没有哪个写事务的 COMMIT 结果不明；读的读取记录（`read_log`）不算，不论是随读一起写的、还是写入之前刷进去的，它不改调用方要改的任何东西，所以 `not_applied` 之后重发，可能多留一条读取记录。不带 reason 时，这次调用是否生效不知道：COMMIT 发出去没有回音、出错之前已经提交过写入、这个操作还会写租户存储以外的地方（锚点、控制库、本机模式的 Artifact 登记），或者一次 `pending` 详情签发了确认页的地址（写进控制库） |
 | `import_rejected` | 导入的文件不合格：格式不认识（`unsupported_format`）、不是从头开始（`not_from_start`）、续传的几段顺序不对（`segment_order`）、事件头链断裂（`chain_broken`）、内容校验和不符（`checksum_mismatch`）、条数或末尾对不上、清单与内容对不上（`incomplete`，如清单里的恢复次数不是导入的日志自己的）、重放失败（`replay_failed`）。只给位置（`seq`、`path`），不回显内容。格式不认识时 `kind` 说是哪一种：`newer_version` 是导出格式、清单的事件格式版本、某个事件的 `v` 或事件里记的版本串比这个版本新，或者事件类型不认识而 `v` 高于这个版本认识的最高事件格式版本（文件是更新的 saveslot 导出的，升级后再导入；事件格式 §1.6、§1.7），`unrecognized` 是其余，包括清单的事件格式版本低于文件里某条事件所属的版本（事件格式 §8）。重放失败、而且是这一版有意不接的形状时，`kind` 同样说是哪一种：`pending_deletion_placeholder` 是文件里有导入不了的占位：文件里后来被撤回的删除的占位（后一段是撤回之后续导的），这些内容文件里没有（[`07-scope-v1.md`](07-scope-v1.md)「这一版的执行与恢复」）；等这项删除执行之后，或从它确认之前重新导出，或导出时带上待删除的内容（`include_pending_deletion`，CLI 的 `--include-pending-deletion`）。按来源的删除导出成占位、没有被撤回的，照常导入，导入时补上它的墓碑 |
+| `reverification_required` | 网页会话或工作台会话发起要确认的操作：服务端记下了待确认的操作，没有执行；给出它的 ID、过期时刻与确认页地址（[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §3.4） |
 
 - **每个操作只收它列出的参数，其余一律拒绝**：操作不收的参数报 `invalid_argument`（`malformed`），`param` 指出是哪个；不论哪个操作、从哪个接入面进来都一样，拼错的可选参数不会被静默忽略。唯一的例外是下一条。
 - **第一版不实现的东西与这一版尚未提供的东西一律报 `not_in_this_version`，不静默忽略**：生成的 schema 里不出现这些参数与取值，但服务端认得完整设计里的名字，收到时给出这个明确的错误，而不是笼统的 `invalid_argument`。

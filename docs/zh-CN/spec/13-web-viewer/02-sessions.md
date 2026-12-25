@@ -10,7 +10,7 @@
 |---|---|---|
 | 用户会话 | 用户 | 一切 |
 | 连接实例 | 连接实例 | 按 scope 与 slot 范围 |
-| **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；不含签发连接实例、放宽 slot 范围、改 slot 策略、导出这类要重新验证的操作 |
+| **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`06-reverification.md`](06-reverification.md)） |
 
 - 写、确认、裁决记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。读按下面那一条。
 - 网页会话只在查看界面的来源上、只对 `/web/…` 有效；`/v1` 照旧只认 `Authorization` 里的用户会话或连接实例令牌。
@@ -47,13 +47,13 @@
 
 **时长**：12 小时，从兑换时算；不随派生它的那次登录过期而失效（外部登录的登录态只有 10 分钟，跟着它会每 10 分钟掉线）；不续期，到期后重新登录。
 
-**作废**：网页会话随派生它的那次登录一起作废，用的是授权服务器「退出登录」的同一个操作（[`../02-architecture.md`](../02-architecture.md) §12）：
+**作废**：网页会话随派生它的那次登录一起作废，用的是授权服务器「退出登录」的同一个操作（[`../02-architecture.md`](../02-architecture.md) §12）；它发起的、还在等待的待确认操作随它一起作废（[`06-reverification.md`](06-reverification.md) §3.2）：
 
 - **在网页上退出**（`POST /web/logout`，带 CSRF 令牌）：作废这个网页会话，并结束服务来源的那次登录；按 §12，从这次登录得来的命令行用户会话也一并结束。
 - **平台的退出通知**（外部登录）：按（用户，平台会话 ID）找到要作废的网页会话与一次性码。网页会话记着派生它的那次登录的平台会话 ID，所以那次登录过期、它的行删掉之后，平台的退出通知照样作废得到它。
 - **改口令**：作废这个用户全部的网页会话与一次性码。
 - **停用账户**：不删，认证时拒绝；再启用后照常可用，同用户会话（[`../06-cli.md`](../06-cli.md) 4.1 `server user disable`）。
-- **控制面库从备份还原之后**：控制面库自己发现不了被还原，部署方要运行 `saveslot server web revoke-all`，作废全部网页会话与一次性码（[`../06-cli.md`](../06-cli.md) 4.1），否则已经退出的会话会随备份回来。
+- **控制面库从备份还原之后**：控制面库自己发现不了被还原，部署方要运行 `saveslot server web revoke-all`，作废全部网页会话与一次性码，以及全部待确认的操作（[`../06-cli.md`](../06-cli.md) 4.1、[`06-reverification.md`](06-reverification.md) §3.2），否则已经退出的会话会随备份回来。
 
 作废的次序与兑换的锁见 [`../02-architecture.md`](../02-architecture.md) §12（「锁的次序」与「退出登录」）：先删一次性码、再删网页会话；兑换时对账户行与那次登录取共享锁，并核对登录还在。所以退出与兑换同时发生时，不会留下一个没被作废的会话。
 
@@ -66,7 +66,8 @@
 | 认证 | 只认网页会话；带了 `Authorization` 一律拒绝，不两个都认 |
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
-| 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
+| 要重新验证的操作 | 不执行，记下待确认的操作，回 403 `reverification_required`（[`06-reverification.md`](06-reverification.md) §3） |
+| 集合之外的其余操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
 | 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有两处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项 `user_session_only` 里的处理方式（slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），在 `resolve` 的事务里按当时的状态判，和那一节判连接实例的调用一样；网页会话看到的 `decisions` 不列这些，由本人在服务来源自己的确认页（`confirm_url`，见下一行）或命令行上做；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它。按 ID 查整个 slot 的删除的状态（`slots.deletion_status`）在集合之外，同样这样拒绝 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果。一项已经处理过时，网页会话对它重发同一个处理方式（带不带同一个键），只要处理它的不是连接实例、处理方式相同、slot 策略把这种处理方式保留给用户会话（待确认的 `confirm` 看现在或曾经的策略；`schema_change` 的确认、冲突的 `take_candidate` 与 `take_previous`、已标记的 `revoke` 看现在的策略），就按集合之外的操作拒绝，页面应重新读取这一项：日志里不记处理时保留了哪些处理方式，所以宁可多拒，网页会话自己做过的同一个处理重试时也会被拒 |
 | `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
@@ -101,7 +102,7 @@
 
 ## 4. 存储
 
-控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（重新验证、共享、公开链接）各自按步骤加表，格式号随之加一：
+控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（共享、公开链接）各自按步骤加表，格式号随之加一；重新验证的表不在这一组，在远程授权组（[`06-reverification.md`](06-reverification.md) §7），关掉查看界面的部署也有：
 
 | 表 | 内容 |
 |---|---|
