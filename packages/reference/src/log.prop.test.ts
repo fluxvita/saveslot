@@ -33,11 +33,14 @@ import { stateWithoutIndices, timeline } from "./views.ts";
 
 // An explicit time limit; on a failure (including running out of time) fast-check reports the
 // seed and path that reproduce it: `fc.assert(..., { seed, path, endOnFailure: true })`.
-vi.setConfig({ testTimeout: 30_000 });
+// The limit is about four times the usual time, for a slow machine: on the CI runner the slowest
+// property here (successive deletions, A then B = B then A) takes 13 to 15 s on Node 24, 14 to 21 s
+// on Node 26.
+vi.setConfig({ testTimeout: 90_000 });
 // `PROP_SEED` and `PROP_PATH` replay a failure, as in the other property files.
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
 fc.configureGlobal({
-  interruptAfterTimeLimit: 25_000,
+  interruptAfterTimeLimit: 80_000,
   markInterruptAsFailure: true,
   ...(SEED !== undefined ? { seed: SEED } : {}),
   ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
