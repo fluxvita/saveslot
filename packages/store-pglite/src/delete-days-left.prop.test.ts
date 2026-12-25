@@ -233,7 +233,9 @@ const KEPT = [
   ...["item.created", "item.merged", "item.refreshed"].flatMap((e) =>
     ["current", "impact", "previous"].map((b) => `${e} ${b}`),
   ),
+  "item.refreshed scope_valid",
   "deletion.confirmed results",
+  "deletion.confirmed restated",
 ];
 const reset = () => {
   for (const x of [kept, checked]) for (const k of Object.keys(x)) delete x[k];

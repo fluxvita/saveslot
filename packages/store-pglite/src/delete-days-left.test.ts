@@ -574,3 +574,57 @@ describe.each(["none_required", "one_required"])("%s, a day two contributions aw
     );
   });
 });
+
+// The first deletion gives an item's entries again, the second closes the item, the third lists the
+// entries: the second is not cancelled before the third is, and the refusal names the third.
+describe("an item given again, then closed, then listed", () => {
+  const set = (v: string) => ({ x: v, y: v });
+  it.each([
+    [
+      "none_required",
+      [
+        ["A", { intent: "insert", valid_from: "2025-04-22", set: set("a") }],
+        ["B", { valid_from: "2025-06-22", set: { y: "b" }, acknowledge: ["overwrite"] }],
+        ["C", { valid_from: "2025-04-04", set: { x: "c" }, acknowledge: ["overwrite"] }],
+        ["D", { valid_from: "2025-01-22", valid_to: "2025-03-22", set: { x: "d" }, seen: "B" }],
+      ],
+      "A C B",
+    ],
+    [
+      "one_required",
+      [
+        ["A", { intent: "insert", valid_from: "2025-08-04", set: set("a") }],
+        ["B", { valid_from: "2025-04-22", valid_to: "2025-05-13", set: { x: "b" } }],
+        ["C", { valid_from: "2025-02-04", set: { x: "c" }, acknowledge: ["overwrite"] }],
+      ],
+      "B C A",
+    ],
+  ] as [string, Said[], string][])(
+    "%s",
+    async (name, writes, order) => {
+      const gave = await said(name, writes);
+      const last = gave[writes.at(-1)?.[0] as string];
+      const undo = {
+        entity: gave["A"].target.entity,
+        ver: last.ver ?? gave["C"].ver,
+        revert: { undo: gave["C"].seq },
+      };
+      await said(name, [["U", undo]]);
+      const [first, second, third] = order.split(" ") as [string, string, string];
+      const ids: Record<string, string> = {};
+      for (const x of [first, second, third]) ids[x] = await confirm(x);
+      const refused = await cancel(ids[second] as string).then(
+        () => undefined,
+        (e) => e,
+      );
+      expect(refused).toMatchObject({ code: "internal", detail: { reason: "not_implemented" } });
+      expect(JSON.stringify(refused.detail)).toContain(ids[third]);
+      await cancel(ids[third] as string);
+      await cancel(ids[second] as string);
+      await carryOut(ids[first] as string);
+      const day = { A: "2025-04-22", B: "2025-04-22" }[first] as string;
+      expect(await left([day])).toEqual({ blocks: [], exported: [] });
+    },
+    T,
+  );
+});
