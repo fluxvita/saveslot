@@ -97,6 +97,7 @@ function InsightBlockCard({
   widthCls,
   evaluation,
   locale,
+  onOpenPendingItem,
 }: {
   readonly title: string;
   readonly body: string;
@@ -108,6 +109,7 @@ function InsightBlockCard({
   readonly widthCls: string;
   readonly evaluation: ArtifactEvaluation;
   readonly locale: ViewerLocale;
+  readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
 }) {
   const s = getStrings(locale);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -167,7 +169,11 @@ function InsightBlockCard({
       >
         {body}
       </div>
-      <MarksBanner marks={mergeQueryMarks(refQueries, evaluation)} locale={locale} />
+      <MarksBanner
+        marks={mergeQueryMarks(refQueries, evaluation)}
+        locale={locale}
+        onOpenPendingItem={onOpenPendingItem}
+      />
       <ResponseSizeNotice
         show={hasResponseSizeTruncation(refQueries, evaluation)}
         locale={locale}
@@ -183,6 +189,7 @@ export function ArtifactBlocks({
   mode,
   locale: given,
   specVersion,
+  onOpenPendingItem,
 }: {
   readonly rawBlocks: readonly unknown[];
   readonly evaluation: ArtifactEvaluation;
@@ -190,6 +197,8 @@ export function ArtifactBlocks({
   readonly locale: ViewerLocale;
   /** The Spec's `spec_version`: newer than these components draw, and only "Update required" shows. */
   readonly specVersion?: unknown;
+  /** A pending item to open, from a block's data marks; without it, the marks' item IDs are text. */
+  readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
 }) {
   // A locale the components do not have (a host's mistake) is English.
   const locale = normalizeLocale(given);
@@ -298,7 +307,11 @@ export function ArtifactBlocks({
                   </div>
                 )}
               </div>
-              <MarksBanner marks={res?.marks} locale={locale} />
+              <MarksBanner
+                marks={res?.marks}
+                locale={locale}
+                onOpenPendingItem={onOpenPendingItem}
+              />
               <ResponseSizeNotice show={res?.truncatedBy === "response_size"} locale={locale} />
             </div>
           );
@@ -312,7 +325,11 @@ export function ArtifactBlocks({
                 <div className="ss-callout-title">{b.title}</div>
               )}
               <div className="ss-text-body">{interpolateText(b.body, evaluation, locale)}</div>
-              <MarksBanner marks={mergeQueryMarks(refQueries, evaluation)} locale={locale} />
+              <MarksBanner
+                marks={mergeQueryMarks(refQueries, evaluation)}
+                locale={locale}
+                onOpenPendingItem={onOpenPendingItem}
+              />
               <ResponseSizeNotice
                 show={hasResponseSizeTruncation(refQueries, evaluation)}
                 locale={locale}
@@ -341,6 +358,7 @@ export function ArtifactBlocks({
               widthCls={wCls}
               evaluation={evaluation}
               locale={locale}
+              onOpenPendingItem={onOpenPendingItem}
             />
           );
         }
@@ -355,7 +373,11 @@ export function ArtifactBlocks({
                 </div>
               )}
               <div className="ss-text-body">{interpolateText(b.body, evaluation, locale)}</div>
-              <MarksBanner marks={mergeQueryMarks(refQueries, evaluation)} locale={locale} />
+              <MarksBanner
+                marks={mergeQueryMarks(refQueries, evaluation)}
+                locale={locale}
+                onOpenPendingItem={onOpenPendingItem}
+              />
               <ResponseSizeNotice
                 show={hasResponseSizeTruncation(refQueries, evaluation)}
                 locale={locale}
@@ -504,7 +526,11 @@ export function ArtifactBlocks({
                       );
                     })}
                   </div>
-                  <MarksBanner marks={res.marks} locale={locale} />
+                  <MarksBanner
+                    marks={res.marks}
+                    locale={locale}
+                    onOpenPendingItem={onOpenPendingItem}
+                  />
                   <ResponseSizeNotice show={res.truncatedBy === "response_size"} locale={locale} />
                   {hasNote && <div className="ss-note-foot">{b.note}</div>}
                 </>
@@ -617,7 +643,7 @@ export function ArtifactBlocks({
               </div>
             )}
             <div className="ss-card-body">{renderCardBody()}</div>
-            <MarksBanner marks={res.marks} locale={locale} />
+            <MarksBanner marks={res.marks} locale={locale} onOpenPendingItem={onOpenPendingItem} />
             <ResponseSizeNotice show={res.truncatedBy === "response_size"} locale={locale} />
             {b.note !== undefined && b.note !== "" && <div className="ss-note-foot">{b.note}</div>}
           </section>

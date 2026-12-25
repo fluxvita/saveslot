@@ -1,6 +1,6 @@
 // An Artifact as a host shows it: the parameter bar with the data's time and its refresh, then the
 // blocks (12-artifacts). It takes the Spec and an evaluation the host fetched with its own
-// credentials, and emits the parameters chosen and a refresh; it fetches nothing. It gives the
+// credentials, and emits the parameters chosen, a refresh and a pending item to open; it fetches nothing. It gives the
 // parameter bar no `key`: to drop the custom ranges being typed (when it switches Artifacts, say),
 // give the ArtifactView itself a new `key`.
 
@@ -21,6 +21,7 @@ export function ArtifactView({
   theme,
   onParamsChange,
   onRefresh,
+  onOpenPendingItem,
 }: {
   /** The Spec as the Artifact holds it. */
   readonly spec: Record<string, unknown>;
@@ -35,6 +36,11 @@ export function ArtifactView({
   readonly theme: ThemeMode;
   readonly onParamsChange: (params: Record<string, ParamValue>) => void;
   readonly onRefresh: () => void;
+  /**
+   * A pending item to open, by its ID, from a block's data marks: the host opens it where it shows
+   * its pending items. Without it, the marks' item IDs are text.
+   */
+  readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
 }) {
   // A locale the components do not have (a host's mistake) is English.
   const locale = normalizeLocale(given);
@@ -73,6 +79,7 @@ export function ArtifactView({
           mode={theme}
           locale={locale}
           specVersion={spec["spec_version"]}
+          onOpenPendingItem={onOpenPendingItem}
         />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>

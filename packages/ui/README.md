@@ -3,6 +3,7 @@
 The Artifact components of saveslot. The web viewer renders Artifacts with them, and so can a deployer's console.
 
 - `ArtifactView`: the parameter bar with the data's time and its refresh, then the blocks; `ArtifactBlocks`, the blocks alone.
+- `onOpenPendingItem`, optional, on both: the ID of a pending item chosen in a block's data marks, for the host to open. Without it, the IDs are plain text.
 - `ParamsBar` and `Freshness`, with `paramsShown` and `currentParams` (the parameters shown and their current values).
 - `LayoutEditor`: the display part of a Spec only; it emits the `artifact.update` to send.
 - `getStrings`, `buildEChartsTheme`, `isParamDecl`.

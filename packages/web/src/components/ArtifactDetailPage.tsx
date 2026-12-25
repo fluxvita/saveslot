@@ -154,6 +154,7 @@ export function ArtifactDetailPage({
   locale,
   onBack,
   onDeleted,
+  onOpenPendingItem,
   onUnauthorized,
 }: {
   readonly client: WebClient;
@@ -166,6 +167,7 @@ export function ArtifactDetailPage({
   readonly locale: ViewerLocale;
   readonly onBack: () => void;
   readonly onDeleted: () => void;
+  readonly onOpenPendingItem: (itemId: string) => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
@@ -820,6 +822,7 @@ export function ArtifactDetailPage({
           mode={theme}
           locale={locale}
           specVersion={data.spec["spec_version"]}
+          onOpenPendingItem={onOpenPendingItem}
         />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>

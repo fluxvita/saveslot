@@ -22,6 +22,7 @@ let ui: {
   ParamsBar: Component;
   Freshness: Component;
   ArtifactView: Component;
+  ArtifactBlocks: Component;
   LayoutEditor: Component;
   UI_VERSION: string;
   paramsShown: (spec: Record<string, unknown>) => readonly (readonly [string, unknown])[];
@@ -192,6 +193,43 @@ describe("what the components render from their data", () => {
     });
     expect(loading).not.toContain("wv-controls-strip");
     expect(loading).toContain("ss-empty-compact");
+  });
+
+  it("the data marks of each kind of block: its items to open where the host takes the event, text otherwise", () => {
+    const marks = { disputed: 1, awaiting: 0, flagged: 0, premise_changed: 0, items: ["pi_1"] };
+    const summary = { ...(EVALUATION.queries["summary"] as object), marks_summary: marks };
+    const evaluation = { ...EVALUATION, queries: { summary } };
+    const blocks: Record<string, unknown>[] = [
+      SPEC.blocks[0] as never,
+      SPEC.blocks[1] as never,
+      { id: "t", type: "table", query: "summary", columns: [{ column: "reached", label: "R" }] },
+      {
+        id: "m",
+        type: "stats",
+        query: "summary",
+        items: [{ column: "reached", label: "Reached" }],
+      },
+      { id: "x", type: "text", body: "{{summary.reached}}" },
+      { id: "c", type: "callout", tone: "info", body: "{{summary.reached}}" },
+    ];
+    for (const block of blocks) {
+      const props = {
+        rawBlocks: [block],
+        evaluation,
+        mode: "light",
+        locale: "en",
+      };
+      const open = render(ui.ArtifactBlocks, { ...props, onOpenPendingItem: noop });
+      expect([block["type"], open]).toEqual([
+        block["type"],
+        expect.stringMatching(
+          /<button type="button"[^>]*aria-label="Open pending item pi_1"[^>]*>pi_1<\/button>/,
+        ),
+      ]);
+      const text = render(ui.ArtifactBlocks, props);
+      expect(text).toMatch(/<span class="ss-mark-item-tag num">pi_1<\/span>/);
+      expect(text).not.toContain('aria-label="Open pending item');
+    }
   });
 
   it("the layout editor: each block's fields; save disabled with nothing changed; the refusal the host words, with reload when outdated", () => {

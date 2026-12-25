@@ -266,7 +266,8 @@ const spending: MockArtifact = {
           flagged: 0,
           premise_changed: 0,
           possibly_affected: 1,
-          items: ["pi_mock_01"],
+          // An item the mock has (MOCK_PENDING_2_ID of ./browsing-fixtures.ts, which imports this file).
+          items: [`pi_${"2".repeat(16)}`],
         },
       },
     },
