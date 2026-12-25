@@ -200,7 +200,7 @@ describe("the local accounts' login", () => {
           ["x-frame-options", "DENY"],
           [
             "content-security-policy",
-            "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'none'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
           ],
           ["x-content-type-options", "nosniff"],
           ["referrer-policy", "same-origin"],
@@ -208,6 +208,10 @@ describe("the local accounts' login", () => {
         ]),
       );
       expect(en?.kind === "page" && en.html).toContain("Sign in to saveslot");
+      // Its icon is in the page: the browser asks for none, which the policy would refuse.
+      expect(en?.kind === "page" && en.html).toContain(
+        '<link rel="icon" href="data:image/svg+xml,',
+      );
       const zh = await p.handle(
         request({
           path: "/account/login",

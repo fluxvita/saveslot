@@ -586,7 +586,7 @@ describe("the page, pending_item", () => {
       expect(r.status).toBe(200);
       for (const [k, v] of PAGE_HEADERS) expect(r.headers.get(k)).toBe(v);
       expect(r.headers.get("content-security-policy")).toBe(
-        "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       );
       expect(r.headers.get("cache-control")).toBe("no-store");
       expect(r.headers.get("x-frame-options")).toBe("DENY");
