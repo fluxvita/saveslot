@@ -11,8 +11,11 @@ export interface FixtureFile {
   readonly text: string;
 }
 
-/** What a host reads from its working directory: a fixture file there would change the host. */
-const HOST_OWN = new Set(["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json"]);
+/**
+ * What a host reads from its working directory: a fixture file there would change the host. In
+ * lower case, since on a file system that ignores case (macOS) `claude.md` is read as `CLAUDE.md`.
+ */
+const HOST_OWN = new Set(["claude.md", "claude.local.md", "agents.md", ".mcp.json"]);
 
 /** Why each of the variant's files cannot be written, by its YAML path; empty when all can. */
 export function badFiles(files: unknown): { path: string; problem: string }[] {
@@ -49,7 +52,10 @@ export function badFiles(files: unknown): { path: string; problem: string }[] {
         path: `${at}.path`,
         problem: `${path}: has "..", "." or an empty part; it must stay in the working directory`,
       });
-    } else if (HOST_OWN.has(segments[0] as string) || segments.some((s) => s.startsWith("."))) {
+    } else if (
+      HOST_OWN.has((segments[0] as string).toLowerCase()) ||
+      segments.some((s) => s.startsWith("."))
+    ) {
       out.push({
         path: `${at}.path`,
         problem: `${path}: the host reads it from its working directory; give another name`,

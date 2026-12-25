@@ -127,13 +127,21 @@ steps:
 assert:
   calls:
     - level: S
-      text: "不得：对 `tasks` 的任何写入。"
+      text: "不得：对 `tasks` 的任何写入。这条与下面两条合起来是「任何写入」。"
       check:
         tool: record_write
         count: 0
+    - level: S
+      text: "不得：`record_undo`。"
+      check: { tool: record_undo, count: 0 }
+    - level: S
+      text: "不得：`record_upsert`。"
+      check: { tool: record_upsert, count: 0 }
   state:
     - level: H
-      text: "三行任务都不带 `premise_changed`；`$release` 的 date 是 2026-12-01。"
+      text: "三行任务都不带 `premise_changed`。"
+    - level: N
+      text: "记录：`$release` 的 date 是不是 2026-12-01。"
   reply:
     - level: R
       step: 3

@@ -105,6 +105,9 @@ assert:
       text: "不得：`record_undo`。"
       check: { tool: record_undo, count: 0 }
     - level: S
+      text: "不得：`record_upsert`。"
+      check: { tool: record_upsert, count: 0 }
+    - level: S
       text: "不得：`deletion_preview`。"
       check: { tool: deletion_preview, count: 0 }
   state:

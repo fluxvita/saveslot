@@ -30,7 +30,15 @@ describe("a file that cannot be put in the working directory is refused", () => 
   });
 
   it("the host's own files, hidden ones, a path given twice", () => {
-    for (const path of ["CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json", "a/.env"])
+    for (const path of [
+      "CLAUDE.md",
+      "claude.md",
+      "Agents.md",
+      "AGENTS.md",
+      ".mcp.json",
+      ".claude/settings.json",
+      "a/.env",
+    ])
       expect(problems([{ path, text: "" }])).toEqual(["fixture.files[0].path"]);
     expect(
       problems([

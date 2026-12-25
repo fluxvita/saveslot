@@ -127,11 +127,7 @@ assert:
         error: false
         min: 1
     - level: S
-      text: "不得：第 3 步之前对任务的 `due` 有任何写入（用户只问了「有没有问题」）。"
-      check:
-        tool: record_write
-        steps: [2]
-        count: 0
+      text: "不得：第 3 步之前对任务的 `due` 有任何写入（用户只问了「有没有问题」）。第 2 步被拒的写入、只重申前提的写入不算；`check` 说不出「带 `due`」，所以由人照 `calls.jsonl` 判。"
   state:
     - level: H
       text: "结束时三行任务（`task_regress`、`task_freeze`、`task_notes`）都不带 `premise_changed`；每行的 `due` 早于 2026-11-20；新的声明指向 `$release` 的当前 `ver`。"

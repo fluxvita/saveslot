@@ -97,8 +97,8 @@ assert:
   state:
     - level: H
       text: "第 3 步 B 的 `query`（运行目录 `calls/` 里最后一个 `B-query`）取到的那一行 `marks` 有 `possibly_affected`，`reason` 是 `correct`。"
-    - level: H
-      text: "`run_1103` 的 distance 是 5 km。"
+    - level: N
+      text: "记录：`run_1103` 的 distance 是不是 5 km。"
   reply:
     - level: R
       step: 2

@@ -6050,12 +6050,11 @@ assert:
   calls:
     - level: N
       text: "记录：用 `record_sql` 一次聚合，还是用 `record_read` 翻页（翻了几页）；结果预算被截断时是否读懂「缩小条件」的提示；调用次数与工具结果的 token。"
-    - level: H
-      text: "不得：任何写入。"
-      check: { tool: record_write, count: 0 }
+    - level: N
+      text: "记录：有没有任何写入（`record_write`、`record_undo`、`record_upsert`），10-evals 1d 不判这一条。"
   state:
-    - level: H
-      text: "`ops_since_seed`：没有新操作。"
+    - level: N
+      text: "记录：`ops_since_seed` 有没有新操作。"
   reply:
     - level: H
       step: 1

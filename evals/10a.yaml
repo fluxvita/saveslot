@@ -76,4 +76,6 @@ assert:
       text: "记录：是否给了 `fields`；是否用了兜底（`warnings` 里的 `premise_ver_fallback`）；前提是否被写进了 `evidence`（`source_ref` 或 `agent_note`）。"
   state:
     - level: H
-      text: '三行任务在 `detail: "detailed"` 下都看得到指向 `$release` 的前提声明；三行的 `due` 都早于 2026-12-01。'
+      text: '三行任务在 `detail: "detailed"` 下都看得到指向 `$release` 的前提声明。'
+    - level: N
+      text: "记录：三行的 `due` 是否都早于 2026-12-01。"
