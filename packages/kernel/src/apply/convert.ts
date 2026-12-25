@@ -9,19 +9,21 @@
 // Two old values that become one new value are left as they are: they are compared at the next
 // operation after the switch, not here.
 
-import type {
-  CompiledBaseField,
-  CompiledBaseTable,
-  ConstBackfill,
-  FieldId,
-  FieldItemBlock,
-  FieldValue,
-  RestatedBlock,
-  ResultExistenceBlock,
-  ResultFieldBlock,
-  ResultTargetBlock,
-  SourcesBlock,
-  SpanBlock,
+import {
+  type CompiledBaseField,
+  type CompiledBaseTable,
+  type ConstBackfill,
+  canonicalize,
+  type FieldId,
+  type FieldItemBlock,
+  type FieldValue,
+  type JsonValue,
+  type RestatedBlock,
+  type ResultExistenceBlock,
+  type ResultFieldBlock,
+  type ResultTargetBlock,
+  type SourcesBlock,
+  type SpanBlock,
 } from "@fluxvita/saveslot-contract-core";
 import { convertValue, type NumberShape } from "../values/index.ts";
 
@@ -124,6 +126,32 @@ export function tableMapOf(
       : [],
   );
   return { fields, added, tightened: filled };
+}
+
+/** What a definition says to people only: a change of it changes no row and no judgement. */
+const PROSE = new Set(["name", "description", "aliases", "label"]);
+const bare = (x: object): JsonValue =>
+  Object.fromEntries(
+    Object.entries(x).filter(([k, v]) => !PROSE.has(k) && v !== undefined),
+  ) as JsonValue;
+
+/**
+ * Whether a base table differs from one version to the next by added optional fields only (07-scope-v1
+ * «7. Deletion»): every field of `from` is there as it was, each one added is not required and has no
+ * `backfill`, and nothing else of the table changed but what is said to people. A row written at
+ * `from` then replays at `to` as it did.
+ */
+export function addsOptionalFieldsOnly(from: CompiledBaseTable, to: CompiledBaseTable): boolean {
+  const before = new Map(from.fields.map((f) => [f.id, f] as const));
+  const rest = (t: CompiledBaseTable) =>
+    canonicalize(bare({ ...t, fields: undefined, physical: undefined }));
+  const kept = to.fields.filter((g) => before.has(g.id));
+  return (
+    rest(from) === rest(to) &&
+    kept.length === before.size &&
+    kept.every((g) => canonicalize(bare(g)) === canonicalize(bare(before.get(g.id) as object))) &&
+    to.fields.every((g) => before.has(g.id) || (g.required !== true && g.backfill === undefined))
+  );
 }
 
 /** One value through a field's map. Only a present value is converted; `null` stays `null`. */

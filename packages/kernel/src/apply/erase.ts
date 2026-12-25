@@ -12,6 +12,7 @@
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import type { Tx } from "../store/ports.ts";
+import type { PhysicalTable } from "./model.ts";
 
 /** A version cell as far as erasure is concerned: its record time and intent, the rest opaque. */
 export interface EraseCell {
@@ -118,4 +119,23 @@ export async function eraseStretchIn(
     `UPDATE ${t} SET rec_to = $2 WHERE row_id = $1 AND rec_from < $2 AND ${alive("$2")}`,
     [row, o],
   );
+}
+
+/**
+ * The same on a table retired before c: it is written to no more, so an open cell in it holds until
+ * the switch and none lives past c. No cell is opened at c, where it would give what was deleted
+ * again; and the business table, which holds the row as it was at the switch, loses it. What was
+ * recorded before o stays, for a read as of then.
+ */
+export async function eraseRetiredIn(tx: Tx, t: PhysicalTable, row: string, o: Seq): Promise<void> {
+  if (!/^t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}$/.test(t.name)) {
+    throw new Error(`not a physical table: ${JSON.stringify(t.name)}`);
+  }
+  const versions = `"${t.name}__ver"`;
+  await tx.query(`DELETE FROM ${versions} WHERE row_id = $1 AND rec_from >= $2`, [row, o]);
+  await tx.query(
+    `UPDATE ${versions} SET rec_to = $2 WHERE row_id = $1 AND (rec_to IS NULL OR rec_to > $2)`,
+    [row, o],
+  );
+  await tx.query(`DELETE FROM "${t.name}" WHERE ${t.state ? "entity_id" : "row_id"} = $1`, [row]);
 }

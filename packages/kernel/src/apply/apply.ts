@@ -84,13 +84,14 @@ import {
   setEntityKeys,
   setEntityLastVer,
 } from "./entity-keys.ts";
-import { eraseStretchIn } from "./erase.ts";
+import { eraseRetiredIn, eraseStretchIn } from "./erase.ts";
 import type { FreshRows, SlotVersions } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
   type BlockDepRow,
   type Change,
+  type PhysicalTable,
   type PrincipalRow,
   RebuildFailed,
 } from "./model.ts";
@@ -119,7 +120,7 @@ import {
   type SwitchInput,
 } from "./schema.ts";
 import type { SettleItem } from "./settle.ts";
-import { itemsInShape, slotVersions } from "./shapes.ts";
+import { itemsInShape, slotVersions, versionAt } from "./shapes.ts";
 import {
   corroborationEnds as endsOf,
   type OpenCell,
@@ -953,6 +954,7 @@ async function readDeletion(
   const body = v.rows[0]?.body;
   const compiled = body == null ? undefined : (JSON.parse(body) as CompiledSchema);
   const rows: DeletionRow[] = [];
+  const versions = await slotVersions(tx, ev.header["slot"] as string);
   const listed = new Set<string>();
   // A cancellation: the restatements the other pending deletions list are read no more, so what an
   // item was last given is the last one still readable (09 §5.9 «Which items are restated» 1). One
@@ -1021,6 +1023,17 @@ async function readDeletion(
         schemaConst: x.source_kind === "schema_const",
       });
     }
+    const last = seqs.at(-1);
+    const was =
+      last === undefined
+        ? undefined
+        : versions
+            .find((v) => v.sv === versionAt(versions, last))
+            ?.compiled.tables.find((t) => t.id === tableId);
+    const before = new Set<string>(was?.fields.map((f) => f.id));
+    const addedSince = new Set<string>(
+      was === undefined ? [] : table.fields.flatMap((f) => (before.has(f.id) ? [] : [f.id])),
+    );
     const { openCells, count } = await cellsOf(tx, table, rowId);
     const origin = await tx.query<{ origin_seq: unknown }>(
       "SELECT origin_seq FROM row_origins WHERE row_id = $1",
@@ -1108,6 +1121,7 @@ async function readDeletion(
         blocks: bySeq.get(Number(x.seq)) ?? {},
         removed: goneBySeq.get(Number(x.seq)) ?? [],
       })),
+      addedSince,
       stored: items,
       openCells,
       count,
@@ -1195,21 +1209,35 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
 async function physicalTablesOf(
   tx: ReadTx,
   ids: ReadonlySet<string>,
-): Promise<Map<string, { name: string; timeless: boolean }[]>> {
-  const out = new Map<string, { name: string; timeless: boolean }[]>();
+): Promise<Map<string, PhysicalTable[]>> {
+  const out = new Map<string, PhysicalTable[]>();
   if (ids.size === 0) return out;
-  const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions s JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
+  const r = await tx.query<{ body: string | null; switched_seq: unknown }>(
+    `SELECT c.body, s.switched_seq FROM schema_versions s
+     JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
      WHERE s.state IN ('current', 'retired')
-       AND s.slot_id IN (SELECT slot_id FROM catalog WHERE table_id = ANY($1))`,
+       AND s.slot_id IN (SELECT slot_id FROM catalog WHERE table_id = ANY($1))
+     ORDER BY s.switched_seq`,
     [[...ids]] as never,
   );
-  const found = new Map<string, { id: string; timeless: boolean }>();
+  const found = new Map<string, { id: string; retired?: Seq } & PhysicalTable>();
+  const latest = new Map<string, string>();
   for (const x of r.rows) {
     if (x.body == null) continue;
     for (const t of (JSON.parse(x.body) as CompiledSchema).tables) {
       if (t.kind !== "base" || !ids.has(t.id)) continue;
-      found.set(t.physical.table, { id: t.id, timeless: t.time.type === "none" });
+      const was = latest.get(t.id);
+      const before = was === undefined ? undefined : found.get(was);
+      if (before !== undefined && was !== t.physical.table)
+        found.set(was as string, { ...before, retired: Number(x.switched_seq) as Seq });
+      latest.set(t.id, t.physical.table);
+      if (!found.has(t.physical.table))
+        found.set(t.physical.table, {
+          id: t.id,
+          name: t.physical.table,
+          timeless: t.time.type === "none",
+          state: t.time.type === "state",
+        });
     }
   }
   const names = [...found.keys()];
@@ -1222,8 +1250,8 @@ async function physicalTablesOf(
     [names] as never,
   );
   for (const n of there.rows.map((x) => x.n).sort()) {
-    const t = found.get(n) as { id: string; timeless: boolean };
-    out.set(t.id, [...(out.get(t.id) ?? []), { name: n, timeless: t.timeless }]);
+    const { id, ...t } = found.get(n) as { id: string } & PhysicalTable;
+    out.set(id, [...(out.get(id) ?? []), t]);
   }
   return out;
 }
@@ -2375,6 +2403,10 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.table_id, c.row_id, c.o, c.c],
       );
       for (const t of c.physical) {
+        if (t.retired !== undefined && t.retired < c.c) {
+          await eraseRetiredIn(tx, t, c.row_id, c.o);
+          continue;
+        }
         await eraseStretchIn(tx, `${t.name}__ver`, c.row_id, c.o, c.c);
         if (t.timeless) await tx.query(lastVerSql(t.name), [c.row_id]);
       }
