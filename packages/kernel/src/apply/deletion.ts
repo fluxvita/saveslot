@@ -49,7 +49,7 @@ import {
   WHOLE,
 } from "../time/index.ts";
 import { keyedTable } from "./key-fields.ts";
-import { ApplyError, type Change } from "./model.ts";
+import { ApplyError, type Change, type PhysicalTable } from "./model.ts";
 import { type Cell, registrations, type SettleContent, type SettleItem } from "./settle.ts";
 import {
   BASE_SOURCE_COLUMNS,
@@ -103,6 +103,8 @@ export interface DeletionRow {
     readonly blocks: Obj;
     readonly removed?: readonly string[];
   }[];
+  /** The fields its table was given by a switch after the last of those writes (./apply.ts). */
+  readonly addedSince?: ReadonlySet<string>;
   /** Its items in the source table, by `"<event>/<target>/<k>"`. */
   readonly stored: ReadonlyMap<string, StoredItem>;
   readonly openCells: readonly OpenCell[];
@@ -590,7 +592,7 @@ export interface ExecutionInput {
     readonly table: string;
     readonly row: string;
     readonly o: Seq;
-    readonly physical: readonly { readonly name: string; readonly timeless: boolean }[];
+    readonly physical: readonly PhysicalTable[];
   }[];
 }
 
@@ -690,6 +692,24 @@ export function planDeletionCancelled(seq: Seq, present: Obj, input: Cancellatio
 }
 
 /**
+ * `changes` of a row without cells on fields `added` by a switch since it was last written to. A
+ * switch gives such a field no cell (./rebuild.ts carries those there were); one a deletion gave,
+ * with no value and no giver, would make the deletion the row's last change where it changed
+ * nothing. Told from the log, not from the cells there are, so that a replay does the same.
+ */
+function withoutAddedFields(
+  changes: readonly Change[],
+  added: ReadonlySet<string> | undefined,
+): readonly Change[] {
+  if (added === undefined || added.size === 0) return changes;
+  return changes.map((c) => {
+    if (c.kind !== "cells") return c;
+    const field = c.columns.indexOf("field_id");
+    return { ...c, rows: c.rows.filter((x) => !added.has(x[field] as string)) };
+  });
+}
+
+/**
  * The rows a deletion or a cancellation touches, rebuilt in the source table, settled and held to
  * its results; the first creations it gives. `listed`: the blocks of the rows' events read no more.
  */
@@ -723,7 +743,7 @@ function planRows(
       columns: BASE_SOURCE_COLUMNS,
       rows: items.flatMap((x) => after.rows(x, regsJson(x.reverted))),
     });
-    const { settled, changes: settledChanges } = settleRowChanges(
+    const { settled, changes: settling } = settleRowChanges(
       row.table,
       row.rowId,
       items,
@@ -735,6 +755,7 @@ function planRows(
     );
     const result = results.find((x) => x.id === row.rowId);
     const isState = row.table.time.type === "state";
+    const settledChanges = withoutAddedFields(settling, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty
     // storage, ./apply.ts `clearedLater`): what this event recorded may rest on what D' removed, so
     // the row is not held to it; it settles as the replay gives it. D' lists a contribution block

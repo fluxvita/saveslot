@@ -59,6 +59,7 @@ import {
   type PartitionId,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { addsOptionalFieldsOnly } from "../apply/convert.ts";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -503,8 +504,9 @@ async function holdsSchemaConst(tx: ReadTx, id: string): Promise<boolean> {
 
 /**
  * Whether row `id` of table `table` has an item written before a schema switch that rebuilt the
- * table: its replay would read old shapes and recompute existence without the fields the switch
- * dropped, which the deletion's replay does not model yet.
+ * table otherwise than by adding optional fields (`addsOptionalFieldsOnly`): its replay would read
+ * old shapes and recompute existence without the fields the switch dropped, which the deletion's
+ * replay does not model yet.
  */
 async function crossesRebuild(
   tx: ReadTx,
@@ -512,12 +514,16 @@ async function crossesRebuild(
   table: string,
   id: string,
 ): Promise<boolean> {
-  const versions = await shapesOf(tx, slot);
-  let prev: string | undefined;
-  for (const v of versions) {
+  let prev: CompiledBaseTable | undefined;
+  for (const v of await shapesOf(tx, slot)) {
     const t = v.compiled.tables.find((x) => x.id === table);
-    const phys = t?.kind === "base" ? t.physical.table : undefined;
-    if (prev !== undefined && phys !== undefined && phys !== prev) {
+    const now = t?.kind === "base" ? t : undefined;
+    if (
+      prev !== undefined &&
+      now !== undefined &&
+      now.physical.table !== prev.physical.table &&
+      !addsOptionalFieldsOnly(prev, now)
+    ) {
       // By `row_id` alone, not by table: a row or entity ID is unique across tables, so the
       // sources of `id` are this table's.
       const r = await tx.query<{ n: unknown }>(
@@ -526,9 +532,32 @@ async function crossesRebuild(
       );
       if (r.rows.length > 0) return true;
     }
-    prev = phys;
+    prev = now;
   }
   return false;
+}
+
+/**
+ * The `tables/<t>` blocks of the switches after which the checksum they record no longer holds
+ * (09 §5.9 `positions`, "those that become invalid as a consequence"): a switch that rebuilt one of
+ * `touched` (table → its rows' earliest operation the deletion takes something of) after that
+ * operation. A replay from empty storage builds the table without what the deletion cleared.
+ */
+async function checksumsInvalidated(
+  tx: ReadTx,
+  slot: string,
+  touched: ReadonlyMap<string, number>,
+): Promise<BlockAddress[]> {
+  if (touched.size === 0) return [];
+  const r = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT c.seq, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.type = 'schema.switched' AND e.slot = $1 AND c.path = ANY($2) AND c.body IS NOT NULL
+     ORDER BY c.seq, c.path COLLATE "C"`,
+    [slot, [...touched.keys()].map((t) => `tables/${t}`)] as never,
+  );
+  return r.rows
+    .map((x) => ({ seq: Number(x.seq) as Seq, path: x.path }))
+    .filter((x) => x.seq > (touched.get(x.path.slice("tables/".length)) as number));
 }
 
 /**
@@ -1253,7 +1282,20 @@ export async function planDeletionOf(
     restated: alone,
     resting,
   });
-  const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self, resting });
+  const earliest = new Map<string, number>();
+  for (const b of bases)
+    if (b.targets.some((t) => deleted.has(`${b.event}/${t}`)))
+      earliest.set(b.table, Math.min(b.op, earliest.get(b.table) ?? b.op));
+  const invalidated = await checksumsInvalidated(tx, slot, earliest);
+  const positions = positionsOf({
+    sources: seqs,
+    deleted,
+    restated: alone,
+    index,
+    self,
+    resting,
+    invalidated,
+  });
   for (const p of removalEnds)
     if (!positions.some((q) => q.seq === p.seq && q.path === p.path)) positions.push(p);
   if (removalEnds.length > 0)
