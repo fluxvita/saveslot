@@ -111,6 +111,7 @@ const BY_FIELD: Allowed = {
   "cli/src/run.ts": [2, "which credential a command needs, checked before anything is sent"],
   "contract/src/agent-rules.ts": [1, "the voice a text is written in"],
   "daemon/src/server-commands.ts": [1, "the name of a subcommand"],
+  "daemon/src/server-tenant-command.ts": [1, "which option names the tenant to delete"],
 };
 
 /** How many times `what` is in each package's non-test source, by file, its comments left out. */
