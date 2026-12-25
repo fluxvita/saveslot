@@ -32,6 +32,7 @@ import {
   catalogInTx,
   cell,
   decodeLinkedRows,
+  derivedParams,
   historyInTx,
   type LinkedCatalogFacts,
   type LinkedFetch,
@@ -57,7 +58,6 @@ import {
   ReadError,
   type ReadsListResult,
   readsListInTx,
-  refuseOneTarget,
   resolveTableAt,
   type SlotPolicy,
   type SourcesResult,
@@ -316,7 +316,7 @@ async function queryDerivedOverLinked(
   was: NamedTable & { table: CompiledDerivedTable },
   reads: readonly CompiledLinkedTable[],
 ): Promise<QueryReadResult> {
-  refuseOneTarget(params);
+  derivedParams(params, was, { now: ctx.now, task: ctx.task });
   if (Object.hasOwn(params, "position"))
     throw new ReadError("invalid_argument", "malformed", {
       reason: "malformed",

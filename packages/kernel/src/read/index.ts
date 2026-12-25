@@ -20,7 +20,7 @@ export {
   type SlotPolicy,
 } from "./catalog.ts";
 export { changesInTx } from "./changes.ts";
-export { refuseOneTarget } from "./derived.ts";
+export { derivedParams } from "./derived.ts";
 export { draftDocument, ruleTexts, ruleTextsOf, slotDocument } from "./documents.ts";
 export { lastExecutedDeletionInTx } from "./executed-deletion.ts";
 export { FORMER_VERSIONS, formerVersions } from "./former.ts";
