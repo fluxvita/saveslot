@@ -5,10 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SaveSlot</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown when the viewer's own files do not load or take long: no script, so it needs none of
+      them. The application replaces it; the stylesheet hides it for the first seconds, and comes
+      after it, since a browser shows nothing below a stylesheet it is waiting for. The form asks for this
+      address again and keeps its fragment (a one-time code), which a link would drop. -->
+    <div id="root">
+      <div class="wv-not-loaded">
+        <p>SaveSlot is still loading. If this stays, load the page again, here or in the browser.</p>
+        <p lang="zh-CN">SaveSlot 还在加载。如果一直停在这里，请点下面的按钮，或在浏览器里重新加载。</p>
+        <form>
+          <button type="submit" class="wv-btn">Load again · <span lang="zh-CN">重新加载</span></button>
+        </form>
+      </div>
+    </div>
+    <link rel="stylesheet" href="/src/styles.css" />
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
