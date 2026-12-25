@@ -1,0 +1,112 @@
+[
+  {
+    "name": "one",
+    "table": "trips",
+    "row": "r_7M9XKHSJ98ESHPEQF85YBDEYST",
+    "candidates": [
+      {
+        "index": 0,
+        "seq": 13,
+        "actor": {
+          "kind": "user",
+          "id": "u_11111111111111111111111111",
+          "name": "u_11111111111111111111111111"
+        },
+        "intent": "update",
+        "ver": "v7.0",
+        "values": {
+          "amount": "30",
+          "place": "coast"
+        },
+        "cause": "stale_write"
+      }
+    ],
+    "deletions": ["pi_6QVMPBFZGHPT5S0V"],
+    "release": "no item given for the pending"
+  },
+  {
+    "name": "two",
+    "table": "trips",
+    "row": "r_7VMT4V3G9KZQGG0S3EEKPJWS3D",
+    "candidates": [
+      {
+        "index": 0,
+        "seq": 27,
+        "actor": {
+          "kind": "user",
+          "id": "u_11111111111111111111111111",
+          "name": "u_11111111111111111111111111"
+        },
+        "intent": "update",
+        "ver": "v21.0",
+        "values": {
+          "amount": "30",
+          "place": "coast"
+        },
+        "cause": "stale_write"
+      }
+    ],
+    "deletions": ["pi_5V123CGAJRQVGZK2"],
+    "release": "no item given for the pending"
+  },
+  {
+    "name": "three",
+    "table": "plans",
+    "entity": "e_CCHR0S7GP5MY2DYG9DJJ3JANF5",
+    "candidates": [
+      {
+        "index": 0,
+        "seq": 43,
+        "actor": {
+          "kind": "user",
+          "id": "u_11111111111111111111111111",
+          "name": "u_11111111111111111111111111"
+        },
+        "intent": "update",
+        "ver": "v37.0",
+        "values": {
+          "amount": "30",
+          "place": "coast"
+        },
+        "valid": {
+          "valid_from": "2026-10-01",
+          "valid_to": "2026-12-01",
+          "valid_to_inclusive": "2026-11-30"
+        },
+        "cause": "stale_write"
+      }
+    ],
+    "deletions": ["pi_CD686FXE18172FKA"],
+    "release": "no item given for the pending"
+  },
+  {
+    "name": "four",
+    "table": "plans",
+    "entity": "e_Q38P5EKFYNJRB8ZAGXQHD9CWPW",
+    "candidates": [
+      {
+        "index": 0,
+        "seq": 57,
+        "actor": {
+          "kind": "user",
+          "id": "u_11111111111111111111111111",
+          "name": "u_11111111111111111111111111"
+        },
+        "intent": "update",
+        "ver": "v51.0",
+        "values": {
+          "amount": "30",
+          "place": "coast"
+        },
+        "valid": {
+          "valid_from": "2026-10-01",
+          "valid_to": "2026-12-01",
+          "valid_to_inclusive": "2026-11-30"
+        },
+        "cause": "stale_write"
+      }
+    ],
+    "deletions": ["pi_3E9CCZFTCZW4AG5E"],
+    "release": "no item given for the pending"
+  }
+]
