@@ -16,6 +16,7 @@ import {
   previewSlotDeletion,
   query,
   readsList,
+  removeSlot,
   resolve,
   schemaDraft,
   sources,
@@ -234,6 +235,23 @@ describe("a table renamed or dropped since it was read", () => {
     T,
   );
 });
+
+it(
+  "an empty slot removed: its reads are listed by its IDs, and the filters do not know its names",
+  async () => {
+    const id = await tableId("other", "notes");
+    const { slots } = (await catalog(s.store, ctx(), {})) as Any;
+    const other = slots.find((x: Any) => x.slot === "other").slot_id;
+    await query(s.store, ctx(), { table: "other.notes" } as never);
+    await removeSlot(s.store, ctx(), { slot_id: other } as never);
+    const [latest] = (await list()).reads;
+    expect(latest).toMatchObject({ operation: "query", slot: other, table: id });
+    expect(latest).not.toHaveProperty("dropped_table");
+    expect(await refused(list({ slot: "other" }))).toMatchObject({ code: "not_found" });
+    expect(await refused(list({ table: "other.notes" }))).toMatchObject({ code: "unknown_table" });
+  },
+  T,
+);
 
 describe("a slot deleted whole, or in its grace period", () => {
   it.each([false, true])(
