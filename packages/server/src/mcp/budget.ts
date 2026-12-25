@@ -14,8 +14,8 @@
 //     target and new ver; it loses the rows' details first, then the later entries of its lists. A write's keeps its operation number, each op's target and new ver, and the
 //     items made; it loses each field's result first, then the later entries of its lists. A
 //     schema draft's keeps the slot, its version and the draft; it loses the list of changes
-//     first, then the document with its IDs filled in, its text within the budget. Each says
-//     what it lost in `omitted`.
+//     first, then the document with its IDs filled in, then the titles of the boards it affects,
+//     then the boards past those that fit, counted. Each says what it lost in `omitted`.
 
 import { ContractError, type Operation } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
@@ -413,12 +413,14 @@ function shortenDelete(r: R, budget: number): R {
 
 /**
  * A schema draft's receipt shortened (05 §3): its changes go first, then the document with its IDs
- * filled in; the slot, its version, the version it was written on and the draft stay, and so do
- * the boards it affects, the derived tables that change and its warnings (05 §3 names only the
- * changes and the document). Its text within `budget` where those two are enough.
+ * filled in, then the titles of the boards it affects (their IDs stay), then the IDs past the
+ * first that fit, counted in `artifacts_omitted`. The slot, its version, the version it was
+ * written on and the draft stay, and so do the derived tables that change and its warnings: at
+ * most one each per table, they fit within the budget (a test holds the worst case). Measured as
+ * it is written for `who`, whose text on the boards depends on it.
  */
-function shortenDraft(r: R, budget: number): R {
-  const ok = (x: R) => fits("slot_create", x, budget);
+function shortenDraft(tool: ToolName, r: R, budget: number, who?: RenderFor): R {
+  const ok = (x: R) => fits(tool, x, budget, who);
   const omitted = new Set<string>(Array.isArray(r["omitted"]) ? (r["omitted"] as string[]) : []);
   const done = (x: R): R => ({ ...x, omitted: [...omitted] });
   let out: R = { ...r, changes: [] };
@@ -429,7 +431,24 @@ function shortenDraft(r: R, budget: number): R {
   const base = (doc as R | undefined)?.["base_version"];
   out = base !== undefined ? { ...rest, base_version: base } : rest;
   omitted.add("document");
-  return done(out);
+  if (ok(done(out))) return done(out);
+  const boards = Array.isArray(out["affected_artifacts"]) ? (out["affected_artifacts"] as R[]) : [];
+  if (boards.length === 0) return done(out);
+  // An ID is what the caller acts on (`artifact_get`); the titles go first.
+  const ids = boards.map(({ title: _, ...a }) => a);
+  out = { ...out, affected_artifacts: ids };
+  omitted.add("affected_artifacts");
+  if (ok(done(out))) return done(out);
+  const withFirst = (k: number): R =>
+    done({ ...out, affected_artifacts: ids.slice(0, k), artifacts_omitted: ids.length - k });
+  let lo = 0;
+  let hi = ids.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(withFirst(mid))) lo = mid;
+    else hi = mid - 1;
+  }
+  return withFirst(lo);
 }
 
 /**
@@ -535,7 +554,7 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation,
       return within(tool, result, budget) ? result : shortenDelete(result, budget);
     }
     if (kindOf(tool) === "schema_draft") {
-      return within(tool, result, budget) ? result : shortenDraft(result, budget);
+      return within(tool, result, budget, who) ? result : shortenDraft(tool, result, budget, who);
     }
     if (kindOf(tool) === "write" || kindOf(tool) === "resolve") {
       return fits(tool, result, budget) ? result : shorten(tool, result, budget);
