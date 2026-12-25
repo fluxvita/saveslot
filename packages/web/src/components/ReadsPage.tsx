@@ -23,6 +23,7 @@ export function ReadRow({
   const s = getStrings(locale);
   const rows = read.rows ?? [];
   const total = read.rows_total ?? rows.length;
+  const kind = s.readsActorKind[read.actor.kind];
   // A table comes with its slot's name.
   const where = read.table ?? read.slot;
   return (
@@ -30,7 +31,7 @@ export function ReadRow({
       <div className="wv-pending-row-main">
         <div className="wv-pending-row-head">
           <span className="wv-pending-summary">{read.actor.name}</span>
-          {read.actor.kind === "user" && <span className="wv-meta-chip">{s.readsUserSession}</span>}
+          {kind !== undefined && <span className="wv-meta-chip">{kind}</span>}
           {read.actor.state !== undefined && (
             <span className="wv-mark-chip is-neutral">{s.connectionStates[read.actor.state]}</span>
           )}

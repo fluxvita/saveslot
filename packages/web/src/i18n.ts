@@ -2,6 +2,7 @@
 // formatting it uses as they are. All formatted output is plain text (never HTML or Markdown).
 
 import type {
+  Actor,
   Decision,
   DeletionRowResultCode,
   ItemStatus,
@@ -116,7 +117,8 @@ export interface ViewerStrings extends UiStrings {
   readsCoveredSince: (at: string) => string;
   readsConnectionFilter: string;
   readsAllReaders: string;
-  readsUserSession: string;
+  /** What a reader is called beside its name, by its kind, every kind given; a connection is by its name. */
+  readsActorKind: Record<Actor["kind"], string | undefined>;
   readsSelfcheck: string;
   readsSource: string;
   readsArtifact: string;
@@ -602,7 +604,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsCoveredSince: (at) => `读取记录保留自 ${at}。`,
     readsConnectionFilter: "读取方",
     readsAllReaders: "全部读取方",
-    readsUserSession: "用户会话",
+    readsActorKind: { user: "用户会话", connection: undefined, system: undefined },
     readsSelfcheck: "连接自检",
     readsSource: "源数据原文",
     readsArtifact: "为 Artifact 求值",
@@ -1184,7 +1186,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsCoveredSince: (at) => `Read records are kept since ${at}.`,
     readsConnectionFilter: "Reader",
     readsAllReaders: "All readers",
-    readsUserSession: "User session",
+    readsActorKind: { user: "User session", connection: undefined, system: undefined },
     readsSelfcheck: "Connection self-check",
     readsSource: "Source text",
     readsArtifact: "Evaluating the Artifact",
