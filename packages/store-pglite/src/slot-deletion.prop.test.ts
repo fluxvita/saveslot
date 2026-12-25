@@ -529,10 +529,9 @@ async function run(sc: Scenario) {
       await schemaDraft(live.store, ctx(), { document: doc("diary", 1, "notes", "moods") });
       changed = true;
     }
-    // After S's change its writes carry the version they read; a new insert reads the catalog.
-    await apply(x.slot, x.kind, x.n).catch((e) => {
-      if (!/sv|schema/i.test(String(e))) throw e;
-    });
+    // After S's change its writes carry the version they read, and a write naming a table by the
+    // version it carries is accepted (04-contract §1): none of them may fail.
+    await apply(x.slot, x.kind, x.n);
   }
   // The highest table number S used: its versions' compiled tables, read before they are cleared.
   const used = (
