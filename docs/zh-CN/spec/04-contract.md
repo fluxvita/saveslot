@@ -930,11 +930,11 @@
   | `history` | 范围内；读者与 `as_of` 的 `{read}` 只限自己的 | 同左 |
   | `pending` | 范围内；事项照给，不带 `confirm_url`，不列处理方式 | 同左 |
   | `skills` | 能 | 能 |
-  | `artifact.catalog`、`list`、`get`、`evaluate`、`health` | 范围内，可见性同连接实例（第 18 节） | 同左 |
+  | `artifact.catalog`、`list`、`get`、`evaluate`、`health` | 范围内，可见性同连接实例（第 18 节）；不改存着的健康状态 | 同左 |
   | `deletion_preview`（两种） | 拒绝（`saveslot.manage`） | 同左 |
   | `write`、`resolve`、`schema_draft`、`delete`、`extract_claim`、`extract_submit`、`artifact.create`、`update`、`restore`、`delete` | 拒绝（各自的 scope） | 同左 |
-  | `connections.issue` | 能，要 `saveslot.connect`；scope 与范围不超过自己现在的 | 拒绝（`user_session`） |
-  | `connections.list`、`revoke` | 只限自己签发的；别人的按 ID 吊销与不存在相同 | 拒绝（`user_session`） |
+  | `connections.issue` | 能，要 `saveslot.connect`；scope 与范围不超过自己现在的。不给 `scopes` 是 `saveslot.read`，也只能给它；不给 `slots` 是登记他现在的范围：他的是「全部」就登记「全部」，否则就是现在那几个 slot | 拒绝（`user_session`） |
+  | `connections.list`、`revoke` | 只限自己签发的；每个连接实例的范围只列也在他自己现在范围里的 slot，别的不列、也不说有几个；别人的按 ID 吊销与不存在相同 | 拒绝（`user_session`） |
   | `connections.update` | 拒绝（`saveslot.manage`）：要改就吊销后重新签发。这是只读成员这一步的限制，不是原则 | 拒绝（`user_session`） |
   | `reads.list` | 只限自己的（第 17 节） | 拒绝（`user_session`） |
   | `tenants.list` | 能：它问的是这个用户，不是这个租户 | 拒绝（`user_session`） |
@@ -947,9 +947,9 @@
   - 这张表列全契约里的操作。实现里每个操作登记它对这两种调用方的结果，与表一致，用例从登记生成，逐个以成员与他签发的连接实例调用；登记里没有的操作，检查不过。所以新加一个操作，先要写明成员能不能用。
   - **成员的网页会话先看网页会话自己的操作集合**：集合之外的一律答 `user_session`（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §3），与用户自己的网页会话相同，不论表里写的是什么；表只管集合之内的。
   - 这一版还没提供的操作（`log.reconcile`、`extract_claim`、`extract_submit` 等）一律答 `not_in_this_version`，不论调用方是谁；结果照样登记，提供之后按表答。
-  - 一个操作同时有几条拒绝的理由时，按这个次序答第一条：网页会话的操作集合、只给用户会话、管理权限、scope、范围。范围在最后，前几条都不看请求指的是什么，所以指着范围外的 slot 与指着不存在的 slot，得到的拒绝相同。
+  - 一个操作同时有几条拒绝的理由时，按这个次序答第一条：网页会话的操作集合、只给用户会话、管理权限、scope、范围。范围在最后，前几条都不看请求指的是什么，所以指着范围外的 slot 与指着不存在的 slot，得到的拒绝相同。这个次序说的是整个拒绝的操作；`query`、`sql` 读到外部只读表时先看范围（第 10 节「读外部只读表」），范围外的照旧是不认识的名字。
 - **账户停用**（服务器模式）：租户属主的账户被停用期间，这个租户的全部凭证（用户会话与连接实例；成员的会话见 architecture §5）认证时都报 `unauthenticated`（`account_disabled`），不打开租户；日志里不写吊销，凭证也不删，账户重新启用后照常可用。账户状态由身份提供者给出（architecture §12），它不认识这个账户时按凭证无效（`invalid`）处理。
-- **吊销之后留下什么**：吊销只让这个凭证此后的请求被拒，不触发任何删除，也不改动已有的数据。它写过的数据 `actor` 不变；结果里的 `Actor.name` 照旧是它的名字，`Actor.state` 是 `revoked`，文本渲染时名字后标"已吊销"。它的名字**仍然占用**：同一用户下不能再签发同名的连接实例，历史里同一个名字只指一个主体。它发起而尚未处理的事项（冲突、待确认、已标记、schema 变更、宽限期内的删除）照常保留，由用户会话或其他有相应 scope 的连接实例处理；宽限期内的删除照常到期执行。读取记录里它的读取照常参与影响查询。
+- **吊销之后留下什么**：吊销只让这个凭证此后的请求被拒，不触发任何删除，也不改动已有的数据。它写过的数据 `actor` 不变；结果里的 `Actor.name` 照旧是它的名字，`Actor.state` 是 `revoked`，文本渲染时名字后标"已吊销"。它的名字**仍然占用**：同一个租户里不能再给别的连接实例或成员，历史里同一个名字只指一个主体。它发起而尚未处理的事项（冲突、待确认、已标记、schema 变更、宽限期内的删除）照常保留，由用户会话或其他有相应 scope 的连接实例处理；宽限期内的删除照常到期执行。读取记录里它的读取照常参与影响查询。
 - **停用的主体**：导入到空租户（第 17 节）把导入前登记、仍有效的全部用户主体与连接实例置为停用（`system` 除外；已吊销的保持已吊销）。停用的主体不能认证，第一版不能恢复；它写过的数据、发起而未处理的事项，与吊销之后留下的完全一样；`Actor.state` 是 `disabled`，文本渲染时名字后标"已停用"，名字同样仍然占用。`connections.list` 里的连接实例同样带 `state`（`revoked` / `disabled`）。
 
 ## 13. 任务、分页与附带信息
@@ -1035,9 +1035,9 @@
 | `tenants.list` | 这个用户能进的租户（服务器模式）：自己的一个，与登记已写进日志的成员资格；每项是租户 ID、是不是自己的、名字（没填过就不给，不可信文本），以及此刻不可用的标记（只标不可用，不说原因，architecture §5）。别人的租户不给它的账户信息。由控制面回答，不打开租户，所以刚被撤回的可能还列着，进去时才答 `not_found`（`tenant`）。只给用户会话与网页会话，不进 MCP；只读。调用方在那里有管理权限的带 `manage: true`；界面照它决定给不给管理入口，不用「是不是自己的」代替 |
 | `tenants.rename` | 填或改这个租户给成员看的名字（服务器模式），至多 64 个码点，`null` 清掉。只给用户会话，要管理权限。名字只在控制面，不进日志，不随导出 |
 | `members.list` | 成员与没用掉的邀请（服务器模式）。成员：成员 ID、标签、账户名（不可信文本）、scope、slot 范围、登记时刻、他签发的有效连接实例的个数；已吊销、已停用的给 `include_revoked: true` 才列，带 `state`。控制面不知道是谁的没有账户名，带 `unrecognized: true`（architecture §9）。邀请：邀请 ID、标签、scope、范围、建立与过期时刻，状态是 `waiting`（等对方接受）、`accepted`（已接受，等确认）、`stalled`（确认停在半途）、`expired`（已过期，停在半途而过了期限的也算）之一；已过期的留在列表里，直到撤回；已接受的与停在半途的带接受者的账户名与 `acceptance`。不给链接：它只在发出时给一次。只读 |
-| `members.invite` | 发出一份邀请（architecture §9「邀请与确认」）：`label`、`slots`（slot 名或 ID 的数组，或 `"all"`，含以后新建的；**必须给**，没有缺省）、`connect`（能不能签发自己的连接实例，缺省 `false`）。校验同 `connections.issue`；标签与成员、连接实例合在一起不重名，也不与没用掉的邀请重名，报 `duplicate_name`，确认时再核一次；已过期、已撤回的邀请不占标签。结果里的 `link` 只返回这一次。带 `Idempotency-Key` 重发时的规则同 `connections.issue` |
-| `members.withdraw_invitation` | 撤回一份邀请，按邀请 ID。停在半途的、已过期的也能撤回。已撤回的再撤回一次返回同一结果；已用掉、成员已登记的报 `invalid_argument`（`invitation_used`）：要用 `members.revoke` |
-| `members.confirm` | 确认一份已接受的邀请：`id` 与 `acceptance`，对方这时成为成员。核对与两处写入的次序见 architecture §9「邀请与确认」。没人接受、已过期或已撤回的报 `invalid_argument`（`invitation_not_accepted`、`invitation_expired`、`invitation_withdrawn`）；对方的账户停用、不在或在删除中，一律报 `invalid_argument`（`invitee_unavailable`），不说是哪一种；对方已是成员报 `invalid_argument`（`already_member`）。已确认过的再确认一次返回这个成员 |
+| `members.invite` | 发出一份邀请（architecture §9「邀请与确认」）：`label`、`slots`（slot 名或 ID 的数组，或 `"all"`，含以后新建的；**必须给**，没有缺省）、`connect`（能不能签发自己的连接实例，缺省 `false`）。校验同 `connections.issue`；标签与成员、连接实例合在一起不重名，也不与没用掉的邀请重名，报 `duplicate_name`，确认时再核一次；已过期、已撤回的邀请不占标签。结果里的 `link` 只返回这一次。不收 `Idempotency-Key`：链接只给一次，重放给不出来；没收到结果的，在 `members.list` 里找到那一份撤回，再发 |
+| `members.withdraw_invitation` | 撤回一份邀请，按邀请 ID。停在半途的、已过期的也能撤回。已撤回的再撤回一次返回同一结果；已用掉、成员已登记的报 `invalid_argument`（`invitation_used`）：要用 `members.revoke`。登记做成了的与已撤回的，过期 30 天之后不再留着，报 `not_found`（`invitation`） |
+| `members.confirm` | 确认一份已接受的邀请：`id` 与 `acceptance`，对方这时成为成员。核对与两处写入的次序见 architecture §9「邀请与确认」。没人接受、已过期或已撤回的报 `invalid_argument`（`invitation_not_accepted`、`invitation_expired`、`invitation_withdrawn`）；对方的账户停用、不在或在删除中，一律报 `invalid_argument`（`invitee_unavailable`），不说是哪一种；对方已是成员报 `invalid_argument`（`already_member`）；对方的另一份邀请停在半途报 `invalid_argument`（`invitation_unfinished`，带那份的 `invitation`）；标签其间被占了报 `duplicate_name`，要撤回后用另一个标签重新发。已确认过的再确认一次返回这个成员，他已被撤回的报 `invitation_used` |
 | `members.update` | 改标签，或改 slot 范围与 `connect`。标签与后两样不能在一次里给（`mutually_exclusive`），后两样可以一起给，记成一个事件；都不给报 `missing`。范围的写法与校验同 `connections.update`。从他与他签发的连接实例的下一个请求起生效；与现在相同的不记事件。已吊销、已停用的只能改标签，改别的报 `invalid_argument`（`member_inactive`） |
 | `members.revoke` | 撤回一个成员：吊销他与他签发的全部连接实例，下一个请求起生效，不能恢复，再来要重新邀请。重复撤回返回同一结果。他带走的收不回 |
 | `members.leave` | 成员自己离开这次请求指明的租户，效果同撤回他。在自己的租户里调用报 `invalid_argument`（`not_a_member`） |
@@ -1086,7 +1086,7 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 
 **健康检查**
 
-`artifact.health` 用当前修订、参数默认值做一次求值与绑定检查（规则同保存时的试跑与绑定），除了下面的 `ArtifactSummary.health` 不保存任何东西；给出总的状态（`ok`、`broken`、`source_removed`），以及每个问题的 `path`、错误码、受影响的区块。`artifact.get` 带 `check: true` 时做同样的检查，结果里另带 `health` 与 `problems`：MCP 的 `artifact_get` 靠它给出失效的查询与区块，`artifact.health` 作为单独的操作留给 HTTP 与 CLI。`ArtifactSummary.health` 是最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值，以及健康检查（`artifact.health` 与带 `check` 的 `get`）写下；用了别的参数、或有查询被跳过的求值不改它。
+`artifact.health` 用当前修订、参数默认值做一次求值与绑定检查（规则同保存时的试跑与绑定），除了下面的 `ArtifactSummary.health` 不保存任何东西；给出总的状态（`ok`、`broken`、`source_removed`），以及每个问题的 `path`、错误码、受影响的区块。`artifact.get` 带 `check: true` 时做同样的检查，结果里另带 `health` 与 `problems`：MCP 的 `artifact_get` 靠它给出失效的查询与区块，`artifact.health` 作为单独的操作留给 HTTP 与 CLI。`ArtifactSummary.health` 是最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值，以及健康检查（`artifact.health` 与带 `check` 的 `get`）写下；用了别的参数、或有查询被跳过的求值不改它。**成员与他签发的连接实例的求值与检查一律不写它**：他们读不了外部只读表、范围也可能较窄，他们那里的失败不是这个 Artifact 坏了。他们调 `artifact.health` 或带 `check` 的 `get`，得到的是按自己的范围当场得出的结论，不存；`ArtifactSummary.health` 不给他们。
 
 写下它（`artifact.evaluate`、带 `evaluate` 或 `check` 的 `artifact.get`、`artifact.health`，都只要 `saveslot.read`）**不是修改**：不生成修订，不改 `updated_at`、`updated_by`。它是一次比较后写入：只在算出它的那个修订仍是当前修订时写（写入的条件里带那个修订号），否则不写。所以对修订 3 的求值在更新到修订 4 之后才做完，不会盖掉修订 4 的结论。
 

@@ -2448,6 +2448,7 @@ interface Connection {
   slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, or a range put back by a restore is empty (09 §5.3), and no slot is visible (not all slots)
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
+  member?: { id: string; label: UntrustedText };   // the member that issued it; not given for one the tenant's own user issued. Only for a person with management permission
   created_at: Instant;
   /** The most recent use: the later of the recorded instant of the last operation it appended to the log and the instant of its last read record; worked out at query time, nothing is written on the authentication path.
    *  Only writes and reads count, not failed requests or calls that read no data, such as MCP's tools/list. Every operation it appended counts, whatever its events' types, except its own revocation; the reads made for an Artifact (its evaluation and the trial run at save time, 12-artifacts/03-evaluation) are read records and count. The self-check of saveslot connect (06-cli) does not count: it is made before any host uses the connection.
@@ -3098,7 +3099,7 @@ Which operations return which error codes:
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` (`schema_document`, and the request's own limits) |
 | `delete` | `handle_expired`, `preview_outdated`; a whole-slot deletion also `invalid_argument` (`migration_in_progress`), `insufficient_scope` (`required_scope: "user_session"`) |
 | `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` or `connections.update` that does not exist: `slot`); `connections.update`: `invalid_argument` (`mutually_exclusive`, `missing`, `empty_slots`, `connection_inactive`, `duplicate_name`) |
-| `members.*` | `not_found` (`member`, `invitation`, or a `slot` in `slots` that does not exist); `invalid_argument` (`missing`, `mutually_exclusive`, `empty_slots`, `duplicate_name`, `member_inactive`, `invitation_not_accepted`, `invitation_expired`, `invitation_withdrawn`, `invitation_used`, `invitee_unavailable`, `already_member`, `not_a_member`); `confirmation_mismatch` (`changed`); `rate_limited` (`quota`) |
+| `members.*` | `not_found` (`member`, `invitation`, or a `slot` in `slots` that does not exist); `invalid_argument` (`missing`, `mutually_exclusive`, `empty_slots`, `duplicate_name`, `member_inactive`, `invitation_not_accepted`, `invitation_expired`, `invitation_withdrawn`, `invitation_used`, `invitee_unavailable`, `already_member`, `invitation_unfinished` (with `invitation`), `not_a_member`); `confirmation_mismatch` (`changed`); `rate_limited` (`quota`) |
 | `slots.remove` | `not_found` (`slot`) |
 | `slots.cancel_deletion` | `insufficient_scope` (a connection instance, before the ID is looked up), `not_found` (`deletion`), `item_closed` (`expired`, `cancelled`) |
 | `slots.deletion_status` | `not_found` (a connection instance: whatever the ID, `item`, as for an ID that does not exist; a user session: `deletion`) |

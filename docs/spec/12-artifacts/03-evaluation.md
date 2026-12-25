@@ -12,6 +12,7 @@ Evaluation takes place **on the server only**. The viewing side requests only by
 |---|---|---|---|---|
 | The owner | A user session | The tenant's user principal | The user principal | `artifact` |
 | The owner | A web session (the viewer, [`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1) | The tenant's user principal | None kept: the user is looking at their own data in the viewer | — |
+| A member | A user session or a web session, for a tenant they are a member of ([`../04-contract.md`](../04-contract.md) section 12, "Members") | This member, with its slot range | The member; for a web session too | `artifact` |
 | An Agent | A connection (evaluation along with `artifact_get`, evaluation over `/v1`) | This connection, with its scope and slot range | The connection | `artifact` |
 | The trial run at save time | The credential that started the save | The credential that started the save | The credential that started the save; none for a web session | `artifact` + `trial` (§6) |
 
@@ -69,7 +70,7 @@ The type of the result is `ArtifactEvaluation` ([`../04-contract-types.md`](../0
 
 ## 6. Read records and read origin
 
-- Each query records its read by the rules of `sql` as usual (versions only, not values, K10); a web session's evaluation records none (§1, [`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1).
+- Each query records its read by the rules of `sql` as usual (versions only, not values, K10); an evaluation by the tenant's own user through a web session records none, and a member's is recorded (§1, [`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1).
 - The read record gains one item, the **read origin** (`origin`), which appears on each read in the result of `reads.list` ([`../04-contract-types.md`](../04-contract-types.md) §8.3):
 
   ```ts
