@@ -116,7 +116,8 @@ const sound = async () => {
   return (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
 };
 const writeTo = async (x: Sample) => {
-  const ver = (await read(x)).find((r: Any) => r.id === x.entity)?.ver;
+  const ver = (await read(x)).find((r: Any) => r.entity === x.entity)?.ver;
+  expect(ver).toBeDefined();
   return write(s.store, ctx(), {
     sv: 1,
     evidence: [{ kind: "user_message", text: "AFTER-WORDS" }],
