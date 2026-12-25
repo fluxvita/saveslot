@@ -1658,6 +1658,49 @@ describe("what 05 §6 asks for", () => {
     expect(text).toContain("r_1KWKRM296X61WJ89DY5XJNVA4P");
   });
 
+  // A credential without the scope an item's decisions take is not told to decide with them
+  // (05 §6 `pending_list`; #1142): a read-only one, or one without saveslot.schema.
+  it("the list on a credential that cannot decide: which scope each item needs, no decide with", () => {
+    const list = {
+      items: [
+        {
+          id: "pi_8VEZWJ3J7BMKMXTV",
+          type: "awaiting_confirmation",
+          slot: "food",
+          target: { table: "food.meals", row: "r_4KWKRM296X61WJ89DY5XJNVA4P" },
+          reason: "overwrites_change_point",
+          opened_at: "2026-11-05T00:00:00.000Z",
+        },
+        {
+          id: "pi_9VEZWJ3J7BMKMXTV",
+          type: "schema_change",
+          slot: "food",
+          target: { slot: "food" },
+          reason: "schema_change",
+          opened_at: "2026-11-05T00:00:00.000Z",
+        },
+      ],
+      total: 2,
+    } as R;
+    const at = new Date("2026-11-05T01:00:00.000Z");
+    const readOnly = renderResult("pending_list", list, at, {
+      scoped: false,
+      schema: false,
+      write: false,
+    });
+    expect(readOnly).not.toContain("decide with");
+    expect(readOnly).toContain("this connection cannot decide on it (needs saveslot.write)");
+    expect(readOnly).toContain("this connection cannot decide on it (needs saveslot.schema)");
+    const writer = renderResult("pending_list", list, at, {
+      scoped: false,
+      schema: false,
+      write: true,
+    });
+    expect(writer).toContain("decide with confirm / reject");
+    expect(writer).toContain("(needs saveslot.schema)");
+    expect(renderResult("pending_list", list, at)).not.toContain("cannot decide");
+  });
+
   it("confirmation_mismatch: the item as it is now, and to ask the user again (05 §7)", () => {
     const text = renderError(
       {
@@ -3784,6 +3827,35 @@ describe("a decision only the user in person may take: the reason by the item's 
     );
     expect(refused()).toContain(`confirm on ${ID}: only they may decide it.`);
     expect(refused()).not.toContain("another writer");
+  });
+
+  // Locally, every decision only the user may take, each with its command, not the first alone
+  // (#1142); a candidate put back by a cancelled deletion names the item it came from.
+  it("an item's detail locally: a command for each decision only the user may take", () => {
+    const ana = { kind: "user", id: "u_1", name: "Ana" };
+    const text = renderStrict("pending_show", {
+      id: ID,
+      type: "conflict",
+      reason: "restored_candidate",
+      status: "open",
+      opened_at: "2026-11-18T10:00:00Z",
+      opened_by: ana,
+      item_ver: `iv_${"0".repeat(15)}1.4.0`,
+      target: { table: "ledger.expenses", row: `r_${"1".repeat(26)}` },
+      effective: { seq: 3, actor: ana, values: {}, exists: true },
+      candidates: [],
+      previous: { seq: 2, exists: true, values: {} },
+      reverted_by_previous: [],
+      related_item: `pi_${"R".repeat(16)}`,
+      decisions: ["keep_effective", "take_candidate", "take_previous"],
+      user_session_only: ["take_candidate", "take_previous"],
+    } as never);
+    expect(text).toContain(
+      `hand them the commands: saveslot pending resolve ${ID} take_candidate; saveslot pending resolve ${ID} take_previous.`,
+    );
+    expect(text).toContain(
+      `  Its candidate came from pi_${"R".repeat(16)} (pending_show shows it).`,
+    );
   });
 });
 

@@ -7,6 +7,7 @@
 import {
   type AwaitingImpact,
   CANDIDATE_CAUSES,
+  CHANGE_CLASSES,
   DECISIONS,
   DELETION_ORIGINS,
   ITEM_CREATED_REASONS,
@@ -15,10 +16,11 @@ import {
   type PendingDetailResult,
   type PendingListResult,
   type ResolveResult,
+  SCHEMA_CHANGE_CODES,
   SUPERSEDED_REASONS,
   VERSION_INTENTS,
 } from "@fluxvita/saveslot-client";
-import { warningsAndNotices } from "./results.ts";
+import { changeTarget, warningsAndNotices } from "./results.ts";
 import { code, handle, join, type Line, name, num, type Part, t, time, untrusted } from "./text.ts";
 import {
   actorOf,
@@ -39,6 +41,8 @@ import {
 } from "./values.ts";
 
 const TYPES: ReadonlySet<string> = new Set<string>(ITEM_TYPES);
+const CHANGE_CODES: ReadonlySet<string> = new Set<string>(SCHEMA_CHANGE_CODES);
+const CLASSES: ReadonlySet<string> = new Set<string>(CHANGE_CLASSES);
 const STATUSES: ReadonlySet<string> = new Set<string>(ITEM_STATUSES);
 const REASONS: ReadonlySet<string> = new Set<string>([
   ...ITEM_CREATED_REASONS,
@@ -273,9 +277,27 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     out.push(
       t`  draft ${idOf(x["draft"])} · to schema v${count(x["target_sv"])} · ${num(arr(x["changes"]).length)} changes`,
     );
-    for (const c of arr(x["changes"])) out.push(t`    ${untrusted(JSON.stringify(c))}`);
+    // Each change as `saveslot slot change` and MCP give it, not as JSON (#1142).
+    const open = x["status"] === "open";
+    for (const c of arr(x["changes"])) {
+      const ch = obj(c);
+      const old =
+        ch["compatible_with_old_writes"] === true
+          ? t`writes in the earlier version still taken`
+          : t`writes in the earlier version refused`;
+      const loses = ch["destructive"] === true ? t`loses data` : t`loses no data`;
+      const waits = open && ch["auto"] !== true ? t` · waits for confirmation` : [];
+      out.push(
+        t`    ${changeTarget(ch["target"], ch["from"])}: ${code(String(ch["change"] ?? ""), CHANGE_CODES)} (${code(String(ch["class"] ?? ""), CLASSES)}) · ${old} · ${loses}${waits}`,
+      );
+    }
+    const impact = obj(x["impact"]);
+    const derived = arr(impact["derived_changed"]).map((y) => {
+      const d = obj(y);
+      return t`${name(String(d["table"] ?? ""))} ${count(d["rows"])} rows`;
+    });
     out.push(
-      t`  impact (an estimate made when the draft was submitted): ${untrusted(JSON.stringify(x["impact"] ?? {}))}`,
+      t`  impact (an estimate made when the draft was submitted): ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}`,
     );
     // A migration's pause (08 «Building and switching (one write transaction)»): reads and writes of the tenant wait for it.
     const seconds = obj(x["impact"])["estimated_seconds"];
