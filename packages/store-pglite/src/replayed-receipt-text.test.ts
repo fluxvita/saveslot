@@ -99,7 +99,7 @@ async function around(
     const now = text(tool, r);
     if (absent.length > 0) {
       expect(written(r).omitted).toContain("deleted_content");
-      expect(now).toContain("has been deleted since and is left out");
+      expect(now).toContain("may have been deleted since, and is then left out");
       if (!said.includes("no change")) expect(now).not.toContain("no change");
     } else expect(now).toBe(text(tool, whole));
     out.push({ absent, receipt: r, text: now });
