@@ -399,7 +399,7 @@ export const TOOL_TEXTS = {
     description: TOOL_DESCRIPTIONS.slot_change,
     params: {
       document: [
-        "slot_definition's, changed: the slot level whole (`base_version` kept, a description left out removed); `tables` only those to add or change, IDs kept; others stay. A listed table's omitted field is no deletion (`field_unmatched`): list it in `drop_fields`, a table in `drop_tables`.",
+        "slot_definition's, changed: the slot level whole; `tables` only those to add or change, each whole, IDs and `label`s kept: what is left out is removed, a field refused (`field_unmatched`: list it in `drop_fields`, a table in `drop_tables`). Other tables stay.",
         {
           text: 'A linked table: `name`, `description`, `aliases`?, `link: {provider, target}` (from channel_tables, tags removed), no `time`, `fields`; `"refresh": true` in `link` takes the newer structure.',
           needs: "channel_tables",
