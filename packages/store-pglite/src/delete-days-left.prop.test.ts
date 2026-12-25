@@ -434,6 +434,18 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
  */
 const FAILED: Sample[] = [
   {
+    // An undo of a revoke, written back in two stretches that meet where a write in the hole of an
+    // earlier revoke ends: that write gives the end (seed 1106224202).
+    writes: [
+      { kind: "both", from: "2025-01-22" },
+      { kind: "revoke", from: "2025-03-04", other: true },
+      { kind: "x", from: "2025-03-22", to: "2025-05-13", other: true },
+      { kind: "revoke", from: "2025-04-13", to: "2025-07-22", other: true },
+      { kind: "undo", from: "", undo: 3 },
+    ],
+    steps: [2, 2].map((pick) => ({ pick, cancel: false })),
+  },
+  {
     writes: [
       { kind: "both", from: "2025-04-22" },
       { kind: "x", from: "2025-09-04" },
