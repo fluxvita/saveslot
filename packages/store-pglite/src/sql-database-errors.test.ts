@@ -58,7 +58,6 @@ async function failing(state: string | undefined, where: "main" | "record", code
 
 describe("a statement the database refuses", () => {
   it.each([
-    "42P01",
     "42703",
     "42803",
     "XX000",
@@ -81,6 +80,19 @@ describe("a statement the database refuses", () => {
       expect((logged[0] as Error).message).toBe(ORIGINAL);
     }
   });
+
+  // Another process's doing, not the statement's: the host does the read again (02-architecture §7
+  // «A read that meets a table another process dropped», «Dropping a table and a read can deadlock»).
+  it.each(["42P01", "40P01"])(
+    "with SQLSTATE %s is passed on as it is, for the host",
+    async (state) => {
+      for (const where of ["main", "record"] as const) {
+        const { run, logged } = await failing(state, where);
+        await expect(run).rejects.toMatchObject({ message: ORIGINAL, sqlState: state });
+        expect(logged).toEqual([]);
+      }
+    },
+  );
 
   it("with no log of the caller's, the default log has the SQLSTATE and none of the database's words", async () => {
     const written: string[] = [];

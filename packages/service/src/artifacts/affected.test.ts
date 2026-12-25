@@ -793,35 +793,39 @@ describe("a privacy deletion's preview and receipt (12-artifacts/04-lifecycle §
 // What runOperation reads for the answer after the operation's write returned is read on a write
 // committed: a connection lost there is no `busy` ("certainly committed nothing", 04-contract §13).
 describe("a read for the answer after the write committed", () => {
-  it(
-    "the connection lost on it: internal (it may have taken effect), not unavailable; the write kept",
-    async () => {
+  const deadlock = () => Object.assign(new Error("deadlock detected"), { sqlState: "40P01" });
+  it.each([
+    ["the connection lost", lost, "tenant_connection_lost", { code: "connection_lost" }, "desk"],
+    ["ended for a deadlock", deadlock, "deadlock", {}, "bench"],
+  ] as const)(
+    "%s on it: internal (it may have taken effect), not unavailable; the write kept",
+    async (_what, error, event, fields, name) => {
       const real = localServedTenant(t, await Credentials.load(join(root, "home")));
       const issued = (await runOperation({
         tenant: real,
         cursors: keys,
         operation: "connections.issue",
-        call: { ctx: ctx(), params: { name: "desk" }, scopes: [] },
+        call: { ctx: ctx(), params: { name }, scopes: [] },
         warn: () => {},
       })) as Loose;
       warned.length = 0;
       const e = await runOperation({
         tenant: {
           ...real,
-          store: failing(lost, (q) => q.includes("FROM slots WHERE frozen_by IS NULL")),
+          store: failing(error, (q) => q.includes("FROM slots WHERE frozen_by IS NULL")),
         },
         cursors: keys,
         operation: "connections.update",
-        call: { ctx: ctx(), params: { id: issued.id, name: "desk-2" }, scopes: [] },
+        call: { ctx: ctx(), params: { id: issued.id, name: `${name}-2` }, scopes: [] },
         warn: (event, fields) => warned.push({ event, fields }),
       }).catch((x: unknown) => x);
       expect((e as ContractError).code).toBe("internal");
       expect(warned).toContainEqual({
-        event: "tenant_connection_lost",
-        fields: { tenant: t.tenant, code: "connection_lost", after: "effect" },
+        event,
+        fields: { tenant: t.tenant, ...fields, after: "effect" },
       });
       const listed = (await op("connections.list", {})) as Loose;
-      expect(listed.connections.map((c: Loose) => c.name)).toContain("desk-2");
+      expect(listed.connections.map((c: Loose) => c.name)).toContain(`${name}-2`);
     },
     T,
   );
