@@ -13,6 +13,7 @@ import {
   type TenantStore,
   writeReads,
 } from "@fluxvita/saveslot-kernel";
+import fc from "fast-check";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -162,6 +163,106 @@ describe("writeReads", () => {
     });
     expect(await store.read((tx) => lastRead(tx, empty, { ...q, task: "t2" }))).toBeUndefined();
   });
+});
+
+describe("the versions last read, written together", () => {
+  /** The statements `writeReads` sends for `entries` that write `last_read`. */
+  const sent = async (entries: readonly ReadEntry[]) => {
+    const out: (readonly unknown[])[] = [];
+    await store.write((tx) =>
+      writeReads(
+        {
+          exec: (sql) => tx.exec(sql),
+          query: (sql, params) => {
+            if (sql.includes("INTO last_read")) out.push(params ?? []);
+            return tx.query(sql, params);
+          },
+        },
+        entries,
+      ),
+    );
+    return out;
+  };
+  const version = (n: number) => ({
+    kind: "ver" as const,
+    target: `e_${String(n).padStart(26, "0")}`,
+    op: 20,
+    restoreCount: 0,
+  });
+
+  it("50 rows and their slot take one statement, in the order of their keys", async () => {
+    const rows = Array.from({ length: 50 }, (_, i) => version(50 - i));
+    const statements = await sent([
+      entry({
+        rows: [],
+        lastRead: [...rows, { kind: "sv", target: SLOT, op: 1, restoreCount: 0 }],
+      }),
+    ]);
+    expect(statements).toHaveLength(1);
+    const targets = (statements[0] ?? []).filter((_, i) => i % 7 === 2);
+    expect(targets).toEqual([SLOT, ...rows.map((r) => r.target).sort()]);
+    expect(await rowsOf("SELECT target FROM last_read")).toHaveLength(51);
+  });
+
+  it("more than one statement takes are written in several, none lost", async () => {
+    const rows = Array.from({ length: 2001 }, (_, i) => version(i));
+    expect(await sent([entry({ rows: [], lastRead: rows })])).toHaveLength(3);
+    expect(await rowsOf("SELECT target FROM last_read")).toHaveLength(2001);
+  });
+
+  it("leaves what writing each in turn leaves: a target twice, a position going back, an equal one, one there already", async () => {
+    const inTurn = (entries: readonly ReadEntry[]) =>
+      store.write(async (tx) => {
+        for (const e of entries)
+          for (const x of e.lastRead)
+            await tx.query(
+              `INSERT INTO last_read (actor, task, target, kind, op, restore_count, read_id)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)
+               ON CONFLICT (actor, task, target, kind)
+               DO UPDATE SET op = EXCLUDED.op, restore_count = EXCLUDED.restore_count,
+                 read_id = EXCLUDED.read_id
+               WHERE (last_read.restore_count, last_read.op) <= (EXCLUDED.restore_count, EXCLUDED.op)`,
+              [e.actor, e.task ?? "", x.target, x.kind, x.op, x.restoreCount, e.read],
+            );
+      });
+    const all = "SELECT * FROM last_read ORDER BY actor, task, kind, target";
+    const reads = fc.array(
+      fc.record({
+        task: fc.constantFrom(null, "", "t"),
+        lastRead: fc.array(
+          fc.record({
+            kind: fc.constantFrom("ver" as const, "item" as const),
+            target: fc.constantFrom("e_a", "e_B", "e_c"),
+            op: fc.integer({ min: 1, max: 4 }),
+            restoreCount: fc.integer({ min: 0, max: 1 }),
+          }),
+          { minLength: 1, maxLength: 6 },
+        ),
+      }),
+      { minLength: 1, maxLength: 4 },
+    );
+    let twice = 0;
+    await fc.assert(
+      fc.asyncProperty(reads, reads, async (given1, given2) => {
+        const before = given1.map((r) => entry({ rows: [], ...r }));
+        const now = given2.map((r) => entry({ rows: [], ...r }));
+        const keys = now.flatMap((e) =>
+          e.lastRead.map((x) => `${e.task ?? ""} ${x.kind} ${x.target}`),
+        );
+        if (new Set(keys).size < keys.length) twice++;
+        await rs.reset();
+        await inTurn(before);
+        await inTurn(now);
+        const expected = await rowsOf(all);
+        await rs.reset();
+        await store.write((tx) => writeReads(tx, before));
+        await store.write((tx) => writeReads(tx, now));
+        expect(await rowsOf(all)).toEqual(expected);
+      }),
+      { seed: 20261226, numRuns: 60 },
+    );
+    expect(twice).toBeGreaterThan(20);
+  }, 120_000);
 });
 
 describe("lastRead", () => {
