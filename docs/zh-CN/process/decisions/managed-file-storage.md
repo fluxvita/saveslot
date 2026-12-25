@@ -334,7 +334,7 @@ interface ManagedFileSegment {
    - **本机 `control/anchor.json`**：在前序锚点格式号上步进 1（在既有删除登记项 `DeletionEntry` 允许可选 `file_ids?: FileId[]`）。旧版本读到新锚点格式号或不认识的登记项字段时按既定规则报锚点损坏拒绝，不改任何东西。
    - **服务器模式控制面库（两组表各步进 1，合 `02-architecture.md` §8「控制面库的升级」）**：
      - **`control` 表组**（控制面格式号步进 1）：为 `anchor_deletions` 新增可空列 `file_ids`；
-     - **远程授权 `oauth` 表组**（`oauth_format` 步进 1，与现有 `confirmations` 同组）：新增通道 B 一次性上传页令牌表 `upload_page_tokens`。
+     - **远程授权 `oauth` 表组**（`oauth_format` 步进 1，与现有 `confirmations` 同组；0.6.0 的重新验证已取 5 → 6，这里是其后的一步 6 → 7）：新增通道 B 一次性上传页令牌表 `upload_page_tokens`。
      - 按 `02-architecture.md` §8「每个版本的升级方式」，凡改动控制面库任何表组格式的版本均为**全部停下升级**（`stop-all`），旧服务进程不会与新进程并存，因此新事件形状的**读与写可在同一发布版内一并发布**，无需拆两版滚动（满足 [`server-more-than-one-process.md`](server-more-than-one-process.md) 第 8 条例外）。
 4. **带原件归档包导出格式（`saveslot_bundle: 1`）**：
    - 不改动既有纯日志 NDJSON 的 `saveslot_export`（仍为 `1` 或带 `slot_deletions` 的 `2`）；
