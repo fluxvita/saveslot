@@ -6,136 +6,136 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --ss-bg: #fafaf8;
-  --ss-chrome: rgba(252, 250, 247, 0.72);
-  --ss-card: #ffffff;
-  --ss-inner: #f8f7f5;
-  --ss-row: #f6f5f2;
-  --ss-row-hover: #f3f2ee;
-  --ss-well: rgba(22, 26, 43, 0.065);
-  --ss-glass: rgba(255, 255, 255, 0.64);
-  --ss-glass-border: rgba(96, 126, 162, 0.22);
+  --ssui-bg: #fafaf8;
+  --ssui-chrome: rgba(252, 250, 247, 0.72);
+  --ssui-card: #ffffff;
+  --ssui-inner: #f8f7f5;
+  --ssui-row: #f6f5f2;
+  --ssui-row-hover: #f3f2ee;
+  --ssui-well: rgba(22, 26, 43, 0.065);
+  --ssui-glass: rgba(255, 255, 255, 0.64);
+  --ssui-glass-border: rgba(96, 126, 162, 0.22);
 
-  --ss-line-1: rgba(22, 26, 43, 0.075);
-  --ss-line-2: rgba(22, 26, 43, 0.12);
-  --ss-line-3: rgba(22, 26, 43, 0.18);
+  --ssui-line-1: rgba(22, 26, 43, 0.075);
+  --ssui-line-2: rgba(22, 26, 43, 0.12);
+  --ssui-line-3: rgba(22, 26, 43, 0.18);
 
   /* Architectural steel-blue drafting lines & crosshair ticks */
-  --ss-eng-g0: rgba(96, 126, 162, 0);
-  --ss-eng-g1: rgba(96, 126, 162, 0.42);
-  --ss-eng-g2: rgba(96, 126, 162, 0.24);
-  --ss-eng-g3: rgba(96, 126, 162, 0.14);
-  --ss-eng-tk: rgba(82, 114, 152, 0.72);
-  --ss-eng-wash: rgba(96, 126, 162, 0.06);
+  --ssui-eng-g0: rgba(96, 126, 162, 0);
+  --ssui-eng-g1: rgba(96, 126, 162, 0.42);
+  --ssui-eng-g2: rgba(96, 126, 162, 0.24);
+  --ssui-eng-g3: rgba(96, 126, 162, 0.14);
+  --ssui-eng-tk: rgba(82, 114, 152, 0.72);
+  --ssui-eng-wash: rgba(96, 126, 162, 0.06);
 
-  --ss-card-shadow: none;
-  --ss-card-border: 1px solid var(--ss-line-2);
-  --ss-inner-border: inset 0 0 0 1px var(--ss-line-1);
-  --ss-popover-shadow: 0 12px 32px rgba(22, 26, 43, 0.11), 0 0 0 1px var(--ss-line-2);
+  --ssui-card-shadow: none;
+  --ssui-card-border: 1px solid var(--ssui-line-2);
+  --ssui-inner-border: inset 0 0 0 1px var(--ssui-line-1);
+  --ssui-popover-shadow: 0 12px 32px rgba(22, 26, 43, 0.11), 0 0 0 1px var(--ssui-line-2);
 
-  --ss-ink: #161a2b;
-  --ss-ink-2: #3a3f50;
-  --ss-ink-3: #525666;
-  --ss-ink-4: #5f6373;
+  --ssui-ink: #161a2b;
+  --ssui-ink-2: #3a3f50;
+  --ssui-ink-3: #525666;
+  --ssui-ink-4: #5f6373;
 
-  --ss-blue: #161a2b;
-  --ss-blue-soft: rgba(22, 26, 43, 0.065);
-  --ss-violet: #5d7791;
-  --ss-violet-soft: rgba(93, 119, 145, 0.1);
-  --ss-mint: #3d8b6b;
-  --ss-mint-soft: rgba(61, 139, 107, 0.11);
-  --ss-orange: #c95d3a;
-  --ss-orange-soft: rgba(201, 93, 58, 0.1);
-  --ss-cyan: #488c99;
-  --ss-rose: #ba6a63;
-  --ss-other: #d6d8dc;
-  --ss-amber: #d9951a;
-  --ss-amber-ink: #8a5607;
+  --ssui-blue: #161a2b;
+  --ssui-blue-soft: rgba(22, 26, 43, 0.065);
+  --ssui-violet: #5d7791;
+  --ssui-violet-soft: rgba(93, 119, 145, 0.1);
+  --ssui-mint: #3d8b6b;
+  --ssui-mint-soft: rgba(61, 139, 107, 0.11);
+  --ssui-orange: #c95d3a;
+  --ssui-orange-soft: rgba(201, 93, 58, 0.1);
+  --ssui-cyan: #488c99;
+  --ssui-rose: #ba6a63;
+  --ssui-other: #d6d8dc;
+  --ssui-amber: #d9951a;
+  --ssui-amber-ink: #8a5607;
 
-  --ss-good: #1f6b49;
-  --ss-good-bg: rgba(31, 107, 73, 0.09);
-  --ss-bad: #b0332a;
-  --ss-bad-bg: rgba(176, 51, 42, 0.09);
-  --ss-warn: #8c4b14;
-  --ss-warn-bg: rgba(140, 75, 20, 0.1);
-  --ss-flat: #525666;
-  --ss-flat-bg: rgba(22, 26, 43, 0.06);
+  --ssui-good: #1f6b49;
+  --ssui-good-bg: rgba(31, 107, 73, 0.09);
+  --ssui-bad: #b0332a;
+  --ssui-bad-bg: rgba(176, 51, 42, 0.09);
+  --ssui-warn: #8c4b14;
+  --ssui-warn-bg: rgba(140, 75, 20, 0.1);
+  --ssui-flat: #525666;
+  --ssui-flat-bg: rgba(22, 26, 43, 0.06);
 
-  --ss-lamp-ok: #2e9968;
-  --ss-lamp-inf: #8075d8;
-  --ss-lamp-unk: #5d7791;
-  --ss-lamp-warn: #cc7628;
-  --ss-lamp-bad: #cf4c42;
+  --ssui-lamp-ok: #2e9968;
+  --ssui-lamp-inf: #8075d8;
+  --ssui-lamp-unk: #5d7791;
+  --ssui-lamp-warn: #cc7628;
+  --ssui-lamp-bad: #cf4c42;
 
-  --ss-radius-card: 6px;
-  --ss-radius-inner: 5px;
-  --ss-radius-bar: 3px;
-  --ss-gap: 14px;
-  --ss-stage-max: min(1360px, 92vw);
-  --ss-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, sans-serif;
-  --ss-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --ssui-radius-card: 6px;
+  --ssui-radius-inner: 5px;
+  --ssui-radius-bar: 3px;
+  --ssui-gap: 14px;
+  --ssui-stage-max: min(1360px, 92vw);
+  --ssui-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, sans-serif;
+  --ssui-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --ss-bg: #060708;
-  --ss-chrome: rgba(6, 7, 8, 0.84);
-  --ss-card: #0b0c0e;
-  --ss-inner: #101215;
-  --ss-row: #0b0c0e;
-  --ss-row-hover: #101215;
-  --ss-well: rgba(255, 255, 255, 0.075);
-  --ss-glass: #0b0c0e;
-  --ss-glass-border: rgba(255, 255, 255, 0.14);
+  --ssui-bg: #060708;
+  --ssui-chrome: rgba(6, 7, 8, 0.84);
+  --ssui-card: #0b0c0e;
+  --ssui-inner: #101215;
+  --ssui-row: #0b0c0e;
+  --ssui-row-hover: #101215;
+  --ssui-well: rgba(255, 255, 255, 0.075);
+  --ssui-glass: #0b0c0e;
+  --ssui-glass-border: rgba(255, 255, 255, 0.14);
 
-  --ss-line-1: rgba(255, 255, 255, 0.08);
-  --ss-line-2: rgba(255, 255, 255, 0.14);
-  --ss-line-3: rgba(255, 255, 255, 0.24);
+  --ssui-line-1: rgba(255, 255, 255, 0.08);
+  --ssui-line-2: rgba(255, 255, 255, 0.14);
+  --ssui-line-3: rgba(255, 255, 255, 0.24);
 
   /* Crisp flat monochrome-steel drafting lines + SaveSlot amber anchor ticks */
-  --ss-eng-g0: rgba(164, 184, 210, 0);
-  --ss-eng-g1: rgba(164, 184, 210, 0.28);
-  --ss-eng-g2: rgba(164, 184, 210, 0.15);
-  --ss-eng-g3: rgba(164, 184, 210, 0.08);
-  --ss-eng-tk: rgba(242, 179, 61, 0.85);
-  --ss-eng-wash: rgba(164, 184, 210, 0.05);
+  --ssui-eng-g0: rgba(164, 184, 210, 0);
+  --ssui-eng-g1: rgba(164, 184, 210, 0.28);
+  --ssui-eng-g2: rgba(164, 184, 210, 0.15);
+  --ssui-eng-g3: rgba(164, 184, 210, 0.08);
+  --ssui-eng-tk: rgba(242, 179, 61, 0.85);
+  --ssui-eng-wash: rgba(164, 184, 210, 0.05);
 
-  --ss-card-shadow: none;
-  --ss-card-border: 1px solid var(--ss-line-2);
-  --ss-inner-border: inset 0 0 0 1px var(--ss-line-1);
-  --ss-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--ss-line-2);
+  --ssui-card-shadow: none;
+  --ssui-card-border: 1px solid var(--ssui-line-2);
+  --ssui-inner-border: inset 0 0 0 1px var(--ssui-line-1);
+  --ssui-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--ssui-line-2);
 
-  --ss-ink: #f2f2ee;
-  --ss-ink-2: #c8cbd2;
-  --ss-ink-3: #9da2ae;
-  --ss-ink-4: #878d99;
+  --ssui-ink: #f2f2ee;
+  --ssui-ink-2: #c8cbd2;
+  --ssui-ink-3: #9da2ae;
+  --ssui-ink-4: #878d99;
 
-  --ss-blue: #ecece7;
-  --ss-blue-soft: rgba(236, 236, 231, 0.09);
-  --ss-violet: #8a96a8;
-  --ss-violet-soft: rgba(138, 150, 168, 0.12);
-  --ss-mint: #5eb894;
-  --ss-mint-soft: rgba(94, 184, 148, 0.12);
-  --ss-orange: #e28362;
-  --ss-orange-soft: rgba(226, 131, 98, 0.12);
-  --ss-cyan: #67b2bf;
-  --ss-rose: #d6857e;
-  --ss-other: #2c3038;
-  --ss-amber: #f2b33d;
-  --ss-amber-ink: #f2b33d;
+  --ssui-blue: #ecece7;
+  --ssui-blue-soft: rgba(236, 236, 231, 0.09);
+  --ssui-violet: #8a96a8;
+  --ssui-violet-soft: rgba(138, 150, 168, 0.12);
+  --ssui-mint: #5eb894;
+  --ssui-mint-soft: rgba(94, 184, 148, 0.12);
+  --ssui-orange: #e28362;
+  --ssui-orange-soft: rgba(226, 131, 98, 0.12);
+  --ssui-cyan: #67b2bf;
+  --ssui-rose: #d6857e;
+  --ssui-other: #2c3038;
+  --ssui-amber: #f2b33d;
+  --ssui-amber-ink: #f2b33d;
 
-  --ss-good: #52c794;
-  --ss-good-bg: rgba(82, 199, 148, 0.12);
-  --ss-bad: #eb7369;
-  --ss-bad-bg: rgba(235, 115, 105, 0.12);
-  --ss-warn: #f2b33d;
-  --ss-warn-bg: rgba(242, 179, 61, 0.13);
-  --ss-flat: #9da2ae;
-  --ss-flat-bg: rgba(255, 255, 255, 0.06);
+  --ssui-good: #52c794;
+  --ssui-good-bg: rgba(82, 199, 148, 0.12);
+  --ssui-bad: #eb7369;
+  --ssui-bad-bg: rgba(235, 115, 105, 0.12);
+  --ssui-warn: #f2b33d;
+  --ssui-warn-bg: rgba(242, 179, 61, 0.13);
+  --ssui-flat: #9da2ae;
+  --ssui-flat-bg: rgba(255, 255, 255, 0.06);
 
-  --ss-lamp-ok: #52c794;
-  --ss-lamp-inf: #a699eb;
-  --ss-lamp-unk: #8a96a8;
-  --ss-lamp-warn: #f2b33d;
-  --ss-lamp-bad: #eb7369;
+  --ssui-lamp-ok: #52c794;
+  --ssui-lamp-inf: #a699eb;
+  --ssui-lamp-unk: #8a96a8;
+  --ssui-lamp-warn: #f2b33d;
+  --ssui-lamp-bad: #eb7369;
 }

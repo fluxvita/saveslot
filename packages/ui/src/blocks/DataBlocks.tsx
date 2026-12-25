@@ -661,8 +661,8 @@ export function CalendarBlockView({
       className="ss-cal-outer"
       style={
         {
-          "--ss-cal-cell-h": `${cellPx}px`,
-          "--ss-cal-gap": `${gapPx}px`,
+          "--ssui-cal-cell-h": `${cellPx}px`,
+          "--ssui-cal-gap": `${gapPx}px`,
         } as CSSProperties
       }
     >
@@ -760,7 +760,7 @@ export function BoardBlockView({
         className="ss-board-cols"
         style={
           {
-            "--ss-board-cols": Math.max(1, Math.min(groups.length, 5)),
+            "--ssui-board-cols": Math.max(1, Math.min(groups.length, 5)),
           } as CSSProperties
         }
       >

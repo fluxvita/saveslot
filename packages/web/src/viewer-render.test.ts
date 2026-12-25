@@ -90,7 +90,7 @@ function parseThemeVars(css: string, blockRe: RegExp): Record<string, string> {
   const match = blockRe.exec(css);
   if (match?.[1] === undefined) return {};
   const out: Record<string, string> = {};
-  for (const m of match[1].matchAll(/(--ss-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+  for (const m of match[1].matchAll(/(--ssui-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
     const k = m[1];
     const v = m[2];
     if (k !== undefined && v !== undefined) out[k] = v.trim();
@@ -936,24 +936,24 @@ describe("WCAG AA small-text contrast tokens (>= 4.5:1)", () => {
   const darkVars = parseThemeVars(tokensCss, /\[data-theme="dark"\]\s*\{([\s\S]*?)\}/);
 
   const textTokenKeys = [
-    "--ss-ink",
-    "--ss-ink-2",
-    "--ss-ink-3",
-    "--ss-ink-4",
-    "--ss-flat",
-    "--ss-good",
-    "--ss-bad",
-    "--ss-warn",
-    "--ss-amber-ink",
+    "--ssui-ink",
+    "--ssui-ink-2",
+    "--ssui-ink-3",
+    "--ssui-ink-4",
+    "--ssui-flat",
+    "--ssui-good",
+    "--ssui-bad",
+    "--ssui-warn",
+    "--ssui-amber-ink",
   ] as const;
 
   it("keeps all light-theme small text tokens >= 4.5:1 across paper, row, mist, well, and badge surfaces", () => {
     const surfaces: Record<string, [number, number, number]> = {
-      card: parseHex(lightVars["--ss-card"] ?? "#ffffff"),
-      bg: parseHex(lightVars["--ss-bg"] ?? "#fafaf8"),
-      inner: parseHex(lightVars["--ss-inner"] ?? "#f8f7f5"),
-      row: parseHex(lightVars["--ss-row"] ?? "#f6f5f2"),
-      rowHover: parseHex(lightVars["--ss-row-hover"] ?? "#f3f2ee"),
+      card: parseHex(lightVars["--ssui-card"] ?? "#ffffff"),
+      bg: parseHex(lightVars["--ssui-bg"] ?? "#fafaf8"),
+      inner: parseHex(lightVars["--ssui-inner"] ?? "#f8f7f5"),
+      row: parseHex(lightVars["--ssui-row"] ?? "#f6f5f2"),
+      rowHover: parseHex(lightVars["--ssui-row-hover"] ?? "#f3f2ee"),
       peachMist: blend([251, 206, 174], 0.54, parseHex("#fcfaf7")),
       skyMist: blend([188, 218, 246], 0.5, parseHex("#fcfaf7")),
       wellOnRow: blend([22, 26, 43], 0.065, parseHex("#f6f5f2")),
@@ -984,10 +984,10 @@ describe("WCAG AA small-text contrast tokens (>= 4.5:1)", () => {
 
   it("keeps all dark-theme small text tokens >= 4.5:1 across ink-black, card, inner, mist, well, and badge surfaces", () => {
     const surfaces: Record<string, [number, number, number]> = {
-      bg: parseHex(darkVars["--ss-bg"] ?? "#060708"),
-      card: parseHex(darkVars["--ss-card"] ?? "#0b0c0e"),
-      inner: parseHex(darkVars["--ss-inner"] ?? "#101215"),
-      rowHover: parseHex(darkVars["--ss-row-hover"] ?? "#101215"),
+      bg: parseHex(darkVars["--ssui-bg"] ?? "#060708"),
+      card: parseHex(darkVars["--ssui-card"] ?? "#0b0c0e"),
+      inner: parseHex(darkVars["--ssui-inner"] ?? "#101215"),
+      rowHover: parseHex(darkVars["--ssui-row-hover"] ?? "#101215"),
       hoverRow: blend([255, 255, 255], 0.05, parseHex("#0b0c0e")),
       wellOnCard: blend([255, 255, 255], 0.075, parseHex("#0b0c0e")),
       steelMist: blend([92, 126, 174], 0.14, parseHex("#08090b")),
