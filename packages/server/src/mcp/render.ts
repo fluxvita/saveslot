@@ -3808,7 +3808,7 @@ function skills(r: R): Line[] {
  * names and moments too (they are not the service's), its field types excepted (the contract's
  * codes).
  */
-function channels(r: R): Line[] {
+function channels(r: R, _now: Date, who?: RenderFor): Line[] {
   need(Array.isArray(r["channels"]) || Array.isArray(r["tables"]));
   const text = (x: unknown): Part => untrusted(String(x ?? ""));
   if (Array.isArray(r["channels"])) {
@@ -3881,7 +3881,11 @@ function channels(r: R): Line[] {
       const g = obj(x);
       out.push(
         g["newer"] === true
-          ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link and submit the document with slot_change`
+          ? // slot_change is named only to a credential that has it (05 §9.1): to another, the
+            // step is the user's or another connection's, through a draft.
+            who?.schema === true
+            ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link and submit the document with slot_change`
+            : t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link in a draft`
           : t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)}`,
       );
     }

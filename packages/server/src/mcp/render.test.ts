@@ -877,6 +877,15 @@ describe("what 05 §6 asks for", () => {
     );
     expect(tables).toMatch(
       new RegExp(
+        `^  already linked as health.sleep at structure version ${B}1${E}; the channel's is newer: to take it, write "refresh": true in its link in a draft$`,
+        "m",
+      ),
+    );
+    // To a credential with slot_change, the tool that takes the draft is named.
+    const s = ALL["channels_tables"];
+    if (s === undefined) throw new Error("channels_tables");
+    expect(renderResult(s.tool, s.result, new Date(), { scoped: false, schema: true })).toMatch(
+      new RegExp(
         `^  already linked as health.sleep at structure version ${B}1${E}; the channel's is newer: to take it, write "refresh": true in its link and submit the document with slot_change$`,
         "m",
       ),
