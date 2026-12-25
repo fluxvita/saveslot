@@ -852,6 +852,161 @@ describe("artifact.get with evaluate and check", () => {
   );
 });
 
+describe("artifact.get: the summary's health when the call itself concludes one (04-contract §18)", () => {
+  const BROKEN = {
+    ...SPEND,
+    queries: { ...SPEND.queries, daily: { sql: "SELECT day, amount AS total FROM nowhere" } },
+  };
+  let n = 0;
+  /** An Artifact with `stored` as its stored health, whatever its queries give. */
+  const kept = async (stored: "ok" | "broken", spec: unknown = SPEND, rev = 1) => {
+    const id = `ar_${"S".repeat(13)}${String(++n).padStart(3, "0")}`;
+    await put(id, money, spec, { health: stored, rev });
+    return id;
+  };
+  const get = async (params: Record<string, unknown>, o: Loose = {}) =>
+    (await artifactGet(call(params, o))) as Record<string, Loose>;
+  const stored = async (id: string) => (await get({ artifact: id }))["artifact"].health;
+
+  it.each([
+    ["check", { check: true }],
+    ["evaluate at the defaults", { evaluate: true }],
+    ["evaluate and check", { evaluate: true, check: true }],
+    [
+      "evaluate with other parameters, and check",
+      {
+        evaluate: true,
+        check: true,
+        params: { period: { preset: "today" } },
+      },
+    ],
+    ["check beside an older revision", { rev: 1, evaluate: true, check: true }],
+  ])(
+    "%s: the health concluded, not the one stored before",
+    async (_what, asked) => {
+      for (const [before, spec, after] of [
+        ["broken", SPEND, "ok"],
+        ["ok", BROKEN, "broken"],
+      ] as const) {
+        const id = await kept(before, spec, 2);
+        const r = await get({ artifact: id, ...asked });
+        expect(r["artifact"].health).toBe(after);
+        if ("check" in asked) expect(r["health"]).toBe(after);
+        expect(await stored(id)).toBe(after);
+      }
+    },
+    T,
+  );
+
+  it.each([
+    ["neither", {}],
+    [
+      "evaluate with other parameters",
+      {
+        evaluate: true,
+        params: { period: { preset: "today" } },
+      },
+    ],
+    ["evaluate of an older revision", { rev: 1, evaluate: true }],
+  ])(
+    "%s: nothing concluded, the stored health",
+    async (_what, asked) => {
+      const id = await kept("broken", SPEND, 2);
+      expect((await get({ artifact: id, ...asked }))["artifact"].health).toBe("broken");
+      expect(await stored(id)).toBe("broken");
+    },
+    T,
+  );
+
+  it(
+    "the budget runs out: the stored health; with evaluate done and the check cut, the evaluation's",
+    async () => {
+      // A query skipped counts as a problem in the check's own answer, and concludes nothing.
+      for (const asked of [{ check: true }, { evaluate: true }, { evaluate: true, check: true }]) {
+        const cut = await kept("ok");
+        // The deadline, the first query, and past the deadline; the second time for a check that
+        // follows an evaluation, whose budget is its own.
+        const times = [0, 0, 6_000, 6_000, 6_000];
+        const r = await get({ artifact: cut, ...asked }, { clock: () => times.shift() ?? 12_000 });
+        if ("evaluate" in asked)
+          expect(
+            Object.values(r["evaluation"].queries as Loose).some(
+              (q) => (q as Loose).status !== "ok",
+            ),
+          ).toBe(true);
+        if ("check" in asked) expect(r["health"]).toBe("broken");
+        expect(r["artifact"].health).toBe("ok");
+        expect(await stored(cut)).toBe("ok");
+      }
+      const both = await kept("broken");
+      // The evaluation reads the clock three times (its deadline, two queries), then the check.
+      const later = [0, 0, 0, 0, 0, 6_000];
+      const b = await get(
+        { artifact: both, evaluate: true, check: true },
+        { clock: () => later.shift() ?? 6_000 },
+      );
+      expect(b["evaluation"].queries.daily.status).toBe("ok");
+      expect(b["artifact"].health).toBe("ok");
+      expect(b["health"]).toBe("broken");
+      expect((b["problems"] as Loose[]).map((x) => x["code"])).toContain("trial_budget_exceeded");
+      expect(await stored(both)).toBe("ok");
+    },
+    T,
+  );
+
+  it(
+    "concluded but not written (the write failed, or an update came first): still the conclusion on the revision shown",
+    async () => {
+      /** The store, `f` run in place of the call's first write. */
+      const instead = (f: (go: () => unknown) => Promise<unknown>) => {
+        const tenant = served();
+        const store = new Proxy(t.store, {
+          get(target, prop) {
+            const v = Reflect.get(target, prop, target);
+            if (prop === "write")
+              return (g: never) => f(() => (v as (g: never) => unknown).call(target, g));
+            return typeof v === "function" ? v.bind(target) : v;
+          },
+        });
+        return { tenant: { ...tenant, store } };
+      };
+      const lost = await kept("broken");
+      const r = await get(
+        { artifact: lost, check: true },
+        instead(async () => {
+          throw Object.assign(new Error("injected"), { code: "57P01" });
+        }),
+      );
+      expect([r["artifact"].health, r["health"]]).toEqual(["ok", "ok"]);
+      expect(await stored(lost)).toBe("broken");
+      const moved = await kept("broken");
+      const m = await get(
+        { artifact: moved, check: true },
+        instead(async (go) => {
+          await t.store.write((tx) =>
+            withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+              await a.query(
+                `INSERT INTO ${S}.artifact_revisions VALUES ($1, 2, $2, NULL, $3, $4, NULL)`,
+                [moved, JSON.stringify({ ...SPEND, title: "Changed meanwhile" }), t.user, NOW],
+              );
+              await a.query(`UPDATE ${S}.artifacts SET rev = 2 WHERE id = $1`, [moved]);
+            }),
+          );
+          return go();
+        }),
+      );
+      expect(m["artifact"]).toMatchObject({ rev: 1, title: SPEND.title, health: "ok" });
+      expect([(m["spec"] as Loose)["title"], m["health"]]).toEqual([SPEND.title, "ok"]);
+      expect((await get({ artifact: moved }))["artifact"]).toMatchObject({
+        rev: 2,
+        title: "Changed meanwhile",
+        health: "broken",
+      });
+    },
+    T,
+  );
+});
+
 describe("the owner's etag follows the log only when the result does", () => {
   // Later the same day in the slot's zone (Asia/Shanghai): 2026-12-13 10:00.
   const LATER = "2026-12-13T02:00:00.000Z";
