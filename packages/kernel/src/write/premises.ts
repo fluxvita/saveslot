@@ -176,17 +176,113 @@ async function targetOf(
   return id;
 }
 
+type OpPremises = readonly {
+  readonly index: number;
+  readonly premises?: readonly NormalizedPremise[];
+}[];
+
+/** Whether a premise of the request takes its version by the fallback. */
+export const premisesByFallback = (ops: OpPremises): boolean =>
+  ops.some((o) => o.premises?.some((p) => p.ver === undefined && p.target.kind !== "name"));
+
+/** The versions the request gives its premises, for its request key. In request order. */
+export const givenPremiseVers = (ops: OpPremises): string[] =>
+  ops.flatMap((o) =>
+    (o.premises ?? []).flatMap((p, j) =>
+      p.ver !== undefined ? [`${o.index}/${j}:v${p.ver.op}.${p.ver.restoreCount}`] : [],
+    ),
+  );
+
 /**
- * The version each premise of the request rests on, for its request key (04-contract §14 «Exception one»):
- * given, or what the fallback gives now. In request order. One that cannot be resolved yet (no such
- * target, a key several entities hold, no fallback) is left out. Mostly the request is then refused
- * at step 5; not when an earlier op of the request makes it resolvable (creates the entity, or
- * revokes one of the key's holders): sent again, the request then has another key and is written
- * twice (#1511).
+ * Whether the premises operation `hit` (the same content under the same request key) took by the
+ * fallback stand as it saw or left them, so that this request is that one sent again (04-contract
+ * §14 «Exception one»). A premise stands when its target is the one recorded, and the version the
+ * fallback gives now is the one recorded, or is `hit` itself. `hit` itself, once read,
+ * does not when another write had changed the premise before `hit` unseen: the caller has read that
+ * change since. When the premise locates another target now, or none, it stands while neither has
+ * changed since `hit`: what changed the target was `hit`. So it is
+ * with a key two entities hold, when `hit` took the value of the one, or gave the other one again.
+ * Located none because several hold the key, each of them counts as a target of now.
+ */
+export async function premisesStand(
+  tx: ReadTx,
+  hit: OpNumber,
+  ops: OpPremises,
+  tableOf: (id: TableId) => CompiledBaseTable | undefined,
+  fallback: (
+    target: string,
+    verTable: string,
+  ) => Promise<
+    { readonly found: number; readonly restoreCount: number; readonly read: boolean } | undefined
+  >,
+  current: Pick<RestorePoint, "restoreCount" | "point">,
+): Promise<boolean> {
+  const blocks = await tx.query<{ path: string; body: string }>(
+    `SELECT path, body FROM log_content
+     WHERE seq = $1 AND path LIKE 'ops/%/premises/%' AND body IS NOT NULL`,
+    [hit],
+  );
+  const recorded = new Map(
+    blocks.rows.map((x) => [
+      x.path,
+      JSON.parse(x.body) as {
+        row?: string;
+        entity?: string;
+        ver: { op: number; restore_count: number };
+        since?: number;
+      },
+    ]),
+  );
+  for (const o of ops) {
+    for (const [j, p] of (o.premises ?? []).entries()) {
+      if (p.ver !== undefined || p.target.kind === "name") continue;
+      const t = tableOf(p.table);
+      if (t === undefined) return false;
+      const was = recorded.get(`ops/${o.index}/premises/${j}`);
+      const then = was?.row ?? was?.entity;
+      const found = await targetOf(tx, p, t, "");
+      const now = typeof found === "string" ? found : undefined;
+      if (now !== undefined && now === then) {
+        const f = await fallback(now, verTableOf(t));
+        if (f === undefined || was === undefined) return false;
+        // The same version: given alike, or under two counts and each still its own operation
+        // (04-contract §15). Versions older than that all read at the restore point, different ones
+        // too: not told apart, so not taken for the same.
+        const seen = seenOfVer({ op: f.found, restoreCount: f.restoreCount }, current);
+        const saw = seenOfVer({ op: was.ver.op, restoreCount: was.ver.restore_count }, current);
+        if (f.found === was.ver.op)
+          if (f.restoreCount === was.ver.restore_count || (seen?.own && saw?.own)) continue;
+        // The caller's own write is of this timeline whatever its count.
+        const isHit = f.found === hit && (!f.read || seen?.own === true);
+        const unseen = was.since !== undefined && was.since !== hit;
+        if (!isHit || (f.read && unseen)) return false;
+        continue;
+      }
+      // Several hold the key now: each counts, a change to any of them may be what made it so.
+      const held =
+        typeof found === "string"
+          ? []
+          : ((found.detail?.["entities"] as string[] | undefined) ?? []);
+      for (const id of new Set([then, now, ...held])) {
+        if (id === undefined) continue;
+        const versions = await rowVersions(tx, verTableOf(t), id);
+        const stretches = await stretchesOf(tx, t.id, id);
+        if (await rowChangedAfter(tx, t.id, id, versions, stretches, hit)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * The version each premise rests on, as request keys had it up to 0.6.0: given, or what the
+ * fallback gives now. Used to find a write recorded by such a version within the key's window
+ * (04-contract §14 «Exception one»); to be dropped in 0.7.0. One that cannot be resolved (no such
+ * target, no fallback) is left out. In request order.
  */
 export async function premiseVersForKey(
   tx: ReadTx,
-  ops: readonly { readonly index: number; readonly premises?: readonly NormalizedPremise[] }[],
+  ops: OpPremises,
   tableOf: (id: TableId) => CompiledBaseTable | undefined,
   fallback: (
     target: string,

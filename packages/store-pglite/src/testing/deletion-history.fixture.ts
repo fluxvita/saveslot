@@ -184,6 +184,13 @@ export class DeletionHistory {
         [`%${text}%`],
       )
     )[0]?.source_id as string;
+    return this.privacySource(source, store);
+  }
+  /** The source `source` confirmed for deletion on `store`, as `privacy`. */
+  async privacySource(
+    source: string,
+    store = this.store,
+  ): Promise<{ id: string; error?: unknown }> {
     const { binding } = await previewDeletion(this.store, { sources: [source] });
     const handle = `dc_${++this.#handles}`;
     return confirmDeletion(store, this.anchor, this.ctx(), { binding, handle }).then(
