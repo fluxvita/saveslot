@@ -1,5 +1,17 @@
 # @fluxvita/saveslot-artifact
 
+## 0.6.0
+
+### Patch Changes
+
+- Updated dependencies [4a6bd37]
+- Updated dependencies [1398447]
+- Updated dependencies [9c83dae]
+- Updated dependencies [1390a00]
+- Updated dependencies [2471c46]
+- Updated dependencies [d528f56]
+  - @fluxvita/saveslot-contract-core@0.6.0
+
 ## 0.6.0-rc.0
 
 ### Patch Changes

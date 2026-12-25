@@ -1,5 +1,100 @@
 # @fluxvita/saveslot-daemon
 
+## 0.6.0
+
+### Minor Changes
+
+- 5a522f9: In server mode, a tenant whose application-layer schema was made with the first layer of isolation alone is moved to the second at an opening once the application-layer role can be used: when a deployer adds the role (or saveslot's role gets `CREATEROLE`) after the tenant's schema was made. The schema and its tables are given to the role in the opening's transaction, before the tenant serves, and saveslot's own role is left with no privilege on them, as for a schema made with the role. No step by hand is needed any longer. A move that waits more than two seconds for a lock (another process's read holding a table) or fails otherwise is undone: the tenant keeps the first layer, its Artifacts are served as before, and the next opening tries again. The service log's `app_storage_layer` says `moved` for a tenant moved, and `could` with `not_moved`, why, for one that was not; it no longer has `message`, which said how to do it by hand. A read that began just before another process moved the tenant is answered `unavailable` (`busy`), and succeeds when tried again. **This changes what backups need**: a tenant with the second layer cannot be dumped or restored as saveslot's own role, as its `saveslot_app` schema belongs to the application-layer role. Where the role can already be used, tenants still at the first layer are moved when this version first opens them, so check which role takes the backups before upgrading; where there is no role yet, change backups before adding it (the self-hosting guide, section 5, says how).
+- 743f942: **The read audit gives each connection's latest reads in one call.** `reads.list` takes `per_connection` (1 to 50): of the reads the other filters keep, each connection's latest n, and the user session's own latest n as one more reader, all newest first. Until now this took one call per connection, so that one busy agent did not push the others out of a page. It is not paged: with `limit` or `cursor` it is `invalid_argument` (`mutually_exclusive`), outside 1 to 50 `invalid_argument` (`malformed`); the result has no `next_cursor`, and `total` is the number of reads given. Over HTTP it is `GET /v1/reads?per_connection=n`; on the command line, `saveslot reads --per-connection n`.
+- 6a3285d: The outer layer of carrying out a whole slot's deletion: `saveslot slot delete <slot>` shows the slot's deletion preview and asks for the slot's name to confirm it, `--now` with no grace period (`immediate`), `--preview` for the preview and its handle only; `saveslot deletion apply <dc_…>` asks for the slot's name for a whole slot's handle and takes `--now`; the receipt says whether it was deleted and executed, or confirmed with its execution left to due execution. `GET /v1/deletions/overdue` (`deletions.overdue`, the user session's, read without a read record) gives the deletions overdue for physical erasure, either kind, and `saveslot status` and `saveslot doctor` show them with the home's user session, each its kind, its ID, its due time and how long past it, with no slot name; `/health`, which any caller may read, says nothing of them. The client has `deletions.overdue()`. `saveslot deletion apply <dc_…> --now` with a privacy deletion's handle is refused before asking.
+- 591bc7f: A whole slot can be deleted with everything recorded of it. `saveslot slot delete <slot>` shows what goes and asks for the slot's name; the deletion can be cancelled within its grace period (`saveslot deletion cancel`), or carried out at once with `--now`; `saveslot deletion list` and `saveslot deletion status` show whole-slot deletions, and `saveslot status` and `saveslot doctor` show deletions overdue for physical erasure. Over HTTP: `deletion_preview` with `kind: "slot"`, for any caller with `saveslot.delete`; and, for user sessions only, `delete` of its handle (with `immediate`), `slots.cancel_deletion`, `slots.list_deletions`, `slots.deletion_status` and `deletions.overdue`. Over MCP, `deletion_preview` takes `slot_id` to preview a whole slot's deletion; only the user confirms it. The deletion register keeps whole-slot entries, a restore makes such deletions up in the log, and an import takes them. Tenants write whole-slot deletions only at storage format 8.
+  
+  Read records written before 0.6.0 of a `pending` list or of `sources`, when a whole slot is deleted, stay, with the parts of that slot taken out: they hold no content of the slot; `task` is a label the caller gave itself and stays as it was. A restricted SQL read that also read other slots keeps its structural fingerprint as it was: it still holds the opaque IDs of the deleted slot and its tables, no names and no content (07-scope-v1 §7).
+  
+  An export that holds a whole slot's deletion, whether pending, cancelled or carried out, says event format 4 in its manifest, so 0.4 and 0.5 refuse to import it, as written by a newer version, and the home it was to go into stays empty.
+  
+  A connection's slot range changed while one of its slots is being deleted takes that slot out for good: it no longer comes back when the deletion is cancelled. `saveslot connection slots` with a list of slots sends it also when it is the range as listed.
+- a5bb2e7: Server mode: an operator can delete a whole tenant, with `saveslot server tenant delete` (`--tenant`, `--user` or `--subject`; `--preview`, `--grace`, `--yes`, `--database-missing`, `--cancel`, `--status`, `--list`). A deletion freezes the tenant at once: its sign-ins, connections and tokens are refused as a disabled account, a new tenant is not made for its owner, and nothing of it runs in the background; it can be withdrawn until it is due (`SAVESLOT_TENANT_DELETION_GRACE`, 7 days by default, 0 to 21 days). Once due, each server process's scan carries it out in steps that can be taken up again after a crash: the tenant's credentials, its databases (no `FORCE`), the instance's clean-up step (`CHECKPOINT`, `pg_switch_wal()`; what the database role lacks for it is recorded), then its directory row and its account. A deletion whose freeze the tenant's database no longer records, or whose database is gone, is not carried out but left waiting for the operator (`unconfirmed`). The databases are dropped only on the server they were on when the deletion passed its point of no return, also after a restart: with the cell on another server it waits (`other_server`), until the address is put back or the operator declares the former server gone (`--database-missing` again), after which it looks for the tenant's databases on the server in use, drops them there when they are the ones that moved along, and waits (`databases_unrecognized`) when it cannot tell; `identity_unreadable`, until the database role may read the server's system identifier again. The server log gains `tenant_deleted`, `tenant_deletion_overdue`, `tenant_deletion_unconfirmed`, `tenant_deletion_waiting`, `tenant_deletion_failed` and `tenant_deletion_scan_failed`; the command itself writes `tenant_deletion_started`, `tenant_deletion_withdrawn` and `tenant_deletion_declared_missing` on its standard error, to be kept by the deployment. A frozen tenant opened for a revocation carries out nothing on opening; the first use after a withdrawal opens it again (`tenant_reopened` with `why` `withdrawn`). `server user list` shows a deletion's state after the tenant ID.
+  
+  0.6.0 is a stop-all upgrade in server mode: stop every server process, back up the control database and the tenants' databases, then start the new version. Its reason is the control database going from format 5 to 6; each tenant's storage also goes from format 7 to 8 (with `activity`), as it is opened. After it has run, 0.5 refuses to start on the control database and to open an upgraded tenant's storage, so going back to 0.5 means putting back the backups taken before the upgrade. The control database's format 6 gains the tenant directory's deletion columns, the tenant states `deleting`, `purging` and `unconfirmed`, and the tables `deleted_tenants` and `tenant_deletion_keys` (empty: only the operator interface, not provided yet, writes it). `SAVESLOT_TENANT_DELETION_GRACE` joins the settings every process of a deployment must have the same. Each server process counts three more fixed connections (one on which creating a tenant holds its lock, two to carry a deletion out): the connection budget is now `SAVESLOT_TENANT_CONNECTIONS` × processes + 9 × processes + imports at the same time × 3.
+  
+  `server restore` refuses a tenant that was deleted or whose deletion is in progress, and clears a freeze its backup brings back.
+
+### Patch Changes
+
+- ba1826e: Cancelling a deletion no longer fails with an internal error when, on the same entity of a state table, another pending deletion took a revoke away and an earlier one had moved the revoke's end. Before, the deletion could not be cancelled and was carried out when its 24 hours were over, with the content the user wanted back.
+- 3ca7051: Once a deletion is carried out, the days its write stated are no longer left in the log, and so in exports, by another deletion of the same entity confirmed before it. It happened on tables that hold a state over time, in two cases: on a table with no required field; and, on any of them, where a write with no end given had stopped at the deleted write's first day. No words and no values were left, only days. This holds for deletions confirmed from this version on: what a deletion confirmed by an earlier version recorded stays as it is, so days already left there stay, and those of a write deleted later can stay there too.
+- 64a1b65: In local mode, a service killed, or a machine that lost power, in the first moments of a start could leave an empty `postmaster.pid` in the data directory, and no start succeeded after that (`the saveslot service did not start (internal)`). No data was lost. The service now removes this file when it is empty, before the database starts and with the data directory's lock held, and records `empty_lock_file_removed` in its log. A file with content is not touched.
+- 849dd87: The request handlers now read a request's path and query the way the listener reads its target. A path that begins `//` stays a path, and what follows it is never read as a host. On the local socket, a request such as `//anything/v1/catalog` used to be served as `/v1/catalog`; it is now not found, as it already was on the HTTP listeners.
+- a965312: `saveslot server restore`, run again after it stopped partway and then refused, no longer says that nothing was changed: it says that the restore has begun and is not finished, that the tenant does not serve until it is, and what to do next. The exit code is 5 as before.
+- d1ef340: Restoring a backup after a crash no longer deletes a sentence nobody deleted, or stops halfway with `positions_not_cleared`, where two backups have different sentences under one `seq`. The deletion register records the ID of each deleted sentence and a restore goes by it; a restore numbers on from the largest `seq` the register names; and the high-water mark is advanced after each deletion is confirmed, cancelled or carried out. A deletion an earlier version registered, found in a restored backup by its `seq` alone, is not carried out at once: its content is hidden, and it can be cancelled for 24 hours.
+- ffb8d2e: `saveslot server restore` lists a whole slot's deletion it made up as `pi_… (whole slot sl_…)`, with when it is due again and how to cancel it, a backup older than the slot, and the privacy deletions carried out with it. A tenant that does not open for its deletion registry names each deletion's kind in the service log, and a whole slot's deletion's slot by ID there and in server mode's refusal: in local mode's log, an entry of `deletions` is now `pi_…:<registry>/<log>:privacy` or `pi_…:<registry>/<log>:slot:sl_…`, where it ended after the two states. `saveslot import` refused for a deletion's placeholders without their content gives a next step with the deletion's confirmation.
+- 7e8ddf4: In local mode, when the backup made before a storage format upgrade could not be made, `saveslot start` said that this version cannot upgrade the store. It now says that the backup was not made, that nothing was upgraded and the data was not changed, why (not enough space, no permission, a symbolic link, or an earlier backup of other data, with its path, to be moved and not deleted), and to start again once that is dealt with. A backup that takes longer than a minute no longer makes `saveslot start` give up waiting, and `saveslot mcp` answers as during the rest of the upgrade meanwhile.
+- fda83d5: The viewer can link its brand to the page configured by `SAVESLOT_WEB_HOME_URL` and open an Artifact at its link on another origin. Artifact links can select declared choices and date presets through sign-in.
+- a13c406: On a self-hosted server with local accounts, the first sign-in to the web viewer no longer stops on the password page. The person was signed in, but some browsers, Chrome and Safari among them, blocked the way on to the viewer's origin, and the viewer had to be opened again. The login page now answers that sign-in with a page that moves on by itself, with a link for a browser that does not; its content security policy is as it was.
+- 4a88d0a: The web viewer's layout editor now sends only a JSON Patch, never the whole Spec. An edit that would need more than 50 operations is not saved: the editor says so and asks for the edit to be saved in parts. It writes only the members it knows and moves blocks with `move`, so keys a newer version saved on a block or on the Spec are kept. It edits only when the viewer and the service are the same minor version; otherwise it is read-only and says which two versions differ. To tell, `WebSession` (`GET /web/session`, `POST /web/session`) now gives the service's `version`, the same as `/ready` gives.
+- Updated dependencies [8e98aca]
+- Updated dependencies [2b37113]
+- Updated dependencies [36bb91e]
+- Updated dependencies [5a522f9]
+- Updated dependencies [c1ad751]
+- Updated dependencies [ec51059]
+- Updated dependencies [d2cac66]
+- Updated dependencies [8a60b26]
+- Updated dependencies [0824d6e]
+- Updated dependencies [ba1826e]
+- Updated dependencies [dc991f3]
+- Updated dependencies [765d384]
+- Updated dependencies [6a451c6]
+- Updated dependencies [4a2fe2f]
+- Updated dependencies [ba96502]
+- Updated dependencies [3ca7051]
+- Updated dependencies [1b37163]
+- Updated dependencies [bf5fe99]
+- Updated dependencies [36156ed]
+- Updated dependencies [3473ff6]
+- Updated dependencies [24afd87]
+- Updated dependencies [64a1b65]
+- Updated dependencies [3d896d8]
+- Updated dependencies [24dd25f]
+- Updated dependencies [849dd87]
+- Updated dependencies [485a7ba]
+- Updated dependencies [9d7a95a]
+- Updated dependencies [a820791]
+- Updated dependencies [e0b0069]
+- Updated dependencies [3fcf2c6]
+- Updated dependencies [9d6160c]
+- Updated dependencies [8027344]
+- Updated dependencies [49a981c]
+- Updated dependencies [64923e3]
+- Updated dependencies [7c69cb2]
+- Updated dependencies [47c379e]
+- Updated dependencies [743f942]
+- Updated dependencies [ea77697]
+- Updated dependencies [273fcf4]
+- Updated dependencies [a965312]
+- Updated dependencies [d1ef340]
+- Updated dependencies [9c83dae]
+- Updated dependencies [2dc58f9]
+- Updated dependencies [6a3285d]
+- Updated dependencies [1390a00]
+- Updated dependencies [2471c46]
+- Updated dependencies [ffb8d2e]
+- Updated dependencies [6c1ab3a]
+- Updated dependencies [6b42425]
+- Updated dependencies [fda83d5]
+- Updated dependencies [15d3c43]
+- Updated dependencies [caf3d80]
+- Updated dependencies [1d89965]
+- Updated dependencies [a13c406]
+- Updated dependencies [4a88d0a]
+- Updated dependencies [591bc7f]
+- Updated dependencies [a5bb2e7]
+  - @fluxvita/saveslot-service@0.6.0
+  - @fluxvita/saveslot-server@0.6.0
+  - @fluxvita/saveslot-store-pglite@0.6.0
+  - @fluxvita/saveslot-store-postgres@0.6.0
+
 ## 0.6.0-rc.0
 
 ### Minor Changes
