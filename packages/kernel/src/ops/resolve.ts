@@ -27,6 +27,7 @@ import {
 } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
 import { cancelDeletion } from "./deletion-cancel.ts";
+import type { RegistryRefusal } from "./deletion-registry.ts";
 import { keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
 import { migrationOfItem, migrationStanding, migrationStep } from "./migration-build.ts";
@@ -39,7 +40,7 @@ const LENGTH = { row: 26, entity: 26, source: 16, item: 16, partition: 16 } as c
  * What the host is told of a confirmation's migration, for its log (08-schema-migration «Failure and crash»:
  * the detail is in the service log).
  */
-export interface ResolveHooks {
+export interface ResolveHooks extends RegistryRefusal {
   /** The build right after the confirmation failed: what failed, IDs and the kind, no value. */
   readonly onMigrationFailed?: (migration: string, detail: string) => void;
   /**
@@ -173,7 +174,7 @@ async function resolveDeletion(
   store: TenantStore,
   ctx: OpsContext,
   req: NormalizedResolve,
-  { anchor, onHighWaterError }: ResolveHooks,
+  { anchor, onHighWaterError, onRegistryMismatch }: ResolveHooks,
 ): Promise<ResolveReceipt> {
   // Not visible: not_found before anything else (04-contract `resolve` step 1), so that what the
   // request carries tells nothing of a deletion the caller does not see.
@@ -210,6 +211,7 @@ async function resolveDeletion(
       id: req.id,
       request: req.requestKey,
       onHighWaterError,
+      onRegistryMismatch,
     },
   );
 }

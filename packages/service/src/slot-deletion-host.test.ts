@@ -229,6 +229,57 @@ describe('delete with immediate (03-deletion «Deleting a whole slot», "Immedia
   );
 });
 
+describe("a deletion refused for the register, the storage gone back under an open tenant", () => {
+  it(
+    "a confirmation's, a cancellation's of either kind: deletion_registry_mismatch logged, the deletion by ID, its states, its slot by ID",
+    async () => {
+      const slot = await slotId();
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      const refused = async (operation: Operation, body: object) => {
+        warned.length = 0;
+        const warn = (e: string, f: Readonly<Record<string, string>>) => {
+          if (e === "deletion_registry_mismatch") warned.push([e, f]);
+        };
+        await expect(run(operation, body, { warn })).rejects.toMatchObject({ code: "internal" });
+        return warned.map(([, f]) => f);
+      };
+      const executed = async (id: string) => {
+        const entry = (await anchor.read(TENANT)).deletions.find((e) => e.deletion === id);
+        if (entry === undefined) throw new Error("no entry");
+        await anchor.putDeletion(TENANT, { ...entry, state: "executed" });
+        return entry;
+      };
+
+      await run("write", {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "lunch was 45" }],
+        ops: [{ table: "rows", intent: "insert", set: { b: "lunch was 45" } }],
+      });
+      const source = (
+        await store.read((tx) => tx.query<{ source_id: string }>("SELECT source_id FROM sources"))
+      ).rows[0]?.source_id;
+      const some = await run("deletion_preview", { kind: "privacy", sources: [source] });
+      const p = (await run("delete", { confirm: some.confirm })).deletion.id as string;
+      const before = await executed(p);
+      expect(await refused("resolve", { id: p, decision: "cancel" })).toEqual([
+        { tenant: TENANT, deletions: `${p}:executed/pending:privacy` },
+      ]);
+      const whole = await run("deletion_preview", { kind: "slot", slot_id: slot });
+      expect(await refused("delete", { confirm: whole.confirm })).toEqual([
+        { tenant: TENANT, deletions: `${p}:executed/pending:privacy` },
+      ]);
+      await anchor.putDeletion(TENANT, before);
+
+      const w = (await run("delete", { confirm: whole.confirm })).deletion.id as string;
+      await executed(w);
+      expect(await refused("slots.cancel_deletion", { deletion: w })).toEqual([
+        { tenant: TENANT, deletions: `${w}:executed/pending:slot:${slot}` },
+      ]);
+    },
+    T,
+  );
+});
+
 describe("delete with immediate, its execution failing", () => {
   it(
     "deferred by an error: the error logged as internal with an incident (its name and code, never its text), the overdue line naming that incident",
