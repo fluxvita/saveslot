@@ -110,6 +110,7 @@ import {
   openTenant,
   readTail,
   reconcileDeletionRegistry,
+  repairSources,
   resumeMigrations,
   runDueDeletions,
   type StorageBackend,
@@ -290,6 +291,13 @@ export interface TenantPoolOptions {
    * pending, overdue, and is tried again): its ID and why. Standard error otherwise.
    */
   readonly onDeletionDeferred?: (tenant: TenantId, deletion: string, reason: string) => void;
+  /**
+   * Told when what a cancellation of an earlier release left on a row could not be put right on
+   * opening (03-deletion «Cancelling a deletion and the grace period»): the row's or entity's ID (empty: the
+   * looking itself failed) and an error's code, `differs` without one. The tenant serves all the
+   * same; the next opening tries again. Standard error otherwise.
+   */
+  readonly onRowNotRepaired?: (tenant: TenantId, row: string, code: string) => void;
   /**
    * The residue clean-up (02-architecture §7 «Physical erasure on time»): told after an execution of due
    * deletions by the scan that put tombstones (`afterDue`), and after every opening (`opened`: the
@@ -491,6 +499,10 @@ const reportRegistryToStderr = (tenant: TenantId, error: unknown): void => {
 
 const reportDeletionToStderr = (tenant: TenantId, deletion: string, reason: string): void => {
   console.error(`saveslot tenant pool: deletion_overdue for ${tenant}: ${deletion} ${reason}`);
+};
+
+const reportRowToStderr = (tenant: TenantId, row: string, code: string): void => {
+  console.error(`saveslot tenant pool: row_not_repaired for ${tenant}: ${row} ${code}`);
 };
 
 const reportScratchDiscardToStderr = (tenant: TenantId, error: unknown): void => {
@@ -1519,6 +1531,22 @@ export class TenantPool {
           "log_behind_deletion_registry",
           `the tenant does not serve: its deletion registry has what its log cannot have reached: ${what}`,
         );
+      }
+      // What cancellations of earlier releases left on rows, put right as in the local mode. Not in a
+      // frozen tenant: it is opened again if its deletion is withdrawn.
+      const rows = frozen
+        ? { failed: [] }
+        : await repairSources(store).catch((error: unknown) => ({ failed: [{ id: "", error }] }));
+      for (const f of rows.failed) {
+        try {
+          (this.options.onRowNotRepaired ?? reportRowToStderr)(
+            tenant,
+            f.id,
+            f.error === undefined ? "differs" : codeOf(f.error),
+          );
+        } catch {
+          // A report that fails is not the pool's failure.
+        }
       }
       // `openTenant` step 5: the deletions that fell due, carried out before the tenant serves, as
       // in the local mode. Each is checked again under the tenant's write lock, so another process

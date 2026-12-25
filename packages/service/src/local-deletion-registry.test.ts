@@ -18,6 +18,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { leaveRevoke, revokesLeft } from "./leftover-revoke.fixture.ts";
 import { type HomeLock, initLocalHome } from "./local-init.ts";
 import {
   closeLocalTenant,
@@ -235,6 +236,65 @@ describe("opening the local tenant reconciles the deletion registry with the log
       expect((await r.tenant.anchor.read(r.tenant.tenant)).deletions).toEqual([
         { ...entry, state: "executed" },
       ]);
+      await closeLocalTenant(r.tenant);
+    },
+    T,
+  );
+
+  it(
+    "a revoke a cancellation of an earlier release left: put right before the due deletions, and the row written to",
+    async () => {
+      const home = join(root, `h${++homes}`);
+      await initLocalHome({ home, backend, lock: noLock, now: NOW });
+      const t = await opened(home);
+      const { entity, pending } = await leaveRevoke(t, () => localUserContext(t, { now: NOW }));
+      expect(await revokesLeft(t.store)).toBeGreaterThan(0);
+      await closeLocalTenant(t);
+      const later = "2026-11-11T08:00:01.000Z";
+      const told: string[] = [];
+      const r = await openLocalTenant({
+        home,
+        backend,
+        now: () => later,
+        onRowNotRepaired: (row, code) => told.push(`${row} ${code}`),
+      });
+      if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);
+      expect(told).toEqual([]);
+      expect(r.executed.map((x) => x.id).sort()).toEqual([...pending].sort());
+      expect(await revokesLeft(r.tenant.store)).toBe(0);
+      const ctx = () => localUserContext(r.tenant, { now: later });
+      await write(r.tenant.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "after" }],
+        ops: [
+          { table: "plans", entity, intent: "update", valid_from: "2026-01-01", set: { x: "z" } },
+        ],
+      } as never);
+      await closeLocalTenant(r.tenant);
+    },
+    T,
+  );
+
+  it(
+    "a row that differs otherwise too: reported, and the tenant opens",
+    async () => {
+      const home = join(root, `h${++homes}`);
+      await initLocalHome({ home, backend, lock: noLock, now: NOW });
+      const t = await opened(home);
+      const { entity } = await leaveRevoke(t, () => localUserContext(t, { now: NOW }));
+      await t.store.write((tx) =>
+        tx.query("DELETE FROM base_sources WHERE field_id <> 'existence'"),
+      );
+      await closeLocalTenant(t);
+      const told: string[] = [];
+      const r = await openLocalTenant({
+        home,
+        backend,
+        now: () => NOW,
+        onRowNotRepaired: (row, code) => told.push(`${row} ${code}`),
+      });
+      if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);
+      expect(told).toEqual([`${entity} differs`]);
       await closeLocalTenant(r.tenant);
     },
     T,
