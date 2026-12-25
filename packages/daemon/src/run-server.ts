@@ -57,6 +57,7 @@ import {
   handleMcp,
   handleOAuth,
   hashedFiles,
+  keepIdleConnections,
   langOf,
   oauthTexts,
   originGuard,
@@ -1507,6 +1508,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         res.end();
       });
     });
+    keepIdleConnections(server);
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(config.listen.port, config.listen.host, () => {

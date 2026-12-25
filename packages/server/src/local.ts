@@ -9,6 +9,7 @@
 import { chmod } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { type Api, handleApi } from "./api.ts";
+import { keepIdleConnections } from "./idle-connections.ts";
 import { createMcpAdapter, handleMcp } from "./mcp/handler.ts";
 
 /** The body of `GET /health`: no paths, no user data. */
@@ -89,7 +90,12 @@ export async function listenLocal(o: {
   readonly api?: Api;
 }): Promise<LocalListener> {
   const mcp = createMcpAdapter({ version: () => o.health().version });
+  let stopping = false;
   const server: Server = createServer((req, res) => {
+    // Answered while it stops: its connection, idle from then on, is not waited for.
+    res.on("finish", () => {
+      if (stopping) setImmediate(() => server.closeIdleConnections());
+    });
     if (o.api !== undefined && handleApi(o.api, req, res)) return;
     if (o.api !== undefined && handleMcp(mcp, o.api, req, res)) return;
     // The path alone decides; a query string is not part of the route.
@@ -107,6 +113,7 @@ export async function listenLocal(o: {
     res.writeHead(404, { "content-length": 0 });
     res.end();
   });
+  keepIdleConnections(server);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(o.socketPath, () => {
@@ -117,6 +124,7 @@ export async function listenLocal(o: {
   await chmod(o.socketPath, 0o600);
   return {
     close: async () => {
+      stopping = true;
       await mcp.handler.close();
       await new Promise<void>((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
