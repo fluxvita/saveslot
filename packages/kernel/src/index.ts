@@ -3,7 +3,9 @@
 // The event format version an event belongs to (09-event-format §1.7), for export files outside.
 // The canonical JSON form (JCS) request keys are computed over (04-contract §14), for the service
 // layer's own operations (Artifacts).
+// The kind of a principal from its ID, for the outer layers.
 export {
+  byPrincipalKind,
   canonicalize,
   eventFormatVersion,
   hasSlotIdShape,
@@ -13,6 +15,7 @@ export {
   type KernelErrorCode,
   type KernelErrorDetail,
   type KernelErrorReason,
+  principalKind,
 } from "@fluxvita/saveslot-contract-core";
 export * from "./apply/index.ts";
 export * from "./audit/index.ts";

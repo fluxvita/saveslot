@@ -8,7 +8,7 @@ import type { LinkedProvider, LinkedResolution, LinkedResolveAnswer } from "../l
 import { linkedProviders, NO_LINKED_PROVIDERS } from "../linked/index.ts";
 import { unsupportedProvider } from "../linked/provider.fixture.ts";
 import { SchemaDraftError } from "./schema-common.ts";
-import { linksToResolve, resolveDraftLinks } from "./schema-linked.ts";
+import { callerOf, linksToResolve, resolveDraftLinks } from "./schema-linked.ts";
 
 const TENANT = `tn_${"7".repeat(26)}` as const;
 const USER = `u_${"1".repeat(26)}`;
@@ -35,6 +35,18 @@ const linked = (target: string, more: Record<string, unknown> = {}) => ({
   description: "nights",
   link: { provider: "channels", target },
   ...more,
+});
+
+describe("callerOf: who a provider is told asks (it gives a user session everything)", () => {
+  it.each([
+    [USER, "user"],
+    [`ci_${"1".repeat(26)}`, "connection"],
+    // Not the user: told as a connection, one of a kind this version does not know included.
+    [`mb_${"1".repeat(26)}`, "connection"],
+    ["system", "connection"],
+  ])("%s: %s", (actor, kind) => {
+    expect(callerOf(actor, { kind: "all" }).kind).toBe(kind);
+  });
 });
 
 describe("linksToResolve", () => {

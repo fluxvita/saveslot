@@ -11,10 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  appendImportEvent,
   confirmDeletion,
   createOpsContext,
   createTenant,
   type DeletionBinding,
+  importIntoStaging,
   pending,
   previewDeletion,
   query,
@@ -24,9 +26,11 @@ import {
   resolve,
   schemaDraft,
   write,
+  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bodyOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -736,6 +740,74 @@ describe("a deletion on a table a derived table reads", () => {
       expect(await daily()).toEqual([]);
       expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([holder, "key"]);
       await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a preview after an import, its derived side worked out by a trial (rolled back)", () => {
+  it(
+    "appended as the user who imported, not the source's user, whom the import disabled",
+    async () => {
+      const importer = `u_${"7".repeat(26)}`;
+      await meal("2026-11-01", 500, "lunch was five hundred");
+      const lines: string[] = [];
+      await s.store.read((tx) =>
+        writeExport(
+          tx,
+          { exportedAt: now() as never, includePendingDeletion: false },
+          async (l) => {
+            lines.push(l.replace(/\n$/, ""));
+          },
+        ),
+      );
+      await scratch.reset();
+      const staging = scratch.store;
+      const staged = await importIntoStaging({ staging, body: bodyOf(lines, 999) });
+      await appendImportEvent(staging, {
+        user: importer as never,
+        tenant: `tn_${"8".repeat(26)}` as never,
+        manifest: staged.manifest,
+        placeholders: staged.placeholders,
+        now: now() as never,
+      });
+      const users = await staging.read((tx) =>
+        tx.query("SELECT id, state FROM principals WHERE kind = 'user' ORDER BY registered_seq"),
+      );
+      expect(users.rows).toEqual([
+        { id: USER, state: "disabled" },
+        { id: importer, state: "active" },
+      ]);
+      // The principals the preview's transaction appends events as.
+      const appendedAs = new Set<unknown>();
+      const watched = new Proxy(staging, {
+        get(target, prop) {
+          const v = Reflect.get(target, prop, target);
+          if (prop !== "write") return typeof v === "function" ? v.bind(target) : v;
+          return (f: (tx: Any) => Promise<unknown>) =>
+            target.write((tx) =>
+              f(
+                new Proxy(tx, {
+                  get(t, k) {
+                    const m = Reflect.get(t, k, t);
+                    if (k !== "query") return typeof m === "function" ? m.bind(t) : m;
+                    return (q: string, params?: unknown[]) => {
+                      if (q.includes("INSERT INTO log_events"))
+                        for (const u of [USER, importer])
+                          if (JSON.stringify(params).includes(u)) appendedAs.add(u);
+                      return t.query(q, params as never);
+                    };
+                  },
+                }),
+              ),
+            );
+        },
+      });
+      const p = (await previewDeletion(watched, {
+        sources: [await sourceId("five hundred")],
+      })) as Any;
+      expect(p.binding).toBeDefined();
+      expect([...appendedAs]).toEqual([importer]);
     },
     T,
   );

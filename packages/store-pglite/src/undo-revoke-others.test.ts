@@ -248,8 +248,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await s?.close();
 }, T);
-beforeEach(async () => {
-  await s.reset();
+/** An empty storage made the test's tenant, its slot at the default policy. */
+async function startAgain(): Promise<void> {
   minute = 0;
   await createTenant(s.store, ctx());
   await s.store.write(async (tx) => {
@@ -260,6 +260,10 @@ beforeEach(async () => {
     });
     await applyEvents(tx, eventsOf(op));
   });
+}
+beforeEach(async () => {
+  await s.reset();
+  await startAgain();
 }, T);
 
 /** A row A inserted, B then changed `c`. */
@@ -893,6 +897,62 @@ describe("user_confirms: the four resolutions, judged against the caller, listed
     },
     T,
   );
+
+  // The web viewer's session is the user principal, its call given `usersOnlyRefused`. In a slot
+  // that reserves such decisions the log does not say which were reserved then: one a connection
+  // took was not, one the user took may have been (13-web-viewer/02-sessions §3).
+  describe("a resolved item's decision sent again by the web viewer's session: answered as any repeat when a connection took it, refused when the user did", () => {
+    const again = (item: Any, decision: string, extra: Record<string, unknown> = {}) =>
+      resolve(
+        s.store,
+        ctx(USER),
+        { id: item.id, decision, item_ver: item.item_ver, ...extra },
+        { usersOnlyRefused: () => new Error("outside the web set") },
+      );
+    /** An item open under `user_confirms`, not reserved for the user, that B may decide too. */
+    const ITEMS = {
+      "take_previous of a conflict": async () => {
+        const c = await conflicted({ intent: "update", set: { c: "z" } });
+        return { item: c.pending[0], decision: "take_previous" };
+      },
+      "revoke of a flagged row": async () => {
+        await w([{ intent: "insert", table: "named", set: { b: "1" } }], A);
+        await confirming();
+        const second = await w([{ intent: "insert", table: "named", set: { b: "1" } }], B);
+        return { item: second.pending[0], decision: "revoke" };
+      },
+      "confirm of an awaiting undo": async () => {
+        await confirming();
+        const a = await w([{ intent: "insert", table: "rows", set: { b: "1", c: "x" } }], A);
+        const change = (r: Any, c: string) =>
+          w([{ intent: "update", table: "rows", row: row(a), ver: ver(r), set: { c } }], A);
+        const a2 = await change(a, "y");
+        const a3 = await change(a2, "z");
+        const revert = { undo: a2.seq, include_later: true };
+        const u = await w([{ table: "rows", row: row(a), ver: ver(a3), revert }], A);
+        return { item: u.pending[0], decision: "confirm" };
+      },
+    } as const;
+    for (const [what, open] of Object.entries(ITEMS))
+      it(
+        what,
+        async () => {
+          for (const by of [B, USER]) {
+            await s.reset();
+            await startAgain();
+            const { item, decision } = await open();
+            expect(await detail(item.id)).not.toHaveProperty("user_session_only");
+            const params = { id: item.id, decision, item_ver: item.item_ver };
+            await resolve(s.store, ctx(by), params);
+            // What a user session that is not the viewer's is answered.
+            const plain = await resolve(s.store, ctx(USER), params);
+            const web = await again(item, decision).catch((e: Error) => e.message);
+            expect([by, web]).toEqual([by, by === B ? plain : "outside the web set"]);
+          }
+        },
+        T,
+      );
+  });
 
   it(
     "keep_effective is anyone's",

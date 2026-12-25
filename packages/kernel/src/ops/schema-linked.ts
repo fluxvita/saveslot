@@ -8,7 +8,11 @@
 // The draft's form is not checked here: what is not a table with a `link` of two strings is left
 // to the compiler, which refuses it.
 
-import type { CompiledSchema, TenantId } from "@fluxvita/saveslot-contract-core";
+import {
+  type CompiledSchema,
+  principalKind,
+  type TenantId,
+} from "@fluxvita/saveslot-contract-core";
 import { fold } from "../apply/index.ts";
 import {
   type LinkedCaller,
@@ -96,11 +100,15 @@ export function addsOrRepointsLinked(
   });
 }
 
-/** Who submits, as a provider is told: a user session or a connection, and its range. */
+/**
+ * Who submits, as a provider is told: a user session or a connection, and its range. The provider
+ * gives a user session everything, so whoever is not the user is told as a connection. Not judged
+ * by `isRestricted`, which does not hold `system`: it is not to be given what the user is.
+ */
 export function callerOf(actor: string, visibility: Visibility): LinkedCaller {
   return {
     principal: actor as LinkedCaller["principal"],
-    kind: actor.startsWith("u_") ? "user" : "connection",
+    kind: principalKind(actor) === "user" ? "user" : "connection",
     allSlots: visibility.kind === "all",
   };
 }

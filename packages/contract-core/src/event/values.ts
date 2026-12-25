@@ -7,6 +7,7 @@
 // predicates below check the full shape.
 
 import type { DateStr, Instant } from "../shared/dates.ts";
+import type { PrincipalKind } from "./enums.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Identifiers (§1.4)
@@ -193,6 +194,37 @@ export type IdKind = keyof typeof ID_PATTERNS;
 
 export function isId(kind: IdKind, s: string): boolean {
   return ID_PATTERNS[kind].test(s);
+}
+
+/**
+ * The kind of principal `id` names, by the ID's shape alone; undefined for one this version does
+ * not know. A principal's kind never changes, so it is read from no table: whether the principal
+ * is still valid is not said here.
+ */
+export function principalKind(id: string): PrincipalKind | undefined {
+  if (id === "system") return "system";
+  if (isId("user", id)) return "user";
+  return isId("connection", id) ? "connection" : undefined;
+}
+
+/**
+ * What is shown for principal `id` by its kind, every kind given: a kind added later does not
+ * compile until each place says what it shows. An ID of no known kind throws. For showing only:
+ * what a principal may do is judged by `isRestricted`, or by its being the user.
+ */
+export function byPrincipalKind<T>(id: string, shown: Readonly<Record<PrincipalKind, T>>): T {
+  const kind = principalKind(id);
+  if (kind === undefined) throw new Error("a principal of a kind this version does not know");
+  return shown[kind];
+}
+
+/**
+ * Whether what is reserved for a user session is kept from `id`: every principal but the user and
+ * `system`, one of a kind this version does not know included.
+ */
+export function isRestricted(id: string): boolean {
+  const kind = principalKind(id);
+  return kind !== "user" && kind !== "system";
 }
 
 const SLOT_ID_SHAPE = new RegExp(ID_PATTERNS.slot.source, "i");

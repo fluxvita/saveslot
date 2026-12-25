@@ -53,7 +53,7 @@ import {
   canonicalize,
   type FieldId,
   type FieldValue,
-  isId,
+  isRestricted,
   type JsonValue,
   type OpNumber,
   type PartitionId,
@@ -406,7 +406,7 @@ async function removesOthersNowOf(
   }
   const byConnection = (event: number) => {
     const p = policies.get(event);
-    return p !== undefined && isId("connection", p.actor) ? p : undefined;
+    return p !== undefined && isRestricted(p.actor) ? p : undefined;
   };
   type Candidate = {
     seq: Seq;

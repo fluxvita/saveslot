@@ -3,6 +3,7 @@
 // The block catalog, for a surface that writes it as saveslot's own text (05-surfaces §6).
 export { catalog as blockCatalog } from "@fluxvita/saveslot-artifact";
 export {
+  byPrincipalKind,
   hasSlotIdShape,
   isJsonNumber,
   keepNumberText,

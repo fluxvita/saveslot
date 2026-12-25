@@ -39,7 +39,7 @@
 // A schema decision triggers no write, so without a note and evidence it has no source.
 
 import type { CompiledSchema, ItemId, JsonValue, OpNumber } from "@fluxvita/saveslot-contract-core";
-import { isId } from "@fluxvita/saveslot-contract-core";
+import { isRestricted } from "@fluxvita/saveslot-contract-core";
 import {
   ApplyError,
   applyEvents,
@@ -482,7 +482,7 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
   // schema-change-confirm-by-user-session.md §3).
   if (
     req.decision === "confirm" &&
-    isId("connection", actor) &&
+    isRestricted(actor) &&
     (await readSlots(tx)).some((s) => s.slot === item.slot && s.schemaConfirmsByUser) &&
     (await schemaItemRemoves(tx, item.id))
   ) {

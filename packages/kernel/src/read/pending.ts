@@ -31,7 +31,7 @@ import type {
   RowId,
   SchemaChangeRecord,
 } from "@fluxvita/saveslot-contract-core";
-import { canonicalize, isId } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, isId, isRestricted } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadId } from "../audit/index.ts";
 import {
   candidateImpactBlocks,
@@ -846,7 +846,7 @@ async function detailOf(
       ? await usersOnly(tx, x.id)
       : { only: [], notCaller: [] };
   const only = takes.filter((d) => listed.only.includes(d));
-  const connection = isId("connection", base.actor);
+  const connection = isRestricted(base.actor);
   const notMine = connection ? [...only, ...listed.notCaller] : [];
   const common = {
     id: x.id,
