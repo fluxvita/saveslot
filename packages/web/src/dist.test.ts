@@ -37,6 +37,12 @@ describe("the built viewer", () => {
     expect(built).toContain("favicon.svg");
     const problems = pages.flatMap((p) => inlineProblems(p, readFileSync(join(out, p), "utf8")));
     expect(problems).toEqual([]);
+    // The stylesheet comes after the page's own words, or it would hold them back while it hangs.
+    const entry = readFileSync(join(out, "index.html"), "utf8");
+    const sheets = [...entry.matchAll(/<link rel="stylesheet"/g)].map((m) => m.index);
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0]).toBeGreaterThan(entry.indexOf('class="wv-not-loaded"'));
+    expect(entry.indexOf('class="wv-not-loaded"')).toBeGreaterThan(0);
     const assets = built.filter((f) => f.startsWith("assets/"));
     expect(assets.length).toBeGreaterThan(0);
     for (const a of assets) expect(a).toMatch(/-[A-Za-z0-9_-]{8}\.(js|css)$/);

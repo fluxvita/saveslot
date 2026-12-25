@@ -2291,3 +2291,21 @@ textarea {
     align-items: stretch;
   }
 }
+
+/* The entry page's own words (index.html), there until the application takes their place: hidden for
+   the first seconds, so that an ordinary load does not show them. */
+.wv-not-loaded {
+  max-width: 34rem;
+  margin: 20vh auto 0;
+  padding: 0 24px;
+  line-height: 1.6;
+  animation: wv-not-loaded-late 0s 5s both;
+}
+@keyframes wv-not-loaded-late {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
