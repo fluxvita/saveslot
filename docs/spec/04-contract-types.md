@@ -2498,12 +2498,47 @@ Example:
 ```ts
 // tenants.list (04-contract section 17)
 interface TenantsListResult {
-  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; unavailable?: true }>;   // own: whether it is the caller's own tenant
+  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; manage?: true; unavailable?: true }>;   // own: whether it is the caller's own tenant; manage: the caller has management permission there
 }
 
 // tenants.rename
 interface TenantsRenameParams { name: string | null }
 interface TenantsRenameResult { tenant: string; name?: UntrustedText }
+// members.* (04-contract section 17)
+type MemberId = string;       // mb_…
+type InvitationId = string;   // in_ and 16 random characters
+type MemberSlots = Array<{ slot: SlotName; slot_id: SlotId }>;   // not given = all, including ones created later; an empty array = no slot can be seen
+
+interface Member {
+  id: MemberId; label: string;
+  account?: UntrustedText;      // the account name, for people to read; not given when the control plane does not know who it is, and then with unrecognized
+  unrecognized?: true;
+  scopes: Scope[];              // saveslot.read, and saveslot.connect when given
+  slots?: MemberSlots;
+  registered_at: Instant;
+  connections: number;          // how many valid connections the member issued
+  state?: "revoked" | "disabled"; revoked_at?: Instant;
+}
+interface Invitation {
+  id: InvitationId; label: string; scopes: Scope[]; slots?: MemberSlots;
+  status: "waiting" | "accepted" | "stalled" | "expired" | "withdrawn";   // members.list does not list withdrawn ones
+  created_at: Instant; expires_at: Instant;
+  account?: UntrustedText;      // the account name of the person who accepted: given when accepted or stalled
+  acceptance?: string;          // the same; carried back unchanged at the confirmation
+}
+interface MembersListParams { include_revoked?: boolean; limit?: number; cursor?: Cursor }
+interface MembersListResult extends PageResult { members: Member[]; invitations: Invitation[] }   // invitations are given on the first page only
+interface MembersInviteParams { label: string; slots: SlotName[] | "all"; connect?: boolean }
+interface MembersInviteResult extends Invitation { link: string }   // returned this once only
+interface MembersConfirmParams { id: InvitationId; acceptance: string }
+interface MembersWithdrawParams { id: InvitationId }
+type MembersUpdateParams =
+  | { id: MemberId; label: string }
+  | { id: MemberId; slots?: SlotName[] | "all"; connect?: boolean };   // at least one given
+interface MembersRevokeParams { id: MemberId }
+type MembersConfirmResult = Member; type MembersUpdateResult = Member; type MembersRevokeResult = Member;
+type MembersWithdrawResult = Invitation;
+interface MembersLeaveResult { tenant: string; revoked_at: Instant }
 ```
 
 ### 8.2 `policy.get` / `policy.set`
@@ -3063,6 +3098,7 @@ Which operations return which error codes:
 | `schema_draft` | `validation_failed`, `draft_outdated`, `field_unmatched`, `too_large` (`schema_document`, and the request's own limits) |
 | `delete` | `handle_expired`, `preview_outdated`; a whole-slot deletion also `invalid_argument` (`migration_in_progress`), `insufficient_scope` (`required_scope: "user_session"`) |
 | `connections.*` | `not_found` (including a slot in the `slots` of `connections.issue` or `connections.update` that does not exist: `slot`); `connections.update`: `invalid_argument` (`mutually_exclusive`, `missing`, `empty_slots`, `connection_inactive`, `duplicate_name`) |
+| `members.*` | `not_found` (`member`, `invitation`, or a `slot` in `slots` that does not exist); `invalid_argument` (`missing`, `mutually_exclusive`, `empty_slots`, `duplicate_name`, `member_inactive`, `invitation_not_accepted`, `invitation_expired`, `invitation_withdrawn`, `invitation_used`, `invitee_unavailable`, `already_member`, `not_a_member`); `confirmation_mismatch` (`changed`); `rate_limited` (`quota`) |
 | `slots.remove` | `not_found` (`slot`) |
 | `slots.cancel_deletion` | `insufficient_scope` (a connection instance, before the ID is looked up), `not_found` (`deletion`), `item_closed` (`expired`, `cancelled`) |
 | `slots.deletion_status` | `not_found` (a connection instance: whatever the ID, `item`, as for an ID that does not exist; a user session: `deletion`) |

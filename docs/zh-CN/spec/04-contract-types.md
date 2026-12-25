@@ -2500,12 +2500,47 @@ type ConnectionsRevokeResult = Connection;                             // state 
 ```ts
 // tenants.list（04-contract 第 17 节）
 interface TenantsListResult {
-  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; unavailable?: true }>;   // own：是不是调用方自己的租户
+  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; manage?: true; unavailable?: true }>;   // own：是不是调用方自己的租户；manage：调用方在那里有管理权限
 }
 
 // tenants.rename
 interface TenantsRenameParams { name: string | null }
 interface TenantsRenameResult { tenant: string; name?: UntrustedText }
+// members.*（04-contract 第 17 节）
+type MemberId = string;       // mb_…
+type InvitationId = string;   // in_ 加 16 位随机字符
+type MemberSlots = Array<{ slot: SlotName; slot_id: SlotId }>;   // 不给 = 全部，含以后新建的；空数组 = 看不到任何 slot
+
+interface Member {
+  id: MemberId; label: string;
+  account?: UntrustedText;      // 账户名，只给人看；控制面不知道是谁时不给，另带 unrecognized
+  unrecognized?: true;
+  scopes: Scope[];              // saveslot.read，可另有 saveslot.connect
+  slots?: MemberSlots;
+  registered_at: Instant;
+  connections: number;          // 他签发的、有效的连接实例的个数
+  state?: "revoked" | "disabled"; revoked_at?: Instant;
+}
+interface Invitation {
+  id: InvitationId; label: string; scopes: Scope[]; slots?: MemberSlots;
+  status: "waiting" | "accepted" | "stalled" | "expired" | "withdrawn";   // members.list 不列 withdrawn
+  created_at: Instant; expires_at: Instant;
+  account?: UntrustedText;      // 接受者的账户名：accepted、stalled 时给
+  acceptance?: string;          // 同上；确认时原样带回
+}
+interface MembersListParams { include_revoked?: boolean; limit?: number; cursor?: Cursor }
+interface MembersListResult extends PageResult { members: Member[]; invitations: Invitation[] }   // invitations 只在第一页给
+interface MembersInviteParams { label: string; slots: SlotName[] | "all"; connect?: boolean }
+interface MembersInviteResult extends Invitation { link: string }   // 只返回这一次
+interface MembersConfirmParams { id: InvitationId; acceptance: string }
+interface MembersWithdrawParams { id: InvitationId }
+type MembersUpdateParams =
+  | { id: MemberId; label: string }
+  | { id: MemberId; slots?: SlotName[] | "all"; connect?: boolean };   // 至少给一个
+interface MembersRevokeParams { id: MemberId }
+type MembersConfirmResult = Member; type MembersUpdateResult = Member; type MembersRevokeResult = Member;
+type MembersWithdrawResult = Invitation;
+interface MembersLeaveResult { tenant: string; revoked_at: Instant }
 ```
 
 ### 8.2 `policy.get` / `policy.set`
@@ -3063,6 +3098,7 @@ type ValidationDetailCode =
 | `schema_draft` | `validation_failed`、`draft_outdated`、`field_unmatched`、`too_large`（`schema_document`，以及请求本身的限制） |
 | `delete` | `handle_expired`、`preview_outdated`；整个 slot 的删除另有 `invalid_argument`（`migration_in_progress`）、`insufficient_scope`（`required_scope: "user_session"`） |
 | `connections.*` | `not_found`（含 `connections.issue`、`connections.update` 的 `slots` 里不存在的 slot：`slot`）；`connections.update`：`invalid_argument`（`mutually_exclusive`、`missing`、`empty_slots`、`connection_inactive`、`duplicate_name`） |
+| `members.*` | `not_found`（`member`、`invitation`，或 `slots` 里不存在的 `slot`）；`invalid_argument`（`missing`、`mutually_exclusive`、`empty_slots`、`duplicate_name`、`member_inactive`、`invitation_not_accepted`、`invitation_expired`、`invitation_withdrawn`、`invitation_used`、`invitee_unavailable`、`already_member`、`not_a_member`）；`confirmation_mismatch`（`changed`）；`rate_limited`（`quota`） |
 | `slots.remove` | `not_found`（`slot`） |
 | `slots.cancel_deletion` | `insufficient_scope`（连接实例，先于查 ID）、`not_found`（`deletion`）、`item_closed`（`expired`、`cancelled`） |
 | `slots.deletion_status` | `not_found`（连接实例：不论 ID，`item`，与 ID 不存在时相同；用户会话：`deletion`） |
