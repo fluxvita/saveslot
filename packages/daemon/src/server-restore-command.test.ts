@@ -21,7 +21,7 @@ import {
   type TenantId,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, PostgresStoreError } from "@fluxvita/saveslot-store-postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import { serverCommand } from "./server-commands.ts";
@@ -139,6 +139,22 @@ async function putBack(c: Awaited<ReturnType<typeof controlDb>>) {
   return { tenant, high };
 }
 
+/** What the restore tells the command of, beside what it does: places it did not look at. */
+const passedOver = vi.hoisted(() => [] as { deletion: string; positions: number }[]);
+vi.mock("@fluxvita/saveslot-service", async (original) => {
+  const real = await original<typeof import("@fluxvita/saveslot-service")>();
+  return {
+    ...real,
+    restoreTenantFromBackup: async (o: Parameters<typeof real.restoreTenantFromBackup>[0]) => {
+      if (passedOver.length > 0) o.onPositionsPassedOver?.(passedOver as never);
+      return real.restoreTenantFromBackup(o);
+    },
+  };
+});
+afterEach(() => {
+  passedOver.length = 0;
+});
+
 describe("saveslot server restore", () => {
   let c: Awaited<ReturnType<typeof controlDb>>;
   beforeAll(async () => {
@@ -158,6 +174,22 @@ describe("saveslot server restore", () => {
       expect(await logEnd(cp, tenant)).toBe(high + 1);
       expect(r.out).toContain(`Restored tenant ${tenant}`);
       expect(r.out).toContain(`restore count is 1; its log ends at seq ${high + 1}`);
+    },
+    T,
+  );
+
+  it(
+    "register positions it did not look at are a line of the log for each deletion, with how many",
+    async () => {
+      const { tenant } = await putBack(c);
+      const deletion = `dl_${"1".repeat(16)}`;
+      passedOver.push({ deletion, positions: 3 });
+      const r = await restore(["--tenant", tenant], { db: c.db });
+      expect(r.code).toBe(0);
+      const lines = r.err.trim().split("\n");
+      expect(lines).toHaveLength(1);
+      for (const x of ["restore_positions_not_checked", tenant, deletion, "3"])
+        expect(lines[0]).toContain(x);
     },
     T,
   );

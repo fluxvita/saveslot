@@ -41,6 +41,7 @@ export * from "./resolve.ts";
 export * from "./restore.ts";
 export {
   type DeletionsReapplied,
+  type PositionsPassedOver,
   type RestoreRow,
   type RestoreStep,
   reapplySlotDeletion,

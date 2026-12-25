@@ -23,7 +23,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { deletionEntry } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import {
   APP_FORMAT,
@@ -237,7 +237,44 @@ async function sourceState(id: TenantId, seq: number): Promise<string | undefine
   }
 }
 
+/** What the kernel's restore tells of, beside what it does: places it did not look at. */
+const passedOver = vi.hoisted(() => [] as { deletion: string; positions: number }[]);
+vi.mock("@fluxvita/saveslot-kernel", async (original) => {
+  const real = await original<typeof import("@fluxvita/saveslot-kernel")>();
+  return {
+    ...real,
+    restoreTenant: async (o: Parameters<typeof real.restoreTenant>[0]) => {
+      if (passedOver.length > 0) o.onPositionsPassedOver?.(passedOver as never);
+      return real.restoreTenant(o);
+    },
+  };
+});
+
 describe("restoreTenantFromBackup", () => {
+  it(
+    "register positions the restore did not look at are passed on to the caller",
+    async () => {
+      const id = await tenant();
+      await putBack(id, 3);
+      const given = { deletion: `dl_${"1".repeat(16)}`, positions: 3 };
+      passedOver.push(given);
+      const told: unknown[] = [];
+      try {
+        await restoreTenantFromBackup({
+          control: cp,
+          backend,
+          tenant: id,
+          now: NOW,
+          onPositionsPassedOver: (x) => told.push(...x),
+        });
+      } finally {
+        passedOver.length = 0;
+      }
+      expect(told).toEqual([given]);
+    },
+    T,
+  );
+
   it(
     "restored: tenant.restored after the high water mark, which then is the log's end",
     async () => {

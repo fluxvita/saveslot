@@ -1194,7 +1194,7 @@ async function followLog(o: {
       if (own === undefined || own === "none") continue;
       const ids = await idsFromConfirmation(tx, e, own.confirmedSeq);
       if (own.confirmedSeq !== e.confirmedSeq || ids !== undefined)
-        out.push({ ...e, ...own, ...ids });
+        out.push({ ...e, confirmedSeq: own.confirmedSeq, positions: own.positions, ...ids });
     }
     return out;
   });
@@ -2295,6 +2295,8 @@ export async function heldBeforehand(o: {
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
   readonly asOf: Instant;
+  /** Told of each deletion this restore leaves carried out some of whose positions are passed over. */
+  readonly onPassedOver?: (p: PositionsPassedOver) => void;
 }): Promise<DeletionId[]> {
   const rows = await restoreRowsOf(o.store, o.anchor, o.tenant, o.asOf);
   const willBe = new Set(
@@ -2313,10 +2315,26 @@ export async function heldBeforehand(o: {
   const executed = new Set<string>(
     rows.filter((r) => r.registry === "executed").map((r) => r.deletion),
   );
-  const entries = (await o.anchor.read(o.tenant)).deletions.filter(
+  const all = (await o.anchor.read(o.tenant)).deletions;
+  const entries = all.filter(
     (e) => (executed.has(e.deletion) || willBe.has(e.deletion)) && !carried.has(e.deletion),
   );
-  return positionsHeld(o.store, entries);
+  return o.store.read(async (tx) => {
+    // Those carried out again are checked by the trial run: here only what it passes over. One the
+    // log has no confirmation of has its positions worked out again, and none is passed over.
+    await heldIn(
+      tx,
+      all.filter((e) => carried.has(e.deletion)),
+      o.onPassedOver,
+    );
+    return heldIn(tx, entries, o.onPassedOver);
+  });
+}
+
+/** A deletion with register positions the check for held content passed over, and how many. */
+export interface PositionsPassedOver {
+  readonly deletion: DeletionId;
+  readonly positions: number;
 }
 
 /** The deletions of `entries` one of whose positions holds content in the log. */
@@ -2329,7 +2347,10 @@ async function positionsHeld(
 }
 
 /** A privacy deletion's confirmation as the log has it. */
-type LoggedConfirmation = Pick<DeletionEntry, "confirmedSeq" | "positions">;
+interface LoggedConfirmation extends Pick<DeletionEntry, "confirmedSeq" | "positions"> {
+  /** The sources it deleted, by their `seq` in this log. */
+  readonly deleted: ReadonlySet<number>;
+}
 
 /**
  * For each privacy deletion of `entries`, its confirmation in the log: `none` where the log has no such
@@ -2372,6 +2393,7 @@ async function confirmationsInLog(
     out.set(d.id, {
       confirmedSeq: d.confirmedSeq,
       positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
+      deleted,
     });
   }
   return out;
@@ -2384,30 +2406,67 @@ async function confirmationsInLog(
  * the entry's where the log has another deletion under its ID (undefined). None where the log has
  * neither the deletion nor any of its sources, known by their IDs: every position is of an event
  * written with or after one of them, and what is there is another's.
+ *
+ * Where the log lacks a part of the entry's sources, known by their IDs, and its confirmation is of
+ * exactly those it has, the entry's positions before both confirmations are not all this log's: a
+ * `seq` given twice is another's here. The confirmation lists what this log has to clear; of the
+ * entry's, those in the events of the sources it has are looked at, the same ones by their IDs; and,
+ * where it has the entry's earliest source, those up to the end of the operation that recorded it: a
+ * source's event, with its ID, is written once, so logs that have it are the same up to there. Not up
+ * to a later source it has: the entry's list may come from a log with fewer of them, where a place
+ * before that source is another's. The others are passed over (`passedOver`), for the host to report.
  */
-const positionsToClear = (
+const positionsToClear = async (
+  tx: ReadTx,
   e: DeletionEntry,
   own: LoggedConfirmation | "none" | undefined,
   there: readonly SourceInLog[],
-): DeletionEntry["positions"] => {
-  if (own === undefined) return e.positions;
+): Promise<{ readonly look: DeletionEntry["positions"]; readonly passedOver: number }> => {
+  const all = (look: DeletionEntry["positions"]) => ({ look, passedOver: 0 });
+  if (own === undefined) return all(e.positions);
   if (own === "none")
-    return there.length === 0 && allIdsKnown(e)
-      ? []
-      : e.positions.filter((p) => p.seq < e.confirmedSeq);
+    return all(
+      there.length === 0 && allIdsKnown(e) ? [] : e.positions.filter((p) => p.seq < e.confirmedSeq),
+    );
+  if (e.confirmedSeq === own.confirmedSeq) return all([...own.positions, ...e.positions]);
   const before = Math.min(e.confirmedSeq, own.confirmedSeq);
-  return [
-    ...own.positions,
-    ...e.positions.filter((p) => e.confirmedSeq === own.confirmedSeq || p.seq < before),
-  ];
+  const entrys = e.positions.filter((p) => p.seq < before);
+  const has = new Set<number>(there.map((x) => x.seq));
+  const partly =
+    allIdsKnown(e) &&
+    has.size < new Set(e.sources).size &&
+    has.size === own.deleted.size &&
+    [...own.deleted].every((x) => has.has(x));
+  if (!partly) return all([...own.positions, ...entrys]);
+  const listed = new Set(own.positions.map((p) => `${p.seq} ${p.path}`));
+  const earliest = Math.min(...e.sources);
+  const shared = has.has(earliest) ? await operationEnd(tx, earliest) : 0;
+  const same = (p: { readonly seq: number }) => has.has(p.seq) || p.seq <= shared;
+  return {
+    look: [...own.positions, ...entrys.filter(same)],
+    passedOver: entrys.filter((p) => !same(p) && !listed.has(`${p.seq} ${p.path}`)).length,
+  };
 };
+
+/** The last `seq` of the operation event `seq` is of. */
+async function operationEnd(tx: ReadTx, seq: number): Promise<number> {
+  const r = await tx.query<{ last: unknown }>(
+    "SELECT max(b.seq) AS last FROM log_events a JOIN log_events b ON b.op = a.op WHERE a.seq = $1",
+    [seq] as never,
+  );
+  return Number(r.rows[0]?.last ?? 0);
+}
 
 /**
  * `positionsHeld` in `tx`: a privacy deletion's at `positionsToClear`. A whole slot's entry lists no
  * positions: for it, every data block of its slot up to its confirmation's `upto` in the log
  * (03-deletion, the check after re-applying deletions), when the log has the confirmation.
  */
-async function heldIn(tx: ReadTx, entries: readonly DeletionEntry[]): Promise<DeletionId[]> {
+async function heldIn(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+  onPassedOver?: (p: PositionsPassedOver) => void,
+): Promise<DeletionId[]> {
   const out: DeletionId[] = [];
   if (entries.length === 0) return out;
   const sources = await sourcesInLogOf(tx, entries);
@@ -2417,7 +2476,13 @@ async function heldIn(tx: ReadTx, entries: readonly DeletionEntry[]): Promise<De
       if (await slotHeld(tx, e.deletion)) out.push(e.deletion);
       continue;
     }
-    const positions = positionsToClear(e, inLog.get(e.deletion), sources.get(e.deletion) ?? []);
+    const { look: positions, passedOver } = await positionsToClear(
+      tx,
+      e,
+      inLog.get(e.deletion),
+      sources.get(e.deletion) ?? [],
+    );
+    if (passedOver > 0) onPassedOver?.({ deletion: e.deletion, positions: passedOver });
     const seqs = [...new Set(positions.map((p) => p.seq))];
     if (seqs.length === 0) continue;
     const r = await tx.query<{ seq: unknown; path: string }>(
