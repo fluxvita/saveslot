@@ -226,6 +226,14 @@ const KINDS = [
   "deletion.confirmed results",
   "deletion.cancelled results",
 ];
+/** Those of them the fixed samples leave with the day of a deleted write until it is carried out. */
+const KEPT = [
+  "write.base ack",
+  ...["item.created", "item.merged", "item.refreshed"].flatMap((e) =>
+    ["current", "impact", "previous"].map((b) => `${e} ${b}`),
+  ),
+  "deletion.confirmed results",
+];
 const reset = () => {
   for (const x of [kept, checked]) for (const k of Object.keys(x)) delete x[k];
 };
@@ -559,6 +567,7 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
     for (const x of EVERY_KIND) await run(name, x);
     const kinds = Object.keys(checked);
     for (const k of KINDS) expect(kinds, k).toContain(k);
+    for (const k of KEPT) expect(kept[k] ?? 0, k).toBeGreaterThan(0);
   });
 
   it.each(FAILED.map((x, i) => [i, x] as const))("a sample it failed on (%i)", async (_, x) => {
@@ -583,10 +592,7 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
     );
     console.log(name, JSON.stringify({ seed: SEED, samples, hits, kept, checked }));
     // A deletion carried out with another confirmed before it: where the days could be left.
-    if (process.env["PROP_PATH"] === undefined) {
-      expect(hits / samples).toBeGreaterThan(0.4);
-      for (const k of ["write.base ack", "item.created impact", "item.created current"])
-        expect(kept[k] ?? 0, k).toBeGreaterThan(0);
-    }
+    // Which kinds of block a seed's few samples make is chance; the fixed samples above make them.
+    if (process.env["PROP_PATH"] === undefined) expect(hits / samples).toBeGreaterThan(0.4);
   });
 });
