@@ -60,6 +60,7 @@ import { itemVer, SWITCH_BLOCKED, switchBlock } from "../pending/index.ts";
 import { type VisibleSlot, visibleSlots, wholeSlot } from "../read/index.ts";
 import { restoreCount } from "../read/select.ts";
 import { RULESET_VERSION } from "../rules/index.ts";
+import { lostAtSwitch } from "../schema/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import {
   boundItemVer,
@@ -348,8 +349,8 @@ async function readSchemaResolution(
   replayed: boolean,
   slot: EffectSlot | undefined,
 ): Promise<ResolveReceipt> {
-  const r = await tx.query<{ type: string; body: string | null }>(
-    `SELECT e.type, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+  const r = await tx.query<{ type: string; slot: string; body: string | null }>(
+    `SELECT e.type, e.slot, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.op = $1 AND e.type IN ('item.resolved', 'schema.switched', 'schema.migration_started')
      ORDER BY e.seq`,
     [op],
@@ -404,6 +405,7 @@ async function readSchemaResolution(
             switched: true,
             sv: to.to_version,
             ...(renamed !== undefined ? { slot: renamed } : {}),
+            ...(await lostAtSwitch(tx, head.slot, to.to_version)),
           }
         : migrating !== undefined
           ? { switched: false, migration: { ...migrating, item: t.item } }

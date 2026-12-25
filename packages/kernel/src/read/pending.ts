@@ -63,6 +63,7 @@ import {
   migrationFailure,
   type SlotVersion,
   slotVersions,
+  sourceDeletionLost,
 } from "../schema/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -892,7 +893,11 @@ async function detailOf(
   };
   const result =
     draft !== undefined
-      ? { ...common, type: "schema_change" as const, ...(await schemaChangeOf(tx, x.id, draft)) }
+      ? {
+          ...common,
+          type: "schema_change" as const,
+          ...(await schemaChangeOf(tx, x.id, draft, open)),
+        }
       : x.type === "flagged"
         ? {
             ...common,
@@ -1206,7 +1211,7 @@ async function itemDraft(tx: ReadTx, item: string): Promise<ItemDraft> {
   return { op: Number(r.rows[0]?.op), submitted, compiled, changes, earlier };
 }
 
-async function schemaChangeOf(tx: ReadTx, item: ItemId, draft: ItemDraft) {
+async function schemaChangeOf(tx: ReadTx, item: ItemId, draft: ItemDraft, open: boolean) {
   const { submitted, compiled, changes, earlier } = draft;
   const seconds = await rebuildEstimate(tx, earlier, compiled, draft.op);
   // Its migration, once confirmed: building or failed (none once switched, nor for a draft that
@@ -1237,6 +1242,8 @@ async function schemaChangeOf(tx: ReadTx, item: ItemId, draft: ItemDraft) {
       rows_affected: 0,
       derived_changed: [] as never[],
       ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
+      // As it stands now: writes go on while it waits. A closed item says nothing of it.
+      ...(open ? await sourceDeletionLost(tx, earlier, compiled) : {}),
     },
     ...(m === "started" || m === "failed"
       ? {

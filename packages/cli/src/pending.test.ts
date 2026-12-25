@@ -440,6 +440,9 @@ describe("pending (06 §5.1)", () => {
       "  slot renamed to food",
     ]);
     expect(schema({ switched: true, sv: 3 }).slice(1)).toEqual(["  switched to schema v3"]);
+    expect(schema({ switched: true, sv: 3, source_deletion_lost: ["meals", "runs"] })[2]).toBe(
+      "  what was recorded in meals, runs until now can no longer be deleted by its source; what is recorded from now on can",
+    );
     expect(schema({ switched: false }, "reject").slice(1)).toEqual([
       "  not switched: the slot stays as it is",
     ]);
@@ -547,6 +550,18 @@ describe("pending (06 §5.1)", () => {
     expect(detail(["pi_4KWKRM296X61WJ8V", "pi_5KWKRM296X61WJ8V"])[0]).toContain(
       "deletions still pending affect (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z), and they could not be cancelled after that: confirm this same draft after they have all run",
     );
+  });
+
+  it("a draft that ends deleting by source of what tables hold: said, with what to do first", () => {
+    const detail = (impact: object) =>
+      render(
+        pendingDetail({ ...AWAITING, type: "schema_change", changes: [], impact } as never, NOW),
+        terminal,
+      );
+    const line =
+      "  once confirmed, what is recorded in meals until then can no longer be deleted by its source: if something is to go, delete it first and wait until that deletion has run";
+    expect(detail({ source_deletion_lost: ["meals"] }).split("\n")).toContain(line);
+    expect(detail({ estimated_seconds: 2 })).not.toContain("deleted by its source");
   });
 
   it("resolved and superseded items say how they closed; no choices left", () => {

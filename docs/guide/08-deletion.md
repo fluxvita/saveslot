@@ -413,6 +413,8 @@ The preview explains these one by one.
 
 **Deleting a whole account.** Per-source privacy deletion cannot do this: event headers and metadata blocks stay forever by design; deleting a whole slot (section 12) is another operation, for one slot. In server mode, the operator deletes an account and all of its data with `saveslot server tenant delete` (chapter 13, section 3): once started, its logins and connections stop working at once, and it can be withdrawn during the grace period (7 days by default, at most 21); when that ends the server deletes it by itself, everything gone within 30 days of the start, leaving only a minimal record that names neither the account nor the user. In local mode, deleting the data directory and the configuration directory is all there is. What is deleted and what remains: [`../spec/02-architecture.md`](../spec/02-architecture.md) §9 "Deleting a whole tenant (server mode)".
 
+**Records from before a table's structure changed.** After a written table is dropped, or rebuilt (other than by only adding optional fields without a `backfill`), the records there at that moment can no longer be deleted by source in this version; those written later can. While the draft waits for confirmation, saveslot says which tables these are: delete first what is to go, and confirm once that deletion has run.
+
 ## 9. When restoring a backup, deleted things must not come back
 
 The tombstone in the log guarantees that "export, then replay" does not bring data back to life. But there is one case the tombstone cannot handle: restoring a backup from **before the deletion**. The log of that backup does not contain this deletion at all.

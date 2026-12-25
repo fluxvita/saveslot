@@ -14,6 +14,7 @@ import { type ReadEntry, readBufferOf } from "../audit/index.ts";
 import { type EffectSlot, noteEffect } from "../log/index.ts";
 import { pendingInTx, pendingItemTypeInTx } from "../read/index.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
+import { lostAtSwitch } from "../schema/index.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import {
@@ -241,7 +242,16 @@ async function afterConfirmation(
   if (built.outcome === "failed" && built.detail !== undefined)
     hooks.onMigrationFailed?.(id, built.detail);
   const step = await migrationStanding(store, id);
-  if (step.outcome === "switched") return { ...result, schema: { switched: true, sv: step.to } };
+  if (step.outcome === "switched") {
+    const lost = await store.read(async (tx) => {
+      const m = await tx.query<{ slot_id: string }>(
+        "SELECT slot_id FROM migrations WHERE id = $1",
+        [id],
+      );
+      return lostAtSwitch(tx, m.rows[0]?.slot_id ?? "", step.to);
+    });
+    return { ...result, schema: { switched: true, sv: step.to, ...lost } };
+  }
   if (step.outcome === "failed")
     return {
       ...result,

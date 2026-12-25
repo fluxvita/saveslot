@@ -2019,7 +2019,7 @@ interface ResolveResult extends CommonResult {
   reverted_by_previous?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
   /** schema_change: on confirm, switched and the new sv (or the migration status); on reject, switched: false.
    *  slot: when this switch carries rename_slot, the name of the slot in the version switched to (taken from the compiled definition of that version, not from the current slot name: if it is renamed later, resending the same request gets the same receipt); not given when there is no rename. */
-  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
+  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; source_deletion_lost?: TableName[]; migration?: MigrationStatus };   // source_deletion_lost: when switched, the member of the same name in SchemaImpact, as of the switch, so it can differ from what was seen before confirming; the same when sent again
   /** The cancel of a deletion. */
   cancelled?: {
     rows: Array<{ target: TargetRef; ver?: Ver }>;                      // the new ver of the affected rows / entities; absent for one that does not exist after the cancellation
@@ -2170,6 +2170,7 @@ interface SchemaImpact {
   /** Derivation rules whose group key comes from a free-text field. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;   // when a written table is rebuilt: about how many seconds the tenant pauses during the migration, estimated on the data as of the draft's submission (by the confirmation there may be more)
+  source_deletion_lost?: TableName[];   // for a draft awaiting confirmation: of the tables that confirming drops, or rebuilds (other than by only adding optional fields without a backfill), those already written now (a write revoked since counts); the rows there at the switch can then no longer be deleted by source, the rows written after it are not affected. A dropped table by its former name, a renamed one by its new name; the schema_draft receipt works it out as of the submission, the item details as of the read, and a closed item does not give it; not given when there is no such table
   sources_to_reextract?: number; // @later
 }
 ```

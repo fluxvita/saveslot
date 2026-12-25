@@ -44,6 +44,7 @@ import { tableChecksum } from "../apply/rebuild.ts";
 import type { SlotVersion } from "../apply/shapes.ts";
 import { appendOperation, type NewEvent, readTail } from "../log/index.ts";
 import { switchBlock } from "../pending/index.ts";
+import { pinPendingTargets } from "../pending/pending-targets.ts";
 import { firstUnconverted, versionOf } from "../schema/migration-failure.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
@@ -293,7 +294,9 @@ async function buildAndSwitch(
       );
   // A deletion confirmed since the draft was, in between its confirmation and this build: the switch
   // would take its cancellation away. The deletion stands, the earlier version stays, and the change
-  // is submitted again later (07 «Judged again at confirmation»).
+  // is submitted again later (07 «Judged again at confirmation»). Read once for the build: the
+  // rebuild reads each row by the same (./migration-positions.ts).
+  pinPendingTargets(tx);
   const blocked = await switchBlock(tx, from.compiled, to.compiled);
   if (blocked !== undefined)
     throw new MigrationFailed(

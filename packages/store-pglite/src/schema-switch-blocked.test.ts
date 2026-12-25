@@ -75,6 +75,8 @@ const RANK = {
   backfill: { const: 1 },
   description: "rank",
 };
+/** The same field in a later draft: its `backfill` was for that switch. */
+const { backfill: _, ...KEPT_RANK } = RANK;
 
 const table = (name: string, kind: Kind, extra: readonly object[] = [], about = name) => ({
   name,
@@ -311,6 +313,113 @@ it.each(Object.keys(KINDS) as Kind[])(
     for (const field of [NOTE, RANK])
       expect((await submit(3, table("plans", kind, [field]), wider)).outcome).toBe("pending");
     await cancel(id);
+  },
+  T,
+);
+
+describe("what can no longer be deleted by source after the switch (`source_deletion_lost`)", () => {
+  /** Said when submitted, in the detail, and on the receipt, the first and one sent again. */
+  const said3 = async (doc: never) => {
+    const draft: Any = await schemaDraft(s.store, ctx(), doc);
+    const detail = await shown(draft.item.id);
+    const params = {
+      id: draft.item.id,
+      decision: "confirm",
+      item_ver: detail.item_ver,
+      idempotency_key: `d-${++n}`,
+    } as never;
+    const receipt: Any = await resolve(s.store, ctx(), params);
+    expect(receipt.schema.switched).toBe(true);
+    // Written after the switch: not among what the receipt says, sent again or not.
+    const again: Any = await resolve(s.store, ctx(), params);
+    expect(again.schema).toEqual(receipt.schema);
+    // Closed, the detail says nothing of it.
+    expect((await shown(draft.item.id)).impact.source_deletion_lost).toBeUndefined();
+    const all = [draft.impact, detail.impact, receipt.schema].map((x) => x.source_deletion_lost);
+    expect(all[1]).toEqual(all[0]);
+    expect(all[2]).toEqual(all[0]);
+    return all[0];
+  };
+
+  it.each(Object.keys(KINDS) as Kind[])(
+    "kind %s: a required field and a dropped table, by the names after the switch; the sources of those only",
+    async (kind) => {
+      await start(kind);
+      const [plans, trips] = [table("plans", kind, [RANK]), table("trips", kind)];
+      const [ids] = await rowsOf("SELECT body FROM log_content WHERE path = 'compiled' LIMIT 1");
+      const id = JSON.parse(ids.body).tables.find((t: Any) => t.name === "plans").id;
+      expect(await said3(document(1, [{ ...plans, name: "projects", id }, trips]))).toEqual([
+        "projects",
+      ]);
+      expect(
+        await said3(
+          document(2, [{ ...table("plans", kind, [KEPT_RANK]), name: "projects", id }], {
+            drop_tables: ["trips"],
+          }),
+        ),
+      ).toEqual(["trips"]);
+    },
+    T,
+  );
+
+  it(
+    "an optional field, a description, a new table: nothing said, and a source of each table is still deleted",
+    async () => {
+      await start("none");
+      expect(
+        await said3(
+          document(1, [
+            table("plans", "none", [NOTE]),
+            table("trips", "none", [], "said otherwise"),
+            table("more", "none"),
+          ]),
+        ),
+      ).toBeUndefined();
+      await remove("plans-TWO");
+      await remove("trips-TWO");
+    },
+    T,
+  );
+
+  it(
+    "a table written while the draft waits: the detail says it from then on, the draft's receipt does not change",
+    async () => {
+      await start("none");
+      const more = (extra: readonly object[]) => [
+        table("plans", "none"),
+        table("trips", "none"),
+        table("more", "none", extra),
+      ];
+      const made: Any = await schemaDraft(s.store, ctx(), document(1, more([])));
+      expect(made.outcome).toBe("applied");
+      const drop = {
+        ...(document(2, more([]).slice(0, 2), { drop_tables: ["more"] }) as object),
+        idempotency_key: "drop-more",
+      } as never;
+      const draft: Any = await schemaDraft(s.store, ctx(), drop);
+      expect(draft.impact.source_deletion_lost).toBeUndefined();
+      expect((await shown(draft.item.id)).impact.source_deletion_lost).toBeUndefined();
+      await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "late" }],
+        ops: [{ table: "more", intent: "insert", set: { title: "late" } }],
+      } as never);
+      expect((await shown(draft.item.id)).impact.source_deletion_lost).toEqual(["more"]);
+      const again: Any = await schemaDraft(s.store, ctx(), drop);
+      expect(again.impact.source_deletion_lost).toBeUndefined();
+      expect((await decide(draft.item.id)).schema.source_deletion_lost).toEqual(["more"]);
+    },
+    T,
+  );
+});
+
+it.each(Object.keys(CHANGES) as (keyof typeof CHANGES)[])(
+  "%s: a source that wrote the table before is no longer deleted, one of another table is",
+  async (change) => {
+    await start("none");
+    await goesAhead((await open(CHANGES[change]("none"))).id);
+    await expect(remove("plans-TWO")).rejects.toThrow();
+    await remove("trips-TWO");
   },
   T,
 );

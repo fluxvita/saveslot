@@ -320,7 +320,7 @@ it.each([
 );
 
 it(
-  "the table dropped in the grace period: the deletion cannot be cancelled (07-scope-v1 «Two more cases of cancelling a deletion»)",
+  "dropping the table in the grace period is refused, so the deletion can still be cancelled (07-scope-v1 «Two more cases of cancelling a deletion»)",
   async () => {
     await candidate("trips");
     const id = await remove(PLACE);
@@ -335,16 +335,19 @@ it(
     } as never);
     const [item] = await rows("SELECT id FROM pending_items WHERE type = 'schema_change'");
     const i: Any = await pending(s.store, ctx(), { id: item.id });
-    await resolve$(s.store, ctx(), {
-      id: item.id,
-      item_ver: i.item_ver,
-      decision: "confirm",
-    } as never);
-    const refused = await cancel(id).catch((e) => e);
+    const confirm = async () =>
+      resolve$(s.store, ctx(), {
+        id: item.id,
+        item_ver: i.item_ver,
+        decision: "confirm",
+      } as never);
+    const refused: Any = await confirm().catch((e) => e);
     expect({ code: refused.code, reason: refused.detail?.reason }).toEqual({
-      code: "internal",
-      reason: "inconsistent",
+      code: "invalid_argument",
+      reason: "pending_deletion_target",
     });
+    await cancel(id);
+    expect(((await confirm()) as Any).schema.switched).toBe(true);
   },
   T,
 );

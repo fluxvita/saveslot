@@ -336,6 +336,14 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       out.push(
         t`  confirming pauses saveslot for about ${num(seconds)} s while the tables are rebuilt (estimated on the data when the draft was submitted)`,
       );
+    const lost = arr(obj(x["impact"])["source_deletion_lost"]);
+    if (lost.length > 0)
+      out.push(
+        t`  once confirmed, what is recorded in ${join(
+          lost.map((n) => [name(String(n))]),
+          t`, `,
+        )} until then can no longer be deleted by its source: if something is to go, delete it first and wait until that deletion has run`,
+      );
     // A failed build: the first value that does not convert, as of now (04-contract-types
     // `MigrationStatus`), never the value.
     const m = obj(x["migration"]);
@@ -505,6 +513,14 @@ export function resolveResult(r: ResolveResult): Line[] {
     if (sc["switched"] === true) {
       out.push(t`  switched to schema v${count(sc["sv"])}`);
       if (sc["slot"] !== undefined) out.push(t`  slot renamed to ${name(String(sc["slot"]))}`);
+      const lost = arr(sc["source_deletion_lost"]);
+      if (lost.length > 0)
+        out.push(
+          t`  what was recorded in ${join(
+            lost.map((n) => [name(String(n))]),
+            t`, `,
+          )} until now can no longer be deleted by its source; what is recorded from now on can`,
+        );
     } else if (obj(sc["migration"])["state"] === "failed")
       out.push(
         t`  not switched: the migration to schema v${count(obj(sc["migration"])["target_sv"])} failed; the slot stays as it is`,

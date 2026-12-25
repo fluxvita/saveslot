@@ -307,6 +307,8 @@ export interface ViewerStrings extends UiStrings {
   pendingUnitLabel: string;
   pendingBlockedBanner: (expiresAt: string) => string;
   pendingSwitchBlockedBanner: (expiresAt: string) => string;
+  pendingSourceDeletionLost: (tables: string) => string;
+  pendingResolveSourceDeletionLost: (tables: string) => string;
   pendingBlockedDeletionsLabel: string;
   pendingOverdueBanner: (expiresAt: string) => string;
   pendingResolvedBanner: (decision: string, actor: string, at: string, seq: number) => string;
@@ -847,6 +849,10 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       `该目标正受待执行删除影响，当前无法处理。最晚宽限期到期：${expiresAt}。`,
     pendingSwitchBlockedBanner: (expiresAt) =>
       `这项改动会重建或去掉一张受待执行删除影响的表，之后那些删除就不能再撤回，所以当前不能确认，仍可拒绝。删除执行或撤回之后，同一份草稿就能确认。最晚宽限期到期：${expiresAt}。`,
+    pendingSourceDeletionLost: (tables) =>
+      `确认之后，${tables} 里到那时为止的记录就不能再按来源删除。要删的请先删，等删除执行完再确认。`,
+    pendingResolveSourceDeletionLost: (tables) =>
+      `${tables} 里到切换为止的记录不能再按来源删除，之后的记录不受影响。`,
     pendingBlockedDeletionsLabel: "关联删除事项",
     pendingOverdueBanner: (expiresAt) =>
       `宽限期已于 ${expiresAt} 结束，系统正在等待永久清除，无法再撤回。`,
@@ -1454,6 +1460,10 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       `Target is affected by a pending deletion and cannot be resolved now. Latest grace deadline: ${expiresAt}.`,
     pendingSwitchBlockedBanner: (expiresAt) =>
       `This change rebuilds or drops a table a pending deletion affects, and the deletion could not be cancelled after that: it cannot be confirmed now, but can be rejected. Once the deletion has run or is cancelled, the same draft can be confirmed. Latest grace deadline: ${expiresAt}.`,
+    pendingSourceDeletionLost: (tables) =>
+      `Once confirmed, what is recorded in ${tables} until then can no longer be deleted by its source. If something is to go, delete it first and wait until that deletion has run.`,
+    pendingResolveSourceDeletionLost: (tables) =>
+      `What was recorded in ${tables} until the switch can no longer be deleted by its source; what is recorded after it can.`,
     pendingBlockedDeletionsLabel: "Blocking deletions",
     pendingOverdueBanner: (expiresAt) =>
       `Grace period ended at ${expiresAt}; awaiting permanent removal. Cancellation is no longer available.`,

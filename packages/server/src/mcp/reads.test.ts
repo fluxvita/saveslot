@@ -469,6 +469,44 @@ describe("reads as text: what the samples do not show", () => {
     expect(line).not.toContain("decide with");
   });
 
+  it("a draft that ends deleting by source of what tables hold: said in the detail and on the draft's receipt, and as done on the confirmation's", () => {
+    const item = sample("pending-schema-change-open");
+    const before =
+      "Once confirmed, what is recorded in runs, sleep until then can no longer be deleted by its source: tell the user before confirming; if something is to go, delete it first and wait until that deletion has run.";
+    const impact = {
+      rows_affected: 0,
+      derived_changed: [],
+      source_deletion_lost: ["runs", "sleep"],
+    };
+    expect(text("pending_list", { ...item, impact })).toContain(`\n  ${before}`);
+    expect(text("pending_list", item)).not.toContain("deleted by its source");
+    const confirmed = (schema: object) =>
+      text("pending_resolve", {
+        id: item["id"],
+        type: "schema_change",
+        decision: "confirm",
+        item_ver: "iv_8VEZWJ3J7BMKMXTV.110.0",
+        status: "resolved",
+        schema: { switched: true, sv: 3, ...schema },
+      });
+    expect(confirmed({ source_deletion_lost: ["runs"] })).toContain(
+      "What was recorded in runs until now can no longer be deleted by its source; what is recorded from now on can. Tell the user.",
+    );
+    expect(confirmed({})).not.toContain("deleted by its source");
+    expect(
+      text("slot_change", {
+        outcome: "pending",
+        slot: "diet",
+        draft: item["draft"],
+        target_sv: 3,
+        document: { base_version: 2 },
+        changes: item["changes"],
+        impact,
+        item: { id: item["id"], item_ver: "iv_8VEZWJ3J7BMKMXTV.110.0" },
+      }),
+    ).toContain(`\n${before}`);
+  });
+
   it("a schema_change item whose migration failed: the first value that does not convert, by name, never the value", () => {
     const item = sample("pending-schema-change-open");
     const row = `r_${"7".repeat(26)}`;

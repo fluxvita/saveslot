@@ -153,6 +153,12 @@ export interface SchemaImpact {
   /** Derived rules whose group keys come from free-text fields. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;
+  /**
+   * A draft that waits: the tables, written already, that confirming it drops or rebuilds otherwise
+   * than by adding optional fields. What was recorded in them until the switch can then no longer
+   * be deleted by its source; what is recorded after it can. Absent when there are none.
+   */
+  source_deletion_lost?: TableName[];
 }
 
 /** 04-contract-types §5.3 `SchemaDraftParams`. A new slot has `base_version: null`. */

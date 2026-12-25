@@ -2021,7 +2021,7 @@ interface ResolveResult extends CommonResult {
   reverted_by_previous?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
   /** schema_change：confirm 时已切换与新 sv（或迁移状态）；reject 时 switched: false。
    *  slot：这次切换带 rename_slot 时，切换到的那一版里 slot 的名字（取那一版的编译后定义，不读当前的 slot 名：之后再改名，重发同一请求得到的回执也不变）；不改名时不给。 */
-  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
+  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; source_deletion_lost?: TableName[]; migration?: MigrationStatus };   // source_deletion_lost：已切换时，同 SchemaImpact 的同名成员，按切换那一刻算，可以与确认之前看到的不同；重发时相同
   /** deletion 的 cancel。 */
   cancelled?: {
     rows: Array<{ target: TargetRef; ver?: Ver }>;                      // 受影响行 / 实体的新 ver；撤回后不存在的不给
@@ -2173,6 +2173,7 @@ interface SchemaImpact {
   /** 分组键来自自由文本字段的派生规则。 */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;   // 要在写入过的表上重建时：迁移期间这个租户暂停约多少秒，按草稿提交时的数据估算，确认时数据可能已经变多
+  source_deletion_lost?: TableName[];   // 草稿等确认时：确认会去掉、或重建（只加不带 backfill 的可选字段除外）的表里，此刻已写入过的那些（写入后被撤销的也算）；切换那一刻已有的行，之后不能再按来源删，切换之后写的行不受影响。去掉的表用原来的名字，改名的用新名字；schema_draft 的回执按提交时算，事项详情按读取那一刻算，已关闭的事项不给；没有这样的表时不给
   sources_to_reextract?: number; // @later
 }
 ```

@@ -45,6 +45,7 @@ import {
   compiledWarnings,
   filledDocument,
   type LinkedTableResolution,
+  sourceDeletionLost,
   type TightenedCheck,
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
@@ -85,6 +86,8 @@ export interface SchemaChangeReceipt {
     readonly derived_changed: readonly { readonly table: string; readonly rows: number }[];
     /** The pause its migration would hold the tenant for (read/migration-estimate.ts); none without one. */
     readonly estimated_seconds?: number;
+    /** `pending`: the tables whose rows confirming it leaves undeletable by source (../schema/source-deletion.ts). */
+    readonly source_deletion_lost?: readonly string[];
   };
   readonly outcome: "applied" | "pending";
   /** `applied`: the version switched to. */
@@ -217,6 +220,7 @@ async function receiptOf(
       rows_affected: 0,
       derived_changed: derivedChanged,
       ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
+      ...(item !== undefined ? await sourceDeletionLost(tx, before, compiled, op) : {}),
     },
     ...(item !== undefined
       ? {
