@@ -14,6 +14,7 @@ import {
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { candidateSources } from "../judge/ends.ts";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
 import type { ItemRef, OpRecord, Target, Unit } from "../judge/index.ts";
 import { uniqueRefs } from "../judge/index.ts";
@@ -337,7 +338,7 @@ const hadOf = (x: LogItem, k: number): ReadonlySet<Target> => x.candidateHad.get
 
 /**
  * A candidate's block re-given on the state after: its items there on `targets` (every one the
- * candidate had, `LogItem.candidateHad`), what cut them.
+ * candidate had, `LogItem.candidateHad`), what their intervals come from.
  */
 function candidateAfter(
   block: Readonly<Record<string, unknown>>,
@@ -362,9 +363,7 @@ function candidateAfter(
             ...valid,
           };
     }),
-    deps: uniqueRefs([...mine.map((x) => refOf(x)), ...mine.flatMap((x) => x.deps ?? [])]).map(
-      refOut,
-    ),
+    deps: candidateSources(state, mine).map(refOut),
   };
 }
 

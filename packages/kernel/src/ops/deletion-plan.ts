@@ -724,7 +724,7 @@ async function removalEntriesResting(
  * Compatibility with logs written before 0.6.1 (#1521, #1529): a block keeping a stretch and its
  * ends named what gives the ends, but not always the write that stated the day, where a giver's own
  * end is another contribution's, or the day is one of the write's that gives the block. They are
- * `ack/<j>` of the row's writes; `impact/<k>`, `current/<k>` and `previous/<k>` of its items; and
+ * `ack/<j>` of the row's writes; `candidates/<k>`, `impact/<k>`, `current/<k>` and `previous/<k>` of its items; and
  * `results/<i>/*` of the deletions and cancellations on it, those of a gap and at the boundary of a
  * value besides (#1504).
  *
@@ -785,7 +785,7 @@ async function endsResting(
          AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')
      WHERE c.body IS NOT NULL AND c.removed_by IS NULL
        AND e.type IN ('item.created', 'item.refreshed', 'item.merged')
-       AND (c.path = 'scope_valid' OR c.path ~ '^(impact|current|previous|proposed)/[0-9]+$')
+       AND (c.path = 'scope_valid' OR c.path ~ '^(candidates|impact|current|previous|proposed)/[0-9]+$')
        AND EXISTS (SELECT 1 FROM block_deps d
                    WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))
      ORDER BY c.seq, c.path`,
@@ -795,10 +795,15 @@ async function endsResting(
     const b = JSON.parse(x.body) as {
       valid?: Valid;
       spans?: readonly Valid[];
+      items?: readonly { readonly valid?: Valid }[];
       deps?: readonly unknown[];
     };
     if (oldPlanNow() && x.path.startsWith("proposed/")) continue;
-    const spans = b.spans ?? (b.valid === undefined ? [] : [b.valid]);
+    const spans =
+      b.spans ??
+      (b.valid !== undefined
+        ? [b.valid]
+        : (b.items ?? []).flatMap((i) => (i.valid === undefined ? [] : [i.valid])));
     if (spans.length === 0 || b.deps === undefined) continue;
     const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
     if (endOrigins(state, b.deps.map(refIn), endsOf(spans.map(iv))).some(away))

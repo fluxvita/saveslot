@@ -25,7 +25,7 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
-import { endOrigins } from "./ends.ts";
+import { candidateSources, endOrigins } from "./ends.ts";
 import { JudgeError } from "./errors.ts";
 import type {
   Conflict,
@@ -520,26 +520,18 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
     conflicts.length = 0;
     conflicts.push(...rest.slice(0, first), merged, ...rest.slice(first));
   }
+  const own = asItems(items, { op: n, index: w.index, event: w.event });
   const withItems = conflicts.map((c) => {
     const targets = new Set(c.items.map((x) => x.target));
-    return {
-      ...c,
-      items: items
-        .filter((x) => x.status === "candidate" && targets.has(x.target))
-        .map((x) => ({ event: w.event, target: x.target, k: x.k })),
-    };
+    const mine = own.filter((x) => x.status === "candidate" && targets.has(x.target));
+    return { ...c, items: mine.map(refOf), deps: candidateSources(state, mine, own) };
   });
   return {
     items,
     noop,
     conflicts: withItems,
     erased,
-    overwritten: withOwnEnds(
-      state,
-      overwritten,
-      asItems(items, { op: n, index: w.index, event: w.event }),
-      false,
-    ),
+    overwritten: withOwnEnds(state, overwritten, own, false),
     acknowledged,
     warnings,
     ...(sync !== undefined
@@ -989,6 +981,7 @@ export function judgeRevoke(state: RowState, r: RevokeInput, replay?: ReplayOpti
           deps,
         },
   ]);
+  const own = asItems(items, { op: n, index: r.index, event: r.event });
   return {
     ...none,
     items,
@@ -998,7 +991,8 @@ export function judgeRevoke(state: RowState, r: RevokeInput, replay?: ReplayOpti
             {
               unit: "existence",
               with: withOps,
-              items: [{ event: r.event, target: "existence", k: 0 }],
+              items: own.map(refOf),
+              deps: candidateSources(state, own, own),
             },
           ]
         : [],
