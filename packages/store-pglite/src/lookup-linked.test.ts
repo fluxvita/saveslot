@@ -284,3 +284,50 @@ describe("lookup over a linked table", () => {
     T,
   );
 });
+
+it(
+  "a linked breakdown reports groups beyond the single fetched page",
+  async () => {
+    const daily: LinkedProvider = {
+      ...provider,
+      resolve: async () => ({
+        outcome: "resolved",
+        resolution: {
+          fields: [{ name: "day", type: "date", description: "day" }],
+          time: { type: "event", field: "day" },
+          structure_version: "1",
+        },
+      }),
+      read: async () => ({
+        outcome: "rows",
+        rows: Array.from({ length: 1001 }, (_, i) => ({
+          day: new Date(Date.UTC(2020, 0, i + 1)).toISOString().slice(0, 10),
+        })),
+        filtered: [],
+      }),
+    };
+    const linked = linkedProviders({ channels: daily });
+    await schemaDraft(
+      s.store,
+      ctx(),
+      {
+        document: {
+          slot: "monitor",
+          base_version: null,
+          timezone: "UTC",
+          tables: [sleepTable("watch/days")],
+        },
+      },
+      { linked },
+    );
+    const r = await lookup(
+      s.store,
+      ctx(),
+      { about: "monitor.sleep", period: "2020-01-01..2022-09-27", group_by: "day", rows: 0 },
+      { linked },
+    );
+    expect(r).toMatchObject({ summary: { count: 1001 }, groups_truncated: true });
+    if (r.status === "answered") expect(r.groups).toHaveLength(1000);
+  },
+  T,
+);

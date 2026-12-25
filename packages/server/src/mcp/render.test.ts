@@ -816,6 +816,16 @@ describe("slot_list and slot_describe: what the tool review found (#1137)", () =
   });
 });
 
+it("record_lookup: a line before the groups when only the first ones are given", () => {
+  const s = TAKEN["lookup-answered"] as Sample;
+  const said =
+    "Only the first 2 groups are shown. Use a shorter period to see later groups.\nBy period:";
+  expect(renderResult(s.tool, { ...s.result, groups_truncated: true })).toContain(said);
+  const whole = renderResult(s.tool, s.result);
+  expect(whole).toContain("By period:");
+  expect(whole).not.toContain("Only the first");
+});
+
 describe("what 05 §6 asks for", () => {
   const text = (k: string) => {
     const s = ALL[k];
