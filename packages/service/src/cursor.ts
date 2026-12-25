@@ -366,6 +366,14 @@ export class CursorKeys {
     readonly expiresAt: string;
   } {
     const bad = notGiven;
+    // None given at all is `missing`, as any required parameter left out (04-contract-types §9);
+    // only a handle given and not one of this service's is answered alike, `malformed`.
+    if (handle === undefined) {
+      throw new ContractError("invalid_argument", "confirm is required", {
+        reason: "missing",
+        param: "confirm",
+      });
+    }
     if (typeof handle !== "string" || handle.length > MAX_CONFIRM) throw bad();
     const m = CONFIRM_FORM.exec(handle);
     if (m === null) throw bad();

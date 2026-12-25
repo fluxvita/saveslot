@@ -88,8 +88,18 @@ describe("the confirmation handle", () => {
     // another domain.
     const cur = keys.sign("p", USER, NOW);
     malformed(`dc_${cur.slice(4)}`);
-    malformed(undefined);
+    malformed(null);
     malformed("dc_");
+  });
+
+  it("none given at all: missing, as any required parameter left out (#1142)", async () => {
+    const keys = await CursorKeys.open(home(), NOW);
+    const e = thrown(() => keys.verifyConfirm(undefined, TENANT, NOW));
+    expect([e.code, e.detail?.reason, e.detail?.param]).toEqual([
+      "invalid_argument",
+      "missing",
+      "confirm",
+    ]);
   });
 
   it("binds a thousand sources: the handle is given and taken back", async () => {

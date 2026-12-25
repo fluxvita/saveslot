@@ -330,19 +330,24 @@ function sections(r: R, receipt: boolean): Line[] {
       )}`,
     );
   }
-  const notDeleted = arr(r["not_deleted"]).map((x) => {
-    const n = obj(x);
-    const files = arr(n["sources"]);
-    const what = NOT_DELETED_WORDS.get(String(n["kind"])) ?? [
-      code(String(n["kind"] ?? ""), NOT_DELETED),
-    ];
-    return files.length > 0
-      ? t`${what} (${join(
-          files.map((x) => [idOf(x)]),
-          t`, `,
-        )})`
-      : what;
-  });
+  // A receipt gives the metadata kept on a line of its own ("Kept after the deletion"): not said
+  // twice (#1142).
+  const keptOwn = receipt && arr(r["retained_metadata"]).length > 0;
+  const notDeleted = arr(r["not_deleted"])
+    .filter((x) => !(keptOwn && obj(x)["kind"] === "retained_metadata"))
+    .map((x) => {
+      const n = obj(x);
+      const files = arr(n["sources"]);
+      const what = NOT_DELETED_WORDS.get(String(n["kind"])) ?? [
+        code(String(n["kind"] ?? ""), NOT_DELETED),
+      ];
+      return files.length > 0
+        ? t`${what} (${join(
+            files.map((x) => [idOf(x)]),
+            t`, `,
+          )})`
+        : what;
+    });
   if (notDeleted.length > 0) out.push(t`Will not be deleted: ${join(notDeleted, t`; `)}`);
   if (r["local_deferred"] === true) {
     out.push(

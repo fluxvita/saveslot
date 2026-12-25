@@ -6,5 +6,5 @@ lunches r_BGJ9N9CM114Y96FM8KDQXR7TZS whole row deleted: date comes only from wha
 lunches r_VPYV5QFA5WYS3TFDFSWF7J4WA7 kept, some fields go back to an earlier value (ver=v16.0)
   after: date <untrusted-data-N>2026-11-18</untrusted-data-N>, note <untrusted-data-N>noodles</untrusted-data-N>
   it stays because of: date #9
-Not deleted: the names and descriptions in schemas; the metadata a deletion keeps (the operations' headers, which rows existed, who did what); the names of connections; the task labels and idempotency keys of operations that have no sources (schema drafts, confirmed deletions).
+Not deleted: the names and descriptions in schemas; the names of connections; the task labels and idempotency keys of operations that have no sources (schema drafts, confirmed deletions).
 Kept after the deletion: the operations' headers (when, by whom, which operation); which rows existed; who did what with which intent.
