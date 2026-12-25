@@ -60,6 +60,7 @@ const MONTHS_EN = [
 /** The texts of the Artifact components, in each locale the viewer has. */
 export interface UiStrings {
   loading: string;
+  chartNotLoaded: string;
 
   // Block Renderer Strings
   noRecords: string;
@@ -152,6 +153,7 @@ export interface UiStrings {
 const STRINGS: Record<ViewerLocale, UiStrings> = {
   "zh-CN": {
     loading: "加载中…",
+    chartNotLoaded: "图表没有加载出来，请重新加载页面。",
 
     noRecords: "暂无记录",
     yes: "是",
@@ -248,6 +250,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
   },
   en: {
     loading: "Loading…",
+    chartNotLoaded: "This chart did not load. Load the page again to see it.",
 
     noRecords: "No record yet",
     yes: "Yes",
