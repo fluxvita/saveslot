@@ -228,6 +228,11 @@ Revert(record R, value position pos, this operation's number n, contribution set
   2  If it is take_previous:
          domain(r) = ⋃ { interval(c) | c ∈ K and c is not deleted }  # event tables: some item in K is not deleted → ⊤, otherwise ∅
                                                     # a c that became the same value in the replay (no longer a change) still counts; only deletion makes it not count
+         # Which stretches of a write that became the same value count, when only part of it was a candidate when written:
+         # by what the write itself recorded, never by a block a deletion gave later, so the order of the deletions changes nothing.
+         # If any block the write recorded on that target has a deleted contribution in its deps (whether or not that deletion has
+         # been carried out), the parts can no longer be told apart: the write counts on the whole target. Otherwise the stretches
+         # that were candidates when written count; a stretch meeting none of the write's own blocks counts if any of them was a candidate.
      otherwise (undo):
          r's entry is not marked later: domain(r) = all valid time (event tables: ⊤)
          r's entry is marked later  : domain(r) = D(r) = ⋃ { interval(r') | r' ∈ in, r''s entry is not marked later, r supersedes r' by step 3 }

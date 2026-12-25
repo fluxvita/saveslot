@@ -2489,120 +2489,147 @@ describe("a take_candidate's landing does not depend on which deletion's blocks 
 });
 
 describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
-  // An item's interval is read from its write-time block while its ends are still given in the
-  // replay; only an end lost makes it read from the block last given (03-deletion «The authoritative definition of reverting»:
-  // the interval last given is for numbering). So where no end is lost, the state of a replay does
-  // not depend on which blocks were last given: here those an earlier deletion of another source
-  // restated. Where an end is lost it may (both the kernel and the reference evaluator read the
-  // block last given then); the property does not cover that.
-  it("with no end lost, the replay's state is the same whatever blocks were last given", () => {
-    // Hits: an item's deps meet the deleted set with no end lost. Random samples seldom reach it
-    // (measured at 600 runs: 0 to 1 of 600 per table, the 1 being the fixed example), so no
-    // minimum is asserted: the fixed cases above guard the threshold.
-    const hits = new Hits(0);
-    // Samples where a threshold by the deps would read another block than this one does: how
-    // often the random samples reach what the fixed cases above hold (logged, not required).
-    let samples = 0;
-    let sensitive = 0;
-    // Samples reaching the end-lost precondition, and those it throws out: logged, not asserted.
-    // The threshold is asked only where a take's K holds a corroborated item, which random samples
-    // reach a dozen times in 600, each with an end lost already: no change of the threshold moved
-    // these counts (an end-lost check made always true, or "lost or deps deleted", or reading the
-    // block last given by the deps), so a bound on them would guard the generator, not the
-    // threshold. The two fixed cases above guard it.
-    let reached = 0;
-    let endLost = 0;
+  // #40, on #10's version, says #10's value again over a stretch #20 and #30 changed parts of: a
+  // candidate up to where #30 ends, a corroboration in the rest. #50 takes it.
+  const takenRepeat = () => {
+    const w = (op: number, seen: number, value: string, from: string, to: string | null) => ({
+      kind: "write",
+      op,
+      event: op + 1,
+      seen,
+      valid: {
+        from: { mode: "given", value: from },
+        to: to === null ? { mode: "open" } : { mode: "given", value: to },
+      },
+      fields: { f2: { value, sources: [`S${op}`], explicit: op === 40 } },
+      acknowledge: ["overwrite"],
+    });
+    return {
+      ops: [
+        w(10, 0, "1", "2026-01-01", null),
+        w(20, 10, "2", "2026-02-18", "2026-03-14"),
+        w(30, 20, "2", "2026-04-07", "2026-05-01"),
+        w(40, 10, "1", "2026-02-19", "2026-05-02"),
+        {
+          kind: "resolve",
+          op: 50,
+          event: 51,
+          decision: "take_candidate",
+          candidates: [41],
+          unit: "f2",
+          take: 41,
+        },
+      ] as never as Op[],
+      decisions: [] as Decision[],
+    };
+  };
+  // The reference evaluator compared with itself: agreeing with the kernel cannot show a rule both
+  // have wrong.
+  it("the evaluator: a deletion made and cancelled around another leaves what the other alone does", () => {
     fc.assert(
       fc.property(
         scenario(isState).map((x) => ({ ops: x.ops, decisions: x.decisions })),
         fc.nat(),
         fc.nat(),
-        hits.track(
-          ({ ops, decisions }: { ops: Op[]; decisions: Decision[] }, p: number, q: number) => {
-            const { table, steps } = judged(schema, ops, decisions);
-            const kept = steps.map((x) => x.op);
-            const cited = [...new Set(kept.flatMap(sourcesOf))].sort();
-            fc.pre(cited.length >= 2);
-            // Two different sources by construction (b is never a), so no sample is thrown out for
-            // drawing the same one twice.
-            const a = cited[p % cited.length] as string;
-            const b = cited[(p + 1 + (q % (cited.length - 1))) % cited.length] as string;
-            const records = steps.map((x) => x.judgement.record);
-            const first = deletedContributions(kept, new Set([a]), isState);
-            const other = deletedContributions(kept, new Set([b]), isState);
-            // The blocks last given: as written; after this deletion's own replay (a cancellation
-            // of another deletion confirmed after it leaves those); after another deletion's.
-            const probe = {
-              readLastGiven: new Set<string>(),
-              depsDeletedEndsKept: new Set<string>(),
-            };
-            const none = new Set<string>();
-            const replay = (latest?: ReturnType<typeof givenByRecords>) =>
-              replayDeletion(table, records, first, [], latest, none, none, undefined, probe);
-            let plain: ReturnType<typeof replayDeletion>;
-            let shifted: ReturnType<typeof replayDeletion>[];
-            let latests: ReturnType<typeof givenByRecords>[] = [];
-            try {
-              plain = replay();
-              const byOther = replayDeletion(table, records, other);
-              latests = [
-                overlay(givenByRecords(records), plain.restated, first, records),
-                overlay(givenByRecords(records), byOther.restated, other, records),
-              ];
-              shifted = latests.map((l) => replay(l));
-            } catch (e) {
-              if (refusedShape(e)) return;
-              throw e;
-            }
-            reached++;
-            if (probe.readLastGiven.size > 0) endLost++;
-            fc.pre(probe.readLastGiven.size === 0);
-            // A hit: an item's deps meet the deleted set and no end of it is lost, the case the
-            // threshold decides (a threshold by the deps would read the block last given there).
-            if (probe.depsDeletedEndsKept.size > 0) hits.hit();
-            // Where a threshold by the deps would read the block last given, and that block
-            // differs between the blocks given: what a change of the threshold would show.
-            const lastOf = (l: ReturnType<typeof givenByRecords>, k: string) =>
-              JSON.stringify(l.get(k) ?? []);
-            if (
-              [...probe.depsDeletedEndsKept].some((k) =>
-                latests.some((l) => lastOf(l, k) !== lastOf(givenByRecords(records), k)),
-              )
-            )
-              sensitive++;
-            samples++;
-            const names = [
-              ...new Set([plain, ...shifted].flatMap((r) => Object.keys(view(r.state).fields))),
-            ];
-            const of = (r: ReturnType<typeof replayDeletion>) => ({
-              items: itemKeys(r.state.items, () => false),
-              fields: timelines(view(r.state).fields as never, names),
+        ({ ops, decisions }: { ops: Op[]; decisions: Decision[] }, p: number, q: number) => {
+          const kept = judged(schema, ops, decisions).steps.map((x) => x.op);
+          const cited = [...new Set(kept.flatMap(sourcesOf))].sort();
+          fc.pre(cited.length >= 2);
+          const a = cited[p % cited.length] as string;
+          const b = cited[(p + 1 + (q % (cited.length - 1))) % cited.length] as string;
+          const end = Math.max(...kept.map((x) => x.op));
+          const after = (...steps: string[]) => {
+            const log = steps.map((x, i) => {
+              const id = `pi_${x.slice(1)}`;
+              return x[0] === "+"
+                ? { kind: "cancel" as const, op: end + 1 + i, id }
+                : { kind: "deletion" as const, op: end + 1 + i, id, sources: [x.slice(1)] };
             });
-            for (const r of shifted) expect(of(r)).toEqual(of(plain));
-          },
-        ),
+            const { final } = evaluateLog(schema, [...kept, ...log]);
+            // Who gives each stretch too: where the order showed, the values were the same.
+            return Object.entries(final.fields)
+              .sort(([f], [g]) => (f < g ? -1 : 1))
+              .map(([f, segs]) => {
+                const out: { says: string; from: unknown; to: unknown }[] = [];
+                for (const x of segs ?? [])
+                  for (const v of x.valid as readonly { from: unknown; to: unknown }[]) {
+                    const says = JSON.stringify([x.value, x.by?.event, x.by?.target]);
+                    const last = out.at(-1);
+                    if (last?.says === says && last.to === v.from) last.to = v.to;
+                    else out.push({ says, from: v.from, to: v.to });
+                  }
+                return [f, out];
+              });
+          };
+          const alone = after(`-${a}`);
+          expect(after(`-${b}`, `-${a}`, `+${b}`)).toEqual(alone);
+          expect(after(`-${a}`, `-${b}`, `+${b}`)).toEqual(alone);
+        },
+      ),
+      // Random samples do not reach the shape (with the earlier rule, none of 600 failed on three seeds); this one
+      // did fail with it: S20 deleted (p = 1), S30 made and cancelled around it (q = 0).
+      { ...REPLAY, examples: schema === STATE ? [[takenRepeat(), 1, 0]] : [] },
+    );
+  });
+
+  // Which blocks were last given follows the order the deletions were made in; the state of a replay
+  // follows the set deleted only (03-deletion «Corollaries»).
+  it("the replay's state is the same whatever blocks were last given", () => {
+    let samples = 0;
+    fc.assert(
+      fc.property(
+        scenario(isState).map((x) => ({ ops: x.ops, decisions: x.decisions })),
+        fc.nat(),
+        fc.nat(),
+        ({ ops, decisions }: { ops: Op[]; decisions: Decision[] }, p: number, q: number) => {
+          const { table, steps } = judged(schema, ops, decisions);
+          const kept = steps.map((x) => x.op);
+          const cited = [...new Set(kept.flatMap(sourcesOf))].sort();
+          fc.pre(cited.length >= 2);
+          // Two different sources by construction (b is never a), so no sample is thrown out for
+          // drawing the same one twice.
+          const a = cited[p % cited.length] as string;
+          const b = cited[(p + 1 + (q % (cited.length - 1))) % cited.length] as string;
+          const records = steps.map((x) => x.judgement.record);
+          const first = deletedContributions(kept, new Set([a]), isState);
+          const other = deletedContributions(kept, new Set([b]), isState);
+          // The blocks last given: as written; after this deletion's own replay (a cancellation
+          // of another deletion confirmed after it leaves those); after another deletion's.
+          const replay = (latest?: ReturnType<typeof givenByRecords>) =>
+            replayDeletion(table, records, first, [], latest);
+          let plain: ReturnType<typeof replayDeletion>;
+          let shifted: ReturnType<typeof replayDeletion>[];
+          try {
+            plain = replay();
+            const byOther = replayDeletion(table, records, other);
+            const latests = [
+              overlay(givenByRecords(records), plain.restated, first, records),
+              overlay(givenByRecords(records), byOther.restated, other, records),
+            ];
+            shifted = latests.map((l) => replay(l));
+          } catch (e) {
+            if (refusedShape(e)) return;
+            throw e;
+          }
+          samples++;
+          const names = [
+            ...new Set([plain, ...shifted].flatMap((r) => Object.keys(view(r.state).fields))),
+          ];
+          const of = (r: ReturnType<typeof replayDeletion>) => ({
+            items: itemKeys(r.state.items, () => false),
+            fields: timelines(view(r.state).fields as never, names),
+          });
+          for (const r of shifted) expect(of(r)).toEqual(of(plain));
+        },
       ),
       {
         ...REPLAY,
-        // The counterexample, on the state table: random samples seldom reach its shape (an end
-        // resting on a deleted write, not lost, under a take_candidate); S2 deleted (p = 1), S1 the
-        // other (q = 2: cited is S1 to S4).
+        // The counterexample, on the state table: random samples seldom reach its shape (a taken
+        // candidate, part of it corroborating, told apart by a deleted write); S2 deleted (p = 1),
+        // S1 the other (q = 2: cited is S1 to S4).
         examples: schema === STATE ? [[counterexample(), 1, 2]] : [],
       },
     );
-    console.log(
-      schema.kind,
-      "blocks last given",
-      JSON.stringify({
-        samples,
-        sensitive,
-        hits: hits.hits,
-        run: hits.samples,
-        skipped: hits.skipped,
-        reached,
-        endLost,
-      }),
-    );
-    hits.check();
+    expect(samples).toBeGreaterThan(0);
   });
 });

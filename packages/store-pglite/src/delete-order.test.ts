@@ -1,0 +1,233 @@
+// The state after deletions follows the set deleted, not the order it was reached in
+// (03-data-model/03-deletion.md «Corollaries»): the same deletions pending, directly or with others
+// made and cancelled in between, give the same rows, the same giver of every day and the same
+// answer to the next operation. The store is compared with itself, so a rule the kernel and the
+// reference evaluator both had wrong shows here. Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  previewDeletion,
+  query,
+  reconcileLog,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const T = 120_000;
+const TENANT = `tn_${"4".repeat(26)}`;
+let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let second = 0;
+let n = 0;
+let entity: string;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: `u_${"1".repeat(26)}`,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: new Date(Date.parse("2026-11-10T08:00:00.000Z") + ++second * 1000).toISOString(),
+    confirmation: null,
+  });
+beforeAll(async () => {
+  s = await openReusable("saveslot-delete-order-");
+  scratch = await openReusable("saveslot-delete-order-scratch-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, T);
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "saveslot-delete-order-anchor-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const rowsOf = async (sql: string, p: readonly unknown[] = []): Promise<Any[]> => [
+  ...(await s.store.read((tx) => tx.query(sql, p as never))).rows,
+];
+const said = async (words: string, op: Record<string, unknown>): Promise<Any> =>
+  write(s.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: `${words}-WORDS` }],
+    idempotency_key: `k-${++n}`,
+    ops: [{ table: "budget", ...op }],
+  } as never);
+/** The entity's current version. */
+const verOf = async () => {
+  const r: Any = await query(s.store, ctx(), {
+    table: "budget",
+    valid_during: ["2025-01-01", null],
+  } as never);
+  return r.rows[0]?.ver;
+};
+
+/**
+ * A, then B and C over parts of it; D, written on A's version, says A's value again over a stretch
+ * that B and C changed parts of: a candidate there, a corroboration of A in the rest. Taken.
+ */
+async function history() {
+  await s.reset();
+  second = 0;
+  anchor = openFileAnchorStore(join(dir, `anchor-${++n}.json`));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "a budget over time",
+          time: { type: "state", granularity: "date" },
+          fields: [{ name: "amount", type: "text", required: true, description: "how much" }],
+        },
+      ],
+    },
+  } as never);
+  const a = (await said("A", { intent: "insert", valid_from: "2026-01-01", set: { amount: "1" } }))
+    .ops[0];
+  entity = a.target.entity;
+  const over = { entity, intent: "update", acknowledge: ["overwrite"], set: { amount: "2" } };
+  const b = (
+    await said("B", { ...over, ver: a.ver, valid_from: "2026-02-18", valid_to: "2026-03-14" })
+  ).ops[0];
+  await said("C", { ...over, ver: b.ver, valid_from: "2026-04-07", valid_to: "2026-05-01" });
+  await said("D", {
+    entity,
+    intent: "update",
+    ver: a.ver,
+    valid_from: "2026-02-19",
+    valid_to: "2026-05-02",
+    set: { amount: "1" },
+    evidence_by_field: { amount: [0] },
+  });
+  const [item] = await rowsOf("SELECT id FROM pending_items WHERE state = 'open'");
+  await resolve(s.store, ctx(), { id: item.id, decision: "take_candidate", candidate: 0 } as never);
+}
+
+async function confirm(words: string): Promise<string> {
+  const [x] = await rowsOf(
+    `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
+     WHERE c.path = 'text' AND c.body LIKE $1`,
+    [`%${words}-WORDS%`],
+  );
+  const { binding } = await previewDeletion(s.store, { sources: [x.source_id] } as never);
+  const r = await confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++n}` });
+  return r.deletion.id;
+}
+const cancel = (id: string) =>
+  cancelDeletion(s.store, anchor, ctx() as never, { id, request: { content: "cancel" } });
+
+/** `-B` deletes B's words, `+B` cancels that; what is pending after, by its words. */
+async function go(steps: string): Promise<Map<string, string>> {
+  await history();
+  const ids = new Map<string, string>();
+  for (const x of steps.split(" ")) {
+    const words = x.slice(1);
+    if (x[0] === "-") ids.set(words, await confirm(words));
+    else {
+      await cancel(ids.get(words) as string);
+      ids.delete(words);
+    }
+  }
+  return ids;
+}
+
+/** The entity now: each stretch's value and giver, cells saying the same joined. */
+async function now() {
+  const [t] = await rowsOf(
+    "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
+  );
+  const cells = await rowsOf(
+    `SELECT valid_from::text AS a, valid_to::text AS b, field_id AS f, f_f1 AS v, revoked,
+       src_event AS e FROM "${t.t}" WHERE rec_to IS NULL ORDER BY field_id, valid_from NULLS FIRST`,
+  );
+  const out: string[][] = [];
+  for (const c of cells) {
+    const last = out.at(-1);
+    const says = `${c.f} ${c.v} ${c.revoked} by ${c.e}`;
+    if (last !== undefined && last[2] === says && last[1] === c.a) last[1] = c.b;
+    else out.push([c.a, c.b, says]);
+  }
+  return out;
+}
+
+const sound = async () => {
+  await scratch.reset();
+  return (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
+};
+
+// Every way to one pending deletion with another made and cancelled.
+const ONE = ["A", "B", "C"].flatMap((x) =>
+  ["A", "B", "C"].filter((y) => y !== x).flatMap((y) => [`-${x} -${y} +${y}`, `-${y} -${x} +${y}`]),
+);
+describe("a taken candidate that partly repeated the value", () => {
+  it.each(ONE)(
+    "%s: as the one deletion alone",
+    async (steps) => {
+      const left = steps.split(" ").find((x) => x[0] === "-" && !steps.includes(`+${x.slice(1)}`));
+      await go(left as string);
+      const direct = await now();
+      await go(steps);
+      expect(await now()).toEqual(direct);
+      expect(await sound()).toEqual([]);
+      // The next operations: a write; the taken words deleted; the deletion left cancelled.
+      await said("E", {
+        entity,
+        intent: "update",
+        ver: await verOf(),
+        valid_from: "2026-07-01",
+        set: { amount: "5" },
+      });
+      const ids = await go(steps);
+      const d = await confirm("D");
+      await cancel(d);
+      expect(await now()).toEqual(direct);
+      await cancel(ids.get((left as string).slice(1)) as string);
+      expect(await sound()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "carried out after another order: the row takes writes",
+    async () => {
+      const ids = await go("-C -B +C");
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: ids.get("B") as string,
+        now: ctx().now,
+      });
+      await said("E", {
+        entity,
+        intent: "update",
+        ver: await verOf(),
+        valid_from: "2026-07-01",
+        set: { amount: "5" },
+      });
+      expect(await sound()).toEqual([]);
+    },
+    T,
+  );
+});

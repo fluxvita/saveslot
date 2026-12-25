@@ -74,7 +74,6 @@ describe("a revoke a no-op when written that the replay puts in effect (revoke_n
           undefined,
           undefined,
           undefined,
-          undefined,
           others(B),
         ),
       ),
@@ -95,7 +94,6 @@ describe("a revoke a no-op when written that the replay puts in effect (revoke_n
       undefined,
       undefined,
       undefined,
-      undefined,
       others(A),
     );
     expect(r.state.revoked({ upTo: 33 as never })).toBe(true);
@@ -109,7 +107,6 @@ describe("a revoke a no-op when written that the replay puts in effect (revoke_n
         records,
         gone,
         [],
-        undefined,
         undefined,
         undefined,
         undefined,

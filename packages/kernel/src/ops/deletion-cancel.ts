@@ -611,7 +611,6 @@ async function rowCancellation(
       new Set(),
       withIt.keptEffective,
       undefined,
-      undefined,
       replayOthers,
     ).state;
     logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
