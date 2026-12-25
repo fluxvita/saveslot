@@ -117,6 +117,7 @@ export interface ViewerStrings extends UiStrings {
   readsCoveredSince: (at: string) => string;
   readsConnectionFilter: string;
   readsAllReaders: string;
+  readsConnectionsMissing: string;
   /** What a reader is called beside its name, by its kind, every kind given; a connection is by its name. */
   readsActorKind: Record<Actor["kind"], string | undefined>;
   readsSelfcheck: string;
@@ -602,8 +603,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsSubtitle: "哪个连接实例或用户会话，在什么时候读了哪些数据。只列版本，不列值。",
     readsSelfNotice: "这里不含你自己在查看器里的查看。",
     readsCoveredSince: (at) => `读取记录保留自 ${at}。`,
-    readsConnectionFilter: "读取方",
+    readsConnectionFilter: "连接",
     readsAllReaders: "全部读取方",
+    readsConnectionsMissing: "连接没有取全",
     readsActorKind: { user: "用户会话", connection: undefined, system: undefined },
     readsSelfcheck: "连接自检",
     readsSource: "源数据原文",
@@ -1184,8 +1186,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Which connection or user session read what, and when. Versions only, no values.",
     readsSelfNotice: "Does not include your own views in the web viewer.",
     readsCoveredSince: (at) => `Read records are kept since ${at}.`,
-    readsConnectionFilter: "Reader",
+    readsConnectionFilter: "Connection",
     readsAllReaders: "All readers",
+    readsConnectionsMissing: "Not all connections could be loaded",
     readsActorKind: { user: "User session", connection: undefined, system: undefined },
     readsSelfcheck: "Connection self-check",
     readsSource: "Source text",

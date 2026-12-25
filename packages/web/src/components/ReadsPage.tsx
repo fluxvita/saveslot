@@ -4,8 +4,8 @@
 
 import type { Connection, ReadRecord, ReadsListResult } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useState } from "react";
-import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import type { WebClient } from "../client.ts";
+import { everyPage } from "../cursor-list.ts";
 import { useCursorList } from "../hooks/useCursorList.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatTargetLabel } from "../record-format.ts";
@@ -94,38 +94,42 @@ export function ReadsPage({
 }) {
   const s = getStrings(locale);
   const [connection, setConnection] = useState("");
-  const [slot, setSlot] = useState("");
   const [connections, setConnections] = useState<readonly Connection[]>([]);
-  const [slots, setSlots] = useState<readonly BrowsingCatalogSlot[]>([]);
+  const [missing, setMissing] = useState(false);
 
-  // What the filters offer. Without it the list still works, so a failure is not shown.
+  // What the filter offers: every connection. Without them the list still works.
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    client
-      .listConnections({ include_revoked: true, limit: 200, signal })
-      .then((r) => !signal.aborted && setConnections(r.connections))
-      .catch(() => {});
-    client
-      .listSlots({ limit: 100, signal })
-      .then((r) => !signal.aborted && setSlots(r.slots))
-      .catch(() => {});
-    return () => controller.abort();
+    everyPage(
+      (cursor) =>
+        client.listConnections({
+          include_revoked: true,
+          limit: 200,
+          ...(cursor !== undefined ? { cursor } : {}),
+          signal,
+        }),
+      (page) => !signal.aborted && setConnections((had) => [...had, ...page.connections]),
+    ).catch(() => !signal.aborted && setMissing(true));
+    return () => {
+      controller.abort();
+      setConnections([]);
+      setMissing(false);
+    };
   }, [client]);
 
   const read = useCallback(
     (cursor: string | undefined, signal: AbortSignal) =>
       client.listReads({
         ...(connection !== "" ? { connection } : {}),
-        ...(slot !== "" ? { slot } : {}),
         limit: 50,
         ...(cursor !== undefined ? { cursor } : {}),
         signal,
       }),
-    [client, connection, slot],
+    [client, connection],
   );
   const list = useCursorList<ReadsListResult>({
-    scope: JSON.stringify([connection, slot]),
+    scope: connection,
     read,
     onUnauthorized,
   });
@@ -172,17 +176,7 @@ export function ReadsPage({
                 {c.state === undefined ? c.name : `${c.name} (${s.connectionStates[c.state]})`}
               </option>
             ))}
-          </select>
-        </label>
-        <label className="wv-field wv-pending-filter-field">
-          <span>{s.pendingSlotFilterLabel}</span>
-          <select className="wv-select" value={slot} onChange={(e) => setSlot(e.target.value)}>
-            <option value="">{s.allSlots}</option>
-            {slots.map((sl) => (
-              <option key={sl.slot_id} value={sl.slot}>
-                {sl.slot}
-              </option>
-            ))}
+            {missing && <option disabled>{s.readsConnectionsMissing}</option>}
           </select>
         </label>
       </div>

@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebClient, WebError } from "./client.ts";
-import { type CursorPage, loadCursorPage } from "./cursor-list.ts";
+import { type CursorPage, everyPage, loadCursorPage } from "./cursor-list.ts";
 import { getStrings, type ViewerLocale } from "./i18n.ts";
 import { MOCK_CONNECTIONS, MOCK_READS } from "./mock/admin-fixtures.ts";
 import { RequestGate } from "./request-gate.ts";
@@ -110,6 +110,33 @@ it("asks for the reads and the connections with the filters given", async () => 
     "/web/reads?connection=ci_1&slot=ledger&limit=50&cursor=cur_1",
     "/web/connections?include_revoked=true",
   ]);
+});
+
+describe("everyPage", () => {
+  const pages: Record<string, CursorPage> = {
+    first: { total: 3, next_cursor: "b" },
+    b: { total: 3, next_cursor: "c" },
+    c: { total: 3 },
+  };
+
+  it("reads on until no page follows", async () => {
+    const got: CursorPage[] = [];
+    await everyPage(
+      async (c) => pages[c ?? "first"] as CursorPage,
+      (p) => got.push(p),
+    );
+    expect(got).toEqual([pages["first"], pages["b"], pages["c"]]);
+  });
+
+  it("fails when a later page does, with the earlier ones given", async () => {
+    const got: CursorPage[] = [];
+    const read = async (c: string | undefined) => {
+      if (c === "b") throw new Error("gone");
+      return pages[c ?? "first"] as CursorPage;
+    };
+    await expect(everyPage(read, (p) => got.push(p))).rejects.toThrow("gone");
+    expect(got).toEqual([pages["first"]]);
+  });
 });
 
 describe("loadCursorPage", () => {

@@ -43,3 +43,16 @@ export async function loadCursorPage<R extends CursorPage>(
     if (req.isCurrent()) handlers.onFinally(append);
   }
 }
+
+/** Every page of a list, given one after another as they come, for a choice that leaves none out. */
+export async function everyPage<R extends CursorPage>(
+  read: (cursor: string | undefined) => Promise<R>,
+  onPage: (page: R) => void,
+): Promise<void> {
+  let cursor: string | undefined;
+  do {
+    const page = await read(cursor);
+    onPage(page);
+    cursor = page.next_cursor;
+  } while (cursor !== undefined);
+}
