@@ -22,6 +22,7 @@ import {
   formatValue,
   formatValueParts,
   hasCrossYearDates,
+  hoverText,
   normalizeMarks,
   toLocalDateKey,
 } from "./i18n.ts";
@@ -94,6 +95,54 @@ describe("formatValue & formatValueParts", () => {
     expect(
       formatValue("2025-12-28", { name: "d", type: "date" }, { locale: "en", includeYear: true }),
     ).toBe("Dec 28, 2025");
+  });
+});
+
+describe("an instant in a column of type unknown (03-data-model/11-restricted-sql «The type of a result column»)", () => {
+  const at = "2026-12-18T06:59:04.000Z";
+  const col = { name: "event_time", type: "unknown" } as const;
+  const zone = { timeZone: "Asia/Singapore" };
+
+  it("is shown as a time in the reader's zone, with its year, not as its UTC text", () => {
+    expect(formatValue(at, col, { locale: "en", ...zone })).toBe("Dec 18, 2026, 14:59");
+    expect(formatValue(at, col, { locale: "zh-CN", ...zone })).toBe("2026年12月18日 14:59");
+    // The day is the reader's; midnight is 00:00.
+    expect(formatValue("2026-12-18T16:00:00Z", col, { locale: "en", ...zone })).toBe(
+      "Dec 19, 2026, 00:00",
+    );
+  });
+
+  it("a date is a calendar day: the same in every zone, also where the instant it came from is on another day", () => {
+    // 00:30 on the 19th in the slot's zone (Asia/Singapore), which the slot's day is taken from.
+    const instant = "2026-12-18T16:30:00.000Z";
+    const day = "2026-12-19";
+    const date = { name: "day", type: "date" } as const;
+    const shown = (timeZone: string) => [
+      formatValue(instant, col, { locale: "en", timeZone }),
+      formatValue(day, date, { locale: "en", includeYear: true, timeZone }),
+      toLocalDateKey(day, "date", timeZone),
+      formatAxisDate(day, "date", "en", true, timeZone),
+    ];
+    const same = ["Dec 19, 2026", day, day];
+    expect(shown("Asia/Singapore")).toEqual(["Dec 19, 2026, 00:30", ...same]);
+    expect(shown("Pacific/Honolulu")).toEqual(["Dec 18, 2026, 06:30", ...same]);
+    expect(shown("Pacific/Kiritimati")).toEqual(["Dec 19, 2026, 06:30", ...same]);
+  });
+
+  it("its hover text is the whole instant with its zone; any other value's is what is shown", () => {
+    expect(hoverText(at, col, "x", "en", "Asia/Singapore")).toBe("Dec 18, 2026, 14:59:04 GMT+8");
+    expect(hoverText(at, col, "x", "zh-CN", "Asia/Singapore")).toMatch(
+      /14:59:04.*GMT\+8|GMT\+8.*14:59:04/,
+    );
+    expect(hoverText("2026-12-18", { name: "day", type: "date" }, "Dec 18", "en")).toBe("Dec 18");
+    expect(hoverText("tea", col, "tea", "en")).toBe("tea");
+  });
+
+  it("anything else in such a column, and an instant in a text column, stays as it is", () => {
+    for (const text of ["2026-12-18", "2026-12-18T06:59", "at 2026-12-18T06:59:04Z", "tea", ""])
+      expect(formatValue(text, col, { locale: "en", ...zone })).toBe(text);
+    expect(formatValue(null, col, { locale: "en" })).toBe("No record yet");
+    expect(formatValue(at, { name: "note", type: "text" }, { locale: "en", ...zone })).toBe(at);
   });
 });
 

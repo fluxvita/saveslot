@@ -64,7 +64,7 @@ A column whose type is `unknown` can only be used for text display ([`01-spec-fo
 
 All blocks use the same set, so that the same number is never shown differently in two blocks:
 
-- **Shown by type and unit**: numbers are shown from their decimal text with the column's unit, never through floating point; `quantity` carries its unit; dates and instants are shown in the slot's time zone.
+- **Shown by type and unit**: numbers are shown from their decimal text with the column's unit, never through floating point; `quantity` carries its unit; a date is shown as it is, and an instant in the time zone of the reader's device, also in an `unknown` column (a `timestamptz` one, [`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md) "Types"). A query that groups by day takes the day in the slot's time zone (`saveslot_date`), and that date does not change with the reader; so for a reader in another time zone, the date an instant shows can differ from the day it is grouped into.
 - **`null` and `0` are not mixed up**: `null` shows "No record yet", `0` shows `0`.
 - **What is missing is not filled in**: dates in a series that have no row are not filled in as 0 (the grouped aggregates of restricted SQL produce no row for a group with no input anyway); in `line` and `area` charts, a `null` point breaks the line rather than connecting across or filling 0.
 - **Truncation**: when the number of rows exceeds `max_rows`, "Showing the first N only" is shown; a proportion chart (`donut`) is not drawn when truncated, and shows "Too much data to show the proportions in full" instead.

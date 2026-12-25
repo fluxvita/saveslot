@@ -232,6 +232,61 @@ describe("what the components render from their data", () => {
     }
   });
 
+  it("an instant of an unknown column is shown as a time in every block that shows it as text", () => {
+    const at = "2026-12-18T06:59:04.000Z";
+    const evaluation = {
+      ...EVALUATION,
+      queries: {
+        visits: {
+          status: "ok",
+          columns: [
+            { name: "event_time", type: "unknown" },
+            { name: "day", type: "date" },
+            { name: "stage", type: "text" },
+          ],
+          rows: [[at, "2026-12-18", "done"]],
+        },
+      },
+    };
+    const time = "event_time";
+    for (const block of [
+      { type: "table", columns: [{ column: time, label: "When" }] },
+      {
+        type: "cards",
+        title_column: time,
+        subtitle_column: time,
+        fields: [{ column: time, label: "When" }],
+      },
+      { type: "list", column: time, secondary_column: time },
+      { type: "timeline", time_column: "day", title_column: time, detail_column: time },
+      {
+        type: "board",
+        group_column: "stage",
+        title_column: time,
+        value_column: time,
+        meta_column: time,
+      },
+      { type: "text", body: "Last: {{visits.event_time}}" },
+    ]) {
+      const html = render(ui.ArtifactBlocks, {
+        rawBlocks: [{ id: "b", query: "visits", ...block }],
+        evaluation,
+        mode: "light",
+        locale: "en",
+      });
+      expect([block.type, html.includes(at)]).toEqual([block.type, false]);
+      expect([block.type, html]).toEqual([
+        block.type,
+        expect.stringMatching(/Dec 1[789], 2026, \d\d:\d\d/),
+      ]);
+      if (block.type === "table" || block.type === "board")
+        expect([block.type, html]).toEqual([
+          block.type,
+          expect.stringMatching(/title="Dec 1[789], 2026, \d\d:\d\d:04 (GMT|UTC)/),
+        ]);
+    }
+  });
+
   it("the layout editor: each block's fields; save disabled with nothing changed; the refusal the host words, with reload when outdated", () => {
     const html = render(ui.LayoutEditor, {
       spec: SPEC,

@@ -519,6 +519,22 @@ export function formatAxisTimestamp(
   }
 }
 
+/**
+ * Whether a value is an instant of a `timestamptz` column, which a result gives as `unknown` with
+ * RFC 3339 instants in UTC (03-data-model/11-restricted-sql «The type of a result column»).
+ */
+export function isUnknownInstant(
+  val: string | number | boolean | null | undefined,
+  col: ArtifactColumn | undefined,
+): boolean {
+  return (
+    col?.type === "unknown" &&
+    typeof val === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(val) &&
+    !Number.isNaN(Date.parse(val))
+  );
+}
+
 export function formatValue(
   val: string | number | boolean | null | undefined,
   col?: ArtifactColumn,
@@ -584,7 +600,38 @@ export function formatValue(
     });
   }
 
+  if (isUnknownInstant(val, col))
+    return formatInstantShort(String(val), loc, {
+      includeYear: opts?.includeYear ?? true,
+      ...(opts?.timeZone !== undefined ? { timeZone: opts.timeZone } : {}),
+    });
+
   return String(val);
+}
+
+/**
+ * What a value's hover text says: `shown`, or for an instant of an `unknown` column the whole of it,
+ * to the second and with the zone it is shown in.
+ */
+export function hoverText(
+  val: string | number | boolean | null | undefined,
+  col: ArtifactColumn | undefined,
+  shown: string,
+  given: ViewerLocale,
+  timeZone?: string,
+): string {
+  if (!isUnknownInstant(val, col)) return shown;
+  return new Intl.DateTimeFormat(normalizeLocale(given) === "en" ? "en-US" : "zh-CN", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZoneName: "shortOffset",
+    ...(timeZone !== undefined ? { timeZone } : {}),
+  }).format(new Date(String(val)));
 }
 
 /** Splits a KPI value into main display text + optional muted unit suffix. */
