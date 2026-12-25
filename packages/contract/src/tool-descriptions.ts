@@ -68,7 +68,7 @@ export const EFFECT = {
   "for-good": [
     "Deletes permanently after 24 hours; until then it can be cancelled with ",
     ref("pending_resolve"),
-    ".",
+    ", unless a row it changes is written to.",
   ],
   "view-save":
     "Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.",

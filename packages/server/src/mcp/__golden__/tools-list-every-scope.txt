@@ -970,7 +970,7 @@
   {
     "name": "deletion_apply",
     "title": "Delete what this user said, after a preview",
-    "description": "Carries out a deletion previewed by deletion_preview.\nUse for: the deletion the user saw in the preview. Not for: a record that should stop counting → `revoke` of record_write.\nEffect: Deletes permanently after 24 hours; until then it can be cancelled with pending_resolve.\nPrecondition: the user has seen the preview and agreed.\nReturns: each row's result, and how to cancel within 24 hours.\nIt removes those words and every value from them, recomputing the rest from what remains. Sources left supporting nothing are listed: to forget them too, list them in the deletion.",
+    "description": "Carries out a deletion previewed by deletion_preview.\nUse for: the deletion the user saw in the preview. Not for: a record that should stop counting → `revoke` of record_write.\nEffect: Deletes permanently after 24 hours; until then it can be cancelled with pending_resolve, unless a row it changes is written to.\nPrecondition: the user has seen the preview and agreed.\nReturns: each row's result, and how to cancel within 24 hours.\nIt removes those words and every value from them, recomputing the rest from what remains. Sources left supporting nothing are listed: to forget them too, list them in the deletion.",
     "inputSchema": {
       "type": "object",
       "properties": {

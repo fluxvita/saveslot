@@ -138,6 +138,7 @@ const DEL = (() => {
   const preview = {
     confirm: DC,
     confirm_expires_at: "2026-11-12T09:22:30Z",
+    grace_until: "2026-11-13T09:12:30Z",
     slot: "ledger",
     kind: "privacy",
     totals: { sources: 2, rows: 3, derived: 0 },
@@ -553,7 +554,7 @@ const OUTSIDE = new RegExp(
     // A deletion's IDs and times (05 §6 deletion_preview, deletion_apply, the cancellation):
     // the sources it names, the items it names, the stretches and the handle's expiry.
     "(^|\\.)(co_evidence\\.\\d+\\.sources|not_deleted\\.\\d+\\.sources|orphaned_sources|also_by|restored)\\.\\d+$",
-    "(^|\\.)(from_item|confirm_expires_at)$",
+    "(^|\\.)(from_item|confirm_expires_at|grace_until)$",
     // When an Artifact was last changed (04-contract-types §10.1 `updated_at`): the service's moment.
     "(^|\\.)artifacts\\.\\d+\\.updated_at$",
     // An Artifact's slot by name (04-contract-types §10.1 `slot_name`): a name, checked for its shape.
@@ -2698,7 +2699,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(outside(text)).toContain(`${PI("K")} deletion · slot ledger · `);
     expect(text).toContain(" · open · opened 3 h ago (2026-11-11T09:12:30Z) by ");
     expect(text).toContain(
-      "  Deletes 2 sources and 3 rows, recomputing 1 derived value · it can be cancelled until 2026-11-12T09:12:30Z",
+      "  Deletes 2 sources and 3 rows, recomputing 1 derived value · it can be cancelled until 2026-11-12T09:12:30Z, unless a row it changes is written to",
     );
     expect(text).toContain("  Where it stands:");
     expect(text).toContain(
@@ -2951,8 +2952,9 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     };
     const text = renderStrict("deletion_apply", receipt);
     expect(text).toContain(
-      `Deletion confirmed · ${PI("K")} (version iv_${"K".repeat(16)}.42.0) · #42 · it can be cancelled until 2026-11-12T09:12:30Z: pending_resolve ${PI("K")} cancel`,
+      `Deletion confirmed · ${PI("K")} (version iv_${"K".repeat(16)}.42.0) · #42 · it can be cancelled until 2026-11-12T09:12:30Z, unless a row it changes is written to: pending_resolve ${PI("K")} cancel`,
     );
+    expect(text).toContain("If the user may change their mind, cancel first, then write");
     expect(text).toContain("Deleted 1 source; 1 row affected; 0 derived values recomputed");
     expect(text).toContain(`(ver=v42.0)`);
     expect(text).toContain(
