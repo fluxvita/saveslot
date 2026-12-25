@@ -202,6 +202,33 @@ it(
 );
 
 it(
+  "Escape with the focus on nothing leaves the layout editor open, with its edit",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open(ARTIFACT);
+    await page.getByRole("button", { name: "Edit layout" }).first().press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Adjust layout" });
+    const cards = dialog.locator(".wv-layout-block-id");
+    const before = await cards.allTextContents();
+    // The second card goes first: the button that had the focus is disabled, and it is on nothing.
+    await dialog.getByRole("button", { name: "Up", exact: true }).nth(1).press("Enter");
+    await expect.poll(() => focusIn(page)).toBe("");
+    const moved = await cards.allTextContents();
+    expect(moved).not.toEqual(before);
+    // The key does not go through the dialog, and a browser lets a page stop its closing only once.
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(100);
+    }
+    expect(await dialog.isVisible()).toBe(true);
+    expect(await focusIn(page)).toBe("Adjust layout");
+    expect(await cards.allTextContents()).toEqual(moved);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
   "a source's drawer, and the deletion dialog over it, which closes alone",
   async (ctx) => {
     if (skip) return ctx.skip();

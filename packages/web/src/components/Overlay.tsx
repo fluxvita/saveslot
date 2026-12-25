@@ -44,9 +44,8 @@ export function Overlay({
       onClick={(e) => {
         if (e.target === e.currentTarget) onBackdrop?.();
       }}
-      // React decides whether it is open: the browser's own closing is always stopped. The key is
-      // stopped too, as a browser lets a page stop only the first `cancel`, and as an overlay that
-      // this one is over would hear it.
+      // React decides whether it is open, not the browser. The key is stopped too, as a browser lets
+      // a page stop only the first `cancel`, and as an overlay that this one is over would hear it.
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
         e.preventDefault();
@@ -58,6 +57,14 @@ export function Overlay({
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onEscape?.();
+      }}
+      // Closed by the browser all the same: with the focus on nothing the key does not come through
+      // here, and a page may stop `cancel` only once.
+      onClose={(e) => {
+        const dialog = e.currentTarget;
+        if (e.target !== dialog || !dialog.isConnected || dialog.open) return;
+        if (onEscape !== undefined) onEscape();
+        else dialog.showModal();
       }}
     >
       {children}
