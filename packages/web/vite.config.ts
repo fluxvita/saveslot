@@ -52,9 +52,29 @@ function mockWeb(): Plugin {
   };
 }
 
+/**
+ * Puts the built stylesheet back after the entry page's own words (index.html), where the build
+ * takes it into the head: there, a stylesheet that hangs keeps the whole page blank.
+ */
+function stylesheetAfterContent(): Plugin {
+  return {
+    name: "saveslot-web-stylesheet-after-content",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        const links = html.match(/[ \t]*<link rel="stylesheet"[^>]*>\n?/g) ?? [];
+        if (links.length === 0) throw new Error("the entry page has no stylesheet to move");
+        const rest = links.reduce((h, l) => h.replace(l, ""), html);
+        return rest.replace(/[ \t]*<\/body>/, (end) => `${links.join("")}${end}`);
+      },
+    },
+  };
+}
+
 export default defineConfig({
   // The components' version alone of their package.json.
-  plugins: [react(), mockWeb(), uiVersionOnly()],
+  plugins: [react(), mockWeb(), uiVersionOnly(), stylesheetAfterContent()],
   resolve: {
     conditions: ["source"],
     // An `@import` in a stylesheet is resolved without `conditions`: named here, or the viewer
