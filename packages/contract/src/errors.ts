@@ -110,8 +110,8 @@ export interface ErrorDetails {
    * 07-scope-v1 §3.4: a deletion that changed its target carried out: those deletions; an operation
    * on the target judged again by a replay: every deletion listing the target; a missed event's
    * change no longer told: that event's deletion; a cancellation refused with `kind`
-   * `cancellation_opens_item` or `items_restored`: the row's later pending deletions, in the order
-   * in which to cancel them first).
+   * `cancellation_opens_item` or `items_restored`: the later pending deletions of the rows it
+   * touched and of the rows these touched, in the order in which to cancel them first).
    */
   deletions?: ItemId[];
 

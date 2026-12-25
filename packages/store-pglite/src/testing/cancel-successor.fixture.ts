@@ -211,20 +211,30 @@ export class CancelSuccessor {
 
   /** Confirms the deletion of the source said with `text`, named `name`. */
   async deleteSaid(text: Said, name: string): Promise<{ id: string; seq: number }> {
-    const source = (
-      await this.rows(
-        `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
-         WHERE c.path = 'text' AND c.body LIKE $1`,
-        [`%${JSON.stringify(text)}%`],
-      )
-    )[0]?.source_id as string;
-    const { binding } = (await previewDeletion(this.s.store, { sources: [source] })) as Any;
+    const d = await this.deleteAll([text], name);
+    this.deletedBy.set(d.id, text);
+    return d;
+  }
+
+  /** Confirms one deletion, named `name`, of the sources said with `texts` (tags included). */
+  async deleteAll(texts: readonly string[], name: string): Promise<{ id: string; seq: number }> {
+    const sources: string[] = [];
+    for (const text of texts)
+      sources.push(
+        (
+          await this.rows(
+            `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+             WHERE c.path = 'text' AND c.body LIKE $1`,
+            [`%${JSON.stringify(text)}%`],
+          )
+        )[0]?.source_id as string,
+      );
+    const { binding } = (await previewDeletion(this.s.store, { sources })) as Any;
     const r: Any = await confirmDeletion(this.s.store, this.anchor, this.ctx(), {
       binding,
       handle: `dc_${++this.handle}`,
     });
     this.deletions.set(r.deletion.id as string, name);
-    this.deletedBy.set(r.deletion.id as string, text);
     return { id: r.deletion.id as string, seq: Number(r.seq) };
   }
 
