@@ -557,7 +557,7 @@ describe("saveslot server: the control database's groups of tables, an older or 
             ]);
           }
         });
-      await later("0.6.0");
+      await later("99.0.0");
       const before = await tables(db.store);
       const generation = await serverGeneration(db.store);
       for (const argv of [
@@ -569,8 +569,10 @@ describe("saveslot server: the control database's groups of tables, an older or 
       ]) {
         const r = await server(argv, io);
         expect(r.code, argv.join(" ")).toBe(5);
-        expect(r.err, argv.join(" ")).toContain(TEXTS.server.unknownTableGroup("sharing", "0.6.0"));
-        expect(r.err).toContain("saveslot 0.6.0 or later");
+        expect(r.err, argv.join(" ")).toContain(
+          TEXTS.server.unknownTableGroup("sharing", "99.0.0"),
+        );
+        expect(r.err).toContain("saveslot 99.0.0 or later");
       }
       expect(await tables(db.store)).toEqual(before);
       expect(await meta(db.store, "format")).toBe(String(CONTROL_FORMAT));
