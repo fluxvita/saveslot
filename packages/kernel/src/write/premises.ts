@@ -202,6 +202,7 @@ export const givenPremiseVers = (ops: OpPremises): string[] =>
  * change since. When the premise locates another target now, or none, it stands while neither has
  * changed since `hit`: what changed the target was `hit`. So it is
  * with a key two entities hold, when `hit` took the value of the one, or gave the other one again.
+ * Located none because several hold the key, each of them counts as a target of now.
  */
 export async function premisesStand(
   tx: ReadTx,
@@ -257,7 +258,12 @@ export async function premisesStand(
         if (!isHit || (f.read && unseen)) return false;
         continue;
       }
-      for (const id of new Set([then, now])) {
+      // Several hold the key now: each counts, a change to any of them may be what made it so.
+      const held =
+        typeof found === "string"
+          ? []
+          : ((found.detail?.["entities"] as string[] | undefined) ?? []);
+      for (const id of new Set([then, now, ...held])) {
         if (id === undefined) continue;
         const versions = await rowVersions(tx, verTableOf(t), id);
         const stretches = await stretchesOf(tx, t.id, id);

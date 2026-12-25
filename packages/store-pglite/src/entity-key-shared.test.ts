@@ -193,17 +193,65 @@ describe("a write resting on the key that changes which entity it locates, sent 
     T,
   );
 
-  it(
-    "the other given a value after the premise: two hold the key, and its receipt all the same; once either has changed since, not",
-    async () => {
+  it.each([
+    ["the first", 0],
+    ["the second", 1],
+  ] as const)(
+    "the other given a value after the premise: two hold the key, and its receipt all the same; once %s has changed since, not",
+    async (_, i) => {
       const { first, second } = await onlyFirst();
+      const both = [first, second];
       const ops = [rent, valued(second, 500)];
       await twice(ops);
-      expect(await refused(byKey())).toEqual(shared("entity_key", [first, second]));
-      await w([valued(first, 310)]);
-      expect(await refused(w(ops, "once"))).toEqual(
+      expect(await refused(byKey())).toEqual(shared("entity_key", both));
+      await w([valued(both[i] as string, 510)]);
+      await read();
+      expect(await refused(w(ops, "once"))).toEqual(shared("ops/0/premises/0/entity_key", both));
+    },
+    T,
+  );
+
+  it(
+    "another write gives the other a value: two hold the key, refused",
+    async () => {
+      const { first, second } = await onlyFirst();
+      await twice([rent]);
+      await w([valued(second, 500)]);
+      await read();
+      expect(await refused(w([rent], "once"))).toEqual(
         shared("ops/0/premises/0/entity_key", [first, second]),
       );
+    },
+    T,
+  );
+
+  it(
+    "a deletion cancelled since brings the other back: two hold the key, refused",
+    async () => {
+      const { first, second, id } = await rewritten();
+      await read();
+      await twice([rent]);
+      await cancel(id);
+      await read();
+      expect(await refused(w([rent], "once"))).toEqual(
+        shared("ops/0/premises/0/entity_key", [first, second]),
+      );
+    },
+    T,
+  );
+
+  it(
+    "the entity it revoked before the premise given a value again by another write: revoked again",
+    async () => {
+      const { first, second } = await two();
+      const ops = [revoke({ entity: first }), rent];
+      const r = await twice(ops);
+      await w([valued(first, 310)]);
+      await read();
+      const again = await w(ops, "once");
+      expect(again.replayed).toBeUndefined();
+      expect(again.seq).toBeGreaterThan(r.seq);
+      expect((await byKey()).target.entity).toBe(second);
     },
     T,
   );
