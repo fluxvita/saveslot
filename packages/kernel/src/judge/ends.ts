@@ -197,7 +197,9 @@ const sameState = (a: FieldStateOf, b: FieldStateOf): boolean =>
  *   give it: on each, the item a reader sees on either side with the point as an end
  *   (`stateSources`);
  * - a stretch no write gave (a gap without `op`) has no writer: the field's own state on either
- *   side, as `stateSources`;
+ *   side, as `stateSources`; when no item on the field ends there, every item in effect that does:
+ *   an undo of a revoke gives nothing back under a later write, of whatever field, so what it
+ *   leaves without a value ends where that write begins;
  * - otherwise by `endSources`' rule with the stretch's writer as `op`: its own end, or a cut by a
  *   later item applied on the field or on existence.
  *
@@ -236,7 +238,17 @@ export function overwrittenEnds(
       for (const d of state.table.fields)
         if (state.defines(d)) out.push(...stateSources(state, at, d, p, inner, outer));
     } else if (e.op === undefined) {
-      out.push(...stateSources(state, at, e.field, p, inner, outer));
+      const own = stateSources(state, at, e.field, p, inner, outer);
+      out.push(
+        ...(own.length > 0
+          ? own
+          : state.items
+              .filter(
+                (x) =>
+                  state.sees(x, at) && x.status === "applied" && bounds(x.valid as IntervalSet, p),
+              )
+              .map(refOf)),
+      );
     } else ruled[side] = p;
   }
   if (e.op !== undefined && (ruled.from !== null || ruled.to !== null))

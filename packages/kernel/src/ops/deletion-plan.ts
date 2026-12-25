@@ -62,7 +62,7 @@ import {
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
-import { endOrigins } from "../judge/ends.ts";
+import { endOrigins, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type {
   BlockAddress,
@@ -72,13 +72,7 @@ import type {
   RevertEntry,
   TableShape,
 } from "../judge/index.ts";
-import {
-  endSources,
-  proposalEndSources,
-  scopeSources,
-  stateFromRecord,
-  view,
-} from "../judge/index.ts";
+import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
@@ -549,7 +543,7 @@ async function crossesRebuild(
  *   edge.
  *
  * The missing contributions are worked out by the rule this version writes them by, with the same
- * functions (`endSources`, `scopeSources`, `proposalEndSources`), on the row's judged records as of the end of the
+ * functions (`endSources`, `scopeSources`, `overwrittenEnds`), on the row's judged records as of the end of the
  * operation that gave the block: an end by what lies just beyond it, a scope by the writes that
  * keep part of a taken item out of it; never by a date that happens to match, except at a piece
  * boundary of a gap an earlier release wrote piece by piece. The block is listed when one of them
@@ -644,9 +638,15 @@ async function removalEntriesResting(
       if (b.field === undefined || b.field === "existence") continue;
       const field = b.field as FieldId;
       const sourcesOf = (state: RowState) =>
-        proposalEndSources(
+        overwrittenEnds(
           state,
-          { field, valid: iv(b.valid as never) },
+          at,
+          {
+            field,
+            valid: iv(b.valid as never),
+            gap: b.gap === true,
+            ...(typeof b.op === "number" ? { op: b.op as OpNumber } : {}),
+          },
           state.items.filter((y) => y.event === o.event && y.target === field),
         );
       const from = [
