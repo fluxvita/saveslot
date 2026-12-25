@@ -3,7 +3,11 @@
 // `AS_GIVEN_MODE=written` reads them as written instead, the control: the check then fails.
 
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
-import { asGivenDiffers, checkRowsAsGiven } from "@fluxvita/saveslot-kernel/testing";
+import {
+  asGivenDiffers,
+  checkRowsAsGiven,
+  ROW_AS_READ_DIFFERS,
+} from "@fluxvita/saveslot-kernel/testing";
 
 /** Rows compared and rows found differing so far, by property, for their coverage. */
 export const asGivenSeen = { checks: 0, rows: 0, refused: 0, replayed: 0 };
@@ -34,11 +38,7 @@ export async function expectAsGiven(store: TenantStore, where: string): Promise<
  * before a request's operations): by construction it never refuses; a refusal of it fails here.
  */
 export function expectNoGuard(e: unknown): void {
-  if (
-    String((e as { message?: unknown })?.message ?? "").includes(
-      "differs from what the source table holds",
-    )
-  )
+  if ((e as { message?: unknown })?.message === ROW_AS_READ_DIFFERS)
     throw new Error(
       `the guard on a row a deletion touched refused a request: ${String((e as Error).message)}`,
     );
