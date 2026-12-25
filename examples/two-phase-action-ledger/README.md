@@ -1,6 +1,6 @@
 # Two-Phase External Action Ledger (Ambiguous Timeouts & Spend Gates)
 
-A runnable, zero-external-dependency reference showing how to use SaveSlot to separate **unknown external outcomes** (`unknown_timeout`) from **confirmed failures** (`failed`) when AI agents invoke paid or mutating APIs (verified with `0.5.4`).
+A runnable, zero-external-dependency reference showing how to use SaveSlot to separate **unknown external outcomes** (`unknown_timeout`) from **confirmed failures** (`failed`) when AI agents invoke paid or mutating APIs (verified with `0.6.0`).
 
 `verify.mjs` runs only SaveSlot — no external payment or webhook service is called. All provider responses come from the fictional `acme-pay` / `/mock/disbursements` payloads in `fixtures/scenario.json`.
 
@@ -29,7 +29,7 @@ SaveSlot is a **structured state ledger**, not an execution coordinator or payme
 
 ## Run Locally in Under 3 Minutes
 
-Requires Node.js 24.22.1 or later. By default, `verify.mjs` runs against `npx -y @fluxvita/saveslot@0.5.4`:
+Requires Node.js 24.22.1 or later on the 24 line, or 26.12.1 or later (`>=24.22.1 <25 || >=26.12.1`). By default, `verify.mjs` runs against `npx -y @fluxvita/saveslot@0.6.0`:
 
 ```bash
 node verify.mjs
@@ -39,7 +39,7 @@ To test another SaveSlot release or local build without editing any file:
 
 ```bash
 # Override published npm version
-SAVESLOT_VERSION=0.5.4 node verify.mjs
+SAVESLOT_VERSION=0.6.0 node verify.mjs
 
 # Or run against a local CLI entry script
 SAVESLOT_BIN=/path/to/saveslot/dist/bin.js node verify.mjs
