@@ -11,6 +11,7 @@ import {
   type Instant,
   type JcsValue,
   type JsonValue,
+  type PrincipalId,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { type AppendedHead, noteAppended } from "../store/appended.ts";
@@ -29,6 +30,7 @@ import {
 } from "./build.ts";
 import { decodeCanonical } from "./encode.ts";
 import type { ExportedEvent } from "./import-file.ts";
+import { unregistered } from "./registered.ts";
 import {
   isMetaBlock,
   type LogCheckResult,
@@ -53,17 +55,52 @@ export async function readTail(tx: ReadTx): Promise<LogTail | undefined> {
     : { seq: n(row.seq), hash: row.header_hash as Hash, at: row.at as Instant };
 }
 
+/** The log's end, and whether `actor` was registered by then, in one statement. */
+export interface EndOfLog {
+  readonly tail: LogTail | undefined;
+  /** False for an empty log, which registers nobody. */
+  readonly registered: boolean;
+}
+
+export async function readEnd(tx: ReadTx, actor: PrincipalId): Promise<EndOfLog> {
+  const r = await tx.query<{ seq: unknown; header_hash: string; at: string; known: boolean }>(
+    `SELECT e.seq, ${hashText("e", "header_hash")} AS header_hash, e.at,
+       EXISTS (SELECT 1 FROM principals p WHERE p.id = $1) AS known
+     FROM log_events e ORDER BY e.seq DESC LIMIT 1`,
+    [actor],
+  );
+  const row = r.rows[0];
+  return row === undefined
+    ? { tail: undefined, registered: false }
+    : {
+        tail: { seq: n(row.seq), hash: row.header_hash as Hash, at: row.at as Instant },
+        registered: row.known,
+      };
+}
+
+/** The operations whose own event registers their `actor` (09 §5.2). */
+const REGISTERS_ITS_ACTOR: ReadonlySet<string> = new Set(["tenant.genesis", "tenant.imported"]);
+
 /**
  * Appends one operation: builds its events on the current tail (LogAppendError on a defect) and
- * inserts the events and their content blocks. Returns what was appended, for `apply`. `known.tail`
- * is the tail as the caller read it in this transaction, nothing appended since: not read again.
+ * inserts the events and their content blocks. Returns what was appended, for `apply`. An `actor`
+ * the log never registered is refused (LogAppendError; 09 §5.3 «The actor was registered»): here
+ * and not in `apply`, which takes a log as it is. `known` is the log's end as the caller read it
+ * for this `actor` in this transaction (`readEnd`), nothing appended since: not read again.
  */
 export async function appendOperation(
   tx: Tx,
   input: NewOperation,
-  known?: { readonly tail: LogTail | undefined },
+  known?: EndOfLog,
 ): Promise<PreparedOperation> {
-  const prepared = buildOperation(known === undefined ? await readTail(tx) : known.tail, input);
+  const end = known ?? (await readEnd(tx, input.actor));
+  const prepared = buildOperation(end.tail, input);
+  if (
+    !end.registered &&
+    input.actor !== "system" &&
+    !REGISTERS_ITS_ACTOR.has(input.events[0]?.type ?? "")
+  )
+    throw unregistered(input.actor);
   await insertEvents(tx, prepared);
   return prepared;
 }

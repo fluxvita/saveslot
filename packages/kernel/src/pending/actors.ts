@@ -2,8 +2,10 @@
 // error's details give. A write's receipt names them as of its own operation instead
 // (log/actors.ts); both fall back the same way for a principal they have no name for.
 
-import type { ActorAsOf as Actor } from "../log/index.ts";
+import { type ActorAsOf as Actor, kindOfId } from "../log/index.ts";
 import type { ReadTx } from "../store/ports.ts";
+
+export { kindOfId };
 
 /** The principals by ID, from the `principals` table. */
 export async function actorsNow(tx: ReadTx, ids: readonly string[]): Promise<Map<string, Actor>> {
@@ -22,7 +24,6 @@ export async function actorsNow(tx: ReadTx, ids: readonly string[]): Promise<Map
       ...(p.state === "revoked" || p.state === "disabled" ? { state: p.state } : {}),
     });
   }
-  for (const id of unique)
-    if (!out.has(id)) out.set(id, { kind: id === "system" ? "system" : "user", id, name: id });
+  for (const id of unique) if (!out.has(id)) out.set(id, { kind: kindOfId(id), id, name: id });
   return out;
 }

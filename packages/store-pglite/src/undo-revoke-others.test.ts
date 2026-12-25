@@ -19,7 +19,13 @@ import {
   resolve,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { COMPILED_V1, createSlotEvents, POLICY_V1, SLOT } from "@fluxvita/saveslot-kernel/testing";
+import {
+  COMPILED_V1,
+  createSlotEvents,
+  POLICY_V1,
+  registerActors,
+  SLOT,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bodyOf, exportLinesOf, segmentOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
@@ -252,6 +258,7 @@ afterAll(async () => {
 async function startAgain(): Promise<void> {
   minute = 0;
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [A, B, C]);
   await s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,

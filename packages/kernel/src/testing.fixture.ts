@@ -65,6 +65,7 @@ export { previewRows } from "./ops/deletion-plan.ts";
 export { catalogOf } from "./ops/reconcile-log.ts";
 // The restore's step 4 in the registry's order alone, as before its order search: the events a
 // restore it accepts appends compared with the search's (store-pglite delete-cancel-successor).
+export { registerActors } from "./ops/register-actors.fixture.ts";
 export { ORDERS_TRIED, restoreOrderSearchForTests } from "./ops/restore-deletions.ts";
 // An item's entries as its events give them (tests check a detail against them).
 export { actorsNow, itemEntries } from "./pending/index.ts";

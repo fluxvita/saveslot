@@ -17,6 +17,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -55,6 +56,7 @@ beforeEach(async () => {
 async function setup(table: Any) {
   const anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [U2]);
   await schemaDraft(s.store, ctx(), {
     document: { slot: "ledger", base_version: null, timezone: "UTC", tables: [table] },
   });
@@ -249,7 +251,7 @@ const BUDGETS = {
     { name: "place", type: "text", description: "where it is spent" },
   ],
 };
-const U2 = `u_${"2".repeat(26)}`;
+const U2 = `ci_${"2".repeat(26)}`;
 
 it(
   "an amount another principal confirmed with its own words, the first words deleted and carried out: a write of the place is applied; one that missed the deletion is refused",

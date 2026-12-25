@@ -34,7 +34,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { restoreOrderSearchForTests } from "@fluxvita/saveslot-kernel/testing";
+import { registerActors, restoreOrderSearchForTests } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 import { insertRows } from "./copy-log.fixture.ts";
 import type { ReusableStore } from "./reusable-store.fixture.ts";
@@ -119,6 +119,7 @@ export class CancelSuccessor {
     this.dir = mkdtempSync(join(tmpdir(), "saveslot-cancel-successor-anchor-"));
     this.anchor = openFileAnchorStore(join(this.dir, "anchor.json"));
     await createTenant(this.s.store, this.ctx());
+    await registerActors(this.s.store, [AGENT]);
     await schemaDraft(this.s.store, this.ctx(), {
       document: {
         slot: "home",

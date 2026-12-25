@@ -90,7 +90,7 @@ import {
   view,
   writersOf,
 } from "../judge/index.ts";
-import { type EffectSlot, type NewEvent, readEvents, readTail } from "../log/index.ts";
+import { type EffectSlot, type NewEvent, readEnd, readEvents } from "../log/index.ts";
 import {
   contentBlocks,
   type ItemContents,
@@ -2272,7 +2272,8 @@ async function writeIn(
     if (incompatible !== undefined) throw requestFailure(incompatible);
   }
 
-  const tail = await readTail(tx);
+  const end = await readEnd(tx, actor);
+  const tail = end.tail;
   const op = ((tail?.seq ?? 0) + 1) as OpNumber;
   const evidenceSeqs = evidence.seqsFrom(op + 1);
   // Then an `api_call` for each op with no evidence at all (none of its own, none in the request).
@@ -3870,7 +3871,7 @@ async function writeIn(
       // given, the op-number half of the check below that the numbers are as planned cannot fail;
       // the event-number half still can.
       known: {
-        tail,
+        end,
         restores,
         versions: new Map([[slot.slot, { sv: slot.sv, known: knownSv, compiled: slot.compiled }]]),
       },

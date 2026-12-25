@@ -535,6 +535,14 @@
 
 四种都是头事件，带 §5.1 的 `ctx`（没有 slot，所以只有 `now`、`ruleset_version`）。`principal.registered`、`principal.renamed` 的 `actor` 是发起的用户主体；`principal.scope_changed`、`principal.revoked` 的 `actor` 见各自类型下的说明，各种发起者的 `ctx` 形状相同。**第一版不带 `task`、`request_key`、`idempotency`**：契约的 `connections.*` 没有任务标识与幂等键参数，主体管理不做幂等去重。
 
+**经手人要登记过**：都只看 `principals` 里有没有这个主体，不看它是否仍有效（那由认证与各操作自己核）。`system` 不用登记；创世与导入登记的用户主体，在登记他的那条事件里就算登记过。
+
+- **追加新操作时**：在同一个写事务里核 `actor`，没有登记过就拒绝，什么都不写。对所有主体、所有事件类型都核。
+- **`apply`**：`actor` 是没有登记过的用户主体或连接实例的事件照常落账，新写入与重放相同：直接调用内核包、不经服务的程序可能写下过这样的日志，不能因此打不开租户。
+- **`principal` 块里的主体**：`principal.renamed`、`principal.scope_changed`、`principal.revoked` 三种，块里的主体在这条事件之前没有登记过时，`apply` 停止。
+
+日志里有没有登记过的用户主体或连接实例时，导入与重放比对（`log.reconcile`）的结果给出它们的 ID 与各自的事件数，最多列 100 个，另给总数。升级与恢复不从头重放日志，不给。不自动补登记，它们不能认证；读到它们的地方按 ID 的形状认是用户还是连接实例，名字给 ID。要用原来的连接实例 ID 再写，先由有效的用户主体用这个 ID 登记它；没有登记过的用户主体补不上登记。
+
 #### `principal.registered`
 
 | path | 种类 | 内容 |

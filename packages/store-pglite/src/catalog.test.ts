@@ -20,7 +20,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { createSlotEvents, SLOT } from "@fluxvita/saveslot-kernel/testing";
+import { createSlotEvents, registerActors, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -139,6 +139,7 @@ beforeEach(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(s.store, [OTHER]);
   const compiled = compileNewSlot({
     document: structuredClone(DOCUMENT),
     slotId: SLOT,

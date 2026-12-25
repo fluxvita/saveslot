@@ -35,6 +35,7 @@ import {
 import {
   COMPILED_V1,
   createSlotEvents,
+  registerActors,
   resolveInTx,
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
@@ -173,6 +174,7 @@ async function fresh() {
     s.store,
     createOpsContext({ ...(ctx() as object), now: "2026-11-05T00:00:00.000Z" } as never),
   );
+  await registerActors(s.store, [OTHER]);
   await s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,

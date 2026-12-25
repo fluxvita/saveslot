@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendOperation,
+  applyEvents,
   clearBlocks,
   ExportError,
   encode,
+  eventsOf,
   exportBatch,
   exportStart,
   type NewOperation,
@@ -21,7 +23,6 @@ import type { PgliteTenantStore } from "./backend.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const USER = `u_${"1".repeat(26)}` as const;
-const CONN = `ci_${"2".repeat(26)}` as const;
 const SLOT = `sl_${"3".repeat(16)}` as const;
 const ROW = `r_${"6".repeat(26)}` as const;
 const TENANT = `tn_${"8".repeat(26)}`;
@@ -49,7 +50,7 @@ const genesis: NewOperation = {
 };
 
 const write = (now: Instant, value: string): NewOperation => ({
-  actor: CONN,
+  actor: USER,
   now,
   events: [
     {
@@ -105,7 +106,7 @@ const tombstone = (
 });
 
 const confirmed = (now: Instant, deletion: string = DELETION): NewOperation => ({
-  actor: CONN,
+  actor: USER,
   now,
   events: [
     {
@@ -154,7 +155,7 @@ beforeAll(async () => {
   const root = mkdtempSync(join(tmpdir(), "saveslot-export-"));
   roots.push(root);
   store = await testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
-  await store.write((tx) => appendOperation(tx, genesis)); // 1
+  await store.write(async (tx) => applyEvents(tx, eventsOf(await appendOperation(tx, genesis)))); // 1
   await store.write((tx) => appendOperation(tx, write(t("04:10"), "45"))); // 2–4
   await store.write((tx) => appendOperation(tx, write(t("04:20"), "50"))); // 5–7
 }, T);
@@ -380,7 +381,7 @@ describe("a deletion executed between two steps", () => {
       { kind: "pglite", dir: join(root, "tenant") },
       { create: true },
     );
-    await fresh.write((tx) => appendOperation(tx, genesis)); // 1
+    await fresh.write(async (tx) => applyEvents(tx, eventsOf(await appendOperation(tx, genesis)))); // 1
     await fresh.write((tx) => appendOperation(tx, write(t("04:10"), "45"))); // 2–4
     await fresh.write((tx) => appendOperation(tx, write(t("04:20"), "50"))); // 5–7
   }, T);

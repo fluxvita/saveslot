@@ -179,6 +179,15 @@ describe("import: the files' manifests, then one body", () => {
     expect(`${r.out}${r.err}`).not.toContain(TOKEN);
   });
 
+  it("writers in the history never registered: how many, and nothing said without any", async () => {
+    const said = async () => (await cli([file(exportText({ events: 4 })), "--yes"])).out;
+    expect(await said()).not.toContain(TEXTS.importUnregistered);
+    const unregistered_actors = [{ principal: `ci_${"2".repeat(26)}`, events: 12 }];
+    answer = (res) =>
+      json(res, 200, { ...RESULT, unregistered_actors, unregistered_actors_total: 1 });
+    expect(await said()).toContain(`${TEXTS.importUnregistered} 1`);
+  });
+
   it("--json: the result as the service gave it", async () => {
     const r = await cli([file(exportText({ events: 4 })), "--yes"], { json: true });
     expect([r.code, JSON.parse(r.out)], r.err).toEqual([0, RESULT]);

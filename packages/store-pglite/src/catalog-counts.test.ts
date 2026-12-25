@@ -16,6 +16,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -149,6 +150,7 @@ beforeEach(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(s.store, [OTHER]);
   await schemaDraft(s.store, ctx(), { document: structuredClone(DOCUMENT) });
   // Meals on two days, one revoked: 2 rows; the derived table holds 2 rows of its own.
   await w([{ intent: "insert", table: "meals", set: { date: "2026-11-01", kcal: 500 } }]);

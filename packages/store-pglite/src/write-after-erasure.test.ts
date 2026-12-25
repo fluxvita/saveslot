@@ -24,13 +24,14 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 240_000;
 const TENANT = `tn_${"7".repeat(26)}`;
 const U = `u_${"1".repeat(26)}`;
-const O = `u_${"2".repeat(26)}`;
+const O = `ci_${"2".repeat(26)}`;
 
 const LUNCH = {
   name: "lunches",
@@ -102,7 +103,10 @@ const cancel = (id: string) =>
 const execute = (id: string) =>
   executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
 
-/** An empty storage with the slot. */
+/**
+ * An empty storage with the slot. The numbers the cases give their writes (#7, #10, …; `r7`, `r10`)
+ * leave out the two events that register the connections.
+ */
 async function fresh() {
   await s.reset();
   minute = 0;
@@ -111,6 +115,7 @@ async function fresh() {
   dir = mkdtempSync(join(tmpdir(), "saveslot-write-after-erasure-anchor-"));
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [O, `ci_${"3".repeat(26)}`]);
   await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: null, timezone: "UTC", tables: [LUNCH, BUDGET] },
   });
@@ -608,14 +613,16 @@ describe("a premise seen in the stretch (§7, fifth point)", () => {
   it(
     "an older version, changed since: changed before and after, from c after it runs",
     async () => {
+      let w13 = 0;
       const [before, after] = await twice(
         async () => {
           const b = await cafeThenPark();
+          w13 = b.x.r13.seq;
           return { ...b, x: { ...b.x, c: b.deletion.seq as number } };
         },
         (x) => premiseOf(x, x.r10.ops[0].ver),
       );
-      expect(before).toEqual({ state: "changed", since: 13, reason: "update" });
+      expect(before).toEqual({ state: "changed", since: w13, reason: "update" });
       // A ver at o (the deleted write's own operation) is inside the stretch: changed from c.
       expect(after).toEqual({ state: "changed", since: (after as Any).since, reason: "deleted" });
       expect((after as Any).since).toBe(
@@ -665,7 +672,7 @@ describe("a premise seen in the stretch (§7, fifth point)", () => {
 });
 
 describe("the confirmer's fallback (§7, fourth point)", () => {
-  const C = `u_${"3".repeat(26)}`;
+  const C = `ci_${"3".repeat(26)}`;
   const sea = (x: { row: string }) =>
     answer(() =>
       w([{ intent: "update", table: "lunches", row: x.row, set: { place: "sea" } }], "the sea", C),
@@ -1155,14 +1162,14 @@ describe("two deletions' stretches overlap", () => {
     return {
       deletion: d2,
       also: [d1],
-      x: { row, r7, r16, c1: d1.seq as number, c2: d2.seq as number },
+      x: { row, r7, r10, r16, c1: d1.seq as number, c2: d2.seq as number },
     };
   }
 
   it(
     "a premise on a ver before both, and one inside both: an answer, the change taken from the later c",
     async () => {
-      type X = { row: string; r7: Any; r16: Any; c1: number; c2: number };
+      type X = { row: string; r7: Any; r10: Any; r16: Any; c1: number; c2: number };
       const probe = async (x: X) => ({
         before: await premiseOf(x, x.r7.ops[0].ver),
         inside: await premiseOf(x, x.r16.ops[0].ver),
@@ -1174,7 +1181,7 @@ describe("two deletions' stretches overlap", () => {
       expect(a?.[1]).toBe(x.c1);
       expect((b?.[0] as number) < x.c1 && x.c1 < (b?.[1] as number)).toBe(true);
       expect(before).toEqual({
-        before: { state: "changed", since: 10, reason: "update" },
+        before: { state: "changed", since: x.r10.seq, reason: "update" },
         inside: { state: "changed", since: x.c2, reason: "deleted" },
       });
       // 02-integrity «A version seen inside a stretch an executed deletion erased»: changed from c, here the end of both

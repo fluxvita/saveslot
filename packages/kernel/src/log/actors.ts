@@ -6,6 +6,7 @@
 // state now.
 
 import type { ReadTx } from "../store/ports.ts";
+import { kindOfId } from "./registered.ts";
 
 /** 04-contract-types §1.6 `Actor`. */
 export interface ActorAsOf {
@@ -33,8 +34,8 @@ interface Known {
 /**
  * The principals `ids` as of log position `pos`: from the events with `seq` ≤ `pos` only. A
  * principal with no name there (a user principal; a connection whose name block is gone) is named
- * by its ID, and one the log does not register by then is a user, or `system` (as the reads name
- * them).
+ * by its ID, and one the log does not register by then is what the form of its ID says (as the
+ * reads name them).
  */
 export async function actorsAsOf(
   tx: ReadTx,
@@ -123,7 +124,7 @@ export async function actorsAsOf(
     out.set(
       id,
       p === undefined
-        ? { kind: id === "system" ? "system" : "user", id, name: id }
+        ? { kind: kindOfId(id), id, name: id }
         : {
             kind: p.kind,
             id,

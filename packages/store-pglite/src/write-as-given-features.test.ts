@@ -33,6 +33,7 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
@@ -44,7 +45,7 @@ const T = 240_000;
 const TENANT = `tn_${"7".repeat(26)}`;
 const TARGET = `tn_${"9".repeat(26)}`;
 const U1 = `u_${"1".repeat(26)}`;
-const U2 = `u_${"2".repeat(26)}`;
+const U2 = `ci_${"6".repeat(26)}`;
 // Connections: `undo_revoke_others` is about one principal undoing another's values.
 const A = `ci_${"2".repeat(26)}`;
 const B = `ci_${"3".repeat(26)}`;
@@ -177,6 +178,7 @@ interface Doc {
 async function setup(doc: Doc, policy: boolean) {
   const anchor: AnchorStore = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(cur, ctx());
+  await registerActors(cur, [A, B, C, U2]);
   await schemaDraft(cur, ctx(), {
     document: { slot: doc.slot, base_version: null, timezone: "UTC", tables: doc.tables },
   });
