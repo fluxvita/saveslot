@@ -200,9 +200,8 @@ export const givenPremiseVers = (ops: OpPremises): string[] =>
  * fallback gives now is the one recorded, or is `hit` itself. `hit` itself, once read,
  * does not when another write had changed the premise before `hit` unseen: the caller has read that
  * change since. When the premise locates another target now, or none, it stands while neither has
- * changed since `hit`: what changed the target was `hit`. No request comes to that in this version
- * (a key field does not change, a revoked entity keeps its key); it is there for a key that
- * locates another entity, or several, after the write.
+ * changed since `hit`: what changed the target was `hit`. So it is
+ * with a key two entities hold, when `hit` took the value of the one, or gave the other one again.
  */
 export async function premisesStand(
   tx: ReadTx,
