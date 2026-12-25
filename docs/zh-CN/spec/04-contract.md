@@ -934,7 +934,7 @@
   | `deletion_preview`（两种） | 拒绝（`saveslot.manage`） | 同左 |
   | `write`、`resolve`、`schema_draft`、`delete`、`extract_claim`、`extract_submit`、`artifact.create`、`update`、`restore`、`delete` | 拒绝（各自的 scope） | 同左 |
   | `connections.issue` | 能，要 `saveslot.connect`；scope 与范围不超过自己现在的。不给 `scopes` 是 `saveslot.read`，也只能给它；不给 `slots` 是登记他现在的范围：他的是「全部」就登记「全部」，否则就是现在那几个 slot | 拒绝（`user_session`） |
-  | `connections.list`、`revoke` | 只限自己签发的；每个连接实例的范围只列也在他自己现在范围里的 slot，别的不列、也不说有几个；别人的按 ID 吊销与不存在相同 | 拒绝（`user_session`） |
+  | `connections.list`、`revoke` | 只限自己签发的；每个连接实例的范围只列也在他自己现在范围里的 slot，别的不列、也不说有几个；别人的按 ID 吊销报 `not_found`（`connection`），与不存在相同。先核是不是他签发的，再看它是不是已吊销、已停用：别人的已吊销的连接实例也是 `not_found`，不答它的状态，否则等于说出它存在 | 拒绝（`user_session`） |
   | `connections.update` | 拒绝（`saveslot.manage`）：要改就吊销后重新签发。这是只读成员这一步的限制，不是原则 | 拒绝（`user_session`） |
   | `reads.list` | 只限自己的（第 17 节） | 拒绝（`user_session`） |
   | `tenants.list` | 能：它问的是这个用户，不是这个租户 | 拒绝（`user_session`） |

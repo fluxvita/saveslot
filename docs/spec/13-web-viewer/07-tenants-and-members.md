@@ -51,7 +51,7 @@ What a member can do is decided by the table of what each operation gives a memb
 | Artifacts | Those whose slots are all in the range can be looked at, their parameters switched, and refreshed; no adjusting the layout, restoring a revision or deleting |
 | Queries that use an external read-only table | The table is listed in the catalog as usual, marked as not readable here; in an Artifact only the blocks that use it say so, and the rest are as usual |
 | Read audit | Only the member's own reads and those of the connections it issued |
-| Connections | Only those the member issued, which it can revoke; no renaming and no changing the slot range |
+| Connections | Only those the member issued, which it can revoke; no renaming and no changing the slot range. Revoking someone else's is always "no such connection", an already revoked one included, and the page adds nothing to it ([`../04-contract.md`](../04-contract.md) section 12) |
 | Managing members | No way in; its address gives the "not found" page |
 
 - What the page goes by is what the service gives, not whether the tenant is one's own: the buttons of an item go by the detail's `decisions`, and the way in to managing by management permission. The page keeps no list of its own of what a member cannot do.
