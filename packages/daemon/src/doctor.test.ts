@@ -84,6 +84,21 @@ describe("doctor without a service", () => {
     expect(out).toHaveLength(3);
   });
 
+  it("a home that is not there: the hosts' lines all the same (an older skill, as status says it)", async () => {
+    const out: string[] = [];
+    const home = join(root, "none-hosts");
+    const ready: boolean[] = [];
+    const code = await doctor(home, { out: (l) => out.push(l), err: () => {} }, system(), {
+      hosts: async (_, r) => {
+        ready.push(r);
+        return [{ verdict: "remind", item: "host Codex", says: "older skill", fix: "y" }];
+      },
+    });
+    expect(code).toBe(9);
+    expect(ready).toEqual([false]);
+    expect(out).toContain(TEXTS.doctorLine("remind", "host Codex", "older skill"));
+  });
+
   it("initialized, not started: the files pass, run/ not there yet is fine; the service fails; reminders skipped", async () => {
     const home = await initialized();
     const all = await findings(home, system());

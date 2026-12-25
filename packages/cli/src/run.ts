@@ -79,6 +79,7 @@ import {
 import { describeError, timezoneHint } from "./errors.ts";
 import {
   applyFinish,
+  codexHomeNote,
   type FinishPlan,
   finishAsks,
   finishNotDone,
@@ -2249,6 +2250,21 @@ async function snippetCommand(o: Options, _c: () => Promise<Client>, io: CliIO, 
       exit: done.placed ? 0 : 1,
     };
   }
+  return withNote(await snippetRemove(o, io, env, host, path), codexHomeNote(host, env));
+}
+
+/** An output with `note` (a relative `CODEX_HOME` ignored) first on stderr, when there is one. */
+const withNote = (out: Output, note: Static | undefined): Output =>
+  note === undefined ? out : { ...out, errLines: [[words(note)], ...(out.errLines ?? [])] };
+
+/** `snippet --remove`: the section taken out of the file at `path`, when it is saveslot's. */
+async function snippetRemove(
+  o: Options,
+  io: CliIO,
+  env: Env,
+  host: string,
+  path: string,
+): Promise<Output> {
   const plan = await planRemove(o.home, path);
   if (plan.kind === "none")
     return {
@@ -2384,12 +2400,15 @@ async function skillInstallCommand(
   const plan = (await planFinish(host, env, o.home, [], source, { file: false })) as FinishPlan;
   const s = plan.skill as InstallPlan;
   if (s.kind === "refused")
-    return {
-      json: { host, dir, installed: false, why: s.why },
-      lines: [],
-      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(s.why, host))}`],
-      exit: 5,
-    };
+    return withNote(
+      {
+        json: { host, dir, installed: false, why: s.why },
+        lines: [],
+        errLines: [t`${untrusted(dir)}: ${words(skillRefusal(s.why, host))}`],
+        exit: 5,
+      },
+      codexHomeNote(host, env),
+    );
   if (finishAsks(plan))
     await agreed(o, io, env, finishShown(plan), TEXTS.skillInstallAsk, TEXTS.snippetNoTerminal);
   const done = await applyFinish(o.home, plan, source);
@@ -2406,6 +2425,15 @@ async function skillInstallCommand(
  * saveslot's manifest; never one without. It does not connect.
  */
 async function skillUninstallCommand(
+  o: Options,
+  c: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  return withNote(await skillUninstall(o, c, io, env), codexHomeNote(o.args[0] ?? "", env));
+}
+
+async function skillUninstall(
   o: Options,
   _c: () => Promise<Client>,
   io: CliIO,

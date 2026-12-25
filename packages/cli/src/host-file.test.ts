@@ -5,11 +5,14 @@
 
 import {
   chmodSync,
+  existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -17,10 +20,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyHostFile,
   applyRemove,
+  codexHome,
+  codexHomeIgnored,
   type HostFilePlan,
   hashOf,
   hostFilePath,
@@ -28,12 +33,28 @@ import {
   placed,
   planHostFile,
   planRemove,
+  processGone,
   recordPath,
   sectionOf,
   withoutSection,
   withSection,
 } from "./host-file.ts";
 import { hostText } from "./texts.ts";
+
+// realpath as it is, but for a case that makes it fail for another reason than a missing path.
+const fsp = vi.hoisted(() => ({ failRealpath: undefined as string | undefined }));
+vi.mock("node:fs/promises", async (actual) => {
+  const real = await actual<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    realpath: (async (p: Parameters<typeof real.realpath>[0], ...more: unknown[]) => {
+      if (fsp.failRealpath !== undefined) {
+        throw Object.assign(new Error(fsp.failRealpath), { code: fsp.failRealpath });
+      }
+      return (real.realpath as (...a: unknown[]) => Promise<string>)(p, ...more);
+    }) as typeof real.realpath,
+  };
+});
 
 const dirs: string[] = [];
 const temp = () => {
@@ -54,6 +75,14 @@ describe("where the file is", () => {
     expect(hostFilePath("codex", { HOME: "/u", CODEX_HOME: "/c" })).toBe("/c/AGENTS.md");
     expect(hostFilePath("claude-code", {})).toBeUndefined();
     expect(hostFilePath("claude-code", { HOME: "relative" })).toBeUndefined();
+  });
+
+  it("a relative CODEX_HOME is ignored, and known to be: ~/.codex is taken", () => {
+    expect(codexHome({ HOME: "/u", CODEX_HOME: "rel/codex" })).toBe("/u/.codex");
+    expect(codexHomeIgnored({ HOME: "/u", CODEX_HOME: "rel/codex" })).toBe("rel/codex");
+    expect(codexHomeIgnored({ HOME: "/u", CODEX_HOME: "/c" })).toBeUndefined();
+    expect(codexHomeIgnored({ HOME: "/u", CODEX_HOME: "" })).toBeUndefined();
+    expect(codexHomeIgnored({ HOME: "/u" })).toBeUndefined();
   });
 });
 
@@ -174,6 +203,16 @@ describe("the section in a file", () => {
     );
   });
 
+  it("a blank line ends a quote, indented text after it too; a list item goes on past it", () => {
+    // After a quote and a blank line, indented text is a paragraph: `---` under it is a heading.
+    expect(sectionOf("## saveslot\n> quoted\n\n  Mine\n---\n")).toBe("## saveslot\n> quoted");
+    expect(sectionOf("## saveslot\n> quoted\n\nMine\n---\n")).toBe("## saveslot\n> quoted");
+    // A quote inside a list item: the blank line ends the quote, not the item.
+    expect(sectionOf("## saveslot\n- item\n  > quoted\n\n  more\n---\n")).toBe(
+      "## saveslot\n- item\n  > quoted\n\n  more\n---",
+    );
+  });
+
   it("an HTML block starts as CommonMark's do: an autolink or an inline tag in text does not end it", () => {
     for (const line of [
       "<https://example.com>",
@@ -288,7 +327,7 @@ describe("the line ends added before it, in the record", () => {
     const first = await planHostFile(home, path, SECTION);
     await applyHostFile(home, first as Extract<typeof first, { kind: "write" }>);
     const record = JSON.parse(readFileSync(recordPath(home), "utf8"));
-    record.files[path].lead = "Mine\n\n";
+    record.files[realpathSync(path)].lead = "Mine\n\n";
     writeFileSync(recordPath(home), JSON.stringify(record));
     const removal = await planRemove(home, path);
     await applyRemove(home, removal as Extract<typeof removal, { kind: "remove" }>);
@@ -324,8 +363,10 @@ describe("writing it", () => {
     });
     expect(readFileSync(path, "utf8")).toBe(`${SECTION}\n`);
     const record = JSON.parse(readFileSync(recordPath(home), "utf8"));
-    expect(Object.keys(record.files)).toEqual([path]);
-    expect(record.files[path].sha256).toMatch(/^[0-9a-f]{64}$/);
+    // By the path with its links resolved (the temporary directory may itself be under a link).
+    const key = realpathSync(path);
+    expect(Object.keys(record.files)).toEqual([key]);
+    expect(record.files[key].sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(statSync(recordPath(home)).mode & 0o777).toBe(0o600);
     expect((await planHostFile(home, path, SECTION)).kind).toBe("same");
     // No temporary file left beside it.
@@ -372,6 +413,135 @@ describe("writing it", () => {
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(readFileSync(real, "utf8")).toBe(`# Mine\n\n${SECTION}\n`);
     expect(statSync(real).mode & 0o777).toBe(0o640);
+  });
+
+  it("two links to one file: one record, saveslot's section known by either", async () => {
+    const home = temp();
+    const d = temp();
+    const real = join(d, "shared.md");
+    writeFileSync(real, "# Mine\n");
+    const claude = join(d, "CLAUDE.md");
+    const codex = join(d, "AGENTS.md");
+    symlinkSync(real, claude);
+    symlinkSync(real, codex);
+    const plan = await planHostFile(home, claude, SECTION);
+    await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>);
+    // The other host's file shows the same section as saveslot's: replaced without a warning.
+    const next = `${SECTION}\n- R2. More.`;
+    expect(await planHostFile(home, codex, next)).toMatchObject({
+      kind: "write",
+      replaces: { text: SECTION, own: false },
+    });
+    expect((await planRemove(home, codex)).kind).toBe("remove");
+    const record = JSON.parse(readFileSync(recordPath(home), "utf8"));
+    expect(Object.keys(record.files)).toEqual([realpathSync(real)]);
+  });
+
+  it("a file in directories not made yet, under a linked parent: the same key before and after", async () => {
+    const home = temp();
+    const real = temp();
+    const linked = join(temp(), "home");
+    symlinkSync(real, linked);
+    // Neither the file nor its directory exists; the write creates both.
+    const path = join(linked, ".claude", "CLAUDE.md");
+    const plan = await planHostFile(home, path, SECTION);
+    await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>);
+    const record = JSON.parse(readFileSync(recordPath(home), "utf8"));
+    expect(Object.keys(record.files)).toEqual([realpathSync(path)]);
+    // Known as saveslot's: rewritten without a warning, and removable.
+    expect(await planHostFile(home, path, `${SECTION}\n- R2. More.`)).toMatchObject({
+      kind: "write",
+      replaces: { text: SECTION, own: false },
+    });
+    expect((await planRemove(home, path)).kind).toBe("remove");
+  });
+
+  it("a path that cannot be resolved for another reason than a missing part: not written or removed by a guessed key", async () => {
+    const home = temp();
+    const path = join(temp(), "CLAUDE.md");
+    fsp.failRealpath = "EACCES";
+    try {
+      expect(await planHostFile(home, path, SECTION)).toEqual({
+        kind: "unusable",
+        path,
+        reason: "EACCES",
+      });
+    } finally {
+      fsp.failRealpath = undefined;
+    }
+    writeFileSync(path, `${SECTION}\n`);
+    fsp.failRealpath = "ELOOP";
+    try {
+      expect(await planRemove(home, path)).toEqual({ kind: "unusable", path, reason: "ELOOP" });
+    } finally {
+      fsp.failRealpath = undefined;
+    }
+    expect(existsSync(recordPath(home))).toBe(false);
+  });
+
+  it("through a temporary file renamed over it, never in place: a hard link keeps the old text", async () => {
+    const home = temp();
+    const d = temp();
+    const path = join(d, "CLAUDE.md");
+    writeFileSync(path, "# Mine\n");
+    const other = join(d, "hard.md");
+    linkSync(path, other);
+    const plan = await planHostFile(home, path, SECTION);
+    await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>);
+    expect(readFileSync(path, "utf8")).toBe(`# Mine\n\n${SECTION}\n`);
+    // Written in place, the other link would show the new text too.
+    expect(readFileSync(other, "utf8")).toBe("# Mine\n");
+  });
+
+  it("a new file takes what the umask leaves; an existing one keeps its bits", async () => {
+    const home = temp();
+    const d = temp();
+    const path = join(d, "CLAUDE.md");
+    const was = process.umask(0o077);
+    try {
+      const plan = await planHostFile(home, path, SECTION);
+      await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>);
+    } finally {
+      process.umask(was);
+    }
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    chmodSync(path, 0o640);
+    const plan = await planHostFile(home, path, `${SECTION}\n- R2. More.`);
+    await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>);
+    expect(statSync(path).mode & 0o777).toBe(0o640);
+  });
+
+  it("temporary files a crashed write left are removed; a running process's are not", async () => {
+    const home = temp();
+    const d = temp();
+    const path = join(d, "CLAUDE.md");
+    // A process ID no process has: beyond the largest any system gives.
+    const gone = join(d, ".saveslot-2147483646-0123456789ab.tmp");
+    const live = join(d, `.saveslot-${process.pid}-0123456789ab.tmp`);
+    const user = join(d, ".saveslot-notes.tmp");
+    for (const f of [gone, live, user]) writeFileSync(f, "half");
+    const plan = await planHostFile(home, path, SECTION);
+    await applyHostFile(home, plan as Extract<typeof plan, { kind: "write" }>);
+    expect(readdirSync(d).sort()).toEqual(
+      [".saveslot-notes.tmp", `.saveslot-${process.pid}-0123456789ab.tmp`, "CLAUDE.md"].sort(),
+    );
+  });
+
+  it("a process signal 0 cannot reach (another user's) counts as running; only no such process is gone", () => {
+    const kill = vi.spyOn(process, "kill");
+    try {
+      const fail = (code: string) => () => {
+        throw Object.assign(new Error(code), { code });
+      };
+      kill.mockImplementation(fail("EPERM"));
+      expect(processGone(4242)).toBe(false);
+      kill.mockImplementation(fail("ESRCH"));
+      expect(processGone(4242)).toBe(true);
+      kill.mockImplementation(() => true);
+      expect(processGone(4242)).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("a file changed since it was shown, a link to nowhere, a directory: not written", async () => {
@@ -511,12 +681,12 @@ describe("a write stopped part way", () => {
     const plan = (await planHostFile(home, path, next)) as Extract<HostFilePlan, { kind: "write" }>;
     // Stopped after the record and before the file: the record is ahead of the file.
     const record = JSON.parse(readFileSync(recordPath(home), "utf8"));
-    const entry = record.files[path];
+    const entry = record.files[realpathSync(path)];
     writeFileSync(
       recordPath(home),
       JSON.stringify({
         files: {
-          [path]: {
+          [realpathSync(path)]: {
             sha256: hashOf(next),
             text: next,
             prior: { sha256: entry.sha256, text: entry.text },
