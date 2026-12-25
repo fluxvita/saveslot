@@ -135,13 +135,13 @@ export type PriorRefusal =
 /** One row's inputs to the deletion replay, with earlier deletions on it. */
 export interface RowInputs {
   readonly records: readonly OpRecord[];
-  /** What the other deletions still pending take away. */
+  /** What the other deletions still pending take away from the row. */
   readonly pendingBefore: ReadonlySet<string>;
   /** The blocks last given, with the other pending deletions (for the event). */
   readonly latest: LatestGiven;
   /** The blocks last given without the other pending deletions' (for the list of positions). */
   readonly latestAlone: LatestGiven;
-  /** Kept in effect by cancellations (`kept_effective/<k>`), by (event, target). */
+  /** Kept in effect on the row by cancellations (`kept_effective/<k>`), by (event, target). */
   readonly keptEffective: ReadonlySet<string>;
   /** The deletion events that touched the row. */
   readonly touchedBy: readonly Seq[];
@@ -215,7 +215,9 @@ export function rowInputs(
   // The deletion being cancelled counts as cancelled already: its blocks are not counted.
   const stateOf = (d: PriorDeletion) => (d.id === cancelling ? "cancelled" : d.state);
   const pending = prior.deletions.filter((d) => stateOf(d) === "pending");
-  const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted]));
+  // Of this row only: with none, the row needs no replay for deletions pending on other rows.
+  const ofRow = (et: string) => rowSeqs.has(Number(et.slice(0, et.indexOf("/"))));
+  const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted].filter(ofRow)));
   const idOf = (r: DeletionRecord) => r.id;
   // With a deletion being cancelled, the restatements the other pending deletions list do not
   // become readable again (09 §5.9 `deletion.cancelled`): they are cleared when those are carried
@@ -314,7 +316,7 @@ export function rowInputs(
   const keptEffective = new Set(
     decoded.flatMap((r) =>
       r.kind === "cancellation"
-        ? r.keptEffective.flatMap((k) => k.targets.map((t) => `${k.event}/${t}`))
+        ? r.keptEffective.flatMap((k) => k.targets.map((t) => `${k.event}/${t}`)).filter(ofRow)
         : [],
     ),
   );

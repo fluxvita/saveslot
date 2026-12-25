@@ -246,6 +246,31 @@ export function later(a: Item, b: Item): boolean {
   return a.event > b.event;
 }
 
+/**
+ * How many items the states have gone through to find what gives a piece its value, for the test
+ * that holds the cost of a replay (state-lookups.test.ts); read by nothing else.
+ */
+export const work = { items: 0 };
+
+/** The last item in effect (`RowState.best`) on each piece `points` cut the timeline into. */
+interface LastOn {
+  readonly points: readonly BizPoint[];
+  /** One more than `points`. */
+  readonly on: readonly (Item | undefined)[];
+}
+
+/** How many of the sorted `points` are at or before `p`. */
+function upTo(points: readonly BizPoint[], p: BizPoint): number {
+  let lo = 0;
+  let hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((points[mid] as BizPoint) <= p) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export class RowState {
   readonly table: TableShape;
   readonly records: readonly OpRecord[];
@@ -261,6 +286,13 @@ export class RowState {
   readonly regs: ReadonlyMap<string, readonly Registration[]>;
   /** Registrations of a tentative judgement being tried. */
   private readonly extraRegs: readonly { item: Item; reg: Registration }[];
+
+  // A state never changes once made (a replay makes a new one for each operation), so what is
+  // worked out from it is kept with it.
+  /** By field and limit: what `best` finds, worked out for the whole timeline at once. */
+  private readonly lastOns = new Map<string, LastOn>();
+  private ownPoints: readonly BizPoint[] | undefined;
+  private gone: readonly FieldId[] | undefined;
 
   constructor(
     table: TableShape,
@@ -328,7 +360,25 @@ export class RowState {
   /** The pieces of the timeline on which every item, and `extra`, is constant. */
   pieces(extra: readonly IntervalSet[] = []): Interval[] {
     if (!this.isState) return [WHOLE];
+    if (extra.length === 0) return cut(this.points());
     return cut(cutPoints([...extra, ...this.items.map((x) => x.valid)]));
+  }
+
+  /** The ends of every item's interval, sorted. */
+  private points(): readonly BizPoint[] {
+    this.ownPoints ??= cutPoints(this.items.map((x) => x.valid));
+    return this.ownPoints;
+  }
+
+  /** State tables: the pieces before and after `p`, with the timeline cut there. */
+  private around(p: BizPoint): readonly [Interval, Interval] {
+    const points = this.points();
+    const n = upTo(points, p);
+    const at = points[n - 1] === p ? n - 1 : n;
+    return [
+      { from: points[at - 1] ?? null, to: p },
+      { from: p, to: points[n] ?? null },
+    ];
   }
 
   /** The pieces lying inside `a`. */
@@ -347,10 +397,76 @@ export class RowState {
 
   /** The last item in effect on a piece among the field's value items and the revokes. */
   private best(f: FieldId, seg: Interval, at: Limit): Item | undefined {
+    if (!this.isState) return this.scan(f, seg, at);
+    const { points, on } = this.lastOn(f, at);
+    const i = seg.from === null ? 0 : upTo(points, seg.from);
+    const end = points[i];
+    const inOne =
+      (seg.from === null || seg.to === null || seg.from < seg.to) &&
+      (end === undefined || (seg.to !== null && seg.to <= end));
+    // Over more than one of the pieces: an item has to cover it all.
+    return inOne ? on[i] : this.scan(f, seg, at);
+  }
+
+  /**
+   * State tables: `best` on every piece at once. The items are taken from the last written back, each
+   * giving the pieces it covers, and is not registered on, that none after it gave; so a field is
+   * gone through once for each limit, and not once for each piece.
+   */
+  private lastOn(f: FieldId, at: Limit): LastOn {
+    const key = `${f} ${at.upTo} ${at.request?.op ?? ""} ${at.request?.below ?? ""}`;
+    const known = this.lastOns.get(key);
+    if (known !== undefined) return known;
+    const found: { x: Item; regs: readonly Registration[] }[] = [];
+    for (const x of this.items) {
+      work.items++;
+      if (x.status !== "applied" || !this.sees(x, at)) continue;
+      const counts =
+        (x.target === f && (x.content.kind === "value" || x.content.kind === "no_value")) ||
+        x.content.kind === "revoke";
+      if (counts) found.push({ x, regs: this.registrations(x, at) });
+    }
+    const points = cutPoints(
+      found.flatMap(({ x, regs }) => [x.valid, ...regs.map((r) => r.valid)]),
+    );
+    const on = new Array<Item | undefined>(points.length + 1).fill(undefined);
+    // The next piece from each on that nothing gave yet, followed and shortened as it is read.
+    const next = Array.from({ length: points.length + 2 }, (_, i) => i);
+    const free = (i: number): number => {
+      let k = i;
+      while (next[k] !== k) {
+        next[k] = next[next[k] as number] as number;
+        k = next[k] as number;
+      }
+      return k;
+    };
+    // Of two written at one place, the one listed first, as `scan` finds it (the sort is stable).
+    const latest = [...found].sort((a, b) => (later(a.x, b.x) ? -1 : later(b.x, a.x) ? 1 : 0));
+    for (const { x, regs } of latest) {
+      for (const v of x.valid) {
+        const from = v.from === null ? 0 : upTo(points, v.from);
+        const to = v.to === null ? points.length + 1 : upTo(points, v.to);
+        for (let i = free(from); i < to; i = free(i + 1)) {
+          work.items++;
+          const piece = { from: points[i - 1] ?? null, to: points[i] ?? null };
+          if (regs.some((r) => within(piece, r.valid))) continue;
+          on[i] = x;
+          next[i] = i + 1;
+        }
+      }
+    }
+    const out = { points, on };
+    this.lastOns.set(key, out);
+    return out;
+  }
+
+  /** `best`, item by item: what `lastOn` is worked out to be the same as. */
+  private scan(f: FieldId, seg: Interval, at: Limit): Item | undefined {
     // Write-backs that only register (`uncovered`) give nothing and cover nothing; restores only
     // cancel revokes, which the same revert registers (03-deletion «The authoritative definition of reverting» step 6).
     let best: Item | undefined;
     for (const x of this.items) {
+      work.items++;
       if (x.status !== "applied" || !this.sees(x, at) || !within(seg, x.valid)) continue;
       const counts =
         (x.target === f && (x.content.kind === "value" || x.content.kind === "no_value")) ||
@@ -433,15 +549,17 @@ export class RowState {
   }
 
   /** Fields the row has items on that the table no longer has (a schema switch dropped them). */
-  private goneFields(): FieldId[] {
+  private goneFields(): readonly FieldId[] {
+    if (this.gone !== undefined) return this.gone;
     const own = new Set<string>(this.table.fields);
-    return [
+    this.gone = [
       ...new Set(
         this.items.flatMap((x) =>
           x.target === "existence" || own.has(x.target) ? [] : [x.target as FieldId],
         ),
       ),
     ];
+    return this.gone;
   }
 
   /**
@@ -561,11 +679,8 @@ export class RowState {
 
   /** Whether the entity has a value on one side of `p` and none on the other. */
   hasValueBoundary(p: BizPoint, at: Limit): boolean {
-    const segs = this.pieces([[{ from: p, to: null }]]);
-    const i = segs.findIndex((s) => s.from === p);
-    const before = segs[i - 1];
-    const after = segs[i];
-    if (before === undefined || after === undefined) return false;
+    if (!this.isState) return false;
+    const [before, after] = this.around(p);
     return this.hasValue(before, at) !== this.hasValue(after, at);
   }
 
@@ -575,11 +690,8 @@ export class RowState {
    * value boundary is a change of all of them together: it is gone only when none differs.
    */
   definingChangeAt(p: BizPoint, at: Limit): boolean {
-    const segs = this.pieces([[{ from: p, to: null }]]);
-    const i = segs.findIndex((s) => s.from === p);
-    const before = segs[i - 1];
-    const after = segs[i];
-    if (before === undefined || after === undefined) return false;
+    if (!this.isState) return false;
+    const [before, after] = this.around(p);
     return this.table.fields
       .filter((f) => this.defines(f))
       .some((f) => this.token(f, before, at) !== this.token(f, after, at));
