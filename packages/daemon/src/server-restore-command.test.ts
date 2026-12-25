@@ -347,20 +347,27 @@ describe("saveslot server restore", () => {
   it("deleted content left in every order tried: at the bound, it is not said to be in the backup", () => {
     const told = (search?: { tried: number; bound: boolean; limit: number }) =>
       restoreRefusal(
-        new RestoreError(
-          "positions_not_cleared",
-          "refused",
-          ["pi_0000000000000001"],
-          undefined,
-          search,
+        Object.assign(
+          new RestoreError(
+            "positions_not_cleared",
+            "refused",
+            ["pi_0000000000000001"],
+            undefined,
+            search,
+          ),
+          { beforeWriting: true },
         ),
       );
     const said = "is in the restored database";
     const at = told({ tried: 8, bound: true, limit: 8 });
     expect(at).not.toContain(said);
     expect(at).toContain("but not all of them");
+    // Nor is the way past another timeline's places given: that the content is there is not known.
+    const wayOn = "put back the oldest backup that already has all that these deletions deleted";
+    expect(at).not.toContain(wayOn);
     for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
       expect(told(search)).toContain(said);
+      expect(told(search)).toContain(wayOn);
       expect(told(search)).not.toContain("but not all of them");
     }
   });
