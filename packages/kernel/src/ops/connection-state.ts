@@ -6,7 +6,9 @@
 //   anchor before its transaction commits, holding the tenant's write lock, and advances the high
 //   water mark once it has committed, so under the lock, past the high water check, an anchor
 //   entry the log does not have is one whose transaction never committed;
-// - put back by the restore flow (`reapplyConnectionState`), after `tenant.restored` and before
+// - brought up to the restored log by the restore flow first (`catchUpConnectionState`), where the
+//   anchor store may be the older of the two;
+// - then put back by it (`reapplyConnectionState`), after `tenant.restored` and before
 //   the deletions are made up: what the anchor has and the restored log lacks is appended by
 //   `system` with `trigger: "restore"`, all in one transaction. Each event is an operation of its
 //   own: principal events are head events only (09-event-format §5.3). A revocation is at `v` = 2.
@@ -53,15 +55,36 @@ async function loggedConnection(tx: ReadTx, id: string): Promise<LoggedConnectio
   };
 }
 
-/** The connections the log has a `principal.revoked` or `principal.scope_changed` of, ascending. */
-async function changedConnections(tx: ReadTx): Promise<string[]> {
-  const r = await tx.query<{ body: string }>(
-    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
-      WHERE e.type IN ('principal.revoked', 'principal.scope_changed') AND c.body IS NOT NULL`,
+/**
+ * The connections the log has a `principal.revoked` or `principal.scope_changed` of, ascending, each
+ * with the `seq` of its last. Read from the `principal` block, metadata, which no deletion clears.
+ * One that is not there all the same (a damaged log) does not say whose change it was, and counts as
+ * every connection's: passed over, access taken back could be given again.
+ */
+async function lastChanges(tx: ReadTx) {
+  const r = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT e.seq, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
+      WHERE e.type IN ('principal.revoked', 'principal.scope_changed') ORDER BY e.seq`,
   );
-  const ids = new Set(r.rows.map((x) => (JSON.parse(x.body) as { principal: string }).principal));
-  return [...ids].sort();
+  const last = new Map<string, number>();
+  let every: readonly string[] | undefined;
+  for (const x of r.rows) {
+    const seq = Number(x.seq);
+    if (x.body !== null) {
+      last.set((JSON.parse(x.body) as { principal: string }).principal, seq);
+      continue;
+    }
+    every ??= (
+      await tx.query<{ id: string }>("SELECT id FROM principals WHERE kind = 'connection'")
+    ).rows.map((c) => c.id);
+    for (const id of every) last.set(id, seq);
+  }
+  return new Map([...last].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
+
+/** The slots two ranges both have; absent: all. */
+const inBoth = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
+  a === undefined ? b : b === undefined ? a : a.filter((x) => b.includes(x));
 
 const entryOf = (c: LoggedConnection): PrincipalEntry =>
   stateEntry(c.id, c.state, c.scopes, c.slots);
@@ -93,7 +116,7 @@ export async function correctConnectionState(
 ): Promise<string[]> {
   const held = new Map((await anchor.read(tenant)).principals.map((e) => [e.principal, e]));
   const corrected: string[] = [];
-  const ids = [...new Set([...(await changedConnections(tx)), ...held.keys()])].sort();
+  const ids = [...new Set([...(await lastChanges(tx)).keys(), ...held.keys()])].sort();
   for (const id of ids) {
     const logged = await loggedConnection(tx, id);
     if (logged === undefined) continue;
@@ -159,6 +182,46 @@ export async function impossibleConnections(
     if (logged?.state === "active") out.push(logged.id);
   }
   return out;
+}
+
+/**
+ * The restore flow's step before `tenant.restored` and before the high water mark moves: the anchor
+ * store brought up to what the restored log knows and it may not (03-deletion «When the connection
+ * state may be the older side»). A revocation or a change of range writes the anchor before it
+ * commits, so an anchor store has every change up to its own mark. A connection whose last change in
+ * the log is past it: revoked there, its entry is; with no entry, it gets the log's; otherwise the
+ * slots both have. Never wider than the entry was. The mark, not the larger number the restore
+ * numbers on from: that one counts a `seq` the deletion register only names, which a change of range
+ * may have taken since. Stopped, the next run finds the mark where it was, or these entries.
+ *
+ * What an earlier run of the same restore put back (`reapplyConnectionState`) is past the mark too,
+ * and changes nothing: the entry and the log agree there but for slots the log does not have, which
+ * the tenant's next opening takes off the entry as well (stopped again, and a newer copy that has
+ * such a slot put back, the connection goes without it: less, never more). It is not told apart by
+ * the restore's own event: an anchor store backed up while the restore ran lacks what the user
+ * changed once it ended.
+ */
+export async function catchUpConnectionState(
+  tx: ReadTx,
+  anchor: AnchorStore,
+  tenant: TenantId,
+): Promise<void> {
+  const { highWater, principals } = await anchor.read(tenant);
+  const held = new Map(principals.map((e) => [e.principal as string, e]));
+  for (const [id, seq] of await lastChanges(tx)) {
+    if (seq <= highWater) continue;
+    const logged = await loggedConnection(tx, id);
+    // Disabled in the log is narrower than an active entry already, and is left so (the table).
+    if (logged === undefined || logged.state === "disabled") continue;
+    const entry = held.get(id);
+    if (entry !== undefined && entry.state !== "active") continue;
+    const slots =
+      entry === undefined || logged.state === "revoked"
+        ? logged.slots
+        : inBoth(entry.slots, logged.slots);
+    const next = stateEntry(id, logged.state, logged.scopes, slots);
+    if (entry === undefined || !sameEntry(entry, next)) await anchor.putPrincipal(tenant, next);
+  }
 }
 
 /**
