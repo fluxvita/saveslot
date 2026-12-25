@@ -10,14 +10,40 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { type Interval, within } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
-import type { OpRecord, TableShape } from "./model.ts";
+import { judgeOp } from "./judge.ts";
+import type { Judgement, OpRecord, TableShape } from "./model.ts";
 import { contributionKey, replayDeletion } from "./replay-deletion.ts";
-import { type Decision, deletedContributions, judged, scenario } from "./scenarios.fixture.ts";
+import {
+  type Decision,
+  deletedContributions,
+  judged,
+  scenario,
+  toInput,
+} from "./scenarios.fixture.ts";
 import { EVERYTHING, type Item, type Limit, later, NO_VALUE, RowState, work } from "./state.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
 const FIELDS = ["f2", "f3"] as FieldId[];
+
+/**
+ * Every limit a judgement may ask as of: up to each operation, and as an op of each request sees
+ * it, on every version before the request, after any number of the request's earlier ops.
+ */
+function limitsOf(xs: readonly { readonly op: number; readonly index: number }[]): Limit[] {
+  const ops = [...new Set(xs.map((x) => x.op))];
+  return [
+    EVERYTHING,
+    ...[0, ...ops].map((op) => ({ upTo: op })),
+    ...ops.flatMap((op) => {
+      const last = Math.max(...xs.filter((x) => x.op === op).map((x) => x.index));
+      const versions = [0, op - 1, ...ops.filter((v) => v < op)];
+      return versions.flatMap((v) =>
+        Array.from({ length: last + 2 }, (_, below) => ({ upTo: v, request: { op, below } })),
+      );
+    }),
+  ];
+}
 
 /** The last item in effect on a piece, found by going through every item. */
 function lastOf(s: RowState, f: FieldId, seg: Interval, at: Limit): Item | undefined {
@@ -37,12 +63,7 @@ function lastOf(s: RowState, f: FieldId, seg: Interval, at: Limit): Item | undef
 
 /** Every field, on every piece and every two pieces next to each other, as of every operation. */
 function holdsEverywhere(s: RowState): number {
-  const ops = [...new Set(s.records.map((r) => r.op))];
-  const limits: Limit[] = [
-    EVERYTHING,
-    ...ops.map((op) => ({ upTo: op })),
-    ...ops.map((op) => ({ upTo: op - 1, request: { op, below: 1 } })),
-  ];
+  const limits = limitsOf(s.records);
   const pieces = s.pieces();
   const segs = [
     ...pieces,
@@ -234,6 +255,18 @@ describe("what gives a piece its value, looked up for the whole timeline", () =>
   });
 });
 
+/** What a state looks up by, private to it: here to have one that shares nothing between limits. */
+const keys = RowState.prototype as unknown as { limitKey(at: Limit): string | number };
+const wholeLimit = (at: Limit) => JSON.stringify([at.upTo, at.request?.op, at.request?.below]);
+
+/**
+ * A state made from its records alone, each limit worked out by itself from every item: neither
+ * gone on from another, nor taking two limits as one.
+ */
+function apart(...made: ConstructorParameters<typeof RowState>): RowState {
+  return Object.assign(new RowState(...made), { limitKey: wholeLimit });
+}
+
 /**
  * A state gone on from the one before (`append`), and one with a judgement tried on it (`with`),
  * against the state made anew from the same records: the same items, and as of every limit the same
@@ -242,17 +275,12 @@ describe("what gives a piece its value, looked up for the whole timeline", () =>
 function sameAsAnew(on: RowState, anew: RowState): void {
   expect(on.items).toEqual(anew.items);
   expect([...on.regs]).toEqual([...anew.regs]);
-  const ops = [...new Set(anew.items.map((x) => x.op))];
   const pieces = anew.pieces();
   expect(on.pieces()).toEqual(pieces);
   for (const x of anew.items) {
     expect(on.piecesIn(x.valid)).toEqual(pieces.filter((s) => within(s, x.valid)));
   }
-  const limits: Limit[] = [
-    ...ops.map((op) => ({ upTo: op })),
-    ...ops.map((op) => ({ upTo: op - 1, request: { op, below: 1 } })),
-    EVERYTHING,
-  ];
+  const limits = limitsOf(anew.items);
   for (const at of limits) {
     for (const f of FIELDS) {
       const tokens = pieces.map((s) => anew.token(f, s, at));
@@ -284,12 +312,12 @@ function goneOn(
   records.forEach((record, i) => {
     ask(on, i);
     on = on.append(record);
-    const anew = new RowState(table, records.slice(0, i + 1));
+    const anew = apart(table, records.slice(0, i + 1));
     // The last write tried again on the state, later: the same as made with it anew.
     const last = anew.items.at(-1);
     if (last !== undefined) {
       const tried = [{ ...last, op: record.op + 1, index: 0, status: "applied" as const }];
-      sameAsAnew(on.with(tried), new RowState(table, records.slice(0, i + 1), tried));
+      sameAsAnew(on.with(tried), apart(table, records.slice(0, i + 1), tried));
     }
     sameAsAnew(on, anew);
   });
@@ -327,12 +355,112 @@ const switched = (op: number, from: number, to: number | null): OpRecord =>
   }) as unknown as OpRecord;
 
 /**
- * What `run` gives with every state made anew from its records, and the points a write takes away
+ * The ops judged as `judged` does, some of them (`joins`) as one more op of the request before:
+ * each on the version it had, which may leave other operations between that one and its request.
+ */
+function inRequests(
+  schema: Parameters<typeof judged>[0],
+  ops: readonly Op[],
+  joins: readonly boolean[],
+) {
+  const table: TableShape = { ...judged(schema, [], []).table, referable: false };
+  let state = new RowState(table, []);
+  const steps: { op: Op; judgement: Judgement }[] = [];
+  const refused: { op: Op; reason: string }[] = [];
+  /** The operation each op went to. */
+  const went = new Map<number, number>();
+  let gaps = 0;
+  let [op, index] = [0, 0];
+  for (const [i, o] of ops.entries()) {
+    if (o.kind !== "write" && o.kind !== "revoke" && o.kind !== "undo") continue;
+    if (op > 0 && joins[i % joins.length] === true) index++;
+    else [op, index] = [o.op, 0];
+    went.set(o.op, op);
+    const before = [...new Set(went.values())].filter((v) => v < op);
+    const seen = Math.min(went.get(o.seen ?? 0) ?? 0, before.at(-1) ?? 0);
+    if (o.kind === "undo" && !before.includes(went.get(o.target) ?? 0)) continue;
+    const given = {
+      ...o,
+      op,
+      seen,
+      ...(o.kind === "undo" ? { target: went.get(o.target) } : {}),
+    } as Op;
+    const has = (which: (x: Item) => boolean) => state.items.some(which);
+    if (has((x) => x.op > seen && x.op < op) && has((x) => x.op === op)) gaps++;
+    try {
+      const r = judgeOp(state, { ...toInput(given), index });
+      steps.push({ op: given, judgement: r.judgement });
+      state = r.state;
+    } catch (e) {
+      if (!(e instanceof JudgeError)) throw e;
+      refused.push({ op: given, reason: e.reason });
+    }
+  }
+  return { table, steps, refused, gaps };
+}
+
+/**
+ * Histories of requests of several ops, each op on any version before its request: writes and
+ * revokes over stretches near each other. Undefined: a history of `scenario` instead, an op a
+ * request, with decisions between.
+ */
+const requests = fc.option(
+  fc.record({
+    steps: fc.array(
+      fc.record({
+        revoke: fc.integer({ min: 0, max: 3 }).map((n) => n === 0),
+        back: fc.nat({ max: 4 }),
+        from: fc.nat({ max: 9 }),
+        length: fc.constantFrom(2, 4, 7, null, "next" as const),
+        value: fc.constantFrom("1", "2", "3"),
+        other: fc.boolean(),
+        acknowledge: fc.boolean(),
+      }),
+      { minLength: 3, maxLength: 7 },
+    ),
+    joins: fc.array(fc.boolean(), { minLength: 1, maxLength: 5 }),
+  }),
+  { freq: 3, nil: undefined },
+);
+type Requests = typeof requests extends fc.Arbitrary<infer T> ? T : never;
+
+function judgedAs(
+  schema: Parameters<typeof judged>[0],
+  ops: readonly Op[],
+  decisions: readonly Decision[],
+  as: Requests,
+) {
+  if (as === undefined) return { ...judged(schema, ops, decisions), gaps: 0 };
+  const first = write(10, 0, 0, null, { f2: "0", f3: "a" });
+  const given = as.steps.map((x, i): Op => {
+    const op = (i + 2) * 10;
+    const seen = Math.max(10, op - 10 * (x.back + 1));
+    const valid =
+      x.length === "next"
+        ? { from: { mode: "given", value: day(x.from) }, to: { mode: "next_change" } }
+        : days(x.from, x.length === null ? null : x.from + x.length);
+    const made = x.revoke
+      ? { kind: "revoke", op, event: op + 1, seen, validSources: [`S${op}`] }
+      : write(op, seen, 0, null, { f2: x.value, ...(x.other ? { f3: x.value } : {}) });
+    return {
+      ...made,
+      valid: schema.kind === "state" ? valid : undefined,
+      ...(x.acknowledge ? { acknowledge: ["overwrite"] } : {}),
+    } as unknown as Op;
+  });
+  const history =
+    schema.kind === "state" ? first : ({ ...first, valid: undefined } as unknown as Op);
+  return inRequests(schema, [history, ...given], [false, ...as.joins]);
+}
+
+/**
+ * What `run` gives with every state made anew from its records and each limit worked out by itself, and the points a write takes away
  * (`erasedOf`) found as they are defined: each looked at, none passed over as still changing.
  */
 function anewEach<T>(run: () => T): { result: T; made: number } {
   let made = 0;
   const spies = [
+    vi.spyOn(keys, "limitKey").mockImplementation(wholeLimit),
     vi.spyOn(RowState.prototype, "append").mockImplementation(function (this: RowState, r) {
       made++;
       return new RowState(this.table, [...this.records, r]);
@@ -382,6 +510,51 @@ describe("a state gone on from the one before, against the state made anew", () 
     expect(isFollowing(goneOn(table, records, askAll))).toBe(true);
   });
 
+  it("keeps a candidate the later op of a request on a version before another operation", () => {
+    const revoke = (op: number, seen: number, to: number) =>
+      ({ kind: "revoke", op, event: op + 1, seen, valid: days(80, to) }) as Op;
+    const ops = [
+      write(10, 0, 0, null, { f2: "a", f3: "b" }),
+      revoke(20, 10, 130),
+      revoke(30, 20, 140),
+      write(40, 10, 100, 120, { f2: "v0", f3: "w0" }),
+    ];
+    const run = () => inRequests(STATE, ops, [false, false, false, true]);
+    const { steps, gaps, table } = run();
+    expect(gaps).toBe(1);
+    const last = steps.at(-1)?.judgement.record as OpRecord & { items: { status: string }[] };
+    expect([last.op, last.index]).toEqual([30, 1]);
+    expect(last.items.map((x) => x.status)).toEqual(["candidate", "candidate"]);
+    expect(steps).toEqual(anewEach(run).result.steps);
+    goneOn(
+      table,
+      steps.map((x) => x.judgement.record),
+      askAll,
+    );
+  });
+
+  it("asks again as of a request with one more op than when it was asked", () => {
+    const { table, steps } = inRequests(
+      STATE,
+      [
+        write(10, 0, 0, null, { f2: "1", f3: "a" }),
+        write(20, 10, 3, 8, { f2: "2" }),
+        write(30, 20, 9, 12, { f2: "3" }),
+        write(40, 20, 14, 16, { f2: "4" }),
+      ],
+      [false, false, false, true],
+    );
+    const at = { upTo: 10, request: { op: 30, below: 2 } };
+    const last = goneOn(
+      table,
+      steps.map((x) => x.judgement.record),
+      (s) => {
+        for (const f of FIELDS) s.changePoints(f, at);
+      },
+    );
+    expect(last.changePoints("f2" as FieldId, at)).toEqual([0, 9, 12, 14, 16].map(day));
+  });
+
   it("starts over with a registration of a revert", () => {
     const undo = {
       kind: "undo",
@@ -407,7 +580,7 @@ describe("a state gone on from the one before, against the state made anew", () 
     const regs = [{ item, reg: { op: 30, index: 0, valid: item.valid } }];
     const tried = on.with([back], regs);
     expect(isFollowing(tried)).toBe(false);
-    sameAsAnew(tried, new RowState(table, records, [back], regs));
+    sameAsAnew(tried, apart(table, records, [back], regs));
   });
 
   it("starts over with a schema switch's constant", () => {
@@ -441,7 +614,7 @@ describe("a state gone on from the one before, against the state made anew", () 
     const [x, y] = [on30(7), on30(8)];
     const tried = on.with([x]);
     askAll(tried);
-    sameAsAnew(tried.with([y]), new RowState(table, records, [x, y]));
+    sameAsAnew(tried.with([y]), apart(table, records, [x, y]));
   });
 
   it("never goes on for a table without business time", () => {
@@ -478,21 +651,24 @@ describe("a state gone on from the one before, against the state made anew", () 
           freq: 4,
           nil: undefined,
         }),
-        ({ ops, decisions }, asks, change) => {
+        requests,
+        ({ ops, decisions }, asks, change, as) => {
           // Some writes as corrections, whose interval is read from the state.
           const given = ops.map((o, i) =>
             isState && o.kind === "write" && i > 0 && asks[i % asks.length] === 9
               ? ({ ...o, valid: "corrected_span" } as Op)
               : o,
           );
-          const { table, steps } = judged(schema, given, decisions);
+          const { table, steps, gaps } = judgedAs(schema, given, decisions, as);
+          if (gaps > 0) count("a gap");
           const records = steps.map((x) => x.judgement.record);
           for (const x of steps) {
             count(x.judgement.record.kind);
             if (x.op.kind === "write" && x.op.valid === "corrected_span") count("corrected_span");
           }
           if (isState && change !== undefined && records.length > 0) {
-            const i = change.after % records.length;
+            let i = change.after % records.length;
+            while (records[i + 1]?.op === records[i]?.op) i++;
             records.splice(
               i + 1,
               0,
@@ -514,7 +690,7 @@ describe("a state gone on from the one before, against the state made anew", () 
           count(isFollowing(last) ? "follows" : "starts over");
         },
       ),
-      { numRuns: propRuns(150), seed: 1577 },
+      { numRuns: propRuns(200), seed: 1577 },
     );
     for (const k of isState
       ? [
@@ -525,6 +701,7 @@ describe("a state gone on from the one before, against the state made anew", () 
           "take_previous",
           "corrected_span",
           "schema_switch",
+          "a gap",
           "follows",
           "starts over",
         ]
@@ -538,9 +715,9 @@ describe("a state gone on from the one before, against the state made anew", () 
     ["with no required field", { ...STATE, required: [] }],
     ["with a field group", { ...STATE, groups: [["f2", "f3"]] as const }],
   ] as const)("judges each write as it arrives the same, its high impact too, %s", (_, schema) => {
-    const seen = { awaiting: 0, acknowledged: 0, none: 0, made: 0 };
+    const seen = { awaiting: 0, acknowledged: 0, none: 0, made: 0, gaps: 0 };
     fc.assert(
-      fc.property(scenario(true), fc.nat({ max: 7 }), ({ ops, decisions }, quiet) => {
+      fc.property(scenario(true), fc.nat({ max: 7 }), requests, ({ ops, decisions }, quiet, as) => {
         // Some writes without the acknowledgement they came with, so that they are asked about.
         const given = ops.map((o, i) => {
           if (o.kind !== "write" || ((quiet >> (i % 3)) & 1) === 0) return o;
@@ -548,13 +725,14 @@ describe("a state gone on from the one before, against the state made anew", () 
           return rest as Op;
         });
         const run = () => {
-          const { steps, refused } = judged(schema, given, decisions);
-          return { judgements: steps.map((x) => x.judgement), refused };
+          const { steps, refused, gaps } = judgedAs(schema, given, decisions, as);
+          return { judgements: steps.map((x) => x.judgement), refused, gaps };
         };
         const on = run();
         const old = anewEach(run);
         expect(on).toEqual(old.result);
         seen.made += old.made;
+        seen.gaps += on.gaps;
         for (const { record, erased } of on.judgements) {
           if (record.kind !== "write") continue;
           if (erased.length === 0) seen.none++;
@@ -562,7 +740,7 @@ describe("a state gone on from the one before, against the state made anew", () 
           else seen.acknowledged++;
         }
       }),
-      { numRuns: propRuns(300), seed: 1577 },
+      { numRuns: propRuns(1500), seed: 1577 },
     );
     for (const [k, n] of Object.entries(seen)) expect(n, k).toBeGreaterThan(0);
   });
@@ -570,9 +748,10 @@ describe("a state gone on from the one before, against the state made anew", () 
   it("gives a deletion's replay the same records and restatements", () => {
     let replayed = 0;
     let anew = 0;
+    let gapped = 0;
     fc.assert(
-      fc.property(scenario(true), fc.nat({ max: 5 }), ({ ops, decisions }, pick) => {
-        const { table, steps } = judged(STATE, ops, decisions);
+      fc.property(scenario(true), fc.nat({ max: 5 }), requests, ({ ops, decisions }, pick, as) => {
+        const { table, steps, gaps } = judgedAs(STATE, ops, decisions, as);
         const records = steps.map((x) => x.judgement.record);
         const given = steps.map((x) => x.op);
         const sources = [
@@ -601,12 +780,16 @@ describe("a state gone on from the one before, against the state made anew", () 
         const old = anewEach(run);
         expect(on).toEqual(old.result);
         anew += old.made;
-        if (!("refused" in on)) replayed++;
+        if (!("refused" in on)) {
+          replayed++;
+          gapped += gaps;
+        }
       }),
       { numRuns: propRuns(150), seed: 1577 },
     );
     expect(replayed).toBeGreaterThan(0);
     expect(anew).toBeGreaterThan(0);
+    expect(gapped).toBeGreaterThan(0);
   });
 });
 

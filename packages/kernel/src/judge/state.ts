@@ -353,10 +353,10 @@ export class RowState {
   private readonly changes: Kept<readonly BizPoint[]> = new Map();
   private readonly impacts: Kept<readonly BizPoint[]> = new Map();
   /**
-   * Whether a limit sees the first so many items and nothing else changes with it, so that what
-   * holds as of n items differs from what held as of fewer only where the items between lie. State
-   * tables, the items in the order written, with no schema switch's constant (seen by every limit)
-   * and no registration of a revert (it takes away an item written earlier, wherever that lies).
+   * Whether what holds as of the first n items differs from what held as of fewer only where the
+   * items between lie. State tables, the items in the order written, with no schema switch's
+   * constant (seen by every limit) and no registration of a revert (it takes away an item written
+   * earlier, wherever that lies). Which limits see the first so many: `limitKey`.
    */
   private readonly follows: boolean;
   private ownPoints: readonly BizPoint[] | undefined;
@@ -417,9 +417,13 @@ export class RowState {
         );
       });
     if (base === undefined || !this.follows) return;
-    // What `base` worked out as of its items holds here: they are the first of these.
+    // What `base` worked out as of so many of its items holds here: they are the first of these.
+    // What it did as of a limit by itself may not: the request may have one more op here.
     const hand = <V>(kept: Kept<V>, to: Kept<V>) => {
-      for (const [f, of] of kept) to.set(f, new Map([...of].slice(-HANDED_ON)));
+      for (const [f, of] of kept) {
+        const counted = [...of].filter(([key]) => typeof key === "number");
+        to.set(f, new Map(counted.slice(-HANDED_ON)));
+      }
     };
     hand(base.lastOns, this.lastOns);
     hand(base.changes, this.changes);
@@ -438,14 +442,34 @@ export class RowState {
     return new RowState(this.table, [...this.records, record], [], [], this);
   }
 
-  /** What stands for a limit in `Kept`: how many items it sees where the state `follows`. */
+  /**
+   * What stands for a limit in `Kept`: how many items it sees, where the state `follows` and they
+   * are the first ones. Otherwise the limit itself: a later op of a request, on a version with
+   * other operations since, sees the items up to that version and those of the request's earlier
+   * ops, and none of those between (`Limit`).
+   */
   private limitKey(at: Limit): string | number {
-    if (!this.follows) return `${at.upTo} ${at.request?.op ?? ""} ${at.request?.below ?? ""}`;
+    const { upTo: version, request } = at;
+    if (this.follows) {
+      const n = this.count((x) => x.op <= version);
+      if (request === undefined || request.op <= version) return n;
+      const start = this.count((x) => x.op < request.op);
+      const end = this.count(
+        (x) => x.op < request.op || (x.op === request.op && x.index < request.below),
+      );
+      if (end === start) return n;
+      if (start === n) return end;
+    }
+    return `${version} ${request?.op ?? ""} ${request?.below ?? ""}`;
+  }
+
+  /** How many items `first` holds of, where it holds of the first ones and of none after them. */
+  private count(first: (x: Item) => boolean): number {
     let lo = 0;
     let hi = this.items.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (this.sees(this.items[mid] as Item, at)) lo = mid + 1;
+      if (first(this.items[mid] as Item)) lo = mid + 1;
       else hi = mid;
     }
     return lo;
