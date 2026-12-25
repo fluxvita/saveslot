@@ -289,6 +289,11 @@ function revertAgain(
  * only being deleted takes one out. A recorded one stays a candidate whether or not its conflict
  * is still there (`resolved`, judgeWrite); one not deleted with no such item is a same value
  * without evidence pointed at, which leaves no item: not opened here.
+ *
+ * For a take, a corroboration counts only on what a later write covers, whatever it was when
+ * written: elsewhere the value taken is there already, and the corroboration's own ends go on
+ * stopping later default ends, which a take over it would hide. With nothing covered it stays in K
+ * with no interval, so that no same-valued candidate stands in for the write taken.
  */
 function kOf(
   state: RowState,
@@ -300,12 +305,13 @@ function kOf(
   latest: LatestGiven,
 ): Item[] {
   const recorded = new Set((r.decided ?? []).map((x) => contributionKey(x.event, x.target)));
-  const k: Item[] = state.items.filter(
-    (x) =>
-      recorded.has(contributionKey(x.event, x.target)) &&
-      (x.status === "candidate" ||
-        (x.status === "corroborated" && candidateWhenWritten(x.event, x.target, x.valid))),
-  );
+  const k: Item[] = state.items.flatMap((x) => {
+    if (!recorded.has(contributionKey(x.event, x.target))) return [];
+    if (x.status === "candidate") return [x];
+    if (x.status !== "corroborated") return [];
+    if (r.kind === "take_candidate") return [{ ...x, valid: coveredSinceWritten(state, x, r.op) }];
+    return candidateWhenWritten(x.event, x.target, x.valid) ? [x] : [];
+  });
   for (const d of r.decided ?? []) {
     if (deleted(d.event, d.target)) continue;
     if (k.some((x) => x.event === d.event && x.target === d.target)) continue;
@@ -350,6 +356,20 @@ function kOf(
     }
   }
   return k;
+}
+
+/** Where a write in effect after `x` and before operation `n` covers it. */
+function coveredSinceWritten(state: RowState, x: Item, n: Item["op"]): IntervalSet {
+  return canonical(
+    state.items.flatMap((y) =>
+      y.status === "applied" &&
+      y.op > x.op &&
+      y.op < n &&
+      (y.target === x.target || y.target === "existence")
+        ? meet(y.valid, x.valid)
+        : [],
+    ),
+  );
 }
 
 /**
@@ -1073,6 +1093,8 @@ export function cancellationResult(
   external: ExternalFor,
   log: CancellationLog,
   replayOthers?: ReplayOthers,
+  /** The row as stored, where that is not the replay with the deletion: what the results change. */
+  stored?: RowState,
 ) {
   const pendingBefore = new Set([...others, ...cancelled]);
   const kept0 = log.keptEffective;
@@ -1170,7 +1192,7 @@ export function cancellationResult(
     )
     .map((x) => ({ event: x.event, target: x.target, k: x.k }));
   return {
-    ...resultOf(table, records, before, replay, changed, items, latest, back),
+    ...resultOf(table, records, stored ?? before, replay, changed, items, latest, back),
     keptEffective,
   };
 }

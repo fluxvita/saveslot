@@ -86,6 +86,7 @@ import { type Interval as Stretch, startOf, within } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
+import { heldToSource } from "../write/pipeline.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
@@ -1177,6 +1178,9 @@ export async function planDeletionOf(
       }
       throw e;
     }
+    // Judged against the row as the pending deletions leave it: held to what is stored, which one
+    // an earlier version confirmed may have left otherwise.
+    if (inputs.pendingBefore.size > 0) await heldToSource(tx, ctx, id, events, state, "sources");
     // An item index a restatement gives that the (event, target) did not have.
     for (const r of result.replay.restated) {
       const had = result.before.items.some(

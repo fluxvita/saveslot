@@ -116,7 +116,7 @@ const sound = async () => {
   return (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
 };
 const writeTo = async (x: Sample) => {
-  const ver = (await read(x))[0]?.ver;
+  const ver = (await read(x)).find((r: Any) => r.id === x.entity)?.ver;
   return write(s.store, ctx(), {
     sv: 1,
     evidence: [{ kind: "user_message", text: "AFTER-WORDS" }],
@@ -165,6 +165,11 @@ const ends = async () => {
   ).map((x) => x.b);
 };
 
+const permutations = (xs: readonly string[]): string[][] =>
+  xs.length === 0
+    ? [[]]
+    : xs.flatMap((x) => permutations(xs.filter((y) => y !== x)).map((rest) => [x, ...rest]));
+
 describe.each(samples)("%s", (_, x) => {
   const pending = Object.values(x.deletions);
   it(
@@ -182,9 +187,9 @@ describe.each(samples)("%s", (_, x) => {
   );
 });
 
-it("two releases' samples, nine orders each", () => {
-  expect(releases).toHaveLength(2);
-  expect(samples).toHaveLength(18);
+it("three releases' samples, nine orders each", () => {
+  expect(releases).toHaveLength(3);
+  expect(samples).toHaveLength(27);
 });
 
 describe.each(releases)("%s", (release) => {
@@ -199,18 +204,45 @@ describe.each(releases)("%s", (release) => {
     expect(await at("-S30 -S20 +S30 !S20")).toEqual(["2026-05-02"]);
   });
 
-  // The one shape that asks for patience after the upgrade: recorded by the earlier rule, still
-  // pending. A write is refused until the deletion is carried out or cancelled, nothing else is.
-  it("still pending at the upgrade: a write waits; a deletion and the cancellation go through", async () => {
+  // Recorded by the earlier rule and still pending: the row waits, and the answer says for which
+  // deletion and until when. Nothing else does, and no one has to do anything: once the deletion
+  // is carried out or cancelled the row takes writes.
+  it("still pending at the upgrade: the row waits, by name; cancelling and carrying out lift it", async () => {
     const x = of("-S20");
+    const id = x.deletions["S20"] as string;
+    const waits = {
+      code: "invalid_argument",
+      detail: { reason: "pending_deletion_target", deletions: [id], expires_at: expect.anything() },
+    };
     await load(x);
-    await expect(writeTo(x)).rejects.toMatchObject({
-      code: "internal",
-      detail: { reason: "not_implemented" },
-    });
-    await cancel(await deleteWords("S40"));
-    await cancel(x.deletions["S20"] as string);
+    await expect(writeTo(x)).rejects.toMatchObject(waits);
+    await expect(deleteWords("S40")).rejects.toMatchObject(waits);
+    const other = (await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "OTHER-WORDS" }],
+      idempotency_key: `other-${++n}`,
+      ops: [{ table: x.table, intent: "insert", valid_from: "2026-07-01", set: { amount: "7" } }],
+    } as never)) as Any;
+    expect(other.status).toBe("saved");
+    await cancel(await deleteWords("OTHER"));
+    await cancel(id);
     await writeTo(x);
     expect(await sound()).toEqual([]);
+    await load(x);
+    await carryOut(id);
+    await writeTo(x);
+    expect(await sound()).toEqual([]);
+  });
+
+  it("every deletion pending at the upgrade can be cancelled, in every order", async () => {
+    for (const [l, x] of samples.filter(([l]) => l.startsWith(`${release}, `))) {
+      const ids = Object.values(x.deletions);
+      for (const order of permutations(ids)) {
+        await load(x);
+        for (const id of order) await cancel(id);
+        expect([l, await sound()]).toEqual([l, []]);
+        await writeTo(x);
+      }
+    }
   });
 });
