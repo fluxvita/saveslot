@@ -275,6 +275,48 @@ describe("the range changes, and principal.scope_changed records the whole new s
   });
 });
 
+describe("a caller that may only narrow (13-web-viewer/02-sessions §3.2)", () => {
+  class Wider extends Error {}
+  const narrow = (id: string, slots: readonly string[] | "all") =>
+    changeConnectionSlots(
+      store,
+      scratchAnchorStore(),
+      ctx(USER),
+      { id: id as never, slots: slots as never },
+      { widerRefused: () => new Wider() },
+    );
+  const fresh = (name: string, slots?: readonly string[]) =>
+    issueConnection(store, ctx(USER), {
+      name,
+      via: "token",
+      ...(slots === undefined ? {} : { slots: slots as never }),
+    });
+
+  it("a range within the present one is taken; one that is not is refused and appends nothing", async () => {
+    const c = await fresh("narrowed · agent");
+    // From all to a list is narrower, one of every slot too; from that list to all is wider.
+    const every = [health, gym, ledger];
+    expect((await narrow(c.id, every)).slots).toEqual([...every].sort());
+    await expect(narrow(c.id, "all")).rejects.toBeInstanceOf(Wider);
+    expect((await narrow(c.id, [health, gym])).slots).toEqual([health, gym].sort());
+    const before = await tail(store);
+    for (const slots of [[ledger], [health, ledger], every, "all"] as const)
+      await expect(narrow(c.id, slots)).rejects.toBeInstanceOf(Wider);
+    // What is refused to anyone is refused as to anyone, and the same range is no change.
+    expect(await refusal(narrow(c.id, []))).toMatchObject({ reason: "empty_slots" });
+    expect((await narrow(c.id, [gym, health])).slots).toEqual([health, gym].sort());
+    expect(await tail(store)).toBe(before);
+  });
+
+  it("judged on the range at the write, not at the call: another change that comes first counts", async () => {
+    const c = await fresh("raced · agent", [health, gym]);
+    const [first, second] = await Promise.allSettled([change(c.id, [health]), narrow(c.id, [gym])]);
+    expect(first.status).toBe("fulfilled");
+    expect(second).toMatchObject({ status: "rejected", reason: expect.any(Wider) });
+    expect((await connection(c.id)).slots).toEqual([health]);
+  });
+});
+
 describe("a limited range and slot creation", () => {
   it('a list cannot create a slot; moved to "all", it can; moved back, it cannot', async () => {
     const draft = draftAs;
