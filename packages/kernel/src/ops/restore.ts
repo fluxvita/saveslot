@@ -2,7 +2,8 @@
 // 流程»; 03-data-model/03-deletion.md «In the restore procedure the register is authoritative and fills in the log», «seq is not reused after a restore»): after a
 // backup, a snapshot or an archive is put back, and before the tenant serves,
 //
-//   1. the anchor's "restore in progress" marker is set and the restore count raised (`beginRestore`);
+//   1. the anchor's "restore in progress" marker is set and the restore count raised (`beginRestore`), and
+//      its connection state brought up to a restored log newer than it (`catchUpConnectionState`);
 //   2. `tenant.restored` is appended (a new node ID, the count, the restore point, the high water
 //      mark; its `seq` follows the larger of the log's end and the high water mark: no `seq` is
 //      reused);
@@ -31,6 +32,7 @@ import type { AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
 import {
   ConnectionStateError,
+  catchUpConnectionState,
   impossibleConnections,
   type ReappliedState,
   reapplyConnectionState,
@@ -303,6 +305,9 @@ async function runFlow(
   progress.beforeWriting = false;
   const a = await o.anchor.beginRestore(o.tenant, restore);
 
+  // Before the event is appended and the mark moves: by the mark it had it is told what it lacks.
+  await o.store.read((tx) => catchUpConnectionState(tx, o.anchor, o.tenant));
+
   // Step 2.
   let event = await restoredEventOf(o.store, restore);
   const eventWasThere = event !== undefined;
@@ -342,9 +347,8 @@ async function runFlow(
     reapplyConnectionState(tx, o.anchor, o.tenant, o.now),
   );
   if (o.revokedCleanup !== undefined) {
-    await o.revokedCleanup(
-      a.principals.filter((e) => e.state === "revoked").map((e) => e.principal),
-    );
+    const { principals } = await o.anchor.read(o.tenant);
+    await o.revokedCleanup(principals.filter((e) => e.state === "revoked").map((e) => e.principal));
   }
 
   // Step 4.

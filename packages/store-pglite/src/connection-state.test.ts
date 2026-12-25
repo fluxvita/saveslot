@@ -4,7 +4,7 @@
 // opening corrects it from the log, and a restore of an older copy of the tenant's storage puts
 // back what the copy lacks, once however often the flow is taken up. Fictional IDs and names.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -28,6 +28,8 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { databaseOf, TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
+import { maintenanceSql } from "../../test-backend/src/second-connection.fixture.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const T = 120_000;
@@ -471,6 +473,252 @@ describe("the restore flow", () => {
     },
     T,
   );
+
+  describe("with an anchor store put back from before the log's last change of a range", () => {
+    /** Ranges by the slots' names, for the cases. */
+    const range = (names: readonly string[] | "all") =>
+      names === "all" ? names : names.map((n) => (n === "A" ? A : B));
+    const cases = [
+      ["narrowed", ["A", "B"], ["A"], ["A"]],
+      ["narrowed from all", "all", ["B"], ["B"]],
+      ["moved to another slot", ["A"], ["B"], []],
+      ["widened to all", ["A"], "all", ["A"]],
+    ] as const;
+    it.each(
+      cases.flatMap((c) => [[...c, "at once"] as const, [...c, "stopped and taken up"] as const]),
+    )(
+      "%s since (%j to %j): the slots both have, %j; restored %s",
+      async (_, before, since, wanted, how) => {
+        const file = join(root, "anchor.json");
+        // Changed twice, so that the anchor store has an entry of it whatever `before` is.
+        await change(store, tablet, [A, B]);
+        if (before !== "all" && before.length === 2) await change(store, tablet, [A]);
+        await change(store, tablet, range(before));
+        const kept = readFileSync(file);
+        await change(store, tablet, range(since));
+        writeFileSync(file, kept);
+        anchor = openFileAnchorStore(file);
+        const run = (revokedCleanup: () => Promise<void> = async () => {}) =>
+          restoreTenant({ store, anchor, tenant: TENANT, now: NOW, revokedCleanup });
+        if (how !== "at once")
+          await expect(run(() => Promise.reject(new Error("stopped")))).rejects.toThrow("stopped");
+        const end = await tail(store);
+        const r = await run();
+        if (how !== "at once") {
+          expect(r).toMatchObject({ resumed: true, reapplied: { ranges: [] } });
+          expect(await tail(store)).toBe(end);
+        }
+        expect((await connections(store)).get(tablet)?.slots).toEqual(range(wanted));
+        // Restored once more before the tenant is opened, the high water now past the change.
+        expect((await run()).reapplied).toMatchObject({ ranges: [] });
+        expect((await connections(store)).get(tablet)?.slots).toEqual(range(wanted));
+        // The next opening takes the log's.
+        await reconcileDeletionRegistry({ store, anchor, tenant: TENANT });
+        expect((await anchor.read(TENANT)).principals.find((e) => e.principal === tablet)).toEqual({
+          principal: tablet,
+          state: "active",
+          scopes: SCOPES,
+          slots: range(wanted),
+        });
+      },
+      T,
+    );
+
+    it.each(["cleared", "missing"] as const)(
+      "the change's `principal` block %s, whose it was not known: the slots both have all the same",
+      async (how) => {
+        const file = join(root, "anchor.json");
+        await change(store, tablet, [A]);
+        await change(store, tablet, [A, B]);
+        const kept = readFileSync(file);
+        await change(store, tablet, [A]);
+        writeFileSync(file, kept);
+        anchor = openFileAnchorStore(file);
+        await store.write(async (tx) => {
+          const at = `path = 'principal' AND seq =
+            (SELECT max(seq) FROM log_events WHERE type = 'principal.scope_changed')`;
+          const r = await tx.query(
+            how === "cleared"
+              ? `UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, removed_by = seq WHERE ${at} RETURNING seq`
+              : `DELETE FROM log_content WHERE ${at} RETURNING seq`,
+          );
+          expect(r.rows).toHaveLength(1);
+        });
+        await restoreTenant({ store, anchor, tenant: TENANT, now: NOW });
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
+  });
+
+  describe("with an older anchor store, in histories where a later run could give access back", () => {
+    const file = () => join(root, "anchor.json");
+    /** The closed storage at `from` copied to `to`: its database, on PostgreSQL. */
+    async function copy(from: string, to: string): Promise<void> {
+      if (TEST_BACKEND === "postgres") {
+        await maintenanceSql(`DROP DATABASE IF EXISTS "${databaseOf(to)}"`);
+        await maintenanceSql(`CREATE DATABASE "${databaseOf(to)}" TEMPLATE "${databaseOf(from)}"`);
+        return;
+      }
+      rmSync(to, { recursive: true, force: true });
+      cpSync(from, to, { recursive: true });
+    }
+    /** The live storage copied, for `putBack`. */
+    async function backup(): Promise<string> {
+      await store.close();
+      const to = join(root, `copy-${++minute}`);
+      await copy(join(root, "live"), to);
+      store = await openAt("live", false);
+      return to;
+    }
+    async function putBack(from: string): Promise<void> {
+      await store.close();
+      await copy(from, join(root, "live"));
+      store = await openAt("live", false);
+    }
+    /** `changing` run, then the anchor store put back from before it. */
+    async function missed(changing: () => Promise<unknown>): Promise<void> {
+      const kept = readFileSync(file());
+      await changing();
+      writeFileSync(file(), kept);
+      anchor = openFileAnchorStore(file());
+    }
+    const restore = (a: AnchorStore = anchor, cleaned: string[] = []) =>
+      restoreTenant({
+        store,
+        anchor: a,
+        tenant: TENANT,
+        now: NOW,
+        revokedCleanup: async (ids) => {
+          cleaned.push(...ids);
+        },
+      });
+
+    it(
+      "stopped once the high water mark moved, the same backup put back and restored again: narrowed all the same",
+      async () => {
+        await change(store, tablet, [A, B]);
+        await missed(() => change(store, tablet, [A]));
+        const copy = await backup();
+        let moved = false;
+        const stopping = new Proxy(anchor, {
+          get(target, k) {
+            const v = Reflect.get(target, k);
+            if (typeof v !== "function") return v;
+            return async (...x: unknown[]) => {
+              if (moved) throw new Error("stopped");
+              const r = await v.apply(target, x);
+              moved = k === "advanceHighWater";
+              return r;
+            };
+          },
+        });
+        await expect(restore(stopping)).rejects.toThrow("stopped");
+        await putBack(copy);
+        expect(await restore()).toMatchObject({ resumed: true, eventWasThere: false });
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
+
+    it(
+      "no entry of the connection it narrowed: a backup from before that, restored next, has it narrowed",
+      async () => {
+        await change(store, watch, [A]);
+        const older = await backup();
+        await missed(() => change(store, phone, [A]));
+        await restore();
+        await putBack(older);
+        await restore();
+        expect((await connections(store)).get(phone)?.slots).toEqual([A]);
+      },
+      T,
+    );
+
+    it(
+      "an active entry of the connection it revoked: its clean-up is run; a backup from before that, restored next, has it revoked",
+      async () => {
+        await change(store, laptop, [A, B]);
+        const older = await backup();
+        await missed(() => revoke(store, laptop));
+        const cleaned: string[] = [];
+        await restore(anchor, cleaned);
+        expect(cleaned).toEqual([laptop]);
+        await putBack(older);
+        await restore();
+        expect((await connections(store)).get(laptop)?.state).toBe("revoked");
+      },
+      T,
+    );
+
+    /** A restore finished and the tenant opened again, the anchor store then put back from its middle. */
+    async function finishedSince(changing: () => Promise<unknown>): Promise<void> {
+      let during: Buffer | undefined;
+      await restoreTenant({
+        store,
+        anchor,
+        tenant: TENANT,
+        now: NOW,
+        revokedCleanup: async () => {
+          during = readFileSync(file());
+        },
+      });
+      await reconcileDeletionRegistry({ store, anchor, tenant: TENANT });
+      await changing();
+      writeFileSync(file(), during as Buffer);
+      anchor = openFileAnchorStore(file());
+      expect((await anchor.read(TENANT)).restoreInProgress).toBeDefined();
+    }
+
+    it(
+      "the anchor store of a restore under way, finished and narrowed since: taken up again, narrowed all the same",
+      async () => {
+        await change(store, tablet, [A, B]);
+        await finishedSince(() => change(store, tablet, [A]));
+        expect(await restore()).toMatchObject({ resumed: true, eventWasThere: true });
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
+
+    it(
+      "the anchor store of a restore under way, finished and revoked since: taken up again, then a backup from before that, has it revoked",
+      async () => {
+        await change(store, laptop, [A, B]);
+        const older = await backup();
+        await finishedSince(() => revoke(store, laptop));
+        await restore();
+        await putBack(older);
+        await restore();
+        expect((await connections(store)).get(laptop)?.state).toBe("revoked");
+      },
+      T,
+    );
+
+    it(
+      "the deletion register naming the seq the change took, for a confirmation that never committed: narrowed",
+      async () => {
+        await change(store, tablet, [A, B]);
+        const named = (await tail(store)) + 1;
+        await anchor.putDeletion(TENANT, {
+          deletion: `pi_${"3".repeat(16)}`,
+          kind: "slot",
+          state: "intent",
+          dueAt: "2027-01-01T00:00:00.000Z",
+          confirmedSeq: named,
+          sources: [],
+          positions: [],
+          slotId: B,
+          deletions: [],
+        } as never);
+        await missed(() => change(store, tablet, [A]));
+        expect(await tail(store)).toBe(named);
+        await restore();
+        expect((await connections(store)).get(tablet)?.slots).toEqual([A]);
+      },
+      T,
+    );
+  });
 
   it(
     "revokes nothing of a connection the restored log has disabled",
