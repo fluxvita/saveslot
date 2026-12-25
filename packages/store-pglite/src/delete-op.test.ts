@@ -31,6 +31,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { ROW_AS_READ_DIFFERS } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cancelDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -1444,7 +1445,7 @@ describe("the shapes this version refuses, before anything is appended", () => {
       expect({ code: e?.code, reason: e?.detail?.reason, message: e?.message }).toEqual({
         code: "internal",
         reason: "not_implemented",
-        message: expect.stringContaining("differs from what the source table holds"),
+        message: ROW_AS_READ_DIFFERS,
       });
       expect(await tail()).toBe(at);
     },
