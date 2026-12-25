@@ -863,7 +863,7 @@
         },
         "item_ver": {
           "type": "string",
-          "description": "The detail's or receipt's `iv_…`, unchanged; if the item changed since: refused, with its latest content. Not for `cancel`."
+          "description": "Pass on every call: the detail's or receipt's `iv_…`, unchanged. If the item changed since: refused, with its latest content and new `iv_…`, the one to pass next. Not for `cancel`."
         },
         "candidate": {
           "type": "integer",

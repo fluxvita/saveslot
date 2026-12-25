@@ -370,7 +370,7 @@ export const TOOL_TEXTS = {
         "One the detail lists: conflict `keep_effective`, `take_candidate`, `take_previous`; awaiting or schema change `confirm`, `reject`; flagged `keep`, `revoke`; deletion `cancel`.",
       ],
       item_ver: [
-        "The detail's or receipt's `iv_…`, unchanged; if the item changed since: refused, with its latest content. Not for `cancel`.",
+        "Pass on every call: the detail's or receipt's `iv_…`, unchanged. If the item changed since: refused, with its latest content and new `iv_…`, the one to pass next. Not for `cancel`.",
       ],
       candidate: [
         "With several candidates: the index of the one taken, as the detail lists it (from 0).",
