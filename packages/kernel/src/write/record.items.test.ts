@@ -492,6 +492,24 @@ describe("resolutions and what the scenarios do not reach", () => {
     expect(decodeRecords(ctx, evs)).toEqual(state.records);
   });
 
+  it("a take of an index its item gave twice takes the write given last", () => {
+    // #41 merges into #36's item as candidate 1; here the item's creation gave index 1 as well.
+    const ctx = ctxOf("event");
+    const inputs = [
+      write(10, { f2: "1" }),
+      write(20, { f2: "2" }, { seen: 10, ack: true }),
+      write(35, { f2: "9" }, { seen: 10 }),
+      write(40, { f2: "3" }, { seen: 10 }),
+      take(50, [36, 41], 41, { fields: ["f2"] }),
+    ];
+    const evs = logEvents(ctx, inputs, replay(ctx.shape, inputs).judgements).map((e) =>
+      e.header.type === "item.created"
+        ? { ...e, blocks: { ...e.blocks, "candidates/1": e.blocks["candidates/0"] } }
+        : e,
+    );
+    expect(decodeRecords(ctx, evs).at(-1)).toMatchObject({ kind: "take_candidate", take: 41 });
+  });
+
   it("a take that fills a revoke: take.filled written on existence entries, and read back", () => {
     // #20 revokes [11-03, 11-05); #30 writes 5 over [11-01, 11-09), filling it; #40 did not see
     // #30: a candidate; #50 takes it, its stretch meeting #21 (09 §5.8 `filled`).
@@ -769,19 +787,13 @@ describe("resolutions and what the scenarios do not reach", () => {
 
   it("the decoder refuses what this phase does not decode", () => {
     const ctx = ctxOf("event");
-    // Refreshes and supersessions carry no records: passed over; a refresh re-giving a candidate
-    // is the deletion phase's.
+    // Refreshes and supersessions carry no records: passed over.
     expect(
       decodeRecords(ctx, [
         { header: { type: "item.superseded", seq: 5, op: 4 }, blocks: {} },
         { header: { type: "item.refreshed", seq: 6, op: 4 }, blocks: {} },
       ]),
     ).toEqual([]);
-    expect(() =>
-      decodeRecords(ctx, [
-        { header: { type: "item.refreshed", seq: 5, op: 4 }, blocks: { "candidates/0": {} } },
-      ]),
-    ).toThrow("does not handle item.refreshed");
     const reasonOf = (events: unknown[]) => {
       try {
         decodeRecords(ctx, events as never);
@@ -791,11 +803,9 @@ describe("resolutions and what the scenarios do not reach", () => {
       return undefined;
     };
     // The deletion phase's: not in this version. Another type: the log at odds.
-    expect(
-      reasonOf([
-        { header: { type: "item.refreshed", seq: 5, op: 4 }, blocks: { "candidates/0": {} } },
-      ]),
-    ).toBe("not_implemented");
+    expect(reasonOf([{ header: { type: "deletion.executed", seq: 5, op: 5 }, blocks: {} }])).toBe(
+      "not_implemented",
+    );
     expect(reasonOf([{ header: { type: "premise.changed", seq: 5, op: 5 }, blocks: {} }])).toBe(
       "inconsistent",
     );
@@ -823,5 +833,50 @@ describe("resolutions and what the scenarios do not reach", () => {
       kind: "keep_effective",
       candidates: [31],
     });
+  });
+
+  it("a candidate a refresh gives again takes the place of the one its index had", () => {
+    const ctx = ctxOf("event");
+    const inputs = [
+      write(10, { f2: "1" }),
+      write(20, { f2: "2" }, { seen: 10, ack: true }),
+      write(30, { f2: "3" }, { seen: 10 }),
+      write(40, { f2: "4" }, { seen: 10 }),
+    ];
+    const evs = logEvents(ctx, inputs, replay(ctx.shape, inputs).judgements);
+    const item = (
+      evs.find((e) => e.header.type === "item.created")?.blocks["target"] as
+        | { item: ItemId }
+        | undefined
+    )?.item;
+    // After the item's own events, which the fixture numbers from 1310.
+    const refreshed = (seq: number, blocks: Record<string, unknown>, target = {}): StoredEvent => ({
+      header: { type: "item.refreshed", seq },
+      blocks: { ...blocks, target: { item, cause: "entries_deleted", ...target } },
+    });
+    const keep: StoredEvent = {
+      header: { type: "item.resolved", seq: 2020 },
+      blocks: {
+        ctx: { now: AT, today: "2026-11-05", ruleset_version: 1 },
+        target: { item, decision: "keep_effective", item_op: 40, restore_count: 0, via: "call" },
+      },
+    };
+    const kept = (...between: StoredEvent[]) =>
+      decodeRecords(ctx, [...evs, ...between, keep]).at(-1) as unknown as {
+        candidates: number[];
+        decided: { event: number }[];
+      };
+    const one = { event: 41, items: [{ field: "f2", k: 0 }] };
+    const zero = { event: 31, items: [{ field: "f2", k: 0 }] };
+    expect(kept().candidates).toEqual([31, 41]);
+    // Given again: once each, by index, not beside what the index had.
+    const again = kept(refreshed(2000, { "candidates/1": one }));
+    expect(again.candidates).toEqual([31, 41]);
+    expect(again.decided.map((d) => d.event)).toEqual([31, 41]);
+    // One left the item, and a later event gives it again: back at its index.
+    const dropped = refreshed(2000, { "candidates/1": one }, { dropped_candidates: [0] });
+    expect(kept(dropped).candidates).toEqual([41]);
+    const back = refreshed(2010, { "candidates/0": zero }, { restored_candidates: [0] });
+    expect(kept(dropped, back).candidates).toEqual([31, 41]);
   });
 });

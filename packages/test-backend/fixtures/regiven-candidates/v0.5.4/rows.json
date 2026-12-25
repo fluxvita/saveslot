@@ -1,0 +1,32 @@
+[
+  {
+    "name": "two candidates, the deletion of one cancelled",
+    "table": "lunches",
+    "row": "r_W054H52RB6ZFPM1EGSQCCP0DBX",
+    "release": "not_implemented"
+  },
+  {
+    "name": "a candidate's end deleted, carried out",
+    "table": "budgets",
+    "entity": "e_88C6JEW650TA5MPQ751TSBW6QT",
+    "release": "not_implemented"
+  },
+  {
+    "name": "a candidate's end deleted, cancelled",
+    "table": "budgets",
+    "entity": "e_X96Z4KG0KNJE0Y2KQMWE8T55CC",
+    "release": "not_implemented"
+  },
+  {
+    "name": "an item the deletion opened, carried out",
+    "table": "budgets",
+    "entity": "e_AC7QDZR34WZY13Y6V5G6P8RP8Y",
+    "release": "not_implemented"
+  },
+  {
+    "name": "an item the deletion opened, cancelled",
+    "table": "budgets",
+    "entity": "e_V9NPVHCDWGG28Z62PN8TXS71MD",
+    "release": "not_implemented"
+  }
+]

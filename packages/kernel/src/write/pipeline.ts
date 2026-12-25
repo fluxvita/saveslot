@@ -540,16 +540,24 @@ export function trackedItems(
       const gone = new Set(left.flatMap((k) => candRefs.get(`${t.item}/${k}`) ?? []));
       x.refs = x.refs.filter((r) => !gone.has(refKeyOf(r)));
     }
-    // 09 §5.8 item.refreshed `restored_candidates`: those candidates are the item's again, given
-    // again by index in the same event.
-    const back = (t as { restored_candidates?: number[] }).restored_candidates;
-    if (e.header.type === "item.refreshed" && back !== undefined && back.length > 0) {
-      x.dropped = new Set([...(x.dropped ?? [])].filter((k) => !back.includes(k)));
+    // 09 §5.8 item.refreshed `candidates/<k>`: a deletion or its cancellation gives those candidates
+    // again, each in place of the one its index had, whose own entry it may have cleared.
+    if (e.header.type === "item.refreshed" && n > 0) {
+      for (const [k, ev] of cands) x.cands[k] = ev;
+      const again = new Set(refs.map(refKeyOf));
+      const before = new Set(
+        [...refsAt.keys()].flatMap((k) => candRefs.get(`${t.item}/${k}`) ?? []),
+      );
+      const kept = x.refs.filter((r) => again.has(refKeyOf(r)) || !before.has(refKeyOf(r)));
+      const have = new Set(kept.map(refKeyOf));
+      x.refs = [...kept, ...refs.filter((r) => !have.has(refKeyOf(r)))];
       for (const [k, keys] of refsAt) candRefs.set(`${t.item}/${k}`, keys);
-      const have = new Set(x.refs.map(refKeyOf));
-      x.refs = [...x.refs, ...refs.filter((r) => !have.has(refKeyOf(r)))];
     }
-    // Candidates re-given by a refresh keep their indices: only the merge base may change.
+    // `restored_candidates`: of those, the ones an earlier refresh dropped, the item's again.
+    const back = (t as { restored_candidates?: number[] }).restored_candidates;
+    if (e.header.type === "item.refreshed" && back !== undefined && back.length > 0)
+      x.dropped = new Set([...(x.dropped ?? [])].filter((k) => !back.includes(k)));
+    // The merge base may change with a refresh.
     if (e.header.type !== "item.created" && t.merge_base_op !== undefined)
       x.mergeBase = t.merge_base_op as OpNumber;
     // A group an event gives replaces the earlier one whole (09 §5.8: zero blocks, an empty group).
