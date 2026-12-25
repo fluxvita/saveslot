@@ -206,7 +206,7 @@ describe("a derived rule over a linked table", () => {
   );
 
   it(
-    "row and entity: refused before the provider is asked, one that cannot be reached included",
+    "parameters refused whatever the rows are: before the provider is asked, one that cannot be reached included (#1417)",
     async () => {
       answer = async () => ({ outcome: "unreachable", retry_after: 12 });
       const row = `r_${"1".repeat(26)}`;
@@ -221,10 +221,28 @@ describe("a derived rule over a linked table", () => {
         [{ row }, "derived_table", "row"],
         [{ entity }, "derived_table", "entity"],
         [{ row, entity }, "mutually_exclusive", "entity"],
+        [{ valid_at: "2026-10-01" }, "derived_table", "valid_at"],
+        [{ valid_during: ["2026-10-01", "2026-10-08"] }, "derived_table", "valid_during"],
+        [{ clip: true }, "not_state_table", "clip"],
+        [{ coalesce: true }, "not_state_table", "coalesce"],
+        [{ at: "yesterday" }, "malformed", "at"],
+        [{ detail: "all" }, "malformed", "detail"],
+        [{ fields: [] }, "malformed", "fields"],
+        [{ order: [{ field: "nights", dir: "up" }] }, "malformed", "order/0/dir"],
+        [{ limit: 0 }, "malformed", "limit"],
+        [{ no_such: 1 }, "malformed", "no_such"],
+        [{ position: "p" }, "malformed", "position"],
       ] as const)
-        expect(await read(more), reason).toMatchObject({
+        expect(await read(more), JSON.stringify(more)).toMatchObject({
           code: "invalid_argument",
           detail: { reason, param },
+        });
+      for (const more of [
+        { fields: ["no_such"] },
+        { where: [{ field: "no_such", op: "=", value: "1" }] },
+      ])
+        expect(await read(more), JSON.stringify(more)).toMatchObject({
+          message: 'unknown field "no_such"',
         });
       expect(asked).toEqual([]);
       // Without them the provider is asked, and is not reached.

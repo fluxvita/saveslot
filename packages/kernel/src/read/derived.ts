@@ -196,24 +196,17 @@ async function meeting(
 }
 
 /**
- * `row` / `entity` on a derived table: `derived_table`, as the business time is; its rows are named
- * by their group key, not a row or an entity ID. Judged before the linked tables its rule reads
- * are fetched.
+ * A derived table's `query` parameters, refused or read: all that the definition alone tells, no
+ * row read. A rule over linked tables has them judged before those are fetched, so that a call
+ * refused whatever the rows are asks no provider. Not judged here: `position`, which needs the log.
  */
-export function refuseOneTarget(params: Obj): void {
-  const one = oneTargetParam(params);
-  if (one !== undefined) throw invalid("derived_table", one);
-}
-
-export async function queryDerived(
-  tx: ReadTx,
-  input: QueryInput,
+export function derivedParams(
   params: Obj,
   named: NamedTable,
-): Promise<QueryOutput> {
+  input: Pick<QueryInput, "now" | "task">,
+) {
   const t = named.table as CompiledDerivedTable;
   const base = asBase(t);
-  const qualified = `${named.slot.name}.${t.name}`;
   for (const k of Object.keys(params)) if (!QUERY_KEYS.has(k)) throw invalid("malformed", k);
   const warnings: ReadWarning[] = [];
 
@@ -235,7 +228,9 @@ export async function queryDerived(
   }
   for (const k of ["valid_at", "valid_during"])
     if (has(params, k)) throw invalid("derived_table", k);
-  refuseOneTarget(params);
+  // Its rows are named by their group key, not by a row or an entity ID.
+  const one = oneTargetParam(params);
+  if (one !== undefined) throw invalid("derived_table", one);
   for (const k of ["clip", "coalesce"]) if (has(params, k)) throw invalid("not_state_table", k);
   bool(params, "include_revoked", false);
 
@@ -280,6 +275,22 @@ export async function queryDerived(
       order.push({ field, dir });
     });
   }
+  return { t, warnings, task, at, fields, where, order, limit: limitOf(params) };
+}
+
+export async function queryDerived(
+  tx: ReadTx,
+  input: QueryInput,
+  params: Obj,
+  named: NamedTable,
+): Promise<QueryOutput> {
+  const { t, warnings, task, at, fields, where, order, limit } = derivedParams(
+    params,
+    named,
+    input,
+  );
+  const base = asBase(t);
+  const qualified = `${named.slot.name}.${t.name}`;
   const keyFields =
     t.rule.scope.kind === "tenant"
       ? []
@@ -289,7 +300,6 @@ export async function queryDerived(
     ...keyFields.map((f) => ({ type: keyType(f), dir: "asc" as const })),
     { type: "text", dir: "asc" },
   ];
-  const limit = limitOf(params);
 
   const restore = await restoreCount(tx);
   const latest = await logPosition(tx);
