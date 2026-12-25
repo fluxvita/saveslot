@@ -5,7 +5,16 @@
 
 import type { Block as KnownBlock } from "@fluxvita/saveslot-artifact";
 import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
-import { type CSSProperties, lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import {
+  Component,
+  type CSSProperties,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   formatInstantShort,
   formatValue,
@@ -40,6 +49,28 @@ import {
 import { isKnownBlock, KNOWN_BLOCK_TYPES, specTooNew, unknownDrawing } from "./spec-guards.ts";
 
 const LazyEChartsBlockView = lazy(() => import("./ChartBlocks.tsx"));
+
+/**
+ * Keeps a chart that fails to its own card: its chunk may not load (a connection cut, or a page
+ * still open after an upgrade took the file away), and without this React would take down the whole
+ * page, the host's included. React keeps a chunk's failure, so only loading the page again helps.
+ */
+class ChartBoundary extends Component<
+  { readonly locale: ViewerLocale; readonly children: ReactNode },
+  { readonly failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? (
+      <StateBox status="chart_not_loaded" locale={this.props.locale} />
+    ) : (
+      this.props.children
+    );
+  }
+}
 
 interface UnknownBlockShape {
   readonly id: string;
@@ -559,16 +590,18 @@ export function ArtifactBlocks({
               );
             }
             return (
-              <Suspense fallback={<div className="ss-empty-compact">{s.loading}</div>}>
-                <LazyEChartsBlockView
-                  block={b}
-                  rows={res.rows}
-                  colMap={res.colMap}
-                  truncated={res.truncated}
-                  mode={mode}
-                  locale={locale}
-                />
-              </Suspense>
+              <ChartBoundary locale={locale}>
+                <Suspense fallback={<div className="ss-empty-compact">{s.loading}</div>}>
+                  <LazyEChartsBlockView
+                    block={b}
+                    rows={res.rows}
+                    colMap={res.colMap}
+                    truncated={res.truncated}
+                    mode={mode}
+                    locale={locale}
+                  />
+                </Suspense>
+              </ChartBoundary>
             );
           }
           if (b.type === "funnel") {

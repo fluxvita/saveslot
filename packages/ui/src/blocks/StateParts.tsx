@@ -112,6 +112,14 @@ export function StateBox({
       </div>
     );
   }
+  if (status === "chart_not_loaded") {
+    return (
+      <div className="ss-empty-compact is-bad">
+        <span className="ss-lamp bad" />
+        <span>{s.chartNotLoaded}</span>
+      </div>
+    );
+  }
   // A state a newer version returns (12-artifacts/01-spec-format §7).
   if (status === "unknown") {
     return (

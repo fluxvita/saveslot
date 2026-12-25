@@ -9,6 +9,7 @@ The rendering of Artifacts, and the display parts of data browsing, are a compon
 - An Artifact is drawn by the same component of the package wherever it is shown: in the viewer, opened on its own, or on another host page. The viewer, too, draws these parts only through the package and keeps no copy of its own.
 - The package is in the fixed group, has the service's version and is released with it (how releases are published: [`../02-architecture.md`](../02-architecture.md) §11 "Publishing"). It depends on the contract's types for Specs, evaluation results and records, not on the server's packages.
 - It ships ESM only. React and react-dom are peer dependencies; the chart library is its own dependency, and the chunks it loads on demand are in the package too. Its styles are the package's `styles.css` (`@fluxvita/saveslot-ui/styles.css`), which the host page imports.
+- **A chart whose chunk does not load stays in its own card**: the card says that the chart did not load and that the page has to be loaded again; the other blocks, and the host page, are as they were.
 - **It renders in a browser only, not on a server**: React's server rendering writes `style` attribute strings, which a policy with `style-src 'self'` blocks (§4; the viewer's policy, [`01-origins.md`](01-origins.md) §3).
 
 ## 2. What it covers, and what it does not
