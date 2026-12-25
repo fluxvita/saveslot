@@ -23,17 +23,19 @@ import type {
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { FreshRows } from "../apply/fresh-rows.ts";
+import { FreshRows, type SlotVersions } from "../apply/fresh-rows.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
 import {
   appendOperation,
   continueOperation,
+  type LogTail,
   type NewEvent,
   type PreparedOperation,
 } from "../log/index.ts";
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import type { Tx } from "../store/ports.ts";
+import type { RestorePoint } from "../store/restore-point.ts";
 import { detectPremises } from "./detect-premises.ts";
 import { WriteError } from "./errors.ts";
 
@@ -66,6 +68,18 @@ export interface DeriveStepInput {
    * reading them (`FreshRows`). Only the write pipeline gives it.
    */
   readonly fresh?: ReadonlySet<string>;
+  /**
+   * What the write pipeline read in this transaction before the operation, not read again: the
+   * log's tail (nothing appended since), its restores and imports (`restoreHistory`), the written
+   * slot's versions. Only the write pipeline gives it. The versions are the slot's current ones
+   * (with the retired), as `slots.current_sv` and `schema_versions` say them together, never the
+   * request's `sv`: apply's consistency checks rest on them in place of a read of their own.
+   */
+  readonly known?: {
+    readonly tail: LogTail | undefined;
+    readonly restores: readonly RestorePoint[];
+    readonly versions: ReadonlyMap<string, SlotVersions>;
+  };
 }
 
 export interface DeriveStepOutput {
@@ -101,11 +115,12 @@ async function asWriteError<T>(step: () => Promise<T>): Promise<T> {
 }
 
 export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise<DeriveStepOutput> {
-  const prepared = await appendOperation(tx, {
-    actor: input.actor,
-    now: input.now as never,
-    events: [...input.events],
-  });
+  const known = input.known;
+  const prepared = await appendOperation(
+    tx,
+    { actor: input.actor, now: input.now as never, events: [...input.events] },
+    known === undefined ? undefined : { tail: known.tail },
+  );
   const changes = baseChanges(input.events);
   const query = async (sql: string, params: readonly unknown[]) =>
     tx.query<Record<string, unknown>>(sql, params as never);
@@ -118,7 +133,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
   await applyEvents(
     tx,
     eventsOf(prepared),
-    input.fresh !== undefined ? { fresh: new FreshRows(input.fresh) } : {},
+    input.fresh !== undefined ? { fresh: new FreshRows(input.fresh, known?.versions) } : {},
   );
   // After every base and item event, before the derived writes (09 §4.2): at most one.
   const premises = await detectPremises(
@@ -128,6 +143,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
       input.schema.tables.find((t) => t.id === id && t.kind === "base") as
         | CompiledBaseTable
         | undefined,
+    known?.restores,
   );
   let lastOf = prepared;
   if (premises !== undefined) {
