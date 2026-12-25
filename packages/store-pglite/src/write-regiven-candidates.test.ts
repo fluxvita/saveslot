@@ -74,6 +74,18 @@ const TABLES = [
     ],
     together: [["amount", "place"]],
   },
+  {
+    name: "plans",
+    kind: "base",
+    description: "the same over time",
+    time: { type: "state", granularity: "date" },
+    fields: [
+      { name: "amount", type: "text", required: true, description: "what it cost" },
+      { name: "place", type: "text", description: "where to" },
+      { name: "note", type: "text", description: "anything else" },
+    ],
+    together: [["amount", "place"]],
+  },
 ];
 
 let s: ReusableStore;
@@ -543,6 +555,114 @@ describe("other shapes in which a deletion gives a candidate again", () => {
         await note("c");
         await w({ intent: "revoke", table: "trips", row, ver: (await stateOf(row)).ver }, "drop");
         expect(await stateOf(row)).toBeUndefined();
+        await sameFromEmpty();
+      }
+    },
+    T,
+  );
+
+  // The cancellation gives the candidate its lost fields again (03-deletion «Cancelling a deletion
+  // and the grace period»). Each entry: the deletions, and the order they are cancelled in; of two,
+  // the later first, as the earlier one is refused while the later is pending (07-scope-v1 §7).
+  it.each(
+    ["trips", "plans"].flatMap((table) =>
+      [
+        { name: "one field", deletions: [["to the coast"]], order: [0] },
+        {
+          name: "one field and the row's creation",
+          deletions: [["45 for home", "to the coast"]],
+          order: [0],
+        },
+        {
+          name: "each field, by two deletions",
+          deletions: [["to the coast"], ["it was 30"]],
+          order: [1, 0],
+        },
+      ].map((x) => ({ table, ...x })),
+    ),
+  )(
+    "table $table, a candidate of a field group loses $name, cancelled: whole again; writes, each decision and a revoke are taken",
+    async ({ table, deletions, order }) => {
+      const isState = table === "plans";
+      const days = isState ? { valid_from: "2026-10-01", valid_to: "2026-12-01" } : {};
+      for (const decision of ["keep_effective", "take_candidate", "take_previous"] as const) {
+        await fresh();
+        const a = await w(
+          {
+            intent: "insert",
+            table,
+            ...(isState ? { valid_from: "2026-10-01" } : {}),
+            set: { amount: "45", place: "home" },
+          },
+          "45 for home",
+        );
+        const by = isState
+          ? { entity: a.ops[0].target.entity as string }
+          : { row: a.ops[0].target.row as string };
+        const read = async (): Promise<Any> =>
+          (
+            (
+              await query(s.store, ctx(), {
+                table,
+                ...(isState ? { valid_at: DAYS[0] } : {}),
+              } as never)
+            ).rows as Any[]
+          )[0];
+        const change = (set: Op, ver: string, evidence: string[], fields?: Op): Promise<Any> =>
+          write(s.store, ctx(), {
+            sv: 1,
+            evidence: evidence.map((text) => ({ kind: "user_message", text })),
+            ops: [
+              {
+                intent: "update",
+                table,
+                ...by,
+                ver,
+                ...days,
+                set,
+                ...(fields !== undefined ? { evidence_by_field: fields } : {}),
+              },
+            ],
+          } as never);
+        await change({ amount: "35", place: "hill" }, a.ops[0].ver, ["35 for the hill"]);
+        await change(
+          { amount: "30", place: "coast" },
+          a.ops[0].ver,
+          ["it was 30", "to the coast", "until december"],
+          { amount: [0], place: [1], ...(isState ? { valid: [2] } : {}) },
+        );
+        const whole = (await conflict()).candidates;
+        const ids: string[] = [];
+        for (const words of deletions) ids.push((await deleteWords(...words)).deletion.id);
+        for (const k of order)
+          await cancelDeletion(s.store, anchor, ctx(), {
+            id: ids[k] as string,
+            request: { content: JSON.stringify({ id: ids[k], decision: "cancel" }) },
+          });
+        expect((await conflict()).candidates).toEqual(whole);
+        const note = async (x: string) => {
+          const r = await change({ note: x }, (await read()).ver, [`note ${x} ${++n}`]);
+          expect(r.status).toBe("saved");
+        };
+        await note("a");
+        await note("b");
+        expect(await decide(decision, decision === "take_candidate" ? 0 : undefined)).toBe(
+          "resolved",
+        );
+        expect({ decision, values: (await read()).values }).toEqual({
+          decision,
+          values: {
+            ...{
+              keep_effective: { amount: "35", place: "hill" },
+              take_candidate: { amount: "30", place: "coast" },
+              take_previous: { amount: "45", place: "home" },
+            }[decision],
+            note: "b",
+          },
+        });
+        await note("c");
+        await w({ intent: "revoke", table, ...by, ver: (await read()).ver }, "drop");
+        expect(await read()).toBeUndefined();
         await sameFromEmpty();
       }
     },
