@@ -6,9 +6,10 @@ The Artifact components of saveslot. The web viewer renders Artifacts with them,
 - `ParamsBar` and `Freshness`, with `paramsShown` and `currentParams` (the parameters shown and their current values).
 - `LayoutEditor`: the display part of a Spec only; it emits the `artifact.update` to send.
 - `getStrings`, `buildEChartsTheme`, `isParamDecl`.
+- The types their properties take, from the contract and the Spec: `ArtifactEvaluation`, `ParamValue`, `ParamDecl`, `ArtifactPatchOp`. A host imports them from the root entry; it need not depend on the packages they come from.
 - Entry points besides the root: `./i18n` (texts and value formatting), `./chart-theme`, `./icons`, `./layout-patch` (the editor's JSON Patch builders), `./version` (`UI_VERSION`, the package's version), and `./styles.css`.
 
-Their styles are in `@fluxvita/saveslot-ui/styles.css`: the theme's custom properties (`--ss-*`), the blocks', and the controls'.
+Their styles are in `@fluxvita/saveslot-ui/styles.css`: the theme's custom properties (`--ssui-*`), the blocks', and the controls'.
 
 They take contract data (an Artifact's Spec and its evaluation) as properties and emit events. They do not fetch, hold no credential, have no router, and read or write no storage; the host fetches with its own credentials over `/v1`.
 
@@ -39,10 +40,10 @@ The package is released with saveslot, at saveslot's version. Install the versio
 
 `theme` (`light` or `dark`) sets the charts' colours, which the custom properties do not change. The rest takes its colours from the nearest `data-theme` attribute, which the host sets to the same value on the page's root or on an element around the components; without one they are light. A host may override these custom properties, and only these, after importing the stylesheet:
 
-- Text: `--ss-ink`, `--ss-ink-2`, `--ss-ink-3`, `--ss-ink-4`.
-- Surfaces and lines: `--ss-bg`, `--ss-card`, `--ss-row`, `--ss-row-hover`, `--ss-well`, `--ss-glass`, `--ss-glass-border`, `--ss-line-1`, `--ss-line-2`, `--ss-line-3`, `--ss-card-shadow`.
-- Accents: `--ss-blue`, `--ss-blue-soft`, `--ss-mint`, `--ss-orange`, `--ss-amber`, `--ss-amber-ink`.
-- States: `--ss-good`, `--ss-good-bg`, `--ss-bad`, `--ss-bad-bg`, `--ss-warn`, `--ss-warn-bg`, `--ss-flat`, `--ss-lamp-ok`, `--ss-lamp-warn`, `--ss-lamp-bad`, `--ss-lamp-unk`.
-- Fonts and corners: `--ss-sans`, `--ss-mono`, `--ss-radius-card`.
+- Text: `--ssui-ink`, `--ssui-ink-2`, `--ssui-ink-3`, `--ssui-ink-4`.
+- Surfaces and lines: `--ssui-bg`, `--ssui-card`, `--ssui-row`, `--ssui-row-hover`, `--ssui-well`, `--ssui-glass`, `--ssui-glass-border`, `--ssui-line-1`, `--ssui-line-2`, `--ssui-line-3`, `--ssui-card-shadow`.
+- Accents: `--ssui-blue`, `--ssui-blue-soft`, `--ssui-mint`, `--ssui-orange`, `--ssui-amber`, `--ssui-amber-ink`.
+- States: `--ssui-good`, `--ssui-good-bg`, `--ssui-bad`, `--ssui-bad-bg`, `--ssui-warn`, `--ssui-warn-bg`, `--ssui-flat`, `--ssui-lamp-ok`, `--ssui-lamp-warn`, `--ssui-lamp-bad`, `--ssui-lamp-unk`.
+- Fonts and corners: `--ssui-sans`, `--ssui-mono`, `--ssui-radius-card`.
 
-The stylesheet's other `--ss-*` properties are the viewer's or the components' own and may change in any version.
+The stylesheet's other `--ssui-*` properties are the viewer's or the components' own and may change in any version.

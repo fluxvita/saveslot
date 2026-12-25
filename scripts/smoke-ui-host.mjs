@@ -83,7 +83,14 @@ try {
 
 const css = fileURLToPath(import.meta.resolve(`${NAME}/styles.css`));
 const styles = existsSync(css) ? readFileSync(css, "utf8") : "";
-check(styles.includes("--ss-"), `${NAME}/styles.css has no theme properties`);
+check(styles.includes("--ssui-"), `${NAME}/styles.css has no theme properties`);
+const foreign = [...new Set(styles.match(/--[A-Za-z0-9_-]+/g) ?? [])].filter(
+  (n) => !n.startsWith("--ssui-"),
+);
+check(
+  foreign.length === 0,
+  `${NAME}/styles.css has custom properties without the --ssui- prefix: ${foreign.join(", ")}`,
+);
 check(!styles.includes("@import"), `${NAME}/styles.css still imports another stylesheet`);
 
 const lazy = [...readFileSync(index, "utf8").matchAll(/import\("(\.\/[^"]+)"\)/g)].map((m) => m[1]);

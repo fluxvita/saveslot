@@ -3,6 +3,14 @@
 // properties and emit events; they fetch nothing, hold no credential, have no router and touch no
 // storage. Their texts and value formatting are in ./i18n.ts.
 
+// The contract's and the Spec's types the components' properties and these functions take, for a host
+// to name them: with pnpm, a host that does not depend on those packages itself cannot import them.
+export type { ParamDecl } from "@fluxvita/saveslot-artifact";
+export type {
+  ArtifactEvaluation,
+  ArtifactPatchOp,
+  ParamValue,
+} from "@fluxvita/saveslot-contract";
 export { ArtifactView } from "./artifact-view.tsx";
 export { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
 export { buildEChartsTheme, type ThemeMode } from "./blocks/chart-theme.ts";

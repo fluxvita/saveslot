@@ -20,7 +20,7 @@
   height: 32px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
   border-radius: 8px;
   padding: 0;
   cursor: pointer;
@@ -35,8 +35,8 @@
 
 .wv-icon-btn:hover:not(:disabled),
 .wv-icon-btn.is-open {
-  background: var(--ss-well);
-  color: var(--ss-ink);
+  background: var(--ssui-well);
+  color: var(--ssui-ink);
 }
 
 .wv-icon-btn:disabled {
@@ -45,9 +45,9 @@
 }
 
 .wv-btn {
-  border: 1px solid var(--ss-line-2);
-  background: var(--ss-card);
-  color: var(--ss-ink-2);
+  border: 1px solid var(--ssui-line-2);
+  background: var(--ssui-card);
+  color: var(--ssui-ink-2);
   border-radius: 8px;
   padding: 6px 12px;
   font-size: 12.5px;
@@ -67,9 +67,9 @@
 }
 
 .wv-btn:hover:not(:disabled) {
-  border-color: var(--ss-line-3);
-  color: var(--ss-ink);
-  background: var(--ss-row);
+  border-color: var(--ssui-line-3);
+  color: var(--ssui-ink);
+  background: var(--ssui-row);
 }
 
 .wv-btn:disabled {
@@ -78,7 +78,7 @@
 }
 
 .wv-btn-primary {
-  background: var(--ss-blue);
+  background: var(--ssui-blue);
   border-color: transparent;
   color: #ffffff;
 }
@@ -88,7 +88,7 @@
 }
 
 .wv-btn-primary:hover:not(:disabled) {
-  background: var(--ss-blue);
+  background: var(--ssui-blue);
   color: #ffffff;
   filter: brightness(0.94);
 }
@@ -113,7 +113,7 @@
   position: absolute;
   right: 8px;
   pointer-events: none;
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
 }
 
 .wv-banner {
@@ -129,22 +129,22 @@
 }
 
 .wv-banner-bad {
-  background: var(--ss-bad-bg);
-  color: var(--ss-bad);
+  background: var(--ssui-bad-bg);
+  color: var(--ssui-bad);
 }
 
 .wv-banner-neutral {
-  background: var(--ss-row);
-  border: 1px solid var(--ss-line-2);
-  color: var(--ss-ink-2);
+  background: var(--ssui-row);
+  border: 1px solid var(--ssui-line-2);
+  color: var(--ssui-ink-2);
 }
 
 .wv-input,
 .wv-select,
 .wv-textarea {
-  border: 1px solid var(--ss-line-2);
-  background: var(--ss-card);
-  color: var(--ss-ink);
+  border: 1px solid var(--ssui-line-2);
+  background: var(--ssui-card);
+  color: var(--ssui-ink);
   border-radius: 9px;
   padding: 8px 12px;
   font-size: 13px;
@@ -156,7 +156,7 @@
 .wv-input:focus,
 .wv-select:focus,
 .wv-textarea:focus {
-  border-color: var(--ss-blue);
+  border-color: var(--ssui-blue);
 }
 
 .wv-controls-strip {
@@ -179,10 +179,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--ss-glass);
+  background: var(--ssui-glass);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--ss-glass-border);
+  border: 1px solid var(--ssui-glass-border);
   border-radius: 999px;
   padding: 5px 14px;
   font-size: 12.5px;
@@ -191,12 +191,12 @@
 }
 
 .wv-param-icon {
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
   flex: none;
 }
 
 .wv-param-lbl {
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -206,7 +206,7 @@
   -webkit-appearance: none;
   border: 0;
   background: transparent;
-  color: var(--ss-ink);
+  color: var(--ssui-ink);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -219,10 +219,10 @@
 }
 
 .wv-param-dates {
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
   font-size: 12px;
   padding-left: 9px;
-  border-left: 1px solid var(--ss-line-2);
+  border-left: 1px solid var(--ssui-line-2);
   white-space: nowrap;
 }
 
@@ -234,9 +234,9 @@
 }
 
 .wv-date-input {
-  border: 1px solid var(--ss-line-2);
-  background: var(--ss-card);
-  color: var(--ss-ink);
+  border: 1px solid var(--ssui-line-2);
+  background: var(--ssui-card);
+  color: var(--ssui-ink);
   border-radius: 6px;
   padding: 3px 7px;
   font-size: 12px;
@@ -247,7 +247,7 @@
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--ss-ink-4);
+  color: var(--ssui-ink-4);
 }
 
 .wv-freshness-meta {
@@ -260,7 +260,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
 }
 
 .wv-drawer-body {
@@ -274,7 +274,7 @@
 
 .wv-drawer-foot {
   padding: 14px 22px;
-  border-top: 1px solid var(--ss-line-2);
+  border-top: 1px solid var(--ssui-line-2);
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -292,12 +292,12 @@
 .wv-field-heading {
   font-size: 12px;
   font-weight: 500;
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
 }
 
 .wv-layout-block-item {
-  background: var(--ss-row);
-  border: 1px solid var(--ss-line-2);
+  background: var(--ssui-row);
+  border: 1px solid var(--ssui-line-2);
   border-radius: 10px;
   padding: 12px;
   display: flex;
@@ -318,9 +318,9 @@
 }
 
 .wv-layout-block-id {
-  font-family: var(--ss-mono);
+  font-family: var(--ssui-mono);
   font-size: 12px;
-  color: var(--ss-ink-2);
+  color: var(--ssui-ink-2);
   font-weight: 600;
 }
 
@@ -345,12 +345,12 @@
 
 .wv-rev-meta {
   font-size: 12px;
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
 }
 
 .wv-hint-text {
   margin: 0;
   font-size: 12.5px;
-  color: var(--ss-ink-3);
+  color: var(--ssui-ink-3);
   line-height: 1.5;
 }

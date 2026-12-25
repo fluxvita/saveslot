@@ -258,13 +258,13 @@ describe("what the components render from their data", () => {
     const blocksCss = readFileSync(join(ROOT, "src/styles/blocks.css"), "utf8");
     expect(blocksCss).toContain("border-collapse: separate;");
     expect(blocksCss).toContain(".ss-tbl-outer.is-scrollable-x .ss-tbl .sticky-col");
-    expect(blocksCss).toContain("background: var(--ss-bg);");
-    expect(blocksCss).toContain("background: var(--ss-row-hover);");
-    expect(blocksCss).not.toContain("--ss-sticky-");
+    expect(blocksCss).toContain("background: var(--ssui-bg);");
+    expect(blocksCss).toContain("background: var(--ssui-row-hover);");
+    expect(blocksCss).not.toContain("--ssui-sticky-");
     expect(blocksCss).not.toMatch(/\.sticky-col\s*\{[^}]*background:\s*transparent/);
 
     const tokensCss = readFileSync(join(ROOT, "src/styles/tokens.css"), "utf8");
-    expect(tokensCss).toContain("--ss-stage-max: min(1360px, 92vw);");
-    expect(tokensCss).toContain("--ss-row-hover:");
+    expect(tokensCss).toContain("--ssui-stage-max: min(1360px, 92vw);");
+    expect(tokensCss).toContain("--ssui-row-hover:");
   });
 });
