@@ -786,10 +786,16 @@ async function endsResting(
     if (e.header.type === "deletion.executed") continue;
     for (const [path, body] of Object.entries(e.blocks)) {
       if (!/^restated\/\d+$/.test(path)) continue;
-      const b = body as { event: number; valid?: Valid; deps?: readonly unknown[] };
-      if (!rowSeqs.has(b.event) || b.valid === undefined || b.deps === undefined) continue;
+      const b = body as {
+        event: number;
+        valid?: Valid;
+        seen_valid?: Valid;
+        deps?: readonly unknown[];
+      };
+      const v = b.valid ?? b.seen_valid;
+      if (!rowSeqs.has(b.event) || v === undefined || b.deps === undefined) continue;
       const state = await after(e.header.seq);
-      if (endOrigins(state, b.deps.map(refIn), endsOf([iv(b.valid)])).some(away))
+      if (endOrigins(state, b.deps.map(refIn), endsOf([iv(v)])).some(away))
         out.push({ seq: e.header.seq, path });
     }
     const at = Object.keys(e.blocks).find((p) => {
