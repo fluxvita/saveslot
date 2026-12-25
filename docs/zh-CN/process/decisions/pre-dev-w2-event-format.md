@@ -21,7 +21,7 @@
 | N10 | `compiled` 给出**这一版全部的表**，不只是改动的 | 重放、删除重放、按时刻读只需读一个块就能解释这一版的写入 |
 | N11 | 事项的业务时间区间放在数据块 `scope_valid`，不放 `target` | 区间端点是用户说的话，是内容 |
 | N12 | `previous`、`current`、`proposed` 都按"字段 × 段"切成多块 | W1 决定 10 的 `{seq, value}` 在状态类表上不够：合并基上的值可以是多段 |
-| N13 | 恢复流程里"登记已执行、日志里连确认也没有"的情形，写成一条 `deletion.confirmed`（`origin: "restored_executed"`）紧跟一条 `deletion.executed` | W4 D2 只说"按定义重算，直接物理删除"。删除后的状态必须写在某条事件里，否则重放得不出它 |
+| N13 | 恢复流程里"登记已执行、日志里连确认也没有"的情形，写成一条 `deletion.confirmed`（`origin: "restored_executed"`）紧跟一条 `deletion.executed`。**补记（2026-12-25）**：逐条隐私删除的"紧跟"已由 #1401 放宽：确认与墓碑是两步，墓碑可以排在这次恢复在同一组行上补的其他确认与撤回之后。原因是同一行上有两次删除都已执行时，先补完第一次的墓碑，第二次就不能再在这一行上补确认，整个恢复会被拒绝。整个 slot 的删除不变，仍是紧跟、在同一事务里。现行规则见 [`03-deletion.md`](../../spec/03-data-model/03-deletion.md) 恢复表里登记 `executed`、日志里连"删除已确认"也没有的那一行，与 [`09-event-format.md`](../../spec/09-event-format.md) 里 `deletion.confirmed` 的 `origin` | W4 D2 只说"按定义重算，直接物理删除"。删除后的状态必须写在某条事件里，否则重放得不出它 |
 | N14 | `item.refreshed` 加 `cause: "entries_deleted"`，用来表达"隐私删除去掉了一个候选而事项仍未决" | 规格说此时事项版本换新，但没有对应的事件 |
 | N15 | 导出文件第一行是清单；块的三种状态用 `{"v","sum"}` / `{"removed_by"}` / `{"pending_deletion"}` 包一层 | 块的内容本身可以是任意 JSON，不包一层就分不清内容与占位 |
 | N16 | 结果校验和的算法（§5.12）；`confirmation` 的哈希取"被确认条目块的校验和"的哈希 | 规格只说"结果校验和""内容哈希"，没有给算法 |
