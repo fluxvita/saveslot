@@ -13,6 +13,7 @@ import { join } from "node:path";
 import {
   createOpsContext,
   issueConnection,
+  readBufferOf,
   type StorageBackend,
   schemaDraft,
   write,
@@ -1228,6 +1229,260 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
         expect(await storedHealth(id)).toBe("ok");
         expect(r).toEqual(await afterCancelling(id, () => f(call(p))));
       }
+    },
+    T,
+  );
+});
+
+describe("a save's trial run that meets its slot frozen: answered from the slot as it is, never as a wrong Spec (04-lifecycle §2)", () => {
+  /** Two queries, so that the freezing can fall between them. */
+  const two = (name: string, title: string) => ({
+    ...spend(name).spec,
+    title,
+    queries: {
+      total: { sql: "SELECT count(*) AS n FROM spend" },
+      items: { sql: "SELECT item FROM spend" },
+    },
+  });
+  const freeze = async (slot: string): Promise<string> => {
+    const preview = await op("deletion_preview", { kind: "slot", slot_id: slot });
+    return (await op("delete", { confirm: preview.confirm })).deletion.id as string;
+  };
+
+  /** The store, each of `at` run once before the read of that number; the reads counted. */
+  const reading = (at: Readonly<Record<number, () => Promise<unknown>>>) => {
+    let reads = 0;
+    const store = new Proxy(t.store, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target);
+        if (prop === "read")
+          return async (f: never) => {
+            await at[++reads]?.();
+            return (v as (f: never) => unknown).call(target, f);
+          };
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as LocalTenant["store"];
+    return { store, reads: () => reads };
+  };
+
+  /** The revisions the reads of `artifact`'s trial runs name, buffered or written. */
+  const trialReads = (artifact: string): Promise<number[]> =>
+    t.store.read(async (tx) => {
+      const written = await tx.query<{ origin: unknown }>(
+        "SELECT origin FROM read_log WHERE origin IS NOT NULL",
+      );
+      return [
+        ...written.rows.map((r) => r.origin),
+        ...readBufferOf(t.store)
+          .entries()
+          .map((e) => e.origin),
+      ]
+        .map((o) => o as { artifact?: string; rev: number; trial?: true } | undefined)
+        .filter((o) => o?.artifact === artifact && o.trial === true)
+        .map((o) => o?.rev as number);
+    });
+  const cancel = (deletion: string | undefined) => op("slots.cancel_deletion", { deletion });
+  /** The Artifacts of `slot` deleted, so that the tenant's limit is not met. */
+  const clear = async (slot: string) => {
+    for (const a of ((await artifactList(call({ slot }))) as Loose).artifacts)
+      await artifactDelete(call({ artifact: a.id, base_rev: a.rev_token }));
+  };
+
+  type As = "user" | "connection";
+  /**
+   * Each save: what it is before (an Artifact, for an update and a restore), the call, and what a
+   * slot gone is answered with.
+   */
+  const SAVES = {
+    create: {
+      before: async () => undefined,
+      run: (name: string, _made: Loose, o: Loose) =>
+        artifactCreate(call({ slot: name, spec: two(name, "Saved") }, o)),
+      gone: "slot",
+      rev: 1,
+    },
+    update: {
+      before: async (name: string, as: As) => artifactCreate(call(spend(name), { as })),
+      run: (name: string, made: Loose, o: Loose) =>
+        artifactUpdate(
+          call(
+            {
+              artifact: made.artifact.id,
+              base_rev: made.artifact.rev_token,
+              spec: two(name, "Saved"),
+            },
+            o,
+          ),
+        ),
+      gone: "artifact",
+      rev: 2,
+    },
+    restore: {
+      before: async (name: string, as: As) => {
+        const made = (await artifactCreate(
+          call({ slot: name, spec: two(name, "Saved") }, { as }),
+        )) as Loose;
+        return artifactUpdate(
+          call(
+            {
+              artifact: made.artifact.id,
+              base_rev: made.artifact.rev_token,
+              spec: { ...spend(name).spec, title: "Second" },
+            },
+            { as },
+          ),
+        );
+      },
+      run: (_name: string, made: Loose, o: Loose) =>
+        artifactRestore(
+          call({ artifact: made.artifact.id, base_rev: made.artifact.rev_token, to_rev: 1 }, o),
+        ),
+      gone: "artifact",
+      rev: 3,
+    },
+  } as const;
+
+  /** How many reads `save` makes with nothing in its way: the places something can fall. */
+  const readsOf = async (save: keyof typeof SAVES, name: string, as: As) => {
+    const made = await SAVES[save].before(name, as);
+    const x = reading({});
+    await SAVES[save].run(name, made, { as, store: x.store });
+    return x.reads();
+  };
+
+  for (const save of ["create", "update", "restore"] as const)
+    for (const as of ["user", "connection"] as const) {
+      it(
+        `${save}, ${as}: frozen before any one of its reads and cancelled before any later one: saved, or not found (${SAVES[save].gone})`,
+        async () => {
+          const name = `back_${save}_${as}`;
+          const slot = await slotWith(name, 1);
+          const total = await readsOf(save, name, as);
+          let again = 0;
+          let mostReads = 0;
+          for (let from = 1; from <= total; from++)
+            for (let to = from + 1; to <= total + 1; to++) {
+              await clear(slot);
+              const made = await SAVES[save].before(name, as);
+              const before = await stored();
+              let deletion: string | undefined;
+              let live = true;
+              const thaw = async () => {
+                if (live) return;
+                live = true;
+                await cancel(deletion);
+              };
+              const x = reading({
+                [from]: async () => {
+                  live = false;
+                  deletion = await freeze(slot);
+                },
+                [to]: thaw,
+              });
+              const r = (await answer(
+                SAVES[save].run(name, made, { as, store: x.store }),
+              )) as Loose;
+              const where = `frozen before read ${from}, cancelled before read ${to}`;
+              if (r.code === undefined) {
+                expect(r.rev, where).toBe(SAVES[save].rev);
+                // Every run's reads name the revision saved; none is lost nor says none was made.
+                const revs = await trialReads(r.artifact.id);
+                expect(revs, where).not.toContain(0);
+                const own = revs.filter((v) => v === SAVES[save].rev).length;
+                expect(own, where).toBeGreaterThanOrEqual(2);
+                mostReads = Math.max(mostReads, own);
+                if (x.reads() > total) again++;
+              } else {
+                // Gone at a look the save makes of its slot: as for a slot removed, nothing saved.
+                expect(r, where).toEqual({ code: "not_found", reason: SAVES[save].gone });
+                expect(await stored(), where).toEqual(before);
+              }
+              await thaw();
+            }
+          // The trial run was done again, and once after its first query had read.
+          expect(again).toBeGreaterThan(0);
+          expect(mostReads).toBe(3);
+        },
+        T * 2,
+      );
+
+      it(
+        `${save}, ${as}: frozen before any one of its reads and still so: not found (${SAVES[save].gone}), nothing saved`,
+        async () => {
+          const name = `gone_${save}_${as}`;
+          const slot = await slotWith(name, 1);
+          const total = await readsOf(save, name, as);
+          for (let from = 1; from <= total; from++) {
+            await clear(slot);
+            const made = await SAVES[save].before(name, as);
+            const before = await stored();
+            let deletion: string | undefined;
+            const x = reading({
+              [from]: async () => {
+                deletion = await freeze(slot);
+              },
+            });
+            const r = (await answer(SAVES[save].run(name, made, { as, store: x.store }))) as Loose;
+            // Once it is saved, the receipt's own reads: the save stands.
+            if (r.code === undefined) expect((await stored()).length).toBe(before.length + 1);
+            else {
+              expect(r, `read ${from}`).toEqual({ code: "not_found", reason: SAVES[save].gone });
+              expect(await stored(), `read ${from}`).toEqual(before);
+            }
+            await cancel(deletion);
+          }
+        },
+        T,
+      );
+    }
+
+  it(
+    "a Spec that is wrong stays refused as one, the slot frozen and back during its trial run",
+    async () => {
+      const name = "back_wrong_spec";
+      const slot = await slotWith(name, 1);
+      const spec = {
+        ...two(name, "Wrong"),
+        queries: {
+          total: { sql: "SELECT count(*) AS n FROM spend" },
+          items: { sql: "SELECT nothing FROM spend" },
+        },
+      };
+      let deletion: string | undefined;
+      const x = reading({
+        4: async () => {
+          deletion = await freeze(slot);
+        },
+        5: () => cancel(deletion),
+      });
+      const r = await refusal(artifactCreate(call({ slot: name, spec }, { store: x.store })));
+      expect(deletion).toBeDefined();
+      expect(r).toMatchObject({
+        code: "validation_failed",
+        details: [{ path: "/queries/items/sql", code: "query_failed" }],
+      });
+    },
+    T,
+  );
+
+  it(
+    "sent twice at once: the first saves, then the slot is frozen before the second's queries: the second replays the first",
+    async () => {
+      const name = "gone_sent_twice";
+      const slot = await slotWith(name, 1);
+      const params = { slot: name, spec: two(name, "Twice"), idempotency_key: "twice" };
+      let first: Loose;
+      const x = reading({
+        4: async () => {
+          first = await artifactCreate(call(params, { task: "twice" }));
+          await freeze(slot);
+        },
+      });
+      const second = (await artifactCreate(
+        call(params, { task: "twice", store: x.store }),
+      )) as Loose;
+      expect(second).toMatchObject({ replayed: true, artifact: { id: first.artifact.id } });
     },
     T,
   );
