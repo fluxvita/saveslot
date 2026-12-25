@@ -235,6 +235,18 @@ const restoreOtherBackup = (beforeWriting: boolean): string =>
     ? "Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore"
     : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`;
 
+/**
+ * The way on where an executed deletion's places hold content (`positions_not_cleared`), nothing
+ * written. The registry's list of places may come from another timeline, where a `seq` given twice
+ * was the deletion's and is another's in this backup: a good backup. A restore of one that has the
+ * deleted source data and not the deletion makes the deletion again, and the list with it. The
+ * oldest such one, as it is the likeliest to be from before the timelines parted: one from after
+ * that, on the deletion's side, gives the same list again. One from before that source data, or with
+ * the deletion in it, leaves the list as it is.
+ */
+const POSITIONS_WAY_ON =
+  "Nothing was changed; the tenant does not serve until a restore is finished. The backup itself may be good: after several restores, the places the registry has for a deletion can be other content's in this backup. The way on, with the server not started in between: put back the oldest backup that already has all that these deletions deleted, and not the deletions, and run this command; once it is done, put this backup back and run this command again. Where no backup has all of it, do this for each deletion in turn, the earliest first: the refusal then names the ones left. If a deletion stays named, do the same with another such backup; if none helps, report it. Or put back the database it had before the restore";
+
 /** What a deletion done after the former server was declared gone says of it. */
 const DECLARED_GONE =
   "the operator declared the database server the tenant's databases were on gone for good, and the server in use has none of them. It is not known whether saveslot had dropped all of them on the former one, and its clean-up was not run there.";
@@ -941,7 +953,7 @@ export const TEXTS = {
         positions_not_cleared:
           search?.bound === true
             ? `error: the restore tried orders of the deletions' steps, but not all of them, and found none it can carry out that leaves none of the content of ${deletions.join(", ")}, which the deletion registry has as carried out. ${restoreOtherBackup(beforeWriting)}`
-            : `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed. The way on: put back another backup of this tenant and run this command again, or put back the database it had before the restore; the tenant does not serve until then. If other backups are refused too, report it" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
+            : `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? POSITIONS_WAY_ON : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
         log_empty: `error: the tenant's database has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. The way on: ${SAME_BACKUP}, then run this command again`}`,

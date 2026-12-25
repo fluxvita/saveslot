@@ -2826,6 +2826,202 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     );
   });
 
+  describe("a good backup refused, the register's list of places being another timeline's: the way on the refusal gives", () => {
+    const LONGER = 300_000;
+    /** A person met, on `on`; what opened an item (a possible duplicate) names it. */
+    const met = async (on: TenantStore, name: string, text: string) =>
+      (await write(on, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text }],
+        ops: [{ table: "people", intent: "insert", set: { name } }],
+      })) as unknown as { pending?: { id: string }[] };
+    const keep = async (on: TenantStore, r: { pending?: { id: string }[] }) => {
+      const id = r.pending?.[0]?.id as string;
+      const { item_ver } = (await pending(on, ctx(), { id })) as { item_ver: string };
+      await resolve(on, ctx(), { id, decision: "keep", item_ver } as never);
+    };
+    const sourceSaying = (on: TenantStore, text: string) =>
+      on.read(
+        async (tx) =>
+          (
+            await tx.query<{ source_id: string }>(
+              `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+               WHERE c.path = 'text' AND c.body LIKE $1`,
+              [`%${text}%`],
+            )
+          ).rows[0]?.source_id as string,
+      );
+
+    const FAR = "2026-11-20T09:00:00.000Z" as never;
+    const refusedAt = async (upto: number, now: typeof LATER) => {
+      await expect(restore(await putBack(upto, true), anchor, now)).rejects.toMatchObject({
+        code: "positions_not_cleared",
+        beforeWriting: true,
+      });
+    };
+
+    it.each([
+      ["the oldest with the source data: restored after it", ["older"], true],
+      ["one of the refused backup's own timeline: restored after it", ["first"], true],
+      ["the last before the deletion, on its timeline: refused after it too", ["before"], false],
+      ["that one, then the oldest: restored after them", ["before", "older"], true],
+      ["one with the deletion in it: refused after it too", ["there"], false],
+    ] as const)(
+      "all of the deletion's source data in the backup; first another one, %s",
+      async (_, via, helps) => {
+        await met(live.store, "Ana", "met Ana at the gym");
+        await met(live.store, "Di", "met Di at the pool");
+        await met(live.store, "Bo", "met Bo at the cafe");
+        const bo = await met(live.store, "Bo", "met Bo again at the bar");
+        const older = await backup();
+        await keep(live.store, bo);
+        await met(live.store, "Di", "met Di again at the park");
+        const first = await backup();
+        // The other timeline: the deleted row's later duplicate, under the seqs of "met Di again".
+        const on = await putBack(older, true);
+        await restore(on, anchor, NOW as never);
+        await keep(on, await met(on, "Ana", "met Ana again at the shop"));
+        const before = await backup(on);
+        await confirmed([await sourceSaying(on, "met Ana at the gym")], on);
+        await runDueDeletions(on, anchor, { tenant: TENANT, now: LATER });
+        const there = await backup(on);
+        const s = await putBack(first, true);
+        await restore(s);
+        const carriedOut = await backup(s);
+        const taken = { older, first, before, there };
+        expect(new Set([...Object.values(taken), carriedOut]).size).toBe(5);
+        await restore(await putBack(there, true));
+        await refusedAt(carriedOut, LATER);
+        for (const one of via) await restore(await putBack(taken[one], true));
+        if (!helps) return refusedAt(carriedOut, LATER);
+        const store = await putBack(carriedOut, true);
+        await restore(store);
+        expect(await holds(store, "met Ana at the gym")).toBe(false);
+        expect(await holds(store, "met Di again at the park")).toBe(true);
+        await replaysTheSame(store);
+      },
+      LONGER,
+    );
+
+    /**
+     * Two sentences deleted on the first timeline; the entry, as a release before 0.6.0 left it
+     * without IDs, made again by the `seq` alone over another timeline's write of two sentences: its
+     * list is that one's, with the head of that write, where the first timeline has another operation.
+     */
+    async function listByTheSeqAlone() {
+      await met(live.store, "Bo", "met Bo at the cafe");
+      const bo = await met(live.store, "Bo", "met Bo again at the bar");
+      await met(live.store, "Di", "met Di at the pool");
+      const di = await met(live.store, "Di", "met Di again at the park");
+      const older = await backup();
+      await keep(live.store, bo);
+      await keep(live.store, di);
+      const a = await said("lunch was 45");
+      const withFirst = await backup();
+      const b = await said("lunch was 50");
+      const withBoth = await backup();
+      const on = await putBack(older, true);
+      await restore(on, anchor, NOW as never);
+      await saidOn(on, ["a note", "lunch was 99"]);
+      await saidOn(on, ["later on"]);
+      await saidOn(on, ["later still"]);
+      const other = await backup(on);
+      const d = await confirmed([a, b]);
+      await runDueDeletions(live.store, anchor, { tenant: TENANT, now: LATER });
+      const confirmedThere = await backup();
+      const own = await entryOf(d.deletion);
+      let s = await putBack(withFirst, true);
+      await restore(s);
+      const part = await backup(s);
+      expect(new Set([older, withFirst, withBoth, other, confirmedThere, part]).size).toBe(6);
+      s = await putBack(confirmedThere, true);
+      await restore(s);
+      await anchor.putDeletion(TENANT, withoutIds(await entryOf(d.deletion)));
+      s = await putBack(other, true);
+      await restore(s);
+      await runDueDeletions(s, anchor, { tenant: TENANT, now: FAR });
+      const wrong = await entryOf(d.deletion);
+      expect(wrong).toMatchObject({ state: "executed" });
+      expect(wrong.sourceIds).toBeUndefined();
+      expect(Math.min(...wrong.positions.map((p) => p.seq))).toBeLessThan(
+        Math.min(...own.positions.map((p) => p.seq)),
+      );
+      return { withBoth, confirmedThere, part, own, wrong };
+    }
+    it.each([
+      ["without IDs, the backup with the user's confirmation", "confirmedThere"],
+      [
+        "with its IDs beside another timeline's places, a backup with a part of the source data",
+        "part",
+      ],
+    ] as const)(
+      "an entry of a release before 0.6.0, %s: restored after the oldest one with all the source data",
+      async (_, which) => {
+        const c = await listByTheSeqAlone();
+        if (which === "part")
+          await anchor.putDeletion(TENANT, { ...c.wrong, sourceIds: c.own.sourceIds } as never);
+        await refusedAt(c[which], FAR);
+        await restore(await putBack(c.withBoth, true), anchor, FAR);
+        const store = await putBack(c[which], true);
+        await restore(store, anchor, FAR);
+        expect(await holds(store, "lunch was 45")).toBe(false);
+        expect(await entryOf(c.own.deletion)).toMatchObject({ state: "executed" });
+        await replaysTheSame(store);
+      },
+      LONGER,
+    );
+  });
+
+  it(
+    "a good backup refused over two deletions, no backup with what both deleted and neither of them: done for each in turn from the earliest, the refusal names what is left",
+    async () => {
+      const deleted = async (text: string) => {
+        const source = await said(text);
+        const before = await backup();
+        const d = await confirmed([source]);
+        await runDueDeletions(live.store, anchor, { tenant: TENANT, now: LATER });
+        return { before, id: d.deletion as string };
+      };
+      const kept = await said("lunch was 12");
+      const both = [await deleted("lunch was 45"), await deleted("lunch was 50")];
+      await said("lunch was 80");
+      const done = await backup();
+      // In each entry a place of another timeline's list, which is the kept sentence's here.
+      const place = { seq: await seqOf(live.store, kept), path: "text" };
+      for (const { id } of both) {
+        const e = await entryOf(id);
+        await anchor.putDeletion(TENANT, {
+          ...e,
+          confirmedSeq: 100 as never,
+          positions: [...e.positions, place] as never,
+        });
+      }
+      const refusedOver = (upto: number) =>
+        putBack(upto)
+          .then((store) => restore(store))
+          .then(
+            () => [],
+            (x: RestoreError) => {
+              expect(x.code).toBe("positions_not_cleared");
+              return [...x.deletions].sort();
+            },
+          );
+      const [first, second] = both as [(typeof both)[number], (typeof both)[number]];
+      expect(await refusedOver(done)).toEqual([first.id, second.id].sort());
+      // The second one's has the first deletion in it, refused there as well.
+      expect(await refusedOver(second.before)).toEqual([first.id]);
+      await restore(await putBack(first.before));
+      expect(await refusedOver(done)).toEqual([second.id]);
+      await restore(await putBack(second.before));
+      const store = await putBack(done);
+      await restore(store);
+      for (const text of ["lunch was 45", "lunch was 50"])
+        expect(await holds(store, text)).toBe(false);
+      expect(await holds(store, "lunch was 12")).toBe(true);
+    },
+    LONG,
+  );
+
   it(
     "each step of a deletion advances the high water mark to the log's end; a failure is told and changes nothing else",
     async () => {
