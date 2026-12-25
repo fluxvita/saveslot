@@ -532,7 +532,7 @@ const cutAt = (r: R): Part[] =>
   isObj(r["truncated"]) ? t` (cut at the result limit of ${num(BUDGET)} bytes)` : [];
 
 /** In sql, the latest rows first. */
-const sqlLatest = (): Part[] => t`ORDER BY the date DESC with a condition on it`;
+const sqlLatest = (): Part[] => t`ORDER BY a time column DESC with a condition on it`;
 
 /** How a read cut at the budget gets the latest rows instead (05 §3 «Result budget»). */
 const latestOf = (r: R, how: () => Part[]): Part[] =>
