@@ -33,6 +33,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { expectAsGiven } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -40,7 +41,7 @@ import { openReusable, type ReusableStore } from "./testing/reusable-store.fixtu
 const T = 240_000;
 const TENANT = `tn_${"7".repeat(26)}`;
 const U = `u_${"1".repeat(26)}`;
-const O = `u_${"2".repeat(26)}`;
+const O = `ci_${"2".repeat(26)}`;
 const TABLES = [
   {
     name: "lunches",
@@ -279,6 +280,7 @@ async function fresh() {
   dir = mkdtempSync(join(tmpdir(), "saveslot-regiven-anchor-"));
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [O]);
   await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: null, timezone: "UTC", tables: TABLES },
   });

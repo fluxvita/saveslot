@@ -1,6 +1,6 @@
 // The connections a test writes as, registered as an operation needs its `actor` to be (09-event-format
 // §5.3 «The actor was registered»): by the tenant's user, at the log's own last time, so that the
-// test's clock stays where it was. Each is named by its ID. Source only; only test files import it.
+// test's clock stays where it was. Each is named by its ID. Source only; only tests and the evals import it.
 
 import type { ConnectionId } from "@fluxvita/saveslot-contract-core";
 import { readTail } from "../log/index.ts";

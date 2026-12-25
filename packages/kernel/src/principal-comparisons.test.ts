@@ -39,6 +39,10 @@ const BY_ID: Allowed = {
     "the event format: which principals an event may name or be by; an unknown one is refused",
   ],
   "kernel/src/log/build.ts": [2, "the same, for an event being written"],
+  "kernel/src/log/registered.ts": [
+    2,
+    "`kindOfId`: what a principal never registered is, by its ID's form; shown, and its refusal's words",
+  ],
   "kernel/src/ops/context.ts": [2, "who may call at all; an unknown one is refused"],
   "kernel/src/ops/principals.ts": [
     2,
