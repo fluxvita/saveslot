@@ -1,7 +1,7 @@
 // What `test:unit` and `test:prop` run in CI (.github/workflows/ci.yml): everything, or, on a pull
 // request that changes documents only, the tests that read documents.
 //
-// A document here is a file under docs/, a changeset (.changeset/*.md) or a Markdown file at the
+// A document here is a Markdown, image, JSON or YAML file under docs/, a changeset (.changeset/*.md) or a Markdown file at the
 // root of the repository. A Markdown file inside a package is not one: packages publish and read
 // theirs. A pull request changes documents only when every file it adds, changes, deletes or
 // renames (both names) is a document; when that cannot be told, everything runs.
@@ -41,7 +41,9 @@ export type Part = "unit" | "prop";
 
 /** Whether `path` is a document: no test but DOC_TESTS reads it. */
 export function isDocument(path: string): boolean {
-  return path.startsWith("docs/") || /^(?:\.changeset\/)?[^/]+\.md$/.test(path);
+  return (
+    /^docs\/.*\.(?:md|png|svg|json|yaml)$/.test(path) || /^(?:\.changeset\/)?[^/]+\.md$/.test(path)
+  );
 }
 
 /** Whether a change to these files is one to documents only. No file at all: not known, so no. */
@@ -69,6 +71,17 @@ export function scriptArgs(script: string): string[] {
   return args;
 }
 
+/**
+ * How long after this script starts the properties of test:prop are to have stopped (ms), so that one
+ * that takes too long prints its seed (scripts/prop-deadline.ts). The job has 30 minutes
+ * (`check-prop-shard` in ci.yml); of them 6 are left for what comes before (the checkout and the
+ * install, usually under 30 s) and after (the tests that are no property, Vitest's end).
+ *
+ * The slower shard usually takes 9 to 18 minutes. When it goes past 20, look at how the files are
+ * divided and at the longest ones again, before properties are stopped.
+ */
+export const PROP_TIME = 24 * 60_000;
+
 const isProp = (f: string) => /\.(?:prop|slow)\.test\.ts$/.test(f);
 
 /** Runs `part` with `rest` passed on to Vitest; the exit code. */
@@ -76,9 +89,13 @@ function main(root: string, part: Part, rest: readonly string[]): number {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
   const args = scriptArgs(scripts[`test:${part}`]);
   const listed = DOC_TESTS.filter((f) => isProp(f) === (part === "prop"));
+  const env =
+    part === "prop"
+      ? { ...process.env, PROP_DEADLINE: String(Date.now() + PROP_TIME) }
+      : process.env;
   const vitest = (...a: string[]): number =>
-    spawnSync("pnpm", ["exec", "vitest", ...a, ...rest], { cwd: root, stdio: "inherit" }).status ??
-    1;
+    spawnSync("pnpm", ["exec", "vitest", ...a, ...rest], { cwd: root, stdio: "inherit", env })
+      .status ?? 1;
   const readers = () => (listed.length === 0 ? 0 : vitest("run", "--passWithNoTests", ...listed));
 
   const changed =
