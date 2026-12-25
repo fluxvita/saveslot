@@ -383,10 +383,27 @@ export function undoOf(args: Args): WriteToolCall {
  */
 export function upsertOf(args: Args): WriteToolCall {
   const { table, records, ...rest } = args;
-  if (!Array.isArray(records)) return { params: { ...rest, ops: records } };
-  const ops = records.map((r) => {
+  // Named as the tool takes them, not as the operation's `ops` (05 §2 "An op by source key").
+  if (records === undefined)
+    throw invalid("records is required", { reason: "missing", param: "records" });
+  if (!Array.isArray(records)) {
+    throw invalid("records is a list of records", { reason: "malformed", param: "records" });
+  }
+  const ops = records.map((r, i) => {
     if (r === null || typeof r !== "object" || Array.isArray(r)) return r;
     const { key, intent, ...x } = r as Record<string, unknown>;
+    // A record is located by its key alone: the operation would ask for a row or an entity.
+    if (key === undefined) {
+      throw invalid("a record's key is required", { reason: "missing", param: `records/${i}/key` });
+    }
+    // An op by source key takes update or correct (05 §2); the operation would name the key.
+    // null is not given, as the operation takes an op's intent.
+    if (intent != null && intent !== "update" && intent !== "correct") {
+      throw invalid("a record's intent is update or correct", {
+        reason: "malformed",
+        param: `records/${i}/intent`,
+      });
+    }
     return {
       intent: intent ?? "update",
       ...(table !== undefined ? { table } : {}),
