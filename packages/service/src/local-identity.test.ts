@@ -292,6 +292,40 @@ describe("the local accounts' login", () => {
   );
 
   it(
+    "every page is laid out at the width of the device",
+    async () => {
+      const a = await account();
+      const p = id();
+      const entry = `/oauth/web?code_challenge=${"A-_9".repeat(10)}abc`;
+      const form = (language: string) =>
+        p.handle(
+          request({
+            path: "/account/login",
+            query: new Map([["return_to", TO]]),
+            headers: new Map([["accept-language", language]]),
+          }),
+        );
+      const signIn = async (password: string) =>
+        post(p, { form_token: await formToken(p), return_to: entry, name: a.name, password });
+      const pages = {
+        form: await form("en"),
+        "the form in Chinese": await form("zh-CN"),
+        "the form again": await signIn("not the password"),
+        "signed in": await signIn(PASSWORD),
+      };
+      for (const [name, page] of Object.entries(pages)) {
+        expect([name, page?.kind === "page" && page.html]).toEqual([
+          name,
+          expect.stringContaining(
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+          ),
+        ]);
+      }
+    },
+    T,
+  );
+
+  it(
     "a key added to the file and made current: forms made before still taken, new ones under it; a handle key's own MAC is not a form token",
     async () => {
       const a = await account();
