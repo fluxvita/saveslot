@@ -615,8 +615,8 @@ button.ss-mark-item-tag {
   cursor: pointer;
 }
 button.ss-mark-item-tag:hover {
-  border-color: var(--ss-blue);
-  color: var(--ss-ink);
+  border-color: var(--ssui-blue);
+  color: var(--ssui-ink);
 }
 .ss-mark-more {
   font-size: 11px;
