@@ -1,6 +1,6 @@
 # 决定稿：拿不到授权的 PostgreSQL 上，残留清理用重建，能保证到哪一步
 
-> 状态：已采纳（2026-11-28，选 A）。**补记（2026-12-05）**：同实例新库重建改为**候选，第一版不提供**（规格 07-scope-v1 风险 7）。拿不到授权的 PostgreSQL 上，第一版不做原地清理：清理一开头就以 `purge_permission` 拒绝，拒绝与服务日志 `residue_cleanup_not_done` 带着缺的各项（02 §7「拿不到下一节的权限时」）。下文第 5 节第 3、4 条（回执的 `method: "rebuild"`、doctor 的重建那一行）不实现；回执与 `saveslot doctor` 的说法改由残留清理接到期执行的那一步写，口径是「没清、缺哪一项」。第 2 节的实测与第 5 节其余各条，留作以后提供重建时的依据。
+> 状态：已采纳（2026-11-28，选 A）。**补记（2026-12-05）**：同实例新库重建改为**候选，第一版不提供**（规格 07-scope-v1 风险 7）。拿不到授权的 PostgreSQL 上，第一版不做原地清理：清理一开头就以 `purge_permission` 拒绝，拒绝与服务日志 `residue_cleanup_not_done` 带着缺的各项（02 §7「拿不到下一节的权限时」）。下文第 5 节第 3、4 条（回执的 `method: "rebuild"`、doctor 的重建那一行）不实现；回执与 `saveslot doctor` 的说法改由残留清理接到期执行的那一步写，口径是「没清、缺哪一项」。第 2 节的实测与第 5 节其余各条，留作以后提供重建时的依据。**补记（2026-12-26）**：「一开头就拒绝」已改为做本库的几步，见 [`residue-cleanup-without-instance-grants.md`](residue-cleanup-without-instance-grants.md)。
 > 涉及：`spec/02-architecture.md` §7「物理删除按时执行」「残留清理的做法」「残留清理在 PostgreSQL 上需要的权限」、§9「自部署的前提」；`spec/07-scope-v1.md` 第 7 项实验的退路；`spec/03-data-model/03-deletion.md`「明文残留清单」；自部署指南（`guide/13-self-hosting.md`，中英两版）；删除回执、`saveslot doctor`。
 > 改的是对用户的删除保证在一类部署上的说法，不改事件格式，不改内核不变量。对照 K1–K14（[`../../spec/02-architecture.md`](../../spec/02-architecture.md) §3）核对过，相关的一条：K11（由源数据派生出的内容都在级联范围内）。它管的是 saveslot 能清的地方；本稿说的是 saveslot 清不了、也核对不了的两处，不缩小 K11。其余各条不涉及。
 > 依据：实验 7 的结果报告（[`../experiments/exp-7-residue-cleanup.md`](../experiments/exp-7-residue-cleanup.md)），含本稿补的候选 D′。
