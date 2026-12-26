@@ -1694,9 +1694,12 @@ const blocksHolding = async (text: string) =>
 
 // A stretch the first operation of a request leaves, cut by the second one (#1661): both have the
 // request's operation number.
-it(
-  "a stretch cut by a later operation of the same request names that operation",
-  async () => {
+it.each([
+  ["this version's entries", true],
+  ["entries that do not name it", false],
+])(
+  "a stretch cut by a later operation of the same request names that operation: %s",
+  async (_, named) => {
     await base(["x", "y"]);
     const first = await w(
       A,
@@ -1735,9 +1738,30 @@ it(
       ].map((o) => ({ ...o, ver: second.ops[0].ver })),
     } as never);
     const cut = await q(
-      "SELECT body FROM log_content WHERE path LIKE 'impact/%' AND body LIKE '%\"to\":\"2026-05-04\"%'",
+      "SELECT seq, path, body FROM log_content WHERE path LIKE 'impact/%' AND body LIKE '%\"to\":\"2026-05-04\"%'",
     );
     expect(cut.length).toBeGreaterThan(0);
+    // Earlier versions named only the operation that gave the stretch, the first of the two.
+    for (const x of cut) {
+      const b = JSON.parse(x.body);
+      const first = Math.min(...b.deps.map((r: Any) => r.event));
+      const later = b.deps.filter((r: Any) => r.event !== first);
+      expect(later).toHaveLength(1);
+      if (named) continue;
+      b.deps = b.deps.filter((r: Any) => r.event === first);
+      await s.store.write(async (tx) => {
+        await tx.query("UPDATE log_content SET body = $3 WHERE seq = $1 AND path = $2", [
+          x.seq,
+          x.path,
+          JSON.stringify(b),
+        ]);
+        await tx.query("DELETE FROM block_deps WHERE seq = $1 AND path = $2 AND dep_event = $3", [
+          x.seq,
+          x.path,
+          later[0].event,
+        ]);
+      });
+    }
     const { d } = await deleteListing("x in May");
     await execute(d);
     expect(await blocksHolding("2026-05-04")).toEqual([]);
