@@ -914,6 +914,12 @@ export async function readReceipt(
   const itemIds = [
     ...new Set(itemEvents.map((e) => (e.blocks["target"] as { item: string }).item)),
   ];
+  // An item a later op of the request closed (`nothing_to_revert`): what went to it waits for nobody.
+  const closedHere = new Set(
+    settled
+      .filter((e) => e.header.type === "item.superseded")
+      .map((e) => (e.blocks["target"] as { item: string }).item),
+  );
   // What deletions took since of what the receipt gives: left out, and told in `omitted`.
   const taken: Taken = o.replayed
     ? await takenOf(
@@ -1208,7 +1214,8 @@ export async function readReceipt(
     const add = (key: string, d: PartDraft, without?: ReadonlySet<TakenKey>) => {
       const r = fieldResult(d, isState, without);
       if (without !== undefined && without.size > 0) took();
-      if (r.result === "candidate" || r.result === "awaiting") pendingStatus = true;
+      if ((r.result === "candidate" || r.result === "awaiting") && !closedHere.has(r.item))
+        pendingStatus = true;
       if (!isState) {
         fields.set(key, r);
         return;
@@ -1437,7 +1444,8 @@ export async function readReceipt(
   }
   // A part left out may be the one that waited: an item this write opened or joined tells (a flagged
   // one is no part of the write).
-  if (partLeftOut && itemIds.some((id) => info.get(id)?.type !== "flagged")) pendingStatus = true;
+  if (partLeftOut && itemIds.some((id) => info.get(id)?.type !== "flagged" && !closedHere.has(id)))
+    pendingStatus = true;
   const pending: PendingRef[] = [];
   const superseded: WriteReceipt["superseded"][number][] = [];
   for (const id of touched as ItemId[]) {

@@ -1718,7 +1718,7 @@ interface PremiseRef {
 }
 
 interface WriteResult extends CommonResult {
-  /** saved：全部字段已生效（生成了 flagged 事项时也是）。pending：有字段成了候选或进了待确认。按来源键被跳过的 op 不影响它。 */
+  /** saved：全部字段已生效（生成了 flagged 事项时也是）。pending：有字段成了候选或进了待确认，而且请求结束时它的事项还开着（被请求里后来的 op 取代的不算）。按来源键被跳过的 op 不影响它。 */
   status: "saved" | "pending" | "job" /* @later */;
   /** 回执里的表名、字段名按请求的 sv 那一版给，与这个 sv 一致（同 03-data-model/07 写入解析名字的规则）；
    *  值照写入那一刻生效的版本给（落账的样子：quantity 自带单位，小数自带位数），换算与舍入由首次回执的 unit_converted、rounded 写明。
@@ -1732,7 +1732,7 @@ interface WriteResult extends CommonResult {
   /** 首次回执：受影响的派生字段条目总数。幂等重放：derived 为空，这里是这次操作的派生写入条数（每个分区一条），omitted 含 derived_values。 */
   derived_total: number;
   pending: PendingRef[];
-  superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;   // 写入取代事项的原因：overwritten 或 matched_changed
+  superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;   // 写入取代事项的原因：overwritten、matched_changed 或 nothing_to_revert；这次请求自己新开的事项，被它后来的 op 弄得没有东西可回掉时也在这里
   affected_reads?: AffectedReads;
   /** 这次操作改动的行上，别的行声明过的前提的变化。没有时不给。 */
   premise_affected?: PremiseAffected;
