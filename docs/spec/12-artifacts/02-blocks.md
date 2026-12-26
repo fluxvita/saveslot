@@ -2,7 +2,7 @@
 
 English · [简体中文](../../zh-CN/spec/12-artifacts/02-blocks.md)
 
-> This chapter sets the **contract**: the common fields of blocks, binding shapes, the shared data semantics, the fields of the blocks, writing guidance for Agents, and layout. The visual specification of each kind of block (how it looks, its empty and error states, dark mode) is implemented by the renderer and is not part of the contract; the theme is fixed by SaveSlot, and the Spec is not aware of it.
+> This chapter sets the **contract**: the common fields of blocks, binding shapes, the shared data semantics, the fields of the blocks, writing guidance for Agents, and layout. The visual specification of each kind of block (how it looks, its empty and error states, dark mode) is implemented by the renderer and is not part of the contract; the style is chosen by the viewer ([`../13-web-viewer/06-styles.md`](../13-web-viewer/06-styles.md)), and the Spec is not aware of it.
 
 ## 1. Common fields
 

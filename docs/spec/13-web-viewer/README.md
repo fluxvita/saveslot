@@ -33,3 +33,4 @@ Operations with heavy consequences, such as issuing a connection, widening a slo
 | [`03-local-access.md`](03-local-access.md) | Local mode: the loopback listener, the one-time code, the short-lived token |
 | [`04-host-components.md`](04-host-components.md) | Components for host pages: what the component package covers, its interface, what it guarantees a host page and what a host page must do, versions and compatibility |
 | [`05-browsing.md`](05-browsing.md) | Browsing and the steps that need a person: what is read, the read record, data marks and their items, no edits to data, confirming and deciding, deleting, reading again after a change, page addresses |
+| [`06-styles.md`](06-styles.md) | Styles: what one is made of, where they come from, how they are switched, what an accepted one has to pass |
