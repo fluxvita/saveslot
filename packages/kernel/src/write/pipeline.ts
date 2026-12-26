@@ -200,6 +200,7 @@ import {
   qualifiedTable,
   type ReceiptWarning,
   readReceipt,
+  valuedIn,
   type WriteReceipt,
   withDerived,
 } from "./receipt.ts";
@@ -2371,6 +2372,12 @@ async function writeIn(
   const storedTargets: StoredTargets = new Map();
   const headBlocks: Record<string, JsonValue> = {};
   const opEvents: NewEvent[] = [];
+  /**
+   * By op index: where the entity had a value as the op was judged on it, for the receipt
+   * (`filled`). Not the state itself: a request may have hundreds of ops on one entity, and each
+   * state holds all its items.
+   */
+  const valuedBefore = new Map<number, IntervalSet>();
   const noopNames = new Map<number, string[]>();
   // Entities this request created by key: by table and key, and each one's key.
   const createdByKey = new Map<string, EntityId>();
@@ -3422,6 +3429,7 @@ async function writeIn(
       const holder = keysYieldedHere.get(id) ?? (await yieldedTo(tx, table.id, id));
       if (holder !== undefined) throw keyTransferred(param, holder);
     }
+    if (isState && o.kind !== "undo") valuedBefore.set(o.index, valuedIn(work.state));
     work.state = judged.state;
     if (changed) {
       writtenHere.delete(id as EntityId);
@@ -3895,6 +3903,7 @@ async function writeIn(
       replayed: false,
       visible: (id) => slot.tables.some((t) => t.id === id),
       unrecorded: await unrecordedOps(),
+      valuedBefore,
     })) as WriteReceipt,
     step.derived,
     receiptNames,

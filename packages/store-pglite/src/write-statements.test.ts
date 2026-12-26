@@ -80,7 +80,7 @@ const VISITS = {
 const RECORDED = {
   "insert one event row": 24,
   "insert one state entity": 25,
-  "update one state entity": 58,
+  "update one state entity": 49,
   "insert one event row, with a derived table": 43,
   "insert one event row, with a premise": 36,
 };
@@ -161,12 +161,9 @@ const ONCE: Record<string, readonly string[]> = {
 
 /**
  * Where one of them is read again, and why. `continueOperation` reads the tail once more, as its
- * check that nothing came in between, before the derived writes are appended; the receipt of an
- * update reads the restore history of its own, for the values before the write (`readReceipt`,
- * not given it yet).
+ * check that nothing came in between, before the derived writes are appended.
  */
 const AGAIN: Partial<Record<keyof typeof RECORDED, Record<string, number>>> = {
-  "update one state entity": { "the restore history": 2 },
   "insert one event row, with a derived table": { "the log's tail": 2 },
 };
 
