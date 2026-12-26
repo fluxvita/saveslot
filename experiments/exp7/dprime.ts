@@ -16,6 +16,12 @@
 //    checkpoint, which a managed instance does on its own schedule): the hits, by place.
 // 4. Ordinary writes to t2 in chunks, searching after each, until nothing is found or the cap:
 //    how much log the instance writes before the deleted text is gone from its files.
+//
+// `--in-place true`, candidate C′: instead of step 2, the steps of the in-place clean-up that a
+// role that only owns the database can do (the wait, VACUUM FULL of the tables, the statistics
+// cleared and gathered, the wait, VACUUM FULL of pg_statistic), run as such a role, and none of
+// the instance's (CHECKPOINT, pg_switch_wal()). `--recycle off` starts the instance with
+// wal_recycle off, which a managed instance does not let the role change. Results: cprime-*.json.
 
 import { spawnSync } from "node:child_process";
 import { readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -29,6 +35,8 @@ import {
   newMarkers,
   SCHEMA,
   search as searchOnce,
+  TABLES,
+  WAIT_XMIN,
 } from "./lib.ts";
 
 const PG_BIN = "/opt/homebrew/opt/postgresql@18/bin";
@@ -43,15 +51,15 @@ class Instance {
   readonly dir = scratch("exp7dprime");
   readonly sock = scratch("pgsock");
   readonly port = 55100 + Math.floor(Math.random() * 400);
-  start() {
+  start(recycle: boolean) {
     bin("initdb", ["-D", this.dir, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-locale"]);
-    const o = `-k ${this.sock} -c listen_addresses= -p ${this.port}`;
+    const o = `-k ${this.sock} -c listen_addresses= -p ${this.port}${recycle ? "" : " -c wal_recycle=off"}`;
     bin("pg_ctl", ["-D", this.dir, "-w", "-l", join(this.sock, "log"), "-o", o, "start"]);
   }
-  sql(db: string, sql: string): string {
+  sql(db: string, sql: string, role = "postgres"): string {
     return bin(
       "psql",
-      ["-X", "-q", "-At", "-h", this.sock, "-p", String(this.port), "-U", "postgres"].concat([
+      ["-X", "-q", "-At", "-h", this.sock, "-p", String(this.port), "-U", role].concat([
         "-d",
         db,
         "-v",
@@ -103,9 +111,53 @@ function dirBytes(d: string): number {
   return n;
 }
 
-async function round(rows: number, chunkMiB: number, capMiB: number, aged: boolean, idleS: number) {
+/** The role that owns the tenant's database and holds no grant. */
+const OWNER = "tenant_owner";
+
+/**
+ * Candidate C′'s steps, one psql call each (VACUUM runs in no transaction block), as the owner.
+ * Gives what the role may do by the catalog's answers and whether each file was replaced.
+ */
+function inPlace(pg: Instance): Record<string, string> {
+  const own = (sql: string) => pg.sql("t1", sql, OWNER);
+  const node = (t: string) => own(`SELECT pg_relation_filenode('${t}')`);
+  const seen: Record<string, string> = {
+    superuser: own("SELECT rolsuper FROM pg_roles WHERE rolname = current_user"),
+    pg_maintain: own("SELECT pg_has_role(current_user, 'pg_maintain', 'usage')"),
+    pg_checkpoint: own("SELECT pg_has_role(current_user, 'pg_checkpoint', 'usage')"),
+    pg_switch_wal: own("SELECT has_function_privilege('pg_switch_wal()', 'EXECUTE')"),
+    maintain_own_table: own("SELECT has_table_privilege('content', 'MAINTAIN')"),
+    maintain_pg_statistic: own("SELECT has_table_privilege('pg_catalog.pg_statistic', 'MAINTAIN')"),
+  };
+  const rewrite = (t: string) => {
+    const was = node(t);
+    own(`VACUUM FULL ${t}`);
+    seen[`rewritten ${t}`] = String(node(t) !== was);
+  };
+  own(WAIT_XMIN);
+  for (const t of TABLES) rewrite(t);
+  for (const t of TABLES) {
+    own(`SELECT count(pg_clear_attribute_stats('public', c.relname::text, a.attname::text, false))
+      FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE a.attnum > 0 AND NOT a.attisdropped
+      AND (c.oid = '${t}'::regclass OR c.oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = '${t}'::regclass))`);
+  }
+  own("ANALYZE");
+  own(WAIT_XMIN);
+  rewrite("pg_catalog.pg_statistic");
+  return seen;
+}
+
+async function round(
+  rows: number,
+  chunkMiB: number,
+  capMiB: number,
+  aged: boolean,
+  idleS: number,
+  cprime: boolean,
+  recycle: boolean,
+) {
   const pg = new Instance();
-  pg.start();
+  pg.start(recycle);
   try {
     const settings = Object.fromEntries(
       pg
@@ -117,8 +169,9 @@ async function round(rows: number, chunkMiB: number, capMiB: number, aged: boole
         .map((l) => l.split("=") as [string, string]),
     );
     const m: Markers = newMarkers();
-    pg.sql("postgres", "CREATE DATABASE t1");
-    pg.sql("t1", SCHEMA + insertSql(m, rows));
+    pg.sql("postgres", `CREATE ROLE ${OWNER} LOGIN`);
+    pg.sql("postgres", `CREATE DATABASE t1 OWNER ${OWNER}`);
+    pg.sql("t1", SCHEMA + insertSql(m, rows), OWNER);
     const oid = (db: string) =>
       pg.sql("postgres", `SELECT oid FROM pg_database WHERE datname = '${db}'`);
     const oids = new Map([[oid("t1"), "t1"]]);
@@ -131,7 +184,7 @@ async function round(rows: number, chunkMiB: number, capMiB: number, aged: boole
     // deletion (the usual case: it is in the table files, not only in the log).
     if (aged) pg.sql("postgres", "CHECKPOINT");
     const control = search(pg.dir, [m]);
-    pg.sql("t1", DELETE_SQL.join("\n"));
+    pg.sql("t1", DELETE_SQL.join("\n"), OWNER);
     const afterDelete = search(pg.dir, [m]);
 
     const checkpoints = () =>
@@ -141,11 +194,15 @@ async function round(rows: number, chunkMiB: number, capMiB: number, aged: boole
         .map(Number);
     const ckBefore = checkpoints();
     const t0 = nowMs();
-    pg.sql("postgres", "CREATE DATABASE t2");
-    oids.set(oid("t2"), "t2");
-    pg.sql("t2", pg.dump("t1"));
-    pg.sql("t2", "ANALYZE");
-    pg.sql("postgres", "DROP DATABASE t1");
+    let role: Record<string, string> | undefined;
+    if (cprime) role = inPlace(pg);
+    else {
+      pg.sql("postgres", "CREATE DATABASE t2");
+      oids.set(oid("t2"), "t2");
+      pg.sql("t2", pg.dump("t1"));
+      pg.sql("t2", "ANALYZE");
+      pg.sql("postgres", "DROP DATABASE t1");
+    }
     const rebuildMs = Math.round(nowMs() - t0);
     const ckAfter = checkpoints();
     const lsn0 = pg.sql("postgres", "SELECT pg_current_wal_lsn()");
@@ -176,7 +233,7 @@ async function round(rows: number, chunkMiB: number, capMiB: number, aged: boole
     while (!gone && wal < capMiB) {
       // About chunkMiB of log: 1 KiB rows, plus their index entries and page images.
       pg.sql(
-        "t2",
+        cprime ? "t1" : "t2",
         `INSERT INTO content (body) SELECT repeat(md5(random()::text), 32) FROM generate_series(1, ${chunkMiB * 700})`,
       );
       wal = Math.round(
@@ -193,6 +250,7 @@ async function round(rows: number, chunkMiB: number, capMiB: number, aged: boole
       control: { byClass: byClass(control.hits), byPlace: by(control.hits) },
       afterDelete: { byClass: byClass(afterDelete.hits), byPlace: by(afterDelete.hits) },
       aged,
+      ...(role !== undefined ? { role } : {}),
       rebuildMs,
       // [timed, requested] checkpoints from before the rebuild to after it: the rebuild's own.
       checkpointsDuringRebuild: [
@@ -221,9 +279,11 @@ async function main() {
   const cap = Number(arg("cap-mib", "4096"));
   const aged = arg("aged", "false") === "true";
   const idle = Number(arg("idle-s", "0"));
+  const cprime = arg("in-place", "false") === "true";
+  const recycle = arg("recycle", "on") !== "off";
   const out = [];
   for (let i = 0; i < rounds; i++) {
-    const r = await round(rows, chunk, cap, aged, idle);
+    const r = await round(rows, chunk, cap, aged, idle, cprime, recycle);
     out.push(r);
     console.log(
       JSON.stringify({
@@ -237,7 +297,7 @@ async function main() {
       }),
     );
   }
-  const file = join(outDir("exp7"), `dprime-${Date.now()}.json`);
+  const file = join(outDir("exp7"), `${cprime ? "cprime" : "dprime"}-${Date.now()}.json`);
   writeFileSync(file, JSON.stringify(out, null, 2));
   console.log(`results: ${relative(process.cwd(), file)}`);
 }
