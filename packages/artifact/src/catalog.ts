@@ -175,14 +175,18 @@ export const ENTRIES: Record<BlockType, Entry> = {
 
 /** The writing guidance of 02-blocks §7. */
 export const GUIDANCE: string[] = [
-  "Timelines, tables and calendars take a whole row (width full); do not put KPIs beside them.",
+  "Timelines and tables usually take a whole row (width full), with no KPIs beside them. A table of at most 4 columns, or a timeline of at most 8 rows, may take two_thirds with a chart or an insight beside it.",
+  "Calendars: half for up to about 20 weeks, two_thirds for up to a year, full beyond that; when the range changes with a parameter, go by the longest.",
   "stats: at most 4 items in a row; with a previous period to compare with, give delta_column and polarity.",
-  "Tables: set the query's max_rows to what is to be shown; put the most important columns among the first 3.",
+  "Tables: do not give the whole table; put the most important columns among the first 3.",
+  "Only the first N rows: ORDER BY … LIMIT N in the SQL, with one more column to settle equal values, and say in the title that these are the first N. Do not use max_rows as the N: the block then says that it shows only a part. For an N above 100, set max_rows to no less than N (at most 500). For the latest N of a timeline: ORDER BY <time column> DESC NULLS LAST LIMIT N.",
+  "Numbers from several sources in one stats: one query of one row, each number a scalar subquery, as in SELECT (SELECT count(*) FROM tasks) AS tasks, (SELECT sum(amount) FROM orders) AS sales.",
   "Long time series: beyond about 120 points, group by week in the SQL; the renderer does not aggregate.",
   "Sorting descending by a column that may be empty: write NULLS LAST.",
   "Turn enum values into display text with CASE in the SQL; do not show raw enum values.",
-  "Coloring is decided by the query: compute the tone with tone_column; the renderer does not guess.",
+  "Coloring is decided by the query: compute the tone with tone_column, as good, warn or bad only; the renderer does not guess. Do not let color alone tell a state: color the column that names it, or have another column say it in words.",
   "Choose stats.polarity by the user's goal; when unsure, use neutral.",
+  "Funnels: a stage's number is how many have reached it, not how many are in it now. With only the current stage recorded, count each stage as n in a CTE, with CASE giving its order as ord, and take sum(n) OVER (ORDER BY ord DESC); count those who dropped out in the first stage only, and say so in note.",
   "Sentences in text and insight must still read well when a value is 0 or null.",
   "{{query.column}} carries its unit when shown; do not write the unit again.",
   "description is shown under the title: one sentence, only when the title does not say enough.",
