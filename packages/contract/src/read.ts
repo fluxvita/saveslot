@@ -809,7 +809,7 @@ export interface SourcesListResult extends CommonResult, Omit<PageResult, "total
     actor: Actor;
     /** Used as a value source by a correction. */
     correction?: true;
-    /** The text's first 200 characters (an `api_call`'s request as JCS); none when deleted. */
+    /** The text's first 200 characters (an `api_call`'s or a `page_action`'s request as JCS); none when deleted. */
     excerpt?: UntrustedText;
     file?: { name: UntrustedText; mime: string; size: number };
     deletion?: SourceDeletion;
@@ -827,7 +827,7 @@ export interface SourcesGetResult extends CommonResult {
   stated_at?: Instant;
   actor: Actor;
   correction?: true;
-  /** The text (an `api_call`'s request as JCS). */
+  /** The text (an `api_call`'s or a `page_action`'s request as JCS). */
   text?: UntrustedText;
   file?: {
     name: UntrustedText;
