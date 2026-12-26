@@ -144,6 +144,12 @@ export class PageLog {
       if (page !== undefined && l.h["type"] === "write.head") {
         l.h["v"] = 2;
         put("origin", ORIGIN);
+        // A date the person left alone is the day of the write.
+        for (const p of page) {
+          const date = (p.op["set"] as Record<string, unknown> | undefined)?.["date"];
+          if (p.preset?.includes("date") && date !== c["ctx"]?.v.today)
+            throw new Error(`a preset date of ${date}, written on ${c["ctx"]?.v.today}`);
+        }
         page.forEach((p, i) => {
           delete c[`ops/${i}/explicit`];
           this.#sameNoop(c, i, p);
@@ -268,7 +274,7 @@ export async function pageHistory(store: TenantStore): Promise<PageLog> {
   // The person's value and a preset one are the same.
   const fives = await log.page("fives", [
     {
-      op: insert({ date: "2026-11-11", cups: "5", target_cups: "5" }),
+      op: insert({ date: "2026-11-10", cups: "5", target_cups: "5" }),
       mine: ["cups"],
       preset: ["date", "target_cups"],
     },
@@ -290,7 +296,7 @@ export async function pageHistory(store: TenantStore): Promise<PageLog> {
   ]);
   // Only preset values: a button that records today.
   const pressed = await log.page("pressed", [
-    { op: insert({ date: "2026-11-12", source: "button" }), mine: [], preset: ["date", "source"] },
+    { op: insert({ date: "2026-11-10", source: "button" }), mine: [], preset: ["date", "source"] },
   ]);
   // Nothing changes, and one field of two does.
   await log.page("unchanged", [
@@ -301,6 +307,15 @@ export async function pageHistory(store: TenantStore): Promise<PageLog> {
       op: on("update", pressed, { source: "button", note: "late" }),
       mine: ["note"],
       noop: { mine: ["source"] },
+    },
+  ]);
+  // The person's field changes and the preset one does not: no preset part, and its field is named
+  // in the head's `noop` only.
+  await log.page("preset unchanged", [
+    {
+      op: on("update", pressed, { source: "button", cups: "2" }),
+      mine: ["cups"],
+      noop: { preset: ["source"] },
     },
   ]);
 
@@ -363,7 +378,7 @@ export async function pageHistory(store: TenantStore): Promise<PageLog> {
   // The page's value changed by an ordinary write, and that write undone: the page's value again.
   const w1 = await log.page("written back", [
     {
-      op: insert({ date: "2026-11-14", cups: "4", source: "manual" }),
+      op: insert({ date: "2026-11-10", cups: "4", source: "manual" }),
       mine: ["cups"],
       preset: ["date", "source"],
     },
@@ -374,7 +389,7 @@ export async function pageHistory(store: TenantStore): Promise<PageLog> {
   // The page's value given again with evidence: a corroboration.
   const k1 = await log.page("corroborated", [
     {
-      op: insert({ date: "2026-11-15", note: "slept well" }),
+      op: insert({ date: "2026-11-10", note: "slept well" }),
       mine: ["note"],
       preset: ["date"],
     },

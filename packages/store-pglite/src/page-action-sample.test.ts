@@ -163,14 +163,15 @@ describe("read", () => {
       });
       // Written by several operations since; `target_cups` was 5 too, and preset.
       expect(await fields("fives")).toEqual({
-        date: ["2026-11-11", "na", PRESET],
+        date: ["2026-11-10", "na", PRESET],
         weight: ["72", "na", MINE],
         cups: ["7", "na", MINE],
         target_cups: ["5", "na", PRESET],
       });
       expect(await fields("pressed")).toEqual({
-        date: ["2026-11-12", "na", PRESET],
+        date: ["2026-11-10", "na", PRESET],
         source: ["button", "na", PRESET],
+        cups: ["2", "na", MINE],
         note: ["late", "na", MINE],
       });
       // An ordinary write's are what they were.
@@ -178,6 +179,29 @@ describe("read", () => {
         date: ["2026-11-09", "hit", MINE],
         weight: ["73", "hit", MINE],
       });
+    },
+    T,
+  );
+
+  it(
+    "a preset field that did not change: no preset part, and only the head names it",
+    async () => {
+      const { op } = named("preset unchanged");
+      const got = await rows(
+        "SELECT seq, path, body FROM log_content WHERE seq BETWEEN $1 AND $2 AND path IN ('ops/0/noop', 'target') ORDER BY seq, path",
+        [op, op + 2],
+      );
+      expect(got.map((x) => [Number(x.seq) - op, x.path])).toEqual([
+        [0, "ops/0/noop"],
+        [1, "target"],
+        [2, "target"],
+      ]);
+      const [part] = await rows(
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'request'",
+        [op + 1],
+      );
+      expect(JSON.parse(part.body)).toMatchObject({ set: { cups: "2" } });
+      expect(part.body).not.toContain("source");
     },
     T,
   );
@@ -377,7 +401,7 @@ describe("deleted", () => {
       of: "two ops",
       parts: [[MINE, 0]],
       after: {
-        date: ["2026-11-11", "na", PRESET],
+        date: ["2026-11-10", "na", PRESET],
         cups: ["7", "na", MINE],
         target_cups: ["5", "na", PRESET],
       },

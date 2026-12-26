@@ -1,110 +1,114 @@
 {
   "before": {
     "op": 7,
-    "row": "r_T5FXR3NS3BVRAHGBENRYSPK2DS"
+    "row": "r_YEXR4RE4ACXNXCENBS8JCQYV32"
   },
   "weight": {
     "op": 10,
-    "row": "r_4JSQBKER86E5N6APZDT7GTTW5M"
+    "row": "r_JDDTFK8151QJNT22DJEP8HRN5N"
   },
   "fives": {
     "op": 14,
-    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+    "row": "r_NK06KRBM9BFEHGQHBV29EH8X1S"
   },
   "noted": {
     "op": 18,
-    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+    "row": "r_NK06KRBM9BFEHGQHBV29EH8X1S"
   },
   "fixed": {
     "op": 21,
-    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+    "row": "r_NK06KRBM9BFEHGQHBV29EH8X1S"
   },
   "cleared": {
     "op": 24,
-    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+    "row": "r_NK06KRBM9BFEHGQHBV29EH8X1S"
   },
   "two ops": {
     "op": 27,
-    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+    "row": "r_NK06KRBM9BFEHGQHBV29EH8X1S"
   },
   "pressed": {
     "op": 32,
-    "row": "r_CVS5DWA45HB6VQTNXCTFVQ88FE"
+    "row": "r_02C15NB2YQ3GG2N2TCAPJPTT9D"
   },
   "unchanged": {
     "op": 35,
-    "row": "r_CVS5DWA45HB6VQTNXCTFVQ88FE"
+    "row": "r_02C15NB2YQ3GG2N2TCAPJPTT9D"
   },
   "half changed": {
     "op": 37,
-    "row": "r_CVS5DWA45HB6VQTNXCTFVQ88FE"
+    "row": "r_02C15NB2YQ3GG2N2TCAPJPTT9D"
+  },
+  "preset unchanged": {
+    "op": 40,
+    "row": "r_02C15NB2YQ3GG2N2TCAPJPTT9D"
   },
   "plan": {
-    "op": 40,
-    "row": "e_8RGYEZY044CF6HKY0R2QQ089SA"
+    "op": 43,
+    "row": "e_Q6GZ2GAANFHFM7FY4KW21V9CGK"
   },
   "plan later": {
-    "op": 43,
-    "row": "e_8RGYEZY044CF6HKY0R2QQ089SA"
+    "op": 46,
+    "row": "e_Q6GZ2GAANFHFM7FY4KW21V9CGK"
   },
   "plan on the page": {
-    "op": 46,
-    "row": "e_8RGYEZY044CF6HKY0R2QQ089SA"
+    "op": 49,
+    "row": "e_Q6GZ2GAANFHFM7FY4KW21V9CGK"
   },
   "steady": {
-    "op": 50,
-    "row": "e_F6RBXHXF2EGNF6RS9YY3NDYYN6"
+    "op": 53,
+    "row": "e_YY111D6134YM1C29N8B5595E0W"
   },
   "steady until today": {
-    "op": 53,
-    "row": "e_F6RBXHXF2EGNF6RS9YY3NDYYN6"
+    "op": 56,
+    "row": "e_YY111D6134YM1C29N8B5595E0W"
   },
   "awaiting": {
-    "op": 56,
-    "row": "e_F6RBXHXF2EGNF6RS9YY3NDYYN6"
+    "op": 59,
+    "row": "e_YY111D6134YM1C29N8B5595E0W"
   },
   "contested": {
-    "op": 61,
-    "row": "r_ZS41N9G6CB8QXBNB7HZJWE2WYT"
+    "op": 64,
+    "row": "r_WXCG7SSXQGWBH11331T4R1FWCN"
   },
   "contested since": {
-    "op": 64,
-    "row": "r_ZS41N9G6CB8QXBNB7HZJWE2WYT"
+    "op": 67,
+    "row": "r_WXCG7SSXQGWBH11331T4R1FWCN"
   },
   "candidate": {
-    "op": 67,
-    "row": "r_ZS41N9G6CB8QXBNB7HZJWE2WYT"
+    "op": 70,
+    "row": "r_WXCG7SSXQGWBH11331T4R1FWCN"
   },
   "written back": {
-    "op": 71,
-    "row": "r_VWNWBYG6C7VBYDFVQDQ4T4N2Z7"
+    "op": 74,
+    "row": "r_5MW3EYQW641RN48GY04N7P1ADX"
   },
   "changed after": {
-    "op": 75,
-    "row": "r_VWNWBYG6C7VBYDFVQDQ4T4N2Z7"
+    "op": 78,
+    "row": "r_5MW3EYQW641RN48GY04N7P1ADX"
   },
   "undone": {
-    "op": 78,
-    "row": "r_VWNWBYG6C7VBYDFVQDQ4T4N2Z7"
+    "op": 81,
+    "row": "r_5MW3EYQW641RN48GY04N7P1ADX"
   },
   "corroborated": {
-    "op": 81,
-    "row": "r_F11XMQWKTHTHFTW5SPTNA3DQE6"
+    "op": 84,
+    "row": "r_P3QZHTT1QM8E544C8068B60811"
   },
   "to change": {
-    "op": 88,
-    "row": "r_HMR8Q94DK1X6ZR5B2D9HZJS3HJ"
+    "op": 91,
+    "row": "r_4FC63Q4261DE0ARG7EGTF5CAGY"
   },
   "to undo": {
-    "op": 91,
-    "row": "r_HMR8Q94DK1X6ZR5B2D9HZJS3HJ"
+    "op": 94,
+    "row": "r_4FC63Q4261DE0ARG7EGTF5CAGY"
   },
   "undone on the page": {
-    "op": 94,
-    "row": "r_HMR8Q94DK1X6ZR5B2D9HZJS3HJ"
+    "op": 97,
+    "row": "r_4FC63Q4261DE0ARG7EGTF5CAGY"
   },
   "after": {
-    "op": 97,
-    "row": "r_50NPNVK3X9D2A8K4AH50EZF97Q"
+    "op": 100,
+    "row": "r_ZT7CATT5RYBD7F4XT79B1YAGFS"
   }
 }
