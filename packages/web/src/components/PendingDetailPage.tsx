@@ -272,6 +272,11 @@ function AwaitingSection({
         ) : (
           <ValuesKeyValueList values={detail.proposal.set} locale={locale} />
         )}
+        {detail.proposal.revert?.dropped_fields !== undefined && (
+          <p className="wv-hint-text">
+            {s.pendingDroppedFields(detail.proposal.revert?.dropped_fields.join(", "))}
+          </p>
+        )}
       </section>
 
       <section className="wv-pending-card">
@@ -417,6 +422,9 @@ function ConflictSection({
           <SpansList spans={detail.previous.spans} locale={locale} />
         ) : (
           <ValuesKeyValueList values={detail.previous.values} locale={locale} />
+        )}
+        {detail.dropped_fields !== undefined && (
+          <p className="wv-hint-text">{s.pendingDroppedFields(detail.dropped_fields.join(", "))}</p>
         )}
         {detail.reverted_by_previous.length > 0 && (
           <div className="wv-rev-item">

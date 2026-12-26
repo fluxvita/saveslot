@@ -39,6 +39,7 @@ import { type ActorAsOf, actorsAsOf } from "../log/index.ts";
 import {
   type Blocks,
   candidateImpactBlocks,
+  droppedFieldsOf,
   type ItemEntries,
   impactOut,
   itemEntries,
@@ -68,7 +69,7 @@ function valueIn(v: FieldValue): ValueOut {
   return valueOut(JSON.parse(canonicalize(v as never)) as FieldValue);
 }
 
-import { slotVersions } from "../apply/shapes.ts";
+import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
@@ -311,6 +312,8 @@ export interface OpReceipt {
       readonly actor: Actor;
       readonly fields: readonly string[];
     }[];
+    /** The fields the undone write gave that a schema switch dropped since: not written back. */
+    readonly dropped_fields?: readonly string[];
   };
 }
 
@@ -1313,6 +1316,14 @@ export async function readReceipt(
       const undoActors = await actorsOf(tx, [...skipped.map((s) => s.by_op), ...byOp.keys()]);
       await named(undoActors.values());
       const actorOfOp = (n: number) => actorOut(undoActors.get(n) ?? "");
+      const dropped = await droppedFieldsOf(tx, {
+        slot: compiled.slot,
+        table: table.id,
+        row: rowId,
+        sv: versionAt(await slotVersions(tx, compiled.slot), op as unknown as Seq),
+        from: revert.undo_op,
+        to: revert.undo_op,
+      });
       undo = {
         of: revert.undo_op,
         skipped_superseded: skipped.map((s) => ({
@@ -1329,6 +1340,7 @@ export async function readReceipt(
               })),
             }
           : {}),
+        ...(dropped.length > 0 ? { dropped_fields: dropped } : {}),
       };
     }
     const resolvedFields =

@@ -382,6 +382,7 @@ export interface ViewerStrings extends UiStrings {
   pendingConflictCandidatesHeading: string;
   pendingConflictPreviousHeading: string;
   pendingConflictRevertedByPrevious: string;
+  pendingDroppedFields: (fields: string) => string;
   pendingConflictSelectCandidate: (index: number) => string;
   pendingConflictCandidateSelected: string;
   pendingConflictCandidateHeader: (index: number, seq: number) => string;
@@ -966,6 +967,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingConflictCandidatesHeading: "待裁决候选",
     pendingConflictPreviousHeading: "合并前基线",
     pendingConflictRevertedByPrevious: "选择「回退到合并前」将撤回以下写入",
+    pendingDroppedFields: (fields) => `回退时不会写回这些字段，它们已从 schema 中删除：${fields}`,
     pendingConflictSelectCandidate: (index) => `选择候选 #${index}`,
     pendingConflictCandidateSelected: "已选",
     pendingConflictCandidateHeader: (index, seq) => `候选 #${index} · 操作 #${seq}`,
@@ -1615,6 +1617,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingConflictCandidatesHeading: "Candidates",
     pendingConflictPreviousHeading: "Merge base (previous)",
     pendingConflictRevertedByPrevious: "Writes reverted if you choose Revert to previous",
+    pendingDroppedFields: (fields) =>
+      `Reverting does not write back these fields, dropped from the schema since: ${fields}`,
     pendingConflictSelectCandidate: (index) => `Select candidate #${index}`,
     pendingConflictCandidateSelected: "Selected",
     pendingConflictCandidateHeader: (index, seq) => `Candidate #${index} · Op #${seq}`,

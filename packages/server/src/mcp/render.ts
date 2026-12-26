@@ -2558,7 +2558,11 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
     if (reverted.length > 0) {
       out.push(t`  take_previous would undo: ${join(reverted.map(revertedWrite), t`; `)}`);
     }
-    if (isObj(r["proposal"])) out.push(t`  Proposed: ${proposalOf(r["proposal"])}`);
+    out.push(...droppedLines(r, t`  take_previous would not write back`));
+    if (isObj(r["proposal"])) {
+      out.push(t`  Proposed: ${proposalOf(r["proposal"])}`);
+      out.push(...droppedLines(obj(r["proposal"]["revert"]), t`  It would not write back`));
+    }
     if (isObj(r["current"]))
       out.push(t`  In effect now: ${sideOf(r["current"])}${sideDeleted(r["current"])}`);
     if (isObj(r["impact"])) {
@@ -2826,11 +2830,22 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
 }
 
 /**
+ * The fields a revert does not write back, dropped from the schema since (04-contract-types
+ * `dropped_fields`: an undo's receipt and item, a conflict item, and their decisions).
+ */
+function droppedLines(x: R, what: Part[]): Line[] {
+  const fields = arr(x["dropped_fields"]);
+  return fields.length === 0
+    ? []
+    : [t`${what}: ${join(fields.map(fieldOf), t`, `)} (dropped from the schema since)`];
+}
+
+/**
  * An undo's parts not undone, and the later writes undone with it (05 §6 `record_write`). Those
  * later writes are left out when the op awaits confirmation: its impact lists them already.
  */
 function undoLines(u: R, awaiting: boolean): Line[] {
-  const out: Line[] = [];
+  const out: Line[] = [...droppedLines(u, t`  not written back`)];
   for (const s of arr(u["skipped_superseded"])) {
     const x = obj(s);
     // On a state table, the stretch skipped (04-contract-types §5.1 `undo.skipped_superseded`).
@@ -3339,7 +3354,10 @@ function resolve(r: R, now: Date): Line[] {
   const receipt = w !== undefined ? [...receiptOps(w), ...receiptTail(w, now)] : [];
   // take_previous: the writes it took back or hid, as the item's details listed them.
   const reverted = arr(r["reverted_by_previous"]);
-  const undid = reverted.length > 0 ? [t`Undid: ${join(reverted.map(revertedWrite), t`; `)}`] : [];
+  const undid = [
+    ...(reverted.length > 0 ? [t`Undid: ${join(reverted.map(revertedWrite), t`; `)}`] : []),
+    ...droppedLines(r, t`Not written back`),
+  ];
   // A schema decision (05 §6 `pending_resolve`): switched, and to which version; or rejected.
   const sc = obj(r["schema"]);
   const schema = !isObj(r["schema"])
@@ -5171,6 +5189,12 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
       )}`,
     );
   }
+  // An undo of a write whose changes were all on fields dropped since: which.
+  const gone = arr(error["dropped_fields"]);
+  if (gone.length > 0)
+    lines.push(
+      t`Dropped from the schema since, so not written back: ${join(gone.map(fieldOf), t`, `)}`,
+    );
   const candidates = arr(error["candidates"]);
   if (candidates.length > 0) {
     lines.push(

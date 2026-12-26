@@ -37,6 +37,8 @@ import {
   candidateImpactBlocks,
   candidatesOut,
   closingOf,
+  droppedFieldsOf,
+  entriesOnFields,
   type ItemEntries,
   impactOut,
   itemEntries,
@@ -831,13 +833,19 @@ async function detailOf(
     x.type !== "flagged"
   )
     throw notImplemented("id", `the detail of a ${x.type} item`);
-  const e = (await itemEntries(tx, [x.id])).get(x.id) as ItemEntries;
+  const written = (await itemEntries(tx, [x.id])).get(x.id) as ItemEntries;
   const closed = await closingOf(tx, x.id);
-  const who = await whoOf(tx, [x], [e]);
+  const who = await whoOf(tx, [x], [written]);
   for (const [, a] of await actors(tx, closed.principals)) who.set(a.id, a);
   // Read in the version it was last open in (`itemPlace`).
   const resolved = await resolvedOps(tx, x.state === "resolved" ? [x.id] : []);
   const { place: inVersion, sv } = await itemPlace(tx, x, place, new Map(), visibility, resolved);
+  const own = inVersion.table;
+  const e =
+    own?.kind === "base"
+      ? entriesOnFields(written, (id) => own.fields.some((f) => f.id === id))
+      : written;
+  const at = { slot: place.slot.slot, sv };
   const n = namingOf(inVersion.table, who, inVersion.slot);
   const versionOp = Number(x.version_op);
   const open = x.state === "open";
@@ -910,13 +918,13 @@ async function detailOf(
               ...common,
               target: { ...targetRef(x, inVersion, n), ...targetOut(e, n) },
               type: "conflict" as const,
-              ...(await conflictOf(tx, e, n, inVersion.table, versionOp)),
+              ...(await conflictOf(tx, e, n, inVersion.table, versionOp, at)),
             }
           : {
               ...common,
               target: { ...targetRef(x, inVersion, n), ...targetOut(e, n) },
               type: "awaiting_confirmation" as const,
-              ...(await awaitingOf(tx, e, n, inVersion.table, versionOp)),
+              ...(await awaitingOf(tx, e, n, inVersion.table, versionOp, at)),
             };
   const entry: ReadEntry = {
     ...base,
@@ -1038,7 +1046,17 @@ async function flaggedOf(
   };
 }
 
-async function conflictOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versionOp: number) {
+/** The slot and the version an item is read in. */
+type At = { readonly slot: string; readonly sv: number };
+
+async function conflictOf(
+  tx: ReadTx,
+  e: ItemEntries,
+  n: N,
+  table: Table,
+  versionOp: number,
+  at: At,
+) {
   const candidates = candidatesOut(e, n);
   const impacts = candidates.flatMap((c) => {
     const event = e.candidates.get(c.index)?.["event"] as number;
@@ -1093,6 +1111,15 @@ async function conflictOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
   // writes back: with the mark, the two may differ.
   const base = await sideOf(tx, e, n, table, e.mergeBase, { withheld: true });
   const partial = partialOf(base);
+  // What `take_previous` does not write back: fields the writes since gave, dropped by a switch.
+  const dropped = await droppedFieldsOf(tx, {
+    ...at,
+    table: e.table as string,
+    row: e.row as string,
+    from: e.mergeBase + 1,
+    to: versionOp,
+    ...(n.isState ? { within: e.scope } : {}),
+  });
   const previous =
     base.kind === "state"
       ? {
@@ -1113,11 +1140,19 @@ async function conflictOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
     ...(e.relatedItem !== undefined ? { related_item: e.relatedItem } : {}),
     previous,
     reverted_by_previous: revertedOut(e, n, e.impact),
+    ...(dropped.length > 0 ? { dropped_fields: dropped } : {}),
     ...(impacts.length > 0 ? { candidate_impact: Object.fromEntries(impacts) } : {}),
   };
 }
 
-async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versionOp: number) {
+async function awaitingOf(
+  tx: ReadTx,
+  e: ItemEntries,
+  n: N,
+  table: Table,
+  versionOp: number,
+  at: At,
+) {
   // The write that proposed it: its operation, actor, intent, and a revert's target.
   const origin = e.originEvent as number;
   const op = e.opOfEvent.get(origin) ?? origin;
@@ -1139,6 +1174,16 @@ async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
     rv.rows[0] === undefined
       ? undefined
       : (JSON.parse(rv.rows[0].body) as { undo_op: number; include_later: boolean });
+  const dropped =
+    revert === undefined
+      ? []
+      : await droppedFieldsOf(tx, {
+          ...at,
+          table: e.table as string,
+          row: e.row as string,
+          from: revert.undo_op,
+          to: revert.undo_op,
+        });
   return {
     proposal: {
       seq: op,
@@ -1149,6 +1194,7 @@ async function awaitingOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
             revert: {
               undo: revert.undo_op,
               ...(revert.include_later ? { include_later: true } : {}),
+              ...(dropped.length > 0 ? { dropped_fields: dropped } : {}),
             },
           }
         : proposalOut(e, n)),

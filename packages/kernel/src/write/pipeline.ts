@@ -93,6 +93,7 @@ import {
 import { type EffectSlot, type NewEvent, readEvents, readTail } from "../log/index.ts";
 import {
   contentBlocks,
+  droppedFieldNames,
   type ItemContents,
   openItemsOn,
   PENDING_DELETION_TARGET,
@@ -996,6 +997,8 @@ export interface FailedAt {
   readonly table: CompiledBaseTable;
   /** The row or entity judged (`revoked` names it). */
   readonly id: string;
+  /** The names of the row's fields a schema switch dropped, by ID (`undo_target` names them). */
+  readonly dropped?: ReadonlyMap<string, string>;
 }
 
 /** A judgement's failure as the contract's error (04-contract-types §9). */
@@ -1006,7 +1009,13 @@ export function judgeFailure(e: JudgeError, at: FailedAt): WriteError {
       // `param` in the detail: the op's parameter it names; `field`: the field of `set` it names
       // (`no_value_now`), by its name. A decision's write has no ops: the field is given by name
       // instead. Never by its ID: a field not found is left out.
-      const { param: given, field, ...rest } = e.detail as { param?: unknown; field?: unknown };
+      const {
+        param: given,
+        field,
+        dropped,
+        ...rest
+      } = e.detail as { param?: unknown; field?: unknown; dropped?: readonly string[] };
+      const gone = (dropped ?? []).flatMap((x) => at.dropped?.get(x) ?? []).sort();
       const name =
         typeof field === "string" ? at.table.fields.find((x) => x.id === field)?.name : undefined;
       const sub =
@@ -1015,6 +1024,7 @@ export function judgeFailure(e: JudgeError, at: FailedAt): WriteError {
       return new WriteError("invalid_argument", e.message, {
         ...(where !== undefined ? { param: where } : {}),
         ...(param === undefined && name !== undefined ? { field: name } : {}),
+        ...(gone.length > 0 ? { dropped_fields: gone } : {}),
         ...rest,
       });
     }
@@ -3331,12 +3341,23 @@ async function writeIn(
               ...(o.undo?.includeLater ? { includeLater: true } : {}),
               ...(ack ? { acknowledge: true } : {}),
             };
+    const gone = o.kind === "undo" ? work.state.goneFields() : [];
+    const dropped =
+      gone.length > 0
+        ? await droppedFieldNames(tx, slot.slot, o.table, slot.sv, gone)
+        : new Map<string, string>();
     const judgeNow = (x: JudgeInput) => {
       try {
         return judgeOp(work.state, x);
       } catch (e) {
         if (e instanceof JudgeError) {
-          throw judgeFailure(e, { index: o.index, slot: slot.name, table: tableOf(o.table), id });
+          throw judgeFailure(e, {
+            index: o.index,
+            slot: slot.name,
+            table: tableOf(o.table),
+            id,
+            dropped,
+          });
         }
         throw e;
       }

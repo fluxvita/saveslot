@@ -31,6 +31,7 @@ import {
   judgeRevertOf,
   judgeTakePrevious,
   judgeUndo,
+  onFieldsNow,
   type RevertOutcome,
   undoEntries,
 } from "./revert.ts";
@@ -199,7 +200,10 @@ export function judgeOp(
     // step 4; 09 §5.8).
     const u = awaitingUndo(state, input.target) as RevertRecord;
     const before = u.revert.before as number;
-    const entries = undoEntries(state, before, u.includeLater === true, input.op, input.index);
+    const entries = onFieldsNow(
+      state,
+      undoEntries(state, before, u.includeLater === true, input.op, input.index),
+    );
     const out = judgeRevertOf(state, input, entries, { before }, null, false);
     judgement = {
       ...quiet,

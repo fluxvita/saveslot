@@ -244,6 +244,14 @@ function sideOf(x: R): Part[] {
   return namedValues(x["values"]);
 }
 
+/** The fields a revert does not write back, dropped from the schema since (`dropped_fields`). */
+export function droppedLines(x: R, what: Part[]): Line[] {
+  const fields = arr(x["dropped_fields"]);
+  return fields.length === 0
+    ? []
+    : [t`${what}: ${join(fields.map(fieldOf), t`, `)} (dropped from the schema since)`];
+}
+
 /** `saveslot pending show <pi_…>` (06 §5.1). */
 export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
   const x = r as unknown as R;
@@ -263,6 +271,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     out.push(
       t`  proposed: ${codeOf(p["intent"], INTENTS)} ${what}${period} (${op(p["seq"])}, ${actorOf(p["actor"])})`,
     );
+    out.push(...droppedLines(obj(p["revert"]), t`  would not write back`));
     const current = obj(x["current"]);
     out.push(t`  in effect now: ${sideOf(current)}${sideDeleted(current)}`);
     const impact = impactOf(x["impact"], false);
@@ -299,6 +308,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     if (reverted.length > 0) {
       out.push(t`  take_previous would undo: ${join(reverted.map(revertedWrite), t`; `)}`);
     }
+    out.push(...droppedLines(x, t`  take_previous would not write back`));
   }
   if (type === "flagged") {
     out.push(
@@ -507,6 +517,7 @@ export function resolveResult(r: ResolveResult): Line[] {
   if (reverted.length > 0) {
     out.push(t`  undid: ${join(reverted.map(revertedWrite), t`; `)}`);
   }
+  out.push(...droppedLines(x, t`  not written back`));
   // A schema decision: the version switched to, and the slot's new name when it was renamed.
   if (isObj(x["schema"])) {
     const sc = obj(x["schema"]);

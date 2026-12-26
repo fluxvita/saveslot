@@ -549,7 +549,7 @@ export class RowState {
   }
 
   /** Fields the row has items on that the table no longer has (a schema switch dropped them). */
-  private goneFields(): readonly FieldId[] {
+  goneFields(): readonly FieldId[] {
     if (this.gone !== undefined) return this.gone;
     const own = new Set<string>(this.table.fields);
     this.gone = [

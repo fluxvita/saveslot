@@ -1855,6 +1855,44 @@ describe("a period open at the start (09 §1.2: a whole revoke undone)", () => {
   });
 });
 
+describe("the fields a revert does not write back, dropped from the schema since", () => {
+  const item = `pi_${"3".repeat(16)}`;
+
+  it("an undo's receipt, and the refusal of one with no other field, name them", () => {
+    const text = renderResult("record_undo", {
+      status: "saved",
+      sv: 2,
+      seq: 16,
+      ops: [
+        {
+          target: { table: "ledger.runs", row: `r_${"4".repeat(26)}` },
+          intent: "update",
+          ver: "v16.0",
+          fields: { note: { result: "applied", after: "easy" } },
+          undo: { of: 13, skipped_superseded: [], dropped_fields: ["distance", "shoes"] },
+        },
+      ],
+      derived: [],
+      derived_total: 0,
+      pending: [],
+      superseded: [],
+    });
+    expect(text).toContain("not written back: distance, shoes (dropped from the schema since)");
+  });
+
+  it("a take_previous names them", () => {
+    const text = renderResult("pending_resolve", {
+      id: item,
+      type: "conflict",
+      decision: "take_previous",
+      item_ver: `iv_${"3".repeat(16)}.16.0`,
+      status: "resolved",
+      dropped_fields: ["distance"],
+    });
+    expect(text).toContain("Not written back: distance (dropped from the schema since)");
+  });
+});
+
 describe("a read's column names (05 §6 record_read)", () => {
   const q = sample("query");
   const rows = q.result["rows"] as R[];

@@ -324,6 +324,13 @@ export function describeError(
         t`  held by ${entities.flatMap((x, i) => (i === 0 ? idOf(x) : t`, ${idOf(x)}`))}: name the one meant by its ID instead; to have one again, revoke the other by its ID, through an Agent or with saveslot record write (intent revoke, entity)`,
       );
     }
+    // An undo of a write whose changes were all on fields dropped since: which.
+    const gone = Object.hasOwn(e.body, "dropped_fields") ? e.body["dropped_fields"] : undefined;
+    if (Array.isArray(gone) && gone.length > 0) {
+      lines.push(
+        t`  dropped from the schema since, so not written back: ${gone.flatMap((f, i) => (i === 0 ? untrusted(String(f)) : t`, ${untrusted(String(f))}`))}`,
+      );
+    }
     // The candidates to name with --candidate.
     const choices = Object.hasOwn(e.body, "candidate_choices")
       ? e.body["candidate_choices"]
