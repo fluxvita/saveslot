@@ -14,7 +14,8 @@
 // The values of a row `query` and `history --as-of` read are one part, `cells` (06 §6.4, as
 // 05-surfaces «Per-row boundary»): tagged, one boundary for the row, each value written as `--json`
 // writes it, ` | ` between them, and a line of column names that only the tagged output has;
-// otherwise the fields and their values as every other value is written.
+// otherwise the fields and their values as every other value is written. A row with a value left
+// out has a `cells` part for each run of values next to each other, in an `either`.
 
 import { VIEWER_LINK, VIEWER_PATH } from "@fluxvita/saveslot-client";
 import type { Static } from "../texts.ts";
@@ -40,6 +41,11 @@ export type Part = (
   | { readonly kind: "untrusted"; readonly text: string }
   | { readonly kind: "cells"; readonly text: string; readonly otherwise: readonly Part[] }
   | { readonly kind: "taggedOnly"; readonly text: "" }
+  | {
+      readonly kind: "either";
+      readonly tagged: readonly Part[];
+      readonly otherwise: readonly Part[];
+    }
 ) & { readonly [madeHere]: true };
 export type Line = readonly Part[];
 
@@ -72,7 +78,8 @@ function cellValue(v: unknown): unknown {
 }
 
 /**
- * The values of one read row (06 §6.4; 05-surfaces «Per-row boundary»): tagged, one boundary,
+ * The values of one read row, or those next to each other when it leaves a field out (06 §6.4;
+ * 05-surfaces «Per-row boundary»): tagged, one boundary,
  * each value as `--json` writes it (the escape set as `\uXXXX`, so nothing in a value can make a
  * cell, a row or a tag), ` | ` between them; written as `otherwise` in every other mode.
  */
@@ -82,6 +89,13 @@ export const cells = (values: readonly unknown[], otherwise: readonly Part[]): P
     text: values.map((v) => jsonText(cellValue(v))).join(" | "),
     otherwise: [...otherwise],
   }) as unknown as Part;
+
+/**
+ * Parts the tagged output writes one way and every other mode another: a row's values under the
+ * read's columns, some of them not given (tagged), and the same by their fields (otherwise).
+ */
+export const either = (tagged: readonly Part[], otherwise: readonly Part[]): Part =>
+  ({ kind: "either", tagged: [...tagged], otherwise: [...otherwise] }) as unknown as Part;
 
 /** A line only the tagged output has (the names of the columns of a row's cells). */
 export const taggedOnly = (line: Line): Part[] => [
@@ -265,9 +279,11 @@ export function render(
   const lines = given
     .filter((line) => tagged || !line.some((p) => p.kind === "taggedOnly"))
     .map((line) =>
-      line.flatMap((p) =>
-        p.kind === "taggedOnly" ? [] : p.kind === "cells" && !tagged ? p.otherwise : [p],
-      ),
+      line
+        .flatMap((p) => (p.kind === "either" ? (tagged ? p.tagged : p.otherwise) : [p]))
+        .flatMap((p) =>
+          p.kind === "taggedOnly" ? [] : p.kind === "cells" && !tagged ? p.otherwise : [p],
+        ),
     );
   const escaped = new Map<Part, string>();
   for (const line of lines) {
