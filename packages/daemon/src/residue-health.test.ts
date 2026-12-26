@@ -124,6 +124,22 @@ describe("the runner's last clean-up not done, as /health gives it", () => {
     ).toEqual(LOCK);
   });
 
+  it.each(["disk_full", "rewrite_cut_off"] as const)("%s: the step it ended", (why) => {
+    const at = "2026-12-05T08:00:00.000Z";
+    const nextAt = "2026-12-06T08:00:00.000Z";
+    expect(
+      residueHealth({
+        fromSeq: 42,
+        upTo: 45,
+        why,
+        step: "rewrite",
+        at,
+        nextAt,
+        delayMs: 86_400_000,
+      }),
+    ).toEqual({ from: 42, why, at, next_at: nextAt, step: "rewrite" });
+  });
+
   it("not done for a missing grant: what is missing, no next try", () => {
     expect(
       residueHealth({
