@@ -73,7 +73,7 @@ import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/repl
 import { overlay } from "../judge/restate.ts";
 import { endGivers, gapGivers } from "../judge/results.ts";
 import { undoEntries, withWriteBackSources } from "../judge/revert.ts";
-import type { RowState } from "../judge/state.ts";
+import { EVERYTHING, type RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { withOwnEnds } from "../judge/write.ts";
 import { readTail } from "../log/log.ts";
@@ -1397,8 +1397,47 @@ export interface PreviewRow {
       readonly values: Readonly<Record<string, FieldValue>> | null;
     })[];
   };
+  /**
+   * State tables: the stretches that had a value before the deletion and have none after, with
+   * why (04-contract-types §4.7 `DeletionRowResult.gaps_opened`).
+   */
+  readonly gaps_opened?: readonly (Interval & { readonly cause: GapCause })[];
   /** Each required field: the writes (their `write.base` seq) still giving it. */
   readonly basis?: Readonly<Record<string, readonly Seq[]>>;
+}
+
+type GapCause = "required_field_removed" | "revocation_extended";
+
+/**
+ * The stretches of a state entity that have a value before the deletion and none after it, worked
+ * out in the preview and the receipt, never stored (03-deletion «What the preview and the receipt
+ * must state»). Each is listed once: within a revoke after the deletion (a field that decides "has
+ * a value" is a revoke's hole there: the revoke's end moved past it) it is `revocation_extended`,
+ * otherwise `required_field_removed`. Contiguous pieces of one cause are one stretch.
+ */
+function gapsOpened(
+  before: RowState,
+  after: RowState,
+): { readonly from: string | null; readonly to: string | null; readonly cause: GapCause }[] {
+  const out: { from: string | null; to: string | null; cause: GapCause }[] = [];
+  const pieces = after.pieces([
+    ...before.items.map((i) => i.valid),
+    ...after.items.map((i) => i.valid),
+  ]);
+  const deciding = after.decidingFields();
+  for (const s of pieces) {
+    if (!before.hasValue(s, EVERYTHING) || after.hasValue(s, EVERYTHING)) continue;
+    const cause: GapCause = deciding.some((f) => after.fieldState(f, s, EVERYTHING).kind === "hole")
+      ? "revocation_extended"
+      : "required_field_removed";
+    const last = out[out.length - 1];
+    if (last !== undefined && last.cause === cause && last.to !== null && last.to === s.from) {
+      last.to = s.to;
+    } else {
+      out.push({ from: s.from, to: s.to, cause });
+    }
+  }
+  return out;
 }
 
 /** The preview's rows: each listed row's outcome, what it is after, and what it rests on. */
@@ -1479,6 +1518,14 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
         spans.push({ ...intervalOut({ from, to }, byDate), values });
       }
       after = { spans };
+      const gaps = gapsOpened(r.result.before, state).map((g) => ({
+        ...intervalOut({ from: g.from, to: g.to }, byDate),
+        cause: g.cause,
+      }));
+      if (gaps.length > 0) {
+        out.push({ target, result: outcome, after, gaps_opened: gaps, basis });
+        continue;
+      }
     }
     out.push({ target, result: outcome, after, basis });
   }
