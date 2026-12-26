@@ -730,12 +730,13 @@ async function restatedFollowed(
         const key = `${r.event}/${r.target}/${r.k}`;
         if (met.has(key)) return false;
         met.add(key);
-        if (deleted.has(`${r.event}/${r.target}`) || restated.has(key)) return true;
+        const gone = deleted.has(`${r.event}/${r.target}`) || restated.has(key);
         const item = row.items.find(
           (y) => y.event === r.event && y.target === r.target && y.k === r.k,
         );
         return (
-          item?.valid.some((s) => s.from === day || s.to === day) === true && item.deps.some(walk)
+          item?.valid.some((s) => s.from === day || s.to === day) === true &&
+          (gone || item.deps.some(walk))
         );
       };
       return (b.deps ?? []).map(at).some(walk);
