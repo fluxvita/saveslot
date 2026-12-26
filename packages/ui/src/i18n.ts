@@ -126,7 +126,13 @@ export interface UiStrings {
   untitled: string;
   otherN: (n: number) => string;
   targetPrefix: (val: string) => string;
-  goalOver: (pct: number) => string;
+  /** By how much a ceiling is passed: the amount, with its unit. */
+  goalOver: (amount: string) => string;
+  /** How much is left to come down. */
+  goalLeft: (amount: string) => string;
+  goalReached: string;
+  /** A difference of two percentages. */
+  percentagePoints: (n: string) => string;
   showingFirstTruncated: (n: number) => string;
   totalItems: (n: number) => string;
   swipeColsHint: (n: number) => string;
@@ -223,7 +229,10 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     untitled: "未命名",
     otherN: (n) => `其他（${n} 项）`,
     targetPrefix: (val) => `目标 ${val}`,
-    goalOver: (pct) => `超出 ${pct}%`,
+    goalOver: (amount) => `超出 ${amount}`,
+    goalLeft: (amount) => `还差 ${amount}`,
+    goalReached: "已达成",
+    percentagePoints: (n) => `${n} 个百分点`,
     showingFirstTruncated: (n) => `仅显示前 ${n} 项（已截断）`,
     totalItems: (n) => `共 ${n} 项`,
     swipeColsHint: (n) => ` · 左右滑动查看全部 ${n} 列`,
@@ -326,7 +335,10 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     untitled: "Untitled",
     otherN: (n) => `Other (${n})`,
     targetPrefix: (val) => `Target ${val}`,
-    goalOver: (pct) => `Over ${pct}%`,
+    goalOver: (amount) => `Over by ${amount}`,
+    goalLeft: (amount) => `${amount} to go`,
+    goalReached: "Reached",
+    percentagePoints: (n) => (n === "1" ? "1 percentage point" : `${n} percentage points`),
     showingFirstTruncated: (n) => `Showing first ${n} (truncated)`,
     totalItems: (n) => (n === 1 ? "1 item" : `${n} items`),
     swipeColsHint: (n) => ` · Swipe for all ${n} columns`,
@@ -712,6 +724,27 @@ export const instantHover = (
   locale: ViewerLocale,
 ): string | undefined =>
   isInstantValue(val, col) ? formatInstantFull(val, locale, col?.timeZone) : undefined;
+
+/**
+ * The difference of two values of a column, above 0, with the column's unit. Of percentages it is in
+ * percentage points, not to be read as a share; one that would round to 0 is written in full.
+ */
+export function formatDifference(
+  amount: string,
+  col: ShownColumn | undefined,
+  locale: ViewerLocale,
+): string {
+  const { unit, ...plain } = col ?? { name: "", type: "decimal" as const };
+  const say = (text: string) => (/[1-9]/.test(text) ? text : undefined);
+  if (unit === "%")
+    return getStrings(locale).percentagePoints(
+      say(formatValue(amount, plain, { locale })) ?? amount,
+    );
+  return (
+    say(formatValue(amount, col ?? plain, { locale })) ??
+    (unit === "CNY" ? `¥${amount}` : unit === undefined ? amount : `${amount} ${unit}`)
+  );
+}
 
 /** Splits a KPI value into main display text + optional muted unit suffix. */
 export function formatValueParts(

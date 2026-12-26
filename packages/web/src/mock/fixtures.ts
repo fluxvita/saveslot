@@ -148,6 +148,7 @@ const spending: MockArtifact = {
         current_column: "spent",
         target_column: "limit_amount",
         polarity_column: "polarity",
+        start_column: "began_at",
       },
       {
         id: "recent_table",
@@ -238,11 +239,13 @@ const spending: MockArtifact = {
           { name: "spent", type: "decimal", unit: "CNY" },
           { name: "limit_amount", type: "decimal", unit: "CNY" },
           { name: "polarity", type: "text" },
+          { name: "began_at", type: "decimal", unit: "CNY" },
         ],
         rows: [
-          ["Dining", "394.00", "350.00", "down_good"],
-          ["Groceries", "680.50", "900.00", "down_good"],
-          ["Transport", "220.00", "300.00", "down_good"],
+          ["Dining", "394.00", "350.00", "down_good", null],
+          ["Groceries", "680.50", "900.00", "down_good", null],
+          ["Transport", "220.00", "300.00", "down_good", null],
+          ["Card balance", "2600.00", "500.00", "down_to", "5000.00"],
         ],
       },
       recent: {

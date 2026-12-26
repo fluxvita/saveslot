@@ -129,6 +129,29 @@ describe("checkBindings", () => {
     ]);
   });
 
+  it("the start of a goal: a number, in the unit of the current value", () => {
+    const goals = {
+      ...spec,
+      blocks: spec.blocks.map((b) => (b.type === "goals" ? { ...b, start_column: "began" } : b)),
+    } as typeof spec;
+    const found = (type: string, unit?: string) => {
+      const r = ok();
+      r.set("goals", {
+        columns: [
+          col("name", "text"),
+          col("spent", "quantity", "kg"),
+          col("cap", "quantity", "kg"),
+          unit === undefined ? col("began", type) : col("began", type, unit),
+        ],
+        rows: [],
+      });
+      return checkBindings(goals, r).map((d) => [d.path, d.code]);
+    };
+    expect(found("quantity", "kg")).toEqual([]);
+    expect(found("quantity", "lb")).toEqual([["/blocks/2/start_column", "binding_type_mismatch"]]);
+    expect(found("text")).toEqual([["/blocks/2/start_column", "binding_type_mismatch"]]);
+  });
+
   it("a scalar query of several rows: binding_shape at the block's query and at a body referring to it", () => {
     const r = ok();
     r.set("summary", {
