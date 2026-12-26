@@ -835,6 +835,7 @@ Example: recording a weight, with the date left at its default and `source` a fi
   - `set`: the fields of this part that change, with their values. `noop`: the names of the fields of this part that are no-ops, without values. At least one of the two is not empty, and a field cannot be in both.
 - **How many parts are stored**: a part with no field that changes is not stored; when nothing in the whole op changes, the person's part is still stored.
 - **The provenance of a field** is the part it belongs to. The literal match is always `na`; the level does not depend on it ([`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md), "Source level").
+- **The interval on a state table**: a write made on a page gives no start or end, so its `write.base` has no `valid_sources` (§5.7): deleting one part leaves the values and the interval of the other.
 - **The events of one operation have to agree**. For what the table calls invalid, `apply` stops with an invalid event and an import is refused:
 
 | Case | |

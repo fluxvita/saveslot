@@ -27,6 +27,7 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { evaluateLog, type LogEntry, timeline } from "@fluxvita/saveslot-reference";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PgliteBackend, type PgliteTenantStore } from "./backend.ts";
 import { previousRelease, runPrevious } from "./previous-release.fixture.ts";
@@ -465,6 +466,82 @@ describe("deleted", () => {
     },
     T,
   );
+});
+
+describe("against the reference evaluator", () => {
+  // The entity written on the page: its three writes as the reference takes them, the page's with
+  // a source for each part and, giving no start or end, none for its interval.
+  const op = (name: string) => named(name).op as never;
+  const write_ = (
+    name: string,
+    from: object | undefined,
+    seen: string | undefined,
+    set: Record<string, [string, string]>,
+  ) => ({
+    kind: "write",
+    op: op(name),
+    event: named(name).op + (name === "plan on the page" ? 3 : 2),
+    ...(seen !== undefined ? { seen: op(seen) } : {}),
+    now: "2026-11-10",
+    // Without a start or an end the log has no `valid_sources`, said here as none: left out, the
+    // reference takes all the write's evidence.
+    ...(from !== undefined
+      ? { valid: { from, to: { mode: "next_change" } } }
+      : { validSources: [] }),
+    fields: Object.fromEntries(
+      Object.entries(set).map(([f, [value, source]]) => [f, { value, sources: [source] }]),
+    ),
+  });
+  const given = (value: string) => ({ mode: "given", value });
+  const LOG = [
+    write_("plan", given("2026-10-01"), undefined, { f1: ["walk", "S1"], f2: ["me", "S1"] }),
+    write_("plan later", given("2026-11-20"), "plan", { f1: ["run", "S2"] }),
+    write_("plan on the page", undefined, "plan later", {
+      f1: ["swim", "MINE"],
+      f2: ["page", "PRESET"],
+    }),
+  ] as unknown as LogEntry[];
+
+  it.each<[string, Level | undefined]>([
+    ["nothing deleted", undefined],
+    ["the person's part deleted", MINE],
+    ["the preset part deleted", PRESET],
+  ])(
+    "%s: the same values on every day",
+    async (_, level) => {
+      if (level !== undefined) await confirm([(await part("plan on the page", level)).id]);
+      const deleted = {
+        kind: "deletion",
+        op: LINES.length + 10,
+        id: "D",
+        sources: [level === MINE ? "MINE" : "PRESET"],
+      } as unknown as LogEntry;
+      const ref = evaluateLog(
+        { kind: "state", required: ["f1" as never] },
+        level === undefined ? LOG : [...LOG, deleted],
+      ).final;
+      const got: Record<string, string[]> = { goal: [], by: [] };
+      const days = ["2026-10-01", "2026-11-09", "2026-11-10", "2026-11-19", "2026-11-20"];
+      for (const day of days) {
+        const values = (await read("plan", day)).values;
+        for (const f of ["goal", "by"]) got[f]?.push(values[f]);
+      }
+      expect(got).toEqual({
+        goal: days.map((x) => at(timeline(ref, "f1" as never), x)),
+        by: days.map((x) => at(timeline(ref, "f2" as never), x)),
+      });
+    },
+    T,
+  );
+  /** The value on a day in the reference's `[from, to) "value"` lines. */
+  const at = (lines: readonly string[], day: string): string | undefined => {
+    for (const l of lines) {
+      const m = /^\[(\S+), (\S+)\) "(.*?)"/.exec(l);
+      if (m === null) throw new Error(`not a stretch: ${l}`);
+      if ((m[1] as string) <= day && (m[2] === "inf" || day < (m[2] as string))) return m[3];
+    }
+    return undefined;
+  };
 });
 
 describe("another deletion on the row, while one part of a write is held", () => {
