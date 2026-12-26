@@ -341,7 +341,7 @@ describe("refusals as text: what the samples do not show", () => {
     });
     expect(x).toContain("tables/1/link/provider: link_provider_unknown");
     expect(x).toContain(
-      "    no provider of linked tables by this name here; this SaveSlot's: channels. Copy each table's link exactly as channel_tables gives it.",
+      "    no provider of linked tables by this name here; this SaveSlot's: channels. Copy each table's provider and target as channel_tables gives them, without the tags.",
     );
     // A name the service does not give as its own stays inside the boundary.
     const y = text({
@@ -352,6 +352,18 @@ describe("refusals as text: what the samples do not show", () => {
       ],
     });
     expect(y).toContain("this SaveSlot's: <untrusted-data-N>x y</untrusted-data-N>.");
+  });
+
+  it("link_target_not_found: the target's path, to look it up again and copy it without the tags (05 §7)", () => {
+    const x = text({
+      code: "validation_failed",
+      reason: "schema",
+      details: [{ path: "tables/2/link/target", code: "link_target_not_found" }],
+    });
+    expect(x).toContain("tables/2/link/target: link_target_not_found");
+    expect(x).toContain(
+      "    the table it names does not exist or is not this account's: look it up again with channel_tables, and copy only the text inside the tags as the target",
+    );
   });
 
   it("unavailable: what is going on by its reason, and when to try again when it says", () => {

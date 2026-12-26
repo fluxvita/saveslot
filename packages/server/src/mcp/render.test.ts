@@ -852,10 +852,13 @@ describe("what 05 §6 asks for", () => {
     const tables = text("channels_tables");
     expect(tables).toMatch(
       new RegExp(
-        `^${B}sleep${E} · link {"provider": "channels", "target": "${B}watch/sleep${E}"} · event table on ${B}start_at${E} · structure version ${B}2${E}$`,
+        `^${B}sleep${E} · link: provider channels, target ${B}watch/sleep${E} · event table on ${B}start_at${E} · structure version ${B}2${E}$`,
         "m",
       ),
     );
+    // No boundary tag inside quotes, nor any JSON for a target to be copied out of with its tags.
+    expect(tables).not.toMatch(/"<untrusted-data-|<\/untrusted-data-[0-9a-f]{16}>"/);
+    expect(tables).not.toContain('"target"');
     // Without a ready-made link (none given), the target alone.
     const bare = renderResult("channel_tables", {
       channel: "ch_watch",
@@ -875,6 +878,15 @@ describe("what 05 §6 asks for", () => {
     expect(tables).toMatch(
       new RegExp(
         `^  already linked as health.sleep at structure version ${B}1${E}; the channel's is newer: to take it, write "refresh": true in its link in a draft$`,
+        "m",
+      ),
+    );
+    // To a credential with slot_change, the tool that takes the draft is named.
+    const s = ALL["channels_tables"];
+    if (s === undefined) throw new Error("channels_tables");
+    expect(renderResult(s.tool, s.result, new Date(), { scoped: false, schema: true })).toMatch(
+      new RegExp(
+        `^  already linked as health.sleep at structure version ${B}1${E}; the channel's is newer: to take it, write "refresh": true in its link and submit the document with slot_change$`,
         "m",
       ),
     );
