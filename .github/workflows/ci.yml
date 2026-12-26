@@ -22,11 +22,13 @@
 #                      tests on the host's fsync (SAVESLOT_TEST_DURABILITY,
 #                      packages/test-backend/src/index.fixture.ts). By hand with the input
 #                      `postgres_only`: test-postgres alone, for a pull request's head, whose own run
-#                      has the rest. GitHub counts a skipped required check as passed, and a run by
-#                      hand reports on the same commit as the pull request's: so only jobs with a
-#                      matrix are left out (skipped, they report under their name as written,
-#                      `${{ matrix.node }}` and all, which is no required check's) and check-browser,
-#                      not required. age-interop, required and without a matrix, still runs.
+#                      has the rest. A run by hand reports on the same commit as the pull request's.
+#                      Which of two results of one name counts for the merge is not known for sure
+#                      (#1736), and the pull request shows only its own run's. So by hand no job has
+#                      the name of a required check, "(by hand)" at its end, run or skipped: neither
+#                      a skip nor a cancellation there can stand for a check here. On a pull
+#                      request's head start only `postgres_only` all the same: the rest repeats what
+#                      its own run has.
 #
 # The property soak is not here: it is a search, not a gate, so it runs in a workflow of its own
 # (soak.yml) on a schedule and by hand, and its failures open issues rather than turn this badge
@@ -108,6 +110,7 @@ env:
 jobs:
   # The request title is a Conventional Commit: it becomes the squash commit's subject.
   title:
+    name: title${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
     if: github.event_name == 'pull_request'
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-title
@@ -123,6 +126,7 @@ jobs:
 
   # Every commit in a pull request is signed off by its author (DCO).
   dco:
+    name: dco${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
     if: github.event_name == 'pull_request'
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-dco
@@ -165,6 +169,7 @@ jobs:
   # messages or title (the list is the secret SAVESLOT_FORBIDDEN_TERMS_B64; output names terms by
   # index only); code and the spec cite spec sections, not ruling numbers.
   forbidden-terms:
+    name: forbidden-terms${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-forbidden-terms
@@ -188,6 +193,7 @@ jobs:
 
   # No secrets in the commits of a pull request, or anywhere in the history of a main line.
   secrets:
+    name: secrets${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-secrets
@@ -222,7 +228,7 @@ jobs:
   # only on a release branch, nightly, and by hand when asked for. Each job first prints the CPUs and the memory it can use
   # (`ci:resources`).
   check:
-    name: check-${{ matrix.part }} (Node ${{ matrix.node }})
+    name: check-${{ matrix.part }} (Node ${{ matrix.node }})${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
     if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-${{ matrix.part }}-${{ matrix.node }}
@@ -349,7 +355,7 @@ jobs:
   # The required check `check-prop (Node …)`, as `check-unit` below: it passes only when every
   # shard of test:prop passed, a shard failed, cancelled (as at its timeout) or skipped failing it.
   check-prop:
-    name: check-prop (Node ${{ matrix.node }})
+    name: check-prop (Node ${{ matrix.node }})${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
     needs: check-prop-shard
     if: always() && inputs.postgres_only != true
     concurrency:
@@ -374,7 +380,7 @@ jobs:
   # cancelled or skipped fails it. `needs` gives the shards' result as a whole, across the Node
   # versions: on a main line a shard failing on one Node fails both of these.
   check-unit:
-    name: check-unit (Node ${{ matrix.node }})
+    name: check-unit (Node ${{ matrix.node }})${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
     needs: check-unit-shard
     if: always() && inputs.postgres_only != true
     concurrency:
@@ -615,6 +621,8 @@ jobs:
   # proof, as the age repository's SIGSUM.md describes). On a pull request only when it changes the
   # code, the lockfile or this file; the job then passes without running the test.
   age-interop:
+    name: age-interop${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}
+    if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-age-interop
       cancel-in-progress: true
