@@ -4321,8 +4321,8 @@ const GRANTS: ReadonlySet<string> = new Set([
 /**
  * Each place's state of a deletion (05 §6 `deletion_apply`; 04-contract-types `DeletionState`):
  * the place, its state and since when, and as present when the next state is due, that it is
- * overdue, deferred to the next start, not managed by SaveSlot, and the grants the deployment
- * lacks to clean up in place. One function for an item's detail and a receipt (#1136 D1). Never
+ * overdue, deferred to the next start, not managed by SaveSlot, the grants the deployment lacks to
+ * clean up in place, and what is left where the tenant's own database is cleaned up. One function for an item's detail and a receipt (#1136 D1). Never
  * says that every backup was erased.
  */
 function deletionStates(x: unknown, nested: boolean): Line[] {
@@ -4335,16 +4335,20 @@ function deletionStates(x: unknown, nested: boolean): Line[] {
     const deferred = st["deferred_to_next_start"] === true ? t` · at the next start` : [];
     const managed = st["managed"] === false ? t` · not managed by SaveSlot` : [];
     const missing = arr(st["missing"]);
+    const partly = arr(st["left"]).includes("write_ahead_log");
+    const left = partly
+      ? t` · cleaned up in the tenant's own database files, not yet in the database server's write-ahead log, which the server overwrites itself in time (its log archives, standbys and backups may keep it longer)`
+      : [];
     const lacks =
       missing.length > 0
-        ? t` · cannot be cleaned up in place, missing ${join(
+        ? t` · cannot be ${partly ? t`wholly ` : []}cleaned up in place, missing ${join(
             missing.map((g) => [codeIn(g, GRANTS)]),
             t`, `,
           )}`
         : [];
     out.push([
       ...(nested ? t`    ` : t`  `),
-      ...t`${codeIn(st["place"], PLACES)}: ${codeIn(st["state"], PLACE_STATES)} since ${timeOf(st["since"])}${due}${overdue}${deferred}${managed}${lacks}`,
+      ...t`${codeIn(st["place"], PLACES)}: ${codeIn(st["state"], PLACE_STATES)} since ${timeOf(st["since"])}${due}${overdue}${deferred}${managed}${lacks}${left}`,
     ]);
   }
   return out;

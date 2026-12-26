@@ -24,6 +24,8 @@ import {
   RESIDUE_PURGED_KERNEL_TABLES,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
+  type ResidueGrant,
+  residueBackTo,
   residueStatus,
   runResidueCleanUp,
   SLOT_TOMBSTONE_RESIDUE_TABLES,
@@ -528,6 +530,156 @@ describe("the progress", () => {
       expect(await runResidueCleanUp(reopened.store, system(now()))).toMatchObject({
         outcome: "done",
       });
+    },
+    T,
+  );
+
+  /** The steps on the tenant's own database done, `lacks` missing on the instance. */
+  const databaseOnly = (lacks: { missing: readonly ResidueGrant[] }) => {
+    const o = opened(async (_real, _t, opts) => {
+      await opts?.onDatabaseDone?.();
+      if (lacks.missing.length === 0) return { ok: true };
+      expect(opts?.lacking).toEqual(lacks.missing);
+      throw new PurgePermissionError("the log is left", "grants", { missing: lacks.missing });
+    });
+    const store = new Proxy(o.store, {
+      get: (target, p) =>
+        p === "residueLacks" ? async () => lacks.missing : Reflect.get(target, p, target),
+    }) as TenantStore;
+    return { store, calls: o.calls };
+  };
+  const onDatabase = async () =>
+    (await rows("SELECT cursor FROM task_cursors WHERE task = 'residue_database'"))[0]?.["cursor"];
+  const LEFT = { why: "purge_permission", missing: ["pg_checkpoint"], left: ["write_ahead_log"] };
+
+  it(
+    "only the instance's steps missing a grant: those on the database done once, the progress not moved, not done again until a tombstone since; with the grant, the whole for all",
+    async () => {
+      const t1 = await tombstone(await slotId("ledger"), [
+        { seq: ledgerWrite, path: "fields/f1/0" },
+      ]);
+      const lacks = { missing: ["pg_checkpoint"] as readonly ResidueGrant[] };
+      const a = databaseOnly(lacks);
+      const first = { outcome: "not_done", ...LEFT, fromSeq: t1, upTo: t1, nextAt: null };
+      expect(await runResidueCleanUp(a.store, system(now()))).toMatchObject(first);
+      expect([await progress(), await onDatabase()]).toEqual([undefined, String(t1)]);
+      expect(await runResidueCleanUp(a.store, system(now()))).toMatchObject(first);
+      expect(a.calls).toHaveLength(1);
+      // Opened again: said again, nothing rewritten.
+      const b = databaseOnly(lacks);
+      expect(await runResidueCleanUp(b.store, system(now()))).toMatchObject(first);
+      expect(b.calls).toHaveLength(0);
+      // A tombstone since, on the same store object: only its tables.
+      const t2 = await tombstone(await slotId("other"), [{ seq: otherWrite, path: "fields/f1/0" }]);
+      expect(await runResidueCleanUp(b.store, system(now()))).toMatchObject({
+        ...first,
+        upTo: t2,
+      });
+      const ledger = await physicalOf("ledger");
+      expect(b.calls).toHaveLength(1);
+      expect(b.calls[0]?.filter((x) => ledger.includes(x))).toEqual([]);
+      expect(await onDatabase()).toBe(String(t2));
+      // The grant supplied: at the next opening the whole clean-up, for every tombstone.
+      const c = databaseOnly({ missing: [] });
+      expect(await runResidueCleanUp(c.store, system(now()))).toMatchObject({
+        outcome: "done",
+        upTo: t2,
+      });
+      expect(c.calls[0]).toEqual(expect.arrayContaining(ledger));
+      expect(await progress()).toBe(t2);
+    },
+    T,
+  );
+
+  it(
+    "a wait not come through, with a grant missing: its own reason, what is missing, tried again, how far the database is done not moved",
+    async () => {
+      await tombstone(await slotId("ledger"), [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const base = opened(async () => ({ ok: false, why: "lock_timeout", step: "rewrite" }));
+      const store = new Proxy(base.store, {
+        get: (target, p) =>
+          p === "residueLacks" ? async () => ["wal_recycle"] : Reflect.get(target, p, target),
+      }) as TenantStore;
+      const r = await runResidueCleanUp(store, system(now()));
+      expect(r).toMatchObject({
+        why: "lock_timeout",
+        step: "rewrite",
+        missing: ["wal_recycle"],
+        delayMs: RETRY_FIRST_MS,
+      });
+      expect(r).not.toHaveProperty("left");
+      expect(await onDatabase()).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "how far the database is done is compared as a number and never lowered by a run; moved back with the progress",
+    async () => {
+      const t1 = await tombstone(await slotId("ledger"), [
+        { seq: ledgerWrite, path: "fields/f1/0" },
+      ]);
+      expect(t1).toBeGreaterThan(9);
+      const set = (v: string) =>
+        s.store.write((tx) =>
+          tx.query(
+            `INSERT INTO task_cursors (task, cursor) VALUES ('residue_database', $1)
+             ON CONFLICT (task) DO UPDATE SET cursor = EXCLUDED.cursor`,
+            [v],
+          ),
+        );
+      await set("9");
+      const a = databaseOnly({ missing: ["pg_checkpoint"] });
+      await runResidueCleanUp(a.store, system(now()));
+      expect([a.calls.length, await onDatabase()]).toEqual([1, String(t1)]);
+      await set("1000");
+      const b = databaseOnly({ missing: [] });
+      expect(await runResidueCleanUp(b.store, system(now()))).toMatchObject({ outcome: "done" });
+      expect(await onDatabase()).toBe("1000");
+      await s.store.write((tx) => residueBackTo(tx, 9));
+      expect([await progress(), await onDatabase()]).toEqual([9, "9"]);
+      await s.store.write((tx) => residueBackTo(tx, 10));
+      expect([await progress(), await onDatabase()]).toEqual([9, "9"]);
+      const c = databaseOnly({ missing: ["pg_checkpoint"] });
+      expect(await runResidueCleanUp(c.store, system(now()))).toMatchObject(LEFT);
+      expect(c.calls).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "a full disk: tried again a day later; not before, for an opening or a tombstone since; in another process at once",
+    async () => {
+      const ledger = await slotId("ledger");
+      await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      const full = answering({ ok: false, why: "disk_full", step: "rewrite" });
+      const at = (h: number, m = 0) => new Date(Date.UTC(2026, 10, 21, h, m)).toISOString();
+      const first = await runResidueCleanUp(full.store, system(at(0)));
+      expect(first).toMatchObject({ why: "disk_full", step: "rewrite", nextAt: at(24) });
+      const before = residueStatus(full.store);
+      const t2 = await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
+      // Opened again in the same process, and on the same store object: nothing tried.
+      const again = answering({ ok: false, why: "snapshot_timeout", holders: [] });
+      for (const [store, given] of [
+        [again.store, before],
+        [full.store, undefined],
+      ] as const) {
+        const r = await runResidueCleanUp(store, system(at(23, 59)), {
+          ...(given !== undefined ? { before: given } : {}),
+        });
+        expect(r).toMatchObject({ why: "disk_full", upTo: t2, nextAt: at(24) });
+      }
+      expect([full.calls.length, again.calls.length]).toEqual([1, 0]);
+      // Another process knows nothing of it.
+      const other = answering({ ok: false, why: "snapshot_timeout", holders: [] });
+      await runResidueCleanUp(other.store, system(at(23, 59)));
+      expect(other.calls).toHaveLength(1);
+      // Its time come: tried; the back-off of another reason starts over.
+      expect(await runResidueCleanUp(again.store, system(at(24)))).toMatchObject({
+        why: "snapshot_timeout",
+        delayMs: RETRY_FIRST_MS,
+      });
+      expect(again.calls).toHaveLength(1);
     },
     T,
   );

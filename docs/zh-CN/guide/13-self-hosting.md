@@ -43,10 +43,9 @@ GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
 
 第二道只在 SaveSlot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过或挪过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。这样的 database 的备份要用能读这个 schema 的角色（第 5 节）。
 
-**删除之后的明文残留，还要四项授权。** 隐私删除到期后，SaveSlot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
+**删除之后的明文残留，还要两项授权和一项设置。** 隐私删除到期后，SaveSlot 要让数据库的文件里也搜不到被删的明文。用户的库是 SaveSlot 自己建的，清这个库里的表、索引与统计信息不用另外授权；清实例的预写日志，要这个角色多两项授权，实例还要关掉预写日志段的复用：
 
 ```sql
-GRANT pg_maintain TO saveslot;
 GRANT pg_checkpoint TO saveslot;
 -- 在维护库里执行（SAVESLOT_CELL_DATABASE_URL 指的那个库，默认 postgres）：saveslot 在那里为每个用户的库切换日志段。
 -- 它要连到用户的库所在的同一台 PostgreSQL：别经过按库名分到不同服务器的连接池。
@@ -56,7 +55,11 @@ ALTER SYSTEM SET wal_recycle = off;
 SELECT pg_reload_conf();
 ```
 
-缺任何一项，SaveSlot 就不做原地清理：被删的原文会留在库的文件和实例的预写日志里，直到你补齐授权之后的下一次清理。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项，不会报成清理成功。每一项对用户的库所在的实例给一次即可。`saveslot server start` 在维护库上把它们核一次，缺了就记一条 `residue_cleanup_unavailable`，写明缺哪几项，照常启动。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就清不了残留；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，SaveSlot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
+缺其中任何一项，SaveSlot 只清用户自己的库：被删的原文还留在实例的预写日志里，等实例自己回收并覆盖，或等你补齐授权之后的下一次清理；实例的日志归档、备库与备份可能留得更久。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项（`missing`）、还剩什么（`left`），不会报成清理成功。每一项对用户的库所在的实例给一次即可。`saveslot server start` 在维护库上把它们核一次，缺了就记一条 `residue_cleanup_unavailable`，写明缺哪几项，照常启动。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就只清到用户自己的库；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，SaveSlot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
+
+**用户的库如果归别的角色**（比如从别处恢复来的，或你手工建的），还要 `GRANT pg_maintain TO saveslot;`，不然连这个库也清不了，`missing` 里会列出 `pg_maintain`。
+
+**重写表要空闲空间。** 清理会把有过删除的表各重写一遍，要有约等于最大一张表连同索引的空闲空间；用到正在重写的表的请求，要等它写完。磁盘不够时这次不算，24 小时后再试（`disk_full`）；腾出空间后重启服务器，就马上再试。
 
 **原地清理要等还看得到被删行的都放手。** 每次重写之前，它要等到还看得到被删行的东西都不在了：别的会话的快照或事务、两阶段事务、复制槽。它读 `pg_stat_activity`、`pg_prepared_xacts`、`pg_replication_slots` 三个系统视图，它们默认对所有角色开放，不用另外授权（不需要 `pg_read_all_stats`）；不要收回它们的 `SELECT`，否则清理一直做不完。每次最多等一分钟，等不到就算这次没成、稍后再试，`saveslot doctor` 与 `saveslot status` 有一行提醒。下面几种情况会让它一直等不到：
 
@@ -64,7 +67,7 @@ SELECT pg_reload_conf();
 - 实例上的逻辑复制槽（比如给变更数据捕获用的）：它的消费者没跟上时，每个库的清理都要等它，不论槽属于哪个库。不用的槽要删掉。
 - **高可用备库**：备库通过物理复制槽连着主库、又开着 `hot_standby_feedback` 时，槽的 `xmin` 跟着备库上最旧的查询走，备库上的长查询会让主库的清理一直等不到。清理不排除这条槽：备库上的查询确实还看得到那些行，这时重写会把它们原样抄进新文件。办法是不让备库上的查询拖太久：给备库设 `statement_timeout` 与 `idle_in_transaction_session_timeout`，把长查询放到别处；或者关掉备库的 `hot_standby_feedback`，代价是备库上的查询可能因为和主库的清理冲突而被取消。用托管服务时，这些设置能不能改要看托管方。
 
-> 除了启动时那一次，每次打开一个用户的库时也核对这几项：那时缺授权，它的原地清理就被拒（`purge_permission`），写进服务日志，直到这个库下一次被打开才再试（[`../spec/02-architecture.md`](../spec/02-architecture.md) §7「物理删除按时执行」）。补齐授权后重启服务器。`saveslot doctor` 只检查本机模式，不报这一项。
+> 除了启动时那一次，每次打开一个用户的库时也核对这几项：那时缺授权，就只清这个库、不清预写日志，写进服务日志（`purge_permission`），直到这个库下一次被打开才做完整的一遍（[`../spec/02-architecture.md`](../spec/02-architecture.md) §7「物理删除按时执行」）。补齐授权后重启服务器。`saveslot doctor` 只检查本机模式，不报这一项。
 
 ## 2. 配置
 

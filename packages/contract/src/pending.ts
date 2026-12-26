@@ -342,6 +342,11 @@ export interface DeletionState {
    * until it is supplied. residue's due: the next try of a clean-up not done (overdue then).
    */
   missing?: Array<"pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle">;
+  /**
+   * residue: given once the tables, indexes and statistics of the tenant's own database are cleaned
+   * up; the places listed are not yet. Says nothing of copies elsewhere (archives, standbys, backups).
+   */
+  left?: Array<"write_ahead_log">;
 }
 
 /** 04-contract-types §4.8 `DeletionDetail`. */

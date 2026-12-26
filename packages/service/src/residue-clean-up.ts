@@ -12,6 +12,7 @@ import {
   type OpsContext,
   type PurgeHolder,
   type PurgeResidueResult,
+  type ResidueNotDone,
   residueStatus,
   runResidueCleanUp,
   type TenantStore,
@@ -40,16 +41,17 @@ export async function cleanUpResidue(o: {
   readonly tenant: string;
   readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
   readonly signal?: AbortSignal;
+  /** The tenant's last clean-up not done in this process, if it was (`runResidueCleanUp`). */
+  readonly before?: ResidueNotDone;
 }): Promise<PurgeResidueResult> {
-  // A refusal for want of a grant is kept on the store and answered again without the backend:
-  // logged the first time only, not at every call until the store is opened again.
-  const refusedBefore = residueStatus(o.store)?.why === "purge_permission";
-  const r = await runResidueCleanUp(
-    o.store,
-    o.ctx,
-    o.signal !== undefined ? { signal: o.signal } : {},
-  );
-  if (r.outcome === "not_done" && !(r.why === "purge_permission" && refusedBefore)) {
+  // An outcome kept, not a run of now, is answered again as it was: logged the first time only, not at
+  // every call until its time comes or the store is opened again.
+  const known = residueStatus(o.store) ?? o.before;
+  const r = await runResidueCleanUp(o.store, o.ctx, {
+    ...(o.signal !== undefined ? { signal: o.signal } : {}),
+    ...(o.before !== undefined ? { before: o.before } : {}),
+  });
+  if (r.outcome === "not_done" && r.at !== known?.at) {
     o.warn("residue_cleanup_not_done", {
       tenant: o.tenant,
       why: r.why,
@@ -60,6 +62,7 @@ export async function cleanUpResidue(o: {
       ...(r.sqlState !== undefined ? { sql_state: r.sqlState } : {}),
       ...(r.step !== undefined ? { step: r.step } : {}),
       ...(r.missing !== undefined ? { missing: r.missing.join(",") } : {}),
+      ...(r.left !== undefined ? { left: r.left.join(",") } : {}),
     });
   }
   return r;

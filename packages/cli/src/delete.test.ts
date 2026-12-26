@@ -905,6 +905,19 @@ describe("saveslot delete --source", () => {
     answers = [[200, detail]];
     const json = await cli(["deletion", "status", DELETION, "--json"]);
     expect(JSON.parse(json.out)).toEqual(detail);
+    // The tenant's own database cleaned up: what is left beside what is missing.
+    const residue = {
+      place: "residue",
+      state: "retained",
+      since: "2026-11-10T08:00:00.000Z",
+      missing: ["pg_checkpoint"],
+      left: ["write_ahead_log"],
+    };
+    answers = [[200, { ...detail, states: [residue] }]];
+    const partly = await cli(["deletion", "status", DELETION]);
+    expect(partly.out.split("\n")).toContain(
+      "    residue: retained since 2026-11-10T08:00:00.000Z · missing pg_checkpoint · cleaned up in the tenant's own database files, not yet in the database server's write-ahead log, which the server overwrites itself in time (its log archives, standbys and backups may keep it longer)",
+    );
   });
 
   it("deletion status: a place past its time says overdue, after when its next state was due", async () => {

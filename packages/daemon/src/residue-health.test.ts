@@ -47,6 +47,12 @@ describe("the residue clean-up not done", () => {
     expect(residueLine(LOCK)).toBe(
       "clean-up not done since tombstone 42 (lock_timeout, 2026-12-05T08:00:00.000Z); lock wait ran out at rewrite; tried again at 2026-12-05T08:01:00.000Z",
     );
+    expect(residueLine({ ...MISSING, missing: ["pg_checkpoint"], left: ["write_ahead_log"] })).toBe(
+      "clean-up not done since tombstone 42 (purge_permission, 2026-12-05T08:00:00.000Z); missing pg_checkpoint: not wholly done in place until supplied; the tenant's own database is cleaned up, the server's write-ahead log is not",
+    );
+    expect(residueLine({ ...LOCK, why: "disk_full" })).toBe(
+      "clean-up not done since tombstone 42 (disk_full, 2026-12-05T08:00:00.000Z); no room on the disk at rewrite; tried again at 2026-12-05T08:01:00.000Z",
+    );
     // A run that failed: no "not done", the service log named, and the next try.
     expect(residueLine(FAILED)).toBe(
       "clean-up failed since tombstone 42 (2026-12-05T08:00:00.000Z; residue_cleanup_failed in the service log); tried again at 2026-12-05T08:02:00.000Z",

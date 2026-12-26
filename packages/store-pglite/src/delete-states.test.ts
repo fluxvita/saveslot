@@ -201,6 +201,7 @@ describe("a deletion's states in its receipt", () => {
       });
       const store: TenantStore = Object.assign(Object.create(s.store) as TenantStore, {
         purgeResidue: () => purge(),
+        residueLacks: async () => [],
       });
       const system = (now: string) =>
         createOpsContext({

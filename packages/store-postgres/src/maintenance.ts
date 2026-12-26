@@ -26,20 +26,38 @@ class Turn {
   #busy = false;
   readonly #line: { go: () => void; timer?: ReturnType<typeof setTimeout> }[] = [];
 
-  /** Runs `fn` in its turn; with `waitMs`, refused by `refused()` if the turn is not had by then. */
-  async run<T>(fn: () => Promise<T>, waitMs?: number, refused?: () => Error): Promise<T> {
+  /**
+   * Runs `fn` in its turn; with `waitMs`, refused by `refused()` if the turn is not had by then, or
+   * by the time `signal` is aborted.
+   */
+  async run<T>(
+    fn: () => Promise<T>,
+    waitMs?: number,
+    refused?: () => unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     if (this.#busy || this.#line.length > 0) {
-      await new Promise<void>((go, refuse) => {
-        const waiter: { go: () => void; timer?: ReturnType<typeof setTimeout> } = { go };
-        if (waitMs !== undefined && refused !== undefined) {
-          waiter.timer = setTimeout(() => {
-            const i = this.#line.indexOf(waiter);
-            if (i >= 0) this.#line.splice(i, 1);
-            refuse(refused());
-          }, waitMs);
-        }
-        this.#line.push(waiter);
-      });
+      let leave: (() => void) | undefined;
+      try {
+        await new Promise<void>((go, refuse) => {
+          const waiter: { go: () => void; timer?: ReturnType<typeof setTimeout> } = { go };
+          if (waitMs !== undefined && refused !== undefined) {
+            leave = () => {
+              const i = this.#line.indexOf(waiter);
+              // Its turn came already: it goes.
+              if (i < 0) return;
+              this.#line.splice(i, 1);
+              clearTimeout(waiter.timer);
+              refuse(refused());
+            };
+            waiter.timer = setTimeout(leave, waitMs);
+            signal?.addEventListener("abort", leave);
+          }
+          this.#line.push(waiter);
+        });
+      } finally {
+        if (leave !== undefined) signal?.removeEventListener("abort", leave);
+      }
     } else {
       this.#busy = true;
     }
@@ -58,6 +76,7 @@ class Turn {
 
 const creating = new Turn();
 const dropping = new Turn();
+const rewriting = new Turn();
 
 /** Runs `fn`, which creates a database, with the process's one turn at creating databases. */
 export function withCreationTurn<T>(fn: () => Promise<T>): Promise<T> {
@@ -75,4 +94,20 @@ export function withCreationTurn<T>(fn: () => Promise<T>): Promise<T> {
 /** Runs `fn`, which drops a database, with the process's one turn at dropping databases. */
 export function withDropTurn<T>(fn: () => Promise<T>): Promise<T> {
   return dropping.run(fn);
+}
+
+/**
+ * Runs `fn`, which rewrites a tenant's tables in the residue clean-up, with the process's one turn
+ * at it, so that many tenants opened at once do not all rewrite at once (02-architecture §7 «How
+ * residue is cleaned up»). Its turn not had within `waitMs`, or by the time `signal` is aborted:
+ * `late` is thrown, nothing run; the tenant in line holds a place among those open, which others
+ * need.
+ */
+export function withRewriteTurn<T>(
+  fn: () => Promise<T>,
+  waitMs: number,
+  late: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  return rewriting.run(fn, waitMs, () => late, signal);
 }
