@@ -25,6 +25,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -151,6 +152,7 @@ async function start(kind: Kind, shape: Shape, late: boolean) {
   sv = 1;
   anchor = openFileAnchorStore(join(dir, `anchor-${++n}.json`));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [A, B, C]);
   await schemaDraft(s.store, ctx(), doc(kind, null, late ? [] : [NOTE]));
   const set = (title: string, d?: string) => ({
     title,
