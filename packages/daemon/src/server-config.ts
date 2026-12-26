@@ -50,6 +50,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SHUTDOWN_TIMEOUT",
   "SAVESLOT_TENANT_CONNECTIONS",
   "SAVESLOT_TENANT_IDLE",
+  "SAVESLOT_RESIDUE_REWRITE_LIMIT_MB",
   "SAVESLOT_APP_ROLE",
   "SAVESLOT_TENANT_DELETION_GRACE",
   "SAVESLOT_CALL_RECORDS",
@@ -179,6 +180,11 @@ export interface ServerConfig {
    */
   readonly tenants: { readonly maxOpen: number; readonly idleSeconds: number };
   /**
+   * How much the residue clean-up may rewrite on the cell before a checkpoint passes, where it does
+   * the steps on the tenants' own databases only (02-architecture §7 «How residue is cleaned up»).
+   */
+  readonly residueRewriteLimitMb: number;
+  /**
    * The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`; 02-architecture §8
    * «Application-layer storage»): owns each tenant's application-layer schema when its second
    * layer of isolation is in place. Absent: `DEFAULT_APP_ROLE` (the configuration read from the
@@ -199,6 +205,10 @@ export interface ServerConfig {
  * database, imports and operators; more processes take a lower value or a higher max_connections.
  */
 export const DEFAULT_TENANTS = { maxOpen: 50, idleSeconds: 300 } as const;
+
+/** The residue clean-up's bound on rewriting, in megabytes, and the most it takes (a terabyte). */
+export const DEFAULT_RESIDUE_REWRITE_LIMIT_MB = 64;
+export const MAX_RESIDUE_REWRITE_LIMIT_MB = 1_048_576;
 
 /** The largest values the two take. */
 export const MAX_TENANT_CONNECTIONS = 10_000;
@@ -708,6 +718,12 @@ export function readServerConfig(
   const idleSeconds =
     take("SAVESLOT_TENANT_IDLE", false, within(MAX_TENANT_IDLE_SECONDS)) ??
     DEFAULT_TENANTS.idleSeconds;
+  const residueRewriteLimitMb =
+    take("SAVESLOT_RESIDUE_REWRITE_LIMIT_MB", false, (s) => {
+      if (!/^[0-9]{1,9}$/.test(s) || Number(s) > MAX_RESIDUE_REWRITE_LIMIT_MB)
+        throw new Bad(`not an integer of 0 to ${MAX_RESIDUE_REWRITE_LIMIT_MB}`);
+      return Number(s);
+    }) ?? DEFAULT_RESIDUE_REWRITE_LIMIT_MB;
   const deletionGraceSeconds =
     take("SAVESLOT_TENANT_DELETION_GRACE", false, graceSeconds) ?? DEFAULT_DELETION_GRACE_S;
   const callRecords =
@@ -793,6 +809,7 @@ export function readServerConfig(
       : {}),
     shutdown: { drainSeconds, timeoutSeconds },
     tenants: { maxOpen, idleSeconds },
+    residueRewriteLimitMb,
     appRole,
     deletionGraceSeconds,
     ...(callRecords ? { callRecords: true as const } : {}),

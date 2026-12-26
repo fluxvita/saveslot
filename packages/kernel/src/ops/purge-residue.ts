@@ -9,8 +9,15 @@
 // is kept here, in memory, for the reminder of `saveslot status` and `saveslot doctor`, with when
 // to try again (back-off: 1 minute, doubling, at most 1 hour). The scheduler outside the kernel
 // reads it; opening the storage again starts afresh (a new store object), and the open runs the
-// clean-up again. A statement refused for want of a grant (PostgreSQL) is kept the same way, with
-// no time to try again: the in-place clean-up is not repeated on such a store.
+// clean-up again. A full disk is the exception: tried again a day later, not before, which the
+// scheduler carries over an opening (`before`).
+//
+// Where only the instance's steps cannot be done (PostgreSQL: `residueLacks` names a grant other than
+// `pg_maintain`), the steps on the tenant's own database are done and the clean-up is not done all
+// the same, for want of a grant: the progress does not move, so that the whole clean-up runs once
+// the grants are there. How far the steps on the database got is kept apart (`residueDatabaseOf`),
+// so that the next opening does not rewrite the tables again. Refused before any step, the clean-up
+// is not asked again on such a store; with the steps on the database done, only for tombstones since.
 //
 // Shutdown: given a signal, the backend finishes the statement running when it is aborted and runs
 // no more; the progress does not move.
@@ -32,6 +39,7 @@ import {
   type ResidueGrant,
   type ResidueMode,
   type TenantStore,
+  type Tx,
 } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
@@ -152,13 +160,46 @@ const PHYSICAL = /^[td]_(.+)_v[0-9]+(?:__ver)?$/;
  * (`snapshot_timeout`, with `holders`); a view the wait reads could not be read
  * (`horizon_unreadable`, with `view` and `sqlState`); a statement that did not get its locks within
  * its bound (`lock_timeout`, with `step`); a step refused or skipped for want of a grant
- * (`purge_permission`, with `step`), not tried again in place.
+ * (`purge_permission`, with `step`), not tried again in place; no room on the disk for a
+ * statement's writes (`disk_full`, with `step`), or the connection gone while tables were rewritten
+ * (`rewrite_cut_off`, with `step`), both tried again a day later, and until then nothing rewritten
+ * for another tenant of that server (`server_paused`); too much to rewrite at once
+ * (`rewrite_too_large`, `checkpoint_awaited`, `checkpoint_unreadable`, with `bytes` and
+ * `limitBytes`), of which only the second goes away by itself.
  */
 export type ResidueWhy =
   | "snapshot_timeout"
   | "horizon_unreadable"
   | "lock_timeout"
+  | "disk_full"
+  | "rewrite_cut_off"
+  | "server_paused"
+  | "rewrite_too_large"
+  | "checkpoint_awaited"
+  | "checkpoint_unreadable"
   | "purge_permission";
+
+/**
+ * A place not cleaned up where the tenant's own database is: its tables, indexes and statistics
+ * hold no residue of the tombstones it is said of, the server's write-ahead log may.
+ */
+export type ResidueLeft = "write_ahead_log";
+const LOG_LEFT: readonly ResidueLeft[] = ["write_ahead_log"];
+
+/** The wait after a full disk: each try writes every table over again, so it is not one of minutes. */
+export const DISK_FULL_RETRY_MS = 24 * 3_600_000;
+/** The reasons with a wait of their own, kept to whatever is opened or executed meanwhile. */
+const OWN_WAIT: ReadonlySet<ResidueWhy> = new Set([
+  "disk_full",
+  "rewrite_cut_off",
+  "server_paused",
+]);
+/** The reasons that do not go away by trying again: no time is given. */
+const NO_RETRY: ReadonlySet<ResidueWhy> = new Set([
+  "purge_permission",
+  "rewrite_too_large",
+  "checkpoint_unreadable",
+]);
 
 /** A clean-up not done, as kept for the reminder and the back-off. */
 export interface ResidueNotDone {
@@ -173,18 +214,24 @@ export interface ResidueNotDone {
   readonly view?: string;
   readonly sqlState?: string;
   /**
-   * `lock_timeout`: the step whose statement did not get its locks; `purge_permission`: the step
-   * refused or skipped (`grants`: refused before any step).
+   * `lock_timeout`, `disk_full`, `rewrite_cut_off`: the step whose statement did not get its locks
+   * or its room, or lost its connection;
+   * `purge_permission`: the step refused or skipped (`grants`: what was known to be missing).
    */
   readonly step?: string;
   /**
-   * `purge_permission`: what is missing, when the backend knows (before any step, every grant or
-   * `wal_recycle`; at a step, the one it needs).
+   * What is missing, when the backend knows: every grant or `wal_recycle` known before the steps;
+   * at a step, the one it needs. Given with any `why`.
    */
   readonly missing?: readonly ResidueGrant[];
+  /** What is left where the steps on the tenant's own database are done for `fromSeq` to `upTo`. */
+  readonly left?: readonly ResidueLeft[];
+  /** What was to be rewritten, and the bound on it (`rewrite_too_large`, `checkpoint_…`). */
+  readonly bytes?: number;
+  readonly limitBytes?: number;
   /** When it was found not done (the context's `now`). */
   readonly at: Instant;
-  /** When to try again; null for `purge_permission` (not again in place). */
+  /** When to try again; null where trying again changes nothing (`NO_RETRY`). */
   readonly nextAt: Instant | null;
   /** The wait that gave `nextAt`; null with it. */
   readonly delayMs: number | null;
@@ -198,6 +245,8 @@ export type PurgeResidueResult =
   | ({ readonly outcome: "not_done" } & ResidueNotDone)
   /** Stopped by the signal; the progress did not move. */
   | { readonly outcome: "stopped" }
+  /** Another tenant's tables are being rewritten in this process: nothing rewritten, try later. */
+  | { readonly outcome: "in_line" }
   /** One is running on this store already; nothing done. */
   | { readonly outcome: "running" };
 
@@ -231,12 +280,14 @@ const later = (now: Instant, ms: number): Instant =>
  * The internal operation `purgeResidue`: the clean-up of the tombstones after the progress, the
  * progress moved to the last of them when it is done. For the host's scheduler, after the
  * physical deletion on expiry commits (not waited for by it) and at an open; `signal` aborted (the
- * host going down), the statement running finishes and the progress does not move.
+ * host going down), the statement running finishes and the progress does not move. `before`: the
+ * tenant's last clean-up not done in this process, on this store object or one before it: after a
+ * full disk nothing is tried before its time, an opening or a new tombstone since or not.
  */
 export async function runResidueCleanUp(
   store: TenantStore,
   ctx: OpsContext,
-  opts: { readonly signal?: AbortSignal } = {},
+  opts: { readonly signal?: AbortSignal; readonly before?: ResidueNotDone } = {},
 ): Promise<PurgeResidueResult> {
   if (
     ctx.trigger !== "purgeResidue" &&
@@ -250,64 +301,169 @@ export async function runResidueCleanUp(
   }
   const state = stateOf(store);
   if (state.running) return { outcome: "running" };
-  // Refused for want of a grant on this store: not asked again until it is opened again
-  // (02-architecture §7: the in-place sequence is not retried).
-  if (state.notDone?.why === "purge_permission") return { outcome: "not_done", ...state.notDone };
+  const last = state.notDone ?? opts.before;
+  const failedHere = state.notDone;
+  // Refused before any step for want of a grant on this store: not asked again until it is opened
+  // again (02-architecture §7: the sequence is not retried).
+  if (state.notDone?.why === "purge_permission" && state.notDone.left === undefined)
+    return { outcome: "not_done", ...state.notDone };
   state.running = true;
   try {
     if (opts.signal?.aborted === true) return { outcome: "stopped" };
-    const plan = await store.read((tx) => planOf(tx));
+    const { plan, onDatabase } = await store.read(async (tx) => ({
+      plan: await planOf(tx),
+      onDatabase: await residueDatabaseOf(tx),
+    }));
     if (plan === undefined) {
       state.notDone = undefined;
       return { outcome: "nothing" };
     }
-    let why: ResidueWhy;
-    let detail: Pick<ResidueNotDone, "holders" | "view" | "sqlState" | "step" | "missing"> = {};
-    try {
-      const r = await store.purgeResidue(
-        plan.tables,
-        opts.signal !== undefined ? { signal: opts.signal } : {},
-      );
-      if (r.ok) {
-        await store.write(async (tx) => {
-          await tx.query(
-            `INSERT INTO residue_progress (id, tombstone_seq) VALUES (1, $1)
-             ON CONFLICT (id) DO UPDATE
-             SET tombstone_seq = GREATEST(residue_progress.tombstone_seq, EXCLUDED.tombstone_seq)`,
-            [plan.upTo],
-          );
-        });
-        state.notDone = undefined;
-        return { outcome: "done", upTo: plan.upTo, tables: plan.tables };
-      }
-      if (r.why === "stopped") return { outcome: "stopped" };
-      why = r.why;
-      if (r.why === "snapshot_timeout") detail = { holders: r.holders };
-      else if (r.why === "lock_timeout") detail = { step: r.step };
-      else detail = { view: r.view, ...(r.sqlState !== undefined ? { sqlState: r.sqlState } : {}) };
-    } catch (e) {
-      // Another clean-up on this store's backend, through another store object: this one is not.
-      if (e instanceof PurgeRunningError) return { outcome: "running" };
-      if (!(e instanceof PurgePermissionError)) throw e;
-      why = "purge_permission";
-      detail = { step: e.step, ...(e.missing.length > 0 ? { missing: e.missing } : {}) };
+    const notYet = (x: ResidueNotDone): PurgeResidueResult => {
+      state.notDone = x;
+      return { outcome: "not_done", ...x };
+    };
+    let covered = onDatabase >= plan.upTo;
+    if (
+      last !== undefined &&
+      OWN_WAIT.has(last.why) &&
+      last.nextAt !== null &&
+      later(ctx.now, 0) < last.nextAt
+    ) {
+      // What is left is said of the tombstones as they are now, not of those the last run was for.
+      const { left: _, ...kept } = last;
+      return notYet({
+        ...kept,
+        fromSeq: plan.fromSeq,
+        upTo: plan.upTo,
+        ...(covered ? { left: LOG_LEFT } : {}),
+      });
     }
-    const delayMs =
-      why === "purge_permission" ? null : nextRetryDelay(state.notDone?.delayMs ?? null);
-    const notDone: ResidueNotDone = {
+    // The steps on the database done, nothing executed since: nothing more to do here.
+    if (state.notDone?.why === "purge_permission" && state.notDone.upTo >= plan.upTo)
+      return { outcome: "not_done", ...state.notDone };
+    const lacking = (await store.residueLacks?.()) ?? [];
+    let why: ResidueWhy;
+    let ownWaitMs = DISK_FULL_RETRY_MS;
+    let detail: Pick<
+      ResidueNotDone,
+      "holders" | "view" | "sqlState" | "step" | "bytes" | "limitBytes"
+    > = {};
+    let missing = lacking;
+    // Only the steps on the tenant's own database, and those were done after the last tombstone.
+    if (lacking.length > 0 && !lacking.includes("pg_maintain") && covered) {
+      why = "purge_permission";
+      detail = { step: "grants" };
+    } else {
+      // Those steps alone: for the tombstones they were not done after. The whole: for all.
+      const tables =
+        lacking.length > 0 && onDatabase >= plan.fromSeq
+          ? ((await store.read((tx) => planOf(tx, onDatabase)))?.tables ?? plan.tables)
+          : plan.tables;
+      try {
+        const r = await store.purgeResidue(tables, {
+          ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+          ...(lacking.length > 0 ? { lacking } : {}),
+          onDatabaseDone: async () => {
+            await store.write((tx) => databaseDone(tx, plan.upTo));
+            covered = true;
+          },
+        });
+        if (r.ok) {
+          await store.write(async (tx) => {
+            await tx.query(
+              `INSERT INTO residue_progress (id, tombstone_seq) VALUES (1, $1)
+               ON CONFLICT (id) DO UPDATE
+               SET tombstone_seq = GREATEST(residue_progress.tombstone_seq, EXCLUDED.tombstone_seq)`,
+              [plan.upTo],
+            );
+          });
+          state.notDone = undefined;
+          return { outcome: "done", upTo: plan.upTo, tables };
+        }
+        if (r.why === "stopped") return { outcome: "stopped" };
+        if (r.why === "in_line") return { outcome: "in_line" };
+        why = r.why;
+        if (r.why === "snapshot_timeout") detail = { holders: r.holders };
+        else if (r.why === "horizon_unreadable")
+          detail = { view: r.view, ...(r.sqlState !== undefined ? { sqlState: r.sqlState } : {}) };
+        else if (r.why === "server_paused") ownWaitMs = r.waitMs;
+        else if ("bytes" in r) detail = { bytes: r.bytes, limitBytes: r.limitBytes };
+        else {
+          detail = {
+            step: r.step,
+            ...("sqlState" in r && r.sqlState !== undefined ? { sqlState: r.sqlState } : {}),
+          };
+        }
+      } catch (e) {
+        // Another clean-up on this store's backend, through another store object: this one is not.
+        if (e instanceof PurgeRunningError) return { outcome: "running" };
+        if (!(e instanceof PurgePermissionError)) throw e;
+        why = "purge_permission";
+        detail = { step: e.step };
+        missing = e.missing;
+      }
+    }
+    // A reason's own wait is no back-off: the next one starts over.
+    const delayMs = NO_RETRY.has(why)
+      ? null
+      : OWN_WAIT.has(why)
+        ? ownWaitMs
+        : nextRetryDelay(
+            failedHere === undefined || OWN_WAIT.has(failedHere.why) ? null : failedHere.delayMs,
+          );
+    return notYet({
       fromSeq: plan.fromSeq,
       upTo: plan.upTo,
       why,
       ...detail,
+      ...(missing.length > 0 ? { missing } : {}),
+      ...(covered ? { left: LOG_LEFT } : {}),
       at: ctx.now,
       nextAt: delayMs === null ? null : later(ctx.now, delayMs),
       delayMs,
-    };
-    state.notDone = notDone;
-    return { outcome: "not_done", ...notDone };
+    });
   } finally {
     state.running = false;
   }
+}
+
+/** The row of `task_cursors` (02-architecture §8) of the steps on the tenant's own database. */
+const DATABASE_KEY = "residue_database";
+
+/** The last tombstone the steps on the tenant's own database were done after, 0 for none. */
+export async function residueDatabaseOf(tx: ReadTx): Promise<number> {
+  const r = await tx.query<{ cursor: string }>("SELECT cursor FROM task_cursors WHERE task = $1", [
+    DATABASE_KEY,
+  ]);
+  return r.rows[0] === undefined ? 0 : Number(r.rows[0].cursor);
+}
+
+/** They were done after `seq`; never moved back by it. */
+async function databaseDone(tx: Tx, seq: number): Promise<void> {
+  await tx.query(
+    `INSERT INTO task_cursors (task, cursor) VALUES ($1, $2)
+     ON CONFLICT (task) DO UPDATE
+     SET cursor = GREATEST(task_cursors.cursor::bigint, EXCLUDED.cursor::bigint)::text`,
+    [DATABASE_KEY, String(seq)],
+  );
+}
+
+/**
+ * Moves the residue progress, and with it how far the steps on the tenant's own database got, back
+ * to tombstone `seq` where they are past it: what those tombstones cleared was found again since,
+ * and the next clean-up does them over. A clean-up of another process, begun before this and ended
+ * after it, moves both forward again: what was found then waits in the files for the next deletion's
+ * clean-up, or for autovacuum; no read gives it.
+ */
+export async function residueBackTo(tx: Tx, seq: number): Promise<void> {
+  await tx.query(
+    "UPDATE residue_progress SET tombstone_seq = LEAST(tombstone_seq, $1) WHERE id = 1",
+    [seq],
+  );
+  await tx.query(
+    `UPDATE task_cursors SET cursor = LEAST(cursor::bigint, $2::bigint)::text WHERE task = $1`,
+    [DATABASE_KEY, seq],
+  );
 }
 
 interface Plan {
@@ -317,16 +473,11 @@ interface Plan {
 }
 
 /**
- * The tombstones after the progress and the tables to clean up for them; undefined when there is
- * none. In one read, so the tables are those of the tombstones read.
+ * The tombstones after the progress (or after `from`) and the tables to clean up for them; undefined
+ * when there is none. In one read, so the tables are those of the tombstones read.
  */
-export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
-  const progress = (
-    await tx.query<{ seq: string | number }>(
-      "SELECT tombstone_seq AS seq FROM residue_progress WHERE id = 1",
-    )
-  ).rows[0];
-  const after = progress === undefined ? 0 : Number(progress.seq);
+export async function planOf(tx: ReadTx, from?: number): Promise<Plan | undefined> {
+  const after = from ?? (await residueProgressOf(tx));
   const tombstones = (
     await tx.query<{
       seq: string | number;
@@ -420,7 +571,9 @@ export function slotTableOf(physicalName: string): string | undefined {
  *   receipt says so: `retained` since the confirmation, `missing`, no `due`;
  * - otherwise once the deletion is executed (its tombstone written): `retained` since the execution;
  *   `due` the next try and `overdue` when a clean-up not done covered it; `missing` and no `due`
- *   once a clean-up was refused for want of a grant;
+ *   once a clean-up found a grant missing;
+ * - with `left` in either case once the steps on the tenant's own database were done after its
+ *   tombstone: what is not cleaned up yet;
  * - not listed once cleaned up (the progress past its tombstone): no residue left.
  */
 export interface ResiduePlaceState {
@@ -430,6 +583,7 @@ export interface ResiduePlaceState {
   readonly due?: Instant;
   readonly overdue?: true;
   readonly missing?: readonly ResidueGrant[];
+  readonly left?: readonly ResidueLeft[];
 }
 
 /**
@@ -445,11 +599,15 @@ export function residueStateOf(o: {
   readonly executed: { readonly seq: number; readonly at: Instant } | null;
   /** The residue progress (`residueProgressOf`): the last tombstone cleaned up after, 0 for none. */
   readonly progress: number;
+  /** The last tombstone the steps on the tenant's own database were done after (`residueDatabaseOf`). */
+  readonly onDatabase?: number;
   readonly residueMode?: ResidueMode;
   /** The last clean-up on this store not done (`residueStatus`), if it was. */
   readonly notDone?: ResidueNotDone;
 }): ResiduePlaceState | undefined {
   if (o.executed !== null && o.progress >= o.executed.seq) return undefined;
+  const left =
+    o.executed !== null && (o.onDatabase ?? 0) >= o.executed.seq ? { left: LOG_LEFT } : {};
   // Not in place on this store: from the confirmation.
   if (o.residueMode !== undefined && o.residueMode !== "in_place") {
     return {
@@ -457,17 +615,19 @@ export function residueStateOf(o: {
       state: "retained",
       since: o.confirmedAt,
       missing: o.residueMode.missing,
+      ...left,
     };
   }
   if (o.executed === null) return undefined;
   const since = o.executed.at;
-  if (o.notDone?.why === "purge_permission") {
-    const missing = o.notDone.missing ?? [];
+  const missing = o.notDone?.missing ?? [];
+  if (o.notDone?.why === "purge_permission" || missing.length > 0) {
     return {
       place: "residue",
       state: "retained",
       since,
       ...(missing.length > 0 ? { missing } : {}),
+      ...left,
     };
   }
   // A clean-up not done was for this tombstone (its plan from `fromSeq` to `upTo`): overdue, due
@@ -478,13 +638,14 @@ export function residueStateOf(o: {
     o.executed.seq <= o.notDone.upTo
       ? o.notDone
       : undefined;
-  if (covering === undefined) return { place: "residue", state: "retained", since };
+  if (covering === undefined) return { place: "residue", state: "retained", since, ...left };
   return {
     place: "residue",
     state: "retained",
     since,
     ...(covering.nextAt !== null ? { due: covering.nextAt } : {}),
     overdue: true,
+    ...left,
   };
 }
 

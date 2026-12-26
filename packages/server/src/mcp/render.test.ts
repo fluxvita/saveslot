@@ -2862,6 +2862,24 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(outside(receipt)).toContain(`  #26 expenses ${ROW("2")}: removes what `);
   });
 
+  it("the receipt's states: the tenant's own database cleaned up, the server's log not", () => {
+    const text = renderStrict("deletion_apply", {
+      ...DEL.receipt,
+      states: [
+        {
+          place: "residue",
+          state: "retained",
+          since: "2026-11-11T09:12:30Z",
+          missing: ["pg_checkpoint"],
+          left: ["write_ahead_log"],
+        },
+      ],
+    });
+    expect(text.split("\n")).toContain(
+      "  residue: retained since 2026-11-11T09:12:30Z · cannot be wholly cleaned up in place, missing pg_checkpoint · cleaned up in the tenant's own database files, not yet in the database server's write-ahead log, which the server overwrites itself in time (its log archives, standbys and backups may keep it longer)",
+    );
+  });
+
   it("the receipt's states: each place, its state and since when, never that every backup was erased", () => {
     const text = renderStrict("deletion_apply", DEL.receipt);
     const lines = text.split("\n");

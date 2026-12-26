@@ -96,6 +96,7 @@ describe.skipIf(cell === undefined)(
         allowedOrigins: [],
         shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
         tenants: { maxOpen: 50, idleSeconds: 300 },
+        residueRewriteLimitMb: 64,
       };
       await CursorKeys.createFile(config.handleKeyFile);
     }, T);

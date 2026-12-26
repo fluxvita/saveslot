@@ -75,7 +75,8 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
-import { withCreationTurn, withDropTurn } from "./maintenance.ts";
+import { withCreationTurn, withDropTurn, withRewriteTurn } from "./maintenance.ts";
+import { type CheckpointRead, RewriteBudget } from "./rewrite-budget.ts";
 import { affectedRows } from "./values.ts";
 
 export interface PostgresBackendOptions {
@@ -91,6 +92,13 @@ export interface PostgresBackendOptions {
   readonly purgeSnapshotWaitMs?: number;
   /** Tests only: how long each statement of the residue clean-up waits for its locks (default `PURGE_LOCK_WAIT_MS`). */
   readonly purgeLockWaitMs?: number;
+  /** How long a clean-up waits for the process's turn at rewriting tables; a minute if absent. */
+  readonly rewriteTurnWaitMs?: number;
+  /**
+   * How much the residue clean-ups may rewrite on one cell before a checkpoint passes, where they
+   * do the steps on the tenants' own databases only (`REWRITE_LIMIT_BYTES` if absent; 0: nothing).
+   */
+  readonly rewriteLimitBytes?: number;
   /** Tests only: called before each step of the residue clean-up, which waits for it, with the step's name. */
   readonly purgeBeforeStep?: (step: string) => Promise<void>;
   /**
@@ -249,9 +257,13 @@ export class PostgresBackend implements StorageBackend {
   readonly #onEvent: PostgresBackendOptions["onEvent"];
   readonly #purgeSnapshotWaitMs: number;
   readonly #purgeLockWaitMs: number;
+  readonly #rewriteTurnWaitMs: number;
   readonly #purgeBeforeStep: PostgresBackendOptions["purgeBeforeStep"];
   /** By cell: whether the role may run `pg_switch_wal()` in its maintenance database, once known. */
   readonly #switchGranted = new Map<string, boolean>();
+  /** By cell: what the residue clean-ups of this process may still rewrite there. */
+  readonly #budgets = new Map<string, RewriteBudget>();
+  readonly #rewriteLimitBytes: number | undefined;
 
   /** `make` is for tests: the driver's client is made by it instead. */
   constructor(opts: PostgresBackendOptions, make?: MakeClient) {
@@ -262,7 +274,18 @@ export class PostgresBackend implements StorageBackend {
     this.#onEvent = opts.onEvent;
     this.#purgeSnapshotWaitMs = opts.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
     this.#purgeLockWaitMs = opts.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
+    this.#rewriteTurnWaitMs = opts.rewriteTurnWaitMs ?? REWRITE_TURN_WAIT_MS;
     this.#purgeBeforeStep = opts.purgeBeforeStep;
+    this.#rewriteLimitBytes = opts.rewriteLimitBytes;
+  }
+
+  #budgetOf(cell: string): RewriteBudget {
+    let b = this.#budgets.get(cell);
+    if (b === undefined) {
+      b = new RewriteBudget(this.#rewriteLimitBytes);
+      this.#budgets.set(cell, b);
+    }
+    return b;
   }
 
   /**
@@ -278,7 +301,8 @@ export class PostgresBackend implements StorageBackend {
     }
     const r = await this.#onMaintenance(cell, residueGrantsOf);
     this.#switchGranted.set(cellName, r.pg_switch_wal === true);
-    const mode = modeOf(r);
+    // Who owns the tenants' databases cannot be told here: asked at each one's opening.
+    const mode = modeOf({ ...r, pg_maintain: true });
     return mode === "in_place" ? [] : mode.missing;
   }
 
@@ -286,12 +310,36 @@ export class PostgresBackend implements StorageBackend {
    * Whether the role may run `pg_switch_wal()` in `cell`'s maintenance database, where the clean-up
    * runs it, as the check at start found it (`residueGrants`), dropped at a refusal of the switch.
    * Not known (no check at start, or one that failed, or dropped since): not counted as missing, and
-   * not asked here, so that opening a tenant never waits on the maintenance database; the step
-   * itself is the guard, refused there for want of it (`PurgePermissionError`), failing otherwise
-   * and tried again (02-architecture §7 «Physical erasure on time»).
+   * not asked here, so that opening a tenant never waits on the maintenance database; the clean-up
+   * asks before its first step (`#askSwitch`), and the step itself is the guard, refused there for
+   * want of it (`PurgePermissionError`), failing otherwise and tried again (02-architecture §7
+   * «Physical erasure on time»).
    */
   #switchGrantedIn(cellName: string): boolean {
     return this.#switchGranted.get(cellName) ?? true;
+  }
+
+  /**
+   * Whether the role may run `pg_switch_wal()` in `cell`'s maintenance database, asked there where
+   * it is not known. Granted is kept; missing is not, so that a grant made since is seen by the
+   * next clean-up. A question that fails counts as granted: the step itself then tells.
+   */
+  async #askSwitch(cellName: string, cell: PostgresCell): Promise<boolean> {
+    const known = this.#switchGranted.get(cellName);
+    if (known !== undefined) return known;
+    try {
+      const r = await this.#onMaintenance(cell, (c) =>
+        c.run(
+          "SELECT has_function_privilege(current_user, 'pg_catalog.pg_switch_wal()', 'EXECUTE') AS may",
+          [],
+        ),
+      );
+      const may = r.rows[0]?.["may"] === true;
+      if (may) this.#switchGranted.set(cellName, true);
+      return may;
+    } catch {
+      return true;
+    }
   }
 
   /**
@@ -483,8 +531,11 @@ export class PostgresBackend implements StorageBackend {
         }),
         purgeSnapshotWaitMs: this.#purgeSnapshotWaitMs,
         purgeLockWaitMs: this.#purgeLockWaitMs,
+        rewriteTurnWaitMs: this.#rewriteTurnWaitMs,
         ...(this.#purgeBeforeStep !== undefined ? { purgeBeforeStep: this.#purgeBeforeStep } : {}),
         switchWal: () => this.#switchWalIn(tenant.cell, cell),
+        maySwitchWal: () => this.#askSwitch(tenant.cell, cell),
+        rewriteBudget: this.#budgetOf(tenant.cell),
         ...tenant,
       });
     } catch (e) {
@@ -855,13 +906,19 @@ const LOCK_NOT_AVAILABLE = "55P03";
  * for a NOINHERIT role, nor one granted `WITH INHERIT FALSE`.
  */
 async function residueGrantsOf(conn: Connection): Promise<Record<ResidueGrant, boolean>> {
+  // `pg_maintain` stands for the steps on the tenant's own database: MAINTAIN on every table of it,
+  // as their owner and pg_maintain have, and on pg_statistic the same or the database's ownership,
+  // which PostgreSQL lets rewrite it and `has_table_privilege` does not tell.
   const member = (role: string) =>
     `(SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
        OR (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}')
            AND pg_has_role(current_user, '${role}', 'usage'))`;
   const r = (
     await conn.run(
-      `SELECT ${member("pg_maintain")} AS pg_maintain, ${member("pg_checkpoint")} AS pg_checkpoint,
+      `SELECT ${MAY_MAINTAIN_STATISTICS} AND NOT EXISTS (
+           SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+             AND NOT has_table_privilege(current_user, oid, 'MAINTAIN')) AS pg_maintain,
+         ${member("pg_checkpoint")} AS pg_checkpoint,
          has_function_privilege(current_user, 'pg_catalog.pg_switch_wal()', 'EXECUTE') AS pg_switch_wal,
          current_setting('wal_recycle') = 'off' AS wal_recycle`,
       [],
@@ -869,6 +926,13 @@ async function residueGrantsOf(conn: Connection): Promise<Record<ResidueGrant, b
   ).rows[0] as Record<ResidueGrant, boolean>;
   return r;
 }
+
+/**
+ * Whether the role may rewrite and ANALYZE `pg_statistic`: MAINTAIN on it, or the privileges of the
+ * database's owner in effect.
+ */
+const MAY_MAINTAIN_STATISTICS = `(has_table_privilege(current_user, 'pg_catalog.pg_statistic', 'MAINTAIN')
+  OR pg_has_role(current_user, (SELECT datdba FROM pg_database WHERE datname = current_database()), 'usage'))`;
 
 /** The grants as `ResidueMode`: in place with every one, else the items missing. */
 function modeOf(r: Record<ResidueGrant, boolean>): ResidueMode {
@@ -961,6 +1025,12 @@ const missingAt = (step: string): readonly ResidueGrant[] => {
   const grant = STEP_GRANT[step];
   return grant === undefined ? [] : [grant];
 };
+/** No room left for a write: PostgreSQL's SQLSTATE. */
+const DISK_FULL = "53100";
+/** How long a clean-up waits for the process's turn at rewriting tables, as a wait's bound. */
+const REWRITE_TURN_WAIT_MS = 60_000;
+/** Thrown in place of a step whose turn did not come. */
+const IN_LINE = Symbol("in line");
 /** A table of this database's `public` schema, quoted for SQL. */
 const quotedTable = (t: string): string => `public."${t.replaceAll('"', '""')}"`;
 /** Thrown between two steps of a clean-up whose signal was aborted. */
@@ -984,6 +1054,35 @@ class PurgeLockTimeout extends Error {
   }
 }
 
+/** A step of the clean-up found no room for its writes (SQLSTATE 53100): not done, tried later. */
+class PurgeDiskFull extends Error {
+  readonly step: string;
+  constructor(step: string) {
+    super(`the residue clean-up's ${step} found no room on the disk`);
+    this.step = step;
+  }
+}
+
+/** The connection gone while the clean-up rewrote tables, for a reason the server did not give. */
+class PurgeCutOff extends Error {
+  readonly step: string;
+  readonly sqlState: string | undefined;
+  constructor(step: string, sqlState: string | undefined) {
+    super(`the connection ended during the residue clean-up's ${step}`);
+    this.step = step;
+    this.sqlState = sqlState;
+  }
+}
+
+/** Nothing is rewritten now, for what `outcome` says. */
+class PurgeHeldBack extends Error {
+  readonly outcome: PurgeOutcome;
+  constructor(outcome: PurgeOutcome) {
+    super("the residue clean-up rewrites nothing now");
+    this.outcome = outcome;
+  }
+}
+
 export class PostgresTenantStore implements TenantStore {
   readonly formatVersion: number;
   /** PostgreSQL enforces `statement_timeout` (the kernel sets one for a `sql` call). */
@@ -994,8 +1093,13 @@ export class PostgresTenantStore implements TenantStore {
   readonly residueMode: ResidueMode;
   readonly #purgeSnapshotWaitMs: number;
   readonly #purgeLockWaitMs: number;
+  readonly #rewriteTurnWaitMs: number;
   readonly #purgeBeforeStep: ((step: string) => Promise<void>) | undefined;
   readonly #switchWal: (() => Promise<void>) | undefined;
+  readonly #maySwitchWal: (() => Promise<boolean>) | undefined;
+  readonly #budget: RewriteBudget;
+  /** Whether the running clean-up is at the steps that rewrite tables. */
+  #rewriting = false;
   /** The running clean-up's signal (`purgeResidue`'s `signal`), between its steps. */
   #purgeSignal: AbortSignal | undefined;
   /** Who is told of the head events a write appended (05-surfaces section 14). */
@@ -1017,9 +1121,13 @@ export class PostgresTenantStore implements TenantStore {
     residueMode: ResidueMode;
     purgeSnapshotWaitMs?: number;
     purgeLockWaitMs?: number;
+    rewriteTurnWaitMs?: number;
     purgeBeforeStep?: (step: string) => Promise<void>;
     /** Step 6's `pg_switch_wal()` on the cell's maintenance database (the backend's). */
     switchWal?: () => Promise<void>;
+    maySwitchWal?: () => Promise<boolean>;
+    /** The cell's, shared by its tenants (the backend's). */
+    rewriteBudget?: RewriteBudget;
     database: string;
     cell: string;
   }) {
@@ -1027,8 +1135,11 @@ export class PostgresTenantStore implements TenantStore {
     this.residueMode = init.residueMode;
     this.#purgeSnapshotWaitMs = init.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
     this.#purgeLockWaitMs = init.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
+    this.#rewriteTurnWaitMs = init.rewriteTurnWaitMs ?? REWRITE_TURN_WAIT_MS;
     this.#purgeBeforeStep = init.purgeBeforeStep;
     this.#switchWal = init.switchWal;
+    this.#maySwitchWal = init.maySwitchWal;
+    this.#budget = init.rewriteBudget ?? new RewriteBudget();
     this.formatVersion = init.formatVersion;
     this.database = init.database;
     this.cell = init.cell;
@@ -1157,13 +1268,15 @@ export class PostgresTenantStore implements TenantStore {
       throw new Error(`purgeResidue: not tables of this database: ${unknown.join(", ")}`);
     }
     if (this.#purging) throw new PurgeRunningError();
-    // Not in place, as checked at open: refused before any step, naming what is missing
-    // (02-architecture §7 «A check at startup»); `wal_recycle` is read again below, at each call.
-    if (this.residueMode !== "in_place") {
+    const atOpen = this.residueMode === "in_place" ? [] : this.residueMode.missing;
+    const lacking = [...new Set([...atOpen, ...(opts.lacking ?? [])])];
+    // The steps on the tenant's own database cannot be done: refused before any, naming all that is
+    // missing (02-architecture §7 «A check at startup»).
+    if (lacking.includes("pg_maintain")) {
       throw new PurgePermissionError(
-        `the residue clean-up cannot be done in place here: missing ${this.residueMode.missing.join(", ")}`,
+        `the residue clean-up cannot be done here: missing ${lacking.join(", ")}`,
         "grants",
-        { missing: this.residueMode.missing },
+        { missing: lacking },
       );
     }
     this.#purging = true;
@@ -1171,33 +1284,137 @@ export class PostgresTenantStore implements TenantStore {
     try {
       // `wal_recycle` changes with a reload and no statement fails without it: read now, before
       // any step, and again at the end (02-architecture §7 «How residue is cleaned up», step 7).
-      await this.#walRecycleOff();
+      if (!lacking.includes("wal_recycle") && !(await this.#walRecycleIsOff()))
+        lacking.push("wal_recycle");
+      const bounded = lacking.length > 0;
+      await this.#roomFor(names, bounded);
       const before = await this.#waitHorizon("wait_snapshots");
       if (before !== undefined) return before;
-      for (const t of names) await this.#rewrite("rewrite", quotedTable(t));
-      await this.#mayMaintain(names);
-      // Each table's statistics cleared before ANALYZE gathers them again: ANALYZE of a table a
-      // deletion emptied writes none, and would leave the old ones live (step 3).
-      for (const t of names)
-        await this.#purgeStep("clear_statistics", CLEAR_STATISTICS_SQL, [quotedTable(t)]);
-      await this.#purgeStep("analyze", "ANALYZE");
+      await withRewriteTurn(
+        async () => {
+          // Again in its turn: other tenants' tables were rewritten while it waited.
+          const bytes = await this.#roomFor(names, bounded);
+          this.#rewriting = true;
+          try {
+            for (const t of names) await this.#rewrite("rewrite", quotedTable(t));
+          } finally {
+            this.#rewriting = false;
+            if (bounded)
+              this.#budget.rewrote(bytes, await this.#checkpoint().catch(() => undefined));
+          }
+          await this.#mayMaintain(names);
+          // Each table's statistics cleared before ANALYZE gathers them again: ANALYZE of a table a
+          // deletion emptied writes none, and would leave the old ones live (step 3).
+          for (const t of names)
+            await this.#purgeStep("clear_statistics", CLEAR_STATISTICS_SQL, [quotedTable(t)]);
+          await this.#purgeStep("analyze", "ANALYZE");
+        },
+        this.#rewriteTurnWaitMs,
+        IN_LINE,
+        opts.signal,
+      );
       const statistics = await this.#waitHorizon("wait_snapshots");
       if (statistics !== undefined) return statistics;
+      this.#rewriting = true;
       await this.#rewrite("rewrite_statistics", "pg_catalog.pg_statistic");
+      this.#rewriting = false;
+      // Its size is in the sum already; the log it wrote ends here.
+      if (bounded) this.#budget.rewrote(0, await this.#checkpoint().catch(() => undefined));
+      await opts.onDatabaseDone?.();
+      if (lacking.length > 0) {
+        throw new PurgePermissionError(
+          `the residue clean-up leaves the write-ahead log: missing ${lacking.join(", ")}`,
+          "grants",
+          { missing: lacking },
+        );
+      }
       await this.#purgeStep("checkpoint", "CHECKPOINT");
       await this.#switchWalStep();
       await this.#purgeStep("checkpoint", "CHECKPOINT");
       await this.#purgeStep("checkpoint", "CHECKPOINT");
-      await this.#walRecycleOff();
+      if (!(await this.#walRecycleIsOff())) {
+        throw new PurgePermissionError(
+          "the instance runs with wal_recycle on: the write-ahead log is not cleaned",
+          "wal_recycle",
+          { missing: missingAt("wal_recycle") },
+        );
+      }
       return { ok: true };
     } catch (e) {
       if (e === STOPPED) return { ok: false, why: "stopped" };
+      if (e === IN_LINE)
+        return { ok: false, why: opts.signal?.aborted === true ? "stopped" : "in_line" };
       if (e instanceof PurgeLockTimeout) return { ok: false, why: "lock_timeout", step: e.step };
+      if (e instanceof PurgeHeldBack) return e.outcome;
+      if (e instanceof PurgeDiskFull) {
+        this.#budget.pause();
+        return { ok: false, why: "disk_full", step: e.step };
+      }
+      if (e instanceof PurgeCutOff) {
+        this.#budget.pause();
+        return {
+          ok: false,
+          why: "rewrite_cut_off",
+          step: e.step,
+          ...(e.sqlState !== undefined ? { sqlState: e.sqlState } : {}),
+        };
+      }
       throw e;
     } finally {
       this.#purgeSignal = undefined;
       this.#purging = false;
+      this.#rewriting = false;
     }
+  }
+
+  /**
+   * What rewriting `tables` and pg_statistic comes to, in bytes; `PurgeHeldBack` when nothing is
+   * rewritten on the cell now, or, with `bounded`, when that is too much at once
+   * (./rewrite-budget.ts).
+   */
+  async #roomFor(tables: readonly string[], bounded: boolean): Promise<number> {
+    const waitMs = this.#budget.pausedMs();
+    if (waitMs > 0) throw new PurgeHeldBack({ ok: false, why: "server_paused", waitMs });
+    if (!bounded) return 0;
+    const r = await this.read((tx) =>
+      tx.query<{ bytes: string }>(
+        `SELECT coalesce(sum(pg_total_relation_size(r::regclass)), 0)::text AS bytes
+           FROM jsonb_array_elements_text($1::jsonb) r`,
+        [JSON.stringify([...tables.map(quotedTable), "pg_catalog.pg_statistic"])],
+      ),
+    );
+    const bytes = Number(r.rows[0]?.bytes);
+    const no = this.#budget.room(bytes, await this.#checkpoint());
+    if (no !== undefined) throw new PurgeHeldBack({ ok: false, ...no });
+    return bytes;
+  }
+
+  /** What the server tells of its last checkpoint: by the log, or by the count, or nothing. */
+  async #checkpoint(): Promise<CheckpointRead> {
+    const row = async (sql: string) => {
+      try {
+        return (await this.read((tx) => tx.query<Record<string, string>>(sql))).rows[0];
+      } catch (e) {
+        // Refused: not to be read by this role, or not there. Anything else is a failure.
+        if ((e as { code?: unknown }).code === "query_failed") return undefined;
+        throw e;
+      }
+    };
+    const log = await row(
+      `SELECT (redo_lsn - '0/0'::pg_lsn)::text AS redo,
+              (pg_current_wal_insert_lsn() - '0/0'::pg_lsn)::text AS now
+         FROM pg_control_checkpoint()`,
+    );
+    if (log?.["redo"] != null && log["now"] != null)
+      return { by: "log", redo: BigInt(log["redo"]), now: BigInt(log["now"]) };
+    const count = await row(
+      `SELECT num_done::text AS done,
+              (extract(epoch FROM current_setting('checkpoint_timeout')::interval) * 1000)::text AS every
+         FROM pg_stat_checkpointer`,
+    );
+    if (count?.["done"] != null && count["every"] != null)
+      return { by: "count", done: Number(count["done"]), everyMs: Number(count["every"]) };
+    return { by: "nothing" };
   }
 
   /**
@@ -1274,8 +1491,10 @@ export class PostgresTenantStore implements TenantStore {
     for (const relation of relations) {
       const r = await this.#purgeStep(
         "analyze",
-        "SELECT has_table_privilege(current_user, $1::regclass, 'MAINTAIN') AS may",
-        [relation],
+        relation === "pg_catalog.pg_statistic"
+          ? `SELECT ${MAY_MAINTAIN_STATISTICS} AS may`
+          : "SELECT has_table_privilege(current_user, $1::regclass, 'MAINTAIN') AS may",
+        relation === "pg_catalog.pg_statistic" ? [] : [relation],
       );
       if (r.result.rows[0]?.["may"] !== true) {
         throw new PurgePermissionError(
@@ -1287,24 +1506,28 @@ export class PostgresTenantStore implements TenantStore {
     }
   }
 
-  /**
-   * The instance's `wal_recycle`, read now: not `off`, the in-place clean-up cannot be done here,
-   * as with a grant missing (02-architecture §7: missing any of them, none is done in place), so
-   * `PurgePermissionError` at the step `wal_recycle`.
-   */
-  async #walRecycleOff(): Promise<void> {
+  /** Whether the instance runs with `wal_recycle` off, read now. */
+  async #walRecycleIsOff(): Promise<boolean> {
     const r = await this.#purgeStep(
       "wal_recycle",
       "SELECT current_setting('wal_recycle') = 'off' AS off",
       [],
     );
-    if (r.result.rows[0]?.["off"] !== true) {
-      throw new PurgePermissionError(
-        "the instance runs with wal_recycle on: the residue clean-up cannot be done in place",
-        "wal_recycle",
-        { missing: missingAt("wal_recycle") },
-      );
-    }
+    return r.result.rows[0]?.["off"] === true;
+  }
+
+  /** What a clean-up run now lacks (the kernel port's `residueLacks`). */
+  async residueLacks(): Promise<readonly ResidueGrant[]> {
+    const lacking = new Set(this.residueMode === "in_place" ? [] : this.residueMode.missing);
+    if (lacking.has("pg_maintain")) return [...lacking];
+    const off = await this.read((tx) =>
+      tx.query<{ off: boolean }>("SELECT current_setting('wal_recycle') = 'off' AS off"),
+    );
+    if (off.rows[0]?.off !== true) lacking.add("wal_recycle");
+    // Asked only where the answer decides which steps are done.
+    if (lacking.size === 0 && (await this.#maySwitchWal?.()) === false)
+      lacking.add("pg_switch_wal");
+    return [...lacking];
   }
 
   /**
@@ -1362,8 +1585,14 @@ export class PostgresTenantStore implements TenantStore {
         }
       } catch (e) {
         if (e instanceof Gone && this.#state === "open") this.#state = "failed";
+        // A server that ran out of room for its log stops: it may say so as it goes, or not.
+        if (e instanceof Gone && this.#rewriting)
+          throw e.sqlState === DISK_FULL
+            ? new PurgeDiskFull(step)
+            : new PurgeCutOff(step, e.sqlState);
         if (e instanceof Refused && e.sqlState === LOCK_NOT_AVAILABLE)
           throw new PurgeLockTimeout(step);
+        if (e instanceof Refused && e.sqlState === DISK_FULL) throw new PurgeDiskFull(step);
         if (e instanceof Refused && e.sqlState === "42501") {
           throw new PurgePermissionError(
             `the role may not run the residue clean-up's ${step}`,

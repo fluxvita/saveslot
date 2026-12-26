@@ -220,6 +220,7 @@ export class ResidueRunner {
     }
     this.#retries.get(tenant)?.cancel();
     this.#retries.delete(tenant);
+    const before = this.#notDone.get(tenant);
     try {
       const r = await this.#o.open(tenant, (store) =>
         cleanUpResidue({
@@ -228,8 +229,14 @@ export class ResidueRunner {
           tenant,
           warn: this.#o.warn,
           signal: this.#stop.signal,
+          ...(before !== undefined && before.why !== "failed" ? { before } : {}),
         }),
       );
+      // Another tenant's tables are being rewritten here: as when another process has this one.
+      if (r.outcome === "in_line") {
+        this.#later(tenant);
+        return { outcome: "busy" };
+      }
       this.#lockDelay.delete(tenant);
       if (r.outcome === "not_done") {
         this.#failDelay.delete(tenant);

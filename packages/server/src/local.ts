@@ -72,9 +72,11 @@ export interface HealthBody {
       readonly name?: string;
       readonly since?: string;
     }[];
-    /** `lock_timeout`: the step whose statement did not get its locks. */
+    /** `lock_timeout`, `disk_full`: the step whose statement did not get its locks, or its room. */
     readonly step?: string;
     readonly missing?: readonly string[];
+    /** What is not cleaned up yet, where the tenant's own database is (`write_ahead_log`). */
+    readonly left?: readonly string[];
   };
 }
 

@@ -16,6 +16,7 @@ import { physicalTablesOf } from "../apply/apply.ts";
 import { eraseRetiredIn } from "../apply/erase.ts";
 import type { PhysicalTable } from "../apply/model.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
+import { residueBackTo } from "./purge-residue.ts";
 import type { SourcesRepaired } from "./repair-sources.ts";
 
 interface Leftover {
@@ -68,11 +69,7 @@ export async function repairRetired(store: TenantStore): Promise<SourcesRepaired
       const left = await leftovers(tx);
       for (const x of left) await eraseRetiredIn(tx, x.physical, x.id, x.from);
       const still = new Set(idsOf(await leftovers(tx)));
-      if (left.length > 0)
-        await tx.query(
-          "UPDATE residue_progress SET tombstone_seq = LEAST(tombstone_seq, $1) WHERE id = 1",
-          [Math.min(...left.map((x) => x.confirmed))],
-        );
+      if (left.length > 0) await residueBackTo(tx, Math.min(...left.map((x) => x.confirmed)));
       return {
         repaired: idsOf(left).filter((id) => !still.has(id)),
         failed: [...still].map((id) => ({ id })),

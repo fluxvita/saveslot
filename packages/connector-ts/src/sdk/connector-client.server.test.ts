@@ -79,6 +79,7 @@ beforeAll(async () => {
         allowedOrigins: [],
         shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
         tenants: { maxOpen: 50, idleSeconds: 300 },
+        residueRewriteLimitMb: 64,
       },
       version: "0.0.0-test",
       openControl: async () => ({

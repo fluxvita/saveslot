@@ -49,6 +49,33 @@ describe("residueStateOf", () => {
     });
   });
 
+  it("the steps on the tenant's own database done after its tombstone: `left` beside `missing`, or beside the next try; not before", () => {
+    const left = ["write_ahead_log"];
+    const base = { confirmedAt: CONFIRMED, executed, progress: 37 };
+    const missing = ["pg_checkpoint"] as const;
+    const notInPlace = { ...base, residueMode: { inPlace: false, missing } as const };
+    const was = residueStateOf(notInPlace);
+    expect(residueStateOf({ ...notInPlace, onDatabase: 39 })).toEqual(was);
+    expect(residueStateOf({ ...notInPlace, onDatabase: 40 })).toEqual({ ...was, left });
+    // Not executed yet: nothing of it was done.
+    expect(residueStateOf({ ...notInPlace, executed: null, onDatabase: 40 })).toEqual(was);
+    expect(residueStateOf({ ...base, onDatabase: 40, notDone })).toEqual({
+      place: "residue",
+      state: "retained",
+      since: EXECUTED,
+      due: NEXT,
+      overdue: true,
+      left,
+    });
+    // Found missing after the opening, a wait not come through: no `due`.
+    expect(residueStateOf({ ...base, notDone: { ...notDone, missing } })).toEqual({
+      place: "residue",
+      state: "retained",
+      since: EXECUTED,
+      missing,
+    });
+  });
+
   it("a clean-up not done for its tombstone: overdue, due at the next try", () => {
     expect(residueStateOf({ confirmedAt: CONFIRMED, executed, progress: 37, notDone })).toEqual({
       place: "residue",
