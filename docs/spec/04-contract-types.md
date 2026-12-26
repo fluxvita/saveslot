@@ -197,7 +197,7 @@ interface Target {
 /** Row identification in results: the server always gives the ID; when there is a natural key / external key / group key it is given too. A derived row gives only key (the group key; an overall aggregate without grouping is the empty object {}). */
 interface TargetRef {
   table: TableName;
-  /** Given by a deletion's preview, receipt and item details, and by the receipt of its cancellation, when the table was dropped since: table is then the last name it had, and this is its ID, as another table may have that name now. */
+  /** Given by a deletion's preview, receipt and item details, and by the receipt of its cancellation, when the table was dropped since: table is then the last name it had, and this is its ID, as another table may have that name now. As of the operation for a receipt, also when the request is sent again; as of the read for a preview and item details. */
   dropped_table?: TableId;
   row?: RowId;
   entity?: EntityId;
