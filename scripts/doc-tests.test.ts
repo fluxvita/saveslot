@@ -28,6 +28,9 @@ describe("isDocument", () => {
     ".github/PULL_REQUEST_TEMPLATE.md",
     "package.json",
     "scripts/docs/x.ts",
+    // Under docs/, but no kind of file a document is: a script put there would be tested.
+    "docs/x.ts",
+    "docs/README",
   ])("%s is not", (f) => expect(isDocument(f)).toBe(false));
 
   it("one file that is not a document, or no file, and everything runs", () => {

@@ -29,6 +29,8 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     include: ["packages/*/src/**/*.test.ts", "scripts/**/*.test.ts", "evals/tools/**/*.test.ts"],
+    // In CI, a property's time limit is held to what is left of the job.
+    setupFiles: ["scripts/prop-deadline.ts"],
     // A temporary directory of the run's own, cleared when the run ends (scripts/test-tmp.ts).
     // Then, for a run with a PostgreSQL server: its test databases dropped when it ends.
     globalSetup: ["scripts/test-tmp.ts", "packages/test-backend/src/databases.fixture.ts"],
