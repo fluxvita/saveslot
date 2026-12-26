@@ -495,7 +495,7 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
   未生效，当前值不变。可选：confirm / reject
 ```
 
-已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时（除非它改动的行又有写入），过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。
+已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时（除非它改动的行又有写入），过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。带 `cancel_first` 时多写一行：按给出的次序写这些删除、各自何时到期，并说用户也要撤回它们时先撤回它们，因为先撤回这一项可能让它们不能再撤回。
 
 **回执里的链接**：`record_write`、`record_undo`、`record_upsert`、`slot_create`、`slot_change` 的回执把结果里的 `link`（contract-types 5.1、5.3）单独写一行，紧跟第一行之后：`查看：https://view.example.com/slots/sl_…/tables/…/rows/r_…`。本机模式下结果里没有 `link`，而是 `path`（页面地址本身），这一行写成 `查看：saveslot open /slots/sl_…/tables/…/rows/r_…`（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。两者都没有就没有这一行。
 
@@ -612,7 +612,7 @@ budgets 推广 变更：2026-11-02 起改为 3000 CNY（一直延续）会覆盖
 expenses r_01JC… 整行删除：date、category 只来自这句话
 ```
 
-**`pending_resolve`**：第一行写事项、处理方式、结果。`take_previous` 接着写回掉了哪些写入：每次写入的操作号、写入者与它失去的字段，与事项详情里"take_previous 会回掉"列的一致。触发了写入时按写入回执的写法接着写。已解决事项用同一处理方式重发时，第一行写"该事项已于 … 按 confirm 解决，本次没有新的改动"。`schema_change` 的 `confirm` 写"已切换到 v2"；同一确认重发时，迁移还没切换的写"正在迁移到 v2（pending_show pi_… 可查看状态）"，迁移已经失败的写"迁移到 v2 失败，旧版仍是当前"（[data-model](03-data-model/08-schema-migration.md)「失败与崩溃」）；`reject` 写"未切换，slot 保持原样"。`deletion` 的 `cancel` 写恢复了什么、哪些事项恢复、哪些因宽限期内的写入而保持不变（被重新判定的候选 `rejudged` 第一版不出现，不写）。
+**`pending_resolve`**：第一行写事项、处理方式、结果。`take_previous` 接着写回掉了哪些写入：每次写入的操作号、写入者与它失去的字段，与事项详情里"take_previous 会回掉"列的一致。触发了写入时按写入回执的写法接着写。已解决事项用同一处理方式重发时，第一行写"该事项已于 … 按 confirm 解决，本次没有新的改动"。`schema_change` 的 `confirm` 写"已切换到 v2"；同一确认重发时，迁移还没切换的写"正在迁移到 v2（pending_show pi_… 可查看状态）"，迁移已经失败的写"迁移到 v2 失败，旧版仍是当前"（[data-model](03-data-model/08-schema-migration.md)「失败与崩溃」）；`reject` 写"未切换，slot 保持原样"。`deletion` 的 `cancel` 写恢复了什么、哪些事项恢复、哪些因宽限期内的写入而保持不变（被重新判定的候选 `rejudged` 第一版不出现，不写）；带 `still_pending` 时按给出的次序写同样的行上或与之牵连的行上还剩哪些删除、各自何时到期，说它们现在可能互相挡住，用户也要撤回它们时按这个次序撤回，不能撤回的到期就执行，并要告诉用户。
 
 **`channel_list`、`channel_tables`**
 

@@ -1339,6 +1339,9 @@ interface DeletionDetail extends ItemBase {
    *  sources：按确认事件 target 里的顺序；rows：按确认事件里 results/<k> 的顺序，k 按数值升序，含 sources_changed 的行（与 totals.rows 是同一批行）。 */
   sources: SourceId[];
   rows: TargetRef[];
+  /** 应先于这一项撤回的删除，确认得最晚的在前：这一项仍可撤回、且它影响的某一行上仍可撤回的删除有三项以上（含它自己）时给，列其中确认在它之后的，以及按同一规则要先于这些撤回的。
+   *  先撤回这一项可能通过，却让其余的再也撤不回（data-model 03-deletion「撤回与宽限期」）。只在详情里给；没有时不给。 */
+  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
   states: DeletionState[];
 }
 
@@ -2035,6 +2038,9 @@ interface ResolveResult extends CommonResult {
     rejudged: Array<{ seq: Seq; target: TargetRef; from_item: ItemId;
                       result: "dropped" | "corroborated" | "reopened"; item?: { id: ItemId; item_ver: ItemVer } }>;
     derived: DerivedChange[];
+    /** 被撤回的那项所在的行上还剩的删除，确认得最晚的在前：其中有确认在它之后的、且某一行上仍可撤回的还剩两项以上时给；连同这些删除影响的行上仍可撤回的，顺着行一直找到不再增加。它们现在可能各自因对方被拒：从确认得最晚的撤起；撤不回的在 expires_at 执行。
+     *  按给出回执那一刻的情形，重发时也是。没有时不给。 */
+    still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // 撤回让前提的值变了或恢复了：新带上与撤掉标记的依赖行
   };
   replayed?: true;

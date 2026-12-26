@@ -8,7 +8,12 @@
 // accidental double-click after `409 preview_outdated` (and handles `preview_refused` and `501`
 // unsupported deletions), and keeps grace-period cancellation authoritative on the server.
 
-import type { DeleteResult, DeletionPreviewResult, SourceId } from "@fluxvita/saveslot-contract";
+import type {
+  DeleteResult,
+  DeletionDetail,
+  DeletionPreviewResult,
+  SourceId,
+} from "@fluxvita/saveslot-contract";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type WebClient, WebError } from "../client.ts";
@@ -28,6 +33,7 @@ import {
 import { formatTargetLabel } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
+import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { Overlay } from "./Overlay.tsx";
 
 const INITIAL_VISIBLE_ROWS = 50;
@@ -423,6 +429,8 @@ export function PrivacyDeletionModal({
   const [visibleRowLimit, setVisibleRowLimit] = useState<number>(INITIAL_VISIBLE_ROWS);
   const [receipt, setReceipt] = useState<DeleteResult | null>(null);
   const [cancelled, setCancelled] = useState(false);
+  // The deletions the cancellation left on the same rows.
+  const [left, setLeft] = useState<DeletionDetail["cancel_first"]>(undefined);
   const [cancelClosed, setCancelClosed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [confirming, setConfirming] = useState(false);
@@ -583,7 +591,8 @@ export function PrivacyDeletionModal({
     setCancelling(true);
     setError(null);
     try {
-      await client.resolvePendingItem(receipt.deletion.id, { decision: "cancel" });
+      const r = await client.resolvePendingItem(receipt.deletion.id, { decision: "cancel" });
+      setLeft(r.cancelled?.still_pending);
       setCancelled(true);
       onDeletionChanged?.();
     } catch (err: unknown) {
@@ -748,6 +757,12 @@ export function PrivacyDeletionModal({
             {cancelled ? (
               <div className="wv-banner wv-banner-good" role="status">
                 <span>{s.privacyDeleteCancelledBanner}</span>
+                <DeletionOrderNote
+                  text={s.deletionStillPending}
+                  deletions={left}
+                  locale={locale}
+                  onOpenPendingItem={handleOpenPendingById}
+                />
               </div>
             ) : receipt.replayed !== true ? (
               <div className={`wv-grace-box ${receiptLocalClockPast ? "is-expired" : ""}`}>

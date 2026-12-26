@@ -2422,6 +2422,13 @@ function closedLines(r: R): Line[] {
 const itemHead = (r: R, where: Part[], now: Date): Line =>
   t`${idOf(r["id"])} ${codeIn(r["type"], ITEM_TYPES)} · ${where}${reasonOf(r["reason"])} · ${codeIn(r["status"], ITEM_STATUS)} · opened ${openFor(r["opened_at"], now)} ago (${timeOf(r["opened_at"])}) by ${actorOf(r["opened_by"])}${r["item_ver"] !== undefined ? t` · version ${idOf(r["item_ver"])}` : []}`;
 
+/** Deletions and when each is carried out, in the order given (`cancel_first`, `still_pending`). */
+const deletionsDue = (xs: readonly unknown[]): Part[] =>
+  join(
+    xs.map((x) => t`${idOf(obj(x)["deletion"])} (due ${timeOf(obj(x)["expires_at"])})`),
+    t`, `,
+  );
+
 /**
  * A deletion item's detail (05 §6 `pending_show`; 04-contract-types `DeletionDetail`), as
  * `saveslot deletion status` gives it (06-cli §5.3): the item, what it deletes and until when it
@@ -2453,6 +2460,12 @@ function deletionItem(r: R, now: Date): Line[] {
       t`  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${idOf(r["id"])} cancel`,
     );
   } else if (r["overdue"] !== true) out.push(...choicesOf(r));
+  const first = arr(r["cancel_first"]);
+  if (first.length > 0) {
+    out.push(
+      t`  Deletions of the same or connected rows confirmed after this one: ${deletionsDue(first)}. If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due.`,
+    );
+  }
   return [...out, ...remindersOf(r, now)];
 }
 
@@ -3356,6 +3369,12 @@ function cancelledLines(r: R): Line[] {
     const k = obj(x);
     out.push(
       t`Several records now have the same key in ${tableOf(k["table"])}, ${keyText(k["key"])}: ${join(arr(k["entities"]).map(idOf), t`, `)}. It was written again in the grace period, and all of them count in lists and totals. Ask the user which to keep, read the other (record_read) and revoke it by its ID (record_write, intent revoke, entity).`,
+    );
+  }
+  const left = arr(c["still_pending"]);
+  if (left.length > 0) {
+    out.push(
+      t`Still pending on the same or connected rows: ${deletionsDue(left)}. They may now hold each other up. If the user wants them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due. Tell the user.`,
     );
   }
   out.push(...derivedLines(c));

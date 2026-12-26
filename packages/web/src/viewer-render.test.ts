@@ -813,6 +813,29 @@ describe("Viewer React rendering contracts", () => {
     expect(delOpenHtml).toContain(">Cancel deletion<");
     expect(delOpenHtml).not.toContain("style=");
 
+    // The deletions to cancel before it: linked, in the order given; none said without them.
+    const first = [`pi_${"C".repeat(16)}`, `pi_${"B".repeat(16)}`] as const;
+    const orderHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: {
+          ...mustDetail(MOCK_PENDING_4_ID),
+          cancel_first: first.map((deletion) => ({
+            deletion,
+            expires_at: "2026-12-28T09:00:00.000Z",
+          })),
+        } as PendingDetailResult,
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(orderHtml).toContain("may leave them impossible to cancel");
+    expect(orderHtml).toContain(`href="/pending/${first[0]}"`);
+    expect(orderHtml.indexOf(first[0])).toBeLessThan(orderHtml.indexOf(first[1]));
+    expect(orderHtml).toContain("· due ");
+    expect(orderHtml).not.toContain("style=");
+    expect(delOpenHtml).not.toContain("may leave them impossible to cancel");
+
     // Deletion stays cancellable even when the local computer clock is past expires_at (server decides).
     const delClockAheadHtml = renderToStaticMarkup(
       createElement(PendingDetailContent, {

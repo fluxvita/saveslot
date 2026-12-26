@@ -28,6 +28,7 @@ import type {
 import { itemVer } from "../pending/detail.ts";
 import { slotVersions } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { cancelFirst, type PendingDeletionRef } from "./deletion-order.ts";
 import { closedItemVersion } from "./item-version.ts";
 import { type VisibleSlot, wholeSlot } from "./slots.ts";
 import { actors } from "./timeline.ts";
@@ -75,6 +76,8 @@ export interface DeletionDetailOut extends DeletionItemOut {
   readonly sources: readonly SourceId[];
   /** The rows by `results/<k>`, `k` ascending as numbers; at most 50. */
   readonly rows: readonly RowRef[];
+  /** The deletions to cancel before it (./deletion-order.ts); absent: none. */
+  readonly cancel_first?: readonly PendingDeletionRef[];
 }
 
 /** A row or entity a deletion lists (04-contract-types `TargetRef`), by IDs only. */
@@ -198,6 +201,10 @@ export async function deletionItemOf<E extends boolean = false>(
             at: c.at as Instant,
             reason: (JSON.parse(c.body) as { reason: TombstoneReason }).reason,
           };
+  const first =
+    o.extent === true && open && inGrace
+      ? await cancelFirst(tx, { confirmed, slot: slot.slot, now: o.now })
+      : undefined;
   const out: DeletionItemOut | DeletionDetailOut = {
     id: o.id as ItemId,
     item_ver: itemVer(o.id, versionOp, o.restore),
@@ -217,6 +224,7 @@ export async function deletionItemOf<E extends boolean = false>(
     ...(o.extent === true
       ? await extentOf(tx, sourceSeqs, results, slot, inVersion?.compiled ?? slot.compiled)
       : {}),
+    ...(first !== undefined ? { cancel_first: first } : {}),
     states: await o.states(tx, o.id),
   };
   return {

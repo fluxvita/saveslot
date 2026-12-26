@@ -378,6 +378,9 @@ export interface ViewerStrings extends UiStrings {
   pendingDeletionGraceEndedNote: string;
   /** What takes the way back away before the grace period ends. */
   deletionCancelCondition: string;
+  deletionCancelFirst: string;
+  deletionStillPending: string;
+  deletionDue: (at: string) => string;
   pendingDeletionSourcesHeading: string;
   pendingDeletionRowsHeading: string;
   pendingDeletionTruncated: (shown: number, total: number) => string;
@@ -922,6 +925,11 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "当前设备时钟已过到期时刻；若服务端宽限期尚未结束，仍可点击下方按钮尝试撤回。",
     deletionCancelCondition:
       "到期之前可以撤回；但删除涉及的记录只要又有写入，就不能再撤回。可能反悔的话，先撤回，再写入。",
+    deletionCancelFirst:
+      "同样的记录上，或与之牵连的记录上，还有比这一项更晚确认的删除。那些也想撤回的话，请按下面的次序先撤回它们：先撤回这一项，可能让它们再也不能撤回，到期就会执行。",
+    deletionStillPending:
+      "同样的记录上，或与之牵连的记录上，还有下面这些删除没有执行，它们现在可能互相挡住。也想撤回的话，请按这个次序撤回（最后确认的在前）；不能撤回的，到期就会执行。",
+    deletionDue: (at) => `${at} 到期`,
     pendingDeletionSourcesHeading: "待删源数据",
     pendingDeletionRowsHeading: "受影响记录",
     pendingDeletionTruncated: (shown, total) => `仅显示前 ${shown} 条（共 ${total} 条）`,
@@ -1525,6 +1533,11 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Your device clock is past the deadline. If the service still has time left, you can still try cancelling below.",
     deletionCancelCondition:
       "It can be cancelled until then, unless a row it changes is written to. If you may change your mind, cancel first, then write.",
+    deletionCancelFirst:
+      "Other deletions of the same or connected rows were confirmed after this one. To have those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due.",
+    deletionStillPending:
+      "These deletions of the same or connected rows are still pending and may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due.",
+    deletionDue: (at) => `due ${at}`,
     pendingDeletionSourcesHeading: "Sources to delete",
     pendingDeletionRowsHeading: "Affected rows",
     pendingDeletionTruncated: (shown, total) => `Showing first ${shown} of ${total}`,

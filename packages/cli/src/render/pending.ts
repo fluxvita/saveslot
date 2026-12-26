@@ -68,6 +68,26 @@ const GRANTS: ReadonlySet<string> = new Set([
   "wal_recycle",
 ]);
 
+/** Deletions and when each is carried out, in the order given (`cancel_first`, `still_pending`). */
+export const deletionsDue = (xs: readonly unknown[]): Part[] =>
+  join(
+    xs.map((v) => {
+      const d = obj(v);
+      return t`${idOf(d["deletion"])} (due ${time(String(d["expires_at"] ?? ""))})`;
+    }),
+    t`, `,
+  );
+
+/** The deletions to cancel before this one (04-contract-types `DeletionDetail.cancel_first`). */
+export function cancelFirstLines(detail: unknown): Line[] {
+  const first = arr(obj(detail)["cancel_first"]);
+  if (first.length === 0) return [];
+  return [
+    t`  deletions of the same or connected rows confirmed after this one: ${deletionsDue(first)}`,
+    t`  to have those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due`,
+  ];
+}
+
 /**
  * One place of a deletion's `states` (06-cli §5, `saveslot deletion status`): the place, its state,
  * since when, and as present when the next state is due, overdue, deferred to the next start, not
@@ -336,6 +356,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       t`  deletes ${count(totals["sources"])} sources, ${count(totals["rows"])} rows, ${count(totals["derived"])} derived values${when}`,
     );
     for (const st of arr(x["states"])) out.push(deletionStateLine(st));
+    out.push(...cancelFirstLines(x));
   }
   out.push(...closedLines(x));
   // Blocked: no decision for now, whatever the credential may decide (06 §5.1).
