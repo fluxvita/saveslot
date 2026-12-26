@@ -198,7 +198,7 @@ A linked table (the data model's "Objects") can only be added whole, dropped who
 | No `id`, and the name is new | Added |
 | An existing field matched neither by ID nor by name, and not in `drop_fields` | Reports an error: "f3 duration is missing; to rename it pass back the id, to delete it list it in drop_fields" |
 
-An Agent that does not rename can ignore IDs entirely; omitting a field is not treated as a deletion. Tables are matched in the same way.
+An Agent that does not rename can ignore IDs entirely; omitting a field of a listed table is not treated as a deletion. Tables are matched in the same way: a listed table is known by its ID, then by its name, and one known by neither is a new table; a table not listed is not an omission, and per "Granularity of submission" above it does not change, a table being dropped only through `drop_tables`, so adding a table takes listing only the new table. The slot level is different: the draft is its full text (the slot row of the table below), and a draft that leaves out a description the slot had removes it.
 
 **Document structure**:
 
