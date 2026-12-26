@@ -355,7 +355,7 @@
 | `flagged` | 疑似重复（`duplicate_keys`） | 是 | `keep` / `revoke` | `saveslot.write` |
 | `conflict` | 带过期 `ver` 的写入改到了之后被别人改过的冲突单元；同一目标的后续候选并入同一事项 | 生效值按规则给出（第一版：保持当前值） | `keep_effective` / `take_candidate`（多个候选时带 `candidate`：候选的下标）/ `take_previous` | `saveslot.write` |
 | `schema_change` | `schema_draft`（不能自动生效的变更） | 否 | `confirm` / `reject` | `saveslot.schema` |
-| `deletion` | 已确认的删除，处于 24 小时宽限期 | 已逻辑删除 | `cancel` | `saveslot.delete` |
+| `deletion` | 已确认的删除，处于 24 小时宽限期 | 已逻辑删除 | `cancel` | `saveslot.delete`；作者撤回别人删掉的自己的内容不要它（data-model「谁能删，谁能撤回」） |
 | `migration_diff`（后续） | 结果要进差异清单的迁移 | 否 | `accept_all` / `rows` / `keep_rest_and_switch` / `abandon` | `saveslot.schema` |
 
 - **事项的目标**：行 / 实体，加冲突单元（`unit`），状态类表另加区间（逐段给出，可以是几段不相连的区间）。同一（行 / 实体，冲突单元）上，候选区间与已有事项的区间相交（按任一段）的并入它，同时与几个相交时并入最早的那个；不相交的另成一项。撤销参与的冲突，`unit` 是 `["*"]`。待确认事项不合并，每次高影响写入各成一项。
@@ -887,7 +887,7 @@
   | `saveslot.read` | 全部读操作（含 `deletion_preview`、`policy.get`；整个 slot 的删除的预览另要 `saveslot.delete`） |
   | `saveslot.write` | `write`；`resolve` 中 `saveslot.write` 的组合 |
   | `saveslot.schema` | `schema_draft`；`resolve` 中 `schema_change` 的处理 |
-  | `saveslot.delete` | `delete`；`resolve` 中 `deletion` 的 `cancel`；整个 slot 的删除的预览（确认、撤回、列出与状态查询只给用户会话） |
+  | `saveslot.delete` | `delete`，不论谁写的；`resolve` 中 `deletion` 的 `cancel`，谁能撤回，作者什么时候不要它，见 data-model「谁能删，谁能撤回」；整个 slot 的删除的预览（确认、撤回、列出与状态查询只给用户会话） |
   | `saveslot.artifact` | `artifact.create`、`update`、`restore`、`delete`（第 18 节）。能写数据不等于能改用户看到的视图，所以单设 |
   | `saveslot.connect` | 签发自己的连接实例；列出与吊销自己签发的不要它，所以收回之后照样能吊销。只给成员；连接实例不能有它，授权页也不提供 |
 
@@ -949,7 +949,7 @@
   - 这一版还没提供的操作（`log.reconcile`、`extract_claim`、`extract_submit` 等）一律答 `not_in_this_version`，不论调用方是谁；结果照样登记，提供之后按表答。
   - 一个操作同时有几条拒绝的理由时，按这个次序答第一条：网页会话的操作集合、只给用户会话、管理权限、scope、范围。范围在最后，前几条都不看请求指的是什么，所以指着范围外的 slot 与指着不存在的 slot，得到的拒绝相同。这个次序说的是整个拒绝的操作；`query`、`sql` 读到外部只读表时先看范围（第 10 节「读外部只读表」），范围外的照旧是不认识的名字。
 - **账户停用**（服务器模式）：租户属主的账户被停用期间，这个租户的全部凭证（用户会话与连接实例；成员的会话见 architecture §5）认证时都报 `unauthenticated`（`account_disabled`），不打开租户；日志里不写吊销，凭证也不删，账户重新启用后照常可用。账户状态由身份提供者给出（architecture §12），它不认识这个账户时按凭证无效（`invalid`）处理。
-- **吊销之后留下什么**：吊销只让这个凭证此后的请求被拒，不触发任何删除，也不改动已有的数据。它写过的数据 `actor` 不变；结果里的 `Actor.name` 照旧是它的名字，`Actor.state` 是 `revoked`，文本渲染时名字后标"已吊销"。它的名字**仍然占用**：同一个租户里不能再给别的连接实例或成员，历史里同一个名字只指一个主体。它发起而尚未处理的事项（冲突、待确认、已标记、schema 变更、宽限期内的删除）照常保留，由用户会话或其他有相应 scope 的连接实例处理；宽限期内的删除照常到期执行。读取记录里它的读取照常参与影响查询。
+- **吊销之后留下什么**：吊销只让这个凭证此后的请求被拒，不触发任何删除，也不改动已有的数据。它写过的数据 `actor` 不变；结果里的 `Actor.name` 照旧是它的名字，`Actor.state` 是 `revoked`，文本渲染时名字后标"已吊销"。它的名字**仍然占用**：同一个租户里不能再给别的连接实例或成员，历史里同一个名字只指一个主体。它发起而尚未处理的事项（冲突、待确认、已标记、schema 变更、宽限期内的删除）照常保留，由用户会话或其他有相应 scope 的连接实例处理，其中宽限期内的删除谁能撤回照 data-model「谁能删，谁能撤回」；宽限期内的删除照常到期执行。读取记录里它的读取照常参与影响查询。
 - **停用的主体**：导入到空租户（第 17 节）把导入前登记、仍有效的全部用户主体与连接实例置为停用（`system` 除外；已吊销的保持已吊销）。停用的主体不能认证，第一版不能恢复；它写过的数据、发起而未处理的事项，与吊销之后留下的完全一样；`Actor.state` 是 `disabled`，文本渲染时名字后标"已停用"，名字同样仍然占用。`connections.list` 里的连接实例同样带 `state`（`revoked` / `disabled`）。
 
 ## 13. 任务、分页与附带信息
