@@ -583,7 +583,7 @@
   {
     "name": "record_write",
     "title": "Save, update, correct or revoke this user's records",
-    "description": "Writes records to base tables of one slot.\nUse for: the user states a new fact or change, says something was recorded wrong, or names a record that should not exist. Not for: undoing a write → record_undo; another system's records by their key → record_upsert.\nEffect: Takes effect at once unless the receipt says it waits; record_undo can take it back.\nReturns: saved or pending, each field's result (`applied`, `candidate`, `awaiting`…), the derived values affected.\nIntents: `insert`; `update`, it changed or more is known; `correct`, recorded wrong; `revoke`, it should not exist (history kept).\nNot all or nothing: an error refuses all, but a part that becomes a candidate or awaits confirmation is held back, the rest applies; act on each field's result, never resend. Overwriting recorded changes waits, listed; revoking another writer's values may need the user in person.\nDerived tables are read-only: write their sources. Writing deletes no words.",
+    "description": "Writes records to base tables of one slot.\nUse for: the user states a new fact or change, says something was recorded wrong, or names a record that should not exist. Not for: undoing a write → record_undo; another system's records by their key → record_upsert.\nEffect: Takes effect at once unless the receipt says it waits; record_undo can take it back.\nReturns: saved or pending, each field not in effect marked (candidate, awaiting confirmation…), the derived values affected.\nIntents: `insert`; `update`, it changed or more is known; `correct`, recorded wrong; `revoke`, it should not exist (history kept).\nNot all or nothing: an error refuses all, but a part that becomes a candidate or awaits confirmation is held back, the rest applies; act on each field's result, never resend. Overwriting recorded changes waits, listed; revoking another writer's values may need the user in person.\nDerived tables are read-only: write their sources. Writing deletes no words.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -686,6 +686,7 @@
               }
             },
             "required": [
+              "intent",
               "table"
             ]
           },
@@ -700,7 +701,7 @@
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again. `replayed: true`: a repeat, nothing written."
+          "description": "Normally not given (same content, same write); a new one for a record that really happened again. A repeat gives the earlier receipt; nothing written."
         },
         "task": {
           "type": "string",

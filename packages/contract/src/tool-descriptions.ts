@@ -336,7 +336,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     effect: "write",
     returns: [
-      "saved or pending, each field's result (`applied`, `candidate`, `awaiting`…), the derived values affected.",
+      "saved or pending, each field not in effect marked (candidate, awaiting confirmation…), the derived values affected.",
     ],
     facts: [
       [

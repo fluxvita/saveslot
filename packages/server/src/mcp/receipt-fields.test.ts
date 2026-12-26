@@ -112,6 +112,35 @@ describe("warnings beyond the samples (05 §4.3)", () => {
     s.result["warnings"] = [{ code: "clock_behind_log", behind_seconds: 4 * 3600 + 100 }];
     expect(plain(text(s))).toContain("this machine's clock is 4 h behind the log's end");
   });
+
+  // What the write's warnings carry (04-contract-types §7), as the CLI says it (render/reminders.ts).
+  it("a premise's ver by where it came from, a premise changed, a corroborated value overwritten", () => {
+    const s = sample(RECEIPTS, "write-clock-behind");
+    const ver = `h${"1".repeat(16)}.0`;
+    const src = (n: number) => `s_${String(n).repeat(16)}`;
+    s.result["warnings"] = [
+      { code: "premise_ver_fallback", op: 0, premise: 1, ver, from_write: 41 },
+      { code: "premise_already_changed", op: 1, premise: 0, since: 52 },
+      {
+        code: "overwrote_corroborated",
+        op: 2,
+        field: "amount",
+        valid: { valid_from: "2026-11-01", valid_to: null },
+        sources: [1, 2, 3, 4, 5, 6].map(src),
+      },
+    ];
+    const x = plain(text(s));
+    expect(x).toContain(
+      `Note (premise_ver_fallback, op 0): premise 1 has no ver; ${ver} was used, the one your receipt of #41 gave`,
+    );
+    expect(x).not.toContain("the one you last read");
+    expect(x).toContain(
+      'Note (premise_already_changed, op 1): premise 0 had changed since it was read (#52); the row carries "premise changed"',
+    );
+    expect(x).toContain(
+      `Note (overwrote_corroborated, op 2): amount (from 2026-11-01) was overwritten, though other source data backed it: ${[1, 2, 3, 4, 5].map(src).join(", ")} and 1 more`,
+    );
+  });
 });
 
 describe("an undo (05 §6 record_write)", () => {
@@ -200,10 +229,25 @@ describe("notices (05 §4.3)", () => {
 
   it("a code this version does not give: as written, inside the boundary", () => {
     const s = sample(RECEIPTS, "write-clock-behind");
-    s.result["notices"] = [{ code: "deletion_overdue", slot: "plan", item: INJECTED }];
+    s.result["notices"] = [{ code: "later_notice", slot: "plan", item: INJECTED }];
     const x = text(s);
     held(x);
-    expect(plain(x)).toContain('Notice: {"code":"deletion_overdue"');
+    expect(plain(x)).toContain('Notice: {"code":"later_notice"');
+  });
+  it("a deletion past its time, and a migration under way: sentences with the next call", () => {
+    const s = sample(RECEIPTS, "write-clock-behind");
+    const item = `pi_${"1".repeat(16)}`;
+    s.result["notices"] = [
+      { code: "deletion_overdue", slot: "plan", item },
+      { code: "migration_progress", slot: "plan", target_sv: 3, done: 40, total: 120 },
+    ];
+    const lines = plain(text(s)).trimEnd().split("\n");
+    expect(lines.slice(-2)).toEqual([
+      `Notice: a deletion in plan (${item}) is past its time and not carried out yet (pending_show ${item} shows it)`,
+      "Notice: plan is moving to schema v3: 40 of 120 done (pending_list shows its items)",
+    ]);
+    s.result["notices"] = [{ code: "deletion_overdue", slot: "plan", item: INJECTED }];
+    held(text(s));
   });
   it("on a catalog list, a catalog's tables and a history: at the end", () => {
     for (const k of ["catalog-list", "catalog-table-state-event", "history-timeline-state"]) {
