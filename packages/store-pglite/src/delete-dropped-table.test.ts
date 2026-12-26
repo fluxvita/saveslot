@@ -20,12 +20,16 @@ import {
   pending,
   policySet,
   previewDeletion,
+  readEvents,
+  readTail,
   resolve,
+  restoreTenant,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { insertRows } from "./testing/copy-log.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -572,6 +576,113 @@ describe("the v of the events", () => {
           await applyEvents(tx, eventsOf(op));
         }),
       ).rejects.toThrow("at v = 1, not 2");
+    },
+    T,
+  );
+});
+
+it.each(KINDS)(
+  "kind %s: deleted, cancelled, deleted again and carried out, the log replayed from empty at each step",
+  async (kind) => {
+    await draft([RUNS, notes(kind)]);
+    const said = await w("we said secretword", [added(kind, "marmalade")]);
+    await w("we said otherword", [changed(kind, said, "honey")]);
+    await draft([RUNS], ["notes"]);
+    const first = await confirm(await preview("secretword"));
+    await end("cancelled", first.deletion.id);
+    await same();
+    // Over the same blocks: what the cancellation restated is cleared with the rest.
+    const p = await preview("secretword");
+    const second = await confirmDeletion(s.store, anchor, ctx(), {
+      binding: p.binding,
+      handle: "dc_2",
+    } as never);
+    await same();
+    await end("executed", second.deletion.id);
+    expect(await versionsOf("deletion.confirmed")).toEqual([3, 3]);
+    expect(await versionsOf("deletion.cancelled")).toEqual([2]);
+    expect(await holding(["marmalade", "secretword", ...(kind === "none" ? [] : [DAY])])).toEqual(
+      [],
+    );
+    expect((await holding(["honey"])).length).toBeGreaterThan(0);
+    await same();
+  },
+  T,
+);
+
+describe.each(KINDS)("a tenant put back from a backup, a table of kind %s dropped", (kind) => {
+  type Row = Record<string, unknown>;
+  const backup = async () => ({
+    events: await rows<Row>("SELECT * FROM log_events ORDER BY seq"),
+    content: await rows<Row>("SELECT * FROM log_content ORDER BY seq, path"),
+  });
+  /** The database as `taken` has it, the live tenant having gone on; then the restore. */
+  const restored = async (taken: Awaited<ReturnType<typeof backup>>) => {
+    const tail = await s.store.read((tx) => readTail(tx));
+    await s.reset();
+    await s.store.write(async (tx) => {
+      await insertRows(tx, "log_events", taken.events);
+      await insertRows(tx, "log_content", taken.content);
+      await applyEvents(tx, await readEvents(tx, 1, taken.events.length));
+    });
+    await anchor.advanceHighWater(TENANT as never, tail?.seq ?? 0);
+    const at = new Date(Date.parse("2026-11-18T09:00:00.000Z")).toISOString();
+    await restoreTenant({ store: s.store, anchor, tenant: TENANT as never, now: at as never });
+    minute = 6 * 24 * 60;
+  };
+  const start = async () => {
+    await draft([RUNS, notes(kind)]);
+    const said = await w("we said secretword", [added(kind, "marmalade")]);
+    await w("we said otherword", [changed(kind, said, "honey")]);
+  };
+
+  it.each(["after the drop", "before the drop"] as const)(
+    "the backup from %s, the deletion pending: confirmed again, its v by the log put back",
+    async (when) => {
+      await start();
+      let taken = await backup();
+      await draft([RUNS], ["notes"]);
+      if (when === "after the drop") taken = await backup();
+      await confirm(await preview("secretword"));
+      await restored(taken);
+      expect(await versionsOf("deletion.confirmed")).toEqual([when === "after the drop" ? 3 : 1]);
+      await same();
+    },
+    T,
+  );
+
+  it.each(["after", "before"] as const)(
+    "the backup from %s the confirmation, the deletion carried out: carried out again",
+    async (when) => {
+      await start();
+      await draft([RUNS], ["notes"]);
+      let taken = await backup();
+      const d = await confirm(await preview("secretword"));
+      if (when === "after") taken = await backup();
+      await end("executed", d.deletion.id);
+      await restored(taken);
+      expect(await versionsOf("deletion.confirmed")).toEqual([3]);
+      expect(await versionsOf("deletion.executed")).toEqual([1]);
+      expect(await holding(["marmalade", "secretword", ...(kind === "none" ? [] : [DAY])])).toEqual(
+        [],
+      );
+      await same();
+    },
+    T,
+  );
+
+  it(
+    "the backup from after the confirmation, the deletion cancelled: cancelled again",
+    async () => {
+      await start();
+      await draft([RUNS], ["notes"]);
+      const d = await confirm(await preview("secretword"));
+      const taken = await backup();
+      await end("cancelled", d.deletion.id);
+      await restored(taken);
+      expect(await versionsOf("deletion.cancelled")).toEqual([2]);
+      expect((await holding(["marmalade"])).length).toBeGreaterThan(1);
+      await same();
     },
     T,
   );
