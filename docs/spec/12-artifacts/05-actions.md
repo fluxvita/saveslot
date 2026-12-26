@@ -262,7 +262,7 @@ type WorklistAction = { name: string } & (   // unique in the block, written lik
 ```
 
 - **The rows are read from the table, not taken from a query of the Spec.** A query could put another row's ID beside a row, and what the person clicks would not be what is changed. The price is that it can only filter and order one table; totals and charts cannot be changed.
-- **A row of a state table is an entity**, with the values in effect now. An entity none of whose fields used here has a value now (a stretch was revoked, or it has not begun) is not listed, and a run on it answers `row_gone`.
+- **A row of a state table is an entity**, with the values in effect now. An entity with no stretch in effect now (a stretch was revoked, or it has not begun) is not listed, and a run on it answers `row_gone`.
 - **A write to a state table carries no interval** and follows the rules of `write` ([`../04-contract.md`](../04-contract.md) section 5): `update` holds from now until the next change already recorded; `correct` changes the whole stretch that contains now, from its start. So a control has to say how far it reaches, and for this the view gives the start and end of the present stretch of each field an action changes.
 - **The default of `on_change`** is `update` for a state table and `correct` for the others. With `correct` as the default there, changing a target set three months ago from A to B would turn the past three months into B as well.
 - **`set` is for `enum` and `boolean` fields only**, and its intent is always `update`.
@@ -322,7 +322,7 @@ interface WorklistView {
   actions: WorklistAction[];
   timezone: string;
   rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values;
-                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // entity and spans for a state table, row for the others; values has every field in fields, spans the present stretch of the fields an action changes
+                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // entity and spans for a state table, row for the others; values has every field in fields, spans the present stretch of the fields an action changes, also when the field is empty
   more_rows?: true;
   recent: ActionEntry[];
 }

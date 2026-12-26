@@ -262,7 +262,7 @@ type WorklistAction = { name: string } & (   // 区块内唯一，写法同区�
 ```
 
 - **行按表读，不取自 Spec 的查询。** 取自查询的话，一行里可以拼上另一行的 ID，人点的与改的就不是同一行。代价是只能是一张表上的筛选与排序，汇总与图表上不能改。
-- **状态类表的一行是一个实体**，取此刻生效的值。用到的字段此刻都没有值的实体（撤销了一段，或还没开始）不列，执行时按 `row_gone` 答。
+- **状态类表的一行是一个实体**，取此刻生效的值。此刻没有生效的一段的实体（撤销了一段，或还没开始）不列，执行时按 `row_gone` 答。
 - **写状态类表不带区间**，照 `write` 的规则（[`../04-contract.md`](../04-contract.md) 第 5 节）：`update` 从现在起，到已记录的下一次变化为止；`correct` 改的是包含现在的那一整段，从那一段的起点算起。所以控件要说出管到哪里，视图为此给出操作用到的每个字段此刻那一段的起止。
 - **`on_change` 的默认值**：状态类表是 `update`，别的是 `correct`。状态类表上默认成 `correct` 的话，把三个月前定的目标从 A 改成 B，过去三个月也会一起变成 B。
 - **`set` 只用于 `enum` 与 `boolean` 字段**，意图一律是 `update`。
@@ -322,7 +322,7 @@ interface WorklistView {
   actions: WorklistAction[];
   timezone: string;
   rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values;
-                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // 状态类表给 entity 与 spans，别的给 row；values 含 fields 里的全部字段，spans 是操作要改的字段此刻那一段
+                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // 状态类表给 entity 与 spans，别的给 row；values 含 fields 里的全部字段，spans 是操作要改的字段此刻那一段，字段为空时也给
   more_rows?: true;
   recent: ActionEntry[];
 }
