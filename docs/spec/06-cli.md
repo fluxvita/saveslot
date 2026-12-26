@@ -844,7 +844,7 @@ Deleted; can be cancelled until 2026-12-08T10:00:00+08:00: saveslot deletion can
 ```
 
 - The parts of the preview are rendered as in data-model "Deleting a whole slot" (what the preview and the receipt must state); "items that will be closed" and "connections not revoked" are written as "(none)" when empty.
-- Until when it can be cancelled is taken as given, not computed from a length: the preview's `grace_until` on the confirmation screen, the receipt's `deletion.expires_at` on the receipt (the deployment sets the grace period).
+- Until when it can be cancelled is taken as given, not computed from a length: the preview's `grace_until` on the confirmation screen, the receipt's `deletion.expires_at` on the receipt.
 - **Confirmation requires typing the slot's name**, not a single `y` and not `delete`: what is deleted is a whole slot, and typing its name makes the person confirm which one.
 - `--now`: the confirmation screen adds "no grace period: executed at once after confirmation, cannot be cancelled". The receipt says "deleted and executed", or "confirmed; execution will be completed later by due execution" (the contract's `execution`).
 - Only a user session can confirm: when the CLI runs with a connection token (`SAVESLOT_TOKEN`) the contract reports `insufficient_scope`, shown as in 6.3. On `migration_in_progress` it says to delete again once the migration finishes or fails, exit code 5.
