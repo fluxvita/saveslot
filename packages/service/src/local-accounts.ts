@@ -39,14 +39,31 @@ import {
 import { createServerTenant, ServerTenantError } from "./server-tenant.ts";
 import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
 
-/** `control_meta.accounts_format`: the local accounts' tables. */
-export const ACCOUNTS_FORMAT = 1;
+/**
+ * `control_meta.accounts_format`: the local accounts' tables. 2 records when a web login was
+ * established (`web_logins.created_at`).
+ *
+ * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
+ * database a build of `main` made in between has to be made again.
+ */
+export const ACCOUNTS_FORMAT = 2;
+
+/** The oldest format of the local accounts this version upgrades. */
+export const OLDEST_ACCOUNTS_FORMAT = 1;
+
+/** What format 2 adds, the same where the tables are made and where they upgrade. */
+const LOGIN_CREATED = "ALTER TABLE web_logins ADD COLUMN created_at text";
 
 /** The advisory lock the accounts' initializations take turns on (not the control plane's). */
 const INIT_LOCK = 0x5ab0acc7;
 
-/** The steps of the local accounts' tables' upgrade, in order (02-architecture §8): none yet. */
-export const ACCOUNTS_UPGRADE_STEPS: readonly UpgradeStep[] = [];
+/**
+ * The steps of the local accounts' tables' upgrade, in order (02-architecture §8).
+ *
+ * 1 → 2, one transaction: `web_logins.created_at`, empty for the logins already there. No row is
+ * deleted.
+ */
+export const ACCOUNTS_UPGRADE_STEPS: readonly UpgradeStep[] = [{ from: 1, run: LOGIN_CREATED }];
 
 /** The local accounts' tables as a group of the control database (02-architecture §8). */
 export const ACCOUNTS_TABLES: TableFormat = {
@@ -54,7 +71,7 @@ export const ACCOUNTS_TABLES: TableFormat = {
   key: "accounts_format",
   lock: String(INIT_LOCK),
   current: ACCOUNTS_FORMAT,
-  oldest: ACCOUNTS_FORMAT,
+  oldest: OLDEST_ACCOUNTS_FORMAT,
   steps: ACCOUNTS_UPGRADE_STEPS,
 };
 
@@ -72,7 +89,8 @@ CREATE TABLE web_logins (
   user_id text NOT NULL REFERENCES accounts (id),
   expires_at text NOT NULL
 );
-CREATE INDEX web_logins_user ON web_logins (user_id);`;
+CREATE INDEX web_logins_user ON web_logins (user_id);
+${LOGIN_CREATED};`;
 
 /** A name an account can have: letters, digits, `.`, `_`, `-`; a letter or digit first; 64 at most. */
 export { NAME_SHAPE, PASSWORD_MAX, PASSWORD_MIN } from "./local-passwords.ts";

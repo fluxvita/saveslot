@@ -37,6 +37,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
+import { DATABASE_NOW } from "./control-tables.ts";
 import type { DerivedKeys } from "./cursor.ts";
 import { Counts } from "./expiring.ts";
 import {
@@ -170,8 +171,14 @@ export class LocalIdentity implements IdentityProvider {
     const cookie = req.cookies.get(this.#loginCookie);
     if (cookie === undefined) return undefined;
     const r = await this.#db.read((tx) =>
-      tx.query<{ id: string; user_id: string; name: string; expires_at: string }>(
-        `SELECT l.id, l.user_id, a.name, l.expires_at FROM web_logins l JOIN accounts a ON a.id = l.user_id
+      tx.query<{
+        id: string;
+        user_id: string;
+        name: string;
+        expires_at: string;
+        created_at: string | null;
+      }>(
+        `SELECT l.id, l.user_id, a.name, l.expires_at, l.created_at FROM web_logins l JOIN accounts a ON a.id = l.user_id
            WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND a.state = 'active'
              AND NOT EXISTS (SELECT 1 FROM tenants t
                                WHERE t.owner = l.user_id AND t.state IN ${FROZEN_STATES})`,
@@ -181,7 +188,16 @@ export class LocalIdentity implements IdentityProvider {
     const row = r.rows[0];
     return row === undefined
       ? undefined
-      : { user: row.user_id as UserId, session: row.id, name: row.name, expiresAt: row.expires_at };
+      : {
+          user: row.user_id as UserId,
+          session: row.id,
+          name: row.name,
+          expiresAt: row.expires_at,
+          // The password was checked as the login was made: the two instants are one.
+          ...(row.created_at === null
+            ? {}
+            : { createdAt: row.created_at, authenticatedAt: row.created_at }),
+        };
   }
 
   async beginLogin(_req: IdentityRequest, returnTo: string): Promise<IdentityResponse> {
@@ -340,7 +356,8 @@ export class LocalIdentity implements IdentityProvider {
       // Its tenant frozen by a whole tenant's deletion: as a wrong password (05-surfaces).
       if (await ownerFrozen(tx, account.user)) return false;
       await tx.query(
-        "INSERT INTO web_logins (id, cookie_hash, user_id, expires_at) VALUES ($1, $2, $3, $4)",
+        `INSERT INTO web_logins (id, cookie_hash, user_id, expires_at, created_at)
+           VALUES ($1, $2, $3, $4, ${DATABASE_NOW})`,
         [
           randomBytes(16).toString("base64url"),
           hashOf(cookie),

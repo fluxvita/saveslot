@@ -22,7 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
-import { upgradeTables } from "./control-tables.ts";
+import { DATABASE_NOW, upgradeTables } from "./control-tables.ts";
 import {
   GOOD_HEADER,
   goodClaims,
@@ -152,6 +152,11 @@ const cookieOf = (r: IdentityResponse | undefined, name: string) =>
     ? undefined
     : r.cookies?.find((c) => c.name === name)?.value;
 
+/** The database's clock, as `toISOString` writes it. */
+const databaseNow = async () =>
+  (await db.read((tx) => tx.query<{ now: string }>(`SELECT ${DATABASE_NOW} AS now`))).rows[0]
+    ?.now as string;
+
 /** Each state's secret, as the cookie of the browser it was given to holds it. */
 const secrets = new Map<string, string>();
 
@@ -253,7 +258,7 @@ describe("the external login's tables", () => {
         });
         await initExternalLogin(fresh);
         await fresh.write((tx) =>
-          tx.query("UPDATE control_meta SET value = '4' WHERE key = 'external_format'"),
+          tx.query("UPDATE control_meta SET value = '999' WHERE key = 'external_format'"),
         );
         await expect(openExternalLogin(fresh)).rejects.toMatchObject({
           code: "external_format_mismatch",
@@ -1056,13 +1061,58 @@ describe("new users counted by the browser's source an assertion carries", () =>
           ),
         );
         expect(row.rows).toHaveLength(1);
-        const { id: _id, cookie_hash: _cookie, ...stored } = row.rows[0] as Record<string, unknown>;
+        const {
+          id: _id,
+          cookie_hash: _cookie,
+          created_at,
+          ...stored
+        } = row.rows[0] as Record<string, unknown>;
         const read = await current(p, cookie);
-        return { stored, read: { ...read, session: typeof read?.session } };
+        expect(read?.createdAt).toBe(created_at);
+        return {
+          stored,
+          read: { ...read, session: typeof read?.session, createdAt: typeof read?.createdAt },
+        };
       };
       const plain = await loginOf(named);
       expect(plain.stored).toMatchObject({ user_id: without?.user, sid: "sess_1", name: "Ada L." });
       expect(await loginOf(withIt)).toEqual(plain);
+    },
+    T,
+  );
+
+  it(
+    "record when the login was established, by the database's clock, and the person's last interactive sign-in",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const at = Math.floor(clock / 1000) - 3600;
+      const loginWith = async (edit: (c: Record<string, unknown>) => Record<string, unknown>) => {
+        const state = await begin(p);
+        const r = await callback(p, { state, assertion: authorizeFor(state, sub, edit) });
+        return current(p, cookieOf(r, LOGIN) as string);
+      };
+      const before = await databaseNow();
+      const who = await loginWith((c) => ({ ...c, auth_time: at }));
+      const after = await databaseNow();
+      // This process's clock is the test's, far from the database's.
+      expect(who?.createdAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+      expect((who?.createdAt as string) >= before && (who?.createdAt as string) <= after).toBe(
+        true,
+      );
+      expect(who?.authenticatedAt).toBe(new Date(at * 1000).toISOString());
+
+      const without = await loginWith((c) => c);
+      expect(without?.createdAt).toBeDefined();
+      expect(without).not.toHaveProperty("authenticatedAt");
+
+      // The console's exchange: given to whoever records its grant.
+      expect(
+        await p.acceptAssertion(
+          sessionFor(sub, (c) => ({ ...c, auth_time: at })),
+          PLATFORM,
+        ),
+      ).toMatchObject({ authTime: at });
     },
     T,
   );
@@ -1555,6 +1605,7 @@ describe("the external login's tables upgraded from format 1", () => {
         await fresh.write((tx) =>
           tx.exec(`DROP TABLE external_ended;
             ALTER TABLE external_states DROP COLUMN client_id;
+            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
             ALTER TABLE external_logins ALTER COLUMN sid DROP NOT NULL;
             UPDATE control_meta SET value = '1' WHERE key = 'external_format';
             INSERT INTO external_users (issuer, subject, user_id, state)
@@ -1611,6 +1662,7 @@ describe("the external login's tables upgraded from format 2", () => {
         // As format 2 left them, with a login begun then.
         await fresh.write((tx) =>
           tx.exec(`ALTER TABLE external_states DROP COLUMN client_id;
+            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
             UPDATE control_meta SET value = '2' WHERE key = 'external_format';`),
         );
         await fresh.write((tx) =>

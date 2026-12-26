@@ -66,7 +66,13 @@ import {
   type Tx,
 } from "@fluxvita/saveslot-kernel";
 import type { UserId } from "./control-plane.ts";
-import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
+import {
+  DATABASE_NOW,
+  formatState,
+  refusalOf,
+  type TableFormat,
+  type UpgradeStep,
+} from "./control-tables.ts";
 import { Counts } from "./expiring.ts";
 import {
   type Assertion,
@@ -111,9 +117,14 @@ import { createServerTenant, creatingBusy, ServerTenantError } from "./server-te
  * `control_meta.external_format`: the external login's tables. 2 records the platform sessions and
  * accounts that have ended (`external_ended`, 02-architecture §12 «Assertions that arrive after a sign-out»), stores a
  * `jti` with a prefix of its kind of token, and requires a login's platform session ID. 3 keeps the
- * OAuth client that started a login with its state (`external_states.client_id`).
+ * OAuth client that started a login with its state (`external_states.client_id`). 4 records when a
+ * login was established and the person's last interactive sign-in (`external_logins.created_at`,
+ * `auth_time`).
+ *
+ * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
+ * database a build of `main` made in between has to be made again.
  */
-export const EXTERNAL_FORMAT = 3;
+export const EXTERNAL_FORMAT = 4;
 
 /** The oldest external login format this version upgrades. */
 export const OLDEST_EXTERNAL_FORMAT = 1;
@@ -137,6 +148,9 @@ const ENDED_INDEX = "CREATE INDEX external_ended_keep_until ON external_ended (k
 const SID_REQUIRED = "ALTER TABLE external_logins ALTER COLUMN sid SET NOT NULL";
 /** What format 3 adds, the same where the tables are made and where they upgrade. */
 const STATE_CLIENT = "ALTER TABLE external_states ADD COLUMN client_id text";
+/** What format 4 adds, the same where the tables are made and where they upgrade. */
+const LOGIN_INSTANTS =
+  "ALTER TABLE external_logins ADD COLUMN created_at text, ADD COLUMN auth_time text";
 
 /** The advisory lock the external login's initializations take turns on. */
 const INIT_LOCK = 0x5ab0e7a1;
@@ -151,6 +165,9 @@ const INIT_LOCK = 0x5ab0e7a1;
  *
  * 2 → 3, one transaction: `external_states.client_id`, empty for the states already kept (a login
  * begun before the upgrade names no client).
+ *
+ * 3 → 4, one transaction: `external_logins.created_at` and `auth_time`, both empty for the logins
+ * already there. No row is deleted.
  */
 export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -172,6 +189,7 @@ export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
       return {};
     },
   },
+  { from: 3, run: LOGIN_INSTANTS },
 ];
 
 /** The external login's tables as a group of the control database (02-architecture §8). */
@@ -251,7 +269,8 @@ CREATE INDEX external_jti_expires_at ON external_jti (expires_at);
 ${ENDED_TABLE};
 ${ENDED_INDEX};
 ${SID_REQUIRED};
-${STATE_CLIENT};`;
+${STATE_CLIENT};
+${LOGIN_INSTANTS};`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
 export type ExternalLoginErrorCode =
@@ -471,8 +490,11 @@ export class ExternalIdentity implements IdentityProvider {
         subject: string;
         expires_at: string;
         sid: string;
+        created_at: string | null;
+        auth_time: string | null;
       }>(
-        `SELECT l.id, l.user_id, l.name, u.subject, l.expires_at, l.sid FROM external_logins l
+        `SELECT l.id, l.user_id, l.name, u.subject, l.expires_at, l.sid, l.created_at, l.auth_time
+           FROM external_logins l
            JOIN external_users u ON u.user_id = l.user_id
            WHERE l.cookie_hash = $1 AND l.expires_at > $2 AND u.state = 'active'
              AND NOT EXISTS (SELECT 1 FROM tenants t
@@ -488,6 +510,8 @@ export class ExternalIdentity implements IdentityProvider {
       name: row.name ?? row.subject,
       expiresAt: row.expires_at,
       sid: row.sid,
+      ...(row.created_at === null ? {} : { createdAt: row.created_at }),
+      ...(row.auth_time === null ? {} : { authenticatedAt: row.auth_time }),
     };
   }
 
@@ -838,7 +862,9 @@ export class ExternalIdentity implements IdentityProvider {
   async acceptAssertion(
     assertion: string,
     remote: string,
-  ): Promise<{ user: UserId; session: string; sid: string; iat: number } | undefined> {
+  ): Promise<
+    { user: UserId; session: string; sid: string; iat: number; authTime?: number } | undefined
+  > {
     const a = verifyAssertion(assertion, this.#verifying("session"));
     if ("refused" in a) return undefined;
     const claimed = await this.#claim(a, remote);
@@ -847,7 +873,13 @@ export class ExternalIdentity implements IdentityProvider {
       throw new ServerTenantError("busy", "the account's tenant waited too long to be created");
     }
     if (typeof claimed === "string") return undefined;
-    return { user: claimed.user, session: random(), sid: a.sid, iat: a.iat };
+    return {
+      user: claimed.user,
+      session: random(),
+      sid: a.sid,
+      iat: a.iat,
+      ...(a.authTime === undefined ? {} : { authTime: a.authTime }),
+    };
   }
 
   async #callback(req: IdentityRequest): Promise<IdentityResponse> {
@@ -894,9 +926,18 @@ export class ExternalIdentity implements IdentityProvider {
       if (await ownerFrozen(tx, claimed.user)) return false;
       await tx.query("DELETE FROM external_logins WHERE expires_at <= $1", [iso(now)]);
       await tx.query(
-        `INSERT INTO external_logins (id, cookie_hash, user_id, sid, name, expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-        [random(), hashOf(cookie), claimed.user, a.sid, a.name ?? null, iso(now + LOGIN_MS)],
+        `INSERT INTO external_logins
+             (id, cookie_hash, user_id, sid, name, expires_at, created_at, auth_time)
+           VALUES ($1, $2, $3, $4, $5, $6, ${DATABASE_NOW}, $7)`,
+        [
+          random(),
+          hashOf(cookie),
+          claimed.user,
+          a.sid,
+          a.name ?? null,
+          iso(now + LOGIN_MS),
+          a.authTime === undefined ? null : iso(a.authTime * 1000),
+        ],
       );
       return true;
     });

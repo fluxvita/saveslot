@@ -21,6 +21,7 @@ import type { TenantId, UserId } from "./control-plane.ts";
 import { TableFormatError } from "./control-tables.ts";
 import { UserSessionError, writeUserSession } from "./identity.ts";
 import {
+  ACCOUNTS_FORMAT,
   addLocalUser,
   disableLocalUser,
   enableLocalUser,
@@ -152,12 +153,14 @@ describe("the local accounts' tables", () => {
       await openLocalAccounts(db);
       expect((await listLocalUsers(accounts)).some((u) => u.name === n)).toBe(true);
       await db.write((tx) =>
-        tx.query("UPDATE control_meta SET value = '2' WHERE key = 'accounts_format'"),
+        tx.query("UPDATE control_meta SET value = '999' WHERE key = 'accounts_format'"),
       );
       expect(await code(initLocalAccounts(db))).toBe("accounts_format_mismatch");
       expect(await code(openLocalAccounts(db))).toBe("accounts_format_mismatch");
       await db.write((tx) =>
-        tx.query("UPDATE control_meta SET value = '1' WHERE key = 'accounts_format'"),
+        tx.query("UPDATE control_meta SET value = $1 WHERE key = 'accounts_format'", [
+          String(ACCOUNTS_FORMAT),
+        ]),
       );
     },
     T,

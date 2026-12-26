@@ -1,9 +1,8 @@
 // The control database's groups of tables, checked and upgraded the one way (02-architecture
-// §8 «The control database's upgrade»). No group but the control plane's has an earlier format in this version, so
-// each case puts a made-up next format and its step in place of a group's own, as a tenant
-// storage's injected format upgrade does: every step records itself in a table of the test's, so
-// that a step done twice, or one not done, shows. On either backend; the two connections at once
-// on PostgreSQL only (`pnpm test:postgres`).
+// §8 «The control database's upgrade»). Most cases put a made-up next format and its step in place
+// of a group's own, as a tenant storage's injected format upgrade does; there every step records
+// itself in a table of the test's, so that a step done twice, or one not done, shows. On either
+// backend; the two connections at once on PostgreSQL only (`pnpm test:postgres`).
 
 import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -308,6 +307,70 @@ describe("upgrading the control database's groups of tables", () => {
       // Every group but the OAuth tables is of its own format: nothing else was upgraded.
       for (const g of ["control", "accounts", "external"] as const)
         expect(await formatOf(db, g)).toBe(String(OWN[g].format));
+    },
+    T,
+  );
+});
+
+describe("the instants of a login, added to the formats before them", () => {
+  it(
+    "leaves every row as it was, with none of the new instants, and the tables as they are made new",
+    async () => {
+      const { db } = await made();
+      const columns = async () =>
+        (
+          await db.read((tx) =>
+            tx.query(
+              `SELECT table_name, column_name, ordinal_position, data_type, is_nullable
+                 FROM information_schema.columns
+                 WHERE table_name IN ('web_logins', 'external_logins', 'oauth_grants')
+                 ORDER BY table_name, ordinal_position`,
+            ),
+          )
+        ).rows as { table_name: string; column_name: string }[];
+      const names = (rows: Awaited<ReturnType<typeof columns>>) =>
+        rows.map((r) => `${r.table_name}.${r.column_name}`);
+      const added = [
+        "external_logins.created_at",
+        "external_logins.auth_time",
+        "oauth_grants.auth_time",
+        "web_logins.created_at",
+      ];
+      const fresh = names(await columns());
+      expect(fresh.filter((c) => added.includes(c))).toEqual(added);
+      // As the formats before left them.
+      await db.write((tx) =>
+        tx.exec(`ALTER TABLE web_logins DROP COLUMN created_at;
+          ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
+          ALTER TABLE oauth_grants DROP COLUMN auth_time;
+          INSERT INTO accounts (id, name, password_hash, state) VALUES ('u_l', 'l', 'x', 'active');
+          INSERT INTO web_logins (id, cookie_hash, user_id, expires_at)
+            VALUES ('wl', 'c1', 'u_l', '2099-01-01T00:00:00.000Z');
+          INSERT INTO external_users (issuer, subject, user_id, state)
+            VALUES ('i', 's', 'u_e', 'active');
+          INSERT INTO external_logins (id, cookie_hash, user_id, sid, expires_at)
+            VALUES ('el', 'c2', 'u_e', 'sid', '2099-01-01T00:00:00.000Z');`),
+      );
+      await setFormat(db, "oauth", "5");
+      await setFormat(db, "accounts", "1");
+      await setFormat(db, "external", "3");
+
+      const told: ControlUpgradeEvent[] = [];
+      await upgradeTables(db, inOrder(tableFormats()), { onEvent: (e) => told.push(e) });
+      expect(told.flatMap((e) => ("step" in e ? [`${e.tables} ${e.step}`] : []))).toEqual([
+        "oauth 5->6",
+        "accounts 1->2",
+        "external 3->4",
+      ]);
+      expect(names(await columns())).toEqual(fresh);
+      const rows = await db.read((tx) =>
+        tx.query(`SELECT id, created_at, NULL AS auth_time FROM web_logins
+          UNION ALL SELECT id, created_at, auth_time FROM external_logins ORDER BY id`),
+      );
+      expect(rows.rows).toEqual([
+        { id: "el", created_at: null, auth_time: null },
+        { id: "wl", created_at: null, auth_time: null },
+      ]);
     },
     T,
   );

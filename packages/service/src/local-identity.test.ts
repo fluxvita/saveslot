@@ -15,8 +15,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import type { TenantId } from "./control-plane.ts";
+import { DATABASE_NOW } from "./control-tables.ts";
 import { CursorKeys, type DerivedKeys } from "./cursor.ts";
 import {
+  type IdentityProvider,
   type IdentityRequest,
   type IdentityResponse,
   PAGE_HEADERS,
@@ -250,6 +252,53 @@ describe("the local accounts' login", () => {
         expiresAt: new Date(signedIn + 60 * 60_000).toISOString(),
       });
       expect(who?.session).not.toBe(cookie);
+    },
+    T,
+  );
+
+  it(
+    "asked to sign in again, shows a browser already signed in the form, and makes a new login beside the earlier one, each with when it was established by the database's clock",
+    async () => {
+      const a = await account();
+      const p = id();
+      const databaseNow = async () =>
+        (await db.read((tx) => tx.query<{ now: string }>(`SELECT ${DATABASE_NOW} AS now`))).rows[0]
+          ?.now as string;
+      const signIn = async (cookies: ReadonlyMap<string, string>) => {
+        const r = await post(p, {
+          form_token: await formToken(p, undefined, cookies),
+          return_to: TO,
+          name: a.name,
+          password: PASSWORD,
+        });
+        const cookie = loginCookie(r) as string;
+        return {
+          cookie,
+          who: await p.currentUser(request({ cookies: new Map([[LOGIN, cookie]]) })),
+        };
+      };
+      const before = await databaseNow();
+      const first = await signIn(new Map());
+      const signedIn = new Map([[LOGIN, first.cookie]]);
+      const begun = await (p as IdentityProvider).beginLogin(request({ cookies: signedIn }), TO, {
+        promptLogin: true,
+      });
+      expect(begun).toMatchObject({
+        kind: "redirect",
+        location: `/account/login?return_to=${encodeURIComponent(TO)}`,
+      });
+      // `formToken` reads the form, which the page shows to this browser too.
+      const second = await signIn(signedIn);
+      const after = await databaseNow();
+      expect(second.who?.session).not.toBe(first.who?.session);
+      expect(await p.currentUser(request({ cookies: signedIn }))).toEqual(first.who);
+      // This process's clock is the test's, far from the database's.
+      const instants = [before, first.who?.createdAt, second.who?.createdAt, after] as string[];
+      expect([...instants].sort()).toEqual(instants);
+      for (const { who } of [first, second]) {
+        expect(who?.createdAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+        expect(who?.authenticatedAt).toBe(who?.createdAt);
+      }
     },
     T,
   );

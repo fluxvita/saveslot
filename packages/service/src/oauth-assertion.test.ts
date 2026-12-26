@@ -221,6 +221,27 @@ describe("an identity assertion exchanged at the token endpoint", () => {
   );
 
   it(
+    "records the person's last interactive sign-in in the grant, and nothing when the assertion has none",
+    async () => {
+      const at = Math.floor(START / 1000) - 90;
+      const grantFor = async (edit: (c: Record<string, unknown>) => Record<string, unknown>) => {
+        const r = await exchange(external(), form({ assertion: sessionFor(account(), edit) }));
+        const grant = (await cp.credential(tokenHash(r.access_token)))?.grant as string;
+        return store.grant(grant);
+      };
+      expect(await grantFor((c) => ({ ...c, auth_time: at }))).toMatchObject({
+        clientId: CONSOLE_CLIENT_ID,
+        authTime: new Date(at * 1000).toISOString(),
+      });
+      expect(await grantFor((c) => c)).not.toHaveProperty("authTime");
+      await expect(grantFor((c) => ({ ...c, auth_time: at + 91 }))).rejects.toMatchObject({
+        code: "invalid_grant",
+      });
+    },
+    T,
+  );
+
+  it(
     "passes the request's source to the provider, which counts new users by it",
     async () => {
       const p = external();
