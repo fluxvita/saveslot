@@ -153,7 +153,7 @@ Saving (create, update, restore) takes the steps below in order; if a step has e
 | `binding_column_missing` | A bound column (including the column of a `{{query_name.column_name}}` in a body, with `path` pointing to `body`) is not in the query result | `columns` (a new accompanying field: the names, types and units of the columns the query actually has) |
 | `binding_type_mismatch` | The column's type does not fit this binding (such as a numeric axis bound to `text`) | `columns` |
 | `binding_shape` | The shape of the query does not fit this block (such as the trial run of a scalar binding returning several rows) | — |
-| `action_invalid` | The table, a field or a value of an action block does not meet the requirements ([`05-actions.md`](05-actions.md) §1) | `reason` |
+| `action_invalid` | The table, a field or a value of an action block does not meet the requirements ([`05-actions.md`](05-actions.md) §1, §6) | `reason` |
 
 - **The database's raw error is not returned, nor is the trial run's result.** The rows of a trial run appear in no error or receipt.
 - **When a column's type is `unknown`** (the kernel cannot infer a type), a binding that requires a number reports `binding_type_mismatch`, with an explanation suggesting an explicit cast in the SQL; a binding that only shows the value as text accepts it as usual.
