@@ -34,7 +34,7 @@ import {
   slotDeletionPreview,
   slotDeletionStatus,
 } from "./render/deletion.ts";
-import { pendingDetail } from "./render/pending.ts";
+import { cancelFirstLines, pendingDetail } from "./render/pending.ts";
 import { type Line, render, t, words } from "./render/text.ts";
 import { TEXTS } from "./texts.ts";
 import { Failed, NotDone, UsageError } from "./usage.ts";
@@ -232,7 +232,8 @@ async function slotConfirmed(
  * are alike; a connection's token cancels a privacy deletion only, so it reads nothing first. A
  * whole slot's goes to `slots.cancel_deletion`, the question naming the slot and its ID; a privacy
  * deletion's to `resolve` (`cancel`), as the cancellation judges again the writes made on what it
- * changed. Asked `y/N` on a terminal; `--yes` asks nothing.
+ * changed. Asked `y/N` on a terminal, after the deletions to cancel before it when the lookup gives
+ * any; `--yes` asks nothing.
  */
 export async function deleteCancel(
   args: readonly string[],
@@ -264,6 +265,9 @@ export async function deleteCancel(
     return { json: r, lines: slotCancelReceipt(r) };
   }
   if (!yes) {
+    // Said before the question: the order matters only until this one is cancelled.
+    const first = cancelFirstLines(found);
+    if (first.length > 0) io.say(first);
     const answer = await ask(`${TEXTS.deleteCancelAsk} ${id}? [y/N] `);
     if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
   }

@@ -432,6 +432,12 @@ const cancelled = (more: Record<string, unknown> = {}) => ({
   ...more,
 });
 
+/** Two deletions of the same rows, the last confirmed first. */
+const LATER = [
+  { deletion: `pi_${"C".repeat(16)}`, expires_at: "2026-11-12T01:12:00Z" },
+  { deletion: `pi_${"B".repeat(16)}`, expires_at: "2026-11-12T00:30:00Z" },
+];
+
 describe("the cancellation's text (06 §4.6, §5.3)", () => {
   it("the deletion cancelled, each row's new ver or that it is gone, the writes pending again, the items put back, the derived values", () => {
     expect(render(cancelReceipt(cancelled() as never), terminal).split("\n")).toEqual([
@@ -443,6 +449,21 @@ describe("the cancellation's text (06 §4.6, §5.3)", () => {
       "Put back undecided: pi_9BEZWJ3J7BMKMXTV",
       "Recomputed: health.totals day 「2026-11-11」 km 「5」 → 「15」",
     ]);
+  });
+
+  it("deletions left on the same rows: which, in which order to cancel them, and that one may be carried out", () => {
+    const r = cancelled();
+    (r.cancelled as Record<string, unknown>)["still_pending"] = LATER;
+    const lines = render(cancelReceipt(r as never), terminal).split("\n");
+    const at = lines.findIndex((l) =>
+      l.startsWith("Still pending on the same or connected rows: "),
+    );
+    expect(lines[at]).toMatch(
+      /^Still pending on the same or connected rows: pi_CCCCCCCCCCCCCCCC \(due .+\), pi_BBBBBBBBBBBBBBBB \(due .+\)$/,
+    );
+    expect(lines[at + 1]).toBe(
+      "  They may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due",
+    );
   });
 
   it("a key several entities now hold: which, and to revoke the one not wanted by its ID", () => {
@@ -936,6 +957,11 @@ describe("saveslot delete --source", () => {
     expect(grace.out.split("\n").filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual(
       [],
     );
+    expect(grace.out).not.toContain("confirmed after this one");
+    // With deletions to cancel before it: which, and in which order.
+    answers = [[200, { ...detail, overdue: undefined, cancel_first: LATER }]];
+    const order = await cli(["deletion", "status", DELETION]);
+    expect(order.out).toMatch(/confirmed after this one: pi_C{16} \(due .+\), pi_B{16} \(due .+\)/);
     // Carried out: its grace period ended, nothing more to cancel.
     answers = [
       [
@@ -1501,6 +1527,20 @@ describe("a whole slot's deletion", () => {
     expect(
       JSON.parse((await cli(["deletion", "cancel", DELETION, "--yes", "--json"], asUser)).out),
     ).toEqual(receipt);
+  });
+
+  it("cancel, the user session, deletions to cancel first: said before the question, and a no cancels nothing; with none, nothing said", async () => {
+    signedIn();
+    const item = { id: DELETION, type: "deletion", status: "open" };
+    answers = [[200, { ...item, cancel_first: LATER }]];
+    const r = await cli(["deletion", "cancel", DELETION], { answers: ["n"], ...asUser });
+    expect(r.code).toBe(8);
+    expect(sent()).toEqual([lookup]);
+    expect(r.err).toMatch(/confirmed after this one: pi_C{16} \(due .+\), pi_B{16} \(due .+\)/);
+    expect(r.err).toContain("cancel them first, in this order");
+    answers = [[200, item]];
+    const none = await cli(["deletion", "cancel", DELETION], { answers: ["n"], ...asUser });
+    expect(none.err).not.toContain("confirmed after this one");
   });
 
   it("cancel, the user session, a privacy deletion: looked up, asked y/N with its ID, then resolve cancel; the lookup not found (4) or not in this version (5): nothing cancelled", async () => {

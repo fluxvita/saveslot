@@ -30,6 +30,7 @@
 
 import type {
   CompiledSchema,
+  Instant,
   JsonValue,
   PartitionId,
   Seq,
@@ -47,6 +48,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, readEvents, readTail } from "../log/log.ts";
+import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
@@ -111,6 +113,8 @@ export interface CancelledOut {
   readonly rejudged: readonly never[];
   /** The derived values the cancellation changes (first receipt; a replayed one: none). */
   readonly derived: readonly DerivedChange[];
+  /** The deletions left on its rows, when one confirmed after it is among them; absent: none. */
+  readonly still_pending?: readonly PendingDeletionRef[];
 }
 
 /** A cancellation's receipt: `resolve`'s, with `cancelled`. */
@@ -899,6 +903,7 @@ async function replayedReceipt(
   tx: ReadTx,
   d: DeletionRow,
   rc: number,
+  now: Instant,
 ): Promise<{ receipt: CancelReceipt; seq: Seq }> {
   const heads = await tx.query<{ seq: unknown }>(
     "SELECT seq FROM log_events WHERE type = 'deletion.cancelled' AND slot = $1 AND seq > $2 ORDER BY seq",
@@ -941,6 +946,7 @@ async function replayedReceipt(
         .map((t) => t.item),
     ]),
   ].sort();
+  const left = await stillPending(tx, { ...d, now });
   return {
     seq,
     receipt: {
@@ -957,6 +963,8 @@ async function replayedReceipt(
         kept_effective: [],
         rejudged: [],
         derived: [],
+        // As they stand now, not when it was cancelled.
+        ...(left !== undefined ? { still_pending: left } : {}),
       },
       replayed: true,
       omitted: ["lists", "derived_values"],
@@ -1013,7 +1021,7 @@ export async function cancelDeletion(
       const rc = await restoreCount(tx);
       // 2. Cancelled already: the same decision, its receipt again.
       if (d.state === "cancelled") {
-        const r = await replayedReceipt(tx, d, rc);
+        const r = await replayedReceipt(tx, d, rc, ctx.now);
         return { receipt: r.receipt, effect: { effect: "replayed", seq: r.seq, restores: rc } };
       }
       // Past its grace period: executed, or due and not yet executed.
@@ -1055,6 +1063,7 @@ export async function cancelDeletion(
       const rows = await rowsOf(tx, plan.slot, seq, head, rc);
       const slotName = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot;
       const sameKey = await sameKeysAfter(tx, plan);
+      const left = await stillPending(tx, { ...d, now: ctx.now });
       return {
         receipt: {
           id: d.id as never,
@@ -1071,6 +1080,7 @@ export async function cancelDeletion(
             ...(sameKey.length > 0 ? { same_key: sameKey } : {}),
             rejudged: [],
             derived: derivedChangesOf(derived, plan.schema, slotName),
+            ...(left !== undefined ? { still_pending: left } : {}),
           },
         },
         cancelled: d,
