@@ -15,6 +15,11 @@
 
 import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
 
+/** An SQL instant written as `toISOString` writes one. */
+export function sqlInstant(at: string): string {
+  return `to_char((${at}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+}
+
 /**
  * The control database's own clock, the transaction's `now()`, in SQL, written as `toISOString`
  * writes an instant: for instants of different rows that are compared with each other, whichever
@@ -22,7 +27,7 @@ import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
  * wait: right for a login, which then counts as older than it is; wrong for what a login has to be
  * newer than, which takes the time of its own statement.
  */
-export const DATABASE_NOW = `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+export const DATABASE_NOW = sqlInstant("now()");
 
 /** The control database as this needs it: the service's `ControlDb`, which imports this module. */
 interface ControlDb {

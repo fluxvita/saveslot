@@ -314,7 +314,7 @@ describe("upgrading the control database's groups of tables", () => {
 
 describe("the instants of a login, added to the formats before them", () => {
   it(
-    "leaves every row as it was, with none of the new instants, and the tables as they are made new",
+    "leaves every row as it was, with none of the new instants, and the tables, the one added with them too, as they are made new",
     async () => {
       const { db } = await made();
       const columns = async () =>
@@ -323,7 +323,8 @@ describe("the instants of a login, added to the formats before them", () => {
             tx.query(
               `SELECT table_name, column_name, ordinal_position, data_type, is_nullable
                  FROM information_schema.columns
-                 WHERE table_name IN ('web_logins', 'external_logins', 'oauth_grants')
+                 WHERE table_name IN ('web_logins', 'external_logins', 'oauth_grants',
+                   'pending_operations')
                  ORDER BY table_name, ordinal_position`,
             ),
           )
@@ -343,6 +344,7 @@ describe("the instants of a login, added to the formats before them", () => {
         tx.exec(`ALTER TABLE web_logins DROP COLUMN created_at;
           ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
           ALTER TABLE oauth_grants DROP COLUMN auth_time;
+          DROP TABLE pending_operations;
           INSERT INTO accounts (id, name, password_hash, state) VALUES ('u_l', 'l', 'x', 'active');
           INSERT INTO web_logins (id, cookie_hash, user_id, expires_at)
             VALUES ('wl', 'c1', 'u_l', '2099-01-01T00:00:00.000Z');

@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { randomCrockford, type Tx } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "./control-plane.ts";
-import { DATABASE_NOW } from "./control-tables.ts";
+import { DATABASE_NOW, sqlInstant } from "./control-tables.ts";
 
 /** The contract operations that are recorded and confirmed. */
 export const PENDING_KINDS = [
@@ -261,12 +261,14 @@ export class ControlPendingOperations implements PendingOperations {
       const first = open[0];
       if (first !== undefined && open.length >= PENDING_LIMIT)
         throw new PendingRefused("limit", secondsUntil(first.expires_at, first.now));
+      // Dated as it is written, not by the transaction's `now()`: this one has waited for the locks
+      // above, and a sign-in finished meanwhile must not count as made after it.
       const r = await tx.query<Row>(
         `INSERT INTO pending_operations (id, user_id, tenant, web_session, kind, params,
              params_hash, created_at, expires_at, state, idem_key, idem_fingerprint)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, ${DATABASE_NOW},
-             ${DATABASE_NOW.replace("now()", `(now() + interval '${PENDING_SECONDS} seconds')`)},
-             'waiting', $8, $9)
+           SELECT $1, $2, $3, $4, $5, $6, $7, ${sqlInstant("c.t")},
+             ${sqlInstant(`c.t + interval '${PENDING_SECONDS} seconds'`)}, 'waiting', $8, $9
+             FROM (SELECT clock_timestamp() AS t) c
            RETURNING ${COLUMNS}`,
         [
           newId(),

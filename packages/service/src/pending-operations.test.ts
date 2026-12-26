@@ -272,6 +272,36 @@ describe("in the control database only", () => {
   }, T);
   afterEach(() => b.close());
 
+  // A sign-in finished while the recording waited must not count as made after it.
+  it("is dated when it is written, not when its transaction began and then waited", async () => {
+    let after = "";
+    const slow = new ControlPendingOperations({
+      write: (fn) =>
+        db.write((tx) =>
+          fn({
+            ...tx,
+            query: (async (sql: string, args?: never) => {
+              const r = await tx.query(sql, args);
+              if (sql.includes("pg_advisory_xact_lock")) {
+                await tx.query("SELECT pg_sleep(0.3)");
+                after = (
+                  await tx.query<{ t: string }>(
+                    `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS t`,
+                  )
+                ).rows[0]?.t as string;
+              }
+              return r;
+            }) as typeof tx.query,
+          }),
+        ),
+    });
+    const p = await slow.begin(asked());
+    expect(after).not.toBe("");
+    expect(p.createdAt >= after).toBe(true);
+    const lasts = Date.parse(p.expiresAt) - Date.parse(p.createdAt);
+    expect(Math.abs(lasts - PENDING_SECONDS * 1000)).toBeLessThanOrEqual(5);
+  });
+
   it("a session of another user, or expired, records nothing", async () => {
     await expect(b.ops.begin(asked({ session: "s3" }))).rejects.toEqual(refused("session_ended"));
     await db.write((tx) =>
