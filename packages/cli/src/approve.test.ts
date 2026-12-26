@@ -152,7 +152,7 @@ describe("saveslot approve", () => {
         expect([r.code, r.out]).toEqual([8, ""]);
         expect(r.asked).toContain(TEXTS.approveIssue);
         expect(r.asked).toContain(TEXTS.approveAllSlots);
-        expect(r.asked).toContain("saveslot.write");
+        expect(r.asked).toContain(`${TEXTS.approveScopes} saveslot.read saveslot.write\n`);
         // The name keeps to its place: no line and no control character of its own.
         expect(r.asked).not.toContain("\u001b");
         expect(r.asked.split("\n").filter((l) => l.startsWith("Do it?"))).toHaveLength(1);

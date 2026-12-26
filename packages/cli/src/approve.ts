@@ -6,7 +6,7 @@
 import type { Client, Connection, WaitingConfirmation } from "@fluxvita/saveslot-client";
 import { revokeQuietly } from "./connect.ts";
 import { type ExportIO, exportCommand } from "./export.ts";
-import { connectionLine, rangeLine } from "./render/connections.ts";
+import { connectionLine, rangeLine, scopesOf } from "./render/connections.ts";
 import { policyShown } from "./render/policy.ts";
 import {
   id,
@@ -99,10 +99,7 @@ function shown(w: WaitingConfirmation): Line[] {
       return [
         head,
         named,
-        t`  ${words(TEXTS.approveScopes)} ${join(
-          arr(p["scopes"]).map((x) => [untrusted(String(x))]),
-          t` `,
-        )}`,
+        t`  ${words(TEXTS.approveScopes)} ${scopesOf(p["scopes"])}`,
         t`  ${words(TEXTS.approveSlots)} ${slotsLine(p["slots"])}`,
       ];
     case "connections.update": {

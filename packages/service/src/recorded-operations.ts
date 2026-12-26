@@ -2,7 +2,7 @@
 // 06-reverification.md «Pending operations»), by operation: written by `askedOperation`, read by
 // what shows them and by `runOperation` when it is confirmed.
 
-import type { SlotId } from "@fluxvita/saveslot-contract-core";
+import type { SlotId } from "@fluxvita/saveslot-contract";
 import type { PolicyState } from "@fluxvita/saveslot-kernel";
 
 /** A slot as recorded: found again by its ID; the name is the one it had, to be shown. */

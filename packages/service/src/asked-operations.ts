@@ -4,7 +4,7 @@
 // so that what could not be done is refused at once and never waits; what is recorded names slots by
 // ID, their names beside them to be shown.
 
-import type { SlotId } from "@fluxvita/saveslot-contract-core";
+import type { SlotId } from "@fluxvita/saveslot-contract";
 import {
   checkConnectionSlots,
   checkIssue,

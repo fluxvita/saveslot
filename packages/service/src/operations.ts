@@ -3,7 +3,7 @@
 // The connection operations take and give slots by name, as the contract does; the kernel's are
 // by ID.
 
-import type { SlotId } from "@fluxvita/saveslot-contract-core";
+import type { SlotId } from "@fluxvita/saveslot-contract";
 import {
   type AfterCommit,
   activity,
