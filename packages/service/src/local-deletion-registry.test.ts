@@ -26,6 +26,7 @@ import {
   localUserContext,
   openLocalTenant,
 } from "./local-tenant.ts";
+import { leaveValue, valuesLeft } from "./retired-leftover.fixture.ts";
 
 const T = 120_000;
 const NOW = "2026-11-10T08:00:00.000Z";
@@ -270,6 +271,30 @@ describe("opening the local tenant reconciles the deletion registry with the log
           { table: "plans", entity, intent: "update", valid_from: "2026-01-01", set: { x: "z" } },
         ],
       } as never);
+      await closeLocalTenant(r.tenant);
+    },
+    T,
+  );
+
+  it(
+    "a deleted value an earlier release left in a retired version's tables: removed on opening",
+    async () => {
+      const home = join(root, `h${++homes}`);
+      await initLocalHome({ home, backend, lock: noLock, now: NOW });
+      const t = await opened(home);
+      await leaveValue(t, () => localUserContext(t, { now: NOW }));
+      expect(await valuesLeft(t.store)).toBeGreaterThan(0);
+      await closeLocalTenant(t);
+      const told: string[] = [];
+      const r = await openLocalTenant({
+        home,
+        backend,
+        now: () => NOW,
+        onRowNotRepaired: (row, code) => told.push(`${row} ${code}`),
+      });
+      if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);
+      expect(told).toEqual([]);
+      expect(await valuesLeft(r.tenant.store)).toBe(0);
       await closeLocalTenant(r.tenant);
     },
     T,

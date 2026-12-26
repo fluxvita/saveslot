@@ -110,7 +110,7 @@ import {
   openTenant,
   readTail,
   reconcileDeletionRegistry,
-  repairSources,
+  repairLeftovers,
   resumeMigrations,
   runDueDeletions,
   type StorageBackend,
@@ -1534,9 +1534,7 @@ export class TenantPool {
       }
       // What cancellations of earlier releases left on rows, put right as in the local mode. Not in a
       // frozen tenant: it is opened again if its deletion is withdrawn.
-      const rows = frozen
-        ? { failed: [] }
-        : await repairSources(store).catch((error: unknown) => ({ failed: [{ id: "", error }] }));
+      const rows = frozen ? { failed: [] } : await repairLeftovers(store);
       for (const f of rows.failed) {
         try {
           (this.options.onRowNotRepaired ?? reportRowToStderr)(
