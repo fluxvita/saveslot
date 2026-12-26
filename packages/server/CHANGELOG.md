@@ -1,5 +1,44 @@
 # @fluxvita/saveslot-server
 
+## 0.6.1
+
+### Patch Changes
+
+- ed52aa9: Artifact queries report the actual read windows and omissions of linked tables, even when the query returns no rows. The viewer, CLI and MCP show this coverage alongside the result.
+- 8386bf3: Where a privacy deletion's preview, receipt or item, or a source pending deletion, says until when it can be cancelled, it now says what takes that away before then: a write to a row the deletion changes. The command line and the MCP tools now also say it in the preview, before the user confirms. A cancellation refused for such a write says that the deletion is still pending, and when what it deletes is erased. To change your mind, cancel first, then write.
+- dccbcf8: A key written again in a deletion's grace period can be written after that deletion is cancelled. Two entities then hold the key, and every write, revoke or `history` by it was refused as `internal`, also after one of them was revoked; a premise took one of them silently. The key now locates the only one with a value, or the one with the latest version when none has one. While two or more have a value, the request is refused with `invalid_argument` (`entity_key_shared`) and their IDs, and the cancellation's receipt names the key and the entities (`cancelled.same_key`); MCP and the CLI say to revoke the one not wanted by its ID. A store that has two such entities already needs no step: once one of them is revoked, its key can be written again.
+- e9f8394: The kernel's `lookup` flags a breakdown with more than 1,000 groups. Its summary keeps the full count. This does not enable the deferred `record_lookup` tool.
+- 4f6739a: The parameter bar no longer offers a date range preset it does not know (one a newer service saved) as an option with no text. When such a preset is the range shown, the list gives its dates.
+- aa664cd: `record_undo`, and `saveslot record undo` with it, take the write's number as the history tools do: `#41` or `41` as well as 41. An undo's receipt gives the stretch of each part it left as it was on a state table; on the command line it now lists those parts and the later writes undone with it, as MCP does.
+- 10cc08d: `record_upsert`, and `saveslot record upsert` with it, name what is wrong as the tool takes it: `records` missing or not a list, a record without `key`, and a record's `intent` other than `update` or `correct` (at `records/<i>/intent`), instead of the operation's `ops`, `row` or `key`. A replayed receipt leaves out the counts its log does not hold instead of giving them as 0, and on the command line an op that entered no event then is said as MCP says it. A text value shown in part and written back by source key is told to be written again without a `ver`, which a record does not take.
+- 20754c5: A write sent again after a deletion took some of what its receipt referred to (another write's start its interval stopped at, the value its candidate was compared with, the old value an undo wrote back) is answered with its receipt, no longer with `internal`. Each part of a replayed receipt is as the first gave it, or is left out and `omitted` lists `deleted_content`: a stretch written back no longer disappears unsaid, `filled` and `next_change` are not worked out on what the deletion left, and `ver` is never another version. So in a replay that lists `deleted_content`, keys the types have as required (`item`, `effective`, `current_ver`, `previous`, `impact`, and `valid` on a state table's parts) may be absent, and so may a whole part of a field, or every one: check that a key is there before reading it (`part.valid.valid_from`, `part.previous.seq`). The list may also be there when nothing was left out. No exported type changes. `deleted_content` without `original_deleted` means the write itself still stands.
+- 9d1abfc: The `pending_resolve` tool tells the agent to pass `item_ver` on every call, and that after a refusal because the item changed, the `item_ver` to pass is the new one the refusal gives.
+- Updated dependencies [f4fb3e2]
+- Updated dependencies [4d810d1]
+- Updated dependencies [48966ba]
+- Updated dependencies [7050288]
+- Updated dependencies [ed52aa9]
+- Updated dependencies [61b7f69]
+- Updated dependencies [0821436]
+- Updated dependencies [8386bf3]
+- Updated dependencies [36d928b]
+- Updated dependencies [69e7f1a]
+- Updated dependencies [dccbcf8]
+- Updated dependencies [e9f8394]
+- Updated dependencies [52ecabc]
+- Updated dependencies [aa664cd]
+- Updated dependencies [10cc08d]
+- Updated dependencies [6c4854a]
+- Updated dependencies [bc32e24]
+- Updated dependencies [20754c5]
+- Updated dependencies [fcb3d67]
+- Updated dependencies [204b719]
+- Updated dependencies [1c2e458]
+- Updated dependencies [01e91ba]
+- Updated dependencies [27a7116]
+  - @fluxvita/saveslot-service@0.6.1
+  - @fluxvita/saveslot-contract@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes

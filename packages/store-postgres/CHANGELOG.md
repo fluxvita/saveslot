@@ -1,5 +1,39 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.6.1
+
+### Patch Changes
+
+- 27a7116: Deleting a whole tenant in server mode:
+  
+  - It drops nothing on a server the deployment no longer uses. With the instance moved to another server and the former one still up, a round that reached the former one again dropped the databases there and recorded the deletion as done, the copy in use left. It now waits with `other_server`.
+  - A cell that stops answering while a deletion is checked no longer holds the control database's connection until TCP gives up: the wait is a few seconds, and the next round tries again.
+  - The scratch database of a replay comparison under the tenant's own name is always among those dropped.
+- Updated dependencies [f4fb3e2]
+- Updated dependencies [4d810d1]
+- Updated dependencies [48966ba]
+- Updated dependencies [8386bf3]
+- Updated dependencies [942039a]
+- Updated dependencies [36d928b]
+- Updated dependencies [69e7f1a]
+- Updated dependencies [6483978]
+- Updated dependencies [87cb0b5]
+- Updated dependencies [dccbcf8]
+- Updated dependencies [e9f8394]
+- Updated dependencies [48aa5af]
+- Updated dependencies [52ecabc]
+- Updated dependencies [6c4854a]
+- Updated dependencies [bc32e24]
+- Updated dependencies [c507108]
+- Updated dependencies [20754c5]
+- Updated dependencies [fcb3d67]
+- Updated dependencies [04995a1]
+- Updated dependencies [204b719]
+- Updated dependencies [4c04cb2]
+- Updated dependencies [01e91ba]
+- Updated dependencies [d05a41f]
+  - @fluxvita/saveslot-kernel@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes
