@@ -23,6 +23,7 @@ import { warningsAndNotices } from "./results.ts";
 import {
   bizTime,
   code,
+  either,
   handle,
   inZone,
   join,
@@ -222,11 +223,53 @@ export function inputMarksOf(x: unknown, among: () => Part[] = () => t`its input
 }
 
 /**
- * One row of a read: its ID and ver, its period, its values, its marks. Tagged, the values share
- * one boundary, written as JSON (06 §6.4, as 05-surfaces «Per-row boundary»); the marks after it,
- * an untrusted fragment in one in a boundary of its own.
+ * The fields of a read's rows, in the order they first come: every row's values are written under
+ * these, so a row that does not give one of them (a value a deletion left out, 04-contract
+ * `partially_deleted`) does not move its other values under another field's name.
  */
-function rowLine(row: R, historical: boolean, first: boolean): Line[] {
+function fieldsOf(rows: readonly unknown[]): string[] {
+  const fields = new Set<string>();
+  for (const r of rows) for (const f of Object.keys(obj(obj(r)["values"]))) fields.add(f);
+  return [...fields];
+}
+
+/**
+ * A read row's values under the read's `fields`. Tagged: each as JSON, the values next to each
+ * other in one boundary, a field the row does not give written `(deleted)` outside any boundary.
+ * Otherwise: `field value` for each, `field (deleted)` for one not given. None for a read whose
+ * rows give no field.
+ */
+function valuesOf(values: unknown, fields: readonly string[]): Part[] {
+  if (fields.length === 0) return [];
+  const given = obj(values);
+  const tagged: Part[][] = [];
+  const named: Part[][] = [];
+  let run: unknown[] = [];
+  const close = () => {
+    if (run.length > 0) tagged.push([valueCells(run, [])]);
+    run = [];
+  };
+  for (const f of fields) {
+    if (Object.hasOwn(given, f)) {
+      run.push(given[f]);
+      named.push(namedValues({ [f]: given[f] }));
+    } else {
+      close();
+      tagged.push(t`(deleted)`);
+      named.push(t`${fieldOf(f)} (deleted)`);
+    }
+  }
+  close();
+  return [either(join(tagged, t` | `), join(named, t`, `))];
+}
+
+/**
+ * One row of a read: its ID and ver, its period, its values, its marks. Tagged, the values share
+ * one boundary, written as JSON (06 §6.4, as 05-surfaces «Per-row boundary»), but for a field the
+ * row does not give (valuesOf); the marks after it, an untrusted fragment in one in a boundary of
+ * its own.
+ */
+function rowLine(row: R, fields: readonly string[], historical: boolean, first: boolean): Line[] {
   const m = marksOf(row["marks"]);
   const head: Part[] = [];
   const ref = row["row"] ?? row["entity"] ?? undefined;
@@ -239,8 +282,8 @@ function rowLine(row: R, historical: boolean, first: boolean): Line[] {
   const cells: Part[][] = [];
   // A state row has a stretch, even with an end left out.
   if (Object.hasOwn(row, "entity") && !Object.hasOwn(row, "key")) cells.push(rowPeriodOf(row));
-  const values = Object.values(obj(row["values"]));
-  if (values.length > 0) cells.push([valueCells(values, namedValues(row["values"]))]);
+  const values = valuesOf(row["values"], fields);
+  if (values.length > 0) cells.push(values);
   const tail = [...m.inline, inputMarksOf(row["input_marks"])].filter((x) => x.length > 0);
   const line = join([head.length > 0 ? head : t` `, ...cells, ...tail], t` | `);
   return [line, ...m.below, ...detailOf(row["detail"])];
@@ -298,15 +341,15 @@ function detailOf(d: unknown): Line[] {
 
 /**
  * The names of a read's columns, after a row's head (its ID and ver, a derived row's group key):
- * its period on a state table, then its fields in the order the rows give them. Only the tagged
- * output has it, where a row's values are written without their fields; none with no rows.
+ * its period on a state table, then the fields of its rows in the order they first come. Only the
+ * tagged output has it, where a row's values are written without their fields; none with no rows.
  */
 function columnsOf(rows: readonly unknown[]): Line[] {
   if (rows.length === 0) return [];
   const first = obj(rows[0]);
   const names: Part[][] = [];
   if (Object.hasOwn(first, "entity") && !Object.hasOwn(first, "key")) names.push(t`period`);
-  for (const f of Object.keys(obj(first["values"]))) names.push(fieldOf(f));
+  for (const f of fieldsOf(rows)) names.push(fieldOf(f));
   return names.length > 0
     ? [taggedOnly(t`columns after ${headOf(first)}: ${join(names, t` | `)}`)]
     : [];
@@ -322,13 +365,14 @@ function headOf(row: R): Part[] {
 /** The rows of a read: an entity's segments together, its ID and ver on the first only. */
 function rowsOf(rows: readonly unknown[], historical = false): Line[] {
   const out: Line[] = [];
+  const fields = fieldsOf(rows);
   let last: unknown;
   for (const r of rows) {
     const row = obj(r);
     const entity = row["entity"];
     const first = entity === undefined || entity !== last;
     last = entity;
-    out.push(...rowLine(row, historical, first));
+    out.push(...rowLine(row, fields, historical, first));
   }
   return out;
 }

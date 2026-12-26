@@ -303,6 +303,102 @@ describe("history as_of: what a removed contribution gave is not given, the row 
     },
     T,
   );
+  // What a reader of the rows as text goes by (05-surfaces «Per-row boundary»): a value left out is
+  // a key absent from that stretch's `values`, not a `null`, and the other stretches keep theirs.
+  it(
+    "state table: a stretch that lost one value keeps its others, the key of the lost one absent",
+    async () => {
+      const a = await w("budget is 5000 from october, fixed", [
+        {
+          intent: "insert",
+          table: "budget",
+          valid_from: "2026-10-01",
+          set: { amount: "5000", note: "fixed" },
+        },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("DELETED-WORDS: 4000 from november 10", [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver: a.ops[0].ver,
+          valid_from: "2026-11-10",
+          set: { amount: "SECRET-4000" },
+        },
+      ]);
+      const shape = (r: Any) =>
+        r.rows.map((x: Any) => [Object.entries(x.values), x.marks?.partially_deleted ?? null]);
+      expect(shape(await asOf("budget", { entity }, b.seq))).toEqual([
+        [
+          [
+            ["amount", "5000"],
+            ["note", "fixed"],
+          ],
+          null,
+        ],
+        [
+          [
+            ["amount", "SECRET-4000"],
+            ["note", "fixed"],
+          ],
+          null,
+        ],
+      ]);
+      await deleteSource("DELETED-WORDS");
+      const r = await asOf("budget", { entity }, b.seq);
+      expect(text(r)).not.toContain("SECRET-4000");
+      // The later stretch: `amount` is not there at all, `note` is.
+      expect(shape(r)).toEqual([
+        [
+          [
+            ["amount", "5000"],
+            ["note", "fixed"],
+          ],
+          true,
+        ],
+        [[["note", "fixed"]], true],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "state table: the first stretch is the one that lost a value",
+    async () => {
+      const a = await w("budget is 5000 from october, fixed", [
+        {
+          intent: "insert",
+          table: "budget",
+          valid_from: "2026-10-01",
+          set: { amount: "5000", note: "fixed" },
+        },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("DELETED-WORDS: it was 4000 until november 10", [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver: a.ops[0].ver,
+          valid_from: "2026-10-01",
+          valid_to: "2026-11-10",
+          set: { amount: "SECRET-4000" },
+        },
+      ]);
+      await deleteSource("DELETED-WORDS");
+      const r = await asOf("budget", { entity }, b.seq);
+      expect(text(r)).not.toContain("SECRET-4000");
+      expect(r.rows.map((x: Any) => Object.entries(x.values))).toEqual([
+        [["note", "fixed"]],
+        [
+          ["amount", "5000"],
+          ["note", "fixed"],
+        ],
+      ]);
+    },
+    T,
+  );
 });
 
 describe("history changes: the side a removed contribution gave is not given, the entry marked", () => {
