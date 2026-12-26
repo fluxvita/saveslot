@@ -13,6 +13,7 @@ import {
   confirmDeletion,
   createOpsContext,
   createTenant,
+  executeDeletion,
   previewDeletion,
   readTail,
   reconcileLog,
@@ -429,6 +430,21 @@ describe("entity_keys through a deletion", () => {
       const made = await w("a budget for SECRET-KEY", [budget("SECRET-KEY", "500")]);
       const entity = made.ops[0].target.entity as string;
       await w("food 300", [budget("food", "300")]);
+      // Another source's deletion, carried out: the tombstone the block is then cleared by, as a log
+      // whose content is gone by no deletion in it is refused by a replay.
+      await w("OTHER-WORDS", [budget("other", "1")]);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [(await sourceOf("OTHER-WORDS")).id],
+      });
+      const del = (await confirmDeletion(s.store, anchor, ctx(), {
+        binding,
+        handle: `dc_${++n}`,
+      })) as Any;
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: del.deletion.id,
+        now: "2026-11-20T00:00:00.000Z",
+      });
       const c = await compiled();
       const category = c.budgets.fields.find((f: Any) => f.name === "category").id as string;
       const positions = [{ seq: (await originOf(entity)) as never, path: `fields/${category}/0` }];

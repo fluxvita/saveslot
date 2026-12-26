@@ -44,7 +44,8 @@ export type ClearedStretches = ReadonlyMap<string, readonly (readonly [number, n
  * For each base table, the stretches from a `write.base` with a contribution block that is not
  * there (removed, or an import's placeholder) to the confirmation of the deletion that took it.
  * Read once for a replay, from the log it replays: addresses, `removed_by` and the deletion
- * events' `target` only.
+ * events' `target` only. A block taken by no deletion confirmed in the log stops it: where the
+ * stretch ends would not be known, and nothing after it could be checked.
  */
 export async function clearedStretches(tx: ReadTx): Promise<ClearedStretches> {
   const r = await tx.query<{ t: string; tombstone: unknown; confirmed: unknown; first: unknown }>(
@@ -66,15 +67,24 @@ export async function clearedStretches(tx: ReadTx): Promise<ClearedStretches> {
     if (x.type === "deletion.confirmed") confirmed.set(id, Number(x.seq));
     else carriedOut.set(Number(x.seq), id);
   }
+  const confirmations = new Set(confirmed.values());
   const all = new Map<string, [number, number][]>();
   for (const x of r.rows) {
     const to =
       x.confirmed !== null
-        ? Number(x.confirmed)
+        ? confirmations.has(Number(x.confirmed))
+          ? Number(x.confirmed)
+          : undefined
         : confirmed.get(carriedOut.get(Number(x.tombstone)) ?? "");
+    if (to === undefined)
+      throw new ApplyError(
+        "inconsistent",
+        Number(x.first) as Seq,
+        `content is gone by ${x.confirmed !== null ? `a deletion confirmed at ${x.confirmed}` : `the tombstone at ${x.tombstone}`}, and the log has no such confirmed deletion`,
+      );
     const list = all.get(x.t) ?? [];
     all.set(x.t, list);
-    list.push([Number(x.first), to ?? Number.MAX_SAFE_INTEGER]);
+    list.push([Number(x.first), to]);
   }
   const out = new Map<string, [number, number][]>();
   for (const [t, list] of all) {
