@@ -1,5 +1,18 @@
 # @fluxvita/saveslot-cli
 
+## 0.6.1
+
+### Patch Changes
+
+- ed52aa9: Artifact queries report the actual read windows and omissions of linked tables, even when the query returns no rows. The viewer, CLI and MCP show this coverage alongside the result.
+- 8386bf3: Where a privacy deletion's preview, receipt or item, or a source pending deletion, says until when it can be cancelled, it now says what takes that away before then: a write to a row the deletion changes. The command line and the MCP tools now also say it in the preview, before the user confirms. A cancellation refused for such a write says that the deletion is still pending, and when what it deletes is erased. To change your mind, cancel first, then write.
+- 942039a: `saveslot deletion cancel` on a whole slot's deletion that is already cancelled, where the log does not have the cancellation because an older backup was restored, says so: nothing was done, and when it was cancelled is not known.
+- dccbcf8: A key written again in a deletion's grace period can be written after that deletion is cancelled. Two entities then hold the key, and every write, revoke or `history` by it was refused as `internal`, also after one of them was revoked; a premise took one of them silently. The key now locates the only one with a value, or the one with the latest version when none has one. While two or more have a value, the request is refused with `invalid_argument` (`entity_key_shared`) and their IDs, and the cancellation's receipt names the key and the entities (`cancelled.same_key`); MCP and the CLI say to revoke the one not wanted by its ID. A store that has two such entities already needs no step: once one of them is revoked, its key can be written again.
+- e9f8394: The kernel's `lookup` flags a breakdown with more than 1,000 groups. Its summary keeps the full count. This does not enable the deferred `record_lookup` tool.
+- aa664cd: `record_undo`, and `saveslot record undo` with it, take the write's number as the history tools do: `#41` or `41` as well as 41. An undo's receipt gives the stretch of each part it left as it was on a state table; on the command line it now lists those parts and the later writes undone with it, as MCP does.
+- 10cc08d: `record_upsert`, and `saveslot record upsert` with it, name what is wrong as the tool takes it: `records` missing or not a list, a record without `key`, and a record's `intent` other than `update` or `correct` (at `records/<i>/intent`), instead of the operation's `ops`, `row` or `key`. A replayed receipt leaves out the counts its log does not hold instead of giving them as 0, and on the command line an op that entered no event then is said as MCP says it. A text value shown in part and written back by source key is told to be written again without a `ver`, which a record does not take.
+- @fluxvita/saveslot-client@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes

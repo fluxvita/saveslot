@@ -1,5 +1,25 @@
 # @fluxvita/saveslot-ui
 
+## 0.6.1
+
+### Patch Changes
+
+- 7fe8338: The data marks under an Artifact's block now open the pending items behind them. In the web viewer, each item ID in the line is a button to that item's page; before, it was text only. `ArtifactView` and `ArtifactBlocks` have a new optional event for it, `onOpenPendingItem`, with the item's ID; a host that does not take it sees the IDs as text, as before.
+- 4f6739a: The parameter bar no longer offers a date range preset it does not know (one a newer service saved) as an option with no text. When such a preset is the range shown, the list gives its dates.
+- ba994e8: A chart whose file does not load (a connection cut, or a page still open after an upgrade) says so in its own card. Before, the whole page went blank, the host page included when it had no error boundary of its own.
+- 42c4605: A block that reads a linked table has one more line below it when the evaluation carries `linked`: the table, the range that was read (named as the default window when the read gave no range), and how many parts the provider left out. A host page passes nothing new.
+- Updated dependencies [7050288]
+- Updated dependencies [ed52aa9]
+- Updated dependencies [8386bf3]
+- Updated dependencies [dccbcf8]
+- Updated dependencies [e9f8394]
+- Updated dependencies [aa664cd]
+- Updated dependencies [10cc08d]
+- Updated dependencies [20754c5]
+- Updated dependencies [01e91ba]
+  - @fluxvita/saveslot-contract@0.6.1
+  - @fluxvita/saveslot-artifact@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes
