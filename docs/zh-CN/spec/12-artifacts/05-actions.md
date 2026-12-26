@@ -66,6 +66,7 @@ type RecordField =
 - **每次执行都再核对。** 停用之后，还没写成的重试不再写入；已写成的重试照样得到原结果。
 - **网页会话不能新增或改动操作区块**：`artifact.update` 与 `artifact.restore` 的结果里，每个操作区块除去标题、宽度、显示与否之后，须与 `base_rev` 里同一个 `id` 的相同，不同或多出来就拒绝（`invalid_argument`，`actions_need_agent`）。比较的写法同查询部分（[`../04-contract.md`](../04-contract.md) §18）。移除与挪动可以。
 - **不要求重新验证身份。** 残余的风险：查看界面被注入脚本时，脚本能代人启用 Spec 里已有的操作、填值并点击，但加不出新的操作；写下的都留有历史，能撤销。
+- **表或字段变了**：删掉了区块用到的表或字段，它的状态是 `unavailable`，写明原因，不能填。健康检查把这样的区块报为 `action_invalid`，schema 草稿回执的 `affected_artifacts` 也算上操作区块用到的表与字段（[`04-lifecycle.md`](04-lifecycle.md) §5）。
 
 ## 3. 执行
 

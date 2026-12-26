@@ -66,6 +66,7 @@ Enabling means "I have looked at this content and agree that it writes in my nam
 - **It is checked again at every run.** After disabling, a retry that had not written yet no longer writes; one that had still gets its result.
 - **A web session cannot add or change an action block**: in the result of `artifact.update` and `artifact.restore`, each action block, apart from title, width and whether it is shown, has to be the same as the block with the same `id` in `base_rev`; one that differs or is new is refused (`invalid_argument`, `actions_need_agent`). They are compared as the query part is ([`../04-contract.md`](../04-contract.md) §18). Removing and moving are allowed.
 - **No reverification is asked for.** The risk that remains: a script injected into the viewer could enable actions a Spec already has, fill them in and click for the person, but could not add an action; everything it writes stays in the history and can be undone.
+- **When a table or field changes**: a block whose table or field was deleted is `unavailable`, says why, and cannot be filled in. The health check reports such a block as `action_invalid`, and the `affected_artifacts` of a schema draft's receipt count the tables and fields of action blocks too ([`04-lifecycle.md`](04-lifecycle.md) §5).
 
 ## 3. Running
 
