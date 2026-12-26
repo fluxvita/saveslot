@@ -1572,6 +1572,10 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
 export const ROW_AS_READ_DIFFERS =
   "the row as read differs from what the source table holds for it: judging it is not implemented, and reading it again does not change that";
 
+/** The same, on a row a pending deletion an earlier version confirmed touches. */
+export const ROW_WAITS_FOR_DELETION =
+  "the target is affected by a deletion an earlier version confirmed, still in its grace period: try again after it runs, or cancel it first";
+
 /**
  * The items in effect on a row as the source table holds them and as the log gives them (`state`,
  * before the request's own operations), one key each: event, target, index, status, and on a state
@@ -1635,10 +1639,10 @@ export async function heldToSource(
     const table = at?.compiled.tables.find((x) => x.id === ctx.table);
     throw new WriteError(
       "invalid_argument",
-      "the target is affected by a deletion an earlier version confirmed, still in its grace period: try again after it runs, or cancel it first",
+      ROW_WAITS_FOR_DELETION,
       pendingDeletionTargetDetail(param, {
         table: `${at?.name}.${table?.name}`,
-        isState,
+        isState: ctx.shape.kind === "state",
         row: id,
         blocked: pending,
       }),

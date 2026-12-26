@@ -7,6 +7,7 @@ import {
   asGivenDiffers,
   checkRowsAsGiven,
   ROW_AS_READ_DIFFERS,
+  ROW_WAITS_FOR_DELETION,
 } from "@fluxvita/saveslot-kernel/testing";
 
 /** Rows compared and rows found differing so far, by property, for their coverage. */
@@ -38,7 +39,8 @@ export async function expectAsGiven(store: TenantStore, where: string): Promise<
  * before a request's operations): by construction it never refuses; a refusal of it fails here.
  */
 export function expectNoGuard(e: unknown): void {
-  if ((e as { message?: unknown })?.message === ROW_AS_READ_DIFFERS)
+  const message = (e as { message?: unknown })?.message;
+  if (message === ROW_AS_READ_DIFFERS || message === ROW_WAITS_FOR_DELETION)
     throw new Error(
       `the guard on a row a deletion touched refused a request: ${String((e as Error).message)}`,
     );
