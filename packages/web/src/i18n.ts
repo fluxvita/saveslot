@@ -636,7 +636,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsConnectionsMissing: "连接没有取全",
     readsSlotsMissing: "空间没有取全",
     readsSlotNotice:
-      "没有限定空间的待处理事项列表和源数据列表，不记录涉及哪些空间，不在这里，请选「全部空间」查看。",
+      "没有限定空间的待处理事项列表、源数据列表与搜索，不记录涉及哪些空间，不在这里，请选「全部空间」查看。",
     readsDropped: "已移除",
     readsActorKind: { user: "用户会话", connection: undefined, system: undefined },
     readsSelfcheck: "连接自检",
@@ -1253,7 +1253,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsConnectionsMissing: "Not all connections could be loaded",
     readsSlotsMissing: "Not all slots could be loaded",
     readsSlotNotice:
-      "A list of pending items or of source data not confined to one slot does not record which slots it covered, and is not here: choose “All slots” to see it.",
+      "A list of pending items, or a list or search of source data, not confined to one slot does not record which slots it covered, and is not here: choose “All slots” to see it.",
     readsDropped: "dropped",
     readsActorKind: { user: "User session", connection: undefined, system: undefined },
     readsSelfcheck: "Connection self-check",

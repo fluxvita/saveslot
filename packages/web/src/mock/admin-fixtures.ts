@@ -100,7 +100,7 @@ export const MOCK_READS: readonly ReadRecord[] = [
     operation: "catalog",
     selfcheck: true,
   },
-  // Over two slots, so recorded under neither; one of the tables was dropped since.
+  // Over two slots: with no slot of its own, and listed under each; one of the tables was dropped since.
   {
     read: `rd_${"6".repeat(16)}`,
     at: "2026-11-14T08:00:00.000Z",
