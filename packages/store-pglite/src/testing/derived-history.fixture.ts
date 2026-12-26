@@ -30,7 +30,11 @@ import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
 
 const TENANT = `tn_${"4".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
-export const DAYS = ["2026-01-04", "2026-01-05", "2026-01-06"] as const;
+/** The days a step names by number: 2026-01-04 and on. */
+export const DAYS = Array.from(
+  { length: 28 },
+  (_, i) => `2026-01-${String(i + 4).padStart(2, "0")}`,
+);
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 

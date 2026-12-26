@@ -3,9 +3,10 @@
 // both modes, to the derived rows the store has, `ver` included. A derived write that a deletion
 // does not explain still stops the replay. Fictional data.
 
-import { reconcileLog } from "@fluxvita/saveslot-kernel";
+import { importIntoStaging, reconcileLog } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DerivedHistory, type Step, type Value } from "./testing/derived-history.fixture.ts";
+import { bodyOf } from "./testing/export-file.fixture.ts";
 
 const T = 240_000;
 let h: DerivedHistory;
@@ -134,6 +135,24 @@ const HISTORIES: readonly {
     ],
     daily: [20, 100],
   },
+  {
+    // More than are recomputed one by one: the rule is evaluated once for the table. A day with two
+    // rows, one emptied, and one that the deleted write had moved a row out of are among them.
+    name: "25 days written between a write and its deletion",
+    steps: [
+      insert(0, 100),
+      insert(0, 7),
+      correct(0, { day: 1 }),
+      ...Array.from({ length: 24 }, (_, i) => insert(i + 1, 10 + i)),
+      insert(5, 1000),
+      correct(0, { day: 2 }),
+      revoke(4),
+      deleted(2),
+    ],
+    daily: [7, 10, 111, ...Array.from({ length: 22 }, (_, i) => 12 + i)].flatMap((x, i) =>
+      i === 3 ? [] : [i === 5 ? x + 1000 : x],
+    ),
+  },
 ];
 
 describe("a slot with a derived table, after a deletion", () => {
@@ -248,6 +267,33 @@ describe("a derived write no deletion explains", () => {
       await expect(replayed()).rejects.toThrow(
         new RegExp(`seq ${seq + 1}: .* gives no row, its last derived write one`),
       );
+    },
+    T,
+  );
+
+  it(
+    "content gone by what is no deletion of the log: a replay stops at the first such write, an import refuses the file as it reads it",
+    async () => {
+      await h.run(STEPS);
+      const first = await h.store.write(async (tx) => {
+        // Said to be gone by the last event, a write.
+        await tx.query(
+          "UPDATE log_content SET removed_by = (SELECT max(seq) FROM log_events) WHERE removed_by IS NOT NULL",
+        );
+        const r = await tx.query<{ seq: unknown }>(
+          `SELECT min(c.seq) AS seq FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE c.removed_by IS NOT NULL AND e.type = 'write.base'`,
+        );
+        return Number(r.rows[0]?.seq);
+      });
+      await expect(replayed()).rejects.toThrow(
+        new RegExp(`seq ${first}: .* has no such confirmed deletion`),
+      );
+      const lines = await h.exported(false);
+      await h.scratch.reset();
+      await expect(
+        importIntoStaging({ staging: h.scratch.store, body: bodyOf(lines) }),
+      ).rejects.toMatchObject({ reason: "checksum_mismatch" });
     },
     T,
   );
