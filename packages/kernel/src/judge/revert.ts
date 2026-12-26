@@ -456,6 +456,20 @@ function writeBackDeps(
 // undo
 
 /**
+ * `entries` for a revert written now: without those on a field a schema switch dropped, which has
+ * nothing to be written back to (04-write-and-read «Undoing a write (undo)»). For the write side only: a
+ * revert recorded before the switch keeps its entries, and a deletion reads them as they were.
+ */
+export function onFieldsNow(state: RowState, entries: readonly RevertEntry[]): RevertEntry[] {
+  const gone = new Set<Target>(state.goneFields());
+  return entries.filter((e) => !gone.has(e.target));
+}
+
+/** The fields whose items are no change an undo takes back: the row's key, and those dropped since. */
+const notTakenBack = (state: RowState): ReadonlySet<Target> =>
+  new Set<Target>([...(state.table.keyFields ?? []), ...state.goneFields()]);
+
+/**
  * The record of an `undo` of operation `m` (03-deletion «The authoritative definition of reverting» ①; 04-write-and-read
  * «Undoing a write (undo)»): every (event, target) of m's base writes on this row as written,
  * whatever their status then; when m is itself a revert, every target of its own record on m's
@@ -524,12 +538,10 @@ export function undoEntries(
  * confirmed revert is undone by the confirming operation.
  */
 export function undoneOp(state: RowState, m: OpNumber): OpNumber {
-  // A key field's item is not one of the operation's changes in effect (an undo never takes a key
-  // back), as in `judgeUndo`.
-  const keyFields: readonly string[] = state.table.keyFields ?? [];
-  if (
-    state.items.some((x) => x.op === m && x.status === "applied" && !keyFields.includes(x.target))
-  )
+  // An item on a field no undo takes back is not one of the operation's changes in effect, as in
+  // `judgeUndo`.
+  const left = notTakenBack(state);
+  if (state.items.some((x) => x.op === m && x.status === "applied" && !left.has(x.target)))
     return m;
   const confirmations = state.records
     .filter((x) => x.op === m && x.kind === "undo" && x.status === "awaiting")
@@ -574,17 +586,28 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
     });
   }
   // Nothing applied on this row (a candidate, an awaiting write, only corroborations or no-ops,
-  // a revert with no write-back, only the row's key added): no change to undo.
-  const keyFields: readonly string[] = state.table.keyFields ?? [];
-  if (
-    !state.items.some((x) => x.op === m && x.status === "applied" && !keyFields.includes(x.target))
-  ) {
-    throw new JudgeError("invalid_argument", "no change to undo", {
-      reason: "undo_target",
-      param: "revert/undo",
-    });
+  // a revert with no write-back, only the row's key added, only fields dropped since): no change to
+  // undo.
+  const left = notTakenBack(state);
+  if (!state.items.some((x) => x.op === m && x.status === "applied" && !left.has(x.target))) {
+    // Its changes were on fields dropped since: said, with the fields.
+    const gone = new Set<Target>(state.goneFields());
+    const dropped = state.items.flatMap((x) =>
+      x.op === m && x.status === "applied" && gone.has(x.target) ? [x.target] : [],
+    );
+    throw new JudgeError(
+      "invalid_argument",
+      dropped.length > 0
+        ? "the fields this write changed were dropped from the schema since; there is nothing to write back"
+        : "no change to undo",
+      {
+        reason: "undo_target",
+        param: "revert/undo",
+        ...(dropped.length > 0 ? { dropped: [...new Set(dropped)] } : {}),
+      },
+    );
   }
-  const entries = undoEntries(state, m, u.includeLater === true, u.op, u.index);
+  const entries = onFieldsNow(state, undoEntries(state, m, u.includeLater === true, u.op, u.index));
   return { ...judgeRevertOf(state, u, entries, { before: m }, null, true), before: m };
 }
 
@@ -827,7 +850,7 @@ export function judgeTakePrevious(
 ): RevertOutcome & { mergeBase: OpNumber } {
   const k = candidatesOf(state, t.unit, t.candidates);
   const mergeBase = mergeBaseOf(state, t.candidates, t.unit);
-  const entries = coveredSince(state, t, mergeBase, k);
+  const entries = onFieldsNow(state, coveredSince(state, t, mergeBase, k));
   return {
     ...judgeRevertOf(state, t, entries, { asOf: mergeBase }, k, false),
     mergeBase,

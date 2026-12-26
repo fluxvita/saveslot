@@ -226,7 +226,8 @@ export interface AwaitingDetail extends ItemBase {
     actor: Actor;
     intent: Intent;
     set?: Values | null;
-    revert?: { undo: Seq; include_later?: boolean };
+    /** `dropped_fields`: fields the undone write gave that a schema switch dropped since, not written back. */
+    revert?: { undo: Seq; include_later?: boolean; dropped_fields?: FieldName[] };
     valid?: Interval;
   };
   /**
@@ -303,6 +304,8 @@ export interface ConflictDetail extends ItemBase {
    * «Undoing a write (undo)»): each with the fields whose result changes, "*" for a revoke.
    */
   reverted_by_previous: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
+  /** Fields the writes since the merge base gave that a schema switch dropped: `take_previous` does not write them back. */
+  dropped_fields?: FieldName[];
   /** Keyed by candidate index: what a high-impact candidate would overwrite. */
   candidate_impact?: Record<string, AwaitingImpact>;
 }

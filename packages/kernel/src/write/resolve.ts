@@ -32,6 +32,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { isRestricted } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, confirmationHash, entryChecksums, internalDetailOf } from "../apply/index.ts";
+import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { lastRead, type ReadId } from "../audit/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import {
@@ -54,11 +55,14 @@ import {
 import {
   actorsNow,
   closingOf,
+  droppedFieldsOf,
+  entriesOnFields,
   itemEntries,
   PENDING_DELETION_TARGET,
   pendingDeletionTargetDetail,
   readPendingTargets,
   revertedOut,
+  undoneByItem,
 } from "../pending/index.ts";
 import { normalizeResolve, type ResolveDecision } from "../request/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
@@ -125,6 +129,11 @@ export interface ResolveReceipt {
     readonly actor: Actor;
     readonly fields: readonly string[];
   }[];
+  /**
+   * `take_previous`, and `confirm` of an undo: the fields not written back, dropped by a schema
+   * switch since (04-contract-types §5.2 `dropped_fields`).
+   */
+  readonly dropped_fields?: readonly string[];
   /**
    * A `schema_change` decision: whether the slot switched, and to which version; a confirmation
    * whose migration failed has `migration` (04-contract-types `MigrationStatus`).
@@ -359,18 +368,50 @@ async function readResolution(
   // The writes reverted are named by the item's entries: one a deletion took since, and the list is
   // not given (04-contract §14 «A replay after a deletion»).
   let previousTaken = false;
+  const versions = await slotVersions(tx, o.slot.slot);
+  const sv = versionAt(versions, op as unknown as Seq);
+  let dropped: string[] = [];
+  if (t.decision === "confirm" && item?.type === "awaiting_confirmation") {
+    const undone = await undoneByItem(tx, t.item);
+    if (undone !== undefined && item.table !== null && item.row !== null)
+      dropped = await droppedFieldsOf(tx, {
+        slot: o.slot.slot,
+        table: item.table,
+        row: item.row,
+        sv,
+        from: undone,
+        to: undone,
+      });
+  }
   if (t.decision === "take_previous" && t.item_op !== undefined && item?.table != null) {
     const e = (await itemEntries(tx, [t.item], t.item_op)).get(t.item);
     previousTaken =
       o.replayed &&
       (await takenOf(tx, t.item_op as OpNumber, [], [t.item])).entries(t.item, "impact");
     if (e !== undefined && !previousTaken) {
-      const table = o.slot.compiled.tables.find((x) => x.id === item.table);
+      // In the version the decision was taken in, as the item's details had it then.
+      const table = versions
+        .find((v) => v.sv === sv)
+        ?.compiled.tables.find((x) => x.id === item.table);
+      const shown = entriesOnFields(
+        e,
+        (id) => table?.kind === "base" && table.fields.some((f) => f.id === id),
+      );
+      if (e.mergeBase !== undefined && item.row !== null)
+        dropped = await droppedFieldsOf(tx, {
+          slot: o.slot.slot,
+          table: item.table,
+          row: item.row,
+          sv,
+          from: e.mergeBase + 1,
+          to: op - 1,
+          ...(table?.kind === "base" && table.time.type === "state" ? { within: e.scope } : {}),
+        });
       const writers = [...e.actorOfOp.values()];
       const names = await actorsAsOf(tx, [...new Set(writers)], op);
       // As the details name them (pending `revertedOut`), with the writers as of this operation.
       previous = revertedOut(
-        e,
+        shown,
         {
           field: (id) => table?.fields.find((f) => f.id === id)?.name ?? id,
           interval: () => ({}),
@@ -378,7 +419,7 @@ async function readResolution(
           value: (v) => v,
           isState: true,
         },
-        e.impact,
+        shown.impact,
       );
     }
   }
@@ -420,6 +461,7 @@ async function readResolution(
         }
       : {}),
     ...(previous !== undefined ? { reverted_by_previous: previous } : {}),
+    ...(dropped.length > 0 ? { dropped_fields: dropped } : {}),
     ...(o.replayed ? { replayed: true as const } : {}),
   };
   // Its effect for the call records (log/effect.ts), handed back explicitly: this resolution's own

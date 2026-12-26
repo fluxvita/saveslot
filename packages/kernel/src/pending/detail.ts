@@ -183,6 +183,34 @@ export async function itemEntries(
   return out;
 }
 
+/**
+ * An item's impact and candidates less what is on a field its version does not have (04-contract-types
+ * `ItemBase.sv`): an item on the whole row stays open across a switch that drops a field, and its
+ * entries keep the shape of the version they were written in. `has`: whether the version has it.
+ */
+export function entriesOnFields(e: ItemEntries, has: (field: string) => boolean): ItemEntries {
+  const on = (b: Blocks) =>
+    typeof b["field"] !== "string" || b["field"] === "existence" || has(b["field"]);
+  return {
+    ...e,
+    impact: e.impact.flatMap((b) => {
+      // A referrer's field is one of the referrer's table (`Naming.fieldOf`).
+      if (b["kind"] === "referencing_row") return [b];
+      if (b["kind"] !== "reverted_write") return on(b) ? [b] : [];
+      // A write whose result changes on dropped fields only changes nothing a reader sees.
+      const all = (b["deps"] ?? []) as Blocks[];
+      const deps = all.filter(on);
+      return all.length > 0 && deps.length === 0 ? [] : [{ ...b, deps }];
+    }),
+    candidates: new Map(
+      [...e.candidates].map(([k, b]) => [
+        k,
+        Array.isArray(b["items"]) ? { ...b, items: (b["items"] as Blocks[]).filter(on) } : b,
+      ]),
+    ),
+  };
+}
+
 /** How a caller writes names, intervals and actors. */
 /**
  * How a caller writes names, intervals, actors and values: `A` an actor, `V` a value, `I` an
