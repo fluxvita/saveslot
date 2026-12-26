@@ -99,15 +99,17 @@ export const refKey = (r: ItemRef): string => `${r.event}/${r.target}/${r.k}`;
 export const effective = (s: ItemStatus): boolean => s === "applied" || s === "corroborated";
 
 /**
- * The fields a first creation must give: the required ones, or else any field. A write gives a
- * field by an item of its own in effect, or by one a decision on its item put in effect, carrying
+ * The fields a first creation must give: those that make the row or entity have a value
+ * (`TableShape.valued`: the required ones without a constant backfill, which a schema switch gave
+ * the rows already there, not the write that created them), or else any field, one the schema has
+ * dropped since too. A write gives a field by an item of its own in effect, or by one a decision on its item put in effect, carrying
  * its item: a `take_candidate` taking its candidate, a `confirm` of it awaiting (03-deletion
  * «First-creation mark (recomputed)»: what counts is that they are in effect after the replay). Not
  * a same-valued candidate the take carries along (01-objects, `take_candidate`: it does not take
  * effect), nor a value a take carries from the merge base, nor a write-back of a revert.
  */
 export function givesFirstCreation(state: RowState, event: Seq): boolean {
-  const req = state.table.required;
+  const req = state.table.valued;
   const decisions = new Map(
     state.records.flatMap((r) =>
       (r.kind === "take_candidate" && r.take === event) ||
@@ -119,9 +121,11 @@ export function givesFirstCreation(state: RowState, event: Seq): boolean {
   const mine = (x: Item) =>
     x.event === event ||
     (decisions.has(x.event) && (x.carried ?? []).some((c) => c.event === event));
-  const gives = (f: FieldId) =>
-    state.items.some((x) => x.target === f && effective(x.status) && mine(x));
-  return req.length > 0 ? req.every(gives) : state.table.fields.some(gives);
+  const given = new Set<Target>(
+    state.items.filter((x) => effective(x.status) && mine(x)).map((x) => x.target),
+  );
+  given.delete("existence");
+  return req.length > 0 ? req.every((f) => given.has(f)) : given.size > 0;
 }
 
 /** A field's state on a stretch, as a token comparable for equality. */
