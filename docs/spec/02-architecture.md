@@ -270,7 +270,7 @@ The responsibility column says only "what it does"; the rules themselves are in 
 
 ### Contract operations and internal operations
 
-The entry points of `ops` fall into five groups with the same form (each receives a calling context, opens a transaction and composes lower-layer modules):
+The entry points of `ops` fall into the groups below, with the same form (each receives a calling context, opens a transaction and composes lower-layer modules):
 
 - **Contract operations**: each operation in the operation contract, called by the service layer.
 - **Internal operations**: the task bodies of background tasks. In the context `actor = system`, `now` is given by the caller, and there is an additional `trigger` (which background task). They are called by a **scheduler outside the kernel**: the scheduler holds the timers and reads the clock; in the SaveSlot service it lives in `daemon`, and in SDK embedding it is a thin driver shipped with the kernel or a host driver. The exception is `revokeOnRefreshReplay`: it is not a timed task, and the service layer calls it when a refresh token is replayed.
@@ -278,6 +278,7 @@ The entry points of `ops` fall into five groups with the same form (each receive
 - **SQL analysis** (`analyzeSql`): in one read transaction, checks and binds one restricted SQL statement as `sql` does (steps 1–6 of the processing steps of data-model "Restricted SQL": names are resolved in the same pass that infers types), and returns the table IDs and field IDs it resolved to, and the slots whose name it writes before a table name (`slot_name.table_name`); it does not execute it and records no read. It may be asked to bind one slot at an earlier version of that slot instead of the current one: that slot's name and tables as they were at that version, and the old names that still resolved then (the last 10 versions retired before it); the other slots in the visible range at their current version. When another slot of the visible range carries now the name the bound slot had at that version, that name names two slots and is refused as `sql` refuses a name of two slots (the service binds within the one slot, so it does not meet this). A version the slot was never switched to is refused. Called by the service layer to work out an Artifact's `affected_artifacts`, binding the slot at the base version of the schema draft ([`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §5). It is not in the table below either.
 - **The name changes of a schema draft** (`draftNameChanges(draft)`): in one read transaction, returns the version the draft was compiled on (from its `schema.draft_submitted`) and, from its `schema.compiled`, the IDs of the tables it drops or renames (`drop_table`, `rename_table`), those of the fields it drops or renames (`drop_field`, `rename_field`), and whether it renames the slot (`rename_slot`); empty for a draft that created its slot. It writes nothing and records no read, and it gives the same for a draft applied, awaiting confirmation or sent again. Called by the service layer with SQL analysis to work out `affected_artifacts` ([`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §5). It is not in the table below either.
 - **The latest executed deletion** (`lastExecutedDeletion(slot)`): in one read transaction, returns the position of the latest privacy deletion executed on this slot, that is the `seq` of its tombstone (`deletion.executed`, 09-event-format §5.9; one deletion concerns only one slot); empty when no deletion has been executed on this slot. It writes nothing, produces no event and records no read. Called by the service layer to judge whether an `insight` comparison baseline still counts ([`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §4); the result is used only inside the service layer and is not given to callers through the contract. It is not in the table below either.
+- **The internal entry for writes from a page** (`writeFromPage`): see the next section. It is not in the table below either.
 
 | Internal operation | Triggered by | Produces events? |
 |---|---|---|
@@ -300,8 +301,8 @@ When data is written on the page of an Artifact, the checks before the write, th
 ```ts
 writeFromPage<T>(store, ctx, {
   prepare(app, reader): Promise<
-    | { answer: T; seq: OpNumber }            // this key was written before: answered from the record, the kernel writes nothing
-    | { params; origin; given? }>             // what to write
+    | { answer: T; seq?: OpNumber }           // answered without a write; with that operation's number when this key was written before
+    | { params; origin; given }>              // what to write
   close(app, receipt): Promise<T>             // writes the record of the action, returns the caller's result
   limit_ms: number
 }): Promise<T>
@@ -309,8 +310,8 @@ writeFromPage<T>(store, ctx, {
 
 In **one write transaction** of the tenant, in this order:
 
-1. **Preparing** (`prepare`, a function of the service layer): reads only. It looks the key up, checks that the block is enabled and its content the same, and turns what was entered on the page into the parameters to write.
-2. **The kernel's write**: it first checks that the tenant's storage format is above 8 and refuses otherwise; then the parameters go through the pipeline of `write`, under every one of its rules, to the same receipt.
+1. **Preparing** (`prepare`, a function of the service layer): reads only. It looks the key up, checks that the block is enabled and its content the same, and turns what was entered on the page into the parameters to write. What needs no write is answered here, and the other two steps are not taken: this key was written before; or an undo is tried again with a new key, and the first one took effect or waits for confirmation.
+2. **The kernel's write**: it first checks that the tenant's storage format is above 8, and otherwise answers `internal` and writes nothing (opening a tenant upgrades it first, so this is not met in ordinary use); then the parameters go through the pipeline of `write`, under every one of its rules, to the same receipt.
 3. **Closing** (`close`, a function of the service layer): writes the record of the action.
 
 An error in any step rolls all of it back; nothing is retried and no error is swallowed. The functions passed in run at most once each in a call. When the commit was sent and no answer came, the outcome is unknown, as with `write`; the kernel's write and the record still stand or fall together, and a retry with the same key tells which.
@@ -323,11 +324,12 @@ An error in any step rolls all of it back; nothing is retried and no error is sw
 | `sv`; `ver` when changing an existing row | Required. The reads of a web session are not recorded, so there is no "version last read" to use |
 | Evidence, `source_ref`, `entity_key`, source keys | Not accepted: the kernel writes the source from `origin` and `given` |
 | `origin` | Which Artifact and which revision; written into the head event ([`09-event-format.md`](09-event-format.md)). Required |
-| `given` | For each op, the fields whose values the person gave, by field name, written as in `set`. From it the kernel splits the request of this op into at most two segments of source data, with the levels `user_stated` and `agent_inferred`. `undo` and `revoke` do not carry it |
+| `given` | For each op, the fields whose values the person gave, by field name, written as in `set`. From it the kernel splits the request of this op into at most two segments of source data, with the levels `user_stated` and `agent_inferred`. Every `insert`, `update` and `correct` has an entry, an empty list when all of it is preset: a missing one must not be taken for "nothing was given by the person", since the log cannot be changed afterwards. `undo` and `revoke` must have none |
 
 - `origin` and `given` stand beside the parameters and are not part of the normalized request, so they do not affect the request key.
-- Something required that is missing, something not accepted that is present, or a field in `given` that matches nothing is a fault of the service layer: `internal`, and nothing is written.
+- Something required that is missing, something not accepted that is present, an entry missing from `given` or a field in it that matches nothing is a fault of the service layer: `internal`, and nothing is written.
 - A replay answered by the kernel is `internal` too, and rolled back: every record within the window is there, so step 1 should have answered. Getting here means that the records and the log disagree, and the entry does not guess.
+- `T` has to be an object: what the call record needs is attached to the object returned (see the end of this section).
 - **There is one "now"**: the `now` of the calling context, fixed before waiting in line for the tenant's lock. Working out "today" in preparing, the kernel's write and the record all use it.
 
 **What preparing can read.** The kernel's data is read only through `reader`. It is bound to this transaction and to the visibility of the calling context; everything is named by ID, and no read is recorded:
@@ -335,13 +337,14 @@ An error in any step rolls all of it back; nothing is retried and no error is sw
 | Function | Gives |
 |---|---|
 | `table` | The current definition of a table: the ID, name, type, unit and display name of each field; whether it is a derived table or an external read-only one |
-| `rows` | The rows of a base table that meet a condition: the row ID, `ver` and the fields asked for. A condition is only "field, comparison, value", joined by "and", with an order and a limit. Derived and external read-only tables are refused. The total is not counted |
-| `row` | One row, and whether it is revoked and whether it is in the grace period of a deletion |
+| `rows` | The rows of a base table that meet a condition: the row ID (for a state table the entity ID, with the values in effect at the `now` of the calling context), `ver` and the fields asked for. A condition is only "field, comparison, value", joined by "and", with an order and a limit. It can be limited further to one row ID or entity ID: this is how "the target row still meets the condition" is checked, by the same comparison as the list the person saw; the service layer does not compare by itself. Derived and external read-only tables are refused. The total is not counted |
+| `row` | One row or entity, and whether it is revoked and whether it is in the grace period of a deletion |
+| `item` | The state of a pending item now: open, or how it was closed. An undo that went to confirmation is told by it to be waiting, confirmed, rejected or superseded |
 | `restores` | The restore count |
 
 **Boundaries**, so that it does not become a way around the contract:
 
-- **Who can call it**: only the one module of the service layer that runs and undoes actions of a page. It is exported from the subpath `@fluxvita/saveslot-kernel/page-write`, not from the package's main entry. The dependency check holds two rules: no other module can import it; the kernel's main entry and the entry file of `ops` cannot re-export it. Each rule has a sample that breaks it on purpose, and a test asserts that the check reports it, so that a rule cannot be written and match nothing.
+- **Who can call it**: only the one module of the service layer that runs and undoes actions of a page. It is exported from the subpath `@fluxvita/saveslot-kernel/page-write`, not from the package's main entry. The dependency check holds two rules: no other module can import it, the kernel's own modules included; and nothing can re-export it (`export … from`), not even the permitted module, since others could then import it from there. The rule does not see an import that is exported by a statement of its own, so a test also holds the list of names the permitted module exports. Each rule has a sample that breaks it on purpose, and a test asserts that the check reports it, so that a rule cannot be written and match nothing.
 - **The dependency check covers this repository only.** The kernel package is published on npm, and another program can import the subpath; like the rest of the kernel package's interface it is internal, with no promise of compatibility. A program that can import it can already open the storage directly, so this grants nothing more.
 - **`prepare` and `close` must not call the store's `read`, `write` or `recordReads`**, and so no operation that opens a transaction of its own: each store has one write queue, and they would wait for each other forever, on both backends.
 - **`close` writes only the tables of the application-layer storage.** It does not read or write the kernel's tables, call the kernel's operations or change the receipt. The kernel does not know the application-layer role and only hands the transaction to the service layer; how is in the next two items. In a deployment with the second isolation, the application-layer role has no privilege on the kernel's tables; without it, the module boundary and the tests hold this.
@@ -351,7 +354,7 @@ An error in any step rolls all of it back; nothing is retried and no error is sw
 
 **The time limit.** During the write transaction every other write of the tenant waits, so preparing and closing together are limited to `limit_ms` (1000 at first), not counting the wait for the tenant's lock or the kernel's write itself. It exists on PostgreSQL only: before each statement the time left is checked and set as `statement_timeout`, it is checked once more when each of the two functions ends, and the earlier setting is back before the kernel's write. When it runs out, all of it is rolled back and the answer is `unavailable` (`busy`). The local mode's database does not enforce a statement timeout; there it rests on the fixed statements and the limits on rows.
 
-**In the call record**, this entry attaches which operation was written, as `write` does; an answer from the record of an action counts as a replay, and its operation number is the `seq` that `prepare` gave.
+**In the call record**, this entry attaches which operation was written, as `write` does. When preparing answered by itself: with `seq` it counts as a replay of that operation; without it, as nothing written.
 
 ### The calling context of `ops`
 
