@@ -883,3 +883,32 @@ describe("the first-creation mark a deletion recomputes", () => {
     expect({ exists: ev.exists, created: ev.created }).toEqual({ exists: true, created: 31 });
   });
 });
+
+describe("the interval of a write given neither a start nor an end has no source", () => {
+  // 03-deletion «Interval parameters»; 09-event-format §5.7 `valid_sources`.
+  const two = (more: Partial<WriteOp> = {}): Op[] => [
+    put(10, 11, "1", ["S10"], "10-01", "open"),
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 10,
+      now: d("11-10"),
+      fields: { f2: { value: "2", sources: ["S20"] }, f3: { value: "b", sources: ["S21"] } },
+      ...more,
+    },
+  ];
+  const f3 = (ops: Op[]) => short(timeline(evaluate(STATE, ops, ["S20"]), "f3"));
+
+  it("one field's source deleted: the other field stays", () => {
+    expect(f3(two())).toEqual(["[10-01, 11-10) null", '[11-10, inf) "b"']);
+    expect(short(timeline(evaluate(STATE, two(), ["S20"]), "f2"))).toEqual(['[10-01, inf) "1"']);
+  });
+
+  it("given a start, and no sources said for it: it has all the evidence, and nothing stays", () => {
+    const from = { mode: "given", value: d("11-10") } as const;
+    expect(f3(two({ valid: { from, to: { mode: "next_change" } } }))).toEqual([
+      "[10-01, inf) null",
+    ]);
+  });
+});

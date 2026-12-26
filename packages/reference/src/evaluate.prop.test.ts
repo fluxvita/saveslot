@@ -2,7 +2,7 @@
 
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { evaluate, evaluateAsWritten, evaluateLog } from "./evaluate.ts";
+import { evaluate, evaluateAsWritten, evaluateLog, intervalSources } from "./evaluate.ts";
 import { covers, intersect, isEmpty, type Point } from "./interval.ts";
 import type { Evaluation, ItemRef, Op, SourceKey } from "./model.ts";
 import {
@@ -82,8 +82,7 @@ function valueSources(
   const o = ops.find((x) => x.event === ref.event);
   if (o?.kind === "write") {
     const own = ref.target === "existence" ? [] : (o.fields[ref.target]?.sources ?? []);
-    const evidence = Object.values(o.fields).flatMap((x) => x?.sources ?? []);
-    return [...own, ...(o.valid !== undefined ? [...(o.validSources ?? evidence)] : [])];
+    return [...own, ...intervalSources(o)];
   }
   if (o?.kind === "revoke") return [...(o.validSources ?? [])];
   const item = ev.items.find(
@@ -103,9 +102,7 @@ function survivingDates(ops: readonly Op[], deleted: ReadonlySet<SourceKey>): Se
     ) {
       continue;
     }
-    const evidence =
-      o.kind === "write" ? Object.values(o.fields).flatMap((x) => x?.sources ?? []) : [];
-    const sources = o.validSources ?? evidence;
+    const sources = o.kind === "write" ? intervalSources(o) : (o.validSources ?? []);
     if (sources.some((s) => deleted.has(s))) continue;
     if (o.valid.from.mode === "given") out.add(o.valid.from.value);
     if (o.valid.to.mode === "given") out.add(o.valid.to.value);

@@ -17,7 +17,7 @@
 // | `WriteOp.valid`               | `ops/<i>/valid` (`corrected_span` for both ends)                    |
 // | `WriteOp.fields[f]`           | `ops/<i>/set/f` with its evidence (`sources/f/<k>` `source` rows);   |
 // |                               | `explicit` = `evidence_by_field` pointed at evidence for `f`        |
-// | `WriteOp.validSources`        | `valid_sources` (absent: all evidence of the op)                    |
+// | `WriteOp.validSources`        | `valid_sources` (absent: `intervalSources`)                         |
 // | `WriteOp.noop`                | `ops/<i>/noop` (no value is recorded for these fields)              |
 // | `acknowledge`                 | `ops/<i>/acknowledge` `["overwrite"]`; counts only with an explicit |
 // |                               | current ver (`seen`) (05-time «High-impact writes»)                          |
