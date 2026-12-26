@@ -219,6 +219,7 @@ export * from "./actors.ts";
 export * from "./cells.ts";
 export * from "./closing.ts";
 export * from "./detail.ts";
+export * from "./dropped-fields.ts";
 
 export {
   PENDING_DELETION_TARGET,

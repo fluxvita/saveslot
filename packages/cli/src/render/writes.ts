@@ -5,7 +5,7 @@
 // commands. Stored values and names go inside the boundary.
 
 import type { WriteResult, WriteToolName } from "@fluxvita/saveslot-client";
-import { premiseAffectedLines } from "./pending.ts";
+import { droppedLines, premiseAffectedLines } from "./pending.ts";
 import { OP, type OpUnit, RECORD } from "./reminders.ts";
 import { warningsAndNotices } from "./results.ts";
 import { join, type Line, num, type Part, t, untrusted, viewLine } from "./text.ts";
@@ -72,6 +72,7 @@ function opLines(x: unknown, i: number, one: OpUnit): Line[] {
       t`    skipped ${fieldOf(x["field"])}${valid}: changed since by ${op(x["by"])} (${actorOf(x["actor"])}), no longer what ${op(undo["of"])} wrote; to undo it too, run the undo again with "include_later": true (it will wait for the user's confirmation)`,
     );
   }
+  out.push(...droppedLines(undo, t`    not written back`));
   // The later writes undone with it; while the undo awaits confirmation, its item lists them.
   const awaits = fields.some(([, r]) =>
     (Array.isArray(r) ? r : [r]).some((v) => obj(v)["result"] === "awaiting"),
