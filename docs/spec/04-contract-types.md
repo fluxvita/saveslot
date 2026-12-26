@@ -3251,7 +3251,7 @@ interface ArtifactEvaluation {
   tables?: TableId[];                             // the tables the queries that succeeded read: the table IDs the analysis bound, linked tables included, each once (12-artifacts/03-evaluation §5)
   /** When each insight block was written; stale is given only to the owner's own user session (12-artifacts/03-evaluation §5). */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
-  actions?: Record<string, RecordView>;           // the views of the action blocks now, for a web session only (12-artifacts/05-actions §5)
+  actions?: Record<string, ActionView>;           // the views of the action blocks now, for a web session only (12-artifacts/05-actions §5)
 }
 
 type ResolvedParam =

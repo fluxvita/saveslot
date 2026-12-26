@@ -10,7 +10,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/02-blocks.md)
 type Block = HeroBlock | SectionBlock | StatsBlock | ChartBlock | TableBlock
   | CardsBlock | ListBlock | TimelineBlock | TextBlock | CalloutBlock | InsightBlock
   | GoalsBlock | CalendarBlock | BoardBlock | SpansBlock | FunnelBlock
-  | RecordBlock;                      // a block that writes data, see 05-actions.md
+  | RecordBlock | WorklistBlock;      // a block that writes data, see 05-actions.md
 
 interface BlockBase {
   id: BlockId;                        // ^[a-z][a-z0-9_]{0,31}$, unique within the Spec

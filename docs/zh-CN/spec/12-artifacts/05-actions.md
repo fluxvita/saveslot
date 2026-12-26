@@ -4,7 +4,7 @@
 
 > 人在查看界面里直接记一条数据，不经 Agent 转述。操作像别的区块一样由 Agent 写进 Spec；人本人启用之后才生效，以本人的身份写。为什么这样做，见决定记录 [`../../process/decisions/artifact-actions.md`](../../process/decisions/artifact-actions.md)。
 
-**操作区块**是能写数据的区块，这一版只有 `record`（记一条）。
+**操作区块**是能写数据的区块，有两种：`record`（记一条，第 1 节）与 `worklist`（在一份清单上改状态、改字段，第 6 节）。
 
 - **只在查看界面里能点**：下面的操作只在 `/web` 上，由网页会话调用。`/v1` 上的用户会话与连接实例没有这几个操作，它们本来就能直接 `write`。
 - **写的规则都是 `write` 的**：版本冲突、待确认、高影响照旧（[`../04-contract.md`](../04-contract.md) 第 5 节）。
@@ -158,7 +158,10 @@ type RecordField =
 | `artifact.action_undo` | `POST …/undo` | 撤销一条记录 |
 
 ```ts
+type ActionView = RecordView | WorklistView;   // WorklistView: §6
+
 interface RecordView {
+  type: "record";
   block: BlockId;
   state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only：没有写权限；unavailable：第 1 节的检查此刻不过，或引用的 slot 已移除
   /** unavailable 时才有。除 source_removed 外同第 1 节的 reason；与某个字段有关的带上它。 */
@@ -184,7 +187,7 @@ interface RecordView {
 
 interface ActionEntry {
   id: string; at: Instant; kind: "created" | "changed";
-  table: TableId; row?: RowId;         // 区块后来改了表的，仍是当时写的那张
+  table: TableId; row?: RowId; entity?: EntityId;   // 状态类表给 entity；区块后来改了表的，仍是当时写的那张
   state: "written" | "unchanged" | "waiting" | "conflict" | "not_applied" | "undo_waiting" | "undone" | "changed_since";
   undoable?: true;
   undo_blocked?: "confirmed_item" | "deleting" | "source_deleted" | "restored";
@@ -207,13 +210,13 @@ interface ActionEnableParams { hash: string }
 interface ActionUndoParams { entry: string; date?: DateStr }   // date：结果里的视图取哪一天，默认今天
 
 /** view、enable、disable 的结果。 */
-interface ActionViewResult extends CommonResult { view: RecordView }
+interface ActionViewResult extends CommonResult { view: ActionView }
 
 /** run 与 undo 的结果。 */
 interface ActionResult extends CommonResult {
   entry: ActionEntry;
   skipped?: FieldName[];               // undo：已被后来的改动盖住、没有退回的字段
-  view?: RecordView;                   // 此刻的视图，按请求的那个日期取；区块已不在时没有
+  view?: ActionView;                   // 此刻的视图，按请求的那个日期取；区块已不在时没有
   replayed?: true;
 }
 ```
@@ -221,6 +224,102 @@ interface ActionResult extends CommonResult {
 - **幂等键**照现有的写法：`action_run` 与 `action_undo` 必须带 `Idempotency-Key` 头，没带报 `invalid_argument`（`missing`）。
 - **值的写法**与 `query`、`write` 相同，带单位的是 `Quantity`。`rows[].values` 只含区块里的字段。
 - **求值带上视图**：网页会话的 `artifact.evaluate` 结果多一项 `actions`，按区块 ID 给出每个显示着的操作区块的视图，进 `etag`。别的调用方没有这一项。它总是今天的：人选了别的日期之后，自动刷新不能拿它替换，页面另取那一天的 `artifact.action_view`。
-- **不计入求值的时间与大小预算**：区块数、行数与记录条数都有上限。
+- **`record` 不计入求值的时间与大小预算**：区块数、行数与记录条数都有上限。
 - **自动刷新不覆盖正在填的内容**：底下的行变了就提示，保存时按人所见的 `ver` 走冲突规则。
-- **渲染组件**只发出事件，不自己调用；宿主页面不接的，`record` 不显示（[`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)）。
+- **渲染组件**只发出事件，不自己调用；宿主页面不接的，操作区块不显示（[`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)）。
+
+## 6. `worklist`
+
+一张表上的一份清单，每行带几个操作：把状态一点改掉，或改几个字段。第 2 至 5 节对它同样适用，这里只写不同的。
+
+```json
+{ "id": "todo", "type": "worklist", "title": "待办",
+  "table": "tasks",
+  "where": [{ "field": "status", "op": "!=", "value": "done" }],
+  "order": [{ "field": "due", "dir": "asc" }], "limit": 20,
+  "show": ["title", "status", "due"],
+  "actions": [
+    { "name": "finish", "kind": "set", "field": "status", "to": "done" },
+    { "name": "fix", "kind": "edit", "on_change": "correct", "fields": ["title", "due"] }
+  ] }
+```
+
+```ts
+interface WorklistBlock extends Omit<BlockBase, "note"> {
+  type: "worklist";
+  table: TableName;                    // 引用的 slot 里的一张基础表，三种时间类型都可以
+  where?: Array<{ field: FieldName; op: WhereOp; value?: Value | Value[] | boolean }>;   // 至多 8 条，同时成立；写法同 query 的 where，不收 valid_from、valid_to
+  order?: Array<{ field: FieldName; dir: "asc" | "desc" }>;   // 至多 3 个；相同的再按行或实体的 ID 排
+  limit?: number;                      // 1 到 50，默认 20
+  show: FieldName[];                   // 1 到 8 个
+  actions: WorklistAction[];           // 1 到 3 个
+}
+
+type WorklistAction = { name: string } & (   // 区块内唯一，写法同区块 ID；不显示
+  | { kind: "set"; field: FieldName; to: Value }          // 一点即写
+  | { kind: "set"; field: FieldName; choose: true }       // 由人从取值里选
+  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 到 6 个字段；on_change 默认 correct
+```
+
+- **行按表读，不取自 Spec 的查询。** 取自查询的话，一行里可以拼上另一行的 ID，人点的与改的就不是同一行。代价是只能是一张表上的筛选与排序，汇总与图表上不能改。
+- **状态类表的一行是一个实体**，取此刻生效的值；写入不带区间，照 `write` 对不带区间的规则。
+- **`set` 只用于 `enum` 与 `boolean` 字段**，意图一律是 `update`。
+- **`edit`** 只写人改过的字段，意图照第 1 节的规则：显示时是空的填上值是 `update`，已有值的照 `on_change`。
+- **控件的文字由组件照视图拼**，如「状态改为 done」，不由 Agent 写。枚举值没有展示名，照原值显示。
+- **没启用、或没有写权限的，清单照样显示**，只是没有操作。
+
+**保存时的检查**，与第 1 节一样报 `action_invalid`，此刻有一条不过，区块就是 `unavailable`：
+
+| `reason` | 什么时候 |
+|---|---|
+| `table` | 表不存在，是派生表或外部只读表 |
+| `field` | 用到的字段不存在；操作要改的是来源键字段或 `ref` 字段 |
+| `value` | `to` 的值不合字段的取值 |
+| `where` | 条件的字段、比较符与值对不上 |
+| `show` | `show` 里既没有必填的 `text` 或 `date` 字段，也没有 `entity_key` 的字段：认不出是哪一行 |
+| `action` | 操作的名字重复；`set` 用在了别的类型上 |
+
+**执行**（第 3 节）时：
+
+- 页面带回所见的哈希、操作的名字、目标行与它的 `ver`；由人选的带选中的值，`edit` 带改过的字段。没有日期要带。
+- 第 4 步核对的是：目标行仍符合 `where`，不符合的报 `row_gone`。排序与 `limit` 不核对，别的行增减不影响这一行。
+- 拒绝只有 `changed`、`not_enabled`、`unavailable`、`row_gone` 四种。
+- **请求不对的**，另有：操作的名字不存在；该带的值没带，或带了这种操作不收的；选的值不在字段的取值里；`edit` 一个字段都没改。
+- **来源**：`set` 的目标值与 `edit` 改的值都记为本人给的，`to` 是 Agent 配的也一样：点它就是为了定下这个值。
+
+**写完之后**，那一行即使不再符合 `where`，也留在原位，只给撤销，下次刷新才移走。立刻消失的话，第二下会点到别的行。
+
+**读清单要扫表**，所以与 `record` 不同，它计入一次求值的时间预算（[`03-evaluation.md`](03-evaluation.md) §4），超时的区块是 `unavailable`（`timeout`），不影响别的区块。
+
+```ts
+interface WorklistView {
+  type: "worklist";
+  block: BlockId;
+  state: "enabled" | "needs_enable" | "read_only" | "unavailable";
+  unavailable?: { reason: "source_removed" | "timeout" | "table" | "field" | "value" | "where" | "show" | "action"; field?: FieldName };
+  enabled_before?: true;
+  hash?: string;
+  table: { name: string; label?: Record<string, UntrustedText> };
+  fields: Array<{                      // show、where 与操作用到的全部字段
+    field: FieldName; label?: Record<string, UntrustedText>;
+    type: FieldType; unit?: string; values?: string[]; required: boolean;
+    min?: string; max?: string; scale?: number;
+  }>;
+  show: FieldName[];
+  where: WorklistBlock["where"];
+  order: WorklistBlock["order"];
+  actions: WorklistAction[];
+  timezone: string;
+  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values }>;   // 状态类表给 entity，别的给 row；values 含 fields 里的全部字段
+  more_rows?: true;
+  recent: ActionEntry[];
+}
+
+interface WorklistRunParams {
+  hash: string;
+  action: string;                      // WorklistAction.name
+  target: { row?: RowId; entity?: EntityId; ver: Ver };   // row 与 entity 只给一个
+  value?: Value;                       // choose 时必填，别的不收
+  values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // edit 时必填，别的不收
+}
+```

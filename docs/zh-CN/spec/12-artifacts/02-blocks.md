@@ -10,7 +10,7 @@
 type Block = HeroBlock | SectionBlock | StatsBlock | ChartBlock | TableBlock
   | CardsBlock | ListBlock | TimelineBlock | TextBlock | CalloutBlock | InsightBlock
   | GoalsBlock | CalendarBlock | BoardBlock | SpansBlock | FunnelBlock
-  | RecordBlock;                      // 能写数据的区块，见 05-actions.md
+  | RecordBlock | WorklistBlock;      // 能写数据的区块，见 05-actions.md
 
 interface BlockBase {
   id: BlockId;                        // ^[a-z][a-z0-9_]{0,31}$，Spec 内唯一

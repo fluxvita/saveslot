@@ -17,7 +17,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | Following changes | Which operations happened after a position and which tables changed, so that a page can say newer data may be there | `activity` (`feed`, `tables`) |
 | Management | Revoking a connection, renaming it, narrowing its slot range; removing an empty slot | `connections.revoke` / `update`, `slots.remove` |
 | Artifacts | Listing, opening, switching parameters, adjusting the layout (the display part only), restoring a revision, deleting, health check | `artifact.list`, `artifact.get`, `artifact.evaluate`, `artifact.update`, `artifact.restore`, `artifact.delete`, `artifact.health` ([`../12-artifacts/`](../12-artifacts/README.md)); not `artifact.create` |
-| Writing data on the page | Enabling and disabling an action block, recording an entry, undoing what one just wrote | `artifact.action_view`, `artifact.action_enable`, `artifact.action_disable`, `artifact.action_run`, `artifact.action_undo` ([`../12-artifacts/05-actions.md`](../12-artifacts/05-actions.md)) |
+| Writing data on the page | Enabling and disabling an action block, recording an entry, changing the state and fields of rows in a list, undoing what one just wrote | `artifact.action_view`, `artifact.action_enable`, `artifact.action_disable`, `artifact.action_run`, `artifact.action_undo` ([`../12-artifacts/05-actions.md`](../12-artifacts/05-actions.md)) |
 
 **What is released first**: the Artifacts, Following changes, Browsing and Management rows of the table above; of the steps that need a person, handling pending items and deleting by source data ([`05-browsing.md`](05-browsing.md)); and this directory's mechanisms (the two origins, the web session, local access, packaging and the switch).
 

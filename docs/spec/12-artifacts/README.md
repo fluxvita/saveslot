@@ -59,4 +59,4 @@ tenant ──< Artifact ──< revision (rev 1, 2, …, immutable)
 | [`02-blocks.md`](02-blocks.md) | The common fields of blocks, bound columns, binding shapes, the shared data semantics, the fields of each block, writing guidance for Agents, layout |
 | [`03-evaluation.md`](03-evaluation.md) | Evaluation: as whom, narrowing the visible range, parameters, execution, results, read origin, freshness, rate limiting, limits |
 | [`04-lifecycle.md`](04-lifecycle.md) | Revisions, deletion, removal of the slot, privacy deletion, schema changes |
-| [`05-actions.md`](05-actions.md) | Writing data on the page: the `record` block, enabling, running, the records of actions and undo |
+| [`05-actions.md`](05-actions.md) | Writing data on the page: the `record` and `worklist` blocks, enabling, running, the records of actions and undo |

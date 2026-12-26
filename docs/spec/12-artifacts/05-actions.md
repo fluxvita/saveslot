@@ -4,7 +4,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/05-actions.md)
 
 > A person records data in the viewer directly, without an Agent relaying it. An action is written into the Spec by an Agent like any other block; it takes effect only once the person has enabled it, and writes as that person. Why it is done this way is in the decision record [`../../zh-CN/process/decisions/artifact-actions.md`](../../zh-CN/process/decisions/artifact-actions.md) (in Chinese).
 
-An **action block** is a block that can write data. This version has one, `record`.
+An **action block** is a block that can write data. There are two: `record` (record an entry, section 1) and `worklist` (change the state or the fields of rows in a list, section 6).
 
 - **It can be used in the viewer only**: the operations below exist on `/web` alone and are called by a web session. A user session and a connection on `/v1` do not have them; they can `write` directly as it is.
 - **The rules of the write are those of `write`**: version conflicts, awaiting confirmation and high impact apply as before ([`../04-contract.md`](../04-contract.md) section 5).
@@ -158,7 +158,10 @@ All on `/web` only ([`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sess
 | `artifact.action_undo` | `POST …/undo` | Undoes one record |
 
 ```ts
+type ActionView = RecordView | WorklistView;   // WorklistView: §6
+
 interface RecordView {
+  type: "record";
   block: BlockId;
   state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only: no permission to write; unavailable: a check of section 1 fails now, or the referenced slot was removed
   /** Only when unavailable. Apart from source_removed, the reasons of section 1, with the field when one is concerned. */
@@ -184,7 +187,7 @@ interface RecordView {
 
 interface ActionEntry {
   id: string; at: Instant; kind: "created" | "changed";
-  table: TableId; row?: RowId;         // the table written then, also when the block has another now
+  table: TableId; row?: RowId; entity?: EntityId;   // entity for a state table; the table written then, also when the block has another now
   state: "written" | "unchanged" | "waiting" | "conflict" | "not_applied" | "undo_waiting" | "undone" | "changed_since";
   undoable?: true;
   undo_blocked?: "confirmed_item" | "deleting" | "source_deleted" | "restored";
@@ -207,13 +210,13 @@ interface ActionEnableParams { hash: string }
 interface ActionUndoParams { entry: string; date?: DateStr }   // date: the day of the view in the result, today by default
 
 /** The result of view, enable and disable. */
-interface ActionViewResult extends CommonResult { view: RecordView }
+interface ActionViewResult extends CommonResult { view: ActionView }
 
 /** The result of run and undo. */
 interface ActionResult extends CommonResult {
   entry: ActionEntry;
   skipped?: FieldName[];               // undo: fields later changes had covered, not put back
-  view?: RecordView;                   // the view now, taken for the date of the request; absent when the block is gone
+  view?: ActionView;                   // the view now, taken for the date of the request; absent when the block is gone
   replayed?: true;
 }
 ```
@@ -221,6 +224,102 @@ interface ActionResult extends CommonResult {
 - **The idempotency key** is given as everywhere: `action_run` and `action_undo` must have the `Idempotency-Key` header; without it, `invalid_argument` (`missing`).
 - **Values are written** as in `query` and `write`, those with a unit as `Quantity`. `rows[].values` has only the fields in the block.
 - **An evaluation brings the views**: for a web session the result of `artifact.evaluate` has `actions`, the view of each action block shown, by block ID, and it is part of the `etag`. Other callers do not get it. It is always today's: once the person has picked another date, a refresh must not replace the view with it, and the page asks `artifact.action_view` for that day.
-- **They do not count towards the time and size budget of an evaluation**: the blocks, the rows and the records all have limits.
+- **A `record` does not count towards the time and size budget of an evaluation**: the blocks, the rows and the records all have limits.
 - **A refresh does not overwrite what is being filled in**: when the row below has changed the page says so, and saving goes by the `ver` the person saw and the conflict rules.
-- **The components only emit events** and call nothing themselves; when a host page does not take them, `record` is not shown ([`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)).
+- **The components only emit events** and call nothing themselves; when a host page does not take them, action blocks are not shown ([`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)).
+
+## 6. `worklist`
+
+A list of rows of one table, each with a few actions: change its state in one click, or edit some of its fields. Sections 2 to 5 hold for it as well; only what differs is here.
+
+```json
+{ "id": "todo", "type": "worklist", "title": "To do",
+  "table": "tasks",
+  "where": [{ "field": "status", "op": "!=", "value": "done" }],
+  "order": [{ "field": "due", "dir": "asc" }], "limit": 20,
+  "show": ["title", "status", "due"],
+  "actions": [
+    { "name": "finish", "kind": "set", "field": "status", "to": "done" },
+    { "name": "fix", "kind": "edit", "on_change": "correct", "fields": ["title", "due"] }
+  ] }
+```
+
+```ts
+interface WorklistBlock extends Omit<BlockBase, "note"> {
+  type: "worklist";
+  table: TableName;                    // a base table of the referenced slot, of any of the three time types
+  where?: Array<{ field: FieldName; op: WhereOp; value?: Value | Value[] | boolean }>;   // at most 8, all must hold; written as the where of query, without valid_from and valid_to
+  order?: Array<{ field: FieldName; dir: "asc" | "desc" }>;   // at most 3; equal ones go by the ID of the row or entity
+  limit?: number;                      // 1 to 50, 20 by default
+  show: FieldName[];                   // 1 to 8
+  actions: WorklistAction[];           // 1 to 3
+}
+
+type WorklistAction = { name: string } & (   // unique in the block, written like a block ID; not shown
+  | { kind: "set"; field: FieldName; to: Value }          // written in one click
+  | { kind: "set"; field: FieldName; choose: true }       // the person picks one of the field's values
+  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 to 6 fields; on_change is correct by default
+```
+
+- **The rows are read from the table, not taken from a query of the Spec.** A query could put another row's ID beside a row, and what the person clicks would not be what is changed. The price is that it can only filter and order one table; totals and charts cannot be changed.
+- **A row of a state table is an entity**, with the values in effect now; the write carries no interval and follows the rules of `write` for that.
+- **`set` is for `enum` and `boolean` fields only**, and its intent is always `update`.
+- **`edit`** writes only the fields the person changed, with the intent as in section 1: filling a field shown empty is an `update`, an existing value follows `on_change`.
+- **The text of a control is put together by the components from the view**, such as "Set status to done", not written by an Agent. Enum values have no display names and are shown as they are.
+- **When it is not enabled, or the person may not write, the list is shown all the same**, without the actions.
+
+**Checked on saving**, reported as `action_invalid` as in section 1; when one fails now, the block is `unavailable`:
+
+| `reason` | When |
+|---|---|
+| `table` | The table does not exist, or is a derived table or an external read-only one |
+| `field` | A field used does not exist; an action changes a source key field or a `ref` field |
+| `value` | The value of `to` is not one of the field's |
+| `where` | The field, comparison and value of a condition do not fit |
+| `show` | `show` has neither a required `text` or `date` field nor a field of `entity_key`: one cannot tell which row it is |
+| `action` | Two actions have the same name; `set` is used on another type |
+
+**Running** (section 3):
+
+- The page sends the hash seen, the name of the action, the target row and its `ver`; the value picked where the person chooses, and the fields changed for `edit`. There are no dates to send.
+- What step 4 checks is that the target row still meets `where`; otherwise `row_gone`. The order and `limit` are not checked: other rows coming and going do not affect this one.
+- The refusals are `changed`, `not_enabled`, `unavailable` and `row_gone` only.
+- **A request that is itself wrong** also covers: no action of that name; a value that has to be sent is missing, or one the action does not take is there; the value picked is not one of the field's; `edit` with no field changed.
+- **The source**: the target value of `set` and the values changed by `edit` are recorded as given by the person, also when `to` was set by the Agent: clicking it is deciding on that value.
+
+**After a write**, the row stays where it is, even when it no longer meets `where`, with only undo beside it, and goes at the next refresh. If it went at once, a second click would land on another row.
+
+**Reading the list scans a table**, so unlike `record` it counts towards the time budget of an evaluation ([`03-evaluation.md`](03-evaluation.md) §4); a block that runs out of it is `unavailable` (`timeout`), and the others are not affected.
+
+```ts
+interface WorklistView {
+  type: "worklist";
+  block: BlockId;
+  state: "enabled" | "needs_enable" | "read_only" | "unavailable";
+  unavailable?: { reason: "source_removed" | "timeout" | "table" | "field" | "value" | "where" | "show" | "action"; field?: FieldName };
+  enabled_before?: true;
+  hash?: string;
+  table: { name: string; label?: Record<string, UntrustedText> };
+  fields: Array<{                      // every field that show, where and the actions use
+    field: FieldName; label?: Record<string, UntrustedText>;
+    type: FieldType; unit?: string; values?: string[]; required: boolean;
+    min?: string; max?: string; scale?: number;
+  }>;
+  show: FieldName[];
+  where: WorklistBlock["where"];
+  order: WorklistBlock["order"];
+  actions: WorklistAction[];
+  timezone: string;
+  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values }>;   // entity for a state table, row for the others; values has every field in fields
+  more_rows?: true;
+  recent: ActionEntry[];
+}
+
+interface WorklistRunParams {
+  hash: string;
+  action: string;                      // WorklistAction.name
+  target: { row?: RowId; entity?: EntityId; ver: Ver };   // only one of row and entity
+  value?: Value;                       // required with choose, not accepted otherwise
+  values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // required with edit, not accepted otherwise
+}
+```
