@@ -14,7 +14,14 @@
 // service down, the connection refused, the target table gone) stops the sync instead, which
 // keeps its position and is tried again.
 
-import { type Context, CoreError, canonical, isObject, type TableDocument } from "./model.ts";
+import {
+  type Context,
+  CoreError,
+  canonical,
+  isObject,
+  ownValue,
+  type TableDocument,
+} from "./model.ts";
 import { digest, newId } from "./seal.ts";
 
 /** Records in one write to the service. */
@@ -96,7 +103,7 @@ export function targetTable(
   const chosen = source.fields
     .filter((f) => keep.has(f.name))
     .map(({ labels: _, ...f }) => {
-      const label = labels.fields?.[f.name];
+      const label = labels.fields && ownValue(labels.fields, f.name);
       return label ? { ...f, description: label } : f;
     });
   const time =
@@ -531,11 +538,14 @@ export async function syncSubscription(
       }
       const data = r.data ?? {};
       const set: Record<string, unknown> = {};
-      for (const f of chosen) if (data[f] !== undefined) set[f] = data[f];
+      for (const f of chosen) {
+        const v = ownValue(data, f);
+        if (v !== undefined) set[f] = v;
+      }
       // A record with none of the chosen fields has nothing to write.
       if (Object.keys(set).length === 0) continue;
       const external_key: Record<string, unknown> = { [ORIGIN_FIELD]: sub.source_account_id };
-      for (const f of keyFields) external_key[f] = data[f];
+      for (const f of keyFields) external_key[f] = ownValue(data, f);
       ops.push({ intent: "update", table: target, external_key, set });
       keys.push(r.record_key);
     }

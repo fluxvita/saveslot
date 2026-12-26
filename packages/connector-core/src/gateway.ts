@@ -28,6 +28,7 @@ import {
   LANGUAGE_TAG,
   layoutDigest,
   MAX_LABEL,
+  ownValue,
   recordKey,
   storable,
   type TableDocument,
@@ -813,8 +814,11 @@ async function write(
       // service adds: it needs every required field.
       if (!exists) {
         for (const f of table.fields) {
-          if (f.required === true && (set[f.name] ?? keyData[f.name] ?? null) === null) {
-            if (!(f.name in set))
+          if (
+            f.required === true &&
+            (ownValue(set, f.name) ?? ownValue(keyData, f.name) ?? null) === null
+          ) {
+            if (!Object.hasOwn(set, f.name))
               details.push({ op: i, table: qualified, field: f.name, code: "required_missing" });
             valid = false;
           }
