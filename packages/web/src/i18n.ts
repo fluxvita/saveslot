@@ -226,6 +226,9 @@ export interface ViewerStrings extends UiStrings {
   markRevoked: (seq: number) => string;
   markPossiblyAffected: (reason: string) => string;
   markPartiallyDeleted: string;
+  /** In place of a value a deletion took. */
+  valueDeleted: string;
+  valueDeletedHint: string;
   markPendingDeletion: string;
   markDanglingRef: (field: string, state: "revoked" | "deleted") => string;
   markPremiseChanged: (table: string, reason: string, since: number) => string;
@@ -747,7 +750,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     recordsColAction: "详情",
     recordsOpenRow: "查看",
     recordsDerivedNoRowLink: "派生行",
-    recordsPartialDeletedNotice: "该时间点部分数据已被删除，相关记录未列出。",
+    recordsPartialDeletedNotice: "该时间点的部分数据已被删除，被删除的内容不显示。",
     recordsLinkedWindowNotice: (hours) => `外部只读表未指定时间条件，默认读取近 ${hours} 小时。`,
     recordsLinkedFilteredNotice: (n) => `提供方为当前会话过滤了 ${n} 段数据或字段。`,
     recordsWhereOpLabels: {
@@ -774,6 +777,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     markRevoked: (seq) => `已撤销 #${seq}`,
     markPossiblyAffected: (reason) => `可能受影响（${reason}）`,
     markPartiallyDeleted: "部分已删除",
+    valueDeleted: "（已删除）",
+    valueDeletedHint: "这个值已被删除",
     markPendingDeletion: "待删除",
     markDanglingRef: (field, state) =>
       state === "deleted" ? `引用失效（${field} 已删除）` : `引用失效（${field} 已撤销）`,
@@ -1383,7 +1388,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     recordsOpenRow: "Open",
     recordsDerivedNoRowLink: "Derived",
     recordsPartialDeletedNotice:
-      "Part of the data at this point has been deleted; affected rows are omitted.",
+      "Part of the data at this point has been deleted and is not shown.",
     recordsLinkedWindowNotice: (hours) =>
       `No time filter given; showing the provider's default ${hours}h window.`,
     recordsLinkedFilteredNotice: (n) =>
@@ -1416,6 +1421,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     markRevoked: (seq) => `Revoked #${seq}`,
     markPossiblyAffected: (reason) => `Possibly affected (${reason})`,
     markPartiallyDeleted: "Partly deleted",
+    valueDeleted: "(deleted)",
+    valueDeletedHint: "This value was deleted",
     markPendingDeletion: "Pending deletion",
     markDanglingRef: (field, state) => `Dangling ref (${field}: ${state})`,
     markPremiseChanged: (table, reason, since) =>

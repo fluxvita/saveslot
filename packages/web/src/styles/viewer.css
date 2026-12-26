@@ -1292,6 +1292,10 @@ textarea {
   font-size: 12.5px;
 }
 
+.wv-deleted-value {
+  color: var(--ssui-ink-4);
+}
+
 .wv-meta-k {
   color: var(--ssui-ink-3);
   font-weight: 500;
