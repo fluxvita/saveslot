@@ -40,6 +40,7 @@ export * from "./external-config.ts";
 export * from "./external-identity.ts";
 export * from "./identity.ts";
 export * from "./import-holders.ts";
+export { label } from "./label.ts";
 export * from "./linked-http.ts";
 export * from "./local-accounts.ts";
 export * from "./local-backup.ts";

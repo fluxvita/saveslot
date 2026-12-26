@@ -483,6 +483,12 @@ describe.each([
         "invalid_argument",
         "idempotency_key_reuse",
       ]);
+      // A key is of the form it has on every call (04-contract «Idempotency»).
+      expect(refused(await ask("tablet", "k".repeat(257)))).toEqual([
+        400,
+        "invalid_argument",
+        "malformed",
+      ]);
       for (let i = 0; i < 9; i++) asked(await ask("tablet"));
       const over = await ask("tablet");
       expect(refused(over)).toEqual([429, "rate_limited", "quota"]);

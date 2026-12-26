@@ -45,7 +45,7 @@ When a web session asks for an operation of the table in §2 that needs confirma
 - **A change of policy records the policy at that time**: if the slot's policy when it is carried out differs from the one recorded, nothing is done and it reports `confirmation_mismatch` (`changed`), so that approving an old one does not silently take back another change made in between.
 - **A wider range records the range at that time**: if the connection's range when it is carried out differs from the one recorded, nothing is done either, and it reports `confirmation_mismatch` (`changed`); a connection revoked meanwhile is reported by the contract.
 - **A narrower range is judged in the write transaction**: if by the moment of writing the range has become smaller, so that the new one would widen it, it is not carried out but recorded as a pending operation.
-- **Together with a sign-out**: recording takes a shared lock on the row of the web session that asks and checks that it is still valid; if it has been voided, nothing is recorded and the answer is 401, as for any ended session. So a sign-out and a request at the same moment leave no operation that was not voided.
+- **Together with a sign-out**: recording takes a shared lock on the row of the web session that asks and checks that it is still there; if it has been voided, nothing is recorded and the answer is 401, as for any ended session. So a sign-out and a request at the same moment leave no operation that was not voided.
 
 ### 3.2 What is recorded
 
@@ -66,6 +66,7 @@ When a web session asks for an operation of the table in §2 that needs confirma
 - **Voiding**:
   - With the web session that asked for it: signing out, the platform's logout notice, the session being replaced ([`02-sessions.md`](02-sessions.md) §2.3). When a user finds something wrong with a page and signs out, what was recorded while it was injected does not stay in the command line's list for someone to approve by mistake.
   - `saveslot server web revoke-all`, run after the control database is restored from a backup, also voids every operation waiting ([`../06-cli.md`](../06-cli.md) 4.1): otherwise one carried out before the restore could be waiting again.
+  - A web session reaching its 12 hours does not void what it asked for in server mode. In local mode an operation is voided whenever the short-lived token that asked for it is no longer good, its expiry included.
   - Disabling the account does not void them, but authentication refuses to carry them out all the same, and they expire in time.
 
 ### 3.3 States
@@ -80,9 +81,9 @@ When a web session asks for an operation of the table in §2 that needs confirma
 | Voided (`voided`) | §3.2 "Voiding" |
 | Expired (`expired`) | Not carried out within 10 minutes |
 
-Only a waiting one can become executing, rejected, voided or expired. One exception: when it is confirmed while the tenant is temporarily unavailable, the operation has not begun, and it goes back to waiting with its expiry unchanged, to be confirmed again. One in a final state is kept for a day and then deleted.
+Only a waiting one can become executing, rejected, voided or expired. One exception: when it is confirmed while the tenant cannot be taken into use (it is being closed or restored, say), the operation has not begun, and it goes back to waiting with its expiry unchanged, to be confirmed again; an error reported once the tenant is in use makes it failed, a temporary one included. One in a final state is kept for a day (in local mode, a day after its expiry) and then deleted.
 
-Whenever one is executed, fails or is rejected, the service log gets a line `confirmation_resolved` ([`../02-architecture.md`](../02-architecture.md) §9 "Service logs"), without the parameters; once the operation is deleted, that line is what it is traced by.
+Whenever one is executed, reports an error or is rejected, the service log gets a line `confirmation_resolved` ([`../02-architecture.md`](../02-architecture.md) §9 "Service log"), without the parameters; once the operation is deleted, that line is what it is traced by. One counted as failed only because 5 minutes have passed has no such line.
 
 **One counted as failed may in fact have been carried out**: when the process stops after the operation commits and before the state changes, or the state could not be written, it counts as failed after 5 minutes although the operation took effect. So "failed" only says that it is not known to have succeeded, not that it did not happen. Before asking for it again, look at what the operation itself leaves: the list of connections for one issued, that connection's range for one widened, the slot's policy for a policy change, the file written for an export.
 
@@ -104,7 +105,7 @@ Carrying it out counts as a call by the user principal: the events are the same 
 - HTTP 403, without a `WWW-Authenticate` challenge. `reverification_required` is an error code of the contract ([`../04-contract-types.md`](../04-contract-types.md) "Errors") and appears only when a web session asks for an operation of §2; a connection cannot do these operations and a user session does them directly, so no other caller sees it.
 - The answer **gives no command to run**: the page may be injected, and a command it shows may have been changed (with `--yes` added, for example). The page only says "run `saveslot approve` in a terminal"; the list and the parameters the user sees on the command line come from the service.
 - The page then looks up the state with `GET /web/confirmations/{id}` (§5) and reads the data again; it gets no result.
-- **Idempotency**: repeated requests are recognised by the pending operation, the key being scoped to (user, web session, key), and **do not enter the contract's idempotency storage**. So a command line that runs the same operation directly with the same key does not get this 403 replayed, and the page cannot reach the receipt of one carried out. With an `Idempotency-Key`, the same session sending it again while the operation waits gets the same 403 for the same operation, and no other is recorded; once it no longer waits, using the key again records another. The same key with different content reports `invalid_argument` (`idempotency_key_reuse`, [`../04-contract.md`](../04-contract.md) §14). Without a key every request records one (within the limit of 10). A narrowing or a rename, carried out directly, does not look at the key: doing it again gives the same result.
+- **Idempotency**: repeated requests are recognised by the pending operation, the key being scoped to (user, web session, key), and **do not enter the contract's idempotency storage**. So a command line that runs the same operation directly with the same key does not get this 403 replayed, and the page cannot reach the receipt of one carried out. The request is judged again each time (§3.1), before the key is looked up, so one that would be refused by then gets that refusal. With an `Idempotency-Key`, the same session sending it again while the operation waits gets the same 403 for the same operation, and no other is recorded; once it no longer waits, using the key again records another. The same key with different content reports `invalid_argument` (`idempotency_key_reuse`, [`../04-contract.md`](../04-contract.md) §14). Without a key every request records one (within the limit of 10). A narrowing or a rename, carried out directly, does not look at the key: doing it again gives the same result.
 
 ## 4. Approval on the command line
 
@@ -165,7 +166,7 @@ interface WaitingConfirmation extends ConfirmationStatus {
 }
 ```
 
-The state contains neither the parameters nor the result. The shapes of `params` (a slot is `{"id": "sl_…", "name": "…"}`, the name being the one it had when asked for; a range is a list of these, or `"all"`):
+The state contains neither the parameters nor the result. The shapes of `params` (a slot is `{"id": "sl_…", "name": "…"}`, the name being the one it had when asked for, or its ID when it had none by then; a range is a list of these, or `"all"`):
 
 | `kind` | `params` |
 |---|---|

@@ -217,8 +217,7 @@ export interface ErrorDetails {
     | Omit<DeletionPreviewResult, "confirm" | "confirm_expires_at">
     | Omit<SlotDeletionPreviewResult, "confirm" | "confirm_expires_at">;
   /**
-   * The new preview's handle; given exactly when `preview` is. `reverification_required`: the
-   * address of the operation's confirmation page, where the deployment has one.
+   * The new preview's handle; given exactly when `preview` is.
    */
   confirm?: DeleteConfirm;
   confirm_expires_at?: Instant;

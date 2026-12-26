@@ -51,6 +51,8 @@ interface Bench {
   readonly ops: PendingOperations;
   /** Moves every recorded instant back, as if this many seconds had passed. */
   readonly pass: (seconds: number) => Promise<void>;
+  /** What clears those long over, where something other than their being read does. */
+  readonly clear: () => Promise<void>;
   /** Ends the web session. */
   readonly end: (session: string) => Promise<void>;
   readonly close: () => Promise<void>;
@@ -97,6 +99,7 @@ async function control(): Promise<Bench> {
               ]);
       });
     },
+    clear: async () => void (await oauth.sweep(new Date().toISOString())),
     end: async (session) => {
       const login = session.replace("s", "l");
       await db.write((tx) => voidLoginGrants(tx, USER, { login }, new Date().toISOString()));
@@ -116,6 +119,7 @@ async function local(): Promise<Bench> {
     pass: async (seconds) => {
       now += seconds * 1000;
     },
+    clear: async () => {},
     end: async (s) => {
       ended.add(s);
     },
@@ -251,6 +255,13 @@ describe.each([
     expect((await b.ops.begin(asked({ key }))).id).not.toBe(p.id);
   });
 
+  it("one long over is there no more", async () => {
+    const p = await b.ops.begin(asked());
+    await b.pass(PENDING_SECONDS + PENDING_KEPT_SECONDS + 60);
+    await b.clear();
+    expect(await b.ops.get(USER, p.id)).toBeUndefined();
+  });
+
   it("a session that ends takes what it asked for and still waits, and nothing else", async () => {
     const mine = await b.ops.begin(asked());
     const running = await b.ops.begin(asked());
@@ -302,12 +313,13 @@ describe("in the control database only", () => {
     expect(Math.abs(lasts - PENDING_SECONDS * 1000)).toBeLessThanOrEqual(5);
   });
 
-  it("a session of another user, or expired, records nothing", async () => {
+  it("a session of another user records nothing; its expiry is not judged here, by another clock than wrote it", async () => {
     await expect(b.ops.begin(asked({ session: "s3" }))).rejects.toEqual(refused("session_ended"));
+    // Authentication judges it on every request, by the service's clock (server-auth.ts).
     await db.write((tx) =>
       tx.query("UPDATE web_sessions SET expires_at = $1", ["2026-11-21T08:00:00.000Z"]),
     );
-    await expect(b.ops.begin(asked())).rejects.toEqual(refused("session_ended"));
+    expect((await b.ops.begin(asked())).status).toBe("waiting");
   });
 
   it.each([

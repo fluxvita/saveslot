@@ -1642,16 +1642,9 @@ describe("the web viewer's routes, server mode", () => {
     };
     return { web, v1, slot, issue, seen, last };
   };
-  const OUTSIDE = {
-    error: {
-      code: "insufficient_scope",
-      message: "a web session may not call this operation",
-      required_scope: "user_session",
-    },
-  };
 
   it(
-    "a connection through /web: renamed, and its slot range narrowed; a wider one refused as an operation outside the set, with nothing written; an empty list as on /v1",
+    "a connection through /web: renamed, and its slot range narrowed; a wider one recorded to be confirmed, with nothing written; an empty list as on /v1",
     async () => {
       const { web, v1, slot, issue, seen, last } = await manager();
       const [a, b, c] = [await slot("paddock"), await slot("pasture"), await slot("quarry")];
@@ -1671,13 +1664,20 @@ describe("the web viewer's routes, server mode", () => {
       ]).toEqual([200, [a, b].sort()]);
       expect((await seen(token)).sort()).toEqual(["paddock", "pasture"]);
 
+      // Recorded, for a person to confirm outside the page (13-web-viewer/06-reverification §3.4).
+      const ASKED = {
+        error: expect.objectContaining({
+          code: "reverification_required",
+          pending: expect.stringMatching(/^cf_/),
+        }),
+      };
       const before = await last();
       const every = json(await v1("GET", "/v1/slots")).slots.map(
         (x: { slot_id: string }) => x.slot_id,
       );
       for (const slots of [[a, b, c], [c], [a, c], every, "all"]) {
         const r = await web("PATCH", path, { slots });
-        expect([slots, r.status, json(r)]).toEqual([slots, 403, OUTSIDE]);
+        expect([slots, r.status, json(r)]).toEqual([slots, 403, ASKED]);
         expect(r.headers["www-authenticate"]).toBeUndefined();
       }
       const empty = await web("PATCH", path, { slots: [] });
@@ -1696,12 +1696,13 @@ describe("the web viewer's routes, server mode", () => {
       // A list of every slot there is does not make it all: that includes the slots made later.
       expect((await v1("PATCH", `/v1/connections/${id}`, { slots: every })).status).toBe(200);
       const all = await web("PATCH", path, { slots: "all" });
-      expect([all.status, json(all)]).toEqual([403, OUTSIDE]);
+      expect([all.status, json(all)]).toEqual([403, ASKED]);
       // The user session is not bound by it.
       expect((await v1("PATCH", `/v1/connections/${id}`, { slots: "all" })).status).toBe(200);
       expect((await web("PATCH", path, { slots: "all" })).status).toBe(200);
 
-      expect((await web("POST", "/web/connections", { name: "Shed · Agent" })).status).toBe(403);
+      const issued = await web("POST", "/web/connections", { name: "Shed · Agent" });
+      expect([issued.status, json(issued)]).toEqual([403, ASKED]);
     },
     T,
   );

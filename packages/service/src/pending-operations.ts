@@ -234,10 +234,10 @@ export class ControlPendingOperations implements PendingOperations {
   begin(o: NewPending): Promise<PendingOperation> {
     return this.#db.write(async (tx) => {
       // The session's row first, shared: a sign-out deletes it and voids what it asked for after,
-      // so either this sees it gone, or the sign-out sees this one.
+      // so either this sees it gone, or the sign-out sees this one. Its expiry was judged as the
+      // request was authenticated, by the clock that wrote it, not by the database's.
       const live = await tx.query(
-        `SELECT 1 FROM web_sessions WHERE token_hash = $1 AND user_id = $2
-           AND expires_at > ${DATABASE_NOW} FOR SHARE`,
+        "SELECT 1 FROM web_sessions WHERE token_hash = $1 AND user_id = $2 FOR SHARE",
         [o.session, o.user],
       );
       if (live.rows.length === 0) throw new PendingRefused("session_ended");
@@ -371,6 +371,11 @@ export async function voidPendingOf(tx: Tx, sessions: readonly string[]): Promis
 
 /** Every one waiting, voided (`saveslot server web revoke-all`); how many. */
 export async function voidAllPending(tx: Tx): Promise<number> {
+  // The remote authorization group may not be there: a control database made only in part.
+  const has = await tx.query<{ there: boolean }>(
+    "SELECT to_regclass('pending_operations') IS NOT NULL AS there",
+  );
+  if (has.rows[0]?.there !== true) return 0;
   const r = await tx.query(
     `UPDATE pending_operations SET state = 'voided', ended_at = ${DATABASE_NOW}
        WHERE state = 'waiting' RETURNING 1`,
@@ -403,8 +408,7 @@ export class LocalPendingOperations implements PendingOperations {
 
   async begin(o: NewPending): Promise<PendingOperation> {
     const now = this.#now();
-    for (const [id, k] of this.#all)
-      if (plus(k.o.expiresAt, PENDING_KEPT_SECONDS) <= now) this.#all.delete(id);
+    this.#clear(now);
     if (!this.#live(o.session, now)) throw new PendingRefused("session_ended");
     const open = this.#waiting(o.user, now);
     if (o.key !== undefined) {
@@ -436,9 +440,17 @@ export class LocalPendingOperations implements PendingOperations {
     return this.#out(k, now);
   }
 
+  /** Those a day past their expiry, gone. */
+  #clear(now: string): void {
+    for (const [id, k] of this.#all)
+      if (plus(k.o.expiresAt, PENDING_KEPT_SECONDS) <= now) this.#all.delete(id);
+  }
+
   async get(user: UserId, id: string): Promise<PendingOperation | undefined> {
+    const now = this.#now();
+    this.#clear(now);
     const k = this.#all.get(id);
-    return k === undefined || k.o.user !== user ? undefined : this.#out(k, this.#now());
+    return k === undefined || k.o.user !== user ? undefined : this.#out(k, now);
   }
 
   async waiting(user: UserId): Promise<readonly PendingOperation[]> {

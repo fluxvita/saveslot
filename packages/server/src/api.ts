@@ -40,6 +40,7 @@ import {
   IMPORT_BUSY_RETRY_AFTER,
   type KernelCall,
   kernelCall,
+  label,
   newCallId,
   type Operation,
   operationAllowed,
@@ -1369,7 +1370,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                 call,
                 user: who.actor as UserId,
                 token: webToken as string,
-                key: idempotencyKey,
+                key: label({ idempotency_key: idempotencyKey }, "idempotency_key"),
               });
             }
             try {
@@ -1460,7 +1461,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         e instanceof Reauthentication
           ? e.failure
           : e instanceof SessionEnded
-            ? ({ code: "unauthenticated", reason: "expired" } as const)
+            ? ({ code: "unauthenticated", reason: "invalid" } as const)
             : undefined;
       if (failure !== undefined) {
         finish(
