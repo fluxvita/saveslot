@@ -11,6 +11,7 @@ import {
   ContractCallError,
   MAX_ANSWER_BYTES,
   request,
+  requestUpload,
   TransportError,
 } from "./transport.ts";
 
@@ -276,6 +277,66 @@ describe("answers", () => {
     ).toMatchObject({ code: "broken", message: "the service did not answer in time" });
     expect(Date.now() - started).toBeLessThan(1000);
     clearInterval(timer);
+  });
+});
+
+describe("an upload", () => {
+  it("one that waits many times for the request to drain: sent whole, no warning of listeners left on it", async () => {
+    await serve((_, res) => json(res, 200, { ok: true }));
+    const warnings: string[] = [];
+    const warned = (w: Error) => warnings.push(w.name);
+    process.on("warning", warned);
+    try {
+      const chunk = Buffer.alloc(256 * 1024, "x");
+      const upload = (async function* () {
+        for (let i = 0; i < 40; i++) yield chunk;
+      })();
+      expect(
+        await requestUpload({
+          socketPath,
+          method: "POST",
+          path: "/v1/import",
+          token: TOKEN,
+          contentType: "application/x-ndjson",
+          upload,
+        }),
+      ).toEqual({ ok: true });
+      // A warning is told on a later tick.
+      await new Promise((r) => setImmediate(r));
+    } finally {
+      process.off("warning", warned);
+    }
+    expect(seen.body.length).toBe(40 * 256 * 1024);
+    expect(warnings).toEqual([]);
+  });
+
+  it("a service gone while the upload waits: it ends, broken", async () => {
+    server = createServer((req) => {
+      req.once("data", () => req.socket.destroy());
+    });
+    await new Promise<void>((resolve) => server?.listen(socketPath, resolve));
+    let ended = false;
+    const upload = (async function* () {
+      try {
+        for (;;) yield Buffer.alloc(1024 * 1024, "x");
+      } finally {
+        ended = true;
+      }
+    })();
+    expect(
+      await thrown(
+        requestUpload({
+          socketPath,
+          method: "POST",
+          path: "/v1/import",
+          token: TOKEN,
+          contentType: "application/x-ndjson",
+          upload,
+        }),
+      ),
+    ).toMatchObject({ code: "broken" });
+    // Not left waiting on a request that is gone: its source is closed.
+    await expect.poll(() => ended).toBe(true);
   });
 });
 
