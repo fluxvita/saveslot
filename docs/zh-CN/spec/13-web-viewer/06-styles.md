@@ -42,6 +42,8 @@
 
 颜色只写 `#RRGGBB` 或 `#RRGGBBAA`。`surface`（`well` 除外）、`text`、`stat_cards`、`accent.main`、`chart` 的 `series`、`primary`、`highlight` 与 `state` 的 `text` 不能带透明度：叠在不同的底上，对比度就不确定。
 
+**文字只用三种颜色**：`text` 的四档、`state` 的 `text`，以及填色上的黑或白。`accent` 与 `chart` 的颜色不用来写字，可点的文字也不用：它们只按图形查，写成字可能看不清。
+
 **填色上的文字**（`accent.main` 底的按钮、`series` 底的条里的字）没有键：组件在纯黑与纯白里选对比度高的那个。任何不透明的底色上，两者之中总有一个不低于 4.5，所以不会填错。
 
 **形状**，明暗共用，可缺：

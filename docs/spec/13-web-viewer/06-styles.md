@@ -42,6 +42,8 @@ The example leaves out most keys. `id` is 1 to 32 lower-case letters, digits and
 
 A colour is written `#RRGGBB` or `#RRGGBBAA` only. `surface` (except `well`), `text`, `stat_cards`, `accent.main`, the `series`, `primary` and `highlight` of `chart` and the `text` of `state` cannot be transparent: over different backgrounds their contrast would not be certain.
 
+**Text takes its colour from three places only**: the four of `text`, the `text` of `state`, and black or white on a filled colour. The colours of `accent` and `chart` are not used for text, nor for text that can be clicked: they are checked as graphics only, and could be unreadable as text.
+
 **Text on a filled colour** (a button on `accent.main`, the text in a bar of a `series` colour) has no key: the components take pure black or pure white, whichever has the higher contrast. On any opaque colour one of the two is at least 4.5, so it cannot be filled in wrongly.
 
 **Shapes**, shared by light and dark, optional:
