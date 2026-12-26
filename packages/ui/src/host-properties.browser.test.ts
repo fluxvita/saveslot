@@ -2,14 +2,14 @@
 // (README.md "Theme"): a console whose styles have `--ss-row` (a length) and `--ss-ink` on `:root`
 // looks the same before and after it loads `styles.css`, and the components look the same with and
 // without the host's styles, whichever of the two stylesheets comes last. Checked on the computed
-// styles of every element, in a real browser (Chromium), in both themes, set on the page's root. The components' markup is
+// styles of every element, in a real browser, in both themes, set on the page's root. The components' markup is
 // rendered once in Node; what is compared is only how the two stylesheets style it.
-// Runs where Chromium is installed; skipped elsewhere unless SAVESLOT_TEST_BROWSER_REQUIRED=1, as in
+// Runs where the browser is installed; skipped elsewhere unless SAVESLOT_TEST_BROWSER_REQUIRED=1, as in
 // CI, which fails.
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Browser, chromium, type Page } from "playwright";
+import { type Browser, chromium, firefox, type Page, webkit } from "playwright";
 import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer, type ViteDevServer } from "vite";
@@ -21,6 +21,9 @@ const T = 120_000;
 type Theme = "light" | "dark";
 const THEMES: readonly Theme[] = ["light", "dark"];
 const REQUIRED = process.env["SAVESLOT_TEST_BROWSER_REQUIRED"] === "1";
+/** The browser (SAVESLOT_TEST_BROWSER): Chromium by default; the nightly soak runs the others. */
+const ENGINE = { chromium, firefox, webkit }[process.env["SAVESLOT_TEST_BROWSER"] ?? "chromium"];
+if (ENGINE === undefined) throw new Error("SAVESLOT_TEST_BROWSER: chromium, firefox or webkit");
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const UI = inlineImports(join(ROOT, "src", "styles.css"));
 
@@ -60,7 +63,7 @@ const markup: Record<Theme, string> = { light: "", dark: "" };
 
 beforeAll(async () => {
   try {
-    browser = await chromium.launch();
+    browser = await ENGINE.launch();
   } catch (e) {
     if (REQUIRED) throw e;
     skip = true;
