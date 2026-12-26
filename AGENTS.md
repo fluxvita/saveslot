@@ -37,10 +37,10 @@ Read the spec sections relevant to the task before implementing. Do not implemen
 
 ## Toolchain
 
-- Node 24.22.1 or later on the 24 line, or 26.12.1 or later (`.nvmrc` names the version CI runs; the nightly checks also run on the 26 line), TypeScript strict mode, ESM only.
+- Node 24.22.1 or later on the 24 line, or 26.12.1 or later (`.nvmrc` names the version CI runs; the nightly checks and those of a release branch also run on the 26 line), TypeScript strict mode, ESM only.
 - pnpm workspace; Vitest for tests, fast-check for property tests; Biome for formatting and lint; Changesets for versioning.
 - Before every push, run on the head at least `pnpm check:static` (type check, lint, dependency rules, doc links, JSON examples, the English documents' source lines, the claims index, the code's references to the specification, merge conflict markers) and the tests of the packages you changed; of the property tests, only the files you changed. Running the whole `pnpm check` locally is welcome, not required.
-- CI is where the whole check runs: on every push to a pull request it runs `pnpm check` (as three jobs: `check:static`, `test:unit`, `test:prop`) with the quick checks, all of them required, and `test:browser` (the web components' guarantees in Chromium, not required yet). Open a pull request as a draft, and mark it ready for review only once every required check has passed on its head; do not bypass them. On `main` they run again after merges and nightly, with Node 26 LTS and the tests on PostgreSQL in addition. A failure on the default branch is fixed with priority.
+- CI is where the whole check runs: on every push to a pull request it runs `pnpm check` (as three jobs: `check:static`, `test:unit`, `test:prop`) with the quick checks, all of them required (on a pull request that changes documents only, `test:unit` and `test:prop` run just the tests that read documents, `scripts/doc-tests.ts`), and `test:browser` (the web components' guarantees in Chromium, not required yet). Open a pull request as a draft, and mark it ready for review only once every required check has passed on its head; do not bypass them. On `main` they run again after merges and nightly, with the tests on PostgreSQL in addition, and nightly on Node 26 LTS too. A failure on the default branch is fixed with priority.
 
 ## Commits
 
