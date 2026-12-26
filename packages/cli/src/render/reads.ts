@@ -542,12 +542,21 @@ function sourcesOf(x: unknown): Part[] {
   const parts: Part[][] = [];
   for (const v of arr(s["value"])) {
     const src = obj(v);
-    const text = src["text"] !== undefined ? t` ${untrusted(String(src["text"]))}` : [];
-    parts.push(t`${idOf(src["id"])}${src["correction"] === true ? t` (correction)` : []}${text}`);
+    const text =
+      src["text"] !== undefined && src["removed"] !== true
+        ? t` ${untrusted(String(src["text"]))}`
+        : [];
+    parts.push(
+      t`${idOf(src["id"])}${src["correction"] === true ? t` (correction)` : []}${removedOf(src)}${text}`,
+    );
   }
-  for (const v of arr(s["operation"])) parts.push(t`operation ${idOf(obj(v)["id"])}`);
+  for (const v of arr(s["operation"]))
+    parts.push(t`operation ${idOf(obj(v)["id"])}${removedOf(obj(v))}`);
   return parts.length > 0 ? t`  source ${join(parts, t`; `)}` : [];
 }
+
+/** A source whose deletion was carried out (`SourceRef.removed`): its ID stays, no words, no reason (05 §6 `history_show`). */
+const removedOf = (src: R): Part[] => (src["removed"] === true ? t` (removed by a deletion)` : []);
 
 /** `saveslot history` as a timeline (06 §4.7): each change, newest first; who read it. */
 export function timelineResult(r: TimelineResult): Line[] {

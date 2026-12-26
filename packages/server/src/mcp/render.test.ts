@@ -1244,6 +1244,48 @@ describe("what 05 §6 asks for", () => {
     expect(x.match(/<N>1<\/N> → <N>[23]<\/N>/g)).toHaveLength(2);
   });
 
+  it("history: a source whose deletion was carried out keeps its ID, with no words and no reason", () => {
+    const h = sample("history");
+    const entry = (h.result["entries"] as R[])[0] as R;
+    const removed = (id: string, more: R = {}) => ({
+      id,
+      kind: "user_message",
+      removed: true,
+      ...more,
+    });
+    const x = renderResult(h.tool, {
+      ...h.result,
+      entries: [
+        {
+          ...entry,
+          fields: {
+            amount: [
+              {
+                result: "applied",
+                before: "45",
+                after: "54",
+                sources: {
+                  value: [
+                    removed("s_R3R3R3R3R3R3R3R3", { text: "lunch was 54" }),
+                    removed("s_C0C0C0C0C0C0C0C0", { correction: true }),
+                    { id: "s_K1K1K1K1K1K1K1K1", kind: "user_message", text: "kept words" },
+                  ],
+                  operation: [removed("s_P0P0P0P0P0P0P0P0")],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(x).toContain("source s_R3R3R3R3R3R3R3R3 (removed by a deletion); ");
+    expect(x).toContain("s_C0C0C0C0C0C0C0C0 (correction) (removed by a deletion); ");
+    expect(x).toContain("operation s_P0P0P0P0P0P0P0P0 (removed by a deletion)");
+    expect(x).not.toContain("lunch was 54");
+    expect(x).toContain("kept words");
+    expect(x.match(/removed by a deletion/g)).toHaveLength(3);
+  });
+
   it("history's moments in the slot's time zone; as recorded when it has none or an unknown one", () => {
     const h = ALL["history"] as Sample;
     expect(renderResult(h.tool, h.result)).toContain("#13 2026-11-16 22:00 update");
