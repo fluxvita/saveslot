@@ -3010,7 +3010,7 @@ type ValidationDetailCode =
   | "binding_column_missing"        // a column a block binds is not in the query result; carries columns
   | "binding_type_mismatch"         // the column's type or unit does not fit this binding; carries columns
   | "binding_shape"                 // the shape of the query does not fit this block (such as the trial run of a scalar binding returning several rows)
-  | "action_invalid"                // the table, a field or a value of an action block does not meet the requirements; reason: 12-artifacts/05-actions §1
+  | "action_invalid"                // the table, a field or a value of an action block does not meet the requirements; reason: 12-artifacts/05-actions §1, §6
   | "missing_query"                 // the block needs data and has no query (such as a hero given a value)
   | "template_query_not_based_on"   // a {{query.column}} in an insight's body references a query not in based_on
   | "trial_budget_exceeded"         // the time budget of the whole evaluation ran out in the trial run, and some query was not run

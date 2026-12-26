@@ -3010,7 +3010,7 @@ type ValidationDetailCode =
   | "binding_column_missing"        // 区块绑定的列不在查询结果里；带 columns
   | "binding_type_mismatch"         // 列的类型或单位不合这个绑定；带 columns
   | "binding_shape"                 // 查询的形状不合这个区块（如标量绑定的试跑返回了多行）
-  | "action_invalid"                // 操作区块的表、字段或取值不合要求；reason 见 12-artifacts/05-actions §1
+  | "action_invalid"                // 操作区块的表、字段或取值不合要求；reason 见 12-artifacts/05-actions §1、§6
   | "missing_query"                 // 区块要数据而没写 query（如 hero 给了 value）
   | "template_query_not_based_on"   // insight 正文的 {{查询.列}} 引用了不在 based_on 里的查询
   | "trial_budget_exceeded"         // 试跑时整次求值的时间预算用完，有查询没执行到
