@@ -700,6 +700,16 @@ const FAILED_EVERY: Record<string, Sample> = {
       { pick: 0, cancel: false },
     ],
   },
+  "a value going on past the end of its item, where another field changes": {
+    writes: [
+      { kind: "both", from: "2025-05-13" },
+      { kind: "both", from: "2025-03-13" },
+      { kind: "undo", from: "", undo: 1 },
+      { kind: "y", from: "2025-04-04", other: true, how: "acknowledge" },
+      { kind: "correct", from: "", how: "acknowledge" },
+    ],
+    steps: [0, 3, 0, 3].map((pick) => ({ pick, cancel: false })),
+  },
 };
 
 /** Every decision, whatever is drawn; `decide` is the index in `DECISIONS`. */

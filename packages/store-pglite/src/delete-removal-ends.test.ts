@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  cancelDeletion,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -1678,6 +1679,197 @@ it(
     expect(left).toEqual([]);
     expect(await holdingDate("2026-10-12")).toEqual([]);
     expect(await holdingDate("2026-10-15")).toEqual([]);
+    await replaysTheSame();
+  },
+  T,
+);
+
+/** Log blocks with `text` in them, as `<seq> <path>`: after a deletion of what alone said it, none. */
+const blocksHolding = async (text: string) =>
+  (
+    await q("SELECT seq, path FROM log_content WHERE body LIKE $1 ORDER BY seq, path", [
+      `%${text}%`,
+    ])
+  ).map((x) => `${Number(x.seq)} ${x.path}`);
+
+// A stretch the first operation of a request leaves, cut by the second one (#1661): both have the
+// request's operation number.
+it.each([
+  ["this version's entries", true],
+  ["entries that do not name it", false],
+])(
+  "a stretch cut by a later operation of the same request names that operation: %s",
+  async (_, named) => {
+    await base(["x", "y"]);
+    const first = await w(
+      A,
+      { table: "plans", intent: "insert", valid_from: "2026-08-04", set: { x: "a", y: "a" } },
+      "both from August",
+    );
+    const on = { table: "plans", entity: first.ops[0].target.entity };
+    const more = { ...on, intent: "update", acknowledge: ["overwrite"] };
+    const second = await w(
+      A,
+      { ...more, ver: first.ops[0].ver, valid_from: "2026-02-13", set: { x: "b" } },
+      "x from February",
+    );
+    const held = await w(
+      A,
+      {
+        ...on,
+        intent: "update",
+        ver: second.ops[0].ver,
+        valid_from: "2026-03-04",
+        valid_to: "2026-08-13",
+        set: { x: "c" },
+      },
+      "x from March to August",
+    );
+    expect(item(held)).toBeDefined();
+    await write(s.store, ctx(B), {
+      sv: 1,
+      evidence: [
+        { kind: "user_message", text: "x late in March" },
+        { kind: "user_message", text: "x in May" },
+      ],
+      ops: [
+        { ...more, valid_from: "2026-03-22", set: { x: "d" }, evidence_refs: [0] },
+        { ...more, valid_from: "2026-05-04", set: { x: "e" }, evidence_refs: [1] },
+      ].map((o) => ({ ...o, ver: second.ops[0].ver })),
+    } as never);
+    const cut = await q(
+      "SELECT seq, path, body FROM log_content WHERE path LIKE 'impact/%' AND body LIKE '%\"to\":\"2026-05-04\"%'",
+    );
+    expect(cut.length).toBeGreaterThan(0);
+    // Earlier versions named only the operation that gave the stretch, the first of the two.
+    for (const x of cut) {
+      const b = JSON.parse(x.body);
+      const first = Math.min(...b.deps.map((r: Any) => r.event));
+      const later = b.deps.filter((r: Any) => r.event !== first);
+      expect(later).toHaveLength(1);
+      if (named) continue;
+      b.deps = b.deps.filter((r: Any) => r.event === first);
+      await s.store.write(async (tx) => {
+        await tx.query("UPDATE log_content SET body = $3 WHERE seq = $1 AND path = $2", [
+          x.seq,
+          x.path,
+          JSON.stringify(b),
+        ]);
+        await tx.query("DELETE FROM block_deps WHERE seq = $1 AND path = $2 AND dep_event = $3", [
+          x.seq,
+          x.path,
+          later[0].event,
+        ]);
+      });
+    }
+    const { d } = await deleteListing("x in May");
+    await execute(d);
+    expect(await blocksHolding("2026-05-04")).toEqual([]);
+    await replaysTheSame();
+  },
+  T,
+);
+
+// The interval of an undo that waits ends where a write of `y` begins, and the value of `x` goes on
+// past it (#1661). `named`: as this version writes the entry of `x`; otherwise as earlier ones did,
+// which named that write in `scope_valid` only.
+it.each([
+  ["this version's entries", true],
+  ["entries that do not name it", false],
+])(
+  "a value going on past the edge of its item, where another field changes: %s",
+  async (_, named) => {
+    await base(["x", "y"]);
+    const first = await w(
+      A,
+      { table: "plans", intent: "insert", valid_from: "2026-05-13", set: { x: "a", y: "a" } },
+      "both from May",
+    );
+    const on = { table: "plans", entity: first.ops[0].target.entity, acknowledge: ["overwrite"] };
+    const second = await w(
+      A,
+      {
+        table: "plans",
+        entity: on.entity,
+        intent: "update",
+        ver: first.ops[0].ver,
+        valid_from: "2026-03-13",
+        set: { x: "b", y: "b" },
+      },
+      "both from March",
+    );
+    const undo = await w(
+      A,
+      { table: "plans", entity: on.entity, ver: second.ops[0].ver, revert: { undo: second.seq } },
+      "undo that",
+    );
+    expect(item(undo)).toBeDefined();
+    const other = await w(
+      B,
+      {
+        ...on,
+        intent: "update",
+        ver: undo.ops[0].ver ?? second.ops[0].ver,
+        valid_from: "2026-04-04",
+        set: { y: "c" },
+      },
+      "y from April",
+    );
+    const both = await w(
+      A,
+      { ...on, intent: "correct", ver: other.ops[0].ver, set: { x: "d", y: "d" } },
+      "both are d",
+    );
+    const one = await deleteListing("both from May");
+    const entry = async () =>
+      await q(
+        `SELECT seq, path, body FROM log_content
+         WHERE path LIKE 'current/%' AND body::jsonb ->> 'field' = 'f1'
+           AND body::jsonb -> 'valid' ->> 'to' = '2026-04-04'`,
+      );
+    const given = await entry();
+    expect(given.length).toBeGreaterThan(0);
+    const baseOf = async (seq: number) =>
+      Number(
+        (
+          await q(
+            `SELECT seq FROM log_events WHERE type = 'write.base' AND op =
+               (SELECT op FROM log_events WHERE seq = $1)`,
+            [seq],
+          )
+        )[0].seq,
+      );
+    // What earlier versions left out: the write of `y`, and the item of the correction on `y`,
+    // which starts where it does.
+    const [event, correction] = [await baseOf(other.seq), await baseOf(both.seq)];
+    const left = (r: Any) => r.event === event || (r.event === correction && r.field === "f2");
+    for (const x of given) {
+      const b = JSON.parse(x.body);
+      expect(b.deps.filter(left)).toHaveLength(2);
+      if (named) continue;
+      b.deps = b.deps.filter((r: Any) => !left(r));
+      await s.store.write(async (tx) => {
+        await tx.query("UPDATE log_content SET body = $3 WHERE seq = $1 AND path = $2", [
+          x.seq,
+          x.path,
+          JSON.stringify(b),
+        ]);
+        await tx.query(
+          `DELETE FROM block_deps WHERE seq = $1 AND path = $2 AND (dep_event = $3
+             OR (dep_event = $4 AND dep_field = 'f2'))`,
+          [x.seq, x.path, event, correction],
+        );
+      });
+    }
+    // Cancelled, the item's entries are given anew: the one looked at is no longer in use, and
+    // nothing else of it goes with the next deletion.
+    const id = one.d.deletion.id;
+    await cancelDeletion(s.store, anchor, ctx(), {
+      id,
+      request: { content: JSON.stringify({ id, decision: "cancel" }) },
+    } as never);
+    await execute((await deleteListing("y from April")).d);
+    expect(await blocksHolding("2026-04-04")).toEqual([]);
     await replaysTheSame();
   },
   T,

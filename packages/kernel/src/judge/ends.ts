@@ -44,6 +44,25 @@ export function endOrigins(
 }
 
 /**
+ * What gives the ends of an item's interval (`refs`, 09 §5.8 `scope_valid`) at those of `points`
+ * that are ends of `scope`: the contributions among `refs` with the point as an end. For an entry
+ * on the interval that stops at its edge, which may be another field's day.
+ */
+export const edgeSources = (
+  state: RowState,
+  scope: IntervalSet,
+  refs: readonly ItemRef[],
+  points: readonly Interval["from"][],
+): ItemRef[] => {
+  const named = new Set(refs.map(refKey));
+  const edge = points.filter((p) => p !== null && bounds(scope, p));
+  return state.items
+    .filter((x) => named.has(refKey(refOf(x))))
+    .filter((x) => edge.some((p) => bounds(x.valid, p as NonNullable<typeof p>)))
+    .map(refOf);
+};
+
+/**
  * What a candidate's entry names (`candidates/<k>`, 09 §5.8): its items, what gives their intervals,
  * and what those came from. `items`: the candidate's, in the state or (`own`) not yet.
  */
@@ -73,8 +92,8 @@ export const endsOf = (valid: IntervalSet): Interval["from"][] =>
  * range's items with the point as an end); no item of the writer's operation covers it (the
  * writer's own end: nothing more); still the same gap an earlier release wrote piece by piece (a
  * piece boundary: every item seen with the point as an end); otherwise the writer's item goes on
- * underneath and is hidden there (cut: the items applied after the writer's operation, on the
- * entry's field or on existence, with the point as an end). Never by `givers`: another field's
+ * underneath and is hidden there (cut: the items applied after the writer's operation, or later in
+ * the same request, on the entry's field or on existence, with the point as an end). Never by `givers`: another field's
  * item or an earlier one says nothing about where this field's stretch ends. Each is followed to
  * the write that stated the day (`endOrigins`), here and in `proposalEndSources`.
  */
@@ -92,6 +111,9 @@ export function endSources(
 ): ItemRef[] {
   const out: ItemRef[] = [];
   const seen = state.items.filter((x) => state.sees(x, at));
+  /** After the writer's operation, or after the item giving the stretch in the same one. */
+  const later = (x: Item, giver: Item | undefined) =>
+    x.op > e.op || (x.op === e.op && giver !== undefined && x.event > giver.event);
   const base = seen.filter(
     (x) =>
       x.op === e.op &&
@@ -111,8 +133,8 @@ export function endSources(
     if (outer === undefined || inner === undefined) continue;
     // The item giving the stretch just inside the end, where the end is its own.
     const inside = state.fieldState(e.field, inner, at);
-    if (inside.kind !== "none" && inside.by.op === e.op && bounds(inside.by.valid, p))
-      out.push(refOf(inside.by));
+    const giver = inside.kind !== "none" && inside.by.op === e.op ? inside.by : undefined;
+    if (giver !== undefined && bounds(giver.valid, p)) out.push(refOf(giver));
     if (rk !== null && !within(outer, area)) {
       out.push(...edge.filter((x) => bounds(x.valid, p)).map(refOf));
       continue;
@@ -130,7 +152,7 @@ export function endSources(
         .filter(
           (x) =>
             x.status === "applied" &&
-            x.op > e.op &&
+            later(x, giver) &&
             (x.target === e.field || x.target === "existence") &&
             bounds(x.valid, p),
         )

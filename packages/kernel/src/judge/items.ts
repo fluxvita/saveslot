@@ -22,7 +22,7 @@ import {
   minus,
   WHOLE,
 } from "../time/index.ts";
-import { endOrigins, endsOf, overwrittenEnds } from "./ends.ts";
+import { edgeSources, endOrigins, endsOf, overwrittenEnds } from "./ends.ts";
 import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
 import { coverageOf, undoResult } from "./revert.ts";
@@ -125,7 +125,8 @@ export function scopeSources(
  * The unit's stretches on `scope` (WHOLE on event and timeless tables) as of `at`, each with the
  * contributions its value and ends come from. `scopeDeps`: what gives the scope's own ends (the
  * candidates or proposal), counted where a stretch ends at the scope's edge, with what those came
- * from (`endOrigins`).
+ * from (`endOrigins`). `cutBy`: for a revert proposal, all its interval rests on (`revertScope`), of
+ * which those with the edge's day as an end count.
  */
 export function unitEntries(
   state: RowState,
@@ -133,12 +134,17 @@ export function unitEntries(
   scope: IntervalSet,
   at: Limit,
   scopeDeps: readonly ItemRef[] = [],
+  cutBy: readonly ItemRef[] = [],
 ): UnitEntry[] {
   const area = state.isState ? scope : [WHOLE];
   const pieces = state.isState ? state.piecesIn(area) : [WHOLE];
   const atEdge = (v: Interval) =>
     state.isState && area.some((a) => a.from === v.from || a.to === v.to)
-      ? endOrigins(state, scopeDeps, [v.from, v.to])
+      ? endOrigins(
+          state,
+          [...scopeDeps, ...edgeSources(state, area, cutBy, [v.from, v.to])],
+          [v.from, v.to],
+        )
       : [];
   const out: UnitEntry[] = [];
   if (unit === "existence") {

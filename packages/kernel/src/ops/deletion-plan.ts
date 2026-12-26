@@ -63,7 +63,7 @@ import { addsOptionalFieldsOnly } from "../apply/convert.ts";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
-import { endOrigins, endsOf, overwrittenEnds } from "../judge/ends.ts";
+import { edgeSources, endOrigins, endsOf, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, ItemRef, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
@@ -785,6 +785,15 @@ async function endsResting(
      ORDER BY c.seq, c.path`,
     [[...rowSeqs] as never],
   );
+  // The item's interval as the same event gave it: an entry that stops at its edge rests on what
+  // gives the edge, which earlier versions named in `scope_valid` only.
+  const scopes = new Map(
+    items.rows.flatMap((x) => {
+      if (x.path !== "scope_valid") return [];
+      const b = JSON.parse(x.body) as { spans?: readonly Valid[]; deps?: readonly unknown[] };
+      return [[Number(x.seq), { spans: (b.spans ?? []).map(iv), deps: b.deps ?? [] }] as const];
+    }),
+  );
   for (const x of items.rows) {
     const b = JSON.parse(x.body) as {
       valid?: Valid;
@@ -800,7 +809,11 @@ async function endsResting(
         : (b.items ?? []).flatMap((i) => (i.valid === undefined ? [] : [i.valid])));
     if (spans.length === 0 || b.deps === undefined) continue;
     const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
-    if (endOrigins(state, b.deps.map(refIn), endsOf(spans.map(iv))).some(away))
+    const ends = endsOf(spans.map(iv));
+    const scope = x.path.startsWith("current/") ? scopes.get(Number(x.seq)) : undefined;
+    const edge =
+      scope === undefined ? [] : edgeSources(state, scope.spans, scope.deps.map(refIn), ends);
+    if (endOrigins(state, [...b.deps.map(refIn), ...edge], ends).some(away))
       out.push({ seq: Number(x.seq) as Seq, path: x.path });
   }
   for (const e of prior.events) {
