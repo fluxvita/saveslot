@@ -2548,6 +2548,8 @@ interface PolicySetParams {
 ```ts
 interface ReadsListParams extends PageParams {
   connection?: ConnectionId | string;   // ID or name
+  /** slot: the reads of anything in it, those of several slots included; not a pending or sources list confined to no slot, which does not record its slots.
+   *  table: the reads of its data, by any name it has or had, dropped since included (contract section 17). */
   slot?: SlotName; table?: TableName;
   of_task?: string;                     // filter: list only reads that carry this task identifier. On HTTP it is a query parameter of the same name; it is not CommonParams.task
   since?: Instant; until?: Instant;    // [since, until)
@@ -2572,11 +2574,13 @@ interface ReadsListResult extends PageResult {
     selfcheck?: true;            // the self-check when a connection is issued
     /** Given only when this read falls on one slot. */
     slot?: SlotName; sv?: Sv; table?: TableName;
+    /** Here and in rows and coarse: the table beside it was dropped since, and is given by the last name it had; this is its ID, as another table may have that name. */
+    dropped_table?: TableId;
     /** The rows and versions read. Only versions are given, not values. At most 50 entries, with the total given separately. */
-    rows?: Array<{ target: TargetRef; seq: Seq }>;
+    rows?: Array<{ target: TargetRef; seq: Seq; dropped_table?: TableId }>;
     rows_total?: number;
     /** Tables where too many rows were read and the record was changed to a table-level record (data-model "Read records"): only the table and the position of the state seen by this read, with no per-row versions. */
-    coarse?: Array<{ table: TableName; pos: Seq }>;
+    coarse?: Array<{ table: TableName; pos: Seq; dropped_table?: TableId }>;
     valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };   // the valid time asked about
     source?: SourceId;           // what was read is the original text of source data
     /** A linked table read: the rows fetched from its provider (the table in coarse, the range in valid; no row versions, no target). */

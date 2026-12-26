@@ -388,8 +388,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { numbering: 1 },
     },
     "read/reads-list.ts": {
-      why: "schema text of a slot (compiled) of the frozen slots, on purpose (tablesOf): every table ID they held in any version, a linked table they were created with included (catalog has no row for it), to leave out of the read audit what was read of them; only IDs leave the query, never a document",
-      readers: { tablesOf: 1 },
+      why: "schema text of a slot (compiled) of the frozen slots, on purpose, and of the slot filtered by (tablesOf): every table ID they held in any version, a linked table they were created with included (catalog has no row for it), to leave out of the read audit what was read of them; only IDs leave the query, never a document; of a slot not frozen (everyTable: `frozen_by IS NULL`), the names its tables had in the versions that were in effect; only IDs and names leave the query",
+      readers: { tablesOf: 1, everyTable: 1 },
     },
     "schema/migration-failure.ts": {
       why: `${SCHEMA_TEXT}: versionOf, for a migration's slot: a migration in progress refuses a whole slot's confirmation and a frozen slot takes no draft, so migration-build's build never meets a frozen one; migrationFailure is reached from read/pending.ts schemaChangeOf, past placeOf`,

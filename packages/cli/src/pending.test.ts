@@ -605,6 +605,20 @@ describe("reads (06 §4.8)", () => {
     ]);
   });
 
+  it("a table dropped since is marked, with its ID, wherever it is named", () => {
+    const dropped_table = "t3";
+    const read = {
+      ...READS.reads[1],
+      task: undefined,
+      dropped_table,
+      rows: [{ ...READS.reads[1]?.rows?.[0], dropped_table }],
+      coarse: [{ table: "health.runs", pos: 12, dropped_table }],
+    };
+    expect(render(readsList({ ...READS, reads: [read] } as never), terminal).split("\n")[1]).toBe(
+      "2026-11-10T13:04:00.000Z  「MacBook · Codex」  query  health.runs (dropped, 「t3」) (sv 1)  rows health.runs r_4KWKRM296X61WJ89DY5XJNVA4P (dropped, 「t3」) #12 (of 3)  whole tables health.runs (dropped, 「t3」) to #12",
+    );
+  });
+
   it("a task that only says it is the self-check is not marked", () => {
     const r = { ...READS, reads: [{ ...READS.reads[0], selfcheck: undefined }] } as never;
     expect(render(readsList(r), terminal)).not.toContain("self-check (saveslot connect)");

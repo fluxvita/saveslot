@@ -2550,6 +2550,8 @@ interface PolicySetParams {
 ```ts
 interface ReadsListParams extends PageParams {
   connection?: ConnectionId | string;   // ID 或名字
+  /** slot：读到其中任何东西的读取，一次读几个 slot 的也算；不含没有限定 slot 的 pending、sources 列表，它们不记录覆盖了哪几个 slot。
+   *  table：读它的数据的读取，按它现在与以前用过的任何名字，后来删掉的表也认（contract 第 17 节）。 */
   slot?: SlotName; table?: TableName;
   of_task?: string;                     // 筛选：只列带这个任务标识的读取。HTTP 上是同名查询参数；不是 CommonParams.task
   since?: Instant; until?: Instant;    // [since, until)
@@ -2572,11 +2574,13 @@ interface ReadsListResult extends PageResult {
     selfcheck?: true;            // 签发连接实例时的自检
     /** 只在这次读取落在一个 slot 上时给。 */
     slot?: SlotName; sv?: Sv; table?: TableName;
+    /** 在这里与 rows、coarse 里都是：旁边那张表后来删掉了，给的是它最后的名字；这是它的 ID，因为别的表可能也用这个名字。 */
+    dropped_table?: TableId;
     /** 读到的行与版本。只给版本，不给值。最多 50 条，另给总数。 */
-    rows?: Array<{ target: TargetRef; seq: Seq }>;
+    rows?: Array<{ target: TargetRef; seq: Seq; dropped_table?: TableId }>;
     rows_total?: number;
     /** 读到的行太多、改记成表级记录的表（data-model「读取记录」）：只有表与这次读取所见状态的位置，没有逐行的版本。 */
-    coarse?: Array<{ table: TableName; pos: Seq }>;
+    coarse?: Array<{ table: TableName; pos: Seq; dropped_table?: TableId }>;
     valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };   // 问的业务时间
     source?: SourceId;           // 读的是源数据原文
     /** 读外部只读表：从提供方取回的行数（表在 coarse 里，范围在 valid 里；没有行版本，也不记 target）。 */
