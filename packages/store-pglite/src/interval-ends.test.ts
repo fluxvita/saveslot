@@ -1,0 +1,279 @@
+// The check every test here runs under (packages/test-backend/src/interval-ends.fixture.ts): each
+// block that keeps a stretch of days names what its ends come from (09-event-format §3.5). That it
+// would notice: for each kind of block it knows, a real one written by this version passes, and with
+// its `deps` taken out it is reported. And that it reads the log a store has, not one it had before.
+// Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AppendListener,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  previewDeletion,
+  resolve,
+  schemaDraft,
+  type TenantStore,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KINDS, ReadLog, readInto, watch } from "../../test-backend/src/interval-ends.fixture.ts";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const T = 180_000;
+const TENANT = `tn_${"4".repeat(26)}`;
+let s: ReusableStore;
+let dir: string;
+let minute = 0;
+let n = 0;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: `u_${"1".repeat(26)}`,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: new Date(Date.parse("2026-11-10T08:00:00.000Z") + ++minute * 60_000).toISOString(),
+    confirmation: null,
+  });
+
+const text = (name: string, more: object = {}) => ({
+  name,
+  type: "text",
+  description: name,
+  ...more,
+});
+async function schema(base: number | null, extra: readonly object[]) {
+  const r: Any = await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: base,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "plans",
+          kind: "base",
+          description: "a plan over time",
+          time: { type: "state", granularity: "date" },
+          fields: [text("x", { required: true }), text("y"), ...extra],
+        },
+        {
+          name: "notes",
+          kind: "base",
+          description: "one a day",
+          time: { type: "event", field: "on" },
+          fields: [
+            { name: "on", type: "date", required: true, description: "the day" },
+            text("said"),
+          ],
+        },
+      ],
+    },
+  } as never);
+  if (r.item !== undefined && r.item !== null)
+    await resolve(s.store, ctx(), {
+      id: r.item.id,
+      decision: "confirm",
+      item_ver: r.item.item_ver,
+    } as never);
+}
+let sv = 1;
+const w = async (words: string, op: object): Promise<Any> =>
+  (
+    (await write(s.store, ctx(), {
+      sv,
+      evidence: [{ kind: "user_message", text: words }],
+      idempotency_key: `k-${++n}`,
+      ops: [op],
+    } as never)) as Any
+  ).ops[0];
+
+/**
+ * a from 01-04; b from 03-08; then c over both, acknowledged; on b's version, a write to the next
+ * change, a candidate, and one over a change point, awaiting; b's words deleted, and that withdrawn;
+ * a required field added with a constant; a note restated with a premise on its own day.
+ */
+async function history() {
+  await s.reset();
+  sv = 1;
+  await createTenant(s.store, ctx());
+  await schema(null, []);
+  const plans = { table: "plans" };
+  const a = await w("a", {
+    ...plans,
+    intent: "insert",
+    valid_from: "2026-01-04",
+    set: { x: "a", y: "a" },
+  });
+  const on = { ...plans, intent: "update", entity: a.target.entity };
+  const b = await w("b", { ...on, ver: a.ver, valid_from: "2026-03-08", set: { x: "b" } });
+  const c = await w("c", {
+    ...on,
+    ver: b.ver,
+    valid_from: "2026-02-10",
+    valid_to: "2026-05-20",
+    set: { x: "c" },
+    acknowledge: ["overwrite"],
+  });
+  await w("candidate", { ...on, ver: b.ver, valid_from: "2026-01-25", set: { x: "d" } });
+  await w("awaiting", {
+    ...on,
+    ver: c.ver,
+    valid_from: "2026-05-01",
+    valid_to: "2026-06-15",
+    set: { x: "e" },
+  });
+  const source = await s.store.read(
+    async (tx) =>
+      (
+        await tx.query<{ id: string }>(
+          `SELECT so.source_id AS id FROM sources so JOIN log_content c ON c.seq = so.seq
+           WHERE c.path = 'text' AND c.body LIKE '%"b"%'`,
+        )
+      ).rows[0]?.id,
+  );
+  const anchor = openFileAnchorStore(join(dir, `anchor-${++n}.json`));
+  const { binding } = await previewDeletion(s.store, { sources: [source] } as never);
+  const { deletion } = await confirmDeletion(s.store, anchor, ctx(), {
+    binding,
+    handle: `dc_${n}`,
+  });
+  await cancelDeletion(s.store, anchor, ctx() as never, {
+    id: deletion.id,
+    request: { content: "cancel" },
+  });
+  // On a plan of its own: a deletion on a row a premise names is not implemented.
+  const base = await w("base", { ...plans, intent: "insert", set: { x: "base" } });
+  const note = await w("note", {
+    table: "notes",
+    intent: "insert",
+    set: { on: "2026-04-02", said: "hello" },
+  });
+  await w("note again", {
+    table: "notes",
+    intent: "update",
+    row: note.target.row,
+    ver: note.ver,
+    premises: [{ table: "plans", entity: base.target.entity, ver: base.ver }],
+  });
+  await schema(1, [text("z", { required: true, backfill: { const: "z0" } })]);
+}
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "saveslot-interval-ends-"));
+  s = await openReusable("saveslot-interval-ends-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  rmSync(dir, { recursive: true, force: true });
+}, T);
+
+const readLog = async () => {
+  const log = new ReadLog();
+  await s.store.read((tx) => readInto(tx, log));
+  return log;
+};
+const everyOp = (log: ReadLog) => new Set([...log.events.values()].map((e) => e.op));
+const strip = (x: Any): Any =>
+  Array.isArray(x)
+    ? x.map(strip)
+    : x !== null && typeof x === "object"
+      ? Object.fromEntries(
+          Object.entries(x)
+            .filter(([k]) => k !== "deps")
+            .map(([k, v]) => [k, strip(v)]),
+        )
+      : x;
+
+describe("the check notices", () => {
+  beforeAll(history, T);
+
+  it("nothing in what this version writes", async () => {
+    const log = await readLog();
+    expect(log.unnamed(everyOp(log))).toEqual([]);
+  });
+
+  it.each([...KINDS])("a block of kind %s without its deps", async (kind) => {
+    const re = new RegExp(`^${kind.replaceAll("*", "[^/]+")}$`);
+    const reported: string[] = [];
+    const paths: string[] = [];
+    const whole = await readLog();
+    for (const [seq, e] of whole.events)
+      for (const [path, body] of e.blocks) {
+        if (!re.test(path) || JSON.stringify(body) === JSON.stringify(strip(body))) continue;
+        paths.push(`${seq} ${path}`);
+        e.blocks.set(path, strip(body));
+        if (whole.unnamed(new Set([e.op])).some((u) => u.seq === seq && u.path === path))
+          reported.push(`${seq} ${path}`);
+        e.blocks.set(path, body);
+      }
+    expect(paths).not.toEqual([]);
+    expect(reported).not.toEqual([]);
+  });
+
+  it("a block of a kind it does not know that keeps a stretch", async () => {
+    const log = await readLog();
+    const [seq, e] = [...log.events].at(-1) as [number, { op: number }];
+    log.set(seq, "something/0", { valid: { from: "2026-01-04" } });
+    expect(log.unnamed(new Set([e.op]))).toMatchObject([
+      { path: "something/0", end: "2026-01-04", unlisted: true },
+    ]);
+  });
+});
+
+it(
+  "the log is read again from the start when a test puts another in its place",
+  async () => {
+    const to = { found: [], running: new Set<Promise<void>>() };
+    // Told by hand, so that the first check after the change is of the whole second log.
+    let tell: AppendListener = () => {};
+    const store = {
+      read: s.store.read.bind(s.store),
+      listen: (fn: AppendListener) => {
+        tell = fn;
+        return () => {};
+      },
+    };
+    watch(store as unknown as TenantStore, to);
+    const checked = async () => {
+      const ops = [...everyOp(await readLog())];
+      tell(ops.map((seq) => ({ seq })) as unknown as Parameters<AppendListener>[0]);
+      await Promise.all(to.running);
+      return ops.length;
+    };
+    // A short history, then a longer one of other days whose events have the same numbers: kept, the
+    // first would stand for the start of the second, and ends in the rest would have no source.
+    await s.reset();
+    sv = 1;
+    await createTenant(s.store, ctx());
+    await schema(null, []);
+    const first = await w("a", {
+      table: "plans",
+      intent: "insert",
+      valid_from: "2025-01-05",
+      set: { x: "a" },
+    });
+    const on = { table: "plans", intent: "update", entity: first.target.entity };
+    const later = await w("b", {
+      ...on,
+      ver: first.ver,
+      valid_from: "2025-03-09",
+      set: { x: "b" },
+    });
+    await w("c", { ...on, ver: later.ver, valid_from: "2025-02-11", set: { x: "c" } });
+    const short = await checked();
+    expect(to.found).toEqual([]);
+    await history();
+    expect(await checked()).toBeGreaterThan(short);
+    expect(to.found).toEqual([]);
+  },
+  T,
+);
