@@ -388,25 +388,45 @@ export async function writeReads(tx: Tx, made: readonly ReadEntry[]): Promise<vo
       );
     }
   }
-  // The versions last read, in one order whatever the reads' (actor, task, kind, target): two
+  // The versions last read, many rows to a statement: each statement is a round trip to the database.
+  // Several of one key (a target twice in a read, two reads of a row) are one row, as a statement may
+  // take a key only once: the one of the latest position, of equal ones the last given, which is what
+  // writing them in turn leaves.
+  const latest = new Map<string, { key: string[]; e: ReadEntry; x: LastReadEntry }>();
+  for (const e of entries) {
+    for (const x of e.lastRead) {
+      const key = [e.actor, e.task ?? "", x.kind, x.target];
+      const id = JSON.stringify(key);
+      const was = latest.get(id)?.x;
+      if (
+        was === undefined ||
+        x.restoreCount > was.restoreCount ||
+        (x.restoreCount === was.restoreCount && x.op >= was.op)
+      )
+        latest.set(id, { key, e, x });
+    }
+  }
+  // In one order whatever the reads' (actor, task, kind, target), which a statement keeps: two
   // connections recording reads of the same rows lock them in the same order, never in opposite
   // ones (a deadlock). Only forward: reads recorded by several processes may come in an order not
   // theirs, so the version last read is the one of the latest position (the restore count, then the
   // operation), not of the latest record (02-architecture §7 «Durability of read_log»).
-  const last = entries
-    .flatMap((e) =>
-      e.lastRead.map((x) => ({ e, x, key: [e.actor, e.task ?? "", x.kind, x.target] })),
-    )
-    .sort((a, b) => compareKeys(a.key, b.key));
-  for (const { e, x } of last) {
+  const last = [...latest.values()].sort((a, b) => compareKeys(a.key, b.key));
+  for (let from = 0; from < last.length; from += ROWS_PER_INSERT) {
+    const params: (string | number)[] = [];
+    const values = last.slice(from, from + ROWS_PER_INSERT).map(({ e, x }, i) => {
+      params.push(e.actor, e.task ?? "", x.target, x.kind, x.op, x.restoreCount, e.read);
+      const b = i * 7;
+      return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6}, $${b + 7})`;
+    });
     await tx.query(
       `INSERT INTO last_read (actor, task, target, kind, op, restore_count, read_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       VALUES ${values.join(", ")}
        ON CONFLICT (actor, task, target, kind)
        DO UPDATE SET op = EXCLUDED.op, restore_count = EXCLUDED.restore_count,
          read_id = EXCLUDED.read_id
        WHERE (last_read.restore_count, last_read.op) <= (EXCLUDED.restore_count, EXCLUDED.op)`,
-      [e.actor, e.task ?? "", x.target, x.kind, x.op, x.restoreCount, e.read],
+      params,
     );
   }
 }
