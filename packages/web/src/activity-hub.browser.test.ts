@@ -478,7 +478,7 @@ describe("the activity hub in a browser", () => {
           await until(
             `page ${i} shows the data as of ${day}`,
             () => asOf(page),
-            (t) => t?.startsWith(`Data as of ${day}`) === true,
+            (t) => t?.startsWith(`Queried ${day}`) === true,
           );
       };
       const errors: string[] = [];

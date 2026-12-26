@@ -122,6 +122,7 @@ export interface UiStrings {
   cancel: string;
   save: string;
   saving: string;
+  /** When the queries ran: not when the data was last written, nor when it was last checked. */
   dataAsOf: (time: string) => string;
   unchangedBadge: string;
   refreshNow: string;
@@ -220,7 +221,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     cancel: "取消",
     save: "保存布局",
     saving: "保存中…",
-    dataAsOf: (time) => `数据截至 ${time}`,
+    dataAsOf: (time) => `查询于 ${time}`,
     unchangedBadge: "已是最新",
     refreshNow: "立即刷新",
     paramsAria: "页面筛选参数",
@@ -319,7 +320,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     cancel: "Cancel",
     save: "Save layout",
     saving: "Saving…",
-    dataAsOf: (time) => `Data as of ${time}`,
+    dataAsOf: (time) => `Queried ${time}`,
     unchangedBadge: "Up to date",
     refreshNow: "Refresh",
     paramsAria: "Artifact parameters",
