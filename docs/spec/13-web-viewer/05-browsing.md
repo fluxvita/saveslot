@@ -89,4 +89,13 @@ The defences are those of the viewer as a whole: the viewer origin apart from th
 
 ## 10. Drawers and dialogs
 
-What opens over a page (a source's details, a deletion, an Artifact's revisions, health, layout and deletion) is modal, for the keyboard and a screen reader too: opening it moves the focus into it; until it closes nothing of the page behind can be reached; closing it returns the focus to what opened it (to the menu's button, when that was an item of a menu). When one is open over another this holds for the one on top, and closing that returns to the one below. Escape closes the one on top, except the layout editor, which holds an edit that is not saved.
+What opens over a page (a source's details, a deletion, an Artifact's revisions, health, layout and deletion, a step of management) is modal, for the keyboard and a screen reader too: opening it moves the focus into it; until it closes nothing of the page behind can be reached; closing it returns the focus to what opened it (to the menu's button, when that was an item of a menu). When one is open over another this holds for the one on top, and closing that returns to the one below. Escape closes the one on top, except the layout editor, which holds an edit that is not saved.
+
+## 11. Managing connections and slots
+
+A connection is revoked, renamed or narrowed from its row in the list of connections, and an empty slot is removed from its own page. What the service takes is in [`02-sessions.md`](02-sessions.md) §3.2.
+
+- **Each step is asked about once**, in a dialog that says what follows from it. Revoking a connection and removing a slot say that they cannot be undone.
+- **No button that is certain to be refused**: a revoked or disabled connection has none; one that sees a single slot or none is not narrowed; a slot that has rows now has no button to remove it. A slot with none now may still have had records: the service judges it, and the page says what the refusal means.
+- **Narrowing** offers the slots in the range, for a connection with all slots every slot there is, and says that a slot created later is then not seen. It does not send an empty choice. It says that a slot waiting to be deleted is taken out as well, and names the command that gives it back.
+- **When a step is done** the page says so, moves the focus there, and reads the list again; after a slot is removed it goes to the list of slots.

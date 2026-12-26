@@ -1,0 +1,94 @@
+// A dialog that asks once before a step of management (docs/spec/13-web-viewer/05-browsing.md §11):
+// what is about to happen, its button, and the refusal when there is one.
+
+import { type ReactNode, useState } from "react";
+import { WebError } from "../client.ts";
+import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { formatError } from "../pending-helpers.ts";
+import { Overlay } from "./Overlay.tsx";
+
+export function ActionDialog({
+  title,
+  confirm,
+  danger = false,
+  ready = true,
+  run,
+  refusal,
+  locale,
+  onClose,
+  onUnauthorized,
+  children,
+}: {
+  readonly title: string;
+  /** The button's words. */
+  readonly confirm: string;
+  /** What it does cannot be undone. */
+  readonly danger?: boolean;
+  /** Whether there is something to send. */
+  readonly ready?: boolean;
+  /** Sends it, and closes the dialog when it is done. */
+  readonly run: () => Promise<void>;
+  /** The words for a refusal the person can do something about; any other is shown as it came. */
+  readonly refusal?: (e: WebError) => string | undefined;
+  readonly locale: ViewerLocale;
+  readonly onClose: () => void;
+  readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
+  readonly children: ReactNode;
+}) {
+  const s = getStrings(locale);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Not while it is being sent: what came of it would not be seen.
+  const close = () => {
+    if (!sending) onClose();
+  };
+  const send = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      await run();
+    } catch (e) {
+      if (e instanceof WebError && e.status === 401) {
+        onUnauthorized(e.login, e.reason);
+        return;
+      }
+      setError((e instanceof WebError ? refusal?.(e) : undefined) ?? formatError(e));
+      setSending(false);
+    }
+  };
+  return (
+    <Overlay label={title} centered onEscape={close}>
+      <form
+        className="wv-modal"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready && !sending) void send();
+        }}
+      >
+        <div className="wv-drawer-head">
+          <h2>{title}</h2>
+        </div>
+        <div className="wv-drawer-body">
+          {children}
+          {error !== null && (
+            <div className="wv-banner wv-banner-bad" role="alert">
+              <span>{error}</span>
+            </div>
+          )}
+        </div>
+        <div className="wv-drawer-foot">
+          <button type="button" className="wv-btn" disabled={sending} onClick={close}>
+            {s.cancel}
+          </button>
+          <button
+            type="submit"
+            className={`wv-btn ${danger ? "wv-btn-danger-solid" : "wv-btn-primary"}`}
+            disabled={sending || !ready}
+          >
+            {sending ? s.manageSending : confirm}
+          </button>
+        </div>
+      </form>
+    </Overlay>
+  );
+}

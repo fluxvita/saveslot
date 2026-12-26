@@ -1,5 +1,6 @@
 // Slot detail page (`/slots/{slot_id}`) — lists the slot's tables (with localized display names)
-// and associated Artifacts. Read-only; never auto-refreshes; no whole-slot delete or export.
+// and associated Artifacts. Never auto-refreshes; an empty slot can be removed, and there is no
+// whole-slot delete or export.
 
 import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,6 +15,7 @@ import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
+import { ActionDialog } from "./ActionDialog.tsx";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
@@ -67,6 +69,7 @@ export function SlotDetailPage({
   const [artifactsError, setArtifactsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const slotGateRef = useRef<RequestGate | null>(null);
@@ -214,6 +217,16 @@ export function SlotDetailPage({
           )}
         </div>
         <div className="wv-detail-actions">
+          {/* Rows now: not empty for certain. None now: the service judges by the log. */}
+          {slot.counts?.rows === 0 && (
+            <button
+              type="button"
+              className="wv-btn wv-btn-sm wv-btn-danger"
+              onClick={() => setRemoving(true)}
+            >
+              {s.slotRemove}
+            </button>
+          )}
           <button
             type="button"
             className="wv-icon-btn"
@@ -390,6 +403,25 @@ export function SlotDetailPage({
           </>
         ) : null}
       </section>
+
+      {removing && (
+        <ActionDialog
+          title={s.slotRemove}
+          confirm={s.slotRemove}
+          danger
+          run={async () => {
+            await client.removeSlot(slot.slot_id);
+            onGoSlots();
+          }}
+          refusal={(e) => (e.reason === "slot_not_empty" ? s.slotRemoveNotEmpty : undefined)}
+          locale={locale}
+          onClose={() => setRemoving(false)}
+          onUnauthorized={onUnauthorized}
+        >
+          <p className="wv-hint-text">{s.slotRemoveAsk(slot.slot)}</p>
+          {artifactsTotal !== 0 && <p className="wv-hint-text">{s.slotRemoveArtifacts}</p>}
+        </ActionDialog>
+      )}
     </div>
   );
 }

@@ -42,6 +42,8 @@ const SYNC_AGENT: Actor = {
 export const MOCK_LEDGER_SLOT_ID: SlotId = `sl_${"3".repeat(16)}`;
 export const MOCK_HEALTH_SLOT_ID: SlotId = `sl_${"4".repeat(16)}`;
 export const MOCK_READING_SLOT_ID: SlotId = `sl_${"5".repeat(16)}`;
+/** An empty slot, which can be removed. */
+export const MOCK_SCRATCH_SLOT_ID: SlotId = `sl_${"6".repeat(16)}`;
 
 export const MOCK_TABLE_EXPENSES_ID: TableId = "t101";
 export const MOCK_TABLE_BUDGETS_ID: TableId = "t102";
@@ -476,6 +478,10 @@ export const MOCK_SLOTS: readonly MockSlotFixture[] = [
     readingTables,
     { rows: 14, pending: 0 },
   ),
+  summarizeSlot("scratch", MOCK_SCRATCH_SLOT_ID, 1, "Set up and never used.", [], {
+    rows: 0,
+    pending: 0,
+  }),
 ];
 
 export const MOCK_PENDING_1_ID: ItemId = `pi_${"1".repeat(16)}`;

@@ -2345,3 +2345,39 @@ textarea {
     visibility: visible;
   }
 }
+
+/* Management: a connection's buttons, the slots it keeps, and what was done */
+.wv-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.wv-slot-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ssui-glass-border);
+  border-radius: 8px;
+}
+
+.wv-slot-choices legend {
+  padding: 0 4px;
+  font-size: 12.5px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-told {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ssui-ink-2);
+}
+
+.wv-told:empty {
+  position: absolute;
+}
