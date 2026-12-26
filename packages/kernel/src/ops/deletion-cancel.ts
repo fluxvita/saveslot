@@ -565,23 +565,35 @@ function lastOnRow(
 
 /**
  * The row as the log last gave it, where its items in effect are not those of `replayed`, the
- * replay with the pending deletions: an earlier version confirmed one of them by the rules it had.
+ * replay with the pending deletions (`events`: with every block, those listed too): an earlier version confirmed one of them by the rules it had.
  * What the cancellation changes is then told from what is stored, or applying it is refused.
  * Undefined too for a row this reading does not take (an item a deletion refreshed or opened, a
  * restatement of one): the replay stands, as it does for a row this version recorded.
  */
-async function storedOtherwise(
-  tx: ReadTx,
+function storedOtherwise(
   ctx: RowContext,
   id: string,
   events: readonly StoredEvent[],
   prior: PriorLog,
   replayed: RowState,
-): Promise<RowState | undefined> {
-  const until = new Set(events.map((e) => e.header.seq as number));
-  const own = (await rowEvents(tx, ctx.table, id, { ownOpsOnly: true })).filter((e) =>
-    until.has(e.header.seq as number),
+): RowState | undefined {
+  // The blocks the deletions of `prior` list are not read, as at the time `prior` is of: a deletion
+  // confirmed since (`leftInNoItem` looks back) hides none.
+  const cancelled = new Set(
+    prior.deletions.filter((x) => x.state === "cancelled").map((x) => x.seq),
   );
+  const listed = new Set<string>();
+  for (const e of prior.events) {
+    if (cancelled.has(e.header.seq as Seq) || !Array.isArray(e.blocks["positions"])) continue;
+    for (const x of e.blocks["positions"] as { seq: unknown; path: unknown }[])
+      listed.add(`${x.seq} ${x.path}`);
+  }
+  const own = events.map((e) => ({
+    header: e.header,
+    blocks: Object.fromEntries(
+      Object.entries(e.blocks).filter(([path]) => !listed.has(`${e.header.seq} ${path}`)),
+    ),
+  }));
   let given: ReturnType<typeof recordsAsGiven>;
   try {
     given = recordsAsGiven(ctx, id, own, prior);
@@ -673,7 +685,7 @@ async function rowCancellation(
         effectiveSince: () => 0,
       },
       replayOthers,
-      await storedOtherwise(tx, ctx, id, events, prior, before),
+      storedOtherwise(ctx, id, events, prior, before),
     );
   } catch (e) {
     if (e instanceof JudgeError && e.reason === "not_implemented") {
