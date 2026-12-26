@@ -21,7 +21,7 @@
 // does not read (year 0 or 10000 UTC, which a `zoned_datetime` of year 1 or 9999 with a large offset
 // reaches), so the stored instant would depend on the host.
 
-import { CoreError, isObject, type TableDocument } from "./model.ts";
+import { CoreError, isObject, ownValue, type TableDocument } from "./model.ts";
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DATE_TIME =
@@ -37,7 +37,7 @@ export function eventTime(
   if (table.time.type !== "event" || typeof table.time.field !== "string") return null;
   const name = table.time.field;
   const field = table.fields.find((f) => f.name === name);
-  const value = data[name];
+  const value = ownValue(data, name);
   if (!field || typeof value !== "string") return null;
   const ms =
     field.type === "date"

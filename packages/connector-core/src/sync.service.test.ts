@@ -1698,3 +1698,85 @@ describe("a table unsubscribed, then subscribed again into the same target", () 
     expect(await minutesOf(`${slot}.sleep`)).toEqual({});
   });
 });
+
+describe("a field named after a member every object inherits (#1737)", () => {
+  /** A source whose table has an optional field called `field`, and two records: one with it. */
+  async function named(field: string) {
+    const { token, connection } = await core.connect({
+      account: "acc_ada",
+      source: "named-app",
+      installation: "inst_named",
+      label: "Named",
+    });
+    const made = await call(core, "POST", "/v1/drafts", {
+      token,
+      body: layoutDocument("health", [
+        {
+          name: "sleep",
+          kind: "base",
+          description: "Entries",
+          time: { type: "none" },
+          fields: [
+            { name: "record_id", type: "text", required: true, description: "ID" },
+            { name: "other", type: "text", description: "Another value" },
+            { name: field, type: "text", description: "Who built it" },
+          ],
+          external_key: ["record_id"],
+        },
+      ]),
+    });
+    expect(made.status).toBe(200);
+    for (const [id, set] of [
+      ["without", { other: "n" }],
+      ["with", { [field]: "me" }],
+    ] as const) {
+      const r = await call(core, "POST", "/v1/writes", {
+        token,
+        body: {
+          ops: [{ intent: "update", table: "health.sleep", external_key: { record_id: id }, set }],
+        },
+      });
+      expect(r.status).toBe(200);
+    }
+    return connection.sourceAccount;
+  }
+  const taking = async (field: string, labels?: Record<string, string>) => {
+    const sourceAccount = await named(field);
+    const slot = await userSlot();
+    const sub = await core.subscribe({
+      account: "acc_ada",
+      sourceAccount,
+      sourceSlot: "health",
+      sourceTable: "sleep",
+      fields: [field],
+      targetSlot: slot,
+      connection: await issue(),
+      ...(labels === undefined ? {} : { labels: { fields: labels } }),
+    });
+    await core.idle();
+    return { slot, sub: (await core.subscriptions("acc_ada")).find((x) => x.id === sub.id) };
+  };
+
+  // `note` is the control: a field of an ordinary name.
+  it.each(["note", "constructor", "toString"])(
+    "%s: a record without the one field taken is not written, and not set aside",
+    async (field) => {
+      const { slot, sub } = await taking(field);
+      expect(errors).toEqual([]);
+      expect(sub).toMatchObject({ lastError: null, skipped: 0, behind: 0 });
+      expect(sent.map((w) => w.ops)).toEqual([1]);
+      expect((await rowsOf(`${slot}.sleep`)).map((r) => r.values["record_id"])).toEqual(["with"]);
+    },
+    T,
+  );
+
+  it.each(["note", "constructor", "toString"])(
+    "%s: a subscription with a label for another field is made",
+    async (field) => {
+      const { slot, sub } = await taking(field, { record_id: "Identifier" });
+      expect(sub).toMatchObject({ lastError: null, skipped: 0 });
+      expect((await rowsOf(`${slot}.sleep`)).map((r) => r.values[field])).toEqual(["me"]);
+    },
+    T,
+  );
+});
