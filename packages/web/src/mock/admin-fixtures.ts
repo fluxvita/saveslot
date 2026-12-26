@@ -100,4 +100,20 @@ export const MOCK_READS: readonly ReadRecord[] = [
     operation: "catalog",
     selfcheck: true,
   },
+  // Over two slots, so recorded under neither; one of the tables was dropped since.
+  {
+    read: `rd_${"6".repeat(16)}`,
+    at: "2026-11-14T08:00:00.000Z",
+    actor: DESKTOP,
+    operation: "sql",
+    rows: [
+      { target: { table: "ledger.expenses", row: `r_${"1".repeat(16)}` }, seq: 60 },
+      {
+        target: { table: "health.sleep", row: `r_${"3".repeat(16)}` },
+        seq: 61,
+        dropped_table: "t901",
+      },
+    ],
+    rows_total: 2,
+  },
 ];
