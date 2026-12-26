@@ -32,6 +32,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -239,8 +240,9 @@ async function draft2() {
 }
 
 /** Appends one operation as a migration writes its switch, and applies it. */
-const append = (events: unknown[]) =>
-  s.store.write(async (tx) => {
+const append = (events: unknown[]) => {
+  endsMayBeUnnamed("the switch's stretches are written by hand, on days no write stated");
+  return s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: "system" as never,
       now: now() as never,
@@ -249,6 +251,7 @@ const append = (events: unknown[]) =>
     await applyEvents(tx, eventsOf(op));
     return op;
   });
+};
 
 const MIGRATION = `m_${"7".repeat(16)}`;
 

@@ -25,6 +25,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { removalBlocksAsBefore } from "./testing/earlier-removal-blocks.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -174,7 +175,7 @@ async function otherFieldSameDay(old: boolean) {
     [upd(on, d.ops[0].ver, "2026-10-20", undefined, { title: "bval" })],
     "B from late october",
   );
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const p = await w(
       C,
@@ -223,7 +224,7 @@ async function coveredSameDay(old: boolean) {
     [upd(on, a.ops[0].ver, "2026-10-01", undefined, { title: "bval" })],
     "B from october",
   );
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const p = await w(
       C,
@@ -349,7 +350,7 @@ for (const old of [false, true])
         [upd(on, a.ops[0].ver, "2026-10-20", undefined, { title: "bval" })],
         "B from late october",
       );
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       try {
         const p = await w(
           C,

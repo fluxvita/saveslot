@@ -26,6 +26,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { removalBlocksAsBefore } from "./testing/earlier-removal-blocks.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -206,7 +207,7 @@ async function history(remover: "revoke" | "undo", old: boolean, after = false, 
     );
   const c = after || !cutting ? undefined : await cut(x.ops[0].ver);
   const ver = c?.ops[0].ver ?? x.ops[0].ver;
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const r =
       remover === "revoke"
@@ -412,7 +413,7 @@ async function conflict(old: boolean) {
     ],
     "C in early september",
   );
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const c = await w(
       A,
@@ -682,7 +683,7 @@ async function underUndone(old: boolean, twice = false): Promise<string> {
         "C again late october",
       )
     : c;
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const u = await w(A, [{ ...on, ver: c2.ops[0].ver, revert: { undo: b.seq } }], "A undoes B");
     expect(u.pending?.[0]?.id).toBeDefined();
@@ -842,7 +843,7 @@ async function undoOfRevoke(old: boolean) {
     "C, before the revoke",
   );
   expect(k.ops[0]?.fields?.title?.result ?? k.ops[0]?.result).not.toBe("applied");
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const u = await w(A, [{ ...on, revert: { undo: r.seq } }], "A undoes the user's revoke");
     expect(u.pending?.[0]?.id).toBeDefined();
@@ -960,7 +961,7 @@ async function byField(shape: "x1" | "x1b" | "x7", old: boolean) {
     ],
     "C for five days",
   );
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const u = await w(
       A,
@@ -1052,7 +1053,7 @@ async function scopeByField(old: boolean) {
     ],
   } as never)) as Any;
   const bv = b.ops.at(-1).ver as string;
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const u = await w(A, [{ ...on, ver: bv, revert: { undo: b.seq } }], "A undoes B");
     expect(u.pending?.[0]?.id).toBeDefined();
@@ -1142,7 +1143,7 @@ for (const old of [false, true])
         ],
         "B from october",
       );
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       try {
         const c = await w(
           C,
