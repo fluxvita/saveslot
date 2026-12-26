@@ -106,7 +106,7 @@
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
-| 5 | 版本 4，加上 0.7.0 开始读懂的：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7）；`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。0.7.0 只读，不写 |
+| 5 | 版本 4，加上 0.7.0 开始读懂的：在 Artifact 页面上做的写入，0.7.0 只读、不写：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7），`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
