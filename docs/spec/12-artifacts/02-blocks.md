@@ -56,7 +56,7 @@ The column types required:
 | Boolean (`highlight_column`) | `boolean` |
 | Value column (`polarity_column`, `tone_column`) | `text`, `enum` |
 
-Paired numeric columns (`target_column` and the numeric column it goes with, `current_column` and `target_column` of `goals`, `delta_column` and the numeric column it goes with) **must have the same unit**; when they differ, `binding_type_mismatch` is reported (with `columns`). No new detail codes are added for these.
+Paired numeric columns (`target_column` and the numeric column it goes with, `current_column` of `goals` and its `target_column` and `start_column`, `delta_column` and the numeric column it goes with) **must have the same unit**; when they differ, `binding_type_mismatch` is reported (with `columns`). No new detail codes are added for these.
 
 A column whose type is `unknown` can only be used for text display ([`01-spec-format.md`](01-spec-format.md) §6.1).
 
@@ -203,8 +203,10 @@ interface GoalsBlock extends DataBlockBase {
   label_column: string;
   current_column: string;               // a number; null shows "No record yet"
   target_column: string;                // a number; the unit must be the same as current_column's (§2), otherwise binding_type_mismatch
-  /** A value column, with values "up_good", "down_good" or "neutral", the same as stats.polarity: whether exceeding the target is good or not. When not given, always up_good; when the value is anything else (null included), treated as neutral: only progress is shown, without color. This is a value in the data; it is not checked at save time, and no detail code is added. */
+  /** A value column: which kind of goal the row is. Three values are those of stats.polarity, and say whether exceeding the target is good ("up_good"), bad ("down_good": the target is a ceiling, such as a budget) or neither ("neutral"); with "down_to" the target is a value to come down to, such as a weight or a debt. When not given, always up_good; when the value is anything else (null included), treated as neutral: only progress is shown, without color. This is a value in the data; it is not checked at save time, and no detail code is added. */
   polarity_column?: string;
+  /** A numeric column: the value at the time the goal was set, used only in "down_to" rows. The unit must be the same as current_column's, otherwise binding_type_mismatch. */
+  start_column?: string;
 }
 
 /** A calendar heat map. Series: one date column, one numeric column. Days with null and days with no row are both drawn as empty cells (what is missing is not filled in); 0 is drawn as the lightest cell. The range runs from the earliest date in the result to the latest, laid out by week. */
@@ -244,6 +246,19 @@ interface FunnelBlock extends DataBlockBase {
 }
 ```
 
+The progress of each row of `goals` is as in the table below. A row that is not in it has no progress: its current or target value is `null`, or it is an `up_good`, `neutral` or `down_good` row whose target is not above 0 and is not exceeded as a ceiling. For a row without progress, and where the table says that no bar is drawn, the empty track is not drawn either: an empty track reads as "no progress yet".
+
+| The goal of the row | Bar | Text of the progress |
+|---|---|---|
+| `up_good` or `neutral`, target above 0 | The current value as a share of the target, at most full | That share, which may be above 100% |
+| `down_good`, current value not above the target, target above 0 | The current value as a share of the target | That share |
+| `down_good`, current value above the target (a target of 0 included) | Full | How much it is over, such as "Over by ¥65"; not a share |
+| `down_to`, current value above the target | With a start, the part of the way that is done: (start − current) ÷ (start − target), and 0 when the current value is above the start; without one, not drawn | How much is left, such as "0.7 kg to go", without color |
+| `down_to`, current value not above the target | Full with a start; without one, not drawn | "Reached", in the color of an `up_good` goal that is met |
+
+- **With a start**: `start_column` is given, its value in this row is not `null`, and it is above the target.
+- **The amount over and the amount left** are the current value minus the target, computed as decimals and shown with the unit (§3). When the unit is `%`, they are given in percentage points, such as "Over by 5 percentage points", so that they are not read as a share of the target.
+
 ## 6. Candidate blocks
 
 The fields and bindings of `chips` (a group of tags), `sequence` (values in a time sequence) and `matrix` (a matrix) are not decided; they will be added additively.
@@ -261,10 +276,11 @@ The block catalog (MCP's `artifact_blocks`) gives Agents the following. They are
 - **Only the first N rows**: write `ORDER BY … LIMIT N` in the SQL, with one more column to settle the order when values can be equal, and say in the title that these are the first N. For an N above 100, set `max_rows` to no less than N (at most 500). Do not use `max_rows` as the N: when there are more rows than it, the block shows "Showing the first N only", and a reader takes the data to be incomplete. For the latest N of a timeline, write `ORDER BY <time column> DESC NULLS LAST LIMIT N`; they are still shown ascending.
 - **Numbers from several sources in one `stats`**: a `stats` binds one query, of one row. Write each number as a scalar subquery, for example `SELECT (SELECT count(*) FROM tasks) AS tasks, (SELECT sum(amount) FROM orders) AS sales`.
 - **Long time series**: beyond about 120 points (for example a year of daily data), group by week in the SQL before drawing; the renderer does not aggregate for you.
+- **Kinds of goals**: for what adds up from below and must not pass a ceiling (a budget, screen time in a day) use `down_good`; for what comes down from above to a value (a weight, a debt) use `down_to`, and give the value at the time the goal was set with `start_column`, which the bar needs.
 - **Ordering**: when sorting descending by a column that may be empty, write `NULLS LAST`, otherwise empty values come first (restricted SQL accepts this).
 - **Enumerations**: for text meant for people in legends and tables, use `CASE` in the SQL to turn enum values into display text; do not draw raw English enum values.
 - **Coloring is decided by the query**: to mark cells such as overspending, overdue or conflicting in a table, use `tone_column` to have the query compute the tone, whose only values are `good`, `warn` and `bad` (a `callout`'s `tone` has values of its own); the renderer does not guess from column names or text. Display text made with `CASE` is colored in the same way. Do not let color alone tell the state: color the column that names it (such as "Overdue"), and when a name or a number is colored, have another column give the state in words.
-- **Direction of a metric**: choose `stats.polarity` by the user's goal (for someone losing weight, weight is `down_good`); when unsure, use `neutral`.
+- **Direction of a metric**: choose `stats.polarity` by the user's goal (for someone losing weight, weight is `down_good`); when unsure, use `neutral`. It says which direction of change is good and has no `down_to`, which is for `goals` only.
 - **Funnels**: the number of a stage is how many have reached it, not how many are in it now; otherwise a later stage can have more than an earlier one. When only the current stage is recorded, count each stage as `n` in a CTE, with `CASE` giving the order of the stages as `ord`, and take `sum(n) OVER (ORDER BY ord DESC)` outside it; count those who dropped out in the first stage only, and say so in `note`.
 - **Text should not assume values**: sentences in `text` and `insight` must still read well when a value is 0 or `null`; do not write something like "{{q.n}} of them, follow up on these first", which does not hold at 0; when needed, put the judgement in the query, for example compute the phrase to show with `CASE`, and refer to it with `{{query.column}}`.
 - **Dynamic values in text**: `{{query.column}}` already carries its unit when shown; do not write it again in the body (write "Total {{q.total_min}}", not "Total {{q.total_min}} minutes").
