@@ -589,7 +589,7 @@ function replayIn(
       numberedRecord = { ...record, items } as OpRecord;
     }
     out.push(numberedRecord);
-    state = new RowState(table, [...state.records, numberedRecord]);
+    state = state.append(numberedRecord);
   };
   // Fields the same as their seen version with no evidence pointed at, a conflict resolution's K
   // still counts (`kOf`).
