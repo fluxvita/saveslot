@@ -22,6 +22,7 @@ import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { dispatchRecordTarget, formatRecordValue } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
+import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { MarksBadges } from "./MarksBadges.tsx";
@@ -524,6 +525,7 @@ export function RowDetailPage({
     }
   };
 
+  useViewerTitle(locale, notFound ? s.notFoundTitle : s.rowDetailHeading);
   if (loading && table === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
   }

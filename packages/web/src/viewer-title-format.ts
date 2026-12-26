@@ -7,16 +7,17 @@ export function viewerTitle(locale: ViewerLocale, name: string): string {
     .join(" · ");
 }
 
-// Detail pages own the title while mounted. Only their authorized response supplies a name.
+// Detail pages own the title while mounted. Only their authorized response supplies a name; a record
+// and a pending item are headed by an identifier, so theirs is the general one, or "Not found".
 export function routeTitle(locale: ViewerLocale, kind: ViewerRoute["kind"]): string | null {
   const s = getStrings(locale);
   return {
     slots: s.slotsHeading,
     slot: null,
     table: null,
-    row: s.rowDetailHeading,
+    row: null,
     pending_list: s.pendingHeading,
-    pending_item: s.pendingHeading,
+    pending_item: null,
     artifacts: s.listHeading,
     artifact: null,
     reads: s.readsHeading,
