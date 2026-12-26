@@ -17,6 +17,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./internal/local-home": {
+      "source": "./src/internal/local-home.ts",
+      "types": "./dist/internal/local-home.d.ts",
+      "default": "./dist/internal/local-home.js"
+    },
     "./testing": {
       "source": "./src/local-home.fixture.ts"
     }

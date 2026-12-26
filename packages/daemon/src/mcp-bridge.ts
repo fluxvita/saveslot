@@ -51,7 +51,8 @@
 //   fails ends the bridge (exit 1, `record_failed`).
 
 import type { Readable, Writable } from "node:stream";
-import { type HealthBody, MAX_BODY_BYTES } from "@fluxvita/saveslot-server";
+import type { HealthBody } from "@fluxvita/saveslot-server";
+import { MAX_BODY_BYTES } from "@fluxvita/saveslot-server/internal/limits";
 import {
   health,
   type LocalAnswer,

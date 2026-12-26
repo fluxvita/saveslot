@@ -17,6 +17,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./internal/lock": {
+      "source": "./src/internal/lock.ts",
+      "types": "./dist/internal/lock.d.ts",
+      "default": "./dist/internal/lock.js"
+    },
     "./testing": {
       "source": "./src/testing.fixture.ts"
     }

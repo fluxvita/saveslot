@@ -441,6 +441,16 @@ function run(
   return ok;
 }
 
+/** How many tools an answer to `tools/list` names; 0 when it is not one. */
+function toolsListed(out: string): number {
+  try {
+    const tools = (JSON.parse(out) as { result?: { tools?: unknown } }).result?.tools;
+    return Array.isArray(tools) ? tools.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function smoke(root: string, keep: boolean): Promise<number> {
   const problems = [...releaseProblems(root), ...publishedRangeProblems(root)];
   if (problems.length > 0) {
@@ -615,6 +625,37 @@ async function smoke(root: string, keep: boolean): Promise<number> {
       detail: `exit ${read.status}, ${lines.length - 1} skills${ok ? "" : `\n${read.stdout}${read.stderr}`}`,
     });
     if (!ok) return 1;
+    // `saveslot mcp` as a host runs it: it loads files the other commands do not (the `./internal/*`
+    // exports of the packages), which only an installation finds missing. The token is not printed.
+    {
+      const t0 = Date.now();
+      const connected = spawnSync(bin, ["connect", "shell", "--name", "smoke"], {
+        env: cmd,
+        encoding: "utf8",
+      });
+      const token = /slt_[A-Za-z0-9_-]{43}/.exec(connected.stdout ?? "")?.[0];
+      const mcp =
+        token === undefined
+          ? undefined
+          : spawnSync(bin, ["mcp"], {
+              env: { ...cmd, SAVESLOT_TOKEN: token },
+              encoding: "utf8",
+              input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n',
+              timeout: 60_000,
+            });
+      const tools = toolsListed(mcp?.stdout ?? "");
+      const answered = mcp?.status === 0 && tools > 0;
+      steps.push({
+        name: "saveslot mcp",
+        ok: answered,
+        seconds: (Date.now() - t0) / 1000,
+        detail:
+          mcp === undefined
+            ? `no token from saveslot connect (exit ${connected.status})`
+            : `exit ${mcp.status}, ${tools} tools${answered ? "" : `\n${mcp.stderr}`}`,
+      });
+      if (!answered) return 1;
+    }
     failed = false;
     return 0;
   } catch (e) {

@@ -10,7 +10,6 @@
 // its reason in the log as before: the cause stays, and the job would start it again every few
 // seconds.
 
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -18,14 +17,9 @@ import { ConfigInvalid, readConfig } from "./config.ts";
 import { rotatingLog } from "./log-file.ts";
 import { type EvalLinked, type RunServiceOptions, runService } from "./service.ts";
 import { TEXTS } from "./texts.ts";
+import { daemonVersion } from "./version.ts";
 
-/** This package's version: what `GET /health` reports and `saveslot start` compares. */
-export function daemonVersion(): string {
-  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  };
-  return pkg.version;
-}
+export { daemonVersion };
 
 /** What the foreground service runs with: the home's configuration; throws `ConfigInvalid`. */
 export async function foregroundOptions(

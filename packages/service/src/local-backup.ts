@@ -33,18 +33,14 @@ import {
   statfs,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { TenantRef, TenantStore } from "@fluxvita/saveslot-kernel";
-import { controlDir } from "./local-control-plane.ts";
+import { controlDir, upgradeBackupDir } from "./internal/local-home.ts";
+
+export { upgradeBackupDir };
 
 /** The record a backup keeps of the state it was made of. */
 export const BACKUP_RECORD = "backup.json";
-
-/** Where the backup before upgrading from format `from` goes: next to the home. */
-export const upgradeBackupDir = (home: string, from: number): string => {
-  const h = resolve(home);
-  return join(dirname(h), `${basename(h)}.format-${from}-backup`);
-};
 
 /** The ends a store gives before its upgrade (store-pglite `UpgradeAhead`). */
 export interface UpgradeMarks {
