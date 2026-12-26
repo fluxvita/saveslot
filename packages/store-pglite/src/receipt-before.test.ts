@@ -1,11 +1,13 @@
 // The stretches without a value a write filled (04-contract-types `ResolvedInterval.filled`), told
 // by the entity right before each op: the first receipt takes it from what the op was judged on,
 // a resend's rebuilds it from the log, and the two are the same. And a write reads the entity's
-// history once, not again for its receipt. Fictional data.
+// history once, not again for its receipt, and keeps no state for each op until then. Fictional
+// data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { queryObjects } from "node:v8";
 import {
   type AnchorStore,
   confirmDeletion,
@@ -16,6 +18,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { RowState } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -173,6 +176,31 @@ it("a write over what a pending deletion emptied: as the entity stands without i
   expect(filled(r)).toEqual([["2026-05-01", "2026-06-01"]]);
 });
 
+/** The store, `seen` told of each statement a write runs and of its rows. */
+const watching = (seen: (sql: string, rows: readonly Record<string, unknown>[]) => void) => {
+  const own = s.store.write.bind(s.store);
+  return new Proxy(s.store, {
+    get: (of, k) => {
+      if (k !== "write") return Reflect.get(of, k, of);
+      return (fn: Any) =>
+        own((tx) =>
+          fn(
+            new Proxy(tx, {
+              get: (t, q) => {
+                if (q !== "query") return Reflect.get(t, q, t);
+                return async (sql: string, params: Any) => {
+                  const r = await t.query<Record<string, unknown>>(sql, params);
+                  seen(sql, r.rows);
+                  return r;
+                };
+              },
+            }),
+          ),
+        );
+    },
+  });
+};
+
 it("a write reads each earlier write of the entity once", async () => {
   let { entity, ver } = await withGap();
   for (let i = 0; i < 3; i++) {
@@ -186,29 +214,11 @@ it("a write reads each earlier write of the entity once", async () => {
     ver = r.ops[0].ver ?? ver;
   }
   const read = new Map<string, number>();
-  const own = s.store.write.bind(s.store);
-  const store = new Proxy(s.store, {
-    get: (of, k) => {
-      if (k !== "write") return Reflect.get(of, k, of);
-      return (fn: Any) =>
-        own((tx) =>
-          fn(
-            new Proxy(tx, {
-              get: (t, q) => {
-                if (q !== "query") return Reflect.get(t, q, t);
-                return async (sql: string, params: Any) => {
-                  const r = await t.query<Record<string, unknown>>(sql, params);
-                  for (const x of r.rows) {
-                    if (x["path"] !== "target" || x["seq"] === undefined) continue;
-                    read.set(`${x["seq"]}`, (read.get(`${x["seq"]}`) ?? 0) + 1);
-                  }
-                  return r;
-                };
-              },
-            }),
-          ),
-        );
-    },
+  const store = watching((_, rows) => {
+    for (const x of rows) {
+      if (x["path"] !== "target" || x["seq"] === undefined) continue;
+      read.set(`${x["seq"]}`, (read.get(`${x["seq"]}`) ?? 0) + 1);
+    }
   });
   const r = (await write(store, ctx(), {
     sv: 1,
@@ -228,4 +238,37 @@ it("a write reads each earlier write of the entity once", async () => {
   const earlier = [...read].filter(([seq]) => Number(seq) < r.seq);
   expect(earlier).toHaveLength(5);
   expect(earlier.map(([, times]) => times)).toEqual([1, 1, 1, 1, 1]);
+});
+
+it("a request keeps no state of the entity for each of its ops until the receipt", async () => {
+  /** The states still held as the receipt of a request of `ops` ops on one entity begins. */
+  const held = async (ops: number): Promise<number> => {
+    const { entity, ver } = await withGap();
+    const counts: number[] = [];
+    const store = watching((sql) => {
+      // The receipt begins with the events of its operation. Counts what a full collection leaves.
+      if (/FROM log_events WHERE op = \$1/.test(sql)) {
+        counts.push(queryObjects(RowState, { format: "count" }));
+      }
+    });
+    const r = (await write(store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "june, day by day" }],
+      ops: Array.from({ length: ops }, (_, i) => ({
+        table: "plan",
+        intent: "update",
+        entity,
+        ver,
+        valid_from: new Date(Date.UTC(2026, 5, 1 + i)).toISOString().slice(0, 10),
+        set: { amount: `${i}` },
+      })),
+    } as Any)) as Any;
+    expect(r.ops).toHaveLength(ops);
+    expect(r.ops.at(-1).fields.amount[0].result).toBe("applied");
+    expect(counts).toHaveLength(1);
+    return counts[0] as number;
+  };
+  const few = await held(4);
+  expect(few).toBeGreaterThan(0);
+  expect(await held(40)).toBe(few);
 });
