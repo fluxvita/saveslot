@@ -4,7 +4,7 @@
  * isolated local SaveSlot stdio MCP server (no second MCP server is started).
  *
  * Overrides:
- *   SAVESLOT_VERSION=0.6.0 node verify.mjs
+ *   SAVESLOT_VERSION=0.6.1 node verify.mjs
  *   SAVESLOT_BIN=/path/to/saveslot/dist/bin.js node verify.mjs
  */
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const DEFAULT_VERSION = "0.6.0";
+const DEFAULT_VERSION = "0.6.1";
 const TASK = "invoice_example_verify";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA = JSON.parse(fs.readFileSync(path.join(__dirname, "schema.json"), "utf8"));
