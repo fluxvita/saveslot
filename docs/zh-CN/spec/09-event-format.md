@@ -1557,7 +1557,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
      两种情形里，那另一次删除之后也被撤回的，这个下标由它的撤回事件按本条重述为 `dropped`。
 
   原来的字段块被本次删除清掉、重放之后又有了新结果的搬运项，沿用原来的 `k` 重述。撤回事件同样按 1、2 两条，另加第 3、4 条。"存在"项或 `uncovered` 写回项被重述（含原样重述）时，`results` 里同时列出这一行或实体，状态类表另给 `results/<k>/existence`（上面「列哪些」）。
-- **重述覆盖的情形**：候选或待确认的项因删除而生效（给出生效后的 `status` 与 `valid`，可能是 `applied`，也可能是 `corroborated`）；因删除转为待确认（`awaiting`，新事项由随后的 `item.created` 给出，它的 `origin_event` 指向这条 `write.base`）；改值变佐证、佐证变改值；默认终点、`corrected_span`、只带起点的撤销的终点被重新解析；回退写回的项因"之前的状态"变了而变。
+- **重述覆盖的情形**：候选或待确认的项因删除而生效（给出生效后的 `status` 与 `valid`，可能是 `applied`，也可能是 `corroborated`）；因删除转为待确认（`awaiting`，新事项由随后的 `item.created` 给出，它的 `origin_event` 指向这条 `write.base`；表已去掉的没有这条事件，写入待确认而不在任何事项里）；改值变佐证、佐证变改值；默认终点、`corrected_span`、只带起点的撤销的终点被重新解析；回退写回的项因"之前的状态"变了而变。
 - **以最近一次为准**：一项贡献的判定结果以日志里最近一次给出它的事件为准。之后的 `undo`、冲突判据里"那次写入记下的区间"、对它的引用都按它；佐证端点按重述后的 `status` 与 `valid` 得出。
 - 它是数据块：指向的那一项被删除或再次被重述、`deps` 里任何一项被删除或被重述时，它列入那次删除的位置列表（§3.5）。撤回事件按第 4 条写的 `dropped` 没有 `deps`，只在它所指的（事件, 目标）自己被隐私删除时列入；§3.5 规则 1 为这类下标加的连带不列它。
 
@@ -1615,7 +1615,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `target` | 元 | `{"deletion": "pi_…", "origin": "request" \| "restore_cancel"}` |
 | `results/<k>/target`、`results/<k>/fields/<字段ID>/<j>`、`results/<k>/existence` | 元 / 数 | 与 `deletion.confirmed` 同形：撤回后受影响的行或实体的样子（按定义连同宽限期内的写入再算一次） |
 | `restated/<k>`、`recreated/<k>` | 数 / 元 | 与 `deletion.confirmed` 同形：撤回后各项贡献的判定结果与首次创建标记。因那次删除而生效、撤回后退回未生效状态的写入，在这里重述为 `candidate` 或 `awaiting`；被那次删除重述过的项，在这里按撤回后的状态再重述一次；只由被撤回的删除给出的下标，在这里重述为 `dropped`（「哪些项要重述」第 4 条） |
-| `restored_items` | 元 | 恢复为未决的事项 ID 列表 |
+| `restored_items` | 元 | 恢复为未决的事项 ID 列表；表已去掉的事项不在其中，仍是已取代 |
 | `kept_superseded/<k>` | 元 | 保持"已被取代"的事项：`{"item": "pi_…", "by_event": <seq>}` |
 | `kept_effective/<k>` | 元 | 因删除而生效、宽限期内已被别的写入当作基线而不退回的写入（只在撤回前它在这个目标上的各项全部生效时记；判定按（事件, 目标），`items` 只供回执，下标不参与判定）：`{"event": <seq>, "items": [{"field": …, "k": …}], "by_event": <以它为基线的那条 write.base 的 seq>}`（对"存在"的一项写成 `{"existence": <k>}`）。宽限期内以它为基线的写入有几次时，`by_event` 取第一次 |
 
