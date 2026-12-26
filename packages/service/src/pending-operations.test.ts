@@ -274,6 +274,19 @@ describe.each([
     expect(await b.ops.claim(USER, mine.id)).toBeUndefined();
     await expect(b.ops.begin(asked())).rejects.toEqual(refused("session_ended"));
   });
+
+  it("one executing as its session ended is voided, not waiting, once released; one that ends is as it ended", async () => {
+    const [back, done] = [await b.ops.begin(asked()), await b.ops.begin(asked())];
+    await b.ops.claim(USER, back.id);
+    await b.ops.claim(USER, done.id);
+    await b.end("s1");
+    expect(await b.ops.release(back.id)).toBe(true);
+    expect((await b.ops.get(USER, back.id))?.status).toBe("voided");
+    expect(await b.ops.waiting(USER)).toEqual([]);
+    expect(await b.ops.claim(USER, back.id)).toBeUndefined();
+    expect(await b.ops.settle(done.id, "executed")).toBe(true);
+    expect((await b.ops.get(USER, done.id))?.status).toBe("executed");
+  });
 });
 
 describe("in the control database only", () => {
@@ -361,6 +374,22 @@ describe("in the control database only", () => {
       await tx.query("DELETE FROM control_meta WHERE key LIKE 'web\\_%'");
     });
     expect(await revokeAllWebSessions(db)).toEqual({ sessions: 0, codes: 0, pending: 2 });
+  });
+
+  it("revoke-all while one is executing voids it once released", async () => {
+    const p = await b.ops.begin(asked());
+    await b.ops.claim(USER, p.id);
+    expect((await revokeAllWebSessions(db)).pending).toBe(0);
+    await b.ops.release(p.id);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("voided");
+  });
+
+  it("a session swept after its 12 hours is no sign-out: one released waits again", async () => {
+    const p = await b.ops.begin(asked());
+    await b.ops.claim(USER, p.id);
+    await db.write((tx) => tx.query("DELETE FROM web_sessions WHERE token_hash = 's1'"));
+    await b.ops.release(p.id);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("waiting");
   });
 
   it("the sweep keeps one for a day after it ended, or expired", async () => {

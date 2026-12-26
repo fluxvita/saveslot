@@ -98,7 +98,7 @@ export interface PendingOperations {
   settle(id: string, to: "executed" | "failed"): Promise<boolean>;
   /**
    * Back from executing to waiting, its time running on: nothing was done, and the same may be
-   * confirmed again (the tenant was not to be had).
+   * confirmed again (the tenant was not to be had). Voided if its web session has ended meanwhile.
    */
   release(id: string): Promise<boolean>;
   reject(user: UserId, id: string): Promise<PendingOperation | undefined>;
@@ -311,7 +311,11 @@ export class ControlPendingOperations implements PendingOperations {
   }
 
   release(id: string): Promise<boolean> {
-    return this.#fromExecuting(id, "state = 'waiting', started_at = NULL");
+    // Voided while it was executing (`VOID`): there is no waiting for it to go back to.
+    return this.#fromExecuting(
+      id,
+      `state = CASE WHEN ended_at IS NULL THEN 'waiting' ELSE 'voided' END, started_at = NULL`,
+    );
   }
 
   #select(where: string, params: string[]): Promise<PendingOperation[]> {
@@ -355,18 +359,29 @@ export class ControlPendingOperations implements PendingOperations {
 }
 
 /**
- * Those waiting that the web sessions `sessions` (their tokens' hashes) asked for, voided; how many.
- * In the transaction that deletes the sessions, after it has: see `begin`.
+ * What voiding does to a row. One waiting is voided. One executing goes on, as it cannot be stopped,
+ * and is marked by an `ended_at`, which one executing has not otherwise: `settle` writes over it,
+ * `release` voids it. The session's row being gone would not say so: one past its 12 hours is swept.
+ */
+const VOID = `state = CASE state WHEN 'waiting' THEN 'voided' ELSE state END, ended_at = ${DATABASE_NOW}`;
+
+/** Of the rows `VOID` changed, those it voided. */
+const voided = (rows: readonly { readonly state: Stored }[]): number =>
+  rows.filter((r) => r.state === "voided").length;
+
+/**
+ * Those waiting that the web sessions `sessions` (their tokens' hashes) asked for, voided; how many
+ * (one executing is, if it is released: `VOID`). In the transaction that deletes the sessions, after it has: see `begin`.
  */
 export async function voidPendingOf(tx: Tx, sessions: readonly string[]): Promise<number> {
   if (sessions.length === 0) return 0;
-  const r = await tx.query(
-    `UPDATE pending_operations SET state = 'voided', ended_at = ${DATABASE_NOW}
-       WHERE state = 'waiting'
-         AND web_session = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) RETURNING 1`,
+  const r = await tx.query<{ state: Stored }>(
+    `UPDATE pending_operations SET ${VOID}
+       WHERE state IN ('waiting', 'executing')
+         AND web_session = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) RETURNING state`,
     [JSON.stringify(sessions)],
   );
-  return r.rows.length;
+  return voided(r.rows);
 }
 
 /** Every one waiting, voided (`saveslot server web revoke-all`); how many. */
@@ -376,11 +391,10 @@ export async function voidAllPending(tx: Tx): Promise<number> {
     "SELECT to_regclass('pending_operations') IS NOT NULL AS there",
   );
   if (has.rows[0]?.there !== true) return 0;
-  const r = await tx.query(
-    `UPDATE pending_operations SET state = 'voided', ended_at = ${DATABASE_NOW}
-       WHERE state = 'waiting' RETURNING 1`,
+  const r = await tx.query<{ state: Stored }>(
+    `UPDATE pending_operations SET ${VOID} WHERE state IN ('waiting', 'executing') RETURNING state`,
   );
-  return r.rows.length;
+  return voided(r.rows);
 }
 
 // ---- memory (local mode) -------------------------------------------------------------------------

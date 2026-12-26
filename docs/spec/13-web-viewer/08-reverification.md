@@ -67,6 +67,7 @@ When a web session asks for an operation of the table in §2 that needs confirma
   - With the web session that asked for it: signing out, the platform's logout notice, the session being replaced ([`02-sessions.md`](02-sessions.md) §2.3). When a user finds something wrong with a page and signs out, what was recorded while it was injected does not stay in the command line's list for someone to approve by mistake.
   - `saveslot server web revoke-all`, run after the control database is restored from a backup, also voids every operation waiting ([`../06-cli.md`](../06-cli.md) 4.1): otherwise one carried out before the restore could be waiting again.
   - A web session reaching its 12 hours does not void what it asked for in server mode. In local mode an operation is voided whenever the short-lived token that asked for it is no longer good, its expiry included.
+  - One executing when it is voided is carried out all the same; one that has not begun and would go back to waiting (§3.3) becomes voided instead.
   - Disabling the account does not void them, but authentication refuses to carry them out all the same, and they expire in time.
 
 ### 3.3 States
@@ -81,7 +82,7 @@ When a web session asks for an operation of the table in §2 that needs confirma
 | Voided (`voided`) | §3.2 "Voiding" |
 | Expired (`expired`) | Not carried out within 10 minutes |
 
-Only a waiting one can become executing, rejected, voided or expired. One exception: when it is confirmed while the tenant cannot be taken into use (it is being closed or restored, say), the operation has not begun, and it goes back to waiting with its expiry unchanged, to be confirmed again; an error reported once the tenant is in use makes it failed, a temporary one included. One in a final state is kept for a day (in local mode, a day after its expiry) and then deleted.
+Only a waiting one can become executing, rejected, voided or expired. One exception: when it is confirmed while the tenant cannot be taken into use (it is being closed or restored, say), the operation has not begun, and it goes back to waiting with its expiry unchanged, to be confirmed again (one voided meanwhile becomes voided); an error reported once the tenant is in use makes it failed, a temporary one included. One in a final state is kept for a day (in local mode, a day after its expiry) and then deleted.
 
 Whenever one is executed, reports an error or is rejected, the service log gets a line `confirmation_resolved` ([`../02-architecture.md`](../02-architecture.md) §9 "Service log"), without the parameters; once the operation is deleted, that line is what it is traced by. One counted as failed only because 5 minutes have passed has no such line.
 
@@ -187,4 +188,5 @@ Local mode has no control database: pending operations are only in the service p
 - **A deployer's own front end**: it holds a user session, which in this version does the operations of §2 directly, and can approve what a web session asked for. When it is injected, the script can do as much as the user session.
 - **Using up the limit**: while a page is open, an injected script can keep the 10 places taken, and the person cannot ask for anything else from the page; `saveslot approve --reject-all` clears them, and so does signing out, which voids what the session asked for.
 - **Tricking someone into approving a device code**: an injected page can start a device code login of its own and lead the person to approve it on the device verification page, which gives it a user session of the command line's kind to approve with. The page says which client it is and that it asks for a command line login with full rights; the person is what stops it.
+- **Renaming first, then widening**: renaming a connection needs no confirmation. An injected page can give a connection a name the person trusts, then ask to widen it, and the command line shows the new name. The connection's ID is beside it, for the person to compare.
 - **The person does not read the parameters**: the command line can write them out and mark what was written elsewhere as names; it cannot stop someone who answers `y` without reading.
