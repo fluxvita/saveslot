@@ -7,7 +7,13 @@ import {
   SLOT_DOCUMENT_GUIDE,
   SLOT_DOCUMENT_ID,
 } from "@fluxvita/saveslot-contract";
-import { compileNewSlot, loadRsql } from "@fluxvita/saveslot-kernel";
+import {
+  compileChange,
+  compileNewSlot,
+  DEFAULT_SLOT_POLICY,
+  filledDocument,
+  loadRsql,
+} from "@fluxvita/saveslot-kernel";
 import { officialCatalog, skillFiles } from "@fluxvita/saveslot-skills";
 import { beforeAll, describe, expect, it } from "vitest";
 import { readSkillsWith, releasedSkill, skills } from "./skills.ts";
@@ -291,8 +297,8 @@ describe("every key the built-in guide names compiles (05 §9.1)", () => {
     return out;
   }
 
-  it("a document with each of them compiles as a new slot", () => {
-    const result = compileNewSlot({
+  const compiledNew = () =>
+    compileNewSlot({
       document: DOC,
       slotId: `sl_${"4".repeat(16)}`,
       nextTableNumber: 1,
@@ -309,13 +315,50 @@ describe("every key the built-in guide names compiles (05 §9.1)", () => {
         ],
       ]),
     } as never);
+
+  /** A change of the slot above as slot_change takes it: its `base_version`, one listed table,
+   * a field left out and named in `drop_fields`. */
+  function change(): Record<string, unknown> {
+    const v1 = compiledNew();
+    if (!v1.ok) throw new Error(JSON.stringify(v1.error));
+    const doc = filledDocument(DOC as never, v1.compiled) as { tables: Record<string, unknown>[] };
+    const meals = doc.tables.find((t) => t["name"] === "meals") as {
+      fields: { name: string }[];
+    } & Record<string, unknown>;
+    meals.fields = meals.fields.filter((f) => f.name !== "ok");
+    meals["drop_fields"] = ["ok"];
+    return { ...doc, tables: [meals] };
+  }
+
+  it("a document with each of them compiles as a new slot", () => {
+    const result = compiledNew();
     expect(result.ok ? [] : result.error).toEqual([]);
   });
 
+  it("a change with the keys only a change takes compiles as a change of that slot", () => {
+    const v1 = compiledNew();
+    if (!v1.ok) throw new Error(JSON.stringify(v1.error));
+    const result = compileChange({
+      document: change(),
+      current: v1.compiled,
+      existingSlotNames: ["diet"],
+      nextTableNumber: 8,
+      autoApply: DEFAULT_SLOT_POLICY.auto_apply,
+      unused: () => false,
+      neverWritten: () => true,
+      targetVersion: v1.compiled.sv + 1,
+      formerNames: { tables: [], fields: new Map() },
+    });
+    expect(result.ok ? [] : result.error).toEqual([]);
+    expect(result.ok && result.changes.map((c) => c.change)).toContain("drop_field");
+  });
+
   it("each word in the guide's code spans is a key or a value of that document", () => {
-    // A key the guide teaches is in the document above, which compiles: the guide cannot teach a
-    // key that is refused. Add a new one to the document when the guide names it.
+    // A key the guide teaches is in one of the documents above, which compile: the guide cannot
+    // teach a key that is refused. Add a new one to a document when the guide names it.
     const known = words(DOC);
+    // And in the change above, the keys a new slot has no place for.
+    words(change(), known);
     for (const t of FIELD_TYPES) known.add(t);
     // Not keys: JSON literals, the `_` names may hold, SQL's `AS`, and the tools' `document`
     // parameter the document above is passed in.

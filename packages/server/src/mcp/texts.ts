@@ -399,9 +399,9 @@ export const TOOL_TEXTS = {
     description: TOOL_DESCRIPTIONS.slot_change,
     params: {
       document: [
-        "slot_definition's whole document, changed, IDs, `base_version` and `label`s kept: renames are known by ID. A field left out is no deletion (`field_unmatched`): list it in the table's `drop_fields`, a table in `drop_tables`.",
+        "slot_definition's, changed: the slot level whole; `tables` only those to add or change, each whole, IDs and `label`s kept: what is left out is removed, a field refused: drop it in `drop_fields`, a table in `drop_tables`. Other tables stay.",
         {
-          text: 'A linked table: `name`, `description`, `aliases`?, `link: {provider, target}` (from channel_tables, tags removed), no `time` or `fields`; `"refresh": true` in `link` takes its source\'s newer structure.',
+          text: 'A linked table: `name`, `description`, `aliases`?, `link: {provider, target}` (from channel_tables, tags removed), no `time`, `fields`; `"refresh": true` in `link` takes the newer structure.',
           needs: "channel_tables",
         },
         `Otherwise as skill_read \`id: "${SLOT_DOCUMENT_ID}"\` gives it.`,
