@@ -299,10 +299,10 @@ When data is written on the page of an Artifact, the checks before the write, th
 
 ```ts
 writeFromPage<T>(store, ctx, {
-  prepare(tx, reader): Promise<
+  prepare(app, reader): Promise<
     | { answer: T; seq: OpNumber }            // this key was written before: answered from the record, the kernel writes nothing
     | { params; origin; given? }>             // what to write
-  close(tx, receipt): Promise<T>              // writes the record of the action, returns the caller's result
+  close(app, receipt): Promise<T>             // writes the record of the action, returns the caller's result
   limit_ms: number
 }): Promise<T>
 ```
@@ -344,7 +344,9 @@ An error in any step rolls all of it back; nothing is retried and no error is sw
 - **Who can call it**: only the one module of the service layer that runs and undoes actions of a page. It is exported from the subpath `@fluxvita/saveslot-kernel/page-write`, not from the package's main entry. The dependency check holds two rules: no other module can import it; the kernel's main entry and the entry file of `ops` cannot re-export it. Each rule has a sample that breaks it on purpose, and a test asserts that the check reports it, so that a rule cannot be written and match nothing.
 - **The dependency check covers this repository only.** The kernel package is published on npm, and another program can import the subpath; like the rest of the kernel package's interface it is internal, with no promise of compatibility. A program that can import it can already open the storage directly, so this grants nothing more.
 - **`prepare` and `close` must not call the store's `read`, `write` or `recordReads`**, and so no operation that opens a transaction of its own: each store has one write queue, and they would wait for each other forever, on both backends.
-- **`close` writes only the tables of the application-layer storage.** It does not read or write the kernel's tables, call the kernel's operations or change the receipt. The kernel does not know the application-layer role and only hands the transaction to the service layer, which exchanges it for a handle good only for the application-layer storage; the handle is void once the function returns. In a deployment with the second isolation, the application-layer role has no privilege on the kernel's tables; without it, the module boundary and the tests hold this.
+- **`close` writes only the tables of the application-layer storage.** It does not read or write the kernel's tables, call the kernel's operations or change the receipt. The kernel does not know the application-layer role and only hands the transaction to the service layer; how is in the next two items. In a deployment with the second isolation, the application-layer role has no privilege on the kernel's tables; without it, the module boundary and the tests hold this.
+- **The transaction itself is out of reach, by type**: the `app` the two functions receive is a handle with no methods, so no statement can be run on it. Only the service layer's existing wrapper of the application-layer storage knows it, and exchanges it for a few ready functions: reading ones for preparing, writing ones only for closing. The handle is void once the function returns.
+- **Preparing is read-only, by the database**: a type does not stop a statement written wrongly, so before preparing the kernel sets a savepoint and `SET TRANSACTION READ ONLY`, and releases the savepoint when preparing ends, which makes the transaction writable again. In between, the database refuses every write, every table made and every attempt to switch back (SQLSTATE `25006`, `25001`); all of it is rolled back and the answer is `internal`. Both backends do the same.
 - **Nothing external is waited for**: there is no network and no file in the two functions, and the number of statements is fixed.
 
 **The time limit.** During the write transaction every other write of the tenant waits, so preparing and closing together are limited to `limit_ms` (1000 at first), not counting the wait for the tenant's lock or the kernel's write itself. It exists on PostgreSQL only: before each statement the time left is checked and set as `statement_timeout`, it is checked once more when each of the two functions ends, and the earlier setting is back before the kernel's write. When it runs out, all of it is rolled back and the answer is `unavailable` (`busy`). The local mode's database does not enforce a statement timeout; there it rests on the fixed statements and the limits on rows.
