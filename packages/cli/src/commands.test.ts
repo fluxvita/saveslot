@@ -376,6 +376,16 @@ describe("record write, undo, upsert: the tool's arguments, as the contract's wr
     expect(seen[0]?.headers["idempotency-key"]).toBe("k-1");
   });
 
+  it("a source_ref segment, which MCP does not take yet, goes on as the CLI takes it (07-scope-v1)", async () => {
+    writes();
+    const sourceRef = { kind: "source_ref", source: `s_${"1".repeat(16)}` };
+    const args = { ...ARGS, evidence: [sourceRef], op_evidence: [{ op: 0, ...sourceRef }] };
+    const r = await cli(["record", "write", "--args", JSON.stringify(args)], { token: true });
+    expect(r.code).toBe(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.body).toMatchObject({ evidence: [sourceRef] });
+  });
+
   it("--args -: the arguments from stdin; --json: the contract's receipt", async () => {
     writes();
     const r = await cli(["record", "write", "--args", "-", "--json"], {

@@ -330,7 +330,7 @@ export const TOOL_TEXTS = {
       premises: [
         "Other records in SaveSlot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'.",
       ],
-      idempotency_key: [...IDEMPOTENCY_KEY, "`replayed: true`: a repeat, nothing written."],
+      idempotency_key: [...IDEMPOTENCY_KEY, "A repeat gives the earlier receipt; nothing written."],
       task: TASK,
     },
   },

@@ -56,11 +56,29 @@ export interface WriteToolCall {
   readonly paramOf?: (path: string) => string;
 }
 
-/** The index of an evidence segment that carries `level`, if any (05 §2: not exposed). */
-function levelIn(evidence: unknown): number | undefined {
+/** What the write tools do not take in an evidence segment (05 §2), as the path within the list: its `level`. */
+function notExposedIn(evidence: unknown): string | undefined {
   if (!Array.isArray(evidence)) return undefined;
-  const i = evidence.findIndex((e) => e !== null && typeof e === "object" && "level" in e);
-  return i < 0 ? undefined : i;
+  for (const [i, e] of evidence.entries()) {
+    if (e !== null && typeof e === "object" && "level" in e) return `${i}/level`;
+  }
+  return undefined;
+}
+
+/**
+ * A segment of kind `source_ref` in `evidence` or `op_evidence`, as its path: MCP does not take
+ * it yet, while HTTP and the CLI do (07-scope-v1), so only the MCP tools refuse it.
+ */
+export function sourceRefIn(args: Args): string | undefined {
+  for (const list of ["op_evidence", "evidence"] as const) {
+    const xs = args[list];
+    if (!Array.isArray(xs)) continue;
+    for (const [i, e] of xs.entries()) {
+      if (e !== null && typeof e === "object" && (e as { kind?: unknown }).kind === "source_ref")
+        return `${list}/${i}/kind`;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -74,10 +92,10 @@ export const SEGMENT_KEYS: Readonly<Record<string, readonly string[]>> = {
   file_ref: ["kind", "name", "mime", "size", "sha256", "origin", "excerpt", "stated_at"],
 };
 
-/** `evidence` with a segment's `level`: refused (05 §2), at the top of the arguments. */
+/** `evidence` with a segment's `level`: refused (05 §2), at the top. */
 export const refuseLevel = (args: Args): string | undefined => {
-  const at = levelIn(args["evidence"]);
-  return at !== undefined ? `evidence/${at}/level` : undefined;
+  const at = notExposedIn(args["evidence"]);
+  return at !== undefined ? `evidence/${at}` : undefined;
 };
 
 /**
@@ -89,24 +107,30 @@ const exposedAcknowledge = (v: unknown): boolean =>
 
 /**
  * What record_write does not take in an op: `acknowledge` other than `["discard_unseen"]` (05 §2),
- * `revert` (record_undo's), `premises` (at the top: 05 §2), an evidence segment's `level`. The
- * rest goes to the operation, which checks it.
+ * `revert` (record_undo's), `premises` and `evidence` (each at the top, `evidence` of an op's own
+ * as `op_evidence`: 05 §2). In a segment at the top, its `level`. The rest goes to the operation,
+ * which checks it.
  */
 export function refuseInOps(list: "ops", withheld: readonly string[]) {
   return (args: Args): string | undefined => {
     const xs = Array.isArray(args[list]) ? (args[list] as unknown[]) : [];
+    // An op given its own segments in op_evidence as well as in the op: `mutually_exclusive`
+    // (writeOf, 05 §2), not a key the tool does not take.
+    const named = new Set(
+      (Array.isArray(args["op_evidence"]) ? (args["op_evidence"] as unknown[]) : []).map((e) =>
+        e !== null && typeof e === "object" ? (e as { op?: unknown }).op : undefined,
+      ),
+    );
     for (const [i, x] of xs.entries()) {
       if (x === null || typeof x !== "object") continue;
-      const k = withheld.find((w) => w in x);
+      const k = withheld.find((w) => w in x && !(w === "evidence" && named.has(i)));
       if (k !== undefined) return `${list}/${i}/${k}`;
       if ("acknowledge" in x && !exposedAcknowledge((x as { acknowledge: unknown }).acknowledge))
         return `${list}/${i}/acknowledge`;
-      const at = levelIn((x as { evidence?: unknown }).evidence);
-      if (at !== undefined) return `${list}/${i}/evidence/${at}/level`;
     }
-    // An op's own segments at the top (`op_evidence`): their `level` is not exposed either.
-    const own = levelIn(args["op_evidence"]);
-    if (own !== undefined) return `op_evidence/${own}/level`;
+    // An op's own segments at the top (`op_evidence`): as `evidence`'s.
+    const own = notExposedIn(args["op_evidence"]);
+    if (own !== undefined) return `op_evidence/${own}`;
     return refuseLevel(args);
   };
 }
@@ -293,6 +317,13 @@ function premisesOf(args: Args): WriteToolCall {
       throw invalid("a premise is an object", { reason: "malformed", param: `premises/${k}` });
     }
     const { op, clear, valid_from, valid_to, ...premise } = p as Record<string, unknown>;
+    // Its business time is `valid_from` / `valid_to` here (05 §2), not the contract's interval.
+    if ("valid_during" in premise) {
+      throw invalid("a premise's business time is valid_from and valid_to", {
+        reason: "malformed",
+        param: `premises/${k}/valid_during`,
+      });
+    }
     if (typeof op !== "number" || !Number.isInteger(op) || op < 0 || op >= ops.length) {
       throw invalid("op is the index of an op of this request", {
         reason: "malformed",
@@ -309,7 +340,8 @@ function premisesOf(args: Args): WriteToolCall {
       cleared.add(op);
       continue;
     }
-    if (clear !== undefined && clear !== false) {
+    // Only `clear: true` (05 §2): a `clear: false` would read as a premise without one.
+    if (clear !== undefined) {
       throw invalid("clear is true or not given", {
         reason: "malformed",
         param: `premises/${k}/clear`,
@@ -431,7 +463,7 @@ export function upsertOf(args: Args): WriteToolCall {
 export const WRITE_TOOL_REFUSE: Readonly<
   Record<WriteToolName, (args: Args) => string | undefined>
 > = {
-  record_write: refuseInOps("ops", ["revert", "premises"]),
+  record_write: refuseInOps("ops", ["revert", "premises", "evidence"]),
   record_undo: refuseLevel,
   record_upsert: refuseInRecords,
 };

@@ -249,7 +249,8 @@ group("each tool's parameters are its operation's", () => {
       for (const [what, xs] of [
         ["fills", tool.fills ?? []],
         ["fixed", tool.fixed ?? []],
-        ["withheld", Object.keys(tool.withheld)],
+        // A path inside a parameter (`ops/*/evidence`) is checked where it is refused.
+        ["withheld", Object.keys(tool.withheld).filter((k) => !k.includes("/"))],
       ] as const) {
         expect({ [what]: xs.filter((p) => !contract.has(p)) }).toEqual({ [what]: [] });
       }
@@ -377,8 +378,9 @@ group("each tool's parameters are its operation's", () => {
     expect(of("slot_list", { level: "table" })).toBe("level");
     expect(of("deletion_preview", { sources: ["s_1"], confirm: "dc_x" })).toBe("confirm");
     expect(of("history_changes", { table: "t", since: "#1", mode: "changes" })).toBe("mode");
-    // An op's acknowledge, revert or premises; an evidence segment's level.
-    for (const k of ["acknowledge", "revert", "premises"]) {
+    // An op's acknowledge, revert, premises or evidence (an op's own is op_evidence); an evidence
+    // segment's level, or a source_ref segment (MCP does not take it yet: 07-scope-v1).
+    for (const k of ["acknowledge", "revert", "premises", "evidence"]) {
       expect(of("record_write", { ops: [{ table: "t" }, { table: "t", [k]: 1 }] })).toBe(
         `ops/1/${k}`,
       );
@@ -397,7 +399,22 @@ group("each tool's parameters are its operation's", () => {
     ).toBe("evidence/0/level");
     expect(
       of("record_write", { ops: [{ table: "t", evidence: [{ kind: "agent_note", level: "x" }] }] }),
-    ).toBe("ops/0/evidence/0/level");
+    ).toBe("ops/0/evidence");
+    expect(
+      of("record_write", {
+        ops: [{ table: "t" }],
+        op_evidence: [{ op: 0, kind: "agent_note", text: "x", level: "x" }],
+      }),
+    ).toBe("op_evidence/0/level");
+    const sourceRef = { kind: "source_ref", source: `s_${"1".repeat(16)}` };
+    expect(
+      of("record_write", { ops: [{ table: "t" }], op_evidence: [{ op: 0, ...sourceRef }] }),
+    ).toBe("op_evidence/0/kind");
+    for (const name of ["record_write", "record_undo", "record_upsert"] as const) {
+      expect(of(name, { evidence: [{ kind: "user_message", text: "x" }, sourceRef] }), name).toBe(
+        "evidence/1/kind",
+      );
+    }
     for (const name of ["record_undo", "record_upsert", "pending_resolve"] as const) {
       expect(of(name, { evidence: [{ kind: "user_message", text: "x", level: "x" }] }), name).toBe(
         "evidence/0/level",
@@ -509,6 +526,18 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
         ],
       }),
     ).toThrow(expect.objectContaining({ code: "invalid_argument" }));
+    // The contract's interval, or clear other than true: refused, named as sent.
+    for (const [p, param] of [
+      [
+        { op: 0, table: "t", row: r, valid_during: ["2026-11-01", null] },
+        "premises/0/valid_during",
+      ],
+      [{ op: 0, clear: false }, "premises/0/clear"],
+    ] as const) {
+      expect(() => to("record_write", { ops: [{ table: "t" }], premises: [p] }), param).toThrow(
+        expect.objectContaining({ detail: expect.objectContaining({ param }) }),
+      );
+    }
     // Without premises: as sent.
     const plain = { ops: [{ table: "t" }] };
     expect(to("record_write", plain)?.params).toBe(plain);
@@ -536,18 +565,15 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
   it("record_write: op_evidence goes into its op's evidence; nested evidence beside it is refused", () => {
     const said = { kind: "user_message", text: "lunch was 35" };
     const out = to("record_write", {
-      ops: [{ table: "t" }, { table: "t", evidence: [{ kind: "doc" }] }],
+      ops: [{ table: "t" }, { table: "t" }],
       op_evidence: [{ op: 0, ...said }],
     });
     expect(out?.params).toEqual({
-      ops: [
-        { table: "t", evidence: [said] },
-        { table: "t", evidence: [{ kind: "doc" }] },
-      ],
+      ops: [{ table: "t", evidence: [said] }, { table: "t" }],
     });
-    // An op given its own in op_evidence: named back as op_evidence; another op's as sent.
+    // An op given its own in op_evidence: named back as op_evidence.
     expect(out?.paramOf?.("ops/0/evidence/0/text")).toBe("op_evidence/0/text");
-    expect(out?.paramOf?.("ops/1/evidence/0/kind")).toBe("ops/1/evidence/0/kind");
+
     // Both for one op: refused, not overwritten.
     expect(() =>
       to("record_write", {
@@ -1583,6 +1609,15 @@ group("why a tool does not take a parameter, as an agent is told it (05 §2)", (
       "no next page over MCP: the text says there are more rows, to narrow or aggregate",
     );
     expect(withheldWhy(tool("record_sql"), "sql")).toBeUndefined();
+    // A path inside a list, by the tool's pattern: any index.
+    expect(withheldWhy(tool("record_write"), "ops/2/evidence")).toBe(
+      "an op's own evidence is op_evidence, at the top, each segment with its op",
+    );
+    for (const name of ["record_write", "record_undo", "record_upsert"] as const) {
+      expect(withheldWhy(tool(name), "evidence/1/kind"), name).toBe(
+        "a source_ref segment is not taken over MCP in this version",
+      );
+    }
     for (const why of WITHHELD_WHY) {
       expect(why).not.toMatch(/§|\(0[0-9]/);
       expect(why).not.toMatch(/[\r\n]|untrusted-data/);

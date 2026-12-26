@@ -49,6 +49,15 @@ describe("refusals as text: what the samples do not show", () => {
     expect(x).not.toContain("current ver");
   });
 
+  // record_write names a premise as it takes it, at the top (`premises/k`): the hint holds there.
+  it("a premise in another slot, named as record_write takes it", () => {
+    for (const param of ["premises/0/table", "ops/0/premises/0/table"]) {
+      expect(text({ code: "invalid_argument", reason: "cross_slot", param }), param).toContain(
+        "A premise can only rest on a table of the op's own slot",
+      );
+    }
+  });
+
   // A binding's columns (04-contract-types §9 `columns`): what the block can bind to instead.
   it("a block bound to a column its query does not give: the columns the query gives", () => {
     const x = text({

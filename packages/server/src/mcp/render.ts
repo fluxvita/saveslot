@@ -579,9 +579,10 @@ const WARNINGS = textsBy<Warning["code"]>({
     t`a local time the clock skips (a change of time) was taken later by the skipped length`,
   local_time_ambiguous: () =>
     t`a local time the clock shows twice (a change of time) was taken as the earlier`,
-  ver_fallback: () => t`no ver was given: the one you last read was used`,
-  sv_fallback: () => t`no sv was given: the one you last read was used`,
-  item_ver_fallback: () => t`no item_ver was given: the one you last read was used`,
+  // Said of several at once, whose origins may differ (04-contract-types §7 `FallbackOrigin`).
+  ver_fallback: () => t`no ver was given: the latest you had, read or written, was used`,
+  sv_fallback: () => t`no sv was given: the latest you had, read or written, was used`,
+  item_ver_fallback: () => t`no item_ver was given: the latest you had, read or written, was used`,
   renamed: () => t`a former name was used`,
   overwrote_corroborated: () => t`a value corroborated by other evidence was overwritten`,
   pending_deletion_on_target: () => t`the row has a deletion that can still be undone`,
@@ -590,7 +591,8 @@ const WARNINGS = textsBy<Warning["code"]>({
   evidence_unreferenced: () =>
     t`an evidence segment is cited by no op: stored as source data, but no value comes from it`,
   evidence_not_stored: () => t`evidence not stored: nothing it backs was recorded`,
-  premise_ver_fallback: () => t`a premise without ver: the one you last read was used`,
+  premise_ver_fallback: () =>
+    t`a premise without ver: the latest you had, read or written, was used`,
   premise_already_changed: () =>
     t`a premise had changed since you read it; the row carries "premise changed"`,
   external_key_skipped: () => t`some ops were skipped; each says why above`,
@@ -717,6 +719,19 @@ function warningDetail(w: R): Part[] | undefined {
   if (c === "item_ver_fallback") {
     return t`no item_ver was given; ${idOf(w["item_ver"])} was used, ${originOf(w)}`;
   }
+  // A premise's index is within its op's premises, as the CLI says it (render/reminders.ts).
+  if (c === "premise_ver_fallback" && w["ver"] !== undefined) {
+    return t`premise ${count(w["premise"])} has no ver; ${idOf(w["ver"])} was used, ${originOf(w)}`;
+  }
+  if (c === "premise_already_changed" && w["since"] !== undefined) {
+    return t`premise ${count(w["premise"])} had changed since it was read (${op(w["since"])}); the row carries "premise changed"`;
+  }
+  if (c === "overwrote_corroborated" && w["field"] !== undefined) {
+    const all = arr(w["sources"]);
+    const sources = all.slice(0, OPS_NAMED).map((x) => [idOf(x)]);
+    const more = all.length > OPS_NAMED ? t` and ${num(all.length - OPS_NAMED)} more` : [];
+    return t`${fieldOf(w["field"])} (${periodOf(w["valid"])}) was overwritten, though other source data backed it${sources.length > 0 ? t`: ${join(sources, t`, `)}${more}` : []}`;
+  }
   if (c === "clock_behind_log") {
     return t`this machine's clock is ${behindBy(w["behind_seconds"])} behind the log's end; the time recorded is the log's end`;
   }
@@ -742,8 +757,9 @@ function behindBy(x: unknown): Part[] {
 const CHANGED_NAMED = 10;
 
 /**
- * A notice (05 §4.3): `pending_items` and `schema_updated` as sentences; the codes this version
- * does not give are shown as written, inside the boundary. A schema_updated notice's slot and
+ * A notice (05 §4.3): `pending_items`, `schema_updated`, `deletion_overdue` and
+ * `migration_progress` as sentences; the codes this version does not give are shown as written,
+ * inside the boundary. A schema_updated notice's slot and
  * targets (`table` or `table.field`, 04-contract-types §7) stay inside the boundary.
  */
 function noticeLine(n: R, now: Date): Line {
@@ -758,6 +774,17 @@ function noticeLine(n: R, now: Date): Line {
       changed.length > CHANGED_NAMED ? t` and ${num(changed.length - CHANGED_NAMED)} more` : [];
     const what = changed.length > 0 ? t`; changed: ${join(named, t`, `)}${more}` : [];
     return t`Notice: the schema of ${untrusted(String(n["slot"] ?? ""))} was updated from v${count(n["from"])} to v${count(n["to"])}${what} (slot_describe shows it)`;
+  }
+  // A deletion due and not yet carried out (05 §4.3 `deletion_overdue`): its item.
+  if (n["code"] === "deletion_overdue" && n["item"] !== undefined) {
+    return t`Notice: a deletion in ${tableOf(n["slot"])} (${idOf(n["item"])}) is past its time and not carried out yet (pending_show ${idOf(n["item"])} shows it)`;
+  }
+  if (n["code"] === "migration_progress" && n["target_sv"] !== undefined) {
+    const where =
+      n["item"] !== undefined
+        ? t`pending_show ${idOf(n["item"])} shows it`
+        : t`pending_list shows its items`;
+    return t`Notice: ${tableOf(n["slot"])} is moving to schema v${count(n["target_sv"])}: ${count(n["done"])} of ${count(n["total"])} done (${where})`;
   }
   return t`Notice: ${untrusted(JSON.stringify(n))}`;
 }
@@ -5690,7 +5717,8 @@ function ownNext(error: R): Part[] | undefined {
     if (reason === "premise_self") {
       return t`A premise cannot rest on the op's own record: rest it on another record, or leave it out.`;
     }
-    if (reason === "cross_slot" && String(error["param"] ?? "").includes("/premises/")) {
+    // A premise's, named back as record_write takes it (`premises/k/table`), or in an op.
+    if (reason === "cross_slot" && /(^|\/)premises\//.test(String(error["param"] ?? ""))) {
       return t`A premise can only rest on a table of the op's own slot: leave this one out.`;
     }
     if (

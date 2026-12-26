@@ -19,6 +19,7 @@ import {
   nestsDeeperThan,
   refuseLevel,
   SOURCE_KINDS,
+  sourceRefIn,
   ToolArgumentError,
   WRITE_TOOL_CONTRACT,
   WRITE_TOOL_REFUSE,
@@ -207,9 +208,12 @@ function asContract<A extends unknown[], R>(f: (...a: A) => R): (...a: A) => R {
 }
 
 const during = asContract(contractDuring);
+/** Why a write tool refuses a `source_ref` segment (05 §2): this version's MCP does not take it. */
+const SOURCE_REF_LATER =
+  "a source_ref segment is not taken over MCP in this version (07-scope-v1 §7)";
 /** The write tools' conversion and refusals, from the contract package (06-cli §2). */
 const writeTool = (n: WriteToolName) => ({
-  refuse: WRITE_TOOL_REFUSE[n],
+  refuse: (args: Args) => WRITE_TOOL_REFUSE[n](args) ?? sourceRefIn(args),
   toContract: asContract(WRITE_TOOL_CONTRACT[n]),
 });
 
@@ -241,7 +245,8 @@ const WRITE_OP: JsonSchema = objectOf(
     evidence_by_field: obj,
     acknowledge: { type: "array", items: { type: "string", enum: ["discard_unseen"] } },
   },
-  ["table"],
+  // record_write has no default intent (an op without one is refused), so it is required.
+  ["intent", "table"],
 );
 
 /**
@@ -802,7 +807,13 @@ export const TOOLS: readonly Tool[] = [
     },
     // `premises` goes into the ops (05 §2).
     fills: ["ops"],
-    withheld: { mode: "jobs are not in this version (04-contract-types §0.2)" },
+    withheld: {
+      mode: "jobs are not in this version (04-contract-types §0.2)",
+      "ops/*/evidence":
+        "an op's own evidence is op_evidence, at the top, each segment with its op (05 §2)",
+      "evidence/*/kind": SOURCE_REF_LATER,
+      "op_evidence/*/kind": SOURCE_REF_LATER,
+    },
     ...writeTool("record_write"),
     annotations: changes,
     examples: [
@@ -834,6 +845,7 @@ export const TOOLS: readonly Tool[] = [
     fills: ["ops"],
     withheld: {
       sv: "an undo names no field: the version its write was in is the one undone (05 §2)",
+      "evidence/*/kind": SOURCE_REF_LATER,
     },
     ...writeTool("record_undo"),
     annotations: changes,
@@ -858,7 +870,7 @@ export const TOOLS: readonly Tool[] = [
       task: { schema: str, text: p("record_upsert", "task") },
     },
     fills: ["ops"],
-    withheld: {},
+    withheld: { "evidence/*/kind": SOURCE_REF_LATER },
     ...writeTool("record_upsert"),
     annotations: changes,
     examples: [
@@ -1299,7 +1311,9 @@ const SPEC_REF = /\s*\([0-9]{2}[^()]*§[^()]*\)/g;
 
 /** Why a tool does not take a parameter, as an agent is told it: the text without spec references. */
 export function withheldWhy(tool: Pick<Tool, "withheld">, param: string): string | undefined {
-  const why = Object.hasOwn(tool.withheld, param) ? tool.withheld[param] : undefined;
+  // A path inside a list (`ops/0/evidence`) as the tool lists it, each index a `*`.
+  const key = param.replace(/\/\d+(?=\/|$)/g, "/*");
+  const why = Object.hasOwn(tool.withheld, key) ? tool.withheld[key] : undefined;
   return why?.replace(SPEC_REF, "");
 }
 
