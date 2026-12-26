@@ -1,8 +1,8 @@
-# saveslot · 事件格式 v1
+# SaveSlot · 事件格式 v1
 
 [English](../../spec/09-event-format.md) · 简体中文
 
-> 日志里每种事件的字段级定义。实现 `log` 与 `apply` 以本文为准；它也是导出文件的格式说明：不依赖 saveslot 的代码，只凭本文应当能读懂一份导出的日志。
+> 日志里每种事件的字段级定义。实现 `log` 与 `apply` 以本文为准；它也是导出文件的格式说明：不依赖 SaveSlot 的代码，只凭本文应当能读懂一份导出的日志。
 > 规则本身（什么时候产生哪种事件、判定怎么做）在 [`03-data-model/`](03-data-model/README.md)；分层与不变量在 [`02-architecture.md`](02-architecture.md)。本文只定义"事件里写什么、怎么写"。
 > **冻结规则**：本文自第一次对外发布起冻结，此后只增不改（§1.6）；冻结之前开发过程中产生的日志不承诺兼容（[`07-scope-v1.md`](07-scope-v1.md)「事件格式的冻结点」）。之后新出现的待定项登记在 [`08-open-questions.md`](08-open-questions.md)。
 
@@ -27,7 +27,7 @@
 | 事件头、内容块 | JSON，按 **RFC 8785（JCS）** 序列化为 UTF-8 字节。JCS 字节是权威形式；存储里拆出的索引列只是索引，`verify` 核对它们与权威形式一致 |
 | 缺省字段 | 不编码。没有值的可选字段不出现在对象里，不写 `null`。新增可选字段因此不改变旧事件的字节 |
 | 整数 | `seq`、下标、版本号、计数用 JSON 数字，取值范围 0 至 2^53 − 1 |
-| 十进制数 | **一律写成字符串**（`"45"`、`"5.5"`），不用 JSON 数字。金额、数量、`decimal` 字段、`min` / `max` 都是。由 saveslot 求出或换算后的值用**规范形** `-?(0\|[1-9][0-9]*)(\.[0-9]*[1-9])?`：不带指数与正号，整数部分无前导零，小数部分无尾随零，零写 `"0"`（没有 `-0`），按 `scale` 舍入之后再写成这个形状。同值的两个数因此只有一种字节。调用方交来的原始值不规范化（§1.3） |
+| 十进制数 | **一律写成字符串**（`"45"`、`"5.5"`），不用 JSON 数字。金额、数量、`decimal` 字段、`min` / `max` 都是。由 SaveSlot 求出或换算后的值用**规范形** `-?(0\|[1-9][0-9]*)(\.[0-9]*[1-9])?`：不带指数与正号，整数部分无前导零，小数部分无尾随零，零写 `"0"`（没有 `-0`），按 `scale` 舍入之后再写成这个形状。同值的两个数因此只有一种字节。调用方交来的原始值不规范化（§1.3） |
 | 时刻 | 字符串，UTC，固定毫秒精度：`2026-11-10T04:41:07.123Z` |
 | 日期 | 字符串 `YYYY-MM-DD` |
 | 业务时间区间 | 对象 `{"from": <点>, "to": <点>}`，左闭右开；缺省的一端是开口：`to` 缺省表示一直延续，`from` 缺省表示起点开口，两端都缺省的 `{}` 是整段时间。起点开口与整段时间只出现在"存在"上——贡献的解析区间（§5.7 `span/existence/…`）、"存在"的事项条目（§5.8 `current/<k>` 等），例如回掉一次整体撤销的写回项，或整段时间上的写回被别的项切开时——以及 `scope_valid` 的第一段里（只有第一段可以缺省 `from`，整段时间写成 `[{}]`）。字段的区间与调用方给的区间总有 `from`。点的写法随表的粒度：`date` 粒度用日期，`instant` 粒度用时刻 |
@@ -55,7 +55,7 @@
 
 ### 1.4 标识
 
-事件里的标识都是不透明字符串，由 saveslot 分配，不含可读名称。
+事件里的标识都是不透明字符串，由 SaveSlot 分配，不含可读名称。
 
 | 标识 | 形状 | 说明 |
 |---|---|---|
@@ -156,7 +156,7 @@
 
 一个值能不能放进事件头，按下面的顺序判断，任何一条不满足就只能放内容块：
 
-1. 它是 saveslot 分配的不透明标识、固定枚举、序号、版本号、或记录时刻之一。
+1. 它是 SaveSlot 分配的不透明标识、固定枚举、序号、版本号、或记录时刻之一。
 2. 把这个租户的全部用户输入（原话、字段值、名称、调用方自报的标识、调用方给的时间）换成别的，它不变。
 3. 它不是任何内容的哈希、校验和、长度或计数。
 
@@ -546,7 +546,7 @@
 
 **版本**：`saveslot.artifact` 是 0.4 之后加的枚举值（§1.6）。`scopes` 含它的 `principal.registered` 写 `v` = 2，不含的照旧写 `v` = 1；`scopes` 含它的 `principal.scope_changed` 写 `v` = 3，不含的照旧写 `v` = 2（它照记全量的 `scopes`）。块的形状不变，原有的 `v` 照旧可读。这两个新的 `v` 都属于事件格式版本 3（§1.7）。不认识它们的内核按 §1.6 停下，报「版本不认识」，而不是不认识这个 scope 时把它当作不合法的事件。
 
-`slots` 是这个连接实例的 **slot 范围**：slot ID 的数组，按 ID 升序、不重复、不为空。**缺省 = 全部**，含之后新建的 slot（缺省字段不编码，不限定范围的登记事件里没有这个键）。同一组 `scopes` 对范围内的每个 slot 一样。它只含 saveslot 分配的不透明 ID，与 `scopes` 同放在元数据块里；主体事件是租户级事件，事件头没有 `slot`，范围也不进事件头。`scopes` 签发后不能改；范围之后可以由 `principal.scope_changed` 改。服务层按 `principals` 里记下的范围构造调用上下文的可见范围，控制面不另存一份。
+`slots` 是这个连接实例的 **slot 范围**：slot ID 的数组，按 ID 升序、不重复、不为空。**缺省 = 全部**，含之后新建的 slot（缺省字段不编码，不限定范围的登记事件里没有这个键）。同一组 `scopes` 对范围内的每个 slot 一样。它只含 SaveSlot 分配的不透明 ID，与 `scopes` 同放在元数据块里；主体事件是租户级事件，事件头没有 `slot`，范围也不进事件头。`scopes` 签发后不能改；范围之后可以由 `principal.scope_changed` 改。服务层按 `principals` 里记下的范围构造调用上下文的可见范围，控制面不另存一份。
 
 #### `principal.renamed`
 
@@ -855,7 +855,7 @@
 | 键 | 含义 |
 |---|---|
 | `table` | 表 ID |
-| `row` / `entity` | 目标行或实体。新增时是 saveslot 刚分配的 ID；按来源键定位时是定位到的或新分配的行 ID |
+| `row` / `entity` | 目标行或实体。新增时是 SaveSlot 刚分配的 ID；按来源键定位时是定位到的或新分配的行 ID |
 | `by_entity_key` | `true` 表示调用方是按 `entity_key` 定位的 |
 | `by_external_key` | `true` 表示调用方是按来源键（`external_key`）定位的。定位的结果就是 `row`，`apply` 照它落账，删除重放也不重新定位 |
 | `key_from` | 给没有来源键的行补键、而这个键从一行已撤销的行转来时：那一行的行 ID。那一行从此不再占这个键 |
@@ -2187,7 +2187,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | scope 变更 | `principal.scope_changed` 的 `scopes` 开始可以与当前不同，这个类型的 `v` 加一（到 4，块的形状不变）；`v` = 2 与 `v` = 3 只改 slot 范围，`scopes` 与当前不同时停止（§5.3） |
 | 外部权威级别（`external_authority`） | `principal.registered` 的 `principal` 块加可选键，记这个连接实例是否被授予声明这一级别（授予只能由用户会话在签发时做）；源数据 `target.level` 启用保留值 `external_authority` |
 | 以派生行为前提 | `ops/<i>/premises/<j>` 的目标加可选键 `partition`；`premise.changed` 由派生写入触发 |
-| 官方 schema（`extends` / `compatibility`） | `compiled` 顶层加可选键 `extends`：`{"id", "version", "hash"}`（只记标识、版本与官方定义的内容哈希，定义全文已在 `tables` 里）；表与字段加可选键 `official`：`{"id"}`（官方给的稳定句柄，字段 ID 仍由 saveslot 分配）；`compatibility` 暂不留键，随升级流程一起加；改动码加 `declare_extends`（类别 `metadata`）。用到这些键的 `schema.compiled` 的 `v` 与 `compiler` 加一。草稿里出现 `extends` / `compatibility` 在实现之前整份报 `not_in_this_version` |
+| 官方 schema（`extends` / `compatibility`） | `compiled` 顶层加可选键 `extends`：`{"id", "version", "hash"}`（只记标识、版本与官方定义的内容哈希，定义全文已在 `tables` 里）；表与字段加可选键 `official`：`{"id"}`（官方给的稳定句柄，字段 ID 仍由 SaveSlot 分配）；`compatibility` 暂不留键，随升级流程一起加；改动码加 `declare_extends`（类别 `metadata`）。用到这些键的 `schema.compiled` 的 `v` 与 `compiler` 加一。草稿里出现 `extends` / `compatibility` 在实现之前整份报 `not_in_this_version` |
 | `elicitation` 确认 | 启用 `item.resolved` 的 `via` 的保留值 `elicitation`；用到它的 `item.resolved` 的 `v` 加一 |
 | 加密 | 存储里每个内容块留有可空的密钥标识；校验和改为对密文求时是存储格式的变化，不是事件格式的变化 |
 | 签名检查点、哈希树 | 新事件类型，定期对一段事件头做承诺；旧事件不追加 |

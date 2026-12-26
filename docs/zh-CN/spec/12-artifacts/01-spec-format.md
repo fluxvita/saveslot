@@ -1,4 +1,4 @@
-# saveslot · Artifact · 01 Spec 的格式
+# SaveSlot · Artifact · 01 Spec 的格式
 
 [English](../../../spec/12-artifacts/01-spec-format.md) · 简体中文
 

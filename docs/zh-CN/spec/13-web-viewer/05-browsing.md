@@ -1,4 +1,4 @@
-# saveslot · 网页查看界面 · 05 浏览与需要人做的步骤
+# SaveSlot · 网页查看界面 · 05 浏览与需要人做的步骤
 
 [English](../../../spec/13-web-viewer/05-browsing.md) · 简体中文
 

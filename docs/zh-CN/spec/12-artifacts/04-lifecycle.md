@@ -1,4 +1,4 @@
-# saveslot · Artifact · 04 生命周期
+# SaveSlot · Artifact · 04 生命周期
 
 [English](../../../spec/12-artifacts/04-lifecycle.md) · 简体中文
 
@@ -74,7 +74,7 @@
 
 ## 4. 隐私删除
 
-- **Artifact 的 Spec 不在级联范围内**：标题、说明、SQL 字面量、参数的选项、`insight` 正文都可能转述了被删的内容，saveslot 不知道。删除预览照「schema 文档本身」的写法如实说明，交给人决定是否修改或删除（[`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)）。
+- **Artifact 的 Spec 不在级联范围内**：标题、说明、SQL 字面量、参数的选项、`insight` 正文都可能转述了被删的内容，SaveSlot 不知道。删除预览照「schema 文档本身」的写法如实说明，交给人决定是否修改或删除（[`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)）。
 - **预览与回执列出引用了相关 slot 的 Artifact**（`affected_artifacts`），并写明：改 Spec 只生成新修订，旧修订保留原文；要去掉全部修订，唯一的办法是删除这个 Artifact（`artifact.delete`）。它在一个事务里删掉 Artifact 与全部修订（§2 第 ③ 步）；它的幂等记录保留到窗口结束，本来就不存标题、Spec 与修订说明，只有 ID、修订号与结果（[`../02-architecture.md`](../02-architecture.md) §8「应用层存储」）。过了窗口的幂等记录由定期清理物理删除：开着的租户在过期之后一天之内，关闭的租户在下次打开时先清（[`../02-architecture.md`](../02-architecture.md) §8「应用层存储」）。这样删掉的 Artifact 记在 Artifact 删除登记里，之后恢复一份更早的备份，恢复流程会把它、全部修订与幂等记录再删一次，它不会随恢复回来（§2）。
 - **这几份列表只是告知**（本节的，以及 §3、§5 的）：凡是读不到列表的情况（应用层存储用不了，或者读的时候失败，包括租户的连接断开），答复里都不带 `affected_artifacts`，并记日志（[`../02-architecture.md`](../02-architecture.md) §9 `affected_artifacts_unlisted`），答复的其余部分不变：预览照样给出，`preview_outdated` 照样带回新预览和新的 `dc_`，已经提交的删除、移除或草稿照样答回执，绝不答成一个表示「什么都没提交」的错误。确认、移除或草稿重发时，列表按重发那一刻重读，不沿用第一次的答复：它不在 [`../04-contract.md`](../04-contract.md) §14 所说「不按当前状态重算」的部分之列，其间新建或删掉的 Artifact 会出现或消失。
 - **`insight` 的比较基准在删除执行之后不再算数**：基准由 slot 数据算出（[`03-evaluation.md`](03-evaluation.md) §5），每个基准记着算出它的日志位置，即保存时试跑开始、第一条查询执行之前的租户日志末端（`seq`）。引用的 slot 上有隐私删除在这个位置之后执行了，这个基准**按没有处理**：不给 `stale`，同没有基准，直到下一次保存算出新的。判断时服务层向内核取这个 slot 上最近执行的删除的位置（那项删除的墓碑的 `seq`，`lastExecutedDeletion`，[`../02-architecture.md`](../02-architecture.md) §4「契约操作与内部操作」），比基准记着的位置大就按没有处理。删除执行时不写应用层存储，执行与清除之间没有要补的一步，进程在哪里停下都不会留下按删掉的数据算出、仍被当真的基准。试跑期间执行的删除，墓碑的位置在试跑开始之后，同样让这个基准按没有处理（宁可不给 `stale`）。复制进新修订的基准带着原来的位置，照样判断。恢复备份之后清掉全部基准（§2），与这一条无关。

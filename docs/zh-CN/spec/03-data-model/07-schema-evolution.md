@@ -1,4 +1,4 @@
-# saveslot · 数据层机制 · 07 schema 版本演进（上）
+# SaveSlot · 数据层机制 · 07 schema 版本演进（上）
 
 [English](../../../spec/03-data-model/07-schema-evolution.md) · 简体中文
 
@@ -6,15 +6,15 @@
 
 ## schema 版本演进
 
-**没有现成的整体方案，但每一块都有成熟做法；saveslot 真正新的只有"靠模型重新抽取"的迁移。**
+**没有现成的整体方案，但每一块都有成熟做法；SaveSlot 真正新的只有"靠模型重新抽取"的迁移。**
 
 ### 借鉴的成熟做法
 
-| 做法 | 出处 | 用在 saveslot |
+| 做法 | 出处 | 用在 SaveSlot |
 |---|---|---|
 | 版本化迁移 / 声明式 diff | Flyway、Liquibase、Alembic；Atlas、Prisma 按目标 schema 生成迁移计划 | schema 每版不可变，迁移是一条日志事件 |
 | 稳定字段 ID | Protobuf 字段编号、Apache Iceberg 列 ID | 字段用 ID 标识，名字只是标签；删掉的 ID 不复用 |
-| 兼容性等级 | Confluent Schema Registry（BACKWARD / FORWARD / FULL） | 官方 schema 声明兼容性；用户 schema 由 saveslot 自动检查 |
+| 兼容性等级 | Confluent Schema Registry（BACKWARD / FORWARD / FULL） | 官方 schema 声明兼容性；用户 schema 由 SaveSlot 自动检查 |
 | 后台构建、原子切换 | 零停机迁移的常用模式；在线变更工具 gh-ost（MySQL，建影子表 + 追 binlog + 切换）、pgroll（PostgreSQL） | 从日志构建新版，在一个事务里切换。第一版构建与切换是同一个写事务，期间这个租户的读写排队；以后改成后台分批构建、追平后切换，读不停 |
 | 读取时转换 | 事件溯源的 upcasting | 源数据与日志永不改写，按需转换 |
 | 先预览再执行 | 类似 `terraform plan` | 落实"起草 → 确认 → 发布"的"确认" |
@@ -29,7 +29,7 @@
 | 确定性转换 | 用一个确定的函数把旧值算成新值；函数随编译后的定义记进事件，**不记逐行结果**，重放时重新求值（见下） | 否 | 公里 → 英里；文本"好/一般/差" → 枚举 |
 | 重新抽取（第一版不做） | 回到源数据原文重新得出新值，新旧并存，确认后切换 | 是 | "备注"拆成"心情"+"天气" |
 
-**每种改动落在哪一类**由 saveslot 判定，结果确定。下表按 schema 文档里每个键的每种变化列全。"改动码"是编译回执与编译结果事件里 `changes[].change` 的取值，"类别"是 `changes[].class` 的取值：新建 `create`、只改元数据 `metadata`、确定性转换 `deterministic`、重新抽取 `reextract`（两边同名）。新建 slot、新增表不属于上面三类，单列为"新建"。类别说的是已有的值怎么变，**不决定要不要建新物理表**：那看物理形状变没变（见下）。"自动"一栏是默认 slot 策略下是否不经确认就生效（策略里的名字写在括号里，见「slot 包含什么」）；"旧写入"一栏是带旧 `sv`、写到这个字段的写入还收不收。**"类别"与"旧写入"两栏写的是写入过的表上的情形**：一项改动经 `restructure_unused` 生效时（从未被写入、没人在用的表），`changes[].class` 一律记 `metadata`，`migrate` 不必给；之后带旧 `sv` 写这张表的写入一律被拒（见下）。`class` 记的是这次切换实际做了什么：这张表没有已有的值，也没有转换。
+**每种改动落在哪一类**由 SaveSlot 判定，结果确定。下表按 schema 文档里每个键的每种变化列全。"改动码"是编译回执与编译结果事件里 `changes[].change` 的取值，"类别"是 `changes[].class` 的取值：新建 `create`、只改元数据 `metadata`、确定性转换 `deterministic`、重新抽取 `reextract`（两边同名）。新建 slot、新增表不属于上面三类，单列为"新建"。类别说的是已有的值怎么变，**不决定要不要建新物理表**：那看物理形状变没变（见下）。"自动"一栏是默认 slot 策略下是否不经确认就生效（策略里的名字写在括号里，见「slot 包含什么」）；"旧写入"一栏是带旧 `sv`、写到这个字段的写入还收不收。**"类别"与"旧写入"两栏写的是写入过的表上的情形**：一项改动经 `restructure_unused` 生效时（从未被写入、没人在用的表），`changes[].class` 一律记 `metadata`，`migrate` 不必给；之后带旧 `sv` 写这张表的写入一律被拒（见下）。`class` 记的是这次切换实际做了什么：这张表没有已有的值，也没有转换。
 
 | 对象 | 改动 | 改动码 | 类别 | 自动 | 旧写入 | 第一版 |
 |---|---|---|---|---|---|---|
@@ -67,7 +67,7 @@
 | | 放宽约束：必填改可选、放宽 `min` / `max`、枚举加值、枚举取值只调换顺序（不改变任何取值的含义）、加大 `scale` | `loosen_constraint` | 只改元数据 | 自动（`loosen_constraint`） | 收 | 做 |
 | | 收紧约束：可选改必填、收紧 `min` / `max`、删枚举值 | `tighten_constraint` | 确定性转换：可选改必填必须给常量形式的 `backfill`（不看有没有行）；其余有行违反时须给 `backfill` | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收（按当前定义校验） | 做 |
 | | 减小 `scale`、改 `rounding` | `change_precision` | 确定性转换（重新舍入） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收 | 做 |
-| | 同量纲改单位 | `change_unit` | 确定性转换（saveslot 自动换算） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收（值自带单位） | 做 |
+| | 同量纲改单位 | `change_unit` | 确定性转换（SaveSlot 自动换算） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收（值自带单位） | 做 |
 | | 换量纲 | `change_dimension` | 确定性转换：须给 `migrate`（从未被写入的表上不必给） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 拒 | 表从未被写入时做；写入过的表上后续（报 `not_in_this_version`，见 [07-scope-v1](../07-scope-v1.md)） |
 | | 改类型 | `change_type` | 确定性转换：须给 `migrate`（整数改小数、枚举改文本不用给；从未被写入的表上不必给） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 拒 | 表从未被写入时做；写入过的表上后续（报 `not_in_this_version`，见 [07-scope-v1](../07-scope-v1.md)） |
 | | 来源键的键字段改类型、收紧约束 | `change_type`、`tighten_constraint` | 同上两行 | 同上两行 | 同上两行 | 表从未被写入时做（改后的类型仍须是来源键允许的类型）；否则不支持：转换或 `backfill` 之后的值可能相撞 |
@@ -126,7 +126,7 @@
 
 外部只读表（data-model「对象」）的定义只能整张加、整张删、改指向，另可改表的说明、别名与展示名。**字段归提供方**：字段的名字、类型、单位、说明与表的时间类型都由提供方给出，草稿里不能改；提供方改了，改指向重新解析时跟上。外部只读表字段的别名也由提供方给，规则同字段的别名（上面「别名」），草稿里不能设也不能改；表自己的别名与展示名由写草稿的一方加，它的字段这一版没有展示名。按名字对上字段时不分 ASCII 大小写：提供方只改了一个字段名的大小写，它保留原来的字段 ID，名字跟着改。
 
-- **加**：草稿写 `name`、`kind: "linked"`、`description`、`aliases`（可选）与 `link`，不写 `time`、`fields`（写了报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键）。提交时在写事务之外向提供方解析 `link.target` 一次（[`02-architecture.md`](../02-architecture.md)「外部只读表的提供方」），按解析结果编译：字段 ID 照常由 saveslot 分配，时间类型只能是事件类或无时间类。改动码 `add_table`，归 `auto_apply` 类别 `add_table`。
+- **加**：草稿写 `name`、`kind: "linked"`、`description`、`aliases`（可选）与 `link`，不写 `time`、`fields`（写了报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键）。提交时在写事务之外向提供方解析 `link.target` 一次（[`02-architecture.md`](../02-architecture.md)「外部只读表的提供方」），按解析结果编译：字段 ID 照常由 SaveSlot 分配，时间类型只能是事件类或无时间类。改动码 `add_table`，归 `auto_apply` 类别 `add_table`。
 - **删**：照删表（`drop_tables`，改动码 `drop_table`）：不属于任何 `auto_apply` 类别，谁提交都进待确认，用户会话也一样。外部只读表没有行，删了不丢数据。
 - **改指向**（改 `link.target`，改动码 `change_link_target`）：重新解析，新的字段可能和原来的不一样。
   - 按名字对上的字段保留原来的字段 ID；新出现的字段分配新 ID；
@@ -151,10 +151,10 @@
 
 | 环节 | 谁做 | 说明 |
 |---|---|---|
-| 识别改动类型、检查兼容性 | saveslot 自动 | 按「schema 文档格式」的字段匹配规则比对，结果确定 |
-| 预览：多少行变、哪些派生值变、哪些消费方会坏 | saveslot 自动 | 消费方从数据目录查得：派生规则、登记的 SKILL、保存的查询，以及写死了字段的 API 脚本 |
-| 写迁移函数 | 起草 schema 的 Agent（模型） | 如"好/一般/差"对应哪个枚举值；saveslot 编译、校验、试跑 |
-| 执行：元数据变更、确定性转换、缓存重建 | saveslot 自动 | 结果可重放 |
+| 识别改动类型、检查兼容性 | SaveSlot 自动 | 按「schema 文档格式」的字段匹配规则比对，结果确定 |
+| 预览：多少行变、哪些派生值变、哪些消费方会坏 | SaveSlot 自动 | 消费方从数据目录查得：派生规则、登记的 SKILL、保存的查询，以及写死了字段的 API 脚本 |
+| 写迁移函数 | 起草 schema 的 Agent（模型） | 如"好/一般/差"对应哪个枚举值；SaveSlot 编译、校验、试跑 |
+| 执行：元数据变更、确定性转换、缓存重建 | SaveSlot 自动 | 结果可重放 |
 | 重新抽取 | 调用方 Agent（第一版）；用户授权模型调用后也可由调用模型的后台执行方（worker）做 | 结果是提议，与已确认值不同时进待确认 |
 | 批准 | 按风险分级 | slot 策略列出哪几类改动自动生效（默认八类：不改动已有的值、不让旧写入失败、不让现有读取读到不同的东西的那些，见上表）；其余须确认。用户会话可以改这份清单（契约 `policy.set`），只影响之后提交的草稿。要在写入过的表上重建物理表的改动一律须确认，不论类别：它的迁移期间整个租户的读写排队（「物理做法」），这样的暂停只由确认触发 |
 | 歧义：改名还是删了再加？ | 问 | 已有字段没被匹配到又没列入删除时报错，退回提交方 Agent 澄清，不猜 |
@@ -178,18 +178,18 @@
 
 ### schema 文档格式
 
-**读写同一形状的 JSON 文档；提交"表内整份、slot 内只交改动"；名字由 Agent 写，ID 由 saveslot 分配并回填；删除必须显式。**
+**读写同一形状的 JSON 文档；提交"表内整份、slot 内只交改动"；名字由 Agent 写，ID 由 SaveSlot 分配并回填；删除必须显式。**
 
 - **提交粒度**：草稿只列要新建或改动的表，每张列出的表给完整定义；没列的表不变；删字段写进表的 `drop_fields`，删表写进 `drop_tables`。
   不设字段级增量操作语言——Agent 读到的就是整份定义，改完交回最自然。
-- **名字与 ID**：Agent 用名字引用表与字段；saveslot 分配表、字段、规则的 ID，编译结果里回填。表 ID 在用户内唯一、字段 ID 在表内唯一，
+- **名字与 ID**：Agent 用名字引用表与字段；SaveSlot 分配表、字段、规则的 ID，编译结果里回填。表 ID 在用户内唯一、字段 ID 在表内唯一，
   用短 ID（`t1`、`f2`），删掉的不复用；物理名是 `t_<表 ID>_v<n>`、`f_<字段 ID>`（永不对外）。
   **表名在 slot 内唯一**（不分 ASCII 大小写，字段名在表内同理，见「字段类型与取值范围」的名字一条）；接口接受限定名 `health.runs`，在本次调用的可见范围内不重名时可只写表名。
 - **并发**：草稿带 `base_version`（起草时读到的 schema 版本，建 slot 时为 `null`），与当前版本对不上即拒绝，要求基于新版重新起草。
 
 **字段匹配规则**（结果确定，不猜）：
 
-| 提交里的字段 | saveslot 的处理 |
+| 提交里的字段 | SaveSlot 的处理 |
 |---|---|
 | 带 `id` | 按 ID 匹配；名字不同即改名 |
 | 不带 `id`，名字与现有字段相同 | 同一字段 |
@@ -203,16 +203,16 @@
 | 层级 | 键 | 谁写 | 说明 |
 |---|---|---|---|
 | slot | `slot`、`base_version`、`timezone`、`description`（可选）、`rename_to`（可选） | Agent | `description` 是这个 slot 记什么、必要时写它不记什么，可以不写，不写就是没有；写了就不能为空（空串、全是空白报 `description_missing`），其余规则与表的说明相同；新建 slot 时写的说明随 `create_slot` 一起，不单列一项改动；草稿是全文，之前有说明、这一份没写，就是去掉说明。`timezone` 决定 `date` 的自然日语义，是一个 IANA 时区名：`UTC`，或"区域/地点"的写法（至少一个 `/`，如 `Asia/Shanghai`、`Etc/GMT+8`）；别名也可以用，照原样记；偏移量（`+08:00`）与没有 `/` 的短名（`CST`）不收；`timezone` 可以不写，不写就是时区未知，报 `timezone_unknown`（04-contract），调用方可以补上它知道的时区再交；`tables` 可以为空：slot 可以先不建表、之后再加，有派生表时要有基础表给它读；`rename_to` 给 slot 改名 |
-| 表 | `name`、`id`、`kind`（`base` / `derived` / `linked`）、`description`（必填）、`aliases`（可选）、`label`（可选）、`time` | Agent，`id` 由 saveslot 回填 | `time.type`：`none` / `event` / `state`；`aliases` 见下方「别名」，`label` 见「展示名」 |
+| 表 | `name`、`id`、`kind`（`base` / `derived` / `linked`）、`description`（必填）、`aliases`（可选）、`label`（可选）、`time` | Agent，`id` 由 SaveSlot 回填 | `time.type`：`none` / `event` / `state`；`aliases` 见下方「别名」，`label` 见「展示名」 |
 | 事件类表 | `time: {type: "event", field: "<字段>"}` | Agent | 指定发生时间字段（`date` 或 `zoned_datetime`），这个字段须必填：每一行都有发生时间 |
-| 状态类表 | `time: {type: "state", granularity: "date" \| "instant"}`、`entity_key`（可选，字段名数组，如 `["category"]`） | Agent | 生效区间由 saveslot 管理，不作为字段出现；`entity_key` 是可选的自然键，列出的字段须必填；键字段不随业务时间变化，键唯一是全时间唯一（见「时间 · 按 `entity_key` 写入」） |
+| 状态类表 | `time: {type: "state", granularity: "date" \| "instant"}`、`entity_key`（可选，字段名数组，如 `["category"]`） | Agent | 生效区间由 SaveSlot 管理，不作为字段出现；`entity_key` 是可选的自然键，列出的字段须必填；键字段不随业务时间变化，键唯一是全时间唯一（见「时间 · 按 `entity_key` 写入」） |
 | 来源键 | 表上的 `external_key`（可选，字段名数组，1–4 个字段，如 `["origin", "external_id"]`） | Agent | 记录在来源系统里的标识，按它写入时有则更新、无则新增（见「按来源键写入」）。只能用在事件类表与无时间表上（否则 `validation_failed`，`external_key_table_kind`）；键字段的类型只能是 `text`、`enum`、`integer`（否则 `external_key_field_type`：别的类型同值要经换算、舍入或时区，不适合当标识）；键字段可选可必填，可选时表里可以有没有来源键的行；唯一范围是表，比较按同值判据。只声明了一个键字段时编译回执给提醒 `single_field_external_key`（多个来源系统写这张表时 ID 可能相撞，键里宜带一个区分来源的字段） |
 | 字段组 | 表上的 `together`（可选，字段名数组的数组，如 `[["start", "end"]]`） | Agent | 同组字段是一个冲突单元（见下方「字段组」）；不能含来源键的键字段 |
-| 字段 | `name`、`id`、`type`、`description`（必填）、`aliases`（可选）、`label`（可选；外部只读表的字段没有）、`required`、`min` / `max`、`values`（枚举）、`unit`、`scale` / `rounding`（`quantity`、`decimal` 的精度，可选）、`ref: {table, target: "row" \| "entity"}` | Agent，`id` 由 saveslot 回填 | 类型的取值范围、单位词表、精度的默认值见「字段类型、同值与单位」 |
+| 字段 | `name`、`id`、`type`、`description`（必填）、`aliases`（可选）、`label`（可选；外部只读表的字段没有）、`required`、`min` / `max`、`values`（枚举）、`unit`、`scale` / `rounding`（`quantity`、`decimal` 的精度，可选）、`ref: {table, target: "row" \| "entity"}` | Agent，`id` 由 SaveSlot 回填 | 类型的取值范围、单位词表、精度的默认值见「字段类型、同值与单位」 |
 | 疑似重复 | `duplicate_keys`（字段名数组的数组，每组是一套判据） | Agent | 只能用在事件类表与无时间表上。软判据：命中生成待处理事项，不拒绝写入（见「写入请求 · 疑似重复」）；首版不做硬唯一约束 |
-| 外部只读表 | `link: {provider, target, refresh?}`（`refresh` 见「外部只读表的改动 · 重新解析」）；`time` 与 `fields` 不写 | Agent 写 `link`；`time` 与 `fields` 由 saveslot 按提供方的解析回填 | `provider` 是部署配置的提供方名字，`target` 对内核不透明（取自通道管理的 `channels.tables`）；字段、类型、单位、精度与时间类型（只能是事件类或无时间类）由提供方给出，见「外部只读表的改动」 |
-| 派生表 | `rule.sql`、`rule.time_dependency`（`none` / `bucketed` / `now`）；每个字段一句 `description`，可选 `type`（只收 `decimal`）、`unit`、`scale` / `rounding` | Agent | SQL 用名字写，saveslot 存为按 ID 绑定的形式（改名不坏规则）；字段类型、单位、精度、依赖、重算范围由 saveslot 推断回填；派生字段的类型是 `text`、`enum`、`ref`、`integer`、`decimal`、`quantity`、`boolean`、`date` 之一，不能是 `zoned_datetime`（聚合出的时刻没有时区部分，取日用 `saveslot_date`）。规则的输出列按名字（不分 ASCII 大小写）一一对到派生字段，表达式须写 `AS <字段名>`。字段上写的 `type` / `unit` / `scale` / `rounding` 只在推不出时补上；推得出时写了就须与推断一致：与推断的单位矛盾（含把带单位的结果写成 `decimal`）报 `unit_inference_failed`，其余报 `rule_sql_rejected` |
-| 迁移 | 字段上的 `migrate`（受限 SQL 表达式，确定性转换）、`backfill`（收紧约束时补违反的行）；表上的 `drop_fields`；slot 上的 `drop_tables`。`reextract: {from, instructions}`（重新抽取：从哪些旧字段与源数据原文抽、怎么抽；`from` 为空即新字段补抽）**第一版不支持** | Agent | 只在 saveslot 推不出时写；同量纲改单位由 saveslot 自动换算，不需要迁移函数；重新抽取走抽取作业（见下文「抽取作业」） |
+| 外部只读表 | `link: {provider, target, refresh?}`（`refresh` 见「外部只读表的改动 · 重新解析」）；`time` 与 `fields` 不写 | Agent 写 `link`；`time` 与 `fields` 由 SaveSlot 按提供方的解析回填 | `provider` 是部署配置的提供方名字，`target` 对内核不透明（取自通道管理的 `channels.tables`）；字段、类型、单位、精度与时间类型（只能是事件类或无时间类）由提供方给出，见「外部只读表的改动」 |
+| 派生表 | `rule.sql`、`rule.time_dependency`（`none` / `bucketed` / `now`）；每个字段一句 `description`，可选 `type`（只收 `decimal`）、`unit`、`scale` / `rounding` | Agent | SQL 用名字写，SaveSlot 存为按 ID 绑定的形式（改名不坏规则）；字段类型、单位、精度、依赖、重算范围由 SaveSlot 推断回填；派生字段的类型是 `text`、`enum`、`ref`、`integer`、`decimal`、`quantity`、`boolean`、`date` 之一，不能是 `zoned_datetime`（聚合出的时刻没有时区部分，取日用 `saveslot_date`）。规则的输出列按名字（不分 ASCII 大小写）一一对到派生字段，表达式须写 `AS <字段名>`。字段上写的 `type` / `unit` / `scale` / `rounding` 只在推不出时补上；推得出时写了就须与推断一致：与推断的单位矛盾（含把带单位的结果写成 `decimal`）报 `unit_inference_failed`，其余报 `rule_sql_rejected` |
+| 迁移 | 字段上的 `migrate`（受限 SQL 表达式，确定性转换）、`backfill`（收紧约束时补违反的行）；表上的 `drop_fields`；slot 上的 `drop_tables`。`reextract: {from, instructions}`（重新抽取：从哪些旧字段与源数据原文抽、怎么抽；`from` 为空即新字段补抽）**第一版不支持** | Agent | 只在 SaveSlot 推不出时写；同量纲改单位由 SaveSlot 自动换算，不需要迁移函数；重新抽取走抽取作业（见下文「抽取作业」） |
 | 官方 schema | `extends`、`compatibility` | — | 第一版不收，草稿里出现报 `not_in_this_version`；编译后的定义里留位见「官方 schema 与用户 schema」（`compatibility` 不留键），细则见 open-questions「官方 schema 的细则」 |
 
 - **类型（首版）**：`text`、`integer`、`decimal`、`boolean`、`enum`、`date`、`zoned_datetime`（时刻 + IANA 时区，"哪一天"可复算）、
@@ -239,10 +239,10 @@
 - **单位取自固定的单位词表**（见「字段类型、同值与单位 · 单位词表」）：同量纲的单位自动换算；词表外的单位编译时拒绝。
 - **货币也用 `quantity`，但每种货币自成一个量纲、互不换算**（汇率不是固定系数）：写入单位与字段声明的货币不同报 `validation_failed`。
   要换算就把汇率作为基础数据接入、在派生规则里算（见「派生规则」）。
-- **表间关系**：基础表之间用 `ref` 声明；派生关系由 saveslot 解析规则得出。
+- **表间关系**：基础表之间用 `ref` 声明；派生关系由 SaveSlot 解析规则得出。
 - **字段组**（`together`）：并发写入按字段合并，单个字段上的约束不会被合并破坏，会被破坏的只是跨字段的关系。例：出差 `start 11-01, end 11-05`，一方把 `end` 改成 11-03，一方把 `start` 改成 11-04，各自都不冲突，合并出 `start` 晚于 `end` 的行。只有 schema 的作者知道哪些字段有关系，所以由 schema 声明：同组字段作为一个冲突单元，改到组里任何一个字段，就与改到组里任何字段的写入相交。不声明时每个字段自成一个单元。字段组只影响冲突判定与事项的目标，不影响挡点、来源、同值判断（见「冲突处理 · 冲突判据」）。字段组在编译后的定义里、随 `sv` 走；删除重放按写入记下的 `sv`。**来源键的键字段不能进字段组**（`validation_failed`，`external_key_in_together`）：键字段从不参与同步基线，放进字段组会让它与同组字段的冲突判定纠缠在一起。
-- **派生字段的单位**由 saveslot 推断（`sum` / `avg` / `min` / `max`、乘除常数）；推不出（两个带单位的量相乘、相除）就报 `unit_inference_failed`，要求把该字段声明为 `decimal`，或写明 `unit`。
-- **兼容性与迁移类别由 saveslot 判定**（只改元数据 / 确定性转换 / 重新抽取），在编译回执的 `changes` 里逐项列出。
+- **派生字段的单位**由 SaveSlot 推断（`sum` / `avg` / `min` / `max`、乘除常数）；推不出（两个带单位的量相乘、相除）就报 `unit_inference_failed`，要求把该字段声明为 `decimal`，或写明 `unit`。
+- **兼容性与迁移类别由 SaveSlot 判定**（只改元数据 / 确定性转换 / 重新抽取），在编译回执的 `changes` 里逐项列出。
 - **受影响的 Artifact**：草稿删表、删字段、改名时，编译回执另列当前修订里的查询引用了这些表或字段的 Artifact（`affected_artifacts`）。这一项由服务层按应用层存储里的 Artifact 算出，用到内核的 SQL 分析与草稿的名字改动；内核不知道 Artifact（[`../12-artifacts/04-lifecycle.md`](../12-artifacts/04-lifecycle.md) §5）。改名后旧名在最近 10 个 schema 版本内仍能解析，Artifact 照常可用；之后它的查询失败，所以要在这里提前告诉提交者。给 slot 改名也算，只算在表名前写了 slot 名的查询：旧的 slot 名立刻不再解析。
 - **`migrate`、`backfill` 的表达式只能引用本字段自己的旧值与常量**（表达式里唯一能出现的列名是这个字段在 `base_version` 里的名字）。第一版不收这两种表达式，草稿里出现报 `not_in_this_version`（见 [07-scope-v1](../07-scope-v1.md)）；引用别的字段同样报 `not_in_this_version`。原因：迁移是把旧版的每条写入逐条转换成新版形状（见下文「确定性转换怎么重放」），一条写入只记它涉及的字段；转换只依赖本字段时，每条写入对这个字段的那一项恰好变成新版的一项，状态、区间、来源原样带过去。依赖别的字段时，一条只写了别的字段的写入也会改变转换结果，它在新版里算不算一项贡献、区间怎么定，需要另一套规则，后续再做。要按几个字段合成一个新字段，第一版的做法是加一个派生表，或由 Agent 读出来重新写入。
 - **草稿里的 `migrate` 表达式与 `reextract.from` 一律按 `base_version` 的名字解析**（同一草稿里既改名又改类型时不会歧义；`from` 可以引用本草稿要删的旧字段）。
@@ -349,7 +349,7 @@
 
 | 改动 | 类别 | 处理 |
 |---|---|---|
-| f2 km → mi | 确定性转换 | saveslot 自动换算，weekly_mileage 重建、单位随之变；同量纲改单位，对旧版写入兼容 |
+| f2 km → mi | 确定性转换 | SaveSlot 自动换算，weekly_mileage 重建、单位随之变；同量纲改单位，对旧版写入兼容 |
 | f3 改名 | 只改元数据 | 不动数据 |
 | f4 文本 → 枚举 | 确定性转换 | 用 `migrate`，在现有行上试跑并报告结果；改了类型，带旧 `sv` 写 `feeling` 的请求被拒。表达式只对带值的项求值：`feeling` 被显式清空过、或从没填过的行，新版里仍为空，不会落到 `ELSE 'bad'` 上 |
 | avg_hr 新增 | 只改元数据 + 补抽 | 旧行先为空，补抽走抽取作业；新字段原本为空，补抽结果不需要确认 |

@@ -1,11 +1,11 @@
-# saveslot · Artifact（目录）
+# SaveSlot · Artifact（目录）
 
 [English](../../../spec/12-artifacts/README.md) · 简体中文
 
 **Artifact 是 Agent 为用户做出来的、slot 数据的长期视图。** 它保存的是一份声明（Artifact Spec）：去哪里查数据（命名的只读查询），查到后用哪些预置区块、怎样排。每次查看时服务端执行声明里的查询，交给渲染器画出来，所以数据始终是最新的，不依赖生成它的 Agent 或对话。
 
 - **只读**：Artifact 不写 slot 数据。可以修改的是 Spec 本身（版式、区块、查询），每次修改生成一个新修订。
-- **不是 HTML**：Spec 里没有 HTML、脚本、样式、远程资源、内联数据集。主题由 saveslot 决定。
+- **不是 HTML**：Spec 里没有 HTML、脚本、样式、远程资源、内联数据集。主题由 SaveSlot 决定。
 - **应用层数据**：Artifact 不在租户存储里，不进日志，不随租户导出；存在租户库里一个独立的应用层 schema（[`../02-architecture.md`](../02-architecture.md)「应用层存储」）。
 
 为什么这样设计、哪些做法没选，见决定稿 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md)。操作的参数与结果在 [`../04-contract-types.md`](../04-contract-types.md) §10，规则在 [`../04-contract.md`](../04-contract.md) §18；MCP 工具与 HTTP 端点在 [`../05-surfaces.md`](../05-surfaces.md)，CLI 在 [`../06-cli.md`](../06-cli.md)。待定的取值记在 [`../08-open-questions.md`](../08-open-questions.md)。
