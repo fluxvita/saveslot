@@ -73,7 +73,7 @@ import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/repl
 import { overlay } from "../judge/restate.ts";
 import { endGivers, gapGivers } from "../judge/results.ts";
 import { undoEntries, withWriteBackSources } from "../judge/revert.ts";
-import { EVERYTHING, type RowState } from "../judge/state.ts";
+import { EVERYTHING, type Item, type RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { withOwnEnds } from "../judge/write.ts";
 import { readTail } from "../log/log.ts";
@@ -82,7 +82,7 @@ import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
-import { type Interval as Stretch, startOf } from "../time/index.ts";
+import { type Interval as Stretch, startOf, within } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
@@ -1398,9 +1398,12 @@ type GapCause = "required_field_removed" | "revocation_extended";
 /**
  * The stretches of a state entity that have a value before the deletion and none after it, worked
  * out in the preview and the receipt, never stored (03-deletion «What the preview and the receipt
- * must state»). Each is listed once: within a revoke after the deletion (a field that decides "has
- * a value" is a revoke's hole there: the revoke's end moved past it) it is `revocation_extended`,
- * otherwise `required_field_removed`. Contiguous pieces of one cause are one stretch.
+ * must state»). Each is listed once: within the part a revoke is extended by through this deletion
+ * (a field that decides "has a value" is a revoke's hole there after it, and that revoke did not
+ * cover the stretch before it) it is `revocation_extended`; otherwise `required_field_removed`,
+ * also where the revoke covered it already and only a write filling that hole is deleted, so a
+ * revoke given both ends never gives `revocation_extended`. Contiguous pieces of one cause are one
+ * stretch.
  */
 function gapsOpened(
   before: RowState,
@@ -1414,7 +1417,10 @@ function gapsOpened(
   const deciding = after.decidingFields();
   for (const s of pieces) {
     if (!before.hasValue(s, EVERYTHING) || after.hasValue(s, EVERYTHING)) continue;
-    const cause: GapCause = deciding.some((f) => after.fieldState(f, s, EVERYTHING).kind === "hole")
+    const cause: GapCause = deciding.some((f) => {
+      const there = after.fieldState(f, s, EVERYTHING);
+      return there.kind === "hole" && !coveredBefore(before, there.by, s);
+    })
       ? "revocation_extended"
       : "required_field_removed";
     const last = out[out.length - 1];
@@ -1425,6 +1431,22 @@ function gapsOpened(
     }
   }
   return out;
+}
+
+/**
+ * Whether a revoke was in effect over a stretch before the deletion, whatever lay over it: the same
+ * item, applied, its interval then covering the stretch, not registered as reverted there.
+ */
+function coveredBefore(before: RowState, revoke: Item, s: Stretch): boolean {
+  return before.items.some(
+    (x) =>
+      x.event === revoke.event &&
+      x.index === revoke.index &&
+      x.content.kind === "revoke" &&
+      x.status === "applied" &&
+      within(s, x.valid) &&
+      !before.registeredOn(x, s, EVERYTHING),
+  );
 }
 
 /** The preview's rows: each listed row's outcome, what it is after, and what it rests on. */
