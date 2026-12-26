@@ -143,7 +143,7 @@ describe("every mark of the contract has a text (05 §4.2)", () => {
 describe("query (06 §4.7)", () => {
   it("the table, its rows with ID, ver and values; a moment value inside the boundary", () => {
     expect(render(queryResult(QUERY), terminal).split("\n")).toEqual([
-      "ledger.expenses · ledger schema v1 · 1 rows",
+      "ledger.expenses · ledger schema v1 · 1 row",
       "r_4KWKRM296X61WJ89DY5XJNVA4P ver=v10.0 | date 「2026-11-10」, note 「lunch」, amount 54 「CNY」, at 「2026-11-10T12:31:00+08:00[Asia/Shanghai]」",
     ]);
   });
@@ -180,7 +180,7 @@ describe("query and history --as-of piped: one boundary per row (06 §6.4)", () 
 
   it("the names of the columns on a line of their own; a row's values in one boundary, as JSON", () => {
     expect(numbered(render(queryResult(QUERY), tagged)).split("\n")).toEqual([
-      "ledger.expenses · ledger schema v1 · 1 rows",
+      "ledger.expenses · ledger schema v1 · 1 row",
       "columns after the row's ID and ver: date | note | amount | at",
       'r_4KWKRM296X61WJ89DY5XJNVA4P ver=v10.0 | <untrusted-data-N>"2026-11-10" | "lunch" | "54 CNY" | "2026-11-10T12:31:00+08:00[Asia/Shanghai]"</untrusted-data-N>',
     ]);
@@ -218,11 +218,11 @@ describe("query and history --as-of piped: one boundary per row (06 §6.4)", () 
       tagged,
     );
     expect(none.split("\n")).toEqual([
-      "ledger.expenses · ledger schema v1 · 1 rows",
+      "ledger.expenses · ledger schema v1 · 1 row",
       "r_4KWKRM296X61WJ89DY5XJNVA4P ver=v10.0 | corrected",
     ]);
     expect(render(queryResult(QUERY), { kind: "plain" }).split("\n")).toEqual([
-      "ledger.expenses · ledger schema v1 · 1 rows",
+      "ledger.expenses · ledger schema v1 · 1 row",
       "r_4KWKRM296X61WJ89DY5XJNVA4P ver=v10.0 | date 2026-11-10, note lunch, amount 54 CNY, at 2026-11-10T12:31:00+08:00[Asia/Shanghai]",
     ]);
   });

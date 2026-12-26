@@ -659,6 +659,11 @@ describe("statement shape (11 «Statement shape»)", () => {
     ["a rule reading no field", "SELECT count(*) AS x FROM runs"],
   ])("stops on %s: not compiled yet", (_, sql) => {
     expect(S(sql)).toBe("not_implemented");
+    // The construct only: who reports it adds that it is not implemented.
+    const r = compileDerivedRule(rule(sql, ["x"]));
+    expect(!r.ok && r.error.code === "not_implemented" && r.error.what).toMatch(
+      /^(?!.* not ).+ in a derived rule$/,
+    );
   });
 
   it("FOR SYSTEM_TIME is refused (record time is not in SQL)", () => {

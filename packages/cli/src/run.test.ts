@@ -559,7 +559,7 @@ describe("sql", () => {
       at: "2026-11-20T00:00:00Z",
       cursor,
     });
-    expect(r.out).toContain("ledger schema v1 · 1 rows");
+    expect(r.out).toContain("ledger schema v1 · 1 row");
   });
 
   it("--json: the result as the service gave it", async () => {

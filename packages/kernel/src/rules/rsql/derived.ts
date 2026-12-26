@@ -128,7 +128,7 @@ function timeClause(sql: string): void {
       throw new RsqlError({
         kind: "not_implemented",
         loc: t.start,
-        message: "FOR VALID_TIME in a derived rule is not compiled yet",
+        message: "FOR VALID_TIME in a derived rule",
       });
     }
   });

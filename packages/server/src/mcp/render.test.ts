@@ -1113,7 +1113,7 @@ describe("what 05 §6 asks for", () => {
 
   it("query: table, slot, schema version, shown of total; each row its ID, ver, its values in one boundary, marks", () => {
     const x = text("query");
-    expect(x).toContain("ledger.expenses · ledger schema v1 · 1 of 1 rows");
+    expect(x).toContain("ledger.expenses · ledger schema v1 · 1 of 1 row");
     expect(x).toMatch(
       new RegExp(
         `r_4KWKRM296X61WJ89DY5XJNVA4P ver=v10\\.0 \\| ${B}"2026-11-10" \\| "lunch" \\| "54 CNY"${E} \\| ⚠ disputed \\(pi_8VEZWJ3J7BMKMXTV: amount\\) \\| corrected`,

@@ -8,7 +8,20 @@ import {
   type ReadsListResult,
 } from "@fluxvita/saveslot-client";
 import { code, handle, join, type Line, name, num, t, table, time, untrusted } from "./text.ts";
-import { actorOf, arr, count, idOf, int, isObj, obj, op, type R, str, targetOf } from "./values.ts";
+import {
+  actorOf,
+  arr,
+  count,
+  idOf,
+  int,
+  isObj,
+  obj,
+  op,
+  type R,
+  rowCount,
+  str,
+  targetOf,
+} from "./values.ts";
 
 const OPERATIONS: ReadonlySet<string> = new Set<string>(READ_OPERATIONS);
 
@@ -63,7 +76,7 @@ export function readsList(r: ReadsListResult): Line[] {
     // A linked table read: how many rows its provider gave (no versions: they have none).
     const fetched =
       typeof e["fetched_rows"] === "number"
-        ? t`  ${num(e["fetched_rows"])} rows fetched from its provider`
+        ? t`  ${rowCount(e["fetched_rows"])} fetched from its provider`
         : [];
     // A read made for an Artifact: the read origin the service gave it (06 §4.8 `saveslot reads`).
     const o = isObj(e["origin"]) ? e["origin"] : undefined;

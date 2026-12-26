@@ -406,7 +406,7 @@ describe("reads as text: what the samples do not show", () => {
     const r = sample("query-state");
     const [row] = r["rows"] as R[];
     expect(text("record_read", { ...r, rows: [row], total: 1 }).split("\n")[1]).toMatch(
-      new RegExp(`^plan\\.budgets · plan schema v1 · entity category ${B}food${E} · 1 of 1 rows$`),
+      new RegExp(`^plan\\.budgets · plan schema v1 · entity category ${B}food${E} · 1 of 1 row$`),
     );
   });
 
