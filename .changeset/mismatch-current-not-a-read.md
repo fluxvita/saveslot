@@ -1,0 +1,6 @@
+---
+"@fluxvita/saveslot-kernel": minor
+"@fluxvita/saveslot-server": minor
+---
+
+A `resolve` refused with `confirmation_mismatch` no longer counts the item it gives (`current`) as read. A resend without `item_ver` used to take that new version and could carry out a decision made on the old content; it now falls back on the version the caller really read under the same `task`, so it is refused again until the caller passes the `item_ver` the refusal gave or looks at the item again. The same holds after a backup restore. A caller that had looked at the new version under the same `task` still has a resend without `item_ver` carried out on that look. Once the item is closed, a resend is answered as before: a replay when the same decision was taken, by anyone, otherwise `item_closed`. The read is still in the read record, but a later write by the same caller on the item's target refreshes the item rather than superseding it: when the user wants another value after a refusal, look at the item before writing, and the write closes it as before. A refusal answered by an earlier version did count as a read, so right after upgrading, one resend without `item_ver` may still be carried out on the newer content. The MCP refusal text says that resending the same call changes nothing until it carries the new `item_ver`.

@@ -7,8 +7,12 @@
 // `confirmation_mismatch` carries the item as it is now (`current`, 04-contract-types §9): the
 // pending detail of the item, made by the pending read itself, in the same transaction (the
 // mismatch is found before anything is appended, so the transaction still reads the snapshot it was
-// found in). It counts as reading the item (04-contract §2 «What counts as having read item_ver»): the read is
-// recorded after the transaction rolled back, as any read is (`keepRead`), before the error goes up.
+// found in). The read is recorded after the transaction rolled back, as any read is (`keepRead`),
+// before the error goes up; but it is not a read of the item's version (04-contract §2, "What
+// counts as having read item_ver"): it keeps no last read, so it is no fallback for a resend
+// without item_ver, and the caller has not read the item when a write of its reaches the item's
+// target. The refused decision was made on the old content, and the refusal may never have
+// reached the caller.
 
 import { type ReadEntry, readBufferOf } from "../audit/index.ts";
 import { type EffectSlot, noteEffect } from "../log/index.ts";
@@ -145,7 +149,7 @@ export async function resolve(
           );
         }
         const { result, entry } = read;
-        mismatchRead = entry;
+        mismatchRead = { ...entry, lastRead: [] };
         throw new WriteError(e.code, e.message, { ...e.detail, current: result });
       }
     });
