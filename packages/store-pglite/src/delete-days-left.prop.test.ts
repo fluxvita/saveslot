@@ -18,9 +18,11 @@ import {
   createTenant,
   executeDeletion,
   exportLog,
+  JudgeError,
   previewDeletion,
   query,
   reconcileLog,
+  resolve,
   schemaDraft,
   WriteError,
   write,
@@ -60,7 +62,7 @@ const POOL = Array.from(
 );
 
 interface W {
-  readonly kind: "x" | "y" | "both" | "revoke" | "undo";
+  readonly kind: "x" | "y" | "both" | "revoke" | "undo" | "correct" | "decide";
   readonly from: string;
   /** Absent: no end given. */
   readonly to?: string;
@@ -68,8 +70,14 @@ interface W {
   readonly how?: "acknowledge" | "stale";
   /** By another writer: a revoke or an undo of what the others wrote waits for a confirmation. */
   readonly other?: boolean;
-  /** An undo: of which of the writes before it. It states no day. */
+  /** An undo: of which of the operations before it. It states no day. */
   readonly undo?: number;
+  /** An undo: with `include_later`. */
+  readonly later?: boolean;
+  /** With the `ver` that so many operations back gave; over `how`. */
+  readonly back?: number;
+  /** A decision on an open item: which one and what (`DECISIONS`). It states no day. */
+  readonly decide?: number;
 }
 interface Sample {
   readonly writes: readonly W[];
@@ -118,6 +126,74 @@ const sample: fc.Arbitrary<Sample> = fc
         : [{ kind: "undo" as const, from: "", undo: undo.of, other: undo.other }]),
     ],
     steps: steps.map((s) => ({ pick: s.pick, cancel: s.cancel === 0 })),
+  }));
+
+/** What a decision may be, by the item's type; a candidate is taken as often as the others together. */
+const DECISIONS: Record<string, readonly string[]> = {
+  conflict: ["take_candidate", "take_previous", "take_candidate", "keep_effective"],
+  awaiting_confirmation: ["confirm", "confirm", "reject"],
+};
+
+/**
+ * Every operation that can give an item an interval, in any order: writes and revokes seen at any
+ * version, corrections with no interval given, undos (of an undo or a decision too, with what came
+ * after or without), and decisions on what is open by then.
+ */
+const every: fc.Arbitrary<Sample> = fc
+  .record({
+    days: fc.shuffledSubarray(POOL, { minLength: 20, maxLength: 20 }),
+    ops: fc.array(
+      fc.record({
+        kind: fc.oneof(
+          { weight: 5, arbitrary: fc.constantFrom<W["kind"]>("x", "x", "y", "both") },
+          { weight: 3, arbitrary: fc.constant<W["kind"]>("revoke") },
+          { weight: 3, arbitrary: fc.constant<W["kind"]>("undo") },
+          { weight: 7, arbitrary: fc.constant<W["kind"]>("decide") },
+          { weight: 1, arbitrary: fc.constant<W["kind"]>("correct") },
+        ),
+        of: fc.nat({ max: 11 }),
+        open: fc.boolean(),
+        later: fc.boolean(),
+        other: fc.integer({ min: 0, max: 3 }),
+        back: fc.integer({ min: -1, max: 4 }),
+        acknowledge: fc.integer({ min: 0, max: 3 }),
+      }),
+      { minLength: 4, maxLength: 9 },
+    ),
+    steps: fc.array(fc.record({ pick: fc.nat(), cancel: fc.integer({ min: 0, max: 3 }) }), {
+      minLength: 3,
+      maxLength: 7,
+    }),
+  })
+  .map(({ days, ops, steps }) => ({
+    writes: [
+      { kind: "both" as const, from: days[18] as string },
+      ...ops.map((o, i): W => {
+        const other = o.other === 0 ? { other: true } : {};
+        if (o.kind === "decide") return { kind: "decide", from: "", decide: o.of };
+        if (o.kind === "undo")
+          return {
+            kind: "undo",
+            from: "",
+            undo: o.of,
+            ...(o.later ? { later: true } : {}),
+            ...other,
+          };
+        const [from, to] = [days[2 * i] as string, days[2 * i + 1] as string].sort() as [
+          string,
+          string,
+        ];
+        return {
+          kind: o.kind,
+          from: o.kind === "correct" ? "" : from,
+          ...(o.open || o.kind === "correct" ? {} : { to }),
+          ...(o.back > 0 ? { back: o.back } : {}),
+          ...(o.acknowledge === 0 && o.kind !== "revoke" ? { how: "acknowledge" as const } : {}),
+          ...other,
+        };
+      }),
+    ],
+    steps: steps.map((x) => ({ pick: x.pick, cancel: x.cancel === 0 })),
   }));
 
 let s: ReusableStore;
@@ -173,12 +249,18 @@ const sourceOf = (words: string) =>
       ).rows[0]?.source_id as string,
   );
 
+/** How often a step was left out, by the kind of refusal. */
+const refused: Record<string, number> = {};
 /** A shape this version refuses to delete or withdraw (04-contract): the step is left out. */
 const unlessRefused = async <R>(f: () => Promise<R>): Promise<R | undefined> => {
   try {
     return await f();
   } catch (e) {
-    if (e instanceof WriteError && e.message.includes("is not implemented")) return undefined;
+    if (e instanceof WriteError && e.detail.reason === "not_implemented") {
+      const kind = String((e.detail as { kind?: unknown }).kind);
+      refused[kind] = (refused[kind] ?? 0) + 1;
+      return undefined;
+    }
     throw e;
   }
 };
@@ -238,7 +320,7 @@ const KEPT = [
   "deletion.confirmed restated",
 ];
 const reset = () => {
-  for (const x of [kept, checked]) for (const k of Object.keys(x)) delete x[k];
+  for (const x of [kept, checked, decisions, refused]) for (const k of Object.keys(x)) delete x[k];
 };
 /** How often a day of another write was looked for in each kind of block. */
 const checked: Record<string, number> = {};
@@ -305,6 +387,41 @@ async function eachDayNamed(written: readonly { days: readonly string[]; seq: nu
   }
 }
 
+/** Decides an open item; gives the decision's operation, or nothing where there is none to take. */
+async function decide(pick: number): Promise<number | undefined> {
+  const open = await s.store.read(
+    async (tx) =>
+      (
+        await tx.query<{ id: string; type: string }>(
+          "SELECT id, type FROM pending_items WHERE state = 'open' ORDER BY id",
+        )
+      ).rows,
+  );
+  const item = open[pick % Math.max(1, open.length)];
+  const all = item === undefined ? undefined : DECISIONS[item.type];
+  if (item === undefined || all === undefined) return undefined;
+  const decision = all[pick % all.length] as string;
+  try {
+    await resolve(s.store, ctx(), {
+      id: item.id,
+      decision,
+      ...(decision === "take_candidate" ? { candidate: 0 } : {}),
+    } as never);
+  } catch (e) {
+    // The rules refuse some: a take where a required field would have no value.
+    if (!(e instanceof WriteError || e instanceof JudgeError)) throw e;
+    return undefined;
+  }
+  decisions[decision] = (decisions[decision] ?? 0) + 1;
+  return s.store.read(async (tx) =>
+    Number(
+      (await tx.query<{ op: unknown }>("SELECT max(coalesce(op, seq)) AS op FROM log_events"))
+        .rows[0]?.op,
+    ),
+  );
+}
+const decisions: Record<string, number> = {};
+
 /** Runs a sample; gives how many deletions were carried out after another was confirmed. */
 async function run(name: string, { writes, steps }: Sample): Promise<number> {
   await s.reset();
@@ -313,7 +430,9 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
   await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: null, timezone: "UTC", tables: TABLES },
   });
-  const written: { words: string; days: readonly string[]; seq: number }[] = [];
+  /** `words`: absent for a decision, which has no source to delete. */
+  const written: { words?: string; days: readonly string[]; seq: number }[] = [];
+  const vers: unknown[] = [];
   let entity: string | undefined;
   let ver: unknown;
   let first: unknown;
@@ -322,8 +441,19 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
     const value = `v${i}`;
     const set =
       w.kind === "x" ? { x: value } : w.kind === "y" ? { y: value } : { x: value, y: value };
+    if (w.kind === "decide") {
+      const decided = await decide(w.decide ?? 0);
+      if (decided !== undefined) written.push({ days: [], seq: decided });
+      continue;
+    }
     try {
       const undone = w.kind === "undo" ? written[(w.undo ?? 0) % written.length] : undefined;
+      const seen =
+        w.back !== undefined
+          ? vers[Math.max(0, vers.length - 1 - w.back)]
+          : w.how === "stale"
+            ? first
+            : ver;
       const r = (await write(s.store, ctx(w.other), {
         sv: 1,
         evidence: [{ kind: "user_message", text: words }],
@@ -331,11 +461,20 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
         ops: [
           {
             table: name,
-            intent: entity === undefined ? "insert" : w.kind === "revoke" ? "revoke" : "update",
-            ...(entity === undefined ? {} : { entity, ver: w.how === "stale" ? first : ver }),
-            ...(w.kind === "revoke" ? {} : undone ? { revert: { undo: undone.seq } } : { set }),
+            intent:
+              entity === undefined
+                ? "insert"
+                : w.kind === "revoke" || w.kind === "correct"
+                  ? w.kind
+                  : "update",
+            ...(entity === undefined ? {} : { entity, ver: seen }),
+            ...(w.kind === "revoke"
+              ? {}
+              : undone
+                ? { revert: { undo: undone.seq, ...(w.later ? { include_later: true } : {}) } }
+                : { set }),
             ...(w.how === "acknowledge" ? { acknowledge: ["overwrite"] } : {}),
-            ...(undone ? {} : { valid_from: w.from }),
+            ...(w.from === "" ? {} : { valid_from: w.from }),
             ...(w.to === undefined ? {} : { valid_to: w.to }),
           },
         ],
@@ -343,7 +482,8 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
       entity ??= r.ops[0].target.entity as string;
       ver = r.ops[0].ver ?? ver;
       first ??= ver;
-      const days = undone ? [] : [w.from, ...(w.to === undefined ? [] : [w.to])];
+      vers.push(ver);
+      const days = w.from === "" ? [] : [w.from, ...(w.to === undefined ? [] : [w.to])];
       written.push({ words, days, seq: r.seq });
     } catch (e) {
       // A write the rules refuse (a revoke or a write of `y` alone where the entity has no value).
@@ -383,7 +523,7 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
   for (const { pick, cancel } of steps) {
     const i = pick % written.length;
     const id = pending.get(i);
-    if (out.has(i)) continue;
+    if (out.has(i) || written[i]?.words === undefined) continue;
     if (id === undefined) {
       const source = await sourceOf(written[i]?.words as string);
       const d = await unlessRefused(async () => {
@@ -434,6 +574,18 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
  */
 const FAILED: Sample[] = [
   {
+    // An undo of a revoke, written back in two stretches that meet where a write in the hole of an
+    // earlier revoke ends: that write gives the end (seed 1106224202).
+    writes: [
+      { kind: "both", from: "2025-01-22" },
+      { kind: "revoke", from: "2025-03-04", other: true },
+      { kind: "x", from: "2025-03-22", to: "2025-05-13", other: true },
+      { kind: "revoke", from: "2025-04-13", to: "2025-07-22", other: true },
+      { kind: "undo", from: "", undo: 3 },
+    ],
+    steps: [2, 2].map((pick) => ({ pick, cancel: false })),
+  },
+  {
     writes: [
       { kind: "both", from: "2025-04-22" },
       { kind: "x", from: "2025-09-04" },
@@ -482,6 +634,89 @@ const FAILED: Sample[] = [
     steps: [2, 2].map((pick) => ({ pick, cancel: false })),
   },
 ];
+
+/** The same, of the property over every operation. */
+const FAILED_EVERY: Record<string, Sample> = {
+  "a take a deletion's replay has land on a part of what it took, cut by a later write": {
+    writes: [
+      { kind: "both", from: "2025-01-04" },
+      { kind: "x", from: "2025-01-22", to: "2025-06-04", how: "acknowledge", other: true },
+      { kind: "correct", from: "", back: 1, how: "acknowledge" },
+      { kind: "x", from: "2025-07-04", to: "2025-08-04", how: "acknowledge" },
+      { kind: "correct", from: "", back: 2, how: "acknowledge" },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "revoke", from: "2025-03-22", to: "2025-09-04" },
+      { kind: "decide", from: "", decide: 2 },
+    ],
+    steps: [
+      { pick: 1657741049, cancel: false },
+      { pick: 1630930695, cancel: true },
+      { pick: 904357730, cancel: true },
+      { pick: 1827786156, cancel: false },
+    ],
+  },
+  "a candidate whose interval ends where a revoke taken does": {
+    writes: [
+      { kind: "both", from: "2025-03-13" },
+      { kind: "correct", from: "", how: "acknowledge", other: true },
+      { kind: "revoke", from: "2025-03-22", to: "2025-09-13", back: 1 },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "undo", from: "", undo: 5, later: true },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "correct", from: "", how: "acknowledge", other: true },
+    ],
+    steps: [0, 0, 0].map((pick) => ({ pick, cancel: true })),
+  },
+  "a revoke taken a deletion's replay has land only where a write it covered is": {
+    writes: [
+      { kind: "both", from: "2025-03-13" },
+      { kind: "x", from: "2025-01-22", how: "acknowledge", other: true },
+      { kind: "x", from: "2025-04-04", to: "2025-04-13", how: "acknowledge", other: true },
+      { kind: "revoke", from: "2025-03-22", to: "2025-06-22", back: 2 },
+      { kind: "undo", from: "", undo: 0, other: true },
+      { kind: "decide", from: "", decide: 0 },
+      { kind: "x", from: "2025-02-13", to: "2025-05-13", how: "acknowledge", other: true },
+      { kind: "revoke", from: "2025-01-04", to: "2025-08-22", other: true },
+    ],
+    steps: [
+      { pick: 0, cancel: true },
+      { pick: 0, cancel: true },
+      { pick: 0, cancel: false },
+    ],
+  },
+};
+
+/** Every decision, whatever is drawn; `decide` is the index in `DECISIONS`. */
+const EVERY_DECISION: Record<string, Sample> = Object.fromEntries(
+  [
+    ["take_candidate", 0],
+    ["take_previous", 1],
+    ["keep_effective", 3],
+    ["confirm", 0],
+    ["reject", 2],
+  ].map(([decision, decide]): [string, Sample] => [
+    decision as string,
+    {
+      writes: [
+        { kind: "both", from: "2025-01-04" },
+        // A stale write over another's stretch; or one that would take that stretch away whole.
+        ...(decision === "confirm" || decision === "reject"
+          ? [
+              { kind: "x" as const, from: "2025-03-04", to: "2025-05-04" },
+              { kind: "x" as const, from: "2025-02-04", to: "2025-06-04" },
+            ]
+          : [
+              { kind: "x" as const, from: "2025-02-04", to: "2025-06-04" },
+              { kind: "x" as const, from: "2025-03-04", to: "2025-05-04", how: "stale" as const },
+            ]),
+        { kind: "decide", from: "", decide: decide as number },
+        { kind: "x", from: "2025-04-04", to: "2025-07-04", how: "acknowledge" },
+        { kind: "undo", from: "", undo: 3 },
+      ],
+      steps: [1, 4, 2, 0, 1, 4, 2, 0].map((pick) => ({ pick, cancel: false })),
+    },
+  ]),
+);
 
 const FIRST_TO_LAST = [0, 1, 2, 3, 0, 1, 2, 3].map((pick) => ({ pick, cancel: false }));
 /** Samples that make every kind of block with another write's day, whatever is drawn. */
@@ -575,6 +810,16 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
     await run(name, x);
   });
 
+  it.each(Object.entries(FAILED_EVERY))("a sample it failed on: %s", async (_, x) => {
+    await run(name, x);
+  });
+
+  it.each(Object.entries(EVERY_DECISION))("after a decision: %s", async (decision, x) => {
+    reset();
+    await run(name, x);
+    expect(decisions).toEqual({ [decision]: 1 });
+  });
+
   it("no day only a carried out deletion's write stated is left in the log", async () => {
     reset();
     let samples = 0;
@@ -595,5 +840,22 @@ describe.each(TABLES.map((t) => t.name))("%s", (name) => {
     // A deletion carried out with another confirmed before it: where the days could be left.
     // Which kinds of block a seed's few samples make is chance; the fixed samples above make them.
     if (process.env["PROP_PATH"] === undefined) expect(hits / samples).toBeGreaterThan(0.4);
+  });
+
+  it("nor after every kind of operation and decision", async () => {
+    reset();
+    let samples = 0;
+    await fc.assert(
+      fc.asyncProperty(every, async (x) => {
+        await run(name, x);
+        samples++;
+      }),
+      {
+        numRuns: propRuns(40),
+        seed: SEED,
+        ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+      },
+    );
+    console.log(name, JSON.stringify({ every: SEED, samples, decisions, refused, kept, checked }));
   });
 });

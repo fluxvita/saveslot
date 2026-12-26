@@ -4347,6 +4347,8 @@ interface Fixed {
     store: PgliteTenantStore,
     anchor: ReturnType<typeof openFileAnchorStore>,
     done: readonly { id: string; seq: number }[],
+    /** Cancels a deletion of `done`, the state compared after it as after a deletion. */
+    cancel: (d: { id: string; seq: number }) => Promise<void>,
   ) => Promise<void>;
 }
 
@@ -4573,7 +4575,19 @@ async function runFixed(f: Fixed) {
       expect(own.length).toBeGreaterThan(0);
       expect(own.filter((x) => !ids.listed.includes(x))).toEqual([]);
     }
-    await f.after?.(store, anchor, done);
+    const cancelled: { id: string; seq: number }[] = [];
+    await f.after?.(store, anchor, [...done], async (d) => {
+      const receipt = await cancelDeletion(store, anchor, deleteCtx(), {
+        id: d.id,
+        request: { content: JSON.stringify({ id: d.id, decision: "cancel" }) },
+      });
+      const seq = Number(String(receipt.item_ver).split(".")[1]);
+      model.cancel(d.id);
+      entries.push({ kind: "cancel", op: seq as never, id: d.id } as LogEntry);
+      cancelled.push(d, { id: d.id, seq });
+      const left = done.filter((x) => !cancelled.includes(x));
+      await check(store, entries, model, left, [...done, ...cancelled]);
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -4881,6 +4895,85 @@ describe("fixed histories through the delete operation's entry", () => {
       acknowledge: ["overwrite"],
       keepSources: true,
     }) as unknown as Op;
+
+  // f2 1 from 10-01 (#1); a revoke over 10-05..10-25 (#2); 3 in its hole over 10-08..10-15 (#3); a
+  // revoke over 10-11..10-22 (#4), undone (#5). The undo writes existence back in two stretches:
+  // there under #3, revoked after it, and only #3 says where they meet.
+  const undoneOverFill: readonly Op[] = [
+    sv(1, 0, "1", "2026-10-01"),
+    { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-10-05", "2026-10-25") } as Op,
+    sv(3, 2, "3", "2026-10-08", "2026-10-15"),
+    { kind: "revoke", op: 4, event: 5, seen: 3, ...span("2026-10-11", "2026-10-22") } as Op,
+    { kind: "undo", op: 5, event: 6, target: 4, seen: 4 } as Op,
+  ];
+  const FILL = "2026-10-15";
+  it.each<{ deletions: number[][]; gaps: [string | null, string | null][] }>([
+    // Without the write in the hole: revoked from #2's start to its end, in one stretch.
+    {
+      deletions: [[3]],
+      gaps: [
+        [null, "2026-10-01"],
+        ["2026-10-05", "2026-10-25"],
+      ],
+    },
+    {
+      deletions: [[4]],
+      gaps: [
+        [null, "2026-10-01"],
+        ["2026-10-05", "2026-10-08"],
+        [FILL, "2026-10-25"],
+      ],
+    },
+    { deletions: [[2]], gaps: [[null, "2026-10-01"]] },
+    {
+      deletions: [[3], [4]],
+      gaps: [
+        [null, "2026-10-01"],
+        ["2026-10-05", "2026-10-25"],
+      ],
+    },
+    {
+      deletions: [[4], [3]],
+      gaps: [
+        [null, "2026-10-01"],
+        ["2026-10-05", "2026-10-25"],
+      ],
+    },
+    {
+      deletions: [[3, 4]],
+      gaps: [
+        [null, "2026-10-01"],
+        ["2026-10-05", "2026-10-25"],
+      ],
+    },
+    { deletions: [[2], [3]], gaps: [[null, "2026-10-01"]] },
+  ])(
+    "an undo of a revoke over a write in an earlier one's hole, deletions of $deletions, then each withdrawn (state table)",
+    async (c) => {
+      const at = (store: PgliteTenantStore) => store.read((tx) => fromCells(tx, true, ["f2"]));
+      const r = await runFixed({
+        schema: STATE,
+        ops: undoneOverFill,
+        deletions: c.deletions,
+        after: async (store, _anchor, done, cancel) => {
+          expect((await at(store)).gaps.map((g) => [g.from, g.to])).toEqual(c.gaps);
+          for (const d of done) await cancel(d);
+          expect((await at(store)).gaps.map((g) => [g.from, g.to])).toEqual([
+            [null, "2026-10-01"],
+            ["2026-10-05", "2026-10-08"],
+            [FILL, "2026-10-25"],
+          ]);
+        },
+      });
+      if (c.deletions.flat().includes(3))
+        expect(
+          await listOf(
+            r,
+            c.deletions.findIndex((d) => d.includes(3)),
+          ),
+        ).toEqual(expect.arrayContaining([expect.stringMatching(/^written \d+\/existence\/0$/)]));
+    },
+  );
 
   it("the source of a revoke's interval deleted: the revoke goes, the value is back (state table)", async () => {
     // 03-deletion «Interval parameters»: a revoke over an interval has its interval as its only content.

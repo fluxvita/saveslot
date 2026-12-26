@@ -6,8 +6,9 @@
 // registrations (step 5) are not stored: the state derives them from the record and the
 // write-back items, as `apply` does.
 
-import type { FieldId, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
+import type { BizPoint, FieldId, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
 import {
+  bounds,
   canonical,
   type Interval,
   type IntervalSet,
@@ -18,14 +19,17 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
+import { endsOf } from "./ends.ts";
 import { JudgeError } from "./errors.ts";
 import type {
   CoveredCorroboration,
   ItemContent,
   ItemRef,
+  OpRecord,
   Overwritten,
   RecordedItem,
   RevertEntry,
+  TableShape,
   TakePreviousInput,
   Target,
   UndoInput,
@@ -38,7 +42,7 @@ import {
   type Item,
   type Limit,
   later,
-  type RowState,
+  RowState,
   refOf,
   registrationsOf,
   supersedes,
@@ -315,6 +319,93 @@ export function writeBackRegistrars(
     .flatMap((y) => overOf(y).flatMap((x) => registrarsOf(x, meet(y.valid, valid))));
 }
 
+/**
+ * What makes `x` stop giving the state of `t` at `p` (`x` was in effect there on one side only): `x`
+ * itself, where its interval ends there; else what took it out of effect on the one side, where
+ * that ends at `p`: the write-backs of a revert that registered it, and, for existence, what
+ * `revokesOver` reads a revoke as over by, the writes in its hole and the restores. Each is followed
+ * the same way (one of them can be registered in turn).
+ */
+function endedBy(state: RowState, t: Target, x: Item, p: BizPoint, at: Limit): Item[] {
+  if (bounds(x.valid, p)) return [x];
+  const over = state.items.filter(
+    (y) =>
+      later(y, x) &&
+      state.sees(y, at) &&
+      y.status === "applied" &&
+      ((y.target === x.target &&
+        state.registrations(x, at).some((r) => r.op === y.op && r.index === y.index)) ||
+        (t === "existence" &&
+          x.content.kind === "revoke" &&
+          (y.content.kind === "restore" ||
+            (y.target !== "existence" && y.content.kind === "value")))) &&
+      y.valid.some((v) => (v.from === null || v.from <= p) && (v.to === null || p <= v.to)),
+  );
+  return over.flatMap((y) => endedBy(state, t, y, p, at));
+}
+
+/**
+ * What gives the ends of a revert's write-back of `t` over `valid` (step 8): at each, the givers of
+ * the state on both sides at the value position, and where one of them does not end there itself,
+ * what makes it stop (`endedBy`). The same on the write side and in a deletion's compatibility with
+ * logs that name the givers only.
+ */
+export function writeBackEnds(
+  state: RowState,
+  t: Target,
+  valid: IntervalSet,
+  posAt: Limit,
+  giversOnly = false,
+): Item[] {
+  const out: Item[] = [];
+  for (const p of endsOf(valid)) {
+    if (p === null) continue;
+    const segs = state.pieces([[{ from: p, to: null }]]);
+    const i = segs.findIndex((s) => s.from === p);
+    for (const s of [segs[i - 1], segs[i]]) {
+      if (s === undefined) continue;
+      for (const x of stateAt(state, t, s, posAt).by)
+        out.push(x, ...(giversOnly ? [] : endedBy(state, t, x, p, posAt)));
+    }
+  }
+  return out;
+}
+
+/**
+ * `records` with what a revert's write-backs written by an earlier version leave out of their
+ * `deps`: the write-backs of the reverts that bound a covering write's reach (before 0.5.1,
+ * `writeBackRegistrars`) and what makes a giver stop at an end (before 0.6.1, `writeBackEnds`).
+ * For a deletion's compatibility only, on the records as written; the replay works its own out. On
+ * this version's records it adds nothing.
+ */
+export function withWriteBackSources(
+  table: TableShape,
+  records: readonly OpRecord[],
+): readonly OpRecord[] {
+  if (table.kind !== "state" || !records.some((r) => "revert" in r && r.revert !== undefined))
+    return records;
+  const state = new RowState(table, records);
+  return records.map((r) => {
+    if (r.kind !== "undo" && r.kind !== "take_previous" && r.kind !== "confirm") return r;
+    const { revert } = r;
+    if (revert === undefined) return r;
+    const upTo = revert.before !== undefined ? revert.before - 1 : revert.mergeBase;
+    const missing = (x: RecordedItem) => [
+      ...writeBackRegistrars(state, r, revert.entries, x.target, x.valid),
+      ...(upTo === undefined
+        ? []
+        : writeBackEnds(state, x.target, x.valid, { upTo: upTo as OpNumber })),
+    ];
+    return {
+      ...r,
+      items: r.items.map((x) => ({
+        ...x,
+        deps: uniqueRefs([...x.deps, ...withoutConstants(state, missing(x).map(refOf))]),
+      })),
+    };
+  });
+}
+
 let writeBackRegistrarsOff = false;
 /**
  * Tests only: write a revert's write-backs as releases before 0.5.1 did, without the write-backs
@@ -324,12 +415,22 @@ export function writeBackRegistrarsOffForTests(on: boolean): void {
   writeBackRegistrarsOff = on;
 }
 
+let writeBackGiversOnly = false;
+/**
+ * Tests only: write a revert's write-backs as releases before 0.6.1 did, naming at each end the
+ * givers of the states on both sides and not what makes one of them stop there.
+ */
+export function writeBackGiversOnlyForTests(on: boolean): void {
+  writeBackGiversOnly = on;
+}
+
 /**
  * Step 8: the contributions a write-back depends on: the items in effect of R, the ones giving its
  * state S (a value, or the revoke it is inside), the ones covering the items of R on its target and,
  * where such a write is registered as reverted on the write-back's stretch, the write-backs that
  * registered it (`kept`: they bound what it still covers), the candidates (take_previous), and at
- * each end of its interval the givers of the states on both sides at the value position.
+ * each end of its interval the givers of the states on both sides at the value position, with what
+ * makes them stop there (`writeBackEnds`).
  */
 function writeBackDeps(
   state: RowState,
@@ -341,25 +442,13 @@ function writeBackDeps(
   k: readonly Item[] | null,
   kept: (y: Item) => Item[],
 ): ItemRef[] {
-  const ends: Item[] = [];
-  for (const v of valid) {
-    for (const p of [v.from, v.to]) {
-      if (p === null) continue;
-      const segs = state.pieces([[{ from: p, to: null }]]);
-      const i = segs.findIndex((s) => s.from === p);
-      for (const s of [segs[i - 1], segs[i]]) {
-        if (s === undefined) continue;
-        ends.push(...stateAt(state, t, s, posAt).by);
-      }
-    }
-  }
   return uniqueRefs([
     ...zai.map(refOf),
     ...by.map(refOf),
     ...zai.filter((y) => y.target === t).flatMap((y) => kept(y).map(refOf)),
     // A shadow in K: the interval it gives the domain rests on what cuts it (09 §3.5).
     ...(k ?? []).flatMap((c) => [refOf(c), ...(c.shadow === true ? c.deps : [])]),
-    ...ends.map(refOf),
+    ...writeBackEnds(state, t, valid, posAt, writeBackGiversOnly).map(refOf),
   ]);
 }
 

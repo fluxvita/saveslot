@@ -471,7 +471,7 @@ describe("09-references-conflict-sync «Conflict criteria» (state table example
       const j = last(r.js);
       expect(items(j)[0]?.status).toBe("candidate");
       expect(j.conflicts).toEqual([
-        { unit: { fields: ["f2"] }, with: [20], items: [{ event: 31, target: "f2", k: 0 }] },
+        { unit: { fields: ["f2"] }, with: [20], items: [ref(31, "f2")], deps: [ref(31, "f2")] },
       ]);
     }
   });
@@ -755,6 +755,8 @@ describe("review cases", () => {
           { event: 41, target: "f4", k: 0 },
           { event: 41, target: "f5", k: 0 },
         ],
+        // f4 stops where #20 starts, as the write saw it.
+        deps: [ref(41, "f4"), ref(21, "f4"), ref(41, "f5")],
       },
     ]);
   });
@@ -928,7 +930,12 @@ it("a write whose fields both meet a revoke is one candidate in one item on exis
       }),
     ]);
     expect(last(js).conflicts).toEqual([
-      { unit: "existence", with: [20], items: [ref(31, "f2"), ref(31, "f3")] },
+      {
+        unit: "existence",
+        with: [20],
+        items: [ref(31, "f2"), ref(31, "f3")],
+        deps: [ref(31, "f2"), ref(31, "f3")],
+      },
     ]);
   }
 });
@@ -963,7 +970,7 @@ it("a stale write meeting both a revoke and a field change in between: one candi
   const j = last(js);
   expect(items(j).map((x) => x.status)).toEqual(["candidate"]);
   expect(j.conflicts).toEqual([
-    { unit: "existence", with: [20, 30], items: [{ event: 41, target: "f2", k: 0 }] },
+    { unit: "existence", with: [20, 30], items: [ref(41, "f2")], deps: [ref(41, "f2")] },
   ]);
 });
 

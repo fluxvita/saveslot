@@ -42,7 +42,7 @@ export { stateAt, targetDelta } from "./delta/index.ts";
 // One judgement on a state, for a test asking what a decision would do now.
 export { judgeOp } from "./judge/index.ts";
 export { removalOwnDepsOnlyForTests } from "./judge/others.ts";
-export { writeBackRegistrarsOffForTests } from "./judge/revert.ts";
+export { writeBackGiversOnlyForTests, writeBackRegistrarsOffForTests } from "./judge/revert.ts";
 export {
   type Decision,
   deletedContributions,

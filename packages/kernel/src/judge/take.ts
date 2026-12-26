@@ -14,6 +14,7 @@
 import type { FieldId, FieldValue, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
 import { sameValue } from "../delta/index.ts";
 import {
+  bounds,
   canonical,
   type Interval,
   type IntervalSet,
@@ -27,7 +28,15 @@ import { JudgeError } from "./errors.ts";
 import type { ItemRef, RecordedItem, RevertEntry, TakeCandidateInput, Target } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
 import { candidatesOf, coveredSince, mergeBaseOf, withoutConstants } from "./revert.ts";
-import { type Item, type Limit, type RowState, refOf, supersedes, valueToken } from "./state.ts";
+import {
+  type Item,
+  type Limit,
+  type RowState,
+  refKey,
+  refOf,
+  supersedes,
+  valueToken,
+} from "./state.ts";
 import { checkGapsOf, type Draft, type GapEntry, numbered } from "./write.ts";
 
 export interface TakeOutcome {
@@ -88,7 +97,10 @@ export function judgeTakeCandidate(
         status: "applied",
         valid: part,
         content: { kind: "revoke" },
-        deps: revokes.map(refOf),
+        deps: uniqueRefs([
+          ...revokes.map(refOf),
+          ...cutsOf(state, "existence", revokes, k, part, cur),
+        ]),
       });
     }
     return { items: numbered(drafts), mergeBase, cover, filled: replay?.filled ?? [] };
@@ -125,7 +137,7 @@ export function judgeTakeCandidate(
         valid: part,
         content: { kind: "value", value },
         carried,
-        deps,
+        deps: uniqueRefs([...deps, ...cutsOf(state, f, giving, k, part, cur)]),
       });
     }
   }
@@ -158,6 +170,42 @@ export function judgeTakeCandidate(
     cover,
     filled: replay?.filled ?? filledBy(state, t, taken, cur),
   };
+}
+
+/**
+ * What cuts a stretch the take lands on, where an end of it is no end of the items it carries: the
+ * writes in effect before the take, on the field or on existence (for a revoke, on any field: one
+ * covers it), with the point as an end. In a replay the take lands only on what is covered by one or
+ * left by one (`landing`), so its day is that write's (09 §3.5). As written, the take is on the
+ * candidates' own stretches: nothing.
+ */
+function cutsOf(
+  state: RowState,
+  target: Target,
+  carried: readonly Item[],
+  k: readonly Item[],
+  part: IntervalSet,
+  cur: Limit,
+): ItemRef[] {
+  const refs = new Set(carried.map(refKey));
+  // Their own intervals: `k` has them cut already. A shadow is no item of the state.
+  const own = [
+    ...state.items.filter((x) => refs.has(refKey(x))),
+    ...k.filter((x) => x.shadow === true && refs.has(refKey(x))),
+  ];
+  return part
+    .flatMap((v) => [v.from, v.to])
+    .filter((p) => p !== null && !own.some((x) => bounds(x.valid, p)))
+    .flatMap((p) =>
+      state.items.filter(
+        (x) =>
+          state.sees(x, cur) &&
+          x.status === "applied" &&
+          (target === "existence" || x.target === target || x.target === "existence") &&
+          bounds(x.valid, p as NonNullable<typeof p>),
+      ),
+    )
+    .map(refOf);
 }
 
 /**

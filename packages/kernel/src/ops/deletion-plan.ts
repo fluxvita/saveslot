@@ -65,21 +65,14 @@ import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../del
 import type { DerivedWrite } from "../derive/index.ts";
 import { endOrigins, endsOf, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
-import type {
-  BlockAddress,
-  ItemRef,
-  OpRecord,
-  Restatement,
-  RevertEntry,
-  TableShape,
-} from "../judge/index.ts";
+import type { BlockAddress, ItemRef, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { overlay } from "../judge/restate.ts";
 import { endGivers, gapGivers } from "../judge/results.ts";
-import { undoEntries, writeBackRegistrars } from "../judge/revert.ts";
+import { undoEntries, withWriteBackSources } from "../judge/revert.ts";
 import type { RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { withOwnEnds } from "../judge/write.ts";
@@ -731,7 +724,7 @@ async function removalEntriesResting(
  * Compatibility with logs written before 0.6.1 (#1521, #1529): a block keeping a stretch and its
  * ends named what gives the ends, but not always the write that stated the day, where a giver's own
  * end is another contribution's, or the day is one of the write's that gives the block. They are
- * `ack/<j>` of the row's writes; `impact/<k>`, `current/<k>` and `previous/<k>` of its items; and
+ * `ack/<j>` of the row's writes; `candidates/<k>`, `impact/<k>`, `current/<k>` and `previous/<k>` of its items; and
  * `results/<i>/*` of the deletions and cancellations on it, those of a gap and at the boundary of a
  * value besides (#1504).
  *
@@ -792,7 +785,7 @@ async function endsResting(
          AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')
      WHERE c.body IS NOT NULL AND c.removed_by IS NULL
        AND e.type IN ('item.created', 'item.refreshed', 'item.merged')
-       AND (c.path = 'scope_valid' OR c.path ~ '^(impact|current|previous|proposed)/[0-9]+$')
+       AND (c.path = 'scope_valid' OR c.path ~ '^(candidates|impact|current|previous|proposed)/[0-9]+$')
        AND EXISTS (SELECT 1 FROM block_deps d
                    WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))
      ORDER BY c.seq, c.path`,
@@ -802,10 +795,15 @@ async function endsResting(
     const b = JSON.parse(x.body) as {
       valid?: Valid;
       spans?: readonly Valid[];
+      items?: readonly { readonly valid?: Valid }[];
       deps?: readonly unknown[];
     };
     if (oldPlanNow() && x.path.startsWith("proposed/")) continue;
-    const spans = b.spans ?? (b.valid === undefined ? [] : [b.valid]);
+    const spans =
+      b.spans ??
+      (b.valid !== undefined
+        ? [b.valid]
+        : (b.items ?? []).flatMap((i) => (i.valid === undefined ? [] : [i.valid])));
     if (spans.length === 0 || b.deps === undefined) continue;
     const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
     if (endOrigins(state, b.deps.map(refIn), endsOf(spans.map(iv))).some(away))
@@ -824,7 +822,13 @@ async function endsResting(
       const v = b.valid ?? b.seen_valid;
       if (!rowSeqs.has(b.event) || v === undefined || b.deps === undefined) continue;
       const state = await after(e.header.seq);
-      if (endOrigins(state, b.deps.map(refIn), endsOf([iv(v)])).some(away))
+      // The item's own sources on that replay: an earlier version named fewer for a write-back.
+      const it = refIn(b);
+      const own = state.items.find(
+        (x) => x.event === it.event && x.target === it.target && x.k === it.k,
+      );
+      const refs = [...b.deps.map(refIn), ...(own?.deps ?? [])];
+      if (endOrigins(state, refs, endsOf([iv(v)])).some(away))
         out.push({ seq: e.header.seq, path });
     }
     const at = Object.keys(e.blocks).find((p) => {
@@ -852,41 +856,31 @@ async function endsResting(
 }
 
 /**
- * Compatibility with logs written before 0.5.1 (#1171): a revert's write-back (`span/<target>/<k>`
- * of an undo, a merge-base revert or a confirmation of an undo) named the writes covering the
- * items it takes back, not the write-backs of the reverts that registered such a write as reverted
- * on its stretch, which bound what it still covers and so where the write-back stops. They are
- * worked out by `writeBackRegistrars`, as this version names them, on the row's judged records;
- * the block is listed when one of them is an item this deletion takes away or restates on its own.
- * On this version's blocks it gives nothing their `deps` do not already name. Only the row
- * operations' `write.base` blocks need it: a deletion's `restated/<k>` of a write-back names the
- * item it restates in its `deps`, and a deletion that moves where a registrar bounds the write-back
- * restates that item, so it lists such a block by its `deps`. The records as written are the state
- * these blocks were worked out on: a row written after a deletion touched it, or touched by a
- * deletion carried out, is refused before this runs (`ops_after_deletion`,
+ * Compatibility with logs written before 0.6.1 (#1171, #1628): a revert's write-back
+ * (`span/<target>/<k>` of an undo, a merge-base revert or a confirmation of an undo) did not name
+ * all it rests on: before 0.5.1, the write-backs of the reverts that bound what a covering write
+ * still covers; before 0.6.1, what makes the giver of a state stop at one of its ends (a write in a
+ * revoke's hole). `completed` are the row's records with those named (`withWriteBackSources`, by
+ * the functions this version names them with); the block is listed when one is an item this
+ * deletion takes away or restates on its own. On this version's blocks it gives nothing their
+ * `deps` do not already name. Only the row operations' `write.base` blocks need it: a deletion's
+ * `restated/<k>` is followed on the replay (`endsResting`). The item is given again with its
+ * sources in full, as the replay works them out (`restatements`, rule 1). The records as written
+ * are the state these blocks were worked out on: a row written after a deletion touched it, or
+ * touched by a deletion carried out, is refused before this runs (`ops_after_deletion`,
  * `executed_deletion_on_row`). Cost: nothing on a row with no revert record; otherwise one read of
- * those events' `span/*` blocks by their `seq`, and steps 1 to 3 of the revert worked out once per
- * write-back on the row's state, as the replay already does for each of them.
+ * those events' `span/*` blocks by their `seq`.
  */
 async function writeBacksResting(
   tx: ReadTx,
-  records: readonly OpRecord[],
-  shape: TableShape,
+  completed: readonly OpRecord[],
   deleted: ReadonlySet<string>,
   restatedAlone: readonly Restatement[],
 ): Promise<BlockAddress[]> {
-  const reverts = records.flatMap(
-    (
-      o,
-    ): {
-      o: { readonly op: OpNumber; readonly index: number; readonly event: Seq };
-      entries: readonly RevertEntry[];
-    }[] =>
-      o.kind === "undo" || o.kind === "take_previous"
-        ? [{ o, entries: o.revert.entries }]
-        : o.kind === "confirm" && o.revert !== undefined
-          ? [{ o, entries: o.revert.entries }]
-          : [],
+  const reverts = completed.filter(
+    (o) =>
+      (o.kind === "undo" || o.kind === "take_previous" || o.kind === "confirm") &&
+      o.revert !== undefined,
   );
   if (reverts.length === 0) return [];
   const present = new Set(
@@ -896,25 +890,21 @@ async function writeBacksResting(
           "$1",
           "x.path LIKE 'span/%' AND x.body IS NOT NULL AND x.removed_by IS NULL",
         )} b`,
-        [[...new Set(reverts.map((x) => x.o.event))] as never],
+        [[...new Set(reverts.map((x) => x.event))] as never],
       )
     ).rows.map((x) => `${Number(x.seq)} ${x.path}`),
   );
   const restated = new Set(
     restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
   );
-  const away = (g: { event: number; target: string; k: number }) =>
-    deleted.has(contributionKey(g.event, g.target as never)) ||
+  const away = (g: ItemRef) =>
+    deleted.has(contributionKey(g.event, g.target)) ||
     restated.has(`${g.event}/${g.target}/${g.k}`);
-  const state = stateFromRecord(shape, records);
   const out: BlockAddress[] = [];
-  for (const { o, entries } of reverts)
-    for (const x of state.items.filter(
-      (y) => y.event === o.event && y.op === o.op && y.index === o.index,
-    )) {
+  for (const o of reverts)
+    for (const x of "items" in o ? o.items : []) {
       const path = `span/${x.target}/${x.k}`;
-      if (!present.has(`${o.event} ${path}`)) continue;
-      if (writeBackRegistrars(state, o, entries, x.target, x.valid).some(away))
+      if (present.has(`${o.event} ${path}`) && x.deps.some(away))
         out.push({ seq: o.event as Seq, path });
     }
   return out;
@@ -1226,22 +1216,24 @@ export async function planDeletionOf(
     );
     for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone, everGiven))
       resting.add(x);
+    // An end followed through a write-back an earlier version wrote needs what that one left out.
+    const completed = withWriteBackSources(shape, records);
     removalEnds.push(
       ...(await removalEntriesResting(
         tx,
         rowSeqs,
-        records,
+        completed,
         shape,
         deleted,
         restatedAlone,
         inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0 ? state : undefined,
       )),
-      ...(await writeBacksResting(tx, records, shape, deleted, restatedAlone)),
+      ...(await writeBacksResting(tx, completed, deleted, restatedAlone)),
       ...(await endsResting(
         tx,
         id,
         rowSeqs,
-        records,
+        completed,
         shape,
         prior,
         deleted,
