@@ -108,7 +108,7 @@ CI runs `pnpm check`, split into three jobs (`check:static`, `test:unit`, `test:
 | `pnpm mr-title "<title>"` | The pull request title is a Conventional Commit |
 | `pnpm terms` | Code and the spec cite spec sections, not internal ruling numbers. The project's term list is not in the repository, so a local run prints a warning and skips that part |
 
-CI also scans the commits for secrets with gitleaks. On a pull request that changes connector-core or connector-ts it runs connector-core's tests on PostgreSQL (`pnpm test:postgres:connector-core`). After a merge it also runs `pnpm test:postgres`; every night, and on a release branch, also `pnpm check` on Node 26. When a pull request changes documents only (files under `docs/`, changesets, the Markdown files at the root), of the unit and property tests only those that read documents run; `scripts/doc-tests.ts` lists them, and a test that reads a document and is not on the list fails in CI.
+CI also scans the commits for secrets with gitleaks. On a pull request that changes connector-core or connector-ts it runs connector-core's tests on PostgreSQL (`pnpm test:postgres:connector-core`). After a merge it also runs `pnpm test:postgres`; every night, and on a release branch, also `pnpm check` on Node 26. When a pull request changes documents only (the Markdown, image, JSON and YAML files under `docs/`, changesets, the Markdown files at the root), of the unit and property tests only those that read documents run; `scripts/doc-tests.ts` lists them, and a test that reads a document and is not on the list fails in CI.
 
 ## Run one test
 
