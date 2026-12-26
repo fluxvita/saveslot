@@ -140,7 +140,8 @@ export async function history(steps: readonly Step[]) {
     } as never)) as Any;
     entity ??= r.ops[0].target.entity;
     vers.set(words, r.ops[0].ver);
-  }  return true;
+  }
+  return true;
 }
 
 async function preview(words: string): Promise<Any> {

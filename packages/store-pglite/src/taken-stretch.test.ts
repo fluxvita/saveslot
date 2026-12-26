@@ -83,6 +83,28 @@ const CASES: readonly {
   },
 ];
 
+it(
+  "a deletion that put a candidate in effect can be cancelled, whatever order its sources come in",
+  async () => {
+    // F, said without having seen the choice, is a candidate; it stops where the value taken does,
+    // a day both B and the choice state. Without B it takes effect, and is a candidate again after.
+    await history([
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "01-06", "01-11"],
+      ["D", "A", "1", "01-06", "01-11"],
+      { take: "D" },
+      ["F", "D", "5", "01-06"],
+    ]);
+    const givers = await amounts(true);
+    const id = await confirm("B");
+    expect(await amounts()).toEqual(["01-01: 1", "01-06: 5", "01-11: 1"]);
+    await cancel(id);
+    expect(await amounts(true)).toEqual(givers);
+    expect(await sound()).toEqual([]);
+  },
+  T,
+);
+
 describe("a value taken stays out of what the taken write only repeated", () => {
   it.each(CASES)(
     "$name",
