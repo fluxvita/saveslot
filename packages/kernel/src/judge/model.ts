@@ -664,6 +664,8 @@ export interface Conflict {
   readonly with: readonly OpNumber[];
   /** This op's candidate items on the unit. */
   readonly items: readonly ItemRef[];
+  /** What the candidate's entry rests on (09 §5.8 `candidates/<k>`): given with the outcome. */
+  readonly deps?: readonly ItemRef[];
 }
 
 /** A corroboration a write in effect covers with another value (`overwrote_corroborated`). */

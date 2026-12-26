@@ -324,7 +324,10 @@ Revert(record R, value position pos, this operation's number n, contribution set
          plus: where an item that would cover r in step 3 is registered as reverted on a part of r's interval within the write-back item's,
                the write-back items, on that item's target, of the revert that registered it (they bound what it still covers);
          plus: at each interval end point of a write-back item, the givers of the two adjacent segments' states at the value position (both sides listed;
-               when one side has no contribution, only the other side is listed; when one side is inside a revoke, that revoke is listed).
+               when one side has no contribution, only the other side is listed; when one side is inside a revoke, that revoke is listed);
+         plus: where the interval of such a giver goes on past the end point, what takes it out of effect on one side there: the write-back items,
+               on its target, of the revert that registered it; on existence, the item that fills a value in the revoke's hole or restores existence there
+               (each followed the same way until the interval of the item ends at that point).
          When any of the above is a schema-constant backfill (giving S, giving an end point, or covering r in step 3):
                the constant itself is not listed (its value is not erased by deletion); on state tables it is a backfill segment,
                and the dependencies recorded for that segment of backfill are copied in (the interval of a backfill segment comes from other contributions).

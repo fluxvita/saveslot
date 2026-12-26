@@ -495,8 +495,10 @@ export function encodeOp(
               ...valid,
             };
       }),
-      // Each item, and what cut its interval (09 §5.8 `candidates/<k>`: its span's deps).
-      deps: uniqueRefs([...c.items, ...mine.flatMap((x) => x?.deps ?? [])]).map(refOut),
+      // Each item, and what its interval comes from (09 §5.8 `candidates/<k>`).
+      deps: uniqueRefs([...c.items, ...mine.flatMap((x) => x?.deps ?? []), ...(c.deps ?? [])]).map(
+        refOut,
+      ),
     };
     items.push(
       to.merged

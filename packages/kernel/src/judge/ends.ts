@@ -12,7 +12,7 @@ import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts"
  * write that stated the day (09 §3.5): an end not given is another contribution's, and its day goes
  * with the write that stated it, whether or not that write still shows on the stretch. The one
  * place this is worked out, for every block naming where a stretch's ends come from (`ack/<j>`,
- * `current`, `previous`, `impact`, `proposed`, `scope_valid`, `results`), and for a deletion to
+ * `candidates`, `current`, `previous`, `impact`, `proposed`, `scope_valid`, `results`), and for a deletion to
  * follow a block naming only what gave its interval directly (`restated/<k>`). `own`: items not in the state yet (a write's own,
  * while it is judged).
  */
@@ -42,6 +42,24 @@ export function endOrigins(
   }
   return [...out.values()];
 }
+
+/**
+ * What a candidate's entry names (`candidates/<k>`, 09 §5.8): its items, what gives their intervals,
+ * and what those came from. `items`: the candidate's, in the state or (`own`) not yet.
+ */
+export const candidateSources = (
+  state: RowState,
+  items: readonly Item[],
+  own: readonly Item[] = [],
+): ItemRef[] => {
+  const out = new Map<string, ItemRef>();
+  const direct = items.flatMap((x) => [refOf(x), ...x.deps]);
+  const followed = items.flatMap((x) =>
+    endOrigins(state, [refOf(x), ...x.deps], endsOf(x.valid), own),
+  );
+  for (const r of [...direct, ...followed]) out.set(refKey(r), r);
+  return [...out.values()];
+};
 
 /** The ends of an interval's stretches, as `endOrigins` takes them (null: open). */
 export const endsOf = (valid: IntervalSet): Interval["from"][] =>
