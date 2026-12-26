@@ -739,8 +739,14 @@ export async function requestUpload(
           if (settled) return;
           if (!req.write(chunk)) {
             await new Promise<void>((r) => {
-              req.once("drain", r);
-              req.once("close", r);
+              // Whichever comes first takes the other's listener off: a large body waits many times.
+              const go = () => {
+                req.off("drain", go);
+                req.off("close", go);
+                r();
+              };
+              req.on("drain", go);
+              req.on("close", go);
             });
           }
         }
