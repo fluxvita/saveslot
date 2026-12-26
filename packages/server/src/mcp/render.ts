@@ -233,12 +233,39 @@ function fieldValue(v: unknown): Part[] {
 const BOOLEANS: ReadonlySet<string> = new Set(["true", "false"]);
 
 /**
- * A read row's values, in their order (05-surfaces «Per-row boundary»): one boundary for the
- * row, each value written as JSON; none for a row with no values.
+ * The fields of a read's rows, in the order they first come: every row's cells are written under
+ * these, so a row that does not give one of them (a value a deletion left out, 04-contract
+ * `partially_deleted`) does not move its other values under another field's name.
  */
-const valuesOf = (values: unknown, leavable: boolean): Part[] => {
-  const entries = Object.entries(obj(values));
-  return entries.length > 0 ? [cells(entries, { leavable })] : [];
+function fieldsOf(rows: readonly unknown[]): string[] {
+  const fields = new Set<string>();
+  for (const r of rows) for (const f of Object.keys(obj(obj(r)["values"]))) fields.add(f);
+  return [...fields];
+}
+
+/**
+ * A read row's values under the read's `fields` (05-surfaces «Per-row boundary»): each value
+ * written as JSON, the values next to each other in one boundary; a field the row does not give
+ * is written `(deleted)`, outside any boundary, as an end a deletion removed is (rowPeriodOf).
+ * None for a read whose rows give no field.
+ */
+const valuesOf = (values: unknown, fields: readonly string[], leavable: boolean): Part[] => {
+  const given = obj(values);
+  const out: Part[][] = [];
+  let run: [string, unknown][] = [];
+  const close = () => {
+    if (run.length > 0) out.push([cells(run, { leavable })]);
+    run = [];
+  };
+  for (const f of fields) {
+    if (Object.hasOwn(given, f)) run.push([f, given[f]]);
+    else {
+      close();
+      out.push(t`(deleted)`);
+    }
+  }
+  close();
+  return join(out, t` | `);
 };
 
 /** Values with their fields: `field value, field value`. */
@@ -425,10 +452,10 @@ function inputMarksOf(x: unknown): Part[] {
 
 /**
  * One row of a read (05 §6 `record_read`): its ID and ver, an entity's key, a state row's
- * period, outside; its values in the row's boundary; saveslot's flags after it, an untrusted
+ * period, outside; its values in the row's boundary (valuesOf); saveslot's flags after it, an untrusted
  * fragment in one (a proposed value, the name of who changed it last) in a boundary of its own.
  */
-function rowLine(row: R, historical: boolean, first: boolean): Line[] {
+function rowLine(row: R, fields: readonly string[], historical: boolean, first: boolean): Line[] {
   const m = marksOf(row["marks"]);
   const head: Part[] = [];
   const ref = row["row"] ?? row["entity"] ?? undefined;
@@ -444,7 +471,7 @@ function rowLine(row: R, historical: boolean, first: boolean): Line[] {
   // A state row has a stretch, even with an end left out.
   if (Object.hasOwn(row, "entity") && !Object.hasOwn(row, "key")) cells.push(rowPeriodOf(row));
   // A value cut short: `fields` can leave its column out on record_read, not on history_as_of.
-  const values = valuesOf(row["values"], !historical);
+  const values = valuesOf(row["values"], fields, !historical);
   if (values.length > 0) cells.push(values);
   // Someone else changed it last: the name, inside the untrusted boundary as every writer's is.
   const by =
@@ -504,16 +531,17 @@ function detailLines(d: unknown): Line[] {
 
 /**
  * The names of a read's columns, after a row's head (its ID and ver, an entity's key, a derived
- * row's group key): its period on a state table, then its fields in the order the rows give them
- * (the `fields` asked for, or all). A field's name is a name's shape, outside the boundary
- * (05 §4); none for a read with no rows.
+ * row's group key): its period on a state table, then the fields of its rows in the order they
+ * first come (the `fields` asked for, or all; a field the first row does not give is named from
+ * the rows after it). A field's name is a name's shape, outside the boundary (05 §4); none for a
+ * read with no rows.
  */
 function columnsOf(rows: readonly unknown[]): Line[] {
   if (rows.length === 0) return [];
   const first = obj(rows[0]);
   const cells: Part[][] = [];
   if (Object.hasOwn(first, "entity") && !Object.hasOwn(first, "key")) cells.push(t`period`);
-  for (const f of Object.keys(obj(first["values"]))) cells.push(fieldOf(f));
+  for (const f of fieldsOf(rows)) cells.push(fieldOf(f));
   return cells.length > 0 ? [t`Columns after ${headOf(first)}: ${join(cells, t` | `)}`] : [];
 }
 
@@ -527,13 +555,14 @@ function headOf(row: R): Part[] {
 /** The rows of a read: an entity's segments together, its ID and ver on the first only. */
 function rowsOf(rows: readonly unknown[], historical = false): Line[] {
   const out: Line[] = [];
+  const fields = fieldsOf(rows);
   let last: unknown;
   for (const r of rows) {
     const row = obj(r);
     const entity = row["entity"];
     const first = entity === undefined || entity !== last;
     last = entity;
-    out.push(...rowLine(row, historical, first));
+    out.push(...rowLine(row, fields, historical, first));
   }
   return out;
 }

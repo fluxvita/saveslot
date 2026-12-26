@@ -238,6 +238,25 @@ const DERIVED: Readonly<Record<string, Derived & { cli: (r: never) => Line[] }>>
     };
     return { tool: "source_find", result: s.result, cli: sourcesList };
   })(),
+  // A read with a row a deletion left a value out of (04-contract `partially_deleted`): the field
+  // the first row gives and the second does not is `(deleted)` on both sides.
+  query_value_left_out: (() => {
+    const s = structuredClone(SAMPLES["query"]) as Derived;
+    const [first] = s.result["rows"] as [Record<string, unknown>];
+    const [gone, ...kept] = Object.entries(first["values"] as Record<string, unknown>);
+    if (gone === undefined || kept.length === 0) throw new Error("the sample has two fields");
+    s.result["rows"] = [
+      first,
+      {
+        ...first,
+        row: `r_${"7".repeat(26)}`,
+        values: Object.fromEntries(kept),
+        marks: { partially_deleted: true },
+      },
+    ];
+    s.result["total"] = 2;
+    return { ...s, cli: queryResult };
+  })(),
 };
 
 /** The facts on one side only, not counting what differs on purpose. */
@@ -272,6 +291,13 @@ describe("MCP and the command line say the same facts of a result (06-cli §1–
     const cli = render(d.cli(structuredClone(d.result) as never), terminal);
     const mcp = renderStrict(d.tool, structuredClone(d.result) as never, NOW);
     expect(gapsOf(mcp, cli)).toEqual(expected(k));
+  });
+
+  it("a value a deletion left out is (deleted) on both sides, once for the row that lacks it", () => {
+    const d = DERIVED["query_value_left_out"] as Derived & { cli: (r: never) => Line[] };
+    const cli = render(d.cli(structuredClone(d.result) as never), terminal);
+    const mcp = renderStrict(d.tool, structuredClone(d.result) as never, NOW);
+    for (const text of [cli, mcp]) expect(text.split("(deleted)")).toHaveLength(2);
   });
 
   it("what differs on purpose is not also debt", () => {

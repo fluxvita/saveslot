@@ -269,6 +269,148 @@ describe("query and history --as-of piped: one boundary per row (06 §6.4)", () 
   });
 });
 
+describe("a read row with a value a deletion left out (06 §6.4)", () => {
+  const tagged: Boundary = { kind: "tagged" };
+  const marks = { partially_deleted: true };
+  const stretch = (r: Record<string, unknown>) => ({
+    table: "ledger.budgets",
+    entity: "e_AJHYVH12E09RC5S6PB56MPRJNV",
+    ver: "h10.0",
+    historical: true,
+    ...r,
+  });
+  const asOf = (rows: Record<string, unknown>[], boundary: Boundary) =>
+    render(
+      asOfResult({
+        mode: "as_of",
+        as_of: { seq: 10, recorded_at: "2026-11-10T04:31:00.000Z" },
+        sv: 1,
+        timezone: "Asia/Shanghai",
+        total: rows.length,
+        partially_deleted: true,
+        rows: rows.map(stretch),
+      } as never),
+      boundary,
+    )
+      .replace(/untrusted-data-[0-9a-f]{16}/g, "u")
+      .split("\n")
+      .slice(1);
+  const full = {
+    valid_from: "2026-10-01",
+    valid_to: "2026-11-10",
+    values: { amount: "5000", note: "fixed" },
+  };
+
+  it("control: every row gives every field, one boundary for its values", () => {
+    expect(
+      asOf(
+        [
+          full,
+          { valid_from: "2026-11-10", valid_to: null, values: { amount: "4000", note: "fixed" } },
+        ],
+        tagged,
+      ).slice(0, 3),
+    ).toEqual([
+      "columns after the row's ID and ver: period | amount | note",
+      'e_AJHYVH12E09RC5S6PB56MPRJNV ver=h10.0 (a historical version, not for writing) | <u>2026-10-01</u> until <u>2026-11-10</u> | <u>"5000" | "fixed"</u>',
+      '  | from <u>2026-11-10</u> | <u>"4000" | "fixed"</u>',
+    ]);
+  });
+
+  it("a later row without a field: (deleted) in its column, outside the boundary", () => {
+    const x = asOf(
+      [
+        { ...full, marks },
+        { valid_to: null, values: { note: "fixed" }, marks },
+      ],
+      tagged,
+    );
+    expect(x[0]).toBe("columns after the row's ID and ver: period | amount | note");
+    expect(x[2]).toBe('  | from (deleted) | (deleted) | <u>"fixed"</u> | partly deleted');
+  });
+
+  it("the first row without a field: the column is still named, from the rows after it", () => {
+    const x = asOf(
+      [
+        { valid_from: "2026-10-01", values: { note: "fixed" }, marks },
+        { valid_to: null, values: { amount: "4000", note: "fixed" }, marks },
+      ],
+      tagged,
+    );
+    expect(x[0]).toBe("columns after the row's ID and ver: period | note | amount");
+    expect(x[1]).toMatch(/ \| <u>"fixed"<\/u> \| \(deleted\) \| partly deleted$/);
+    expect(x[2]).toBe('  | from (deleted) | <u>"fixed" | "4000"</u> | partly deleted');
+  });
+
+  it("a field between two given: a boundary on each side; a row with none: (deleted) for each", () => {
+    const three = { amount: "1", note: "n", tag: "t" };
+    const x = asOf(
+      [
+        { ...full, values: three },
+        {
+          valid_from: "2026-11-10",
+          valid_to: "2026-12-01",
+          values: { amount: "2", tag: "t" },
+          marks,
+        },
+        { valid_from: "2026-12-01", valid_to: null, values: {}, marks },
+      ],
+      tagged,
+    );
+    expect(x[2]).toMatch(/ \| <u>"2"<\/u> \| \(deleted\) \| <u>"t"<\/u> \| partly deleted$/);
+    expect(x[3]).toMatch(/ \| \(deleted\) \| \(deleted\) \| \(deleted\) \| partly deleted$/);
+  });
+
+  it("on the terminal: the field named, (deleted) for its value", () => {
+    const x = asOf(
+      [
+        { ...full, marks },
+        { valid_to: null, values: { note: "fixed" }, marks },
+      ],
+      terminal,
+    );
+    expect(x[0]).toMatch(/ \| amount 「5000」, note 「fixed」 \| partly deleted$/);
+    expect(x[1]).toMatch(/ \| amount \(deleted\), note 「fixed」 \| partly deleted$/);
+  });
+
+  it("with --untrusted-tags never: the same, the values bare", () => {
+    const x = asOf(
+      [
+        { ...full, marks },
+        { valid_to: null, values: { note: "fixed" }, marks },
+      ],
+      { kind: "plain" },
+    );
+    expect(x[1]).toMatch(/ \| amount \(deleted\), note fixed \| partly deleted$/);
+  });
+
+  it("a field no row gives is not a column: the mark alone tells of it", () => {
+    const x = asOf(
+      [{ valid_from: "2026-10-01", valid_to: null, values: { note: "fixed" }, marks }],
+      tagged,
+    );
+    expect(x[0]).toBe("columns after the row's ID and ver: period | note");
+    expect(x[1]).toMatch(/ \| <u>"fixed"<\/u> \| partly deleted$/);
+  });
+
+  it("record read: a row of a table read at an earlier operation", () => {
+    const other = { ...ROW, row: `r_${"7".repeat(26)}`, values: { note: "lunch" }, marks };
+    const x = render(queryResult({ ...QUERY, total: 2, rows: [ROW, other] } as never), tagged)
+      .replace(/untrusted-data-[0-9a-f]{16}/g, "u")
+      .split("\n");
+    expect(x[1]).toBe("columns after the row's ID and ver: date | note | amount | at");
+    expect(x[3]).toBe(
+      `${other.row} ver=v10.0 | (deleted) | <u>"lunch"</u> | (deleted) | (deleted) | partly deleted`,
+    );
+  });
+
+  it("no row gives a field: no field is named and no value written, as before", () => {
+    const x = asOf([{ valid_from: "2026-10-01", values: {}, marks }], tagged);
+    expect(x[0]).toBe("columns after the row's ID and ver: period");
+    expect(x[1]).toMatch(/until \(deleted\) \| partly deleted$/);
+  });
+});
+
 describe("sql (06 §4.7)", () => {
   const SQL = {
     sv: { ledger: 2, health: 1 },

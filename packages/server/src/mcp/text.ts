@@ -10,7 +10,8 @@
 //   - untrusted: every other string (UntrustedText, the names of connection instances, enum
 //     values written by a schema's author, messages), escaped and inside the boundary;
 //   - cells: the values of one row a read gives (05-surfaces «Per-row boundary»), each written as
-//     JSON as written, ` | ` between them, all of them inside one boundary.
+//     JSON as written, ` | ` between them, all of them inside one boundary (a row with a value
+//     left out has a part for each run of values next to each other).
 // A part is registered when it is made, keeps its kind and text in private fields and is frozen;
 // `t`, `join` and `render` take registered parts only, and `render` reads each part once before it
 // checks and joins them. So a part cannot be forged or changed from outside this module, and a
@@ -478,7 +479,8 @@ const isQuantity = (v: unknown): v is { value: string | number; unit: string } =
 /**
  * A row's cells as the text writes them (05-surfaces «Per-row boundary»): each as JSON as written,
  * ` | ` between them; a string past SHOWN_CHARS cut first, then written, so it is still a closed
- * JSON string. Each cell so cut gets a note, after the row's closing tag, naming its column.
+ * JSON string. Each cell so cut gets a note, after the closing tag of its boundary, naming its
+ * column.
  */
 function cellsText(of: readonly Cell[], leavable: boolean): Read {
   const written: string[] = [];
@@ -504,7 +506,7 @@ const stringsBelow = (n: number): string =>
     : `${n} strings below show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the SaveSlot CLI or HTTP.`;
 
 /**
- * The note after a row whose cell `field` shows its first part only: the column, and how long;
+ * The note after the boundary whose cell `field` shows its first part only: the column, and how long;
  * that `fields` can leave the column out only where the tool takes `fields` (`leavable`).
  */
 function cellNote(field: string, v: unknown, n: number, leavable: boolean): string {
