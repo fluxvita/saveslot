@@ -137,7 +137,11 @@ it(
     expect(await told(page)).toBe(s.slotRemoved("scratch"));
     await page.getByRole("heading", { name: "reading" }).waitFor();
     expect(await page.getByText("scratch", { exact: true }).count()).toBe(0);
-    // Gone once the person goes on.
+    // Gone once the person goes on, also by the browser's own buttons.
+    await page.goBack();
+    await page.goForward();
+    await page.getByRole("heading", { name: "reading" }).waitFor();
+    expect(await page.locator(".wv-told").count()).toBe(0);
     await page.getByRole("button", { name: s.navConnections }).click();
     await page.getByRole("button", { name: s.navSlots }).first().click();
     await page.getByRole("heading", { name: "reading" }).waitFor();
