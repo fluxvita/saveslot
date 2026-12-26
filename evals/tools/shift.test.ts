@@ -2,7 +2,15 @@
 // written in, for each form that is reported instead, and for each reason a day is refused.
 
 import { describe, expect, it } from "vitest";
-import { cannotRun, dayOf, nextRunDays, offsetHolds, shiftVariant, todayIn } from "./shift.ts";
+import {
+  cannotRun,
+  dayOf,
+  nextRunDays,
+  offsetHolds,
+  shiftVariant,
+  todayIn,
+  todayRefusal,
+} from "./shift.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -249,6 +257,15 @@ it("today is the day in the variant's time zone", () => {
   const now = new Date("2026-11-19T17:00:00Z");
   expect(todayIn("Asia/Shanghai", now)).toBe("2026-11-20");
   expect(todayIn("America/New_York", now)).toBe("2026-11-19");
+});
+
+it("a host runs only as the machine's date: another --today is refused, saying why", () => {
+  expect(todayRefusal("2026-12-23", "2026-12-23", "Asia/Shanghai")).toBeUndefined();
+  const refusal = todayRefusal("2026-12-22", "2026-12-23", "Asia/Shanghai");
+  expect(refusal).toContain(
+    "--today 2026-12-22 is not the machine's date in Asia/Shanghai (2026-12-23)",
+  );
+  expect(refusal).toContain("--dry-run");
 });
 
 it("the clock's offset on the moved day: kept where the zone has no daylight saving, refused across a change", () => {
