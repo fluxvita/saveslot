@@ -15,6 +15,9 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { COMPILED_V1, createSlotEvents, POLICY_V1, SLOT } from "@fluxvita/saveslot-kernel/testing";
 
+/** For the server's tests, which do not import the kernel's testing entry themselves. */
+export { registerActors } from "@fluxvita/saveslot-kernel/testing";
+
 const COMPILED = {
   ...COMPILED_V1,
   tables: [

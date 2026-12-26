@@ -32,6 +32,7 @@ import {
   ImportRejected,
   readAppended,
   readTail,
+  tallyActors,
 } from "../log/index.ts";
 import { loadRsql } from "../rules/index.ts";
 import type { ImportId } from "../store/anchor.ts";
@@ -56,6 +57,8 @@ export interface StagedImport {
   readonly placeholders: readonly Seq[];
   /** The slots deleted whole, whose events the replay did not apply (§8 `slot_deletions`). */
   readonly deletedSlots: ReadonlySet<string>;
+  /** The events of each `actor` in the file (`unregisteredOf` says which it never registered). */
+  readonly actors: ReadonlyMap<string, number>;
 }
 
 const BATCH = 200;
@@ -120,8 +123,16 @@ export async function importIntoStaging(o: {
   } catch (err) {
     throw stopped(err);
   }
+  const actors = new Map<string, number>();
   for (let from = 1; from <= s.upto; from += size)
-    await replay(o.staging, from, Math.min(s.upto, from + size - 1), s.deletedSlots, cleared);
+    await replay(
+      o.staging,
+      from,
+      Math.min(s.upto, from + size - 1),
+      s.deletedSlots,
+      cleared,
+      actors,
+    );
   return {
     manifest: s.manifest,
     importedUpto: s.upto,
@@ -129,6 +140,7 @@ export async function importIntoStaging(o: {
     segments: s.segments,
     placeholders: s.placeholders,
     deletedSlots: s.deletedSlots,
+    actors,
   };
 }
 
@@ -154,12 +166,18 @@ async function replay(
   to: Seq,
   deletedSlots: ReadonlySet<string>,
   cleared: ClearedStretches,
+  actors: Map<string, number>,
 ): Promise<void> {
   try {
-    await store.write(async (tx) => {
-      for (const e of await readAppended(tx, from, to))
-        await applyEvents(tx, [e], { deletedSlots, clearedStretches: cleared });
-    });
+    tallyActors(
+      actors,
+      await store.write(async (tx) => {
+        const events = await readAppended(tx, from, to);
+        for (const e of events)
+          await applyEvents(tx, [e], { deletedSlots, clearedStretches: cleared });
+        return events.map((e) => e.header["actor"]);
+      }),
+    );
   } catch (err) {
     throw stopped(err);
   }

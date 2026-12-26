@@ -9,6 +9,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -51,6 +52,7 @@ beforeEach(async () => {
   minute = 0;
   await s.reset();
   await createTenant(s.store, ctxOf(USER));
+  await registerActors(s.store, [OTHER]);
   await schemaDraft(s.store, ctxOf(USER), {
     document: {
       slot: "home",

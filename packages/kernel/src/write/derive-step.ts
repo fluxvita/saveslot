@@ -29,7 +29,7 @@ import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from ".
 import {
   appendOperation,
   continueOperation,
-  type LogTail,
+  type EndOfLog,
   type NewEvent,
   type PreparedOperation,
 } from "../log/index.ts";
@@ -70,13 +70,13 @@ export interface DeriveStepInput {
   readonly fresh?: ReadonlySet<string>;
   /**
    * What the write pipeline read in this transaction before the operation, not read again: the
-   * log's tail (nothing appended since), its restores and imports (`restoreHistory`), the written
+   * log's end (nothing appended since), its restores and imports (`restoreHistory`), the written
    * slot's versions. Only the write pipeline gives it. The versions are the slot's current ones
    * (with the retired), as `slots.current_sv` and `schema_versions` say them together, never the
    * request's `sv`: apply's consistency checks rest on them in place of a read of their own.
    */
   readonly known?: {
-    readonly tail: LogTail | undefined;
+    readonly end: EndOfLog;
     readonly restores: readonly RestorePoint[];
     readonly versions: ReadonlyMap<string, SlotVersions>;
   };
@@ -119,7 +119,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
   const prepared = await appendOperation(
     tx,
     { actor: input.actor, now: input.now as never, events: [...input.events] },
-    known === undefined ? undefined : { tail: known.tail },
+    known?.end,
   );
   const changes = baseChanges(input.events);
   const query = async (sql: string, params: readonly unknown[]) =>

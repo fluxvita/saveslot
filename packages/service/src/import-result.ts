@@ -8,6 +8,7 @@ import {
   type ReadTx,
   type StagedImport,
   type TenantStore,
+  unregisteredOf,
 } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "./control-plane.ts";
 
@@ -37,13 +38,14 @@ export async function appendImportEventCounted(
     placeholders: o.staged.placeholders,
     now: o.now,
   });
-  const [disabledAfter, slots, removed, carried] = await staging.read(
+  const [disabledAfter, slots, removed, carried, unregistered] = await staging.read(
     async (tx) =>
       [
         await countDisabled(tx),
         await countSlots(tx),
         await countRemoved(tx, ev.importedUpto),
         await countPending(tx),
+        await unregisteredOf(tx, o.staged.actors),
       ] as const,
   );
   return {
@@ -61,6 +63,7 @@ export async function appendImportEventCounted(
       pending_deletions: { executed: o.staged.placeholders.length, carried },
       exported_at: o.staged.manifest.exported_at,
       not_imported: NOT_IMPORTED,
+      ...unregistered,
     },
   };
 }

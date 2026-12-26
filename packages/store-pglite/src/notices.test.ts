@@ -8,6 +8,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -37,6 +38,7 @@ const ids = new Map<string, string>();
 beforeAll(async () => {
   s = await openReusable("saveslot-notices-");
   await createTenant(s.store, ctxOf(USER));
+  await registerActors(s.store, [OTHER]);
   for (const slot of ["a", "b"]) {
     const d = (await schemaDraft(s.store, ctxOf(USER), {
       document: {

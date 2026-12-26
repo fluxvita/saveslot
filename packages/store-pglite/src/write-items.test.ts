@@ -20,6 +20,7 @@ import {
   COMPILED_V1,
   createSlotEvents,
   queryInTx,
+  registerActors,
   resolveInTx,
   revertEntriesOf,
   writeInTx,
@@ -36,7 +37,11 @@ const OTHER = `ci_${"2".repeat(26)}`;
  * A principal as a receipt names it (04-contract-types §1.6): the tenant's user and a connection
  * these cases never register have no name in the log, so their ID stands in, as the reads give it.
  */
-const asActor = (id: string) => ({ kind: "user", id, name: id });
+const asActor = (id: string) => ({
+  kind: id.startsWith("ci_") ? "connection" : "user",
+  id,
+  name: id,
+});
 const fields = [
   { id: "f2", name: "b", type: "text", required: true, description: "b" },
   { id: "f3", name: "c", type: "text", description: "c" },
@@ -227,6 +232,7 @@ beforeEach(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(s.store, [OTHER, `ci_${"3".repeat(26)}`, `ci_${"4".repeat(26)}`]);
   await s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,

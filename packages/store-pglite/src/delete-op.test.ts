@@ -31,7 +31,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { ROW_AS_READ_DIFFERS } from "@fluxvita/saveslot-kernel/testing";
+import { ROW_AS_READ_DIFFERS, registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cancelDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -3245,7 +3245,7 @@ describe("a deletion after the slot's policy changed", () => {
 });
 
 describe("a deletion as a change of a row: the row its result names, and the fallback", () => {
-  const C = `u_${"3".repeat(26)}`;
+  const C = `ci_${"3".repeat(26)}`;
   const ctxAs = (actor: string) =>
     createOpsContext({
       tenant: TENANT,
@@ -3399,7 +3399,8 @@ describe("a deletion as a change of a row: the row its result names, and the fal
   it(
     "the fallback, a giver swapped by a deletion another caller confirmed: the caller's version is current",
     async () => {
-      const O = `u_${"4".repeat(26)}`;
+      const O = `ci_${"4".repeat(26)}`;
+      await registerActors(s.store, [C, O]);
       // O adds the pair from S; the caller changes b (a write of its own, its words kept) and
       // corroborates a from T; C deletes S: a's giver swapped to T, b as it was.
       const added = await write(s.store, ctxAs(O), {

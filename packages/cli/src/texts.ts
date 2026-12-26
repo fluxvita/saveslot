@@ -1198,6 +1198,7 @@ export const TEXTS = {
   imported: s("imported"),
   importDisabled: s("principals disabled (the users and connection instances of before):"),
   importTombstones: s("deletions carried out:"),
+  importUnregistered: s("writers in the history that were never registered (they cannot connect):"),
   importCarried: s("still to be carried out:"),
   importNotImported: s("not brought over:"),
   importNotImportedKind: (x: string) =>

@@ -18,7 +18,7 @@ import {
   resolve,
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
-import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
+import { registerActors, unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -145,6 +145,7 @@ beforeEach(async () => {
   await spare.reset();
   minute = 0;
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [A]);
   const d = (await schemaDraft(s.store, ctx(), {
     document: {
       slot: "ledger",

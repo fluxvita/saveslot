@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOpsContext, createTenant, type TenantStore } from "@fluxvita/saveslot-kernel";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import type { Principal } from "./auth.ts";
@@ -101,6 +102,7 @@ beforeAll(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(store, [A, B]);
   const keyFile = join(root, "handle-key");
   await CursorKeys.createFile(keyFile);
   cursors = await CursorKeys.fromFile(keyFile);

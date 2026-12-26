@@ -18,6 +18,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { evaluateLog, type LogEntry, type TableSchema } from "@fluxvita/saveslot-reference";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -138,6 +139,7 @@ beforeEach(async () => {
   await scratch.reset();
   minute = 0;
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [OTHER]);
   await schemaDraft(s.store, ctx(), { document: structuredClone(DOCUMENT) });
 }, T);
 
