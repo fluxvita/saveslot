@@ -838,15 +838,19 @@ button.ss-mark-item-tag:hover {
 .td-null {
   color: var(--ssui-ink-4);
 }
-.td-good {
+/* Named under the table too: `.ss-tbl td` sets a color, and would win over the class alone. */
+.td-good,
+.ss-tbl td.td-good {
   color: var(--ssui-good);
   font-weight: 600;
 }
-.td-warn {
+.td-warn,
+.ss-tbl td.td-warn {
   color: var(--ssui-warn);
   font-weight: 600;
 }
-.td-bad {
+.td-bad,
+.ss-tbl td.td-bad {
   color: var(--ssui-bad);
   font-weight: 600;
 }
