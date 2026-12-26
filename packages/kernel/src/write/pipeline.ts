@@ -1807,8 +1807,9 @@ const closedEmpty = (slot: NonNullable<NewEvent["slot"]>, item: ItemId, by: Seq)
  * the request's item events get their entries; an open item some op reached is superseded when the
  * writer had read it as the request began (not one this request joined), refreshed otherwise; an
  * open item on a row the request wrote that no op reached is refreshed when its entries,
- * recomputed, changed (their impact does not go stale, 01-objects «Effect»). Each item gets one of
- * these at most. Appends to `log_events`; returns how many it appended.
+ * recomputed, changed (their impact does not go stale, 01-objects «Effect»). A revert proposal left
+ * nothing to do is closed instead, one this request opened included. Each item gets one of these at
+ * most. Appends to `log_events`; returns how many it appended.
  */
 export async function settleItems(
   tx: Tx,
@@ -1838,7 +1839,18 @@ export async function settleItems(
       }
       // Its own row written by the request, or only one of its referrers (high impact ②).
       const by = work.lastBase ?? t.touchedBy;
-      if (t.here || by === undefined) continue;
+      if (by === undefined) continue;
+      if (t.here) {
+        // Opened by this request, its entries are the request's end state already: no refresh. But
+        // a later op of it on the row may have left a revert proposal nothing to do, as a later
+        // request may: closed the same way.
+        if (by > t.origin && nothingToRevert(work.state, t, atEnd.upTo)) {
+          o.events.push(closedEmpty(o.slot, t.item, by));
+          work.items.splice(work.items.indexOf(t), 1);
+          added++;
+        }
+        continue;
+      }
       const mergeBase = t.type === "conflict" ? { merge_base_op: t.mergeBase } : {};
       if (t.reachedBy !== undefined) {
         if (!t.mergedHere && (await hadRead(tx, o.writer, o.task, t, o.restore))) {

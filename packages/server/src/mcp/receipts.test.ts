@@ -172,3 +172,27 @@ describe("a replay some of whose content a deletion took (05 §6 «Replay»)", (
     expect(text).not.toContain("the write itself was recorded");
   });
 });
+
+describe("an undo that a later op of its request left nothing to revert (04-contract-types `status`)", () => {
+  const { tool, result } = SAMPLES["write-undo-include-later"] as { tool: ToolName; result: R };
+  const ref = (result["pending"] as R[])[0] as R;
+  const closed = {
+    ...result,
+    status: "saved",
+    pending: [],
+    superseded: [{ item: ref["id"], type: ref["type"], reason: "nothing_to_revert" }],
+  };
+  it("said closed, with nothing to ask the user", () => {
+    // As it is while the item is open.
+    expect(renderStrict(tool, result, NOW)).toContain("awaits confirmation");
+    // The list of superseded items may be cut to fit: `status` says it then.
+    for (const r of [closed, { ...closed, superseded: [] }]) {
+      const text = renderStrict(tool, r, NOW);
+      expect(text).toMatch(/^Saved · /m);
+      expect(text).toContain(
+        `Later ops of this request left it nothing to revert, so ${ref["id"]} is closed; nothing is left to decide.`,
+      );
+      expect(text).not.toMatch(/awaits confirmation|Once they agree|pending_resolve/);
+    }
+  });
+});
