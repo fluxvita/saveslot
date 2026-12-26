@@ -136,7 +136,7 @@ interface TableBlock extends DataBlockBase {
   columns: Array<{
     label: string;                      // 1–60 characters
     column: string;
-    /** A value column: the tone of this cell, with values "good", "warn" and "bad"; anything else (null included) is not colored. Computed by the query, for example CASE WHEN spent > budget THEN 'bad' END. In a `text` column a colored cell is shown the way an enum value is, and one without color as plain text; in any other type, and in a first column with bar_column behind it, only the text is colored. */
+    /** A value column: the tone of this cell, with values "good", "warn" and "bad"; anything else (null included) is not colored. Computed by the query, for example CASE WHEN spent > budget THEN 'bad' END. In a `text` column a colored cell is shown the way an enum value is, and one without color as plain text; in any other type, in an empty cell, and in a first column with bar_column behind it, only the text is colored. */
     tone_column?: string;
   }>;
   /** A numeric column: a light proportional bar is drawn behind the first column (for example the amount of each category). It need not appear in columns; negative values and null get no bar. */

@@ -263,6 +263,7 @@ describe("the tone of a table's cell (12-artifacts/02-blocks «Core blocks»)", 
         ["Rent", "Overdue", "open", 3, "bad"],
         ["Water", "Paid", "open", 2, null],
         ["Power", long, "open", 1, "warn"],
+        ["Phone", null, "open", 0, "bad"],
       ];
       const body = renderToStaticMarkup(
         createElement(ArtifactView, {
@@ -336,9 +337,10 @@ describe("the tone of a table's cell (12-artifacts/02-blocks «Core blocks»)", 
         [false, true, true, false],
         [false, false, true, false],
         [false, true, true, false],
+        [false, false, true, false],
       ]);
       expect(seen.flat().every((c) => c.inside)).toBe(true);
-      expect(seen.map((r) => r[1]?.cut)).toEqual([false, false, true]);
+      expect(seen.map((r) => r[1]?.cut)).toEqual([false, false, true, false]);
       // A tag does not make its row taller.
       expect(new Set(seen.flat().map((c) => c.height)).size).toBeLessThanOrEqual(2);
       expect(seen[0]?.[0]?.height).toBe(seen[1]?.[0]?.height);

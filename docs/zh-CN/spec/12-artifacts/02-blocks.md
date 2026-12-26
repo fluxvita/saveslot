@@ -136,7 +136,7 @@ interface TableBlock extends DataBlockBase {
   columns: Array<{
     label: string;                      // 1–60 个字符
     column: string;
-    /** 取值列：这一格的语气，取值 "good"、"warn"、"bad"，其余（含 null）不着色。由查询算出，例如 CASE WHEN spent > budget THEN 'bad' END。`text` 列里着色的格子按 enum 值的样子显示，不着色的照常显示文字；别的类型，以及画了 bar_column 的首列，只给文字着色。 */
+    /** 取值列：这一格的语气，取值 "good"、"warn"、"bad"，其余（含 null）不着色。由查询算出，例如 CASE WHEN spent > budget THEN 'bad' END。`text` 列里着色的格子按 enum 值的样子显示，不着色的照常显示文字；别的类型、空的格子，以及画了 bar_column 的首列，只给文字着色。 */
     tone_column?: string;
   }>;
   /** 数值列：在首列背后画按比例的浅色条（例如各分类的金额）。不必出现在 columns 里；负值与 null 不画条。 */

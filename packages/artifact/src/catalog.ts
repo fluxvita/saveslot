@@ -179,7 +179,7 @@ export const GUIDANCE: string[] = [
   "Calendars: half for up to about 20 weeks, two_thirds for up to a year, full beyond that; when the range changes with a parameter, go by the longest.",
   "stats: at most 4 items in a row; with a previous period to compare with, give delta_column and polarity.",
   "Tables: do not give the whole table; put the most important columns among the first 3.",
-  "Only the first N rows: ORDER BY … LIMIT N in the SQL, with one more column to settle equal values, and say in the title that these are the first N. Do not use max_rows as the N: the block then says that it shows only a part. For an N above 100, set max_rows to no less than N (at most 500). For the latest N of a timeline: ORDER BY <time column> DESC NULLS LAST LIMIT N.",
+  "Only the first N rows: ORDER BY … LIMIT N in the SQL, with one more column to settle equal values, and say in the title that these are the first N. Do not use max_rows as the N: the block then says that it shows only a part. For an N above 100, set max_rows to no less than N (at most 500). For the latest N of a timeline: ORDER BY <time column> DESC NULLS LAST LIMIT N; they are still shown ascending.",
   "Numbers from several sources in one stats: one query of one row, each number a scalar subquery, as in SELECT (SELECT count(*) FROM tasks) AS tasks, (SELECT sum(amount) FROM orders) AS sales.",
   "Long time series: beyond about 120 points, group by week in the SQL; the renderer does not aggregate.",
   "Sorting descending by a column that may be empty: write NULLS LAST.",

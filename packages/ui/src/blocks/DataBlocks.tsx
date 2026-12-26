@@ -176,10 +176,14 @@ export function TableBlockView({
                           ? rawTone
                           : "";
                       const isBarCol = ci === 0 && hasBarCol;
-                      // An enum value, and a colored text (02-blocks «Core blocks») with no bar behind it.
+                      // An enum value, and a colored text (02-blocks «Core blocks»), not empty and with no bar behind it.
                       const isTag =
                         meta?.type === "enum" ||
-                        (meta?.type === "text" && tone !== "" && !isBarCol);
+                        (meta?.type === "text" &&
+                          tone !== "" &&
+                          !isBarCol &&
+                          raw !== null &&
+                          raw !== undefined);
                       return (
                         <td
                           key={`${c.column}:${c.label}`}
