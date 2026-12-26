@@ -44,7 +44,9 @@ import {
   type TableId,
   type TenantId,
 } from "@fluxvita/saveslot-contract-core";
+import { deletionVersion } from "../apply/deletion-version.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
+import { lastTable, slotVersions, tableNaming } from "../apply/shapes.ts";
 import { encodeDeletion } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import type { NewEvent } from "../log/build.ts";
@@ -82,9 +84,11 @@ import type { ItemEventsOut } from "./deletion-items.ts";
 import {
   affectedHash,
   type DeletionPlan,
+  type DeletionTarget,
   type PreviewRow,
   planDeletion,
   previewRows,
+  targetOf,
 } from "./deletion-plan.ts";
 import { type RegistryRefusal, registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
@@ -138,7 +142,7 @@ export interface DeletionBinding {
 /** A write not in effect before that takes effect with the deletion (04-contract-types §4.7). */
 export interface NowEffective {
   readonly seq: Seq;
-  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly target: DeletionTarget;
   readonly fields: Readonly<Record<string, unknown>>;
   readonly valid?: Interval;
   readonly item: string;
@@ -152,7 +156,7 @@ export interface NowEffective {
  */
 export interface NowAwaiting {
   readonly seq: Seq;
-  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly target: DeletionTarget;
   readonly fields: Readonly<Record<string, unknown>>;
   readonly valid?: Interval;
   readonly from_item: string;
@@ -162,7 +166,7 @@ export interface NowAwaiting {
 /** The same in the receipt (§5.4 `DeleteResult.now_awaiting`): with the item opened for it. */
 export interface NowAwaitingOpened {
   readonly seq: Seq;
-  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly target: DeletionTarget;
   readonly item: { readonly id: string; readonly item_ver: string };
   readonly impact: Readonly<Record<string, unknown>>;
 }
@@ -261,7 +265,7 @@ export interface DeletionPreview {
 /** One entry of `now_removes_others`: the write or resolution, its target, the writers. */
 export interface NowRemovesOthers {
   readonly seq: Seq;
-  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly target: DeletionTarget;
   readonly item?: string;
   readonly decision?: string;
   readonly writers: readonly unknown[];
@@ -367,9 +371,7 @@ function previewOf(
     const out = items[n];
     if (out === undefined) return;
     const nameOf = new Map(r.table.fields.map((f) => [f.id as string, f.name]));
-    const target = r.isState
-      ? { table: r.table.name, entity: r.id }
-      : { table: r.table.name, row: r.id };
+    const target = targetOf(r);
     const after = r.result.replay.state;
     // A write's values on the state after, by field name, and the interval of its items in effect.
     const valuesOf = (event: number, statuses: readonly string[]) => {
@@ -966,11 +968,11 @@ export async function versionsAt(
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (rows.length === 0) return out;
-  const tables = (await readSlots(tx)).find((x) => x.slot === slot)?.compiled.tables ?? [];
+  const versions = (await slotVersions(tx, slot)).map((v) => v.compiled);
   const byTable = new Map<string, string[]>();
   for (const r of rows) byTable.set(r.table, [...(byTable.get(r.table) ?? []), r.id]);
   for (const [tableId, ids] of byTable) {
-    const t = tables.find((x) => x.id === tableId);
+    const t = lastTable(versions, tableId);
     if (t === undefined || t.kind !== "base") continue;
     const r = await tx.query<{ id: string; v: unknown }>(
       `SELECT u.id, ${rowVer("v", t.physical.table, "u.id", "$2")} AS v
@@ -980,12 +982,6 @@ export async function versionsAt(
     for (const x of r.rows) if (x.v !== null) out.set(x.id, Number(x.v));
   }
   return out;
-}
-
-/** The tables' names now, by ID, in the slot the binding names. */
-async function tableNames(tx: ReadTx, slot: string): Promise<Map<string, string>> {
-  const s = (await readSlots(tx)).find((x) => x.slot === slot);
-  return new Map((s?.compiled.tables ?? []).map((t) => [t.id, t.name]));
 }
 
 /**
@@ -1065,11 +1061,9 @@ export async function confirmDeletion(
       // details are not: `omitted`).
       const was = await confirmedAs(tx, input.binding.deletion);
       if (was !== undefined) {
-        const names = await tableNames(tx, input.binding.slot);
+        const named = await tableNaming(tx, input.binding.slot, was.seq);
         const rows = was.rows.map((r) => ({
-          target: r.isState
-            ? { table: names.get(r.table) ?? r.table, entity: r.id }
-            : { table: names.get(r.table) ?? r.table, row: r.id },
+          target: { ...named(r.table), ...(r.isState ? { entity: r.id } : { row: r.id }) },
           result: r.outcome,
         }));
         const vers = await versionsAt(
@@ -1297,6 +1291,7 @@ export async function appendDeletion(
       superseded: items.flatMap((x) => x.superseded).sort(),
     }),
   };
+  const v = await deletionVersion(tx, "deletion.confirmed", plan.slot, [blocks]);
   let seq: Seq | undefined;
   // The derived writes after the deletion and its items (09 §4.4), for every partition an
   // affected row falls in before or after (./deletion-derived.ts).
@@ -1315,6 +1310,7 @@ export async function appendDeletion(
         events: [
           {
             type: "deletion.confirmed",
+            v,
             slot: plan.slot,
             ...(d.actor === "system" ? { trigger: "restore" } : {}),
             blocks,

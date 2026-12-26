@@ -6,20 +6,30 @@ import { addsOptionalFieldsOnly } from "./convert.ts";
 import { slotVersions } from "./shapes.ts";
 
 /**
- * The base tables whose rows a switch from `before` to `after` leaves to a deletion that can no
- * longer be cancelled, nor made by source later: those it drops, and those it gives a new physical
- * table otherwise than by adding optional fields (07-scope-v1 «7. Deletion»). Whether they were ever
- * written is not looked at.
+ * The base tables a switch from `before` to `after` gives a new physical table otherwise than by
+ * adding optional fields: a row written there before can no longer be deleted by its source, nor
+ * such a deletion be cancelled (07-scope-v1 «7. Deletion»). Whether they were ever written is not
+ * looked at. A table dropped is not one (03-deletion «Rows of a table dropped since»).
  */
-export function tablesCutOff(before: CompiledSchema, after: CompiledSchema): string[] {
+export function tablesRebuilt(before: CompiledSchema, after: CompiledSchema): string[] {
   return before.tables.flatMap((was) => {
-    if (was.kind !== "base") return [];
     const now = after.tables.find((t) => t.id === was.id);
-    if (now?.kind !== "base") return [was.id];
+    if (was.kind !== "base" || now?.kind !== "base") return [];
     return now.physical.table !== was.physical.table && !addsOptionalFieldsOnly(was, now)
       ? [was.id]
       : [];
   });
+}
+
+/** Those, and the base tables it drops: a deletion in its grace period holds such a switch up. */
+export function tablesCutOff(before: CompiledSchema, after: CompiledSchema): string[] {
+  const dropped = before.tables
+    .filter(
+      (t) => t.kind === "base" && !after.tables.some((x) => x.id === t.id && x.kind === "base"),
+    )
+    .map((t) => t.id);
+  const cut = new Set<string>([...dropped, ...tablesRebuilt(before, after)]);
+  return before.tables.map((t) => t.id as string).filter((id) => cut.has(id));
 }
 
 /**

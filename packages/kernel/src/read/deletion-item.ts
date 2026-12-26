@@ -23,6 +23,7 @@ import type {
   ItemId,
   RowId,
   SourceId,
+  TableId,
   TombstoneReason,
 } from "@fluxvita/saveslot-contract-core";
 import { itemVer } from "../pending/detail.ts";
@@ -81,9 +82,10 @@ export interface DeletionDetailOut extends DeletionItemOut {
 }
 
 /** A row or entity a deletion lists (04-contract-types `TargetRef`), by IDs only. */
-export type RowRef =
-  | { readonly table: string; readonly row: RowId }
-  | { readonly table: string; readonly entity: EntityId };
+export type RowRef = { readonly table: string; readonly dropped_table?: TableId } & (
+  | { readonly row: RowId }
+  | { readonly entity: EntityId }
+);
 
 /** A row or entity as a deletion's confirmation lists it (`results/<k>/target`), with its `k`. */
 type Listed = { k: number; table: string; row?: RowId; entity?: EntityId };
@@ -237,8 +239,8 @@ export async function deletionItemOf<E extends boolean = false>(
 /**
  * What a deletion deletes, by IDs only (04-contract-types `DeletionDetail`): its sources in the
  * order of its confirmation's `target`, its rows by `k` ascending as numbers, the first 50 of each;
- * the rows only on tables in the caller's range (`rangeTables`, by table ID). A table by its name in the item's version (`compiled`); one that version does not have, by its
- * name in the latest version that has it.
+ * the rows only on tables in the caller's range (`rangeTables`, by table ID). A table by its name in
+ * the item's version (`compiled`); one dropped since, by the last name it had, with its ID.
  */
 async function extentOf(
   tx: ReadTx,
@@ -271,31 +273,30 @@ async function extentOf(
     .filter((x) => range === undefined || range.has(x.table))
     .sort((a, b) => a.k - b.k)
     .slice(0, EXTENT_LIMIT);
-  let earlier: Awaited<ReturnType<typeof slotVersions>> | undefined;
-  const names = new Map<string, string>();
-  const nameOf = async (table: string): Promise<string> => {
-    const known = names.get(table);
-    if (known !== undefined) return known;
-    let name = compiled.tables.find((t) => t.id === table)?.name;
-    if (name === undefined) {
-      earlier ??= await slotVersions(tx, slot.slot);
-      name = [...earlier]
-        .reverse()
-        .flatMap((v) => v.compiled.tables)
-        .find((t) => t.id === table)?.name;
-    }
+  const inCatalog = (table: string) => slot.compiled.tables.some((t) => t.id === table);
+  // The versions that took effect, the latest first: read only when a table was dropped since.
+  const earlier = listed.every((x) => inCatalog(x.table))
+    ? []
+    : (await slotVersions(tx, slot.slot)).map((v) => v.compiled).reverse();
+  const nameOf = (table: string) => {
+    const dropped = !inCatalog(table);
+    const name = (dropped ? earlier : [compiled, slot.compiled])
+      .flatMap((v) => v.tables)
+      .find((t) => t.id === table)?.name;
     if (name === undefined)
       throw new ReadError("internal", `a deletion's table ${table} in no version of its slot`, {
         reason: "inconsistent",
       });
-    names.set(table, name);
-    return name;
+    return {
+      table: `${slot.name}.${name}`,
+      ...(dropped ? { dropped_table: table as TableId } : {}),
+    };
   };
   const rows: RowRef[] = [];
   for (const x of listed) {
-    const table = `${slot.name}.${await nameOf(x.table)}`;
-    if (x.entity !== undefined) rows.push({ table, entity: x.entity });
-    else if (x.row !== undefined) rows.push({ table, row: x.row });
+    const table = nameOf(x.table);
+    if (x.entity !== undefined) rows.push({ ...table, entity: x.entity });
+    else if (x.row !== undefined) rows.push({ ...table, row: x.row });
     else
       throw new ReadError("internal", "a deletion's result names no row", {
         reason: "inconsistent",

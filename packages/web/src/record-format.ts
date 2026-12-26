@@ -228,6 +228,12 @@ export function recordLinkId(target: TargetRef): string | undefined {
   return undefined;
 }
 
+/** A target's table: one dropped since is told so, as another may have the name it had. */
+export function formatTargetTable(target: TargetRef, locale: ViewerLocale): string {
+  if (target.dropped_table === undefined) return target.table;
+  return `${target.table} (${locale === "zh-CN" ? "已移除" : "dropped"}, ${target.dropped_table})`;
+}
+
 /** Formats a derived row's group key or fallback target label as plain text. */
 export function formatTargetLabel(target: TargetRef, locale: ViewerLocale): string {
   if (target.row !== undefined) return target.row;

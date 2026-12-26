@@ -20,6 +20,7 @@ import type {
   Seq,
   SlotId,
   SourceId,
+  TableId,
 } from "@fluxvita/saveslot-contract-core";
 
 /** Identifiers of 04-contract-types §1.1 and `Seq` (§1.2), as the event format defines them. */
@@ -135,6 +136,12 @@ export interface Target {
 /** 04-contract-types §1.5 `TargetRef`: a row identity in results; IDs always, keys when they exist. */
 export interface TargetRef {
   table: TableName;
+  /**
+   * Given by a deletion's preview, receipt and item details, and by the receipt of its cancellation,
+   * when the table was dropped since: `table` is then the last name it had, and this is its ID, as
+   * another table may have that name now.
+   */
+  dropped_table?: TableId;
   row?: RowId;
   entity?: EntityId;
   entity_key?: Record<FieldName, Value>;

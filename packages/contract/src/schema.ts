@@ -154,8 +154,8 @@ export interface SchemaImpact {
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;
   /**
-   * A draft that waits: the tables, written already, that confirming it drops or rebuilds otherwise
-   * than by adding optional fields. A source that recorded something in one until the switch can
+   * A draft that waits: the tables, written already, that confirming it rebuilds otherwise than by
+   * adding optional fields (not one it drops: what was written there can still be deleted). A source that recorded something in one until the switch can
    * then no longer be deleted, whatever else it recorded, nor can one that later changes a row there
    * by then; a row added after it can be deleted by its source. Absent when there are none.
    */

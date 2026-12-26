@@ -178,6 +178,16 @@ export interface ItemsResult {
   readonly unheld: readonly string[];
 }
 
+/** `x` on a table dropped since: no item is opened, put back or given again there. */
+export const noItems = (x: ItemsResult): ItemsResult => ({
+  fates: x.fates,
+  superseded: [],
+  restored: [],
+  refreshed: [],
+  opened: [],
+  unheld: [],
+});
+
 /** The writes whose items stand for themselves in items: writes, revokes, and reverts. */
 const pendingTargets = (records: readonly OpRecord[]): string[] => {
   const keys = new Set<string>();

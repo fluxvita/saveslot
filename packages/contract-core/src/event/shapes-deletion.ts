@@ -379,7 +379,10 @@ export const wholeSlotTarget = (type: string, target: Json): boolean =>
     ? target["kind"] === "slot"
     : type === "deletion.executed" && "upto" in target);
 
-/** The format version a deletion event is written at (§1.6, §5.9): 2 for a whole slot's form. */
+/**
+ * The format version of a deletion event's form (§1.6, §5.9): 2 for a whole slot's. A deletion by
+ * source is confirmed at 3 instead of 1 where replaying it takes 0.7.0's rules: the kernel says.
+ */
 export const deletionEventVersion = (type: string, target: Json): 1 | 2 =>
   wholeSlotTarget(type, target) ? 2 : 1;
 

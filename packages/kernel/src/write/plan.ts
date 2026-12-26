@@ -13,7 +13,12 @@ import type { Visibility } from "../request/index.ts";
  * replay refuses a revoke it cannot judge without knowing (judge/replay-deletion.ts).
  */
 export function replayShape(t: CompiledBaseTable, versions: readonly CompiledSchema[]): TableShape {
-  return { ...tableShape(t), referable: referableIn(versions, t.id) };
+  return { ...tableShape(t), referable: !droppedIn(versions, t.id) && referableIn(versions, t.id) };
+}
+
+/** Whether the last of `versions` no longer has `table`: nothing refers to its rows, and no item on it can be decided. */
+export function droppedIn(versions: readonly CompiledSchema[], table: string): boolean {
+  return versions.at(-1)?.tables.some((t) => t.id === table) !== true;
 }
 
 /** The table as `judge` sees it (judge/model.ts `TableShape`). */

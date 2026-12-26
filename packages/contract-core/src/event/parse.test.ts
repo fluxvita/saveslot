@@ -904,13 +904,19 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       "item.created",
       "item.refreshed",
       "deletion.confirmed",
+      "deletion.cancelled",
       "deletion.executed",
     ]);
     expect(
       Object.entries(FORMAT_VERSIONS)
         .filter(([, vs]) => vs.includes(3))
         .map(([t]) => t),
-    ).toEqual(["principal.scope_changed", "slot.policy_set", "schema.compiled"]);
+    ).toEqual([
+      "principal.scope_changed",
+      "slot.policy_set",
+      "schema.compiled",
+      "deletion.confirmed",
+    ]);
   });
 
   it("a parser knowing the principal events' earlier versions only (0.4) refuses a connection with saveslot.artifact as a version it does not know, not as invalid", () => {
