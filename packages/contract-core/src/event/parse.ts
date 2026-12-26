@@ -415,6 +415,17 @@ export function parseEvent(
       issues,
     );
   }
+  // §5.6, §5.7: `write.head` is at v = 2 exactly with an `origin`, `source.recorded` exactly when
+  // its kind is `page_action`.
+  if (type === "write.head" || type === "source.recorded") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    check(
+      pageEventVersion(type, blocks) === v,
+      "header.v",
+      type === "write.head" ? "2 exactly with an origin" : "2 exactly with kind page_action",
+      issues,
+    );
+  }
   // §5.5: a `schema.compiled` is at v = 5 exactly when it uses a `label` (in its definition, or a
   // `change_labels`), else at v = 4 exactly when a linked table's field has aliases, else at v = 3 exactly when it uses a linked table (in its definition,
   // or a `change_link_target`), else at v = 2 exactly when it uses the slot's description (in its
@@ -557,4 +568,17 @@ export function itemEventVersion(blocks: Readonly<Record<string, unknown>>): 1 |
       ([k, b]) => k.startsWith("impact/") && isObject(b) && b["field"] === "existence",
     );
   return uses ? 2 : 1;
+}
+
+/**
+ * The format version of a `write.head` or a `source.recorded` (§5.6, §5.7): 2 exactly with an
+ * `origin`, or of the kind `page_action`; 1 otherwise, so every other write keeps its bytes.
+ */
+export function pageEventVersion(
+  type: "write.head" | "source.recorded",
+  blocks: Readonly<Record<string, unknown>>,
+): 1 | 2 {
+  if (type === "write.head") return "origin" in blocks ? 2 : 1;
+  const t = blocks["target"];
+  return isObject(t) && t["kind"] === "page_action" ? 2 : 1;
 }

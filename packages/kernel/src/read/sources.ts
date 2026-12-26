@@ -181,10 +181,10 @@ async function contentOf(
   return out;
 }
 
-/** What a source holds as its text: its text block, or an `api_call`'s request as JCS. */
+/** What a source holds as its text: its text block, or an `api_call`'s or a `page_action`'s request as JCS. */
 function textOf(kind: string, blocks: Map<string, string> | undefined): string | undefined {
   if (blocks === undefined) return undefined;
-  if (kind === "api_call") return blocks.get("request");
+  if (kind === "api_call" || kind === "page_action") return blocks.get("request");
   const t = blocks.get("text");
   if (t === undefined) return undefined;
   const v = (JSON.parse(t) as { text?: unknown }).text;

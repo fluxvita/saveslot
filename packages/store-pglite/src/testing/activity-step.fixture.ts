@@ -3,7 +3,7 @@
 // (`principals.scope_seq`). A tenant taken back to format 7 and given the step has what `apply`
 // kept live.
 
-import { META_KEYS, type TenantStore } from "@fluxvita/saveslot-kernel";
+import { META_KEYS, STORAGE_FORMAT_VERSION, type TenantStore } from "@fluxvita/saveslot-kernel";
 import { activity7To8, toFormat7InTx } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 
@@ -39,11 +39,15 @@ export async function stepGivesTheSame(
   want?: Awaited<ReturnType<typeof activityFilled>>,
 ): Promise<void> {
   const had = want ?? (await activityFilled(s));
-  // One transaction: a PostgreSQL store checks the format each transaction begins with.
+  // One transaction, which leaves the format the store was opened with: a PostgreSQL store checks
+  // it at the start of each. The steps after 8 change no table, so there is nothing else to run.
   await s.write(async (tx) => {
     await toFormat7InTx(tx);
     await activity7To8(tx);
-    await tx.query("UPDATE meta SET value = '8' WHERE key = $1", [META_KEYS.storageFormat]);
+    await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
+      String(STORAGE_FORMAT_VERSION),
+      META_KEYS.storageFormat,
+    ]);
   });
   expect(await activityFilled(s)).toEqual(had);
 }

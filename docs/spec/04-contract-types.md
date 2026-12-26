@@ -280,7 +280,7 @@ interface FileRefSegment {
 
 interface SourceRefSegment {
   kind: "source_ref";
-  id: SourceId;                    // an existing source in the same slot that was handed in by a caller; an api_call one, or one awaiting deletion within the grace period, cannot be referenced
+  id: SourceId;                    // an existing source in the same slot that was handed in by a caller; an api_call or page_action one, or one awaiting deletion within the grace period, cannot be referenced
 }
 ```
 
@@ -301,10 +301,10 @@ interface EvidenceOnOp {
 }
 ```
 
-Sources have one more kind than evidence, `api_call` (the request itself when no evidence was given), and one fewer, `source_ref` (a reference does not produce a new source). A "correction" is not a kind but an annotation derived from the write intent: when a source is used as a value source by a write with `intent: correct`, the read result carries `correction: true`.
+Sources have two more kinds than evidence, `api_call` (the request itself when no evidence was given) and `page_action` (the request of a write a person made on the page of an Artifact), and one fewer, `source_ref` (a reference does not produce a new source). A "correction" is not a kind but an annotation derived from the write intent: when a source is used as a value source by a write with `intent: correct`, the read result carries `correction: true`.
 
 ```ts
-type SourceKind = "user_message" | "agent_note" | "tool_result" | "file_ref" | "api_call";
+type SourceKind = "user_message" | "agent_note" | "tool_result" | "file_ref" | "api_call" | "page_action";
 ```
 
 ---
@@ -410,7 +410,7 @@ interface RowDetail {
   recorded_at: Instant;
   fields: Record<FieldName, {
     field_id: string;
-    level?: SourceLevel;         // the highest declared level among the value sources still present that have a literal match; not given when none matches
+    level?: SourceLevel;         // the highest declared level among the value sources still present that have a literal match or are a page_action; not given without either
     literal: "hit" | "miss" | "na";   // literal match
     ref?: { values: Values };    // ref field: a summary of the referenced row
   }>;

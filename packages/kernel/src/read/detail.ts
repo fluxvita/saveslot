@@ -11,9 +11,10 @@
 // carried item has no `literal` block, "and its check result is that of the item it was carried
 // from"), and over each item's evidence segments (`literal/<field>/<k>`): any segment `hit` →
 // `hit`; else any `miss` → `miss`; else `na` (every segment `na`, or none: a value from a schema
-// constant, no value, an empty one). The level, with a `hit` only: the highest declared level
-// (`user_stated` over `agent_inferred`) of the segments that hit. An item a deletion removed is not
-// among the origin items; a block a deletion cleared or holds pending is not read.
+// constant, no value, an empty one). The level: the highest
+// (`user_stated` over `agent_inferred`) of the segments that hit and of those of a `page_action`,
+// which is never checked; none without either. An item a deletion removed is not among the origin
+// items; a block a deletion cleared or holds pending is not read.
 //
 // The summary of a referenced row (`ref.values`): its fields' values as reading it gives them, read
 // at the same position as the page (a state entity: at the read's moment, the day in the slot's
@@ -48,15 +49,24 @@ const RANK: Record<Level, number> = { agent_inferred: 1, user_stated: 2 };
 
 /** The literal result and level of a field over its evidence segments (see above). */
 export function literalOf(
-  segments: readonly { readonly result: Literal; readonly level: Level | null }[],
+  segments: readonly {
+    readonly result: Literal;
+    readonly level: Level | null;
+    /** The source's kind. */
+    readonly kind?: string | undefined;
+  }[],
 ): { literal: Literal; level?: Level } {
-  const hits = segments.filter((s) => s.result === "hit");
-  if (hits.length > 0) {
-    const levels = hits.map((s) => s.level).filter((l): l is Level => l !== null);
-    const level = levels.sort((a, b) => RANK[b] - RANK[a])[0];
-    return { literal: "hit", ...(level !== undefined ? { level } : {}) };
-  }
-  return { literal: segments.some((s) => s.result === "miss") ? "miss" : "na" };
+  const some = (r: Literal) => segments.some((s) => s.result === r);
+  // A `page_action`'s level counts without a hit: the server wrote it, no caller declared it.
+  const level = segments
+    .filter((s) => s.result === "hit" || s.kind === "page_action")
+    .map((s) => s.level)
+    .filter((l): l is Level => l !== null)
+    .sort((a, b) => RANK[b] - RANK[a])[0];
+  return {
+    literal: some("hit") ? "hit" : some("miss") ? "miss" : "na",
+    ...(level !== undefined ? { level } : {}),
+  };
 }
 
 /** A cell gives a value (not a revoke, not a stretch with none). */
@@ -155,13 +165,14 @@ export async function rowDetails(
     }
   }
   const sources = [...new Set([...segmentsOf.values()].flatMap((xs) => xs.map((x) => x.source)))];
-  const levelOf = new Map<number, Level | null>();
+  const sourceOf = new Map<number, { level: Level | null; kind: string }>();
   if (sources.length > 0) {
-    const r = await tx.query<{ seq: unknown; level: string | null }>(
-      "SELECT seq, level FROM sources WHERE seq = ANY($1)",
+    const r = await tx.query<{ seq: unknown; level: string | null; kind: string }>(
+      "SELECT seq, level, kind FROM sources WHERE seq = ANY($1)",
       [sources] as never,
     );
-    for (const x of r.rows) levelOf.set(Number(x.seq), (x.level as Level | null) ?? null);
+    for (const x of r.rows)
+      sourceOf.set(Number(x.seq), { level: (x.level as Level | null) ?? null, kind: x.kind });
   }
 
   // The rows the ref fields read name, by target table; their summaries and versions.
@@ -177,7 +188,8 @@ export async function rowDetails(
         const b = blockOf(item);
         return (segmentsOf.get(`${b.seq} ${b.path}`) ?? []).map((s) => ({
           result: s.result,
-          level: levelOf.get(s.source) ?? null,
+          level: sourceOf.get(s.source)?.level ?? null,
+          kind: sourceOf.get(s.source)?.kind,
         }));
       });
       const v = r.values[f.id];

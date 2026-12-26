@@ -101,6 +101,7 @@ import {
   type PrincipalRow,
   RebuildFailed,
 } from "./model.ts";
+import { checkPageSources } from "./page-action.ts";
 import {
   type CoveredEvent,
   type OpPremise,
@@ -2873,6 +2874,19 @@ export async function applyEvents(
     for (const ev of events) {
       if (skipped(ev, opts.deletedSlots)) continue;
       const p = parsed(ev);
+      // A write made on a page (09 §5.6): its sources go together, and only under its `origin`.
+      if (p.type === "write.head" && p.present["origin"] !== undefined)
+        await checkPageSources(tx, ev.seq, p.present);
+      else if (
+        p.type === "source.recorded" &&
+        (p.present["target"] as Obj)["kind"] === "page_action" &&
+        (await headOf(tx, Number(ev.header["op"])))?.present["origin"] === undefined
+      )
+        throw new ApplyError(
+          "invalid",
+          ev.seq,
+          "invalid event: page_action: not under a write.head with an origin",
+        );
       // A fresh row's mark goes at its first event; only a write.base reads nothing then.
       const row = opts.fresh === undefined ? undefined : targetRow(p);
       let fresh = false;

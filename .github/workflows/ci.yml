@@ -453,8 +453,11 @@ jobs:
       #   to the version that adds Artifacts (control format 4 to 5 both ways, storage format 6
       #   to 7, the event format version 3 of an export);
       # - 0.5.3 (packages/store-pglite/src/export-whole-slot-format.test.ts): an export with a
-      #   whole slot's deletion, refused by 0.5 at its manifest.
-      SAVESLOT_TEST_PREVIOUS_VERSIONS: 0.3.0 0.4.3 0.5.3
+      #   whole slot's deletion, refused by 0.5 at its manifest;
+      # - 0.6.1 (packages/store-pglite/src/page-action-sample.test.ts): writes made on the page of
+      #   an Artifact, refused by 0.6 at the manifest, and a store of storage format 9, refused at
+      #   open.
+      SAVESLOT_TEST_PREVIOUS_VERSIONS: 0.3.0 0.4.3 0.5.3 0.6.1
       SAVESLOT_TEST_PREVIOUS_REQUIRED: "1"
       PGDG_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
     steps:

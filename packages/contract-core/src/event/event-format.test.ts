@@ -20,7 +20,7 @@ const pairs = (version: Readonly<Partial<Record<string, readonly number[]>>>): s
  * What each settled version holds, copied when its release shipped and never changed (§1.7: a
  * version never changes once its release ships). Version 1: FORMAT_VERSIONS of v0.3.0. Version 2:
  * what 0.4.0 adds, copied before 0.4.0's version was set. Version 3: what 0.5.0 adds, copied before
- * 0.5.0's version was set. The latest version's copy is a step of the release
+ * 0.5.0's version was set. Version 4: what 0.6.0 adds. The latest version's copy is a step of the release
  * (RELEASING.md, "A release", step 2): the test below requires only the others'.
  */
 const SETTLED: Readonly<Record<number, Readonly<Partial<Record<string, readonly number[]>>>>> = {
@@ -71,6 +71,9 @@ const SETTLED: Readonly<Record<number, Readonly<Partial<Record<string, readonly 
     "slot.policy_set": [4],
     "schema.compiled": [4],
   },
+  4: {
+    "schema.compiled": [5],
+  },
 };
 
 describe("event format versions (§1.7)", () => {
@@ -108,6 +111,10 @@ describe("event format versions (§1.7)", () => {
     expect(eventFormatVersion("principal.registered", 1)).toBe(1);
     expect(eventFormatVersion("principal.registered", 2)).toBe(3);
     expect(eventFormatVersion("principal.scope_changed", 3)).toBe(3);
+    // A write made on a page (§5.6, §5.7): version 5.
+    expect(eventFormatVersion("write.head", 1)).toBe(1);
+    expect(eventFormatVersion("write.head", 2)).toBe(5);
+    expect(eventFormatVersion("source.recorded", 2)).toBe(5);
     for (const [t, v] of [
       ["principal.scope_changed", 1],
       ["write.base", 2],
