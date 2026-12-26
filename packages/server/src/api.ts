@@ -597,6 +597,14 @@ const ROUTES: readonly Route[] = [
 ];
 
 /**
+ * The paths a GET is served at, a part written `{}`: for the test that holds each of them, on
+ * `/web`, to change nothing (13-web-viewer/02-sessions §2.2).
+ */
+export const GET_PATHS: readonly string[] = ROUTES.filter((r) => r.method === "GET").map((r) =>
+  r.pattern.source.slice(1, -1).replaceAll("\\/", "/").replaceAll(SEG, "{}"),
+);
+
+/**
  * `artifact.get`'s parameters from its query string: `rev` a number, `evaluate` and `check`
  * booleans. The Artifact's parameters `p.<name>` are not among them: `queryTexts` gives them to
  * the operation apart (`extras.queryParams`), where no caller can set them.

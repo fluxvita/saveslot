@@ -7,6 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
+import { GET_PATHS } from "@fluxvita/saveslot-server";
 import {
   addLocalUser,
   CursorKeys,
@@ -53,6 +54,8 @@ interface Deployment {
   signIn(): Promise<{ web: Call; signOut(): Promise<void> }>;
   readonly v1: Call;
   readonly log: string[];
+  /** The rows of the control database a web session's request could touch (server mode). */
+  rows(): Promise<unknown>;
 }
 
 /** The names of a connection's slots. */
@@ -104,6 +107,7 @@ async function local(): Promise<Deployment> {
   return {
     v1,
     log,
+    rows: async () => undefined,
     signIn: async () => {
       const url = new URL((await v1("POST", "/v1/web/open", { body: {} })).json.url);
       const at = (method: string, path: string, o: Sent, headers: Record<string, string>) =>
@@ -213,6 +217,19 @@ async function server(): Promise<Deployment> {
   const host = new URL(VIEWER).host;
   return {
     log,
+    rows: () =>
+      store.read(async (tx) => {
+        const of = async (table: string) =>
+          (await tx.query(`SELECT to_jsonb(t)::text AS r FROM ${table} t ORDER BY 1`)).rows;
+        return [
+          await of("pending_operations"),
+          await of("web_sessions"),
+          await of("web_codes"),
+          await of("web_logins"),
+          await of("oauth_grants"),
+          await of("credentials"),
+        ];
+      }),
     v1: async (method, path, o = {}) =>
       answer(
         await at(method, path, o, {
@@ -436,6 +453,84 @@ describe.each([
       expect(r.text.split("\n").slice(1)).toEqual(direct.text.split("\n").slice(1));
       expect(r.text.split("\n").length).toBeGreaterThan(3);
       expect(await status(id)).toBe("executed");
+    },
+    T,
+  );
+
+  it(
+    "a GET on /web changes nothing, whichever path it is",
+    async () => {
+      const spec = {
+        spec_version: 1,
+        title: "Notes",
+        queries: { total: { sql: "SELECT count(*) AS n FROM notes" } },
+        blocks: [
+          { id: "k", type: "stats", query: "total", items: [{ label: "Notes", column: "n" }] },
+        ],
+      };
+      const made = await d.v1("POST", "/v1/artifacts", { body: { slot: "ledger", spec } });
+      expect(made.status, made.text).toBe(200);
+      const waits = asked(await web("POST", "/web/export", { body: {} }));
+      // What stands in each path that has a part. A new path with one has to be given here.
+      const parts: Record<string, readonly string[]> = {
+        "/v1/slots/{}": ["ledger"],
+        "/v1/slots/{}/schema": ["ledger"],
+        "/v1/slots/{}/tables": ["ledger"],
+        "/v1/slots/{}/tables/{}": ["ledger", "notes"],
+        "/v1/tables/{}": ["notes"],
+        "/v1/slots/{}/policy": ["ledger"],
+        "/v1/channels/{}/tables": ["none"],
+        "/v1/pending/{}": [`pi_${"0".repeat(16)}`],
+        "/v1/deletions/{}": [`pi_${"0".repeat(16)}`],
+        "/v1/drafts/{}": [`d_${"0".repeat(16)}`],
+        "/v1/slots/{}/activity/tables": ["ledger"],
+        "/v1/sources/{}": [`s_${"0".repeat(16)}`],
+        "/v1/skills/{}": ["none"],
+        "/v1/confirmations/{}": [waits],
+        "/v1/artifacts/{}": [made.json.artifact.id],
+        "/v1/artifacts/{}/health": [made.json.artifact.id],
+        "/v1/jobs/{}": ["none"],
+      };
+      const state = async () => ({
+        // The whole log, without the manifest, which says when it was made.
+        log: (await d.v1("GET", "/v1/export")).text.split("\n").slice(1),
+        artifacts: (await d.v1("GET", "/v1/artifacts")).json,
+        waiting: await waiting(),
+        rows: await d.rows(),
+      });
+      const before = await state();
+      const answered: Record<string, number> = {};
+      for (const path of [...GET_PATHS, "/v1/session", "/v1/logout"]) {
+        const given = [...(parts[path] ?? [])];
+        const at = path.replaceAll("{}", () => given.shift() ?? "MISSING");
+        expect(at, `what stands in ${path}`).not.toContain("MISSING");
+        const query = path === "/v1/slots/{}/tables" ? "?tables=notes" : "";
+        answered[path] = (await web("GET", at.replace("/v1/", "/web/") + query)).status;
+        expect(await state(), path).toEqual(before);
+      }
+      // Read, not refused before it was: a path not here answers one of the refusals below.
+      expect(Object.keys(answered).filter((p) => answered[p] === 200)).toEqual([
+        "/v1/slots",
+        "/v1/slots/{}",
+        "/v1/slots/{}/schema",
+        "/v1/slots/{}/tables",
+        "/v1/slots/{}/tables/{}",
+        "/v1/pending",
+        "/v1/connections",
+        "/v1/reads",
+        "/v1/activity",
+        "/v1/slots/{}/activity/tables",
+        "/v1/sources",
+        "/v1/confirmations/{}",
+        "/v1/artifacts",
+        "/v1/artifacts/{}",
+        "/v1/artifacts/{}/health",
+        "/v1/session",
+      ]);
+      expect(answered["/v1/export"]).toBe(405);
+      for (const p of Object.keys(answered))
+        expect([200, 400, 403, 404, 405]).toContain(answered[p]);
+      expect((await d.v1("POST", `/v1/confirmations/${waits}/reject`)).status).toBe(200);
     },
     T,
   );

@@ -41,6 +41,8 @@
 
 **写请求**：一切非 GET 请求（含 Artifact 求值的 `POST`）校验 `Origin` 等于查看界面的来源，并在 `X-CSRF-Token` 请求头里带 CSRF 令牌（`GET /web/session` 取得，§5）。**CSRF 令牌不存**：它是网页会话令牌的 HMAC-SHA256，密钥由句柄签名密钥按「网页 CSRF」这一用途派生（[`../02-architecture.md`](../02-architecture.md) §5，与 05-surfaces 表单令牌的做法相同）；页面刷新之后只剩 Cookie，`GET /web/session` 从 Cookie 里的会话令牌重算出它交给页面，请求带来时同样重算比较。例外是 `POST /web/session`：兑换时还没有会话，它只核 `Origin`，安全靠 `code_verifier`；已有会话 Cookie 时，换出的新会话替换旧的，旧的作废。
 
+**GET 不改动任何东西**：`/web` 上没有一个 `GET` 会改数据、设置或凭证，也不会记下待确认的操作（[`06-reverification.md`](06-reverification.md) §3.1）。GET 不核 `Origin`、也不必带令牌，所以同站的别的页面或浏览器预取，就能带着 Cookie 发出一个。
+
 **带了令牌的 GET**：GET 可以不带 `X-CSRF-Token`；带了的同样要核，在读任何数据之前核，令牌不是 Cookie 里那个会话的就以 `csrf_mismatch` 拒绝。令牌认得出会话，所以 Cookie 被另一个标签页替换之后，原来的页面拿不到后来登录的用户的数据。查看界面的页面对 `/web/…` 的每个请求都带它，只有 `GET /web/session` 与 `POST /web/session` 除外，令牌正是从这两个取得的。只有脚本发出的请求带得了这个头：在浏览器里打开的地址（跳转、重定向、下载链接）、图片与表单都带不了，按没带的 GET 应答。查看界面的页面不以这些方式访问 `/web/…`；登录入口（§2.1）与查看界面自己的文件不在 `/web/…` 下。核对在请求到达时做，与非 GET 请求一样，应答之前不再核：长轮询一直用它到达时的那个会话，每次唤醒后的读重新认证它（§3），不管 Cookie 后来变成什么，所以答的是那个会话的数据，或者 401。本机模式没有 CSRF 令牌，不看这个头。
 
 ### 2.3 时长与作废
