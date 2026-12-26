@@ -1,4 +1,4 @@
-# saveslot · 断言索引
+# SaveSlot · 断言索引
 
 [English](../../spec/11-claims.md) · 简体中文
 

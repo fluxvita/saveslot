@@ -434,7 +434,7 @@ export const TOOL_TEXTS = {
     },
   },
   skill_read: {
-    title: "See saveslot's guides to starting a new kind of record",
+    title: "See SaveSlot's guides to starting a new kind of record",
     description: TOOL_DESCRIPTIONS.skill_read,
     params: {
       id: ["From the list; none: the list."],

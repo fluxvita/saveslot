@@ -1,4 +1,4 @@
-# saveslot · 网页查看界面 · 01 来源与打包
+# SaveSlot · 网页查看界面 · 01 来源与打包
 
 [English](../../../spec/13-web-viewer/01-origins.md) · 简体中文
 

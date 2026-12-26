@@ -1,10 +1,10 @@
-# saveslot · 规格
+# SaveSlot · 规格
 
 [English](../../spec/README.md) · 简体中文
 
 > 每份规格都有英文版（[`docs/spec/`](../../spec/README.md)），与本版语义对齐；两者不一致算缺陷，请提 Issue。
 
-> 每条规则的完整定义，给实现内核、写接入方、审查设计的人按需查。第一次接触 saveslot 的人先读讲解（[`../guide/`](../guide/README.md)）；项目的一页总览在 [`docs/readme/README.zh-CN.md`](../../readme/README.zh-CN.md)。讲解与规格不一致时以规格为准。
+> 每条规则的完整定义，给实现内核、写接入方、审查设计的人按需查。第一次接触 SaveSlot 的人先读讲解（[`../guide/`](../guide/README.md)）；项目的一页总览在 [`docs/readme/README.zh-CN.md`](../../readme/README.zh-CN.md)。讲解与规格不一致时以规格为准。
 
 阅读顺序就是文件名的编号顺序：**01 → 02 → 03 → … → 10**；07 第一版范围、08 待定清单与 11 断言索引可以随时查；12 Artifact 在读过 04、05 之后看。
 

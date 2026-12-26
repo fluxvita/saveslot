@@ -1,4 +1,4 @@
-# saveslot · 网页查看界面 · 04 给宿主页面的组件
+# SaveSlot · 网页查看界面 · 04 给宿主页面的组件
 
 [English](../../../spec/13-web-viewer/04-host-components.md) · 简体中文
 

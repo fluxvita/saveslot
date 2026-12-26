@@ -1,4 +1,4 @@
-# saveslot · 操作契约的类型定义
+# SaveSlot · 操作契约的类型定义
 
 [English](../../spec/04-contract-types.md) · 简体中文
 

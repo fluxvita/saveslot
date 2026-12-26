@@ -1,4 +1,4 @@
-# saveslot · 网页查看界面 · 02 网页会话
+# SaveSlot · 网页查看界面 · 02 网页会话
 
 [English](../../../spec/13-web-viewer/02-sessions.md) · 简体中文
 
