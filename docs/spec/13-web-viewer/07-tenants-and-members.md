@@ -110,7 +110,7 @@ Its address is `/members` (or `/t/{tenant_id}/members`). It is only for people w
 - A change that both widens and narrows is confirmed as a whole, not split in two.
 - A widening records the scopes and the range at the moment it was started; when they differ at the moment of doing it, it is not done and `confirmation_mismatch` (`changed`) is reported, as when changing a connection's range.
 - **Confirming an accepted invitation carries the `acceptance` the page showed**: when the person, what is given or the range has changed since, it is not done and `confirmation_mismatch` (`changed`) is reported.
-- **An invitation's link is given once, on the confirmation page only.** The viewer does not get it and cannot show it again; when it is lost, the invitation is withdrawn and another sent. Otherwise a page with an injected script could read the link.
+- **An invitation's link is given once, only where the operation is confirmed**: the command line, or the confirmation page on the service's origin. The viewer does not get it and cannot show it again; when it is lost, the invitation is withdrawn and another sent. Otherwise a page with an injected script could read the link.
 - **The form for an invitation has no range chosen beforehand**: the person chooses. "All slots" and a list of slots stand side by side, and "all" says that it includes ones created later. `saveslot.connect` is not chosen by default, and beside it is said: with it, the other person can let their own Agent, and the model service behind it, read this data.
 - Where a label is given the page says that it goes into this tenant's log and cannot be deleted.
 
