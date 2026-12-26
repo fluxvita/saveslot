@@ -176,6 +176,7 @@ export function blockBindings(block: Block, i: number): BlockBindings {
     case "goals": {
       const current = col("number", block.current_column, "current_column") as BoundColumn;
       const target = col("number", block.target_column, "target_column") as BoundColumn;
+      const start = col("number", block.start_column, "start_column");
       return {
         ...(query !== undefined ? { query } : {}),
         shape: "rows",
@@ -184,8 +185,12 @@ export function blockBindings(block: Block, i: number): BlockBindings {
           current,
           target,
           ...some(col("value", block.polarity_column, "polarity_column")),
+          ...some(start),
         ],
-        sameUnit: [[current, target]],
+        sameUnit: [
+          [current, target],
+          ...some(start).map((s): [BoundColumn, BoundColumn] => [current, s]),
+        ],
       };
     }
     case "calendar":

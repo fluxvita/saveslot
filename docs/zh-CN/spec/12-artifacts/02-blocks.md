@@ -56,7 +56,7 @@ interface DataBlockBase extends BlockBase {
 | 布尔（`highlight_column`） | `boolean` |
 | 取值列（`polarity_column`、`tone_column`） | `text`、`enum` |
 
-成对的数值列（`target_column` 与它对应的数值列、`goals` 的 `current_column` 与 `target_column`、`delta_column` 与它对应的数值列）**单位必须相同**，不同时报 `binding_type_mismatch`（附 `columns`）。不为这些新增明细码。
+成对的数值列（`target_column` 与它对应的数值列；`goals` 的 `target_column`、`start_column` 与它的 `current_column`；`delta_column` 与它对应的数值列）**单位必须相同**，不同时报 `binding_type_mismatch`（附 `columns`）。不为这些新增明细码。
 
 列类型为 `unknown` 的，只能用于文字显示（[`01-spec-format.md`](01-spec-format.md) §6.1）。
 
@@ -203,8 +203,10 @@ interface GoalsBlock extends DataBlockBase {
   label_column: string;
   current_column: string;               // 数值；null 显示「暂无记录」
   target_column: string;                // 数值；单位必须与 current_column 的相同（§2），不同报 binding_type_mismatch
-  /** 取值列，取值 "up_good"、"down_good" 或 "neutral"，与 stats.polarity 一致：超过目标算好还是不好。不给时一律 up_good；取值是别的（含 null）时按 neutral，只显示进度、不着色。这是数据里的值，保存时不校验，不新增明细码。 */
+  /** 取值列，这一行是哪种目标：前三种与 stats.polarity 一致，说超过目标算好（"up_good"）、不好（"down_good"，目标是上限，如预算）还是都不算（"neutral"）；"down_to" 的目标是要降到的值，如体重、欠款。不给时一律 up_good；取值是别的（含 null）时按 neutral，只显示进度、不着色。这是数据里的值，保存时不校验，不新增明细码。 */
   polarity_column?: string;
+  /** 数值列：定下目标时的值，只用于 "down_to" 的行。单位必须与 current_column 的相同，不同报 binding_type_mismatch。 */
+  start_column?: string;
 }
 
 /** 日历热力。序列：一列日期、一列数值。null 的日子与没有行的日子都画成空格（缺的不补），0 画成最浅的格。范围从结果里最早的日期到最晚的日期，按周排列。 */
@@ -244,6 +246,19 @@ interface FunnelBlock extends DataBlockBase {
 }
 ```
 
+`goals` 每一行的完成度按下表。不在表里的行（当前值或目标值是 `null`；目标值不大于 0 的 `up_good`、`neutral`；目标值不大于 0、当前值也没超过它的 `down_good`）没有完成度。没有完成度的行与表里写「不画」的行，连进度条的底槽也不画：空的底槽读起来是「进度为 0」。
+
+| 这一行的目标 | 进度条 | 完成度的文字 |
+|---|---|---|
+| `up_good`、`neutral`，目标值大于 0 | 当前值占目标值的比例，至多画满 | 这个比例，可以超过 100% |
+| `down_good`，当前值不大于目标值，目标值大于 0 | 当前值占目标值的比例 | 这个比例 |
+| `down_good`，当前值大于目标值（目标值是 0 也算） | 满 | 超出多少，如「超出 ¥65」；不写成比例 |
+| `down_to`，当前值大于目标值 | 有起始值时，是走完的那部分：（起始值 − 当前值）÷（起始值 − 目标值），当前值高于起始值时是 0；没有起始值时不画 | 还差多少，如「还差 0.7 kg」，不着色 |
+| `down_to`，当前值不大于目标值 | 有起始值时满；没有时不画 | 「已达成」，与达到目标的 `up_good` 同色 |
+
+- **有起始值**：给了 `start_column`，这一行的值不是 `null`，而且大于目标值。这时没到目标的进度条按整数百分比向下取，至多 99%：画满只表示已达成。
+- **「超出」与「还差」的数**是当前值减目标值，按十进制算，带单位（§3）。单位是 `%` 时写成百分点，如「超出 5 个百分点」，免得读成相对目标超出 5%。列没有单位时只写数，「超出」「还差」两个词照写；单位由作者写进这一行的名称里，如「餐饮（元）」。按通常的位数舍入后会成 0 的，写出全部位数，如「还差 0.001 kg」。
+
 ## 6. 候选区块
 
 `chips`（标签组）、`sequence`（按时间的序列值）、`matrix`（矩阵）的字段与绑定未定；加入时只做加法。
@@ -261,6 +276,7 @@ interface FunnelBlock extends DataBlockBase {
 - **只要前 N 行**：在 SQL 里写 `ORDER BY … LIMIT N`，排序值会并列时再加一列把次序定下来，并在标题里说明是前 N 项。N 超过 100 时把 `max_rows` 写成不小于 N（至多 500）。不要拿 `max_rows` 当 N 用：行数超过它，区块会显示「仅显示前 N 项」，读者会以为数据缺了。时间线要最近的 N 条时写 `ORDER BY <时间列> DESC NULLS LAST LIMIT N`，显示仍是升序。
 - **一个 `stats` 放几个来源的数**：`stats` 只绑一条查询，而且只有一行。每个数写成一个标量子查询，例如 `SELECT (SELECT count(*) FROM tasks) AS tasks, (SELECT sum(amount) FROM orders) AS sales`。
 - **长时间序列**：超过约 120 个点（例如一年的日数据）时，在 SQL 里按周分组再画；渲染器不替你聚合。
+- **目标的种类**：从低处累积、不能超过上限的（预算、一天的屏幕时间）用 `down_good`；从高处往下、要降到某个值的（体重、欠款）用 `down_to`，并用 `start_column` 给定下目标时的值，这样才有进度条。`down_to` 只用在 `goals` 里：`stats.polarity` 说的是变化往哪边算好，没有这个取值。减重写成 `down_good`，没降到时会显示「超出」：它的意思是不要超过目标。渲染器分不清作者指的是哪一种，不会代为改。要降到 0 的（如没处理的冲突）也用 `down_to`，到 0 时显示「已达成」。几个数值列没有单位时，把单位写进 `label_column` 的文字里。
 - **排序**：按可能为空的列降序排时写 `NULLS LAST`，否则空值排在最前（受限 SQL 收这个写法）。
 - **枚举**：图例、表格里要给人看的文字，在 SQL 里用 `CASE` 把枚举值转成显示文字，不要把英文枚举值直接画出来。
 - **着色由查询决定**：表格里要标出超支、逾期、冲突这类格子，用 `tone_column` 让查询算出语气，取值只有 `good`、`warn`、`bad`（`callout` 的 `tone` 是另一组取值）；渲染器不按列名或文字猜。用 `CASE` 转成的显示文字也这样着色。不要只靠颜色说明状态：给写着状态的那一列着色（如「逾期」），给名称或数值着色时，另有一列用文字写出状态。

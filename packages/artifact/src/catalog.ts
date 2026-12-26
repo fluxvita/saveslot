@@ -114,7 +114,7 @@ export const ENTRIES: Record<BlockType, Entry> = {
     },
   },
   goals: {
-    summary: "Goals and progress, one goal per row.",
+    summary: "Goals and progress, one goal per row: to reach, to stay under, or to come down to.",
     shape: "rows",
     example: {
       id: "goals",
@@ -186,6 +186,7 @@ export const GUIDANCE: string[] = [
   "Turn enum values into display text with CASE in the SQL; do not show raw enum values.",
   "Coloring is decided by the query: compute the tone with tone_column, as good, warn or bad only; the renderer does not guess. Do not let color alone tell a state: color the column that names it, or have another column say it in words.",
   "Choose stats.polarity by the user's goal; when unsure, use neutral.",
+  "Kinds of goals (polarity_column of goals, by row): down_good for what adds up and must not pass a ceiling, such as a budget; down_to for what comes down to a value, such as a weight, a debt or a count that is to be 0, with start_column (the value when the goal was set), which its bar needs. A weight goal written as down_good shows 'Over' until it is reached. stats.polarity has no down_to. When the numbers have no unit, put it in the text of label_column.",
   "Funnels: a stage's number is how many have reached it, not how many are in it now. With only the current stage recorded, count each stage as n in a CTE, with CASE giving its order as ord, and take sum(n) OVER (ORDER BY ord DESC); count those who dropped out in the first stage only, and say so in note.",
   "Sentences in text and insight must still read well when a value is 0 or null.",
   "{{query.column}} carries its unit when shown; do not write the unit again.",

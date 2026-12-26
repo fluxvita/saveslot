@@ -287,7 +287,20 @@ export const GoalsBlock = z.strictObject({
   label_column: column(),
   current_column: column(),
   target_column: column(),
-  polarity_column: column().optional(),
+  polarity_column: z
+    .string()
+    .meta({
+      description:
+        "A column of the query's result with the kind of goal of each row: up_good, down_good (the target is a ceiling), neutral, or down_to (the target is a value to come down to); any other value is neutral. Not given: up_good",
+    })
+    .optional(),
+  start_column: z
+    .string()
+    .meta({
+      description:
+        "A numeric column: the value when the goal was set, for the bar of a down_to row; its unit is current_column's",
+    })
+    .optional(),
 });
 export const CalendarBlock = z.strictObject({
   ...common,

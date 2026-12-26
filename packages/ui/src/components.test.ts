@@ -329,6 +329,69 @@ describe("what the components render from their data", () => {
     }
   });
 
+  it("goals: what each kind of row says; no track where there is no bar", () => {
+    const goals = (locale: string, start: boolean) =>
+      render(ui.ArtifactView, {
+        locale,
+        theme: "light",
+        params: {},
+        onParamsChange: noop,
+        onRefresh: noop,
+        spec: {
+          spec_version: 1,
+          title: "T",
+          queries: { q: { sql: "SELECT 1" } },
+          blocks: [
+            {
+              id: "g",
+              type: "goals",
+              query: "q",
+              label_column: "name",
+              current_column: "now",
+              target_column: "goal",
+              polarity_column: "kind",
+              ...(start ? { start_column: "began" } : {}),
+            },
+          ],
+        },
+        evaluation: {
+          artifact: `ar_${"A".repeat(16)}`,
+          rev: 1,
+          etag: "e",
+          at: "2026-12-14T08:00:00.000Z",
+          params: {},
+          queries: {
+            q: {
+              status: "ok",
+              columns: [
+                { name: "name", type: "text" },
+                { name: "now", type: "quantity", unit: "kg" },
+                { name: "goal", type: "quantity", unit: "kg" },
+                { name: "began", type: "quantity", unit: "kg" },
+                { name: "kind", type: "text" },
+              ],
+              rows: [
+                ["Weight", "68.2", "67.5", "70", "down_to"],
+                ["Bag", "9", "10", "12", "down_to"],
+                ["Parcel", "25", "20", null, "down_good"],
+                ["Nothing yet", null, "20", null, "up_good"],
+              ],
+            },
+          },
+        },
+      });
+    const count = (html: string, what: string) => html.split(what).length - 1;
+    const en = goals("en", true);
+    for (const text of ["0.7 kg to go", "Reached", "Over by 5 kg"]) expect(en).toContain(text);
+    expect(en).not.toContain("%<");
+    expect(count(en, "ss-goal-track")).toBe(3);
+    const bare = goals("en", false);
+    expect(bare).toContain("0.7 kg to go");
+    expect(count(bare, "ss-goal-track")).toBe(1);
+    const zh = goals("zh-CN", true);
+    for (const text of ["还差 0.7 kg", "已达成", "超出 5 kg"]) expect(zh).toContain(text);
+  });
+
   it("the layout editor: each block's fields; save disabled with nothing changed; the refusal the host words, with reload when outdated", () => {
     const html = render(ui.LayoutEditor, {
       spec: SPEC,
