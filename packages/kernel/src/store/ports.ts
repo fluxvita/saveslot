@@ -104,6 +104,20 @@ export type PurgeOutcome =
        */
       readonly why: "lock_timeout";
       readonly step: string;
+    }
+  | {
+      readonly ok: false;
+      /** No room for a statement's writes (PostgreSQL, SQLSTATE 53100), at this step. */
+      readonly why: "disk_full";
+      readonly step: string;
+    }
+  | {
+      readonly ok: false;
+      /**
+       * Another tenant's tables are being rewritten in this process and its turn did not come
+       * within a minute: nothing was rewritten.
+       */
+      readonly why: "in_line";
     };
 
 /** Options of `TenantStore.purgeResidue`. */
@@ -113,6 +127,16 @@ export interface PurgeOptions {
    * is `stopped`; the caller does not move the progress.
    */
   readonly signal?: AbortSignal;
+  /**
+   * What the instance's steps lack (`residueLacks`): given and not empty, only the steps on the
+   * tenant's own database are done, and the clean-up ends in a `PurgePermissionError` naming these.
+   */
+  readonly lacking?: readonly ResidueGrant[];
+  /**
+   * Called once the steps on the tenant's own database are done, before any of the instance's: the
+   * caller keeps how far they got. What it throws ends the clean-up.
+   */
+  readonly onDatabaseDone?: () => Promise<void>;
 }
 
 /** A step of the residue clean-up refused for want of a grant (PostgreSQL): `purge_permission`. */
@@ -121,8 +145,8 @@ export class PurgePermissionError extends Error {
   /** The statement refused, as the step names it; `grants` when refused before any step. */
   readonly step: string;
   /**
-   * What is missing: refused before any step, every grant (or `wal_recycle`) the in-place clean-up
-   * lacks; at a step, the one that step needs. Empty only where the backend cannot tell.
+   * What is missing: every grant (or `wal_recycle`) the clean-up lacks, as known before the step; at
+   * a step, the one that step needs. Empty only where the backend cannot tell.
    */
   readonly missing: readonly ResidueGrant[];
   constructor(
@@ -150,14 +174,17 @@ export class PurgeRunningError extends Error {
 }
 
 /**
- * What the in-place residue clean-up needs on PostgreSQL (02-architecture §7 «残留清理在 PostgreSQL
- * 上需要的权限»): three grants, and the instance running with `wal_recycle = off`.
+ * What the residue clean-up can lack on PostgreSQL (02-architecture §7 «Privileges residue cleanup
+ * needs on PostgreSQL»). `pg_maintain`: the role may not do the steps on the tenant's own database,
+ * which it may as the database's owner or with that grant; then nothing is done. The others are the
+ * instance's steps: two grants, and the instance running with `wal_recycle = off`.
  */
 export type ResidueGrant = "pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle";
 
 /**
  * Whether this store can clean up residue in place, as checked at open (02-architecture §7
- * «A check at startup»): `in_place`, or not, with what is missing; then no clean-up is done on it.
+ * «A check at startup»): `in_place`, or not, with what is missing. Without `pg_maintain` among it, the
+ * steps on the tenant's own database are done all the same.
  */
 export type ResidueMode =
   | "in_place"
@@ -241,19 +268,25 @@ export interface TenantStore {
    * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure:
    * something that could still see the deleted rows held on past a wait, or what the wait reads
    * could not be read (PostgreSQL); the caller tries again later. A statement that fails throws;
-   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`; with
-   * `residueMode` not in place, before any step. One asked while another runs on the same store
+   * one refused, or skipped, for want of a grant (PostgreSQL) throws a `PurgePermissionError`:
+   * before any step where the role may not do the steps on the tenant's own database, else once
+   * those are done (`onDatabaseDone`). One asked while another runs on the same store
    * throws a `PurgeRunningError`. With `signal` aborted, the step running finishes and no other runs
    * (`stopped`).
    */
   purgeResidue(tables: readonly string[], opts?: PurgeOptions): Promise<PurgeOutcome>;
   /**
    * Whether the residue clean-up can be done in place on this store, as checked at open; absent:
-   * always (PGlite). Not in place: `purgeResidue` refuses at its start, before any step, with a
-   * `PurgePermissionError` naming what is missing. A store that wraps another must forward it: one
-   * that leaves it out reads as in place, and what is missing shows only once a clean-up is refused.
+   * always (PGlite). A store that wraps another must forward it: one that leaves it out reads as in
+   * place, and what is missing shows only once a clean-up is refused.
    */
   readonly residueMode?: ResidueMode;
+  /**
+   * What a clean-up run now lacks (02-architecture §7 «How residue is cleaned up»): what was missing
+   * at open, `wal_recycle` as it is now, and, where it decides, `pg_switch_wal()` asked where it was
+   * not known. Absent: nothing (PGlite). A store that wraps another must forward it.
+   */
+  residueLacks?(): Promise<readonly ResidueGrant[]>;
   /** Physical snapshot, only to speed things up; treated as a backup. Not in v1. */
   snapshot(): Promise<SnapshotRef>;
   readonly formatVersion: number;

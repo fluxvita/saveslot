@@ -151,6 +151,66 @@ describe("ResidueRunner", () => {
   );
 
   it(
+    "in line behind another tenant's rewriting: busy, no longer open, tried again after the back-off, nothing logged",
+    async () => {
+      const { store } = await storeAnswering([{ ok: false, why: "in_line" }, { ok: true }]);
+      const { runner, scheduled, events } = runnerOver(store);
+      expect(await runner.run(TENANT)).toEqual({ outcome: "busy" });
+      expect(scheduled.map((x) => x.ms)).toEqual([60_000]);
+      expect(await runner.run(TENANT)).toMatchObject({ outcome: "done" });
+      expect(events).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a full disk: logged once with its step, kept over an opening, tried again a day later by itself",
+    async () => {
+      const { store, calls } = await storeAnswering([
+        { ok: false, why: "disk_full", step: "rewrite" },
+        { ok: true },
+      ]);
+      // Every use of the tenant gives a store object of its own, as an opening does.
+      let clock = Date.parse(NOW);
+      const events: [string, Readonly<Record<string, string>>][] = [];
+      const scheduled: { ms: number; run: () => void }[] = [];
+      const runner = new ResidueRunner({
+        open: async (_tenant, fn) =>
+          fn(
+            new Proxy(store, {
+              get(target, k) {
+                const v = Reflect.get(target, k, target);
+                return typeof v === "function" ? v.bind(target) : v;
+              },
+            }) as TenantStore,
+          ),
+        ctxFor,
+        now: () => new Date(clock).toISOString(),
+        warn: (e, f) => events.push([e, f]),
+        schedule: (ms, run) => {
+          scheduled.push({ ms, run });
+          return { cancel() {} };
+        },
+      });
+      expect(await runner.run(TENANT)).toMatchObject({ outcome: "not_done", why: "disk_full" });
+      clock += 3_600_000;
+      expect(await runner.opened(TENANT, { executed: [{ id: "d", seq: 9 }] })).toMatchObject({
+        why: "disk_full",
+      });
+      expect(calls.n).toBe(1);
+      expect(events.map(([e, f]) => [e, f["why"], f["step"]])).toEqual([
+        ["residue_cleanup_not_done", "disk_full", "rewrite"],
+      ]);
+      expect(scheduled.map((x) => x.ms)).toEqual([24 * 3_600_000, 23 * 3_600_000]);
+      clock += 23 * 3_600_000;
+      scheduled[1]?.run();
+      await expect.poll(() => runner.notDone(TENANT)).toBeUndefined();
+      expect(calls.n).toBe(2);
+    },
+    T,
+  );
+
+  it(
     "one run of a tenant at a time: a second while one runs is busy, and is made once the first ends",
     async () => {
       let open = () => {};

@@ -148,7 +148,7 @@ export function overdueLine(d: OverdueDeletion, now: string): string {
 /**
  * The residue clean-up not done, in one line (`saveslot status`, `saveslot doctor`): from which
  * tombstone, why, when it is tried again, and what held it, the step whose lock wait ran out, or what
- * is missing. A run that failed (`why: "failed"`) points to the service log, which has the error's
+ * is missing, or what is left. A run that failed (`why: "failed"`) points to the service log, which has the error's
  * code.
  */
 export function residueLine(r: NonNullable<HealthBody["residue"]>): string {
@@ -169,10 +169,17 @@ export function residueLine(r: NonNullable<HealthBody["residue"]>): string {
       ? `clean-up failed since tombstone ${r.from} (${r.at}; residue_cleanup_failed in the service log)`
       : `clean-up not done since tombstone ${r.from} (${r.why}, ${r.at})`,
     r.missing !== undefined && r.missing.length > 0
-      ? `missing ${r.missing.join(", ")}: not done in place until supplied`
+      ? `missing ${r.missing.join(", ")}: not ${r.left === undefined ? "" : "wholly "}done in place until supplied`
       : undefined,
     held !== "" ? `held by ${held}` : undefined,
-    r.step !== undefined ? `lock wait ran out at ${r.step}` : undefined,
+    r.left?.includes("write_ahead_log") === true
+      ? "the tenant's own database is cleaned up, the server's write-ahead log is not"
+      : undefined,
+    r.step === undefined
+      ? undefined
+      : r.why === "disk_full"
+        ? `no room on the disk at ${r.step}`
+        : `lock wait ran out at ${r.step}`,
     r.next_at !== undefined ? `tried again at ${r.next_at}` : undefined,
   ]
     .filter((x) => x !== undefined)

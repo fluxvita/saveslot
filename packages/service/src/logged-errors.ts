@@ -58,6 +58,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "PasswordChecksBusy",
   "PgliteStoreError",
   "PostgresStoreError",
+  "PurgeDiskFull",
   "PurgeLockTimeout",
   "PurgePermissionError",
   "PurgeRunningError",

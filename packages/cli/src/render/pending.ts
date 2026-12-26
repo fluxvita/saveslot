@@ -92,7 +92,8 @@ export function cancelFirstLines(detail: unknown): Line[] {
 /**
  * One place of a deletion's `states` (06-cli §5, `saveslot deletion status`): the place, its state,
  * since when, and as present when the next state is due, overdue, deferred to the next start, not
- * managed by saveslot, and the grants missing (as `saveslot doctor` names them).
+ * managed by saveslot, the grants missing (as `saveslot doctor` names them), and what is
+ * left where the tenant's own database is cleaned up.
  */
 export function deletionStateLine(st: unknown): Line {
   const x = obj(st);
@@ -108,7 +109,10 @@ export function deletionStateLine(st: unknown): Line {
           t`, `,
         )}`
       : [];
-  return t`    ${codeOf(x["place"], PLACES)}: ${codeOf(x["state"], PLACE_STATES)} since ${time(String(x["since"] ?? ""))}${due}${overdue}${deferred}${managed}${lacks}`;
+  const left = arr(x["left"]).includes("write_ahead_log")
+    ? t` · cleaned up in the tenant's own database files, not yet in the database server's write-ahead log, which the server overwrites itself in time (its log archives, standbys and backups may keep it longer)`
+    : [];
+  return t`    ${codeOf(x["place"], PLACES)}: ${codeOf(x["state"], PLACE_STATES)} since ${time(String(x["since"] ?? ""))}${due}${overdue}${deferred}${managed}${lacks}${left}`;
 }
 
 /** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */

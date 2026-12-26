@@ -1349,6 +1349,7 @@ interface DeletionState {
    *  residue (copies left in the database's files after the physical erasure, architecture §7 "How residue is cleaned up"): listed only while there are some, or they cannot be cleaned up; state is retained.
    *  On a deployment that cleans up in place: listed after this deletion was executed (its tombstone written) and before the residue cleanup is done, since being the execution; with the cleanup not done and being retried, overdue, due being the next try;
    *  refused for want of a grant at a cleanup after the execution, no due, and missing. On a deployment that cannot clean up in place: listed from the confirmation, since being the confirmation, no due, and missing, so the confirmation receipt shows it, staying until it is supplied.
+   *  With left (beside missing, or beside due and overdue), the table files, indexes and statistics of the tenant's own database are cleaned up and the places in left are not yet; it does not say that there is no copy elsewhere (log archives, standbys, backups).
    *  On a deployment that cleans up in place, a deletion not executed does not list it; once cleaned up, none does: no residue place in states means there is no residue left.
    *  The local backend (PGlite) is a deployment that cleans up in place: it does the same steps without the two waits, and nothing it needs can be missing.
    *  "The cleanup not done and being retried" is known only to the process that ran it: it is kept in that process's memory, not in the tenant's storage. After a restart, until the next try, and in a process other than the one that runs the cleanup (several processes serving one tenant in server mode), an executed deletion whose residue is not cleaned up is listed retained since the execution, with no due and no overdue.
@@ -1361,6 +1362,7 @@ interface DeletionState {
   deferred_to_next_start?: true;       // local mode: postponed to the next start when the service was not running
   managed?: boolean;                   // backups: false = not managed by saveslot (for example system-level backups)
   missing?: Array<"pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle">;  // residue: what the deployment lacks for the in-place cleanup (architecture §7 "Privileges residue cleanup needs on PostgreSQL")
+  left?: Array<"write_ahead_log">;     // residue: the tenant's own database is cleaned up, these places are not yet; absent: not known how far it got
 }
 ```
 
