@@ -43,6 +43,7 @@ import {
 } from "./app-storage.ts";
 import type { TenantEntry, TenantId } from "./control-plane.ts";
 import type { ImportHolders } from "./import-holders.ts";
+import { leaveRevoke, revokesLeft } from "./leftover-revoke.fixture.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, databaseOf } from "./server-tenant.ts";
 import { type OpenTenant, TenantPool, type TenantPoolOptions } from "./tenant-pool.ts";
@@ -1915,6 +1916,54 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
         });
       }
       expect(reopenedOrOpened()).toBe(before);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a revoke a cancellation of an earlier release left: put right on opening, not while the tenant is frozen",
+    async () => {
+      const u = owner();
+      const e = await tenantOf(u);
+      const ctx = (now: string) => () =>
+        createOpsContext({
+          tenant: e.id,
+          actor: u,
+          trigger: null,
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_window: 600_000,
+          idempotency_key_window: 86_400_000,
+          now,
+          confirmation: null,
+        });
+      const first = pool(60_000);
+      const { pending } = await first.use(e.id, (t) => leaveRevoke(t, ctx(NOW)));
+      await first.closeAll();
+      await control.write((tx) =>
+        tx.query(
+          `UPDATE tenants SET state = 'deleting', deletion = 'td_${"G".repeat(26)}',
+             deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active' WHERE id = $1`,
+          [e.id, NOW],
+        ),
+      );
+      const told: string[] = [];
+      const p = pool(60_000, {
+        now: () => DUE,
+        onRowNotRepaired: (t, row, code) => told.push(`${t} ${row} ${code}`),
+      });
+      expect(await p.use(e.id, (t) => revokesLeft(t.store))).toBeGreaterThan(0);
+      await control.write((tx) =>
+        tx.query(
+          `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+             deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+          [e.id],
+        ),
+      );
+      expect(await p.use(e.id, (t) => revokesLeft(t.store))).toBe(0);
+      for (const d of pending) expect(await stateOf(p, e.id, d)).toBe("executed");
+      expect(told).toEqual([]);
       await p.closeAll();
     },
     T,

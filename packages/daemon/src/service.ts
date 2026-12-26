@@ -1004,6 +1004,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
+        onRowNotRepaired: (row, code) => say("row_not_repaired", { row, code }),
         onHighWaterError: (e) => say("high_water_not_advanced", { code: codeOf(e) }),
         onRequestsCleanupFailed: requestsCleanupFailed,
       });
@@ -1040,6 +1041,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onLeftover: leftover,
         now,
         onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
+        onRowNotRepaired: (row, code) => say("row_not_repaired", { row, code }),
         onHighWaterError: (e) => say("high_water_not_advanced", { code: codeOf(e) }),
         onRequestsCleanupFailed: requestsCleanupFailed,
       });
