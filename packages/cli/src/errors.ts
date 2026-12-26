@@ -21,7 +21,7 @@ import {
   TransportError,
   VALIDATION_DETAIL_CODES,
 } from "@fluxvita/saveslot-client";
-import { blockedBy, closedLines } from "./render/pending.ts";
+import { blockedBy, closedLines, switchBlockedBy } from "./render/pending.ts";
 import {
   code,
   confirmHandle,
@@ -290,7 +290,15 @@ export function describeError(
     // A target a deletion still pending affects: which, when it is due, and the two ways on (06 §5.3).
     const deletions = Object.hasOwn(e.body, "deletions") ? e.body["deletions"] : undefined;
     if (reason === "pending_deletion_target" && Array.isArray(deletions) && deletions.length > 0) {
-      lines.push(t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`);
+      // A draft's confirmation: no target, the decision is what is refused.
+      lines.push(
+        e.body["param"] === "decision"
+          ? t`  ${switchBlockedBy(deletions, e.body["expires_at"])}`
+          : // One that would have applied as it was submitted.
+            e.body["param"] === "document"
+            ? t`  ${switchBlockedBy(deletions, e.body["expires_at"], true)}`
+            : t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`,
+      );
     }
     // A name a frozen slot keeps (03-deletion «Deleting a whole slot», "Its name stays taken";
     // 06 §5.3): which deletion keeps it and when it is due.

@@ -331,6 +331,8 @@ Cancelling is also computed by the definition: treat that deletion as if it had 
 
 **During the grace period, no decision can be made on the rows affected by this deletion.** The conflicts and items awaiting confirmation on those rows cannot be handled for the time being, and a write on them cannot be undone (`undo`) either; ordinary writes go on as usual. The item's details say which deletion blocks it and when that deletion expires. To handle them, wait for the expiry, or cancel the deletion first. This is the rule because a decision is made by a person looking at the data of that moment, and during the grace period what they see is the state after the deletion, which would change back once the deletion is cancelled.
 
+**During the grace period, a schema change that would leave this deletion with no way to be cancelled cannot be confirmed either**: one that drops the table an affected row is in, or rebuilds it (other than by only adding optional fields without a `backfill`), or lets it be referred to (`ref`) for the first time. A change of this last kind that would take effect at once is refused; submit it again afterwards. A draft that waits stays and can be rejected; once the deletion is executed at expiry or cancelled, the same draft can be confirmed.
+
 ### At expiry: physical erasure
 
 After 24 hours, saveslot appends an "expiry physical erasure" event, also called the **tombstone**, and empties, one by one, the content blocks listed in the deletion event. The emptied positions keep a mark "removed by #n"; the mark contains no content and no value computed from content.
@@ -410,6 +412,8 @@ The preview explains these one by one.
 **Writing the same content again.** saveslot cannot recognize it. The tombstone stores no value computed from content, so there is no way to compare by content. This is the cost of "no way to compare after deletion".
 
 **Deleting a whole account.** Per-source privacy deletion cannot do this: event headers and metadata blocks stay forever by design; deleting a whole slot (section 12) is another operation, for one slot. In server mode, the operator deletes an account and all of its data with `saveslot server tenant delete` (chapter 13, section 3): once started, its logins and connections stop working at once, and it can be withdrawn during the grace period (7 days by default, at most 21); when that ends the server deletes it by itself, everything gone within 30 days of the start, leaving only a minimal record that names neither the account nor the user. In local mode, deleting the data directory and the configuration directory is all there is. What is deleted and what remains: [`../spec/02-architecture.md`](../spec/02-architecture.md) §9 "Deleting a whole tenant (server mode)".
+
+**Records from before a table's structure changed.** After a written table is dropped, or rebuilt (other than by only adding optional fields without a `backfill`), a source that recorded something there before can no longer be deleted in this version, with anything it recorded in other tables; nor can one that later changes those earlier records. Records added later can be deleted by their source. While the draft waits for confirmation, saveslot says which tables these are: delete first what is to go, and confirm once that deletion has run.
 
 ## 9. When restoring a backup, deleted things must not come back
 

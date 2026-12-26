@@ -704,7 +704,12 @@ async function resolveCommand(
     say(pendingDetail(detail, new Date()));
     // Blocked by a deletion still pending (06 §5.2): nothing asked, nothing done; the detail said
     // which deletion and the two ways on. 5, as the refusal `resolve` would give.
-    if (typeof d["blocked"] === "object" && d["blocked"] !== null) {
+    // A draft held up is still rejected.
+    if (
+      typeof d["blocked"] === "object" &&
+      d["blocked"] !== null &&
+      !(d["type"] === "schema_change" && decision === "reject")
+    ) {
       return { json: detail, lines: [], exit: 5 };
     }
     if (given !== undefined && given !== d["item_ver"] && round === 0)

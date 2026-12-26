@@ -544,6 +544,11 @@ function SchemaChangeSection({
             </span>
           )}
         </div>
+        {detail.impact.source_deletion_lost !== undefined && (
+          <div className="wv-banner wv-banner-warn">
+            {s.pendingSourceDeletionLost(detail.impact.source_deletion_lost.join(", "))}
+          </div>
+        )}
         {detail.impact.derived_changed.length > 0 && (
           <div className="wv-rev-item">
             <div className="wv-field-display">{s.pendingSchemaDerivedChanged}</div>
@@ -831,7 +836,9 @@ export function PendingDetailContent({
         <div className="wv-banner wv-banner-warn" role="status">
           <div className="wv-produced-list">
             <span>
-              {s.pendingBlockedBanner(
+              {(detail.type === "schema_change"
+                ? s.pendingSwitchBlockedBanner
+                : s.pendingBlockedBanner)(
                 formatInstantShort(detail.blocked.expires_at, locale, { includeYear: true }),
               )}
             </span>
@@ -1204,6 +1211,11 @@ export function PendingDetailPage({
           );
           if (result.schema.sv !== undefined) {
             parts.push(s.pendingResolveSuccessSchema(result.schema.sv));
+          }
+          if (result.schema.source_deletion_lost !== undefined) {
+            parts.push(
+              s.pendingResolveSourceDeletionLost(result.schema.source_deletion_lost.join(", ")),
+            );
           }
         } else {
           const mig = result.schema.migration;

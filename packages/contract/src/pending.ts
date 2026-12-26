@@ -135,7 +135,7 @@ export interface PendingListItem {
   opened_by: Actor;
   /** deletion: past due but not yet physically deleted. */
   overdue?: true;
-  /** The target is affected by a deletion still pending: no decision now (the detail's `blocked`). */
+  /** The target is affected by a deletion still pending: no decision now (the detail's `blocked`); a `schema_change` item can still be rejected. */
   blocked?: true;
   /** With `summary: true` only. */
   summary?: PendingSummary;
@@ -162,7 +162,8 @@ export interface ItemBase {
   opened_at: Instant;
   opened_by: Actor;
   /**
-   * Decisions the current credential may use; empty when closed, or when `blocked`. A connection's
+   * Decisions the current credential may use; empty when closed, or when `blocked` (a
+   * `schema_change` item keeps `reject` then). A connection's
    * do not list those in `user_session_only`, nor a resolution that would remove only another
    * connection's writes.
    */
@@ -188,7 +189,8 @@ export interface ItemBase {
   /**
    * The target is affected by a deletion still pending (items other than `deletion` and
    * `schema_change`): `decisions` is empty and any decision is `invalid_argument`
-   * (`pending_deletion_target`). `deletions` by operation; `expires_at` the latest due.
+   * (`pending_deletion_target`). A `schema_change` item: its switch would leave these deletions
+   * with no way to be cancelled, and only `confirm` is refused. `deletions` by operation; `expires_at` the latest due.
    */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
   /** status `resolved`. */

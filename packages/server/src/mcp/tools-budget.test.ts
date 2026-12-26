@@ -55,7 +55,9 @@ const SETTLED: Record<ToolName, number> = {
   record_upsert: 371,
   pending_resolve: 458,
   slot_create: 582,
-  slot_change: 366,
+  // 366 when its text was settled; settled again once it said which changes end deleting by source
+  // (05 §9): a caller that confirms its own change has to know before it submits.
+  slot_change: 388,
   deletion_apply: 254,
   channel_list: 87,
   channel_tables: 135,

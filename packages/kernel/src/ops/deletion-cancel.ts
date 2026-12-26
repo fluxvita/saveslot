@@ -36,6 +36,7 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
+import { slotVersions } from "../apply/shapes.ts";
 import { encodeCancellation } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
@@ -52,13 +53,7 @@ import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
 import { readCitations } from "../write/citations.ts";
-import {
-  compiledVersions,
-  othersOf,
-  type PriorLog,
-  priorDeletions,
-  rowInputs,
-} from "../write/deletion-row.ts";
+import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { type SameKey, sameKeysOf } from "../write/keys.ts";
 import { replayShape } from "../write/plan.ts";
@@ -244,7 +239,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     });
   }
   const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
-  const versions = await compiledVersions(tx, d.slot);
+  const versions = (await slotVersions(tx, d.slot)).map((v) => v.compiled);
   // As the deletion's plan: a slot that ever had `undo_revoke_others` at `user_confirms` judges
   // `other_writer` again in both replays (decision record undo-of-another-writer-by-policy.md §4).
   const everOthers = await everConfirmsOthers(tx, d.slot);

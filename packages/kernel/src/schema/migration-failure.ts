@@ -51,11 +51,17 @@ export async function versionOf(
  * (a write revoked, deleted, left a candidate or awaiting confirmation still counts; a read does
  * not). It is never undone: a table written stays written.
  */
-export async function writtenTables(tx: ReadTx, tables: readonly string[]): Promise<Set<string>> {
+export async function writtenTables(
+  tx: ReadTx,
+  tables: readonly string[],
+  /** Up to this event; absent: the whole log. */
+  upTo?: number,
+): Promise<Set<string>> {
   if (tables.length === 0) return new Set();
   const r = await tx.query<{ t: string }>(
-    "SELECT DISTINCT target_table AS t FROM log_events WHERE type = 'write.base' AND target_table = ANY($1)",
-    [[...tables]] as never,
+    `SELECT DISTINCT target_table AS t FROM log_events WHERE type = 'write.base' AND target_table = ANY($1)
+     ${upTo === undefined ? "" : "AND seq <= $2"}`,
+    [[...tables], ...(upTo === undefined ? [] : [upTo])] as never,
   );
   return new Set(r.rows.map((x) => x.t));
 }

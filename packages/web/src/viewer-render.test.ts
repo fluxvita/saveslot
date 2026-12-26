@@ -800,6 +800,48 @@ describe("Viewer React rendering contracts", () => {
     expect(blockedHtml).toContain("No decisions can be submitted");
     expect(blockedHtml).not.toContain("style=");
 
+    // A draft a pending deletion holds up: why, the deletion, and Reject alone.
+    const draftHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: {
+          ...mustDetail(MOCK_PENDING_5_ID),
+          decisions: ["reject"],
+          blocked: {
+            reason: "pending_deletion",
+            deletions: [MOCK_PENDING_4_ID],
+            expires_at: "2026-12-28T08:00:00.000Z",
+          },
+        } as never,
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(draftHtml).toContain(
+      "rebuilds, drops or first refers to a table a pending deletion affects",
+    );
+    expect(draftHtml).toContain(`href="/pending/${MOCK_PENDING_4_ID}"`);
+    expect(draftHtml).not.toContain("No decisions can be submitted");
+
+    // A draft that ends deleting by source of what a table holds: said before the confirmation.
+    const plain = mustDetail(MOCK_PENDING_5_ID) as Extract<
+      PendingDetailResult,
+      { type: "schema_change" }
+    >;
+    const lostHtml = (impact: typeof plain.impact) =>
+      renderToStaticMarkup(
+        createElement(PendingDetailContent, {
+          ...baseProps,
+          detail: { ...plain, impact },
+          sessionMode: "local",
+          locale: "en",
+        }),
+      );
+    expect(lostHtml({ ...plain.impact, source_deletion_lost: ["ledger.expenses"] })).toContain(
+      "Once confirmed, a source that recorded something in ledger.expenses until then can no longer be deleted, with anything it recorded in other tables",
+    );
+    expect(lostHtml(plain.impact)).not.toContain("can no longer be deleted");
+
     // Deletion in grace period shows live countdown + 50/54 truncation + Cancel button.
     const delOpenHtml = renderToStaticMarkup(
       createElement(PendingDetailContent, {

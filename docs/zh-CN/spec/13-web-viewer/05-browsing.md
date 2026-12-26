@@ -45,7 +45,7 @@
 
 ## 5. 确认、裁决冲突、回退
 
-- 一项的详情给出它的处理方式（`decisions`），页面只给这些。处理经 `resolve` 提交，带所显示的详情的 `item_ver`：`/web` 上没有按读取的兜底（[`02-sessions.md`](02-sessions.md) §1）。
+- 一项的详情给出它的处理方式（`decisions`），页面只给这些。处理经 `resolve` 提交，带所显示的详情的 `item_ver`：`/web` 上没有按读取的兜底（[`02-sessions.md`](02-sessions.md) §1）。`schema_change` 事项的影响预览带 `source_deletion_lost` 时，页面在确认之前写明在哪几张表里写过记录的来源之后不能再删（它在别的表里写的也一样）、要删的先删并等删除执行完；确认之后按回执再写一次。
 - **一项只给用户会话的处理方式**（`user_session_only`）不在查看界面里做：`resolve` 对网页会话拒绝它（[`02-sessions.md`](02-sessions.md) §3）。页面显示这一项，以及去哪里处理：服务器模式是它的 `confirm_url`，服务来源自己的确认页；本机模式是命令行（`saveslot pending resolve <pi_…> <decision>`）。
 - 这一项在这之后变了时，`resolve` 答 `confirmation_mismatch`，附 `current`（这一项此刻的详情）；页面显示它、再问一次，不自己重发。这之后已经关了的一项答 `item_closed`。
 - 这几步不加重新验证：做这些就是查看界面的用途（决定记录 [`viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §2「残余」）。

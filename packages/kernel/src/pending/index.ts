@@ -227,3 +227,4 @@ export {
   pendingDeletionTargetDetail,
   readPendingTargets,
 } from "./pending-targets.ts";
+export { SWITCH_BLOCKED, switchBlock } from "./switch-block.ts";

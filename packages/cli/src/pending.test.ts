@@ -392,6 +392,9 @@ describe("pending (06 §5.1)", () => {
       "  slot renamed to food",
     ]);
     expect(schema({ switched: true, sv: 3 }).slice(1)).toEqual(["  switched to schema v3"]);
+    expect(schema({ switched: true, sv: 3, source_deletion_lost: ["meals", "runs"] })[2]).toBe(
+      "  a source that recorded something in meals, runs until now can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there; records added from now on can be deleted by their source",
+    );
     expect(schema({ switched: false }, "reject").slice(1)).toEqual([
       "  not switched: the slot stays as it is",
     ]);
@@ -464,6 +467,53 @@ describe("pending (06 §5.1)", () => {
     ).toBe(
       "  no decision for now: its target is affected by deletions still pending (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z): decide after they have all run; cancelling them (saveslot deletion cancel pi_4KWKRM296X61WJ8V, saveslot deletion cancel pi_5KWKRM296X61WJ8V) brings back what they removed",
     );
+  });
+
+  it("a draft whose switch a deletion still pending holds up: not confirmable for now, why, both ways on, and reject", () => {
+    const items = (LIST as unknown as { items: Record<string, unknown>[] }).items;
+    const listed = { items: [{ ...items[0], type: "schema_change", blocked: true }] };
+    expect(render(pendingList(listed as never, NOW), terminal)).toContain(
+      " · cannot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pending show says which)",
+    );
+    const detail = (deletions: string[]) =>
+      render(
+        pendingDetail(
+          {
+            ...AWAITING,
+            type: "schema_change",
+            changes: [],
+            decisions: ["reject"],
+            blocked: {
+              reason: "pending_deletion",
+              deletions,
+              expires_at: "2026-11-11T21:05:00.000Z",
+            },
+          } as never,
+          NOW,
+        ),
+        terminal,
+      )
+        .split("\n")
+        .slice(-2);
+    expect(detail(["pi_4KWKRM296X61WJ8V"])).toEqual([
+      "  cannot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: confirm this same draft after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
+      "  choices: reject",
+    ]);
+    expect(detail(["pi_4KWKRM296X61WJ8V", "pi_5KWKRM296X61WJ8V"])[0]).toContain(
+      "deletions still pending affect (pi_4KWKRM296X61WJ8V, pi_5KWKRM296X61WJ8V; due at the latest 2026-11-11T21:05:00.000Z), and they could not be cancelled after that: confirm this same draft after they have all run",
+    );
+  });
+
+  it("a draft that ends deleting by source of what tables hold: said, with what to do first", () => {
+    const detail = (impact: object) =>
+      render(
+        pendingDetail({ ...AWAITING, type: "schema_change", changes: [], impact } as never, NOW),
+        terminal,
+      );
+    const line =
+      "  once confirmed, a source that recorded something in meals until then can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records there: if something is to go, delete it first and wait until that deletion has run";
+    expect(detail({ source_deletion_lost: ["meals"] }).split("\n")).toContain(line);
+    expect(detail({ estimated_seconds: 2 })).not.toContain("can no longer be deleted");
   });
 
   it("resolved and superseded items say how they closed; no choices left", () => {

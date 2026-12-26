@@ -25,9 +25,11 @@ export interface PendingBlock {
 /** The rows and entities pending deletions affect, by table ID and row or entity ID. */
 export interface PendingTargets {
   on(table: string, row: string): PendingBlock | undefined;
+  /** What blocks a switch that rebuilds or drops one of `tables`: those affecting a row of one. */
+  onTables(tables: readonly string[]): PendingBlock | undefined;
 }
 
-const NONE: PendingTargets = { on: () => undefined };
+const NONE: PendingTargets = { on: () => undefined, onTables: () => undefined };
 const key = (table: string, row: string) => `${table}\u0000${row}`;
 
 /**
@@ -127,19 +129,30 @@ async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
     for (const e of eventsOf.get(seq) ?? []) for (const k of rowOfEvent.get(e) ?? []) rows.add(k);
     for (const k of rows) by.set(k, [...(by.get(k) ?? []), { id: d.id as ItemId, due: d.due_at }]);
   }
+  const blockOf = (ds: readonly { id: ItemId; due: string }[]): PendingBlock | undefined =>
+    ds.length === 0
+      ? undefined
+      : {
+          deletions: ds.map((x) => x.id),
+          // The latest due (instants compare as text).
+          expiresAt: ds
+            .map((x) => x.due)
+            .sort()
+            .at(-1) as Instant,
+        };
+  // Each deletion's tables, by operation as `pending` is.
+  const tablesOf = pending.rows.map((d) => ({
+    id: d.id as ItemId,
+    due: d.due_at,
+    tables: new Set(
+      [...by].flatMap(([k, ds]) =>
+        ds.some((x) => x.id === d.id) ? [k.slice(0, k.indexOf("\u0000"))] : [],
+      ),
+    ),
+  }));
   return {
-    on(table, row) {
-      const ds = by.get(key(table, row));
-      if (ds === undefined) return undefined;
-      return {
-        deletions: ds.map((x) => x.id),
-        // The latest due (instants compare as text).
-        expiresAt: ds
-          .map((x) => x.due)
-          .sort()
-          .at(-1) as Instant,
-      };
-    },
+    on: (table, row) => blockOf(by.get(key(table, row)) ?? []),
+    onTables: (tables) => blockOf(tablesOf.filter((d) => tables.some((t) => d.tables.has(t)))),
   };
 }
 

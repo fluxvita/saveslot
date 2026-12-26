@@ -61,3 +61,4 @@ export { derivedTableDocument, documentOf } from "./document-of.ts";
 export { filledDocument } from "./fill.ts";
 export { migrationFailure } from "./migration-failure.ts";
 export { DEFAULT_SLOT_POLICY } from "./policy.ts";
+export { lostAtSwitch, sourceDeletionLost } from "./source-deletion.ts";

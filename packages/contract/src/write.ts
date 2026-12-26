@@ -405,7 +405,18 @@ export interface ResolveResult extends CommonResult {
    * schema_change `confirm`. `slot`: the slot's name in the version switched to, when the switch
    * renames it.
    */
-  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
+  schema?: {
+    switched: boolean;
+    sv?: Sv;
+    slot?: SlotName;
+    /**
+     * Switched: the tables it rebuilt or dropped with rows in them. A source that wrote in one of
+     * them before the switch can no longer be deleted (`SchemaImpact.source_deletion_lost`, as of
+     * the switch). Absent when there are none.
+     */
+    source_deletion_lost?: TableName[];
+    migration?: MigrationStatus;
+  };
   /** deletion `cancel`. */
   cancelled?: {
     /** `ver`: the row's new version; absent when it does not exist after the cancellation. */
