@@ -202,7 +202,7 @@ export async function unknownGroupRefusal(tx: ReadTx): Promise<TableFormatError 
     return new TableFormatError(
       "unknown_table_group",
       "control",
-      `the control database has the ${group} tables, which this version does not know (made by ${since !== undefined ? `saveslot ${since} or later` : "a later saveslot"})`,
+      `the control database has the ${group} tables, which this version does not know (made by ${since !== undefined ? `saveslot ${since} or later` : "a later SaveSlot"})`,
       { group, ...(since !== undefined ? { since } : {}) },
     );
   }

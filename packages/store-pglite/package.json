@@ -1,7 +1,7 @@
 {
   "name": "@fluxvita/saveslot-store-pglite",
   "version": "0.6.0",
-  "description": "PGlite storage backend for the saveslot kernel.",
+  "description": "PGlite storage backend for the SaveSlot kernel.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

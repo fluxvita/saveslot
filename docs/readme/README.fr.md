@@ -2,7 +2,7 @@
   <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — L'historique s'étend vers l'extérieur et les changements restent auditables. Deux lignes de temps ancrées sur la preuve. Chaque fait tracé jusqu'à sa source." width="100%">
 </p>
 
-# saveslot
+# SaveSlot
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **Français**
 
@@ -11,7 +11,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](../../LICENSE)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![SaveSlot hosted MCP connector on Glama](https://glama.ai/mcp/connectors/ai.saveslot/saveslot/badges/score.svg)](https://glama.ai/mcp/connectors/ai.saveslot/saveslot)
-[![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
+[![SaveSlot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
 <p>
   <a href="https://app.saveslot.ai"><img src="https://img.shields.io/badge/SaveSlot_Cloud-Try_Hosted-111111?style=for-the-badge" alt="Essayer SaveSlot Cloud"></a>
@@ -23,13 +23,13 @@
 
 Utilisez ChatGPT, Claude et vos outils IA préférés pour gérer des clients, suivre des commandes, noter des dépenses et plus encore. Simplement en discutant.
 
-![Un agent détecte une commande en double déjà enregistrée dans saveslot ; un second agent interroge la même commande entre plusieurs tables et calcule le stock restant](../assets/readme-dual-agent-demo.png)
+![Un agent détecte une commande en double déjà enregistrée dans SaveSlot ; un second agent interroge la même commande entre plusieurs tables et calcule le stock restant](../assets/readme-dual-agent-demo.png)
 
-*À gauche : sollicité pour enregistrer à nouveau la commande de Mia Wang, l'Agent A vérifie `shop_order_book.orders`, signale la ligne existante et demande confirmation avant d'écrire un doublon. À droite : l'Agent B (Codex) lit la même base saveslot et croise la commande avec le stock pour calculer le reste (`30 − 3 = 27` sachets).*
+*À gauche : sollicité pour enregistrer à nouveau la commande de Mia Wang, l'Agent A vérifie `shop_order_book.orders`, signale la ligne existante et demande confirmation avant d'écrire un doublon. À droite : l'Agent B (Codex) lit la même base SaveSlot et croise la commande avec le stock pour calculer le reste (`30 − 3 = 27` sachets).*
 
-## Pourquoi saveslot
+## Pourquoi SaveSlot
 
-- **Du SQL exact, pas des suppositions floues.** Les agents traduisent vos propos en écritures structurées ; saveslot valide, stocke et interroge de manière déterministe en SQL, sans appeler de modèle sur le chemin critique.
+- **Du SQL exact, pas des suppositions floues.** Les agents traduisent vos propos en écritures structurées ; SaveSlot valide, stocke et interroge de manière déterministe en SQL, sans appeler de modèle sur le chemin critique.
 - **Partagé entre tous vos agents.** Une base local-first (PGlite embarqué en local, PostgreSQL en mode serveur) partagée entre Claude Code, Codex, Cursor, Claude Desktop, VS Code et vos scripts.
 - **Historique complet, preuves et conflits explicites.** Tout l'état découle d'un unique journal append-only. Chaque valeur conserve sa chronologie et sa citation d'origine ; les mises à jour conflictuelles attendent une confirmation au lieu de remplacer silencieusement les valeurs précédentes, et la suppression de confidentialité prend en charge l'aperçu, le délai de grâce et la purge physique.
 
@@ -58,7 +58,7 @@ Dites ensuite à votre agent :
 
 > J'ai couru 5 km ce matin en 28 minutes, très tranquille.
 
-Si votre agent demande l'autorisation d'utiliser les outils saveslot, acceptez. La course est enregistrée sous forme de ligne structurée avec vos mots exacts comme preuve — demandez-la à tout autre agent connecté, ou exécutez `saveslot record read health.runs`. Pour voir les mots dont une ligne est issue, exécutez `saveslot history show health.runs <ID de ligne> --sources`.
+Si votre agent demande l'autorisation d'utiliser les outils SaveSlot, acceptez. La course est enregistrée sous forme de ligne structurée avec vos mots exacts comme preuve — demandez-la à tout autre agent connecté, ou exécutez `saveslot record read health.runs`. Pour voir les mots dont une ligne est issue, exécutez `saveslot history show health.runs <ID de ligne> --sources`.
 
 ### Option 2 · SaveSlot Cloud (mode serveur hébergé)
 
@@ -109,14 +109,14 @@ Pour les couches complètes, les invariants du noyau (K1–K14) et l'organisatio
 
 ## Articulation avec RAG et `MEMORY.md`
 
-saveslot complète la mémoire vectorielle et les notes markdown sans les remplacer : utilisez le RAG pour le rappel flou et saveslot pour les faits structurés qui demandent des calculs exacts, un partage multi-agents et de l'auditabilité.
+SaveSlot complète la mémoire vectorielle et les notes markdown sans les remplacer : utilisez le RAG pour le rappel flou et SaveSlot pour les faits structurés qui demandent des calculs exacts, un partage multi-agents et de l'auditabilité.
 
 | | Point fort | Comptages exacts & SQL | Partagé entre agents | Historique & preuve source |
 |---|---|---|---|---|
 | Mémoire vectorielle / RAG | Rappel sémantique flou | Non | Variable | Généralement non |
 | `MEMORY.md` / fichiers plats | Préférences et notes légères | Non | Manuel | Non |
 | Base de données classique | État courant d'une app | Oui | Propre à une app | Non intégré |
-| **saveslot** | **Faits structurés & chronologies** | **Oui** | **Oui (MCP + HTTP)** | **Chaque écriture** |
+| **SaveSlot** | **Faits structurés & chronologies** | **Oui** | **Oui (MCP + HTTP)** | **Chaque écriture** |
 
 ## Hôtes pris en charge
 
@@ -134,13 +134,13 @@ En local, les agents se connectent via `saveslot mcp` (stdio). En mode serveur, 
 
 ## Statut
 
-saveslot est en pré-1.0, les interfaces peuvent donc évoluer entre versions mineures. Il fonctionne en mode local ainsi qu'en mode serveur hébergé ou auto-hébergé. Voir la [dernière version](https://github.com/fluxvita/saveslot/releases/latest) pour la version actuelle et son contenu.
+SaveSlot est en pré-1.0, les interfaces peuvent donc évoluer entre versions mineures. Il fonctionne en mode local ainsi qu'en mode serveur hébergé ou auto-hébergé. Voir la [dernière version](https://github.com/fluxvita/saveslot/releases/latest) pour la version actuelle et son contenu.
 
 ## Documentation
 
 Les éditions anglaise (`docs/`) et chinoise (`docs/zh-CN/`) sont maintenues en parallèle ([`docs/README.md`](../README.md)). En cas d'écart, la spécification fait foi.
 
-- **Découvrir saveslot :** [`docs/guide/`](../guide/README.md) — problème, parcours complet, concepts et architecture.
+- **Découvrir SaveSlot :** [`docs/guide/`](../guide/README.md) — problème, parcours complet, concepts et architecture.
 - **Connecter un agent ou une application :** [Guide d'intégration](../integration/README.md).
 - **Règles et contrats exacts :** [`docs/spec/`](../spec/README.md).
 - **Exemples exécutables :** [`examples/`](../../examples/) — workflows MCP locaux pour le rapprochement de factures et les actions externes en deux phases.

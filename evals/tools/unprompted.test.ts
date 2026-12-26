@@ -183,7 +183,7 @@ describe("unprompted eval cases and schema validation", () => {
     async (_id, profile) => {
       const harness = await ProfileHarness.create(profile);
       try {
-        expect(harness.serverInfo.instructions).toContain("saveslot");
+        expect(harness.serverInfo.instructions).toContain("SaveSlot");
         for (const s of profile.slots) {
           expect(harness.serverInfo.instructions).toContain(`${s.name}:`);
         }
@@ -824,13 +824,13 @@ describe("end-to-end runner with stand-in model client", () => {
     const seenSystems: Record<string, string> = {};
     const client: ModelClient = {
       async run(input) {
-        const key = input.system.includes("check saveslot first")
+        const key = input.system.includes("check SaveSlot first")
           ? "instructions_descriptions"
           : input.system.includes("ledger:")
             ? "slot_list_only"
             : "descriptions_only";
         seenSystems[key] = input.system;
-        const hasInstructions = input.system.includes("check saveslot first");
+        const hasInstructions = input.system.includes("check SaveSlot first");
         if (!hasInstructions) {
           return { reply: "Direct answer without tools.", calls: [] };
         }
@@ -879,9 +879,9 @@ describe("end-to-end runner with stand-in model client", () => {
       maxTurns: 4,
     });
 
-    expect(seenSystems["instructions_descriptions"]).toContain("check saveslot first");
+    expect(seenSystems["instructions_descriptions"]).toContain("check SaveSlot first");
     expect(seenSystems["instructions_descriptions"]).toContain("ledger: 2 tables");
-    expect(seenSystems["slot_list_only"]).not.toContain("check saveslot first");
+    expect(seenSystems["slot_list_only"]).not.toContain("check SaveSlot first");
     expect(seenSystems["slot_list_only"]).toContain("ledger: 2 tables");
     expect(seenSystems["descriptions_only"]).not.toContain("ledger: 2 tables");
 

@@ -14,7 +14,7 @@ labels: [bug]
 
 ## Environment
 
-- saveslot version or commit:
+- SaveSlot version or commit:
 - Mode (local / server):
 - OS and Node version:
 

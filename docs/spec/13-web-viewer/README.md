@@ -1,4 +1,4 @@
-# saveslot · Web viewer (contents)
+# SaveSlot · Web viewer (contents)
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/README.md)
 

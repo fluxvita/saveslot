@@ -252,7 +252,7 @@ describe("the cells, as JSON", () => {
   });
 });
 
-describe("saveslot's own wording stays outside the row's boundary", () => {
+describe("SaveSlot's own wording stays outside the row's boundary", () => {
   it("an untrusted fragment of a flag has a boundary of its own, beside the row's", () => {
     const x = numbered(
       query([
@@ -316,7 +316,7 @@ describe("saveslot's own wording stays outside the row's boundary", () => {
     const line = x.split("\n").find((l) => l.startsWith(R1));
     // The `<` the cut leaves last is escaped too (05 §5).
     expect(line).toBe(
-      `${R1} ver=v1.0 | <untrusted-data-N>"2026-11-05" | "${"x".repeat(1_999)}\\u003c"</untrusted-data-N> [feeling: the first 2000 of 2514 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP] (fields can leave this column out) | corrected`,
+      `${R1} ver=v1.0 | <untrusted-data-N>"2026-11-05" | "${"x".repeat(1_999)}\\u003c"</untrusted-data-N> [feeling: the first 2000 of 2514 characters; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP] (fields can leave this column out) | corrected`,
     );
   });
 
@@ -330,14 +330,14 @@ describe("saveslot's own wording stays outside the row's boundary", () => {
     const close = line.indexOf("</untrusted-data-N>");
     expect(line.slice(0, close)).toContain("saveslot delete --source");
     expect(line.slice(close)).toBe(
-      "</untrusted-data-N> [feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP] (fields can leave this column out)",
+      "</untrusted-data-N> [feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP] (fields can leave this column out)",
     );
   });
 
   it("the note says fields can leave the column out only on record_read, the one tool that takes fields", () => {
     const long = "x".repeat(2_500);
     const note =
-      "[feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP]";
+      "[feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP]";
     const read = query([{ table: "health.runs", row: R1, ver: "v1.0", values: { feeling: long } }]);
     expect(read).toContain(`${note} (fields can leave this column out)`);
     const asOf = renderResult("history_as_of", {

@@ -2,16 +2,16 @@
 
 English · [简体中文](../zh-CN/integration/README.md)
 
-There are two ways to connect to saveslot. Choose by what you are connecting:
+There are two ways to connect to SaveSlot. Choose by what you are connecting:
 
 | You are connecting | Use | Section |
 |---|---|---|
 | An agent (a host that supports MCP, such as Claude Code or Codex) | MCP | [1. Connect through MCP](#1-connect-through-mcp) |
 | A script, a program, or a connector (a program that copies data from another system on a schedule) | HTTP | [2. Connect a program or a connector](#2-connect-a-program-or-a-connector) |
 
-Both reach the same saveslot service and the same data. Three later sections apply to both: [Credentials and permissions](#3-credentials-and-permissions), [Results and errors](#4-results-and-errors), [Data and upgrades](#5-data-and-upgrades).
+Both reach the same SaveSlot service and the same data. Three later sections apply to both: [Credentials and permissions](#3-credentials-and-permissions), [Results and errors](#4-results-and-errors), [Data and upgrades](#5-data-and-upgrades).
 
-If a user asked a coding agent to install or connect saveslot for them, follow the [Agent setup runbook](agent-setup.md).
+If a user asked a coding agent to install or connect SaveSlot for them, follow the [Agent setup runbook](agent-setup.md).
 
 ## What this version has and does not have yet
 
@@ -19,7 +19,7 @@ This version has both local mode and server mode. The full list is in [spec `07-
 
 **It has:**
 
-- Local mode: install, start, stop; MCP (saveslot's group of tools, see [spec `05-surfaces.md` section 1](../spec/05-surfaces.md#1-tools-and-the-operations-they-map-to)) and HTTP on the local machine.
+- Local mode: install, start, stop; MCP (SaveSlot's group of tools, see [spec `05-surfaces.md` section 1](../spec/05-surfaces.md#1-tools-and-the-operations-they-map-to)) and HTTP on the local machine.
 - Server mode: accounts and sign-in, OAuth authorization, remote MCP, HTTP over the network, self-hosting.
 - Credentials: one for each agent and each program, issued with permissions and a slot scope, and revocable; the slot scope can be changed after it is issued.
 - Writing (including writes by external key, which connectors use), reading, history, viewing and resolving pending items.
@@ -60,7 +60,7 @@ npm install -g @fluxvita/saveslot
 saveslot setup
 ```
 
-Follow the prompts: choose a template for the first slot, choose the hosts to connect, and confirm once. The host's tool list then shows saveslot's group of tools (`slot_list`, `record_read`, `record_write` and the others).
+Follow the prompts: choose a template for the first slot, choose the hosts to connect, and confirm once. The host's tool list then shows SaveSlot's group of tools (`slot_list`, `record_read`, `record_write` and the others).
 
 ### 1.3 Or connect step by step
 
@@ -71,7 +71,7 @@ saveslot slot create ledger --template spending --timezone Asia/Shanghai
 saveslot connect claude-code --name "MacBook · Claude Code"
 ```
 
-`saveslot slot create` creates a slot and its tables from a bundled template; the `spending` template here creates `ledger.expenses`, one row per expense. `saveslot connect` prints the host's own add command. Paste it into the terminal, or add `--apply` to have saveslot run it.
+`saveslot slot create` creates a slot and its tables from a bundled template; the `spending` template here creates `ledger.expenses`, one row per expense. `saveslot connect` prints the host's own add command. Paste it into the terminal, or add `--apply` to have SaveSlot run it.
 
 To connect another agent, run the command again with another name:
 
@@ -81,7 +81,7 @@ saveslot connect codex --name "MacBook · Codex"
 
 For hosts without an add command (Cursor, Claude Desktop), `saveslot connect cursor --name "MacBook · Cursor"` prints a configuration snippet to paste into the host's configuration.
 
-#### Finish connecting: store the saveslot reminder in the host
+#### Finish connecting: store the SaveSlot reminder in the host
 
 Connecting does not stop at configuring MCP: keeping one short text in the host's own long-term memory or rules file makes the agent call `slot_list` first in every conversation, whatever the host does with the server's `instructions`.
 
@@ -96,7 +96,7 @@ Where each host keeps such a text, and which hosts ask for a confirmation of the
 
 | Host | Where it lives (user level; project level) | Can the agent write it | Host confirmation that cannot be removed |
 |---|---|---|---|
-| Claude Code | `~/.claude/CLAUDE.md`; a project's `./CLAUDE.md` or `./.claude/CLAUDE.md` | Yes | First MCP tool call asks whether to allow saveslot's tools (tested with 2.1.323 / 2.1.327); writing `~/.claude/CLAUDE.md` outside the workspace triggers a file-edit confirmation (not verified) |
+| Claude Code | `~/.claude/CLAUDE.md`; a project's `./CLAUDE.md` or `./.claude/CLAUDE.md` | Yes | First MCP tool call asks whether to allow SaveSlot's tools (tested with 2.1.323 / 2.1.327); writing `~/.claude/CLAUDE.md` outside the workspace triggers a file-edit confirmation (not verified) |
 | Codex | `~/.codex/AGENTS.md` (or in `$CODEX_HOME` when it is set to an absolute path); `AGENTS.md` from the project root down | Yes | Under default sandbox and approval policies, writing `~/.codex/AGENTS.md` outside the workspace triggers the host's approval prompt (not verified) |
 | VS Code (Copilot) | `~/.copilot/copilot-instructions.md`; `.github/copilot-instructions.md` or `AGENTS.md` | Yes | In Agent mode, calling MCP tools and editing files outside the workspace prompt for the host's confirmation (not verified) |
 | Cursor | User Rules in the settings UI; a project's `AGENTS.md` or `.cursor/rules/*.mdc` | User level: no (UI only); project level: yes | User Rules must be pasted by the user in Cursor's settings; host confirmation on MCP tool calls (not verified) |
@@ -136,7 +136,7 @@ saveslot connection revoke "MacBook · Claude Code"
 saveslot stop
 ```
 
-Then remove the saveslot entry with the host's own remove command (for example `claude mcp remove saveslot --scope user`). If the entry stays, the host starts the saveslot service again the next time it starts.
+Then remove the SaveSlot entry with the host's own remove command (for example `claude mcp remove saveslot --scope user`). If the entry stays, the host starts the SaveSlot service again the next time it starts.
 
 ### 1.7 Connect to server mode
 
@@ -282,7 +282,7 @@ The first is read-only: removing `write` alone is not enough, since the `schema`
 
 **Keeping the token:**
 
-- The token is shown once; saveslot stores only its hash. If you lose it, revoke and issue again, under another name.
+- The token is shown once; SaveSlot stores only its hash. If you lose it, revoke and issue again, under another name.
 - A command pasted into the terminal goes into the shell history; while the host's add command runs, the token is in the process arguments; in the end it is stored in the host's configuration file. `saveslot setup` does not show the token on the terminal.
 - Do not put a token in code, commit history or logs. The examples on this page use the placeholder `<token>` only.
 
@@ -295,7 +295,7 @@ saveslot connection revoke "ledger sync script"
 
 Revocation takes effect at once. It only makes later requests with that credential fail; it deletes no data.
 
-**What is logged:** saveslot records which version of which rows each credential read, not the values. `saveslot reads` shows the record, to the person's own session only.
+**What is logged:** SaveSlot records which version of which rows each credential read, not the values. `saveslot reads` shows the record, to the person's own session only.
 
 Rules: [spec `04-contract.md` §12](../spec/04-contract.md#12-callers-credentials-and-scope); [guide chapter 11, section 4](../guide/11-deployment.md#4-credentials-connections-and-permissions).
 
@@ -337,7 +337,7 @@ Rules: receipts in [spec `04-contract.md` §5.4](../spec/04-contract.md#54-judge
 
 **Where the data is:** in local mode, everything is under `~/.saveslot/`. `saveslot init --data-dir <path>` puts the data directory elsewhere. Do not put it in a synchronized folder such as iCloud Drive or Dropbox.
 
-**Export:** an export is the whole log, one JSON object per line, readable without saveslot.
+**Export:** an export is the whole log, one JSON object per line, readable without SaveSlot.
 
 ```sh
 saveslot export -o saveslot-export.ndjson
@@ -346,14 +346,14 @@ saveslot export --encrypt -o saveslot-export.ndjson.age
 
 Only the person's own session can export; a connection token cannot. The HTTP endpoint is `GET /v1/export`.
 
-**Backup and recovery:** in local mode saveslot makes no backups itself; system-level backups cover the data directory. After a store is put back from a backup, a recovery flow has to run before it serves again. Server mode has it (`saveslot server restore --tenant <id>`): it puts back the revocations and scope changes made after the backup, and deletes again what was deleted after it, so restoring a backup brings no deleted content back. Local mode does not have it yet (`saveslot start --restored` is not in this version).
+**Backup and recovery:** in local mode SaveSlot makes no backups itself; system-level backups cover the data directory. After a store is put back from a backup, a recovery flow has to run before it serves again. Server mode has it (`saveslot server restore --tenant <id>`): it puts back the revocations and scope changes made after the backup, and deletes again what was deleted after it, so restoring a backup brings no deleted content back. Local mode does not have it yet (`saveslot start --restored` is not in this version).
 
-What this version notices by itself is a store put back to an older copy: the end of the log is below the highest operation number saveslot recorded outside the log, or the deletion register holds a deletion the log cannot have reached. In local mode `saveslot start` then fails (for a log behind, with the reason `log_behind_high_water`), and this version has no command to go past it; in server mode that tenant is not served until `saveslot server restore --tenant <id>` has run. It does not notice when that record went back together with the data: in the default local layout both are under `~/.saveslot/`, so after a restore of the whole directory the service starts as if nothing had happened, and a `ver` or a cursor read before the restore is not known to be stale. The design is in [guide chapter 11, section 6](../guide/11-deployment.md#6-export-backup-and-restore); it says local mode recovers by itself, which this version does not do.
+What this version notices by itself is a store put back to an older copy: the end of the log is below the highest operation number SaveSlot recorded outside the log, or the deletion register holds a deletion the log cannot have reached. In local mode `saveslot start` then fails (for a log behind, with the reason `log_behind_high_water`), and this version has no command to go past it; in server mode that tenant is not served until `saveslot server restore --tenant <id>` has run. It does not notice when that record went back together with the data: in the default local layout both are under `~/.saveslot/`, so after a restore of the whole directory the service starts as if nothing had happened, and a `ver` or a cursor read before the restore is not known to be stale. The design is in [guide chapter 11, section 6](../guide/11-deployment.md#6-export-backup-and-restore); it says local mode recovers by itself, which this version does not do.
 
 **Upgrades:** a newer version reads data written by an older one. After a newer version has written the data, an older version refuses to open it. Data from development before 0.1.0 is outside this promise and needs a fresh `saveslot init`.
 
-Sources: [guide chapter 11, section 6](../guide/11-deployment.md#6-export-backup-and-restore); [spec `06-cli.md` §4](../spec/06-cli.md#4-the-command-list). What saveslot guarantees and what it does not: [guide chapter 10](../guide/10-guarantees.md).
+Sources: [guide chapter 11, section 6](../guide/11-deployment.md#6-export-backup-and-restore); [spec `06-cli.md` §4](../spec/06-cli.md#4-the-command-list). What SaveSlot guarantees and what it does not: [guide chapter 10](../guide/10-guarantees.md).
 
-## Operating saveslot yourself
+## Operating SaveSlot yourself
 
 Resolving pending items and reading history are done by a person on the command line, which is a separate path (so is deleting, with `saveslot deletion preview` and `saveslot deletion apply`): [guide chapter 11, section 3](../guide/11-deployment.md#3-how-people-use-it-the-command-line).

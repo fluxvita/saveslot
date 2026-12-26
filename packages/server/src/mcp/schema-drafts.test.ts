@@ -94,11 +94,11 @@ describe("schema drafts as text: what the samples do not show", () => {
     expect(lost).not.toContain("If the user asked for these changes");
   });
 
-  it("a change rebuilding a written table: the impact says how long confirming pauses saveslot, about", () => {
+  it("a change rebuilding a written table: the impact says how long confirming pauses SaveSlot, about", () => {
     const pending = (SAMPLES["schema-draft-change-pending"] as { result: R }).result;
     const impact = { ...(pending["impact"] as R), estimated_seconds: 12 };
     expect(text({ tool: "slot_create", result: { ...pending, impact } })).toContain(
-      "confirming pauses saveslot for about 12 s while the tables are rebuilt (estimated on the data as of the draft)",
+      "confirming pauses SaveSlot for about 12 s while the tables are rebuilt (estimated on the data as of the draft)",
     );
     expect(text({ tool: "slot_create", result: pending })).not.toContain("pauses");
   });

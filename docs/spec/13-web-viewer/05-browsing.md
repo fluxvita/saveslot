@@ -1,4 +1,4 @@
-# saveslot · Web viewer · 05 Browsing and the steps that need a person
+# SaveSlot · Web viewer · 05 Browsing and the steps that need a person
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/05-browsing.md)
 

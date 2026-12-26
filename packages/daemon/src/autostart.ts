@@ -119,7 +119,7 @@ const unitArg = (s: string) =>
 export function systemdUnit(job: Job): string {
   return [
     "[Unit]",
-    "Description=saveslot (the local saveslot service)",
+    "Description=SaveSlot (the local SaveSlot service)",
     "StartLimitIntervalSec=60",
     "StartLimitBurst=5",
     "",

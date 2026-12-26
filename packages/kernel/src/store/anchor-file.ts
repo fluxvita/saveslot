@@ -169,7 +169,7 @@ class FileAnchorStore implements AnchorStore {
     if (format > FORMAT) {
       throw new AnchorStoreError(
         "too_new",
-        `anchor file ${this.#path}: format ${format}: written by a newer saveslot`,
+        `anchor file ${this.#path}: format ${format}: written by a newer SaveSlot`,
       );
     }
     for (const k of Object.keys(o)) {
@@ -193,7 +193,7 @@ class FileAnchorStore implements AnchorStore {
       if (newer !== undefined) {
         throw new AnchorStoreError(
           "too_new",
-          `anchor file ${this.#path}: a tenant's anchor: deletions${newer}: written by a newer saveslot`,
+          `anchor file ${this.#path}: a tenant's anchor: deletions${newer}: written by a newer SaveSlot`,
         );
       }
       const p = anchorProblem(

@@ -2,7 +2,7 @@
 
 English · [简体中文](zh-CN/development.md)
 
-This page takes you from a fresh clone to a validated change: set up, run the checks, find where a change belongs, rehearse one small fix, debug a failure. It is for people who change this repository. To use saveslot with an agent instead, start from [Get started](../README.md#get-started) in the README.
+This page takes you from a fresh clone to a validated change: set up, run the checks, find where a change belongs, rehearse one small fix, debug a failure. It is for people who change this repository. To use SaveSlot with an agent instead, start from [Get started](../README.md#get-started) in the README.
 
 The rules for submitting a change (branches, pull requests, sign-off, AI-assisted work) are in [`CONTRIBUTING.md`](../CONTRIBUTING.md). This page does not repeat them.
 

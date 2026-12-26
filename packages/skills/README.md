@@ -1,10 +1,10 @@
 # @fluxvita/saveslot-skills
 
-The official saveslot skills. Each is a standard [Agent Skill](https://agentskills.io) package that
+The official SaveSlot skills. Each is a standard [Agent Skill](https://agentskills.io) package that
 tells an agent how to set up and keep one kind of record in a Slot: what to record, the tables to
 make, and how to talk the person through it. Every host (a hosted console, Agent plugins, the
-saveslot service) installs this package and serves the same copy, instead of keeping its own. The
-saveslot CLI bundles none: `saveslot skill install <host> --skill <id>` reads one from the service
+SaveSlot service) installs this package and serves the same copy, instead of keeping its own. The
+SaveSlot CLI bundles none: `saveslot skill install <host> --skill <id>` reads one from the service
 and installs it in the host's skill directory.
 
 It holds:
@@ -18,24 +18,24 @@ It holds:
 - A builder that checks every package and writes the catalog and the Skill files into a folder the
   caller names.
 
-## Which saveslot version
+## Which SaveSlot version
 
-The skills name the MCP tools of the saveslot version they go with, and only those: a skill never
-names two tools for one job. Install the skills that match the saveslot the agent is connected to:
+The skills name the MCP tools of the SaveSlot version they go with, and only those: a skill never
+names two tools for one job. Install the skills that match the SaveSlot the agent is connected to:
 
-| skills | saveslot | Tools named |
+| skills | SaveSlot | Tools named |
 |---|---|---|
 | 0.1.x | 0.4 | `saveslot_channels`, `saveslot_schema_draft` and the other `saveslot_*` tools |
 | 0.2.x | 0.5 | `channel_list`, `channel_tables`, `slot_create`, `slot_change` and the other `group_action` tools |
-| 0.3 and later | 0.6 and later | the same as 0.2; the table references and the built-in tables carry display names (`label`), which saveslot 0.5 refuses as an unknown key |
+| 0.3 and later | 0.6 and later | the same as 0.2; the table references and the built-in tables carry display names (`label`), which SaveSlot 0.5 refuses as an unknown key |
 
-A host that upgrades its saveslot server to 0.5 or 0.6 upgrades this package with it.
+A host that upgrades its SaveSlot server to 0.5 or 0.6 upgrades this package with it.
 
-saveslot itself depends on the line that names its tools (saveslot 0.5 on `^0.2.0`, 0.6 on `^0.3.0`) and serves
+SaveSlot itself depends on the line that names its tools (SaveSlot 0.5 on `^0.2.0`, 0.6 on `^0.3.0`) and serves
 those skills to agents: over MCP with `skill_read`, over HTTP at `/v1/skills`. A release on the
-line reaches users when they install or upgrade saveslot, and a hosted service when it is deployed
-again. When saveslot renames its tools again, or the skills' tables come to use what an older
-saveslot refuses (display names, from 0.3), the skills start a new line, and saveslot moves to its
+line reaches users when they install or upgrade SaveSlot, and a hosted service when it is deployed
+again. When SaveSlot renames its tools again, or the skills' tables come to use what an older
+SaveSlot refuses (display names, from 0.3), the skills start a new line, and SaveSlot moves to its
 range.
 
 What a host decides on its own is not here: which skills it lists and in what order, which of the
@@ -43,8 +43,8 @@ recommended data sources it offers, and any older addresses it keeps serving.
 
 ### Not the `saveslot` skill
 
-saveslot has a skill of its own, named `saveslot`, which `saveslot skill` in the CLI generates from
-saveslot's own rules and routing: how an agent uses saveslot at all, whatever is recorded. The
+SaveSlot has a skill of its own, named `saveslot`, which `saveslot skill` in the CLI generates from
+SaveSlot's own rules and routing: how an agent uses SaveSlot at all, whatever is recorded. The
 skills here are about one kind of record each, are static text written once, and are loaded only
 when a host decides one applies. None of them is named `saveslot`, and none sets aside the rules the
 `saveslot` skill and the server's `instructions` carry.
@@ -75,7 +75,7 @@ Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
     allows 1024; a host keeps every installed Skill's description in the model's context). Write it
     for a model, not as display text: one sentence on what the skill records, then what the user
     says or does when it applies, without selling lines or the display name.
-  - `name` cannot be `saveslot`, the name of saveslot's own skill (above).
+  - `name` cannot be `saveslot`, the name of SaveSlot's own skill (above).
   - The body says when the skill fits, the conversation steps and how to record things.
 - **`references/`**: what the agent reads as it needs it. `table-schemas/*.json` are references
   only; nothing makes the tables automatically. Each table and field in them has a display name

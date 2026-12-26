@@ -2,7 +2,7 @@
   <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — History grows outward. Changes stay auditable. Two timelines. Anchored to evidence. Every fact traced. Back to the source." width="100%">
 </p>
 
-# saveslot
+# SaveSlot
 
 **English** · [简体中文](docs/readme/README.zh-CN.md) · [日本語](docs/readme/README.ja.md) · [한국어](docs/readme/README.ko.md) · [Español](docs/readme/README.es.md) · [Deutsch](docs/readme/README.de.md) · [Français](docs/readme/README.fr.md)
 
@@ -11,7 +11,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![SaveSlot hosted MCP connector on Glama](https://glama.ai/mcp/connectors/ai.saveslot/saveslot/badges/score.svg)](https://glama.ai/mcp/connectors/ai.saveslot/saveslot)
-[![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
+[![SaveSlot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
 <p>
   <a href="https://app.saveslot.ai"><img src="https://img.shields.io/badge/SaveSlot_Cloud-Try_Hosted-111111?style=for-the-badge" alt="Try SaveSlot Cloud"></a>
@@ -23,13 +23,13 @@
 
 Use ChatGPT, Claude, and your favorite AI tools to manage customers, track orders, log expenses, and more. Just by chatting.
 
-![One agent flags a duplicate order already in saveslot before writing; another agent queries that order and computes remaining stock across tables](docs/assets/readme-dual-agent-demo.png)
+![One agent flags a duplicate order already in SaveSlot before writing; another agent queries that order and computes remaining stock across tables](docs/assets/readme-dual-agent-demo.png)
 
-*Left: when asked to record Mia Wang's order again, Agent A checks `shop_order_book.orders`, flags the existing row, and asks before writing a duplicate. Right: Agent B (Codex) queries the same saveslot database for Mia Wang's order and computes remaining stock (`30 − 3 = 27 bags`).*
+*Left: when asked to record Mia Wang's order again, Agent A checks `shop_order_book.orders`, flags the existing row, and asks before writing a duplicate. Right: Agent B (Codex) queries the same SaveSlot database for Mia Wang's order and computes remaining stock (`30 − 3 = 27 bags`).*
 
-## Why saveslot
+## Why SaveSlot
 
-- **Exact SQL, not fuzzy guesses.** Agents interpret what you say into structured writes; saveslot validates, stores, and queries them deterministically with SQL—calling no model on its core path.
+- **Exact SQL, not fuzzy guesses.** Agents interpret what you say into structured writes; SaveSlot validates, stores, and queries them deterministically with SQL—calling no model on its core path.
 - **Shared across every agent.** One local-first database (embedded PGlite locally, PostgreSQL in server mode) shared by Claude Code, Codex, Cursor, Claude Desktop, VS Code, and your scripts.
 - **Full history, evidence, and explicit conflicts.** All state is derived from one append-only log. Every value keeps its timeline and source quote; conflicting updates pause for confirmation instead of silently replacing prior values, and privacy deletions support preview, grace period, and hard purge.
 
@@ -58,7 +58,7 @@ Then tell your agent:
 
 > I ran 5 km this morning in 28 minutes, felt easy.
 
-If your agent asks whether it may use saveslot's tools, allow it. The run is now stored as a structured row with your exact words as evidence—ask any other connected agent about it, or run `saveslot record read health.runs`. To see the words a row came from, run `saveslot history show health.runs <row ID> --sources`.
+If your agent asks whether it may use SaveSlot's tools, allow it. The run is now stored as a structured row with your exact words as evidence—ask any other connected agent about it, or run `saveslot record read health.runs`. To see the words a row came from, run `saveslot history show health.runs <row ID> --sources`.
 
 ### Option 2 · SaveSlot Cloud (hosted server mode)
 
@@ -109,14 +109,14 @@ For layers, kernel invariants (K1–K14), and storage layout, see [`docs/spec/02
 
 ## How it fits with RAG and `MEMORY.md`
 
-saveslot complements vector memory and flat markdown notes rather than replacing them: use RAG for fuzzy recall, and use saveslot for structured facts that need exact math, cross-agent sharing, and auditability.
+SaveSlot complements vector memory and flat markdown notes rather than replacing them: use RAG for fuzzy recall, and use SaveSlot for structured facts that need exact math, cross-agent sharing, and auditability.
 
 | | Best at | Exact counts & SQL | Shared across agents | History & source evidence |
 |---|---|---|---|---|
 | Vector memory / RAG | Fuzzy semantic recall | No | Varies | Usually not |
 | `MEMORY.md` / flat files | Lightweight preferences & notes | No | Manual | No |
 | Conventional database | App-owned current state | Yes | App-specific | Not built in |
-| **saveslot** | **Structured facts & timelines** | **Yes** | **Yes (MCP + HTTP)** | **Every write** |
+| **SaveSlot** | **Structured facts & timelines** | **Yes** | **Yes (MCP + HTTP)** | **Every write** |
 
 ## Supported hosts
 
@@ -134,13 +134,13 @@ Locally, agents connect via `saveslot mcp` (stdio). In server mode, hosts connec
 
 ## Status
 
-saveslot is pre-1.0, so interfaces may change between minor versions. It runs in local mode and in hosted/self-hosted server mode. See the [latest release](https://github.com/fluxvita/saveslot/releases/latest) for the current version and what it includes.
+SaveSlot is pre-1.0, so interfaces may change between minor versions. It runs in local mode and in hosted/self-hosted server mode. See the [latest release](https://github.com/fluxvita/saveslot/releases/latest) for the current version and what it includes.
 
 ## Documentation
 
 Both English (`docs/`) and Chinese (`docs/zh-CN/`) editions are maintained in lockstep ([`docs/README.md`](docs/README.md)). Where the guide and specification differ, the specification holds.
 
-- **New to saveslot:** [`docs/guide/`](docs/guide/README.md) — problem, walkthrough, concepts, and architecture.
+- **New to SaveSlot:** [`docs/guide/`](docs/guide/README.md) — problem, walkthrough, concepts, and architecture.
 - **Connecting an agent or app:** [Integration guide](docs/integration/README.md).
 - **Exact rules & contracts:** [`docs/spec/`](docs/spec/README.md).
 - **Runnable examples:** [`examples/`](examples/) — local MCP workflows for invoice reconciliation and two-phase external actions.
