@@ -4,7 +4,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/README.md)
 
 **An Artifact is a lasting view of slot data that an Agent makes for the user.** What it stores is a declaration (the Artifact Spec): where to look up the data (named read-only queries), and which preset blocks to show it with and in what order. Each time it is viewed, the server runs the queries in the declaration and hands the results to the renderer to draw, so the data is always current and does not depend on the Agent or the conversation that made it.
 
-- **Read-only**: an Artifact does not write slot data. What can be changed is the Spec itself (layout, blocks, queries), and each change makes a new revision.
+- **It writes no data by itself**: viewing and evaluating write no slot data. Only an action block can, once the person has enabled it, and when they click ([`05-actions.md`](05-actions.md)). What can be changed is the Spec itself (layout, blocks, queries), and each change makes a new revision.
 - **Not HTML**: a Spec has no HTML, scripts, styles, remote resources or inline datasets. The theme is decided by SaveSlot.
 - **Application-layer data**: an Artifact is not in tenant storage, does not enter the log and is not exported with the tenant; it is stored in a separate application-layer schema in the tenant database ([`../02-architecture.md`](../02-architecture.md) "Application-layer storage").
 
@@ -59,3 +59,4 @@ tenant ──< Artifact ──< revision (rev 1, 2, …, immutable)
 | [`02-blocks.md`](02-blocks.md) | The common fields of blocks, bound columns, binding shapes, the shared data semantics, the fields of each block, writing guidance for Agents, layout |
 | [`03-evaluation.md`](03-evaluation.md) | Evaluation: as whom, narrowing the visible range, parameters, execution, results, read origin, freshness, rate limiting, limits |
 | [`04-lifecycle.md`](04-lifecycle.md) | Revisions, deletion, removal of the slot, privacy deletion, schema changes |
+| [`05-actions.md`](05-actions.md) | Writing data on the page: the `record` block, enabling, running, the records of actions and undo |

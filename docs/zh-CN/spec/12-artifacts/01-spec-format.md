@@ -153,6 +153,7 @@ type QueryArg =
 | `binding_column_missing` | 绑定的列（含正文里 `{{查询名.列名}}` 的列，`path` 指到 `body`）不在查询结果里 | `columns`（新增的附带字段：查询实际有的列名、类型、单位） |
 | `binding_type_mismatch` | 列的类型不合这个绑定（如数值轴绑了 `text`） | `columns` |
 | `binding_shape` | 查询的形状不合这个区块（如标量绑定的试跑返回了多行） | — |
+| `action_invalid` | 操作区块的表、字段或取值不合要求（[`05-actions.md`](05-actions.md) §1） | `reason` |
 
 - **不返回数据库的原始错误，也不返回试跑结果。** 试跑的行不出现在任何错误或回执里。
 - **列类型为 `unknown`** 时（内核推不出类型），要求数值的绑定报 `binding_type_mismatch`，说明里建议在 SQL 里显式转换；只当作文本显示的绑定照常接受。
