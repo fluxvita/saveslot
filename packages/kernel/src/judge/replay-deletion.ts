@@ -36,8 +36,7 @@
 // a table that may be referred to, an awaiting revoke whose item lists no referrer that would take
 // effect (`revoke_awaiting_now_effective`).
 
-import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
-import { givenEnds } from "../time/given-ends.ts";
+import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
 import { canonical, type IntervalSet, isNothing, meet } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
