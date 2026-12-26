@@ -35,7 +35,7 @@ import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadId } from "../audit/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { EVERYTHING, stateFromRecord } from "../judge/index.ts";
-import { type ActorAsOf, actorsAsOf } from "../log/index.ts";
+import { type ActorAsOf, actorsAsOf, type PreparedEvent } from "../log/index.ts";
 import {
   type Blocks,
   candidateImpactBlocks,
@@ -588,6 +588,23 @@ export const operationEvents = (tx: ReadTx, op: OpNumber): Promise<StoredEvent[]
   eventsAt(tx, "op = $1", [op]);
 
 /**
+ * Events just appended, as {@link operationEvents} reads them back from the log in the same
+ * transaction: their type, number and operation, and every block, by path in byte order. Nothing
+ * a transaction appends is deleted or held by a deletion before it ends, so every block is there.
+ */
+export function appendedEvents(events: readonly PreparedEvent[]): StoredEvent[] {
+  return events.map((e) => {
+    const blocks: Record<string, unknown> = Object.create(null);
+    for (const b of [...e.blocks].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0)))
+      blocks[b.path] = JSON.parse(b.body);
+    return {
+      header: { type: e.type, seq: e.seq, op: e.op as number as OpNumber },
+      blocks,
+    } as StoredEvent;
+  });
+}
+
+/**
  * Who gave what a candidate met (04-contract-types `FieldResult.by`), as the item's details say it
  * (../pending/cells.ts), from the cells as this request left them: stretch by stretch over
  * the candidate's part, the latest giver; with the value it gave the target field (none: the
@@ -877,9 +894,14 @@ export async function readReceipt(
      * pipeline judged them, by op index. Not in the log: a replay gives their index only.
      */
     readonly unrecorded?: ReadonlyMap<number, OpReceipt>;
+    /**
+     * A first receipt: the operation's events as this transaction appended them, all of them
+     * (`appendedEvents`), so that they are not read back. A replay reads them from the log.
+     */
+    readonly appended?: readonly StoredEvent[];
   },
 ): Promise<WriteReceipt | undefined> {
-  const events = await operationEvents(tx, op);
+  const events = o.appended ?? (await operationEvents(tx, op));
   const bases = events.filter((e) => e.header.type === "write.base");
   const derivedWritten = events.filter((e) => e.header.type === "write.derived").length;
   // A write request, or a decision on a pending item and the write it triggers (09 §5.8

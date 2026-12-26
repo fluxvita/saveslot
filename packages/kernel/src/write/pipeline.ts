@@ -191,6 +191,7 @@ import {
 } from "./reads.ts";
 import {
   actorsOf as actorsOfOps,
+  appendedEvents,
   deletedReceipt,
   externalKeyOf,
   type FallbackOrigin,
@@ -3894,6 +3895,7 @@ async function writeIn(
       replayed: false,
       visible: (id) => slot.tables.some((t) => t.id === id),
       unrecorded: await unrecordedOps(),
+      appended: appendedEvents(step.events),
     })) as WriteReceipt,
     step.derived,
     receiptNames,
