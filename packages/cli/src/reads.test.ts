@@ -368,6 +368,38 @@ describe("history (06 §4.7)", () => {
     ]);
   });
 
+  it("a source whose deletion was carried out keeps its ID, with no words and no reason, as on MCP", () => {
+    const [first, second] = TIMELINE.entries;
+    const removed = (id: string, more: object = {}) => ({ id, removed: true, ...more });
+    const timeline = {
+      ...TIMELINE,
+      entries: [
+        first,
+        {
+          ...second,
+          fields: {
+            amount: {
+              result: "applied",
+              after: { value: "45", unit: "CNY" },
+              sources: {
+                value: [
+                  removed("s_8VEZWJ3J7BMKMXTV", { text: "lunch was 45" }),
+                  removed("s_C0C0C0C0C0C0C0C0", { correction: true }),
+                ],
+                operation: [removed("s_P0P0P0P0P0P0P0P0")],
+              },
+            },
+          },
+        },
+      ],
+    } as never;
+    const x = render(timelineResult(timeline), terminal);
+    expect(x).toContain(
+      "source s_8VEZWJ3J7BMKMXTV (removed by a deletion); s_C0C0C0C0C0C0C0C0 (correction) (removed by a deletion); operation s_P0P0P0P0P0P0P0P0 (removed by a deletion)",
+    );
+    expect(x).not.toContain("lunch was 45");
+  });
+
   it("dropped, fields dropped since, and a stretch of history a deletion erased: each said, as on MCP", () => {
     const [first, ...rest] = TIMELINE.entries;
     const timeline = {
