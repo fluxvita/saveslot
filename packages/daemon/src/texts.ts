@@ -14,7 +14,7 @@ import type {
   HandleKeyFileError,
   RestoreErrorCode,
 } from "@fluxvita/saveslot-service";
-import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres";
+import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres/internal/locale";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
 import type { OverdueDeletion } from "./probes.ts";
 import type { ServerConfigProblem } from "./server-config.ts";

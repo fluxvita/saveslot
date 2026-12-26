@@ -22,6 +22,11 @@
       "types": "./dist/wasm-code-gc.d.ts",
       "default": "./dist/wasm-code-gc.js"
     },
+    "./internal/mcp": {
+      "source": "./src/mcp-command.ts",
+      "types": "./dist/mcp-command.d.ts",
+      "default": "./dist/mcp-command.js"
+    },
     "./testing": {
       "source": "./src/testing.fixture.ts"
     }

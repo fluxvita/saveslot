@@ -111,11 +111,21 @@ import {
   type PgliteBackendOptions,
   PgliteStoreError,
 } from "@fluxvita/saveslot-store-pglite";
+import {
+  lastFailureFile,
+  lastStartFile,
+  lockDir,
+  pidFile,
+  runDir,
+  socketFile,
+} from "./home-files.ts";
 import { runsLowMemory } from "./low-memory.ts";
 import { redactTokens } from "./mcp-record.ts";
 import { nodeSupported } from "./runtime.ts";
 import { providerUrlOf } from "./server-config.ts";
 import { LinkedKeyRefused, linkedProviderAt } from "./server-linked-provider.ts";
+
+export { lastFailureFile, lastStartFile, lockDir, pidFile, runDir, socketFile };
 
 export type ServiceState = "starting" | "ready" | "stopping" | "stopped" | "failed";
 
@@ -220,22 +230,6 @@ export interface RunningService {
   readonly credentials: Credentials | undefined;
 }
 
-/** Paths under the home (06-cli §3 «Step by step»; 02-architecture §7). */
-export const runDir = (home: string): string => join(home, "run");
-export const lockDir = runDir;
-export const pidFile = (home: string): string => join(runDir(home), "saveslot.pid");
-export const socketFile = (home: string): string => join(runDir(home), "saveslot.sock");
-/**
- * The last start's failure (02-architecture §8, local run state): `{at, reason}`, a stable code and
- * the system time, nothing else; written when the service fails or does not start, removed once one
- * is ready. Lost, `saveslot status` only says one line less.
- */
-export const lastFailureFile = (home: string): string => join(runDir(home), "last-failure.json");
-/**
- * The last start that became ready: how long it took and when (0600; `saveslot doctor` reads it).
- * Local running state only: lost or unreadable, doctor says there is no record.
- */
-export const lastStartFile = (home: string): string => join(runDir(home), "last-start.json");
 /**
  * The files in the data directory that belong to no relation, as the last open of the storage
  * found them (02-architecture §8 «Files left by a crash or a full disk in local mode»): `{count, bytes, at}`, and, from an

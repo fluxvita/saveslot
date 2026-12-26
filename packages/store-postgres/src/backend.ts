@@ -75,8 +75,11 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
+import { BUILTIN_LOCALE } from "./internal/locale.ts";
 import { withCreationTurn, withDropTurn } from "./maintenance.ts";
 import { affectedRows } from "./values.ts";
+
+export { BUILTIN_LOCALE };
 
 export interface PostgresBackendOptions {
   /** The cells this backend can open tenants in, by the name a tenant reference gives. */
@@ -130,9 +133,6 @@ export const WRITE_LOCK = [0x53534c54, 1] as const;
 const LOCK_SQL = `SELECT pg_advisory_xact_lock(${WRITE_LOCK[0]}, ${WRITE_LOCK[1]})`;
 /** What each read and write checks first: the storage format and the seal, in one statement. */
 const GUARD_SQL = "SELECT key, value FROM meta WHERE key = $1 OR key = $2";
-
-/** The locale a tenant's database is created with and must have (02-architecture §8). */
-export const BUILTIN_LOCALE = "C.UTF-8";
 
 /**
  * Set on every connection besides the kernel's fixed session settings, and before them: what a
