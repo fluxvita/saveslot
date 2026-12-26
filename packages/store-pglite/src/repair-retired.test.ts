@@ -3,11 +3,19 @@
 // executed»), removed when the tenant is opened (02-architecture §4 `openTenant`). The samples are
 // the log and the table rows of twelve stores (packages/test-backend/fixtures/retired-leftover):
 // a state table, an event table and a timeless one, two writes, an optional field added, one of the
-// writes deleted, with and without a write after the field. Fictional data.
+// writes deleted, with and without a write after the field. And the empty cell of an added field
+// 0.6.0 opened when it cancelled a deletion: thirty stores more, one write, its deletion confirmed,
+// the field added, the deletion cancelled, then what the name says. Fictional data.
 
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { applyEvents, readEvents, reconcileLog, repairRetired } from "@fluxvita/saveslot-kernel";
+import {
+  applyEvents,
+  readEvents,
+  reconcileLog,
+  repairLeftovers,
+  repairRetired,
+} from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -21,15 +29,13 @@ interface Sample {
   readonly text: string;
   readonly tables: Readonly<Record<string, readonly Record<string, unknown>[]>>;
 }
-const samples = (
-  JSON.parse(
-    gunzipSync(
-      readFileSync(
-        new URL("../../test-backend/fixtures/retired-leftover/0.6.0.json.gz", import.meta.url),
-      ),
-    ).toString("utf8"),
-  ) as Sample[]
-).map((x) => [x.name, x] as const);
+const FIXTURES = new URL("../../test-backend/fixtures/retired-leftover/", import.meta.url);
+const samplesOf = (file: string) =>
+  (JSON.parse(gunzipSync(readFileSync(new URL(file, FIXTURES))).toString("utf8")) as Sample[]).map(
+    (x) => [x.name, x] as const,
+  );
+const samples = samplesOf("0.6.0.json.gz");
+const cancelled = samplesOf("0.6.0-cancelled.json.gz");
 
 let s: ReusableStore;
 let scratch: ReusableStore;
@@ -96,7 +102,33 @@ const mismatched = async () => {
 const progress = async () =>
   Number((await rowsOf("SELECT tombstone_seq AS n FROM residue_progress"))[0].n);
 
-it("twelve stores", () => expect(samples).toHaveLength(12));
+it("twelve stores, and thirty", () => expect([samples.length, cancelled.length]).toEqual([12, 30]));
+
+describe.each(cancelled)("a deletion cancelled over an added field, %s", (_, x) => {
+  it(
+    "the empty cell goes, or starts at the next write, as in a replay",
+    async () => {
+      const { replayed, end } = await load(x);
+      expect(await mismatched()).not.toEqual([]);
+      const { repaired, failed } = await repairLeftovers(s.store);
+      expect({ repaired: repaired.length, failed }).toEqual({ repaired: 1, failed: [] });
+      expect(await tables()).toEqual(replayed);
+      expect(await mismatched()).toEqual([]);
+      expect(Number((await rowsOf("SELECT max(seq) AS n FROM log_events"))[0].n)).toBe(end);
+      expect(await repairLeftovers(s.store)).toEqual({ repaired: [], failed: [] });
+      // Nothing to look for in what a replay makes.
+      await load({
+        ...x,
+        tables: {
+          log_events: x.tables["log_events"] ?? [],
+          log_content: x.tables["log_content"] ?? [],
+        },
+      });
+      expect(await repairLeftovers(s.store)).toEqual({ repaired: [], failed: [] });
+    },
+    T,
+  );
+});
 
 describe.each(samples)("%s", (_, x) => {
   it(
