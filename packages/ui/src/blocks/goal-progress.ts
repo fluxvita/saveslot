@@ -27,20 +27,36 @@ const isNumber = (v: CellValue | undefined): v is string | number =>
   (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) &&
   Number.isFinite(Number(v));
 
-/** `a - b` in decimals: no `0.7000000000000028`. */
-export function minus(a: string | number, b: string | number): string {
-  const parts = [a, b].map((v) => /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(v).trim()));
-  const [x, y] = parts;
-  // A number written with an exponent, which no result column gives.
-  if (x == null || y == null) return String(Number(a) - Number(b));
+/** Two decimals as whole numbers of the same small unit; `undefined` for one written with an exponent, which no result column gives. */
+function inUnits(a: string | number, b: string | number) {
+  const [x, y] = [a, b].map((v) => /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(v).trim()));
+  if (x == null || y == null) return undefined;
   const scale = Math.max(x[3]?.length ?? 0, y[3]?.length ?? 0);
   const whole = (m: RegExpExecArray) =>
     BigInt(`${m[1] ?? ""}${m[2] ?? ""}${(m[3] ?? "").padEnd(scale, "0")}`);
-  const d = whole(x) - whole(y);
+  return { a: whole(x), b: whole(y), scale };
+}
+
+/** `a - b` in decimals: no `0.7000000000000028`. */
+export function minus(a: string | number, b: string | number): string {
+  const units = inUnits(a, b);
+  if (units === undefined) return String(Number(a) - Number(b));
+  const { scale } = units;
+  const d = units.a - units.b;
   const digits = (d < 0n ? -d : d).toString().padStart(scale + 1, "0");
   const cut = digits.length - scale;
   const fraction = digits.slice(cut).replace(/0+$/, "");
   return `${d < 0n ? "-" : ""}${digits.slice(0, cut)}${fraction === "" ? "" : `.${fraction}`}`;
+}
+
+/** The percent of the way `part` is of `whole`, rounded down from the exact share and never 100: a full bar is a goal that is reached. */
+function percentShort(part: string, whole: string): number {
+  const units = inUnits(part, whole);
+  const percent =
+    units === undefined
+      ? Math.floor((Number(part) / Number(whole)) * 100)
+      : Number((units.a * 100n) / units.b);
+  return Math.min(99, Math.max(0, percent));
 }
 
 /** `undefined`: the row has no progress. */
@@ -57,12 +73,8 @@ export function goalProgress(
   if (kind === "down_to") {
     const started = isNumber(start) && Number(minus(start, target)) > 0;
     if (!over) return { ...(started ? { bar: 100 } : {}), text: { kind: "reached" }, tone: "good" };
-    const done = started
-      ? (Number(minus(start, current)) / Number(minus(start, target))) * 100
-      : undefined;
     return {
-      // Rounded down: a full bar is a goal that is reached.
-      ...(done !== undefined ? { bar: Math.max(0, Math.floor(done)) } : {}),
+      ...(started ? { bar: percentShort(minus(start, current), minus(start, target)) } : {}),
       text: { kind: "left", amount: beyond },
       tone: "flat",
     };
