@@ -20,6 +20,7 @@ import {
   canonical,
   type FieldDocument,
   isObject,
+  ownValue,
   type TableDocument,
 } from "./model.ts";
 import { defaultScale, unitOf } from "./shared/units.ts";
@@ -858,7 +859,9 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
             const f = own.get(name);
             return [
               name,
-              f && !hidden.has(name) ? contractValue(f, r.data?.[name], found.timezone) : null,
+              f && !hidden.has(name)
+                ? contractValue(f, r.data ? ownValue(r.data, name) : undefined, found.timezone)
+                : null,
             ];
           }),
         );

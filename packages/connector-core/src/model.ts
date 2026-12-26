@@ -70,6 +70,14 @@ export class CoreError extends Error {
   }
 }
 
+/**
+ * The value `o` has under its own key `k`, undefined when it has none. A field may be named after
+ * a member every object inherits (`constructor`, `toString`): read as `o[k]`, such a field would
+ * always have a value, the inherited function.
+ */
+export const ownValue = <T>(o: Readonly<Record<string, T>>, k: string): T | undefined =>
+  Object.hasOwn(o, k) ? o[k] : undefined;
+
 /** A record's source key, as one text: the key fields' values in the key's order, text in NFC. */
 export function recordKey(
   key: readonly string[],
@@ -77,7 +85,7 @@ export function recordKey(
 ): string {
   return JSON.stringify(
     key.map((f) => {
-      const v = values[f];
+      const v = ownValue(values, f);
       return typeof v === "string" ? v.normalize("NFC") : v;
     }),
   );
