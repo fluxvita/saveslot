@@ -224,7 +224,17 @@ export const TableBlock = z.strictObject({
   type: z.literal("table"),
   query: query(),
   columns: list(
-    z.strictObject({ label: text(1, 60), column: column(), tone_column: column().optional() }),
+    z.strictObject({
+      label: text(1, 60),
+      column: column(),
+      tone_column: z
+        .string()
+        .meta({
+          description:
+            "A column of the query's result with this cell's tone: good, warn or bad; any other value is not colored",
+        })
+        .optional(),
+    }),
     1,
     8,
   ),

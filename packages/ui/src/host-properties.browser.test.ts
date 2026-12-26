@@ -58,6 +58,8 @@ const PROPS = [
 let browser: Browser | undefined;
 let page: Page | undefined;
 let skip = false;
+// biome-ignore lint/suspicious/noExplicitAny: the component's props, as each case gives them
+let ArtifactView: ComponentType<any>;
 /** The page's body in each theme: the host's elements, then the components. */
 const markup: Record<Theme, string> = { light: "", dark: "" };
 
@@ -80,8 +82,6 @@ beforeAll(async () => {
     resolve: { conditions: ["source"] },
     ssr: { resolve: { conditions: ["source"], externalConditions: ["source"] } },
   });
-  // biome-ignore lint/suspicious/noExplicitAny: the component's props, as the case gives them
-  let ArtifactView: ComponentType<any>;
   try {
     ({ ArtifactView } = (await server.ssrLoadModule("/src/index.ts")) as {
       // biome-ignore lint/suspicious/noExplicitAny: as above
@@ -175,6 +175,81 @@ describe("a host's own custom properties and the package's stylesheet", () => {
       }
       // The two themes differ: the comparison sees the theme's properties.
       expect(alone.light).not.toEqual(alone.dark);
+    },
+    T,
+  );
+});
+
+describe("the tone of a table's cell (12-artifacts/02-blocks «Core blocks»)", () => {
+  it(
+    "is its color, in every kind of column and both themes; any other value colors nothing",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const tones = ["good", "warn", "bad", "warning", null];
+      const columns = ["first", "text", "n", "state"];
+      const body = renderToStaticMarkup(
+        createElement(ArtifactView, {
+          spec: {
+            spec_version: 1,
+            title: "Tones",
+            queries: { q: { sql: "SELECT 1" } },
+            blocks: [
+              {
+                id: "t",
+                type: "table",
+                query: "q",
+                columns: columns.map((c) => ({ label: c, column: c, tone_column: "tone" })),
+              },
+            ],
+          },
+          evaluation: {
+            artifact: `ar_${"A".repeat(16)}`,
+            rev: 1,
+            at: "2026-12-14T08:00:00.000Z",
+            params: {},
+            sv: 1,
+            etag: "e",
+            queries: {
+              q: {
+                status: "ok",
+                columns: [
+                  { name: "first", type: "text" },
+                  { name: "text", type: "text" },
+                  { name: "n", type: "integer" },
+                  { name: "state", type: "enum" },
+                  { name: "tone", type: "text" },
+                ],
+                rows: tones.map((tone, i) => [`row ${i}`, "x", i, "open", tone]),
+              },
+            },
+          } as never,
+          locale: "en",
+          onParamsChange: () => {},
+          onRefresh: () => {},
+        }),
+      );
+      const p = page as Page;
+      for (const theme of THEMES) {
+        const root = theme === "dark" ? ' data-theme="dark"' : "";
+        await p.setContent(
+          `<!doctype html><html${root}><head><style>${UI}</style></head><body>${body}${["good", "warn", "bad"].map((x) => `<i class="want" style="color:var(--ssui-${x})"></i>`).join("")}</body></html>`,
+        );
+        const { cells, want } = await p.evaluate(() => {
+          // biome-ignore lint/suspicious/noExplicitAny: the page's globals; the type check has no DOM library
+          const g = globalThis as any;
+          const color = (el: unknown) => g.getComputedStyle(el).color as string;
+          return {
+            // What the text is drawn in: the innermost element of the cell.
+            cells: [...g.document.querySelectorAll("tbody tr")].map((tr) =>
+              [...tr.querySelectorAll("td > span:last-child")].map(color),
+            ),
+            want: [...g.document.querySelectorAll(".want")].map(color),
+          };
+        });
+        expect(new Set(want).size, theme).toBe(3);
+        expect(cells.slice(0, 3), theme).toEqual(want.map((c) => columns.map(() => c)));
+        for (const row of cells.slice(3)) for (const c of row) expect(want, theme).not.toContain(c);
+      }
     },
     T,
   );

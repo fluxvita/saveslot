@@ -56,7 +56,8 @@ export const ENTRIES: Record<BlockType, Entry> = {
     example: { id: "trend", type: "chart", query: "daily", kind: "line", x: "day", y: ["total"] },
   },
   table: {
-    summary: "A table of 1-8 columns, with optional cell tones and a proportional bar.",
+    summary:
+      "A table of 1-8 columns, with optional cell tones (good, warn or bad) and a proportional bar.",
     shape: "rows",
     example: {
       id: "list",

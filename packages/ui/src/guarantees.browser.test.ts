@@ -428,7 +428,7 @@ describe("the Artifact components in a browser, under a strict policy", () => {
       ])
         expect(found.addedTags).not.toContain(t);
       expect(found.addedAttrs).toEqual([]);
-      expect(found.fallback).toContain("Data as of");
+      expect(found.fallback).toContain("Queried ");
       // English's formatting too, not the other locale's (its characters, its colon, its units).
       expect(found.fallback).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff01-\uff5e]/);
     },
