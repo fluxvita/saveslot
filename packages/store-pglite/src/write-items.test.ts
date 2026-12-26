@@ -2991,8 +2991,9 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
       now: now(),
       confirmation: null,
     });
-  const put = (op: Record<string, unknown>, actor = USER) =>
-    send({ sv: 1, ops: [{ table: "entities", ...op }] }, { actor });
+  const putAll = (ops: Record<string, unknown>[], actor = USER) =>
+    send({ sv: 1, ops: ops.map((op) => ({ table: "entities", ...op })) }, { actor });
+  const put = (op: Record<string, unknown>, actor = USER) => putAll([op], actor);
   type Detail = {
     item_ver: string;
     status: string;
@@ -3335,6 +3336,96 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
       // A later write that gives the undo something to do again does not bring it back.
       await put({ entity: e, revert: { undo: c.seq }, ver: verAt(c), acknowledge: ["overwrite"] });
       expect((await detail(item)).status).toBe("superseded");
+    },
+    T,
+  );
+
+  it(
+    "nothing left to revert after a later op of the same request: closed there, not offered for a decision",
+    async () => {
+      const a = await put({ intent: "insert", valid_from: "2026-11-01", set: { b: "b0" } });
+      const e = a.ops[0]?.target.entity as string;
+      const stretch = { valid_from: "2026-11-05", valid_to: "2026-11-10" };
+      const b1 = await put({
+        entity: e,
+        intent: "update",
+        ver: verAt(a),
+        ...stretch,
+        set: { b: "b1" },
+      });
+      const undo = { entity: e, revert: { undo: b1.seq }, ver: verAt(b1) };
+      const later = {
+        entity: e,
+        intent: "update",
+        ver: verAt(b1),
+        valid_from: "2026-11-05",
+        set: { b: "b2" },
+      };
+      const r = await putAll([undo, later]);
+      expect(r.status).toBe("saved");
+      expect(r.pending).toEqual([]);
+      expect(r.superseded).toEqual([
+        expect.objectContaining({ type: "awaiting_confirmation", reason: "nothing_to_revert" }),
+      ]);
+      const item = r.superseded[0]?.item as string;
+      // The same request again (the same content within the window): its receipt says so too.
+      const again = await putAll([undo, later]);
+      expect(again).toMatchObject({ replayed: true, seq: r.seq, status: "saved", pending: [] });
+      expect(again.superseded).toEqual(r.superseded);
+      const closed = await detail(item);
+      expect(closed.status).toBe("superseded");
+      expect(closed.superseded).toMatchObject({ reason: "nothing_to_revert", by: r.seq });
+      expect((await marksOf(e)).map((x) => x[2])).toEqual(["none", "none", "none"]);
+      // By the write that left it so: the second op's, not the undo's own.
+      const bases = await ofType(r.seq, "write.base");
+      expect((await ofType(r.seq, "item.superseded"))[0]?.blocks["target"]).toEqual({
+        item,
+        reason: "nothing_to_revert",
+        by_event: bases[1]?.seq,
+      });
+      expect(
+        await decide({ id: item, decision: "confirm", item_ver: closed.item_ver }),
+      ).toMatchObject({
+        refused: "item_closed",
+      });
+    },
+    T,
+  );
+
+  it(
+    "a later op of the same request that leaves the undo something: open, and it can be confirmed",
+    async () => {
+      const a = await put({ intent: "insert", valid_from: "2026-11-01", set: { b: "b0" } });
+      const e = a.ops[0]?.target.entity as string;
+      const stretch = { valid_from: "2026-11-05", valid_to: "2026-11-10" };
+      const b1 = await put({
+        entity: e,
+        intent: "update",
+        ver: verAt(a),
+        ...stretch,
+        set: { b: "b1" },
+      });
+      const r = await putAll([
+        { entity: e, revert: { undo: b1.seq }, ver: verAt(b1) },
+        {
+          entity: e,
+          intent: "update",
+          ver: verAt(b1),
+          valid_from: "2026-11-07",
+          set: { b: "b2" },
+        },
+      ]);
+      expect(r.superseded).toEqual([]);
+      const [item] = r.pending ?? [];
+      expect((await detail(item?.id as string)).target.spans).toEqual([
+        span("2026-11-05", "2026-11-07", "2026-11-06"),
+      ]);
+      const done = await decide({
+        id: item?.id,
+        decision: "confirm",
+        item_ver: item?.item_ver,
+      });
+      expect(done).not.toHaveProperty("refused");
     },
     T,
   );

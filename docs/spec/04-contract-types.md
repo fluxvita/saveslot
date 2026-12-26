@@ -1719,7 +1719,7 @@ interface PremiseRef {
 }
 
 interface WriteResult extends CommonResult {
-  /** saved: all fields have taken effect (also when flagged items were generated). pending: some field became a candidate or went to awaiting confirmation. A skipped op by external key does not affect it. */
+  /** saved: all fields have taken effect (also when flagged items were generated). pending: some field became a candidate or went to awaiting confirmation, and its item is still open when the request ends (one a later op of the request superseded does not count). A skipped op by external key does not affect it. */
   status: "saved" | "pending" | "job" /* @later */;
   /** The receipt's table names and field names are given by the version of the request's sv, consistent with this sv (as in the rule of 03-data-model/07 for how a write resolves names);
    *  values are given in the version in effect at the write (as recorded: a quantity carries its unit, a decimal its digits), and the first receipt's unit_converted and rounded say how they were converted and rounded.
@@ -1733,7 +1733,7 @@ interface WriteResult extends CommonResult {
   /** First receipt: the total number of affected derived field entries. Idempotent replay: derived is empty, and this is the number of derived writes of this operation (one per partition), and omitted contains derived_values. */
   derived_total: number;
   pending: PendingRef[];
-  superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;   // why the write superseded the item: overwritten or matched_changed
+  superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;   // why the write superseded the item: overwritten, matched_changed or nothing_to_revert; an item this request opened itself is here when a later op of it left nothing to revert
   affected_reads?: AffectedReads;
   /** Changes, on the rows this operation changed, to premises declared by other rows. Not given when there are none. */
   premise_affected?: PremiseAffected;

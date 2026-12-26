@@ -225,7 +225,7 @@ The declaration of the key (`external_key` on the table, 1–4 fields of `text` 
 | Found, the row is revoked | `skipped` (`revoked`, with the write number of the write that revoked it) | Nothing is applied; see "Revoked rows do not come back" |
 | Found, but this key is held by a deletion inside its grace period (or frozen) | `skipped` (`pending_deletion`, with the deletion ID) | Nothing is applied; see "Deletion · Cancelling a deletion and the grace period" |
 
-- The rule for the receipt's `status` is unchanged: it is `pending` when some field became a candidate or entered awaiting confirmation, otherwise `saved`. `skipped` does not affect `status`; a separate warning `external_key_skipped` is given (listing the indexes of the skipped ops); the receipt also gives the counts of the five outcomes of ops by external key.
+- The rule for the receipt's `status` is unchanged: it is `pending` when some field became a candidate or entered awaiting confirmation and its item is still open when the request ends, otherwise `saved`. `skipped` does not affect `status`; a separate warning `external_key_skipped` is given (listing the indexes of the skipped ops); the receipt also gives the counts of the five outcomes of ops by external key.
 - After a row is created, it can still be written by `row` + `ver` (the agent reads the row and changes a field); that is an ordinary write, and the rules are unchanged.
 - **The result of locating is recorded in the event** (the row ID is metadata); `apply` applies according to the row ID in the event and does no locating. When replayed from an empty store or on another backend, every op that entered an event lands on the same row.
 

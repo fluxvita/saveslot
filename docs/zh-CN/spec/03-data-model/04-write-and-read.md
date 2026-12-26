@@ -226,7 +226,7 @@ schema 可以为事件类表与无时间表声明 `duplicate_keys`：一组或�
 | 有，行已撤销 | `skipped`（`revoked`，附撤销它的写入号） | 什么都不落，见「被撤销的行不复活」 |
 | 有，但这个键被一项宽限期内的删除占着（或冻结） | `skipped`（`pending_deletion`，附删除 ID） | 什么都不落，见「删除 · 撤回与宽限期」 |
 
-- 回执的 `status` 规则不变：有字段成了候选或进了待确认是 `pending`，否则 `saved`。`skipped` 不影响 `status`，另给提醒 `external_key_skipped`（列出被跳过的 op 下标）；回执另给按来源键 op 的五种结局计数。
+- 回执的 `status` 规则不变：有字段成了候选或进了待确认，而且请求结束时它的事项还开着，是 `pending`，否则 `saved`。`skipped` 不影响 `status`，另给提醒 `external_key_skipped`（列出被跳过的 op 下标）；回执另给按来源键 op 的五种结局计数。
 - 行创建之后，照样可以按 `row` + `ver` 写它（Agent 读到这一行后改一个字段），那是普通写入，规则不变。
 - **定位的结果记进事件**（行 ID 是元数据）；`apply` 照事件里的行 ID 落账，不做定位。从空存储重放、在另一个后端重放，每个进了事件的 op 落到同一行。
 
