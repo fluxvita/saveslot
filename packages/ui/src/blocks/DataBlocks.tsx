@@ -182,8 +182,7 @@ export function TableBlockView({
                         (meta?.type === "text" &&
                           tone !== "" &&
                           !isBarCol &&
-                          raw !== null &&
-                          raw !== undefined);
+                          String(raw ?? "").trim() !== "");
                       return (
                         <td
                           key={`${c.column}:${c.label}`}
