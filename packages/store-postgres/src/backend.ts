@@ -1318,6 +1318,8 @@ export class PostgresTenantStore implements TenantStore {
       this.#rewriting = true;
       await this.#rewrite("rewrite_statistics", "pg_catalog.pg_statistic");
       this.#rewriting = false;
+      // Its size is in the sum already; the log it wrote ends here.
+      if (bounded) this.#budget.rewrote(0, await this.#checkpoint().catch(() => undefined));
       await opts.onDatabaseDone?.();
       if (lacking.length > 0) {
         throw new PurgePermissionError(
