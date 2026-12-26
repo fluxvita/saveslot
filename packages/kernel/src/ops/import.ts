@@ -114,7 +114,12 @@ export async function importIntoStaging(o: {
   }
   await flush();
   const s = reader.end();
-  const cleared = await o.staging.read(clearedStretches);
+  let cleared: ClearedStretches;
+  try {
+    cleared = await o.staging.read(clearedStretches);
+  } catch (err) {
+    throw stopped(err);
+  }
   for (let from = 1; from <= s.upto; from += size)
     await replay(o.staging, from, Math.min(s.upto, from + size - 1), s.deletedSlots, cleared);
   return {
@@ -156,21 +161,25 @@ async function replay(
         await applyEvents(tx, [e], { deletedSlots, clearedStretches: cleared });
     });
   } catch (err) {
-    // Neither apply's message nor the storage's goes out: they may quote the file's content.
-    if (err instanceof ApplyError) {
-      // A version string this kernel does not know (09 §1.6) is a file a newer saveslot wrote, as
-      // a newer format version is; any other stop is the replay failing.
-      if (err.reason === "unknown_version") {
-        throw new ImportRejected("unsupported_format", "an event of a newer version", {
+    throw stopped(err);
+  }
+}
+
+/** What stopped the replay, as an import says it. */
+function stopped(err: unknown): Error {
+  // Neither apply's message nor the storage's goes out: they may quote the file's content.
+  if (err instanceof ApplyError) {
+    // A version string this kernel does not know (09 §1.6) is a file a newer saveslot wrote, as
+    // a newer format version is; any other stop is the replay failing.
+    return err.reason === "unknown_version"
+      ? new ImportRejected("unsupported_format", "an event of a newer version", {
           seq: err.seq,
           kind: "newer_version",
-        });
-      }
-      throw new ImportRejected("replay_failed", "apply stopped at this event", { seq: err.seq });
-    }
-    if (err instanceof ImportRejected) throw err;
-    throw new OpsError("internal", "the staging storage could not take an event");
+        })
+      : new ImportRejected("replay_failed", "apply stopped at this event", { seq: err.seq });
   }
+  if (err instanceof ImportRejected) return err;
+  return new OpsError("internal", "the staging storage could not take an event");
 }
 
 /**
