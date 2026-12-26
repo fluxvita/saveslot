@@ -1,0 +1,120 @@
+{
+  "rows": [
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_ZX1A89CGCD696983GMX2ZKFHYW"
+      },
+      "inserted": 7,
+      "undone": 41
+    },
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_M7NXENG6T2TH6V252CA6TE4MBZ"
+      },
+      "inserted": 10,
+      "again": 32
+    },
+    {
+      "kind": "event",
+      "on": {
+        "row": "r_D11BET53C3KY9FBV6BQ345HRNJ"
+      },
+      "inserted": 13,
+      "undone": 44
+    },
+    {
+      "kind": "event",
+      "on": {
+        "row": "r_4KA8DWWD7VGWAASECSPKZ3QQ7Y"
+      },
+      "inserted": 16,
+      "again": 35
+    },
+    {
+      "kind": "none",
+      "on": {
+        "row": "r_WMHG1YFAWA07S3AXZ1YYBFGZTW"
+      },
+      "inserted": 19,
+      "undone": 47
+    },
+    {
+      "kind": "none",
+      "on": {
+        "row": "r_FEBAA06GRMR5AN3CXYQREAJTKF"
+      },
+      "inserted": 22,
+      "again": 38
+    }
+  ],
+  "before": {
+    "state e_M7NXENG6T2TH6V252CA6TE4MBZ": {
+      "x": "three",
+      "y": "four",
+      "z": "five"
+    },
+    "state e_ZX1A89CGCD696983GMX2ZKFHYW": {
+      "x": "one",
+      "y": "one more",
+      "z": "c0"
+    },
+    "event r_4KA8DWWD7VGWAASECSPKZ3QQ7Y": {
+      "on": "2026-02-04",
+      "x": "three",
+      "y": "four",
+      "z": "five"
+    },
+    "event r_D11BET53C3KY9FBV6BQ345HRNJ": {
+      "on": "2026-01-04",
+      "x": "one",
+      "y": "one more",
+      "z": "c0"
+    },
+    "none r_FEBAA06GRMR5AN3CXYQREAJTKF": {
+      "x": "three",
+      "y": "four",
+      "z": "five"
+    },
+    "none r_WMHG1YFAWA07S3AXZ1YYBFGZTW": {
+      "x": "one",
+      "y": "one more",
+      "z": "c0"
+    }
+  },
+  "after": {
+    "state e_M7NXENG6T2TH6V252CA6TE4MBZ": {
+      "x": "three",
+      "y": "four",
+      "z": "five"
+    },
+    "state e_ZX1A89CGCD696983GMX2ZKFHYW": {
+      "x": null,
+      "y": null,
+      "z": "c0"
+    },
+    "event r_4KA8DWWD7VGWAASECSPKZ3QQ7Y": {
+      "on": "2026-02-04",
+      "x": "three",
+      "y": "four",
+      "z": "five"
+    },
+    "event r_D11BET53C3KY9FBV6BQ345HRNJ": {
+      "on": null,
+      "x": null,
+      "y": null,
+      "z": "c0"
+    },
+    "none r_WMHG1YFAWA07S3AXZ1YYBFGZTW": {
+      "x": null,
+      "y": null,
+      "z": "c0"
+    },
+    "none r_FEBAA06GRMR5AN3CXYQREAJTKF": {
+      "x": "three",
+      "y": "four",
+      "z": "five"
+    }
+  }
+}
