@@ -52,7 +52,7 @@ When a web session asks for an operation of the table in §2 that needs confirma
 | Item | Content |
 |---|---|
 | ID | `cf_` and 16 random characters (Crockford base32). Only to look up the state and to name it on the command line; it is no credential |
-| User and tenant | Those of the session that asked |
+| User and tenant | Those of the session that asked. It is carried out in this tenant only: approved through another, it reports `not_found` and still waits |
 | Initiator | That web session, by the hash of its token (in local mode, the hash of the short-lived token) |
 | Kind | The name of the contract operation, such as `connections.issue` |
 | Parameters | JSON with a version (`{"v": 1, …}`); its shapes are in §5 |

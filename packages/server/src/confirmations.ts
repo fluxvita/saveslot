@@ -174,7 +174,10 @@ export async function approve<T>(
   id: string,
   run: (p: PendingOperation, t: ServedTenant, done: () => Promise<void>) => Promise<T>,
 ): Promise<T> {
-  const p = PENDING_ID.test(id) ? await o.pending.claim(o.user, id) : undefined;
+  // It is of the tenant it was recorded for, whichever this request reaches: refused before it is
+  // claimed, so that it still waits.
+  if ((await confirmationOf(o.pending, o.user, id)).tenant !== o.tenant) throw noSuch();
+  const p = await o.pending.claim(o.user, id);
   if (p === undefined) throw await closed(o.pending, o.user, id);
   let lent = false;
   let ended = false;
@@ -191,7 +194,6 @@ export async function approve<T>(
   try {
     const r = await o.use(async (t) => {
       lent = true;
-      if (t.tenant !== p.tenant) throw noSuch();
       return run(p, t, () => end("executed"));
     });
     await end("executed");
