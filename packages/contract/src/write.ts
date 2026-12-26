@@ -249,6 +249,8 @@ export interface OpResult {
     of: Seq;
     skipped_superseded: Array<{ field: FieldName; valid?: Interval; by: Seq; actor: Actor }>;
     reverted_later?: Array<{ seq: Seq; actor: Actor; fields: FieldName[] }>;
+    /** Fields the undone write gave that a schema switch dropped since, by their last names: not written back. */
+    dropped_fields?: FieldName[];
   };
   /** One per requested premise; `[]` when cleared. */
   premises?: OpPremiseResult[];
@@ -401,6 +403,8 @@ export interface ResolveResult extends CommonResult {
    * the decision bound (`ConflictDetail.reverted_by_previous`).
    */
   reverted_by_previous?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
+  /** `take_previous`, and `confirm` of an undo: fields a schema switch dropped since, not written back. */
+  dropped_fields?: FieldName[];
   /**
    * schema_change `confirm`. `slot`: the slot's name in the version switched to, when the switch
    * renames it.
