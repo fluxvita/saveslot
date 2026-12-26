@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import {
+  formatDifference,
   formatValue,
   getStrings,
   hasCrossYearDates,
@@ -24,6 +25,7 @@ import {
   type ViewerLocale,
 } from "../i18n.ts";
 import { paletteColor, type ThemeMode } from "./chart-theme.ts";
+import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
 import { type QueryRow, rowKey, sortTimelineRows } from "./StateParts.tsx";
 
 type TableBlock = Extract<Block, { type: "table" }>;
@@ -476,6 +478,20 @@ export function TimelineBlockView({
   );
 }
 
+/** What the text beside a goal's name says (./goal-progress.ts). */
+function goalText(
+  progress: GoalProgress,
+  col: ShownColumn | undefined,
+  locale: ViewerLocale,
+): string {
+  const s = getStrings(locale);
+  const { text } = progress;
+  if (text.kind === "share") return `${text.percent}%`;
+  if (text.kind === "reached") return s.goalReached;
+  const amount = formatDifference(text.amount, col, locale);
+  return text.kind === "over" ? s.goalOver(amount) : s.goalLeft(amount);
+}
+
 export function GoalsBlockView({
   block,
   rows,
@@ -498,33 +514,14 @@ export function GoalsBlockView({
         const rawTgtVal = r[block.target_column];
         const isCurNull = cur === null || cur === undefined;
         const isTgtNull = rawTgtVal === null || rawTgtVal === undefined;
-        const curNum = !isCurNull && cur !== "" ? Number(cur) : Number.NaN;
-        const tgtNum = !isTgtNull && rawTgtVal !== "" ? Number(rawTgtVal) : Number.NaN;
-        const hasRatio =
-          !isCurNull &&
-          !isTgtNull &&
-          Number.isFinite(curNum) &&
-          Number.isFinite(tgtNum) &&
-          tgtNum > 0;
-
-        const rawPol = block.polarity_column !== undefined ? r[block.polarity_column] : "up_good";
-        const polarity =
-          rawPol === "up_good" || rawPol === "down_good" || rawPol === "neutral"
-            ? rawPol
-            : "neutral";
-
-        const pct = hasRatio ? Math.round((curNum / tgtNum) * 100) : 0;
-        const over = hasRatio && curNum > tgtNum;
-        const isBad = hasRatio && over && polarity === "down_good";
-        const isGood =
-          hasRatio &&
-          ((curNum >= tgtNum && polarity === "up_good") || (!over && polarity === "down_good"));
-        const statusLabel = isBad ? s.goalOver(pct) : `${pct}%`;
-        const statusCls = isBad
-          ? "ss-goal-status-bad"
-          : isGood
-            ? "ss-goal-status-good"
-            : "ss-goal-status-flat";
+        const progress = goalProgress(
+          cur,
+          rawTgtVal,
+          block.start_column !== undefined ? r[block.start_column] : undefined,
+          goalKind(
+            block.polarity_column !== undefined ? (r[block.polarity_column] ?? null) : undefined,
+          ),
+        );
 
         return (
           <div key={rowKey(r)} className="ss-goal-item">
@@ -532,14 +529,20 @@ export function GoalsBlockView({
               <span className="ss-goal-name">
                 {labelText(r[block.label_column], colMap.get(block.label_column), "", locale)}
               </span>
-              {hasRatio && <span className={`num ${statusCls}`}>{statusLabel}</span>}
+              {progress !== undefined && (
+                <span className={`num ss-goal-status-${progress.tone}`}>
+                  {goalText(progress, curMeta, locale)}
+                </span>
+              )}
             </div>
-            <div className="ss-goal-track">
-              <div
-                className={`ss-goal-fill ${isBad ? "is-over" : isGood ? "is-mint" : ""}`}
-                style={{ width: `${hasRatio ? Math.min(100, Math.max(0, pct)) : 0}%` }}
-              />
-            </div>
+            {progress?.bar !== undefined && (
+              <div className="ss-goal-track">
+                <div
+                  className={`ss-goal-fill ${progress.tone === "bad" ? "is-over" : progress.tone === "good" ? "is-mint" : ""}`}
+                  style={{ width: `${progress.bar}%` }}
+                />
+              </div>
+            )}
             <div className="ss-goal-sub num">
               {isCurNull ? (
                 <span className="td-null">{s.noRecords}</span>
