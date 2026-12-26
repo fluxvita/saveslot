@@ -17,7 +17,6 @@ import {
   hasCrossYearDates,
   hoverText,
   instantHover,
-  isInstantValue,
   knownTimeZone,
   labelText,
   type ShownColumn,
@@ -176,20 +175,23 @@ export function TableBlockView({
                         rawTone === "good" || rawTone === "warn" || rawTone === "bad"
                           ? rawTone
                           : "";
-                      const isEnum = meta?.type === "enum";
                       const isBarCol = ci === 0 && hasBarCol;
+                      // An enum value, and a colored text (02-blocks «Core blocks») with no bar behind it.
+                      const isTag =
+                        meta?.type === "enum" ||
+                        (meta?.type === "text" && tone !== "" && !isBarCol);
                       return (
                         <td
                           key={`${c.column}:${c.label}`}
-                          className={`${ci === 0 ? "sticky-col td-main" : ""} ${isNum ? "r num" : ""} ${raw === null || raw === undefined ? "td-null" : ""} ${!isEnum && tone !== "" ? `td-${tone}` : ""} ${isBarCol ? "ss-bar-col" : ""} ${isBarCol && barPct > 0 ? "ss-bar-cell" : ""}`}
+                          className={`${ci === 0 ? "sticky-col td-main" : ""} ${isNum ? "r num" : ""} ${raw === null || raw === undefined ? "td-null" : ""} ${!isTag && tone !== "" ? `td-${tone}` : ""} ${isBarCol ? "ss-bar-col" : ""} ${isBarCol && barPct > 0 ? "ss-bar-cell" : ""}`}
                           title={hoverText(raw, meta, text, locale)}
                         >
                           {isBarCol && barPct > 0 && (
                             <span className="ss-bar-bg" style={{ width: `${barPct}%` }} />
                           )}
-                          {isEnum ? (
+                          {isTag ? (
                             <span className={`ss-pill ${tone !== "" ? `is-${tone}` : ""}`}>
-                              {text}
+                              <span className="ss-trunc">{text}</span>
                             </span>
                           ) : (
                             <span className="ss-trunc">{text}</span>
