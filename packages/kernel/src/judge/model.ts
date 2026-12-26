@@ -132,6 +132,13 @@ interface SeenVersion {
    */
   readonly seenCurrent?: true;
   /**
+   * Given only for an op judged as it enters the log (never in a later replay): `ver` was judged
+   * not to be the row's current version, the event recording no `current`. `acknowledge` then does
+   * not count (05-time «High-impact writes»), also where no item in effect tells it from here: in an
+   * erased stretch a write that became a candidate is a change (01-objects «The version mark `ver`»).
+   */
+  readonly seenStale?: true;
+  /**
    * The deletion events in the log before the op (`ExternalChange`): those after `seen` count as L
    * of the conflict criterion. Absent: none.
    */

@@ -565,3 +565,89 @@ describe("a cell a tombstone closed at o (01-objects «The version mark ver»)",
     T,
   );
 });
+
+// 05-time «High-impact writes»: `acknowledge: ["overwrite"]` counts only with the current `ver`,
+// and whether it is current is judged once, as the event records it (01-objects «The version mark
+// `ver`»). In an erased stretch a write that became a candidate counts as a change, so there the
+// version before it is an old one.
+describe("an acknowledged overwrite, once a deletion is carried out", () => {
+  const overwrite = { acknowledge: ["overwrite"] };
+  const outcome = (r: Any) => r.ops[0].fields.amount.map((x: Any) => x.result);
+  /** v0 from 10-01, v1 from 11-04; two writes on v0's version, both candidates from 11-04. */
+  const history = async () => {
+    const first = await w(
+      [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "v0" } }],
+      "v0",
+    );
+    const entity = first.ops[0].target.entity as string;
+    const update = (ver: string, valid_from: string, amount: string, more: object = {}) => ({
+      intent: "update",
+      table: "budget",
+      entity,
+      ver,
+      valid_from,
+      set: { amount },
+      ...more,
+    });
+    const v0 = first.ops[0].ver as string;
+    const second = await w([update(v0, "2026-11-04", "v1")], "v1");
+    const one = await w([update(v0, "2026-11-04", "c1")], "c1");
+    const two = await w([update(v0, "2026-11-04", "c2")], "c2");
+    expect([one, two].map(outcome)).toEqual([["candidate"], ["candidate"]]);
+    return { entity, update, v1: second.ops[0].ver as string, seq: second.seq as number };
+  };
+  const recorded = async (receipt: Any) =>
+    JSON.parse(
+      (
+        await rows("SELECT body FROM log_content WHERE seq = $1 AND path = 'ops/0/target'", [
+          receipt.seq,
+        ])
+      )[0]?.["body"] as string,
+    );
+
+  it(
+    "with a candidate after the version seen, in the erased stretch: recorded as not current, and waits",
+    async () => {
+      const h = await history();
+      await execute((await deleteSaid("c1")).deletion.id);
+      const r = await w(
+        [h.update(h.v1, "2026-11-02", "mine", { valid_to: "open", ...overwrite })],
+        "mine",
+      );
+      expect((await recorded(r)).ver.current).toBeUndefined();
+      expect(outcome(r)).toEqual(["awaiting"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "an undo, acknowledged with the same version: waits too",
+    async () => {
+      const h = await history();
+      await execute((await deleteSaid("c1")).deletion.id);
+      const undo = { table: "budget", entity: h.entity, ver: h.v1, revert: { undo: h.seq } };
+      const r = await w([{ ...undo, ...overwrite }], "never mind v1");
+      expect((await recorded(r)).ver.current).toBeUndefined();
+      expect(r.pending?.map((p: Any) => p.type)).toContain("awaiting_confirmation");
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "with the deletion still pending: the version is current, and it takes effect",
+    async () => {
+      const h = await history();
+      await deleteSaid("c1");
+      const r = await w(
+        [h.update(h.v1, "2026-11-02", "mine", { valid_to: "open", ...overwrite })],
+        "mine",
+      );
+      expect((await recorded(r)).ver.current).toBe(true);
+      expect(outcome(r)).toEqual(["applied"]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
