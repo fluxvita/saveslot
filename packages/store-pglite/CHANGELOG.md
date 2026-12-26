@@ -1,5 +1,34 @@
 # @fluxvita/saveslot-store-pglite
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [f4fb3e2]
+- Updated dependencies [4d810d1]
+- Updated dependencies [48966ba]
+- Updated dependencies [8386bf3]
+- Updated dependencies [942039a]
+- Updated dependencies [36d928b]
+- Updated dependencies [69e7f1a]
+- Updated dependencies [6483978]
+- Updated dependencies [87cb0b5]
+- Updated dependencies [dccbcf8]
+- Updated dependencies [e9f8394]
+- Updated dependencies [48aa5af]
+- Updated dependencies [52ecabc]
+- Updated dependencies [6c4854a]
+- Updated dependencies [bc32e24]
+- Updated dependencies [c507108]
+- Updated dependencies [20754c5]
+- Updated dependencies [fcb3d67]
+- Updated dependencies [04995a1]
+- Updated dependencies [204b719]
+- Updated dependencies [4c04cb2]
+- Updated dependencies [01e91ba]
+- Updated dependencies [d05a41f]
+  - @fluxvita/saveslot-kernel@0.6.1
+
 ## 0.6.0
 
 ### Patch Changes

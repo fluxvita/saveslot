@@ -1,5 +1,68 @@
 # @fluxvita/saveslot-service
 
+## 0.6.1
+
+### Patch Changes
+
+- f4fb3e2: Deleting what was said now also removes the dates it gave from three more places in the log and in exports: the values a write recorded as overwritten when it was sent with `acknowledge`, and what an open or closed item says is in effect now, was before, and would be changed. Before, such a date could stay there after the deletion was carried out, without the words or the value. A deletion made from this version on also covers what earlier versions wrote. One confirmed before the upgrade and not yet carried out still removes only what it listed then, so such a date can stay; what a deletion already carried out left behind is not removed.
+  
+  Upgrading does not refresh any item. An open item whose entries now name more of the writes their dates came from is refreshed once, the next time its row is written to or a deletion touches it, even though what it shows is the same. A confirmation prepared before that refresh is then refused as changed and has to be asked for again, once.
+- 4d810d1: Deleting what was said now also removes the dates it gave where another deletion on the same row, confirmed first and still in its grace period or cancelled since, had worked out a stretch again: what that deletion or its cancellation recorded of the later writes, and the period an item awaiting a decision covers. Before, such a date could stay in the log and in exports after both deletions were carried out, without the words or the value. A deletion made from this version on also covers what earlier versions wrote.
+  
+  Upgrading does not refresh any item. An open item whose period now names more of the writes its dates came from is refreshed once, the next time its row is written to or a deletion touches it; a confirmation prepared before that has to be asked for again, once.
+- 48966ba: Deleting what was said now also removes a date it gave from the record of an undo. Where a revoke was undone on an entity that an earlier revoke had already taken a period from, and a value had been written into that period, the undo recorded a period ending where that value ended, without saying which write the date came from. After that write was deleted and the deletion carried out, the date could stay in the log and in exports, without the words or the value. The same could happen with a candidate of a pending item whose period ended where a decision before it did, and with a decision to take a candidate that an earlier deletion had left in effect for a part of its period only. A deletion made from this version on also covers what earlier versions wrote. What a deletion already carried out left behind is not removed, and one confirmed before the upgrade and not yet carried out still removes only what it listed then.
+- 7050288: An `artifact.get` with `check` or `evaluate` gives in its summary (`artifact.health`) the health it has just worked out, not the one stored before the call. The two could contradict each other in one answer, such as `broken` in the summary beside `health: "ok"`, until the next call.
+- ed52aa9: Artifact queries report the actual read windows and omissions of linked tables, even when the query returns no rows. The viewer, CLI and MCP show this coverage alongside the result.
+- 61b7f69: An Artifact that ran out of time or had a failed query can recover on its next automatic check, even when nobody has changed the data. Refreshing the page by hand gets the missing results too; before, it was told that nothing had changed.
+- 0821436: Saving an Artifact (`artifact.create`, `update`, `restore`) while its slot is being deleted whole no longer says that a correct Spec is wrong. A slot deleted before the trial run's queries is answered `not_found`, as when it goes later; when the deletion was cancelled meanwhile, the trial run is done again and the Artifact is saved.
+- 36d928b: Where a conflict item has several candidates, what each one would change no longer includes a stretch that only another candidate would change. It could happen when the candidate's own write was partly in effect, on another field. Only what `pending` and a write's receipt showed was wrong; what taking a candidate writes was not affected.
+- 69e7f1a: A source can now be deleted when it wrote to a row before optional fields were added to that row's table. Before, adding one optional field was enough for every such deletion to be refused, for good. This also holds for stores that already had fields added by an earlier version: nothing has to be done after the upgrade. A deletion confirmed first can still be cancelled after an optional field is added.
+  
+  Other changes that rebuild a table still have such deletions refused: a required field, a field with a `backfill`, a change of unit or a lower precision, a dropped field.
+- 52ecabc: `server restore` with a control database older than the tenant's data no longer gives a connection back access that was taken from it. Where the control database may not have seen a connection's last revocation or change of range, the connection stays revoked, or gets only the slots both sides have, also in a later restore of an older backup.
+- 6c4854a: Where a tenant's storage was put back without the restore procedure while the tenant was open, cancelling a deletion the deletion register has as carried out is refused and changes nothing. It used to be accepted, and the register then said the deletion was cancelled. A confirmation or a cancellation refused for the register now writes `deletion_registry_mismatch` to the service log, with the deletions by ID; the remedy is the restore procedure.
+- bc32e24: An entity that refused every write after a deletion was carried out takes writes again. In 0.5.4 and earlier, cancelling one of several deletions on the same entity could leave a revoke that another of them had taken away; the values read were right, but once that other deletion was carried out, each write failed with an internal error. Such entities are found and put right when the store is opened, also where a field was added to the table since; nothing needs to be done. The values, the history and the versions stay as they are. An entity with no value left once its deletions are carried out still refuses writes. One that cannot be put right is reported in the service's log as `row_not_repaired`, and the store opens all the same.
+- 20754c5: A write sent again after a deletion took some of what its receipt referred to (another write's start its interval stopped at, the value its candidate was compared with, the old value an undo wrote back) is answered with its receipt, no longer with `internal`. Each part of a replayed receipt is as the first gave it, or is left out and `omitted` lists `deleted_content`: a stretch written back no longer disappears unsaid, `filled` and `next_change` are not worked out on what the deletion left, and `ver` is never another version. So in a replay that lists `deleted_content`, keys the types have as required (`item`, `effective`, `current_ver`, `previous`, `impact`, and `valid` on a state table's parts) may be absent, and so may a whole part of a field, or every one: check that a key is there before reading it (`part.valid.valid_from`, `part.previous.seq`). The list may also be there when nothing was left out. No exported type changes. `deleted_content` without `original_deleted` means the write itself still stands.
+- fcb3d67: A write that changes a row and, in the same request, rests on it as a premise without giving its `ver` is recognized when it is sent again without an `idempotency_key`: its first receipt is given, and nothing is written a second time. Before, the version the write itself had made was taken for a change of the premise, and every row the request inserted was inserted again. A premise another write changed since, and the caller has read, still makes the same request a new one. While processes of this version and of an earlier one serve the same tenant, a write with a premise without a `ver` recorded by the newer is not recognized by the older: sent again to it within the 10 minutes, it is written twice; an `idempotency_key` avoids it.
+- 204b719: A good backup is no longer refused at every restore with `positions_not_cleared` when it has only a part of what a deletion deleted, and another backup gave the same places to other content. The positions that are then not checked are counted in the log, `restore_positions_not_checked`.
+- 1c2e458: On a self-hosted server with local accounts, the sign-in page and the page after it fit a phone's screen. They were laid out at a desktop's width and scaled down, too small to read or fill in without zooming.
+- 27a7116: Deleting a whole tenant in server mode:
+  
+  - It drops nothing on a server the deployment no longer uses. With the instance moved to another server and the former one still up, a round that reached the former one again dropped the databases there and recorded the deletion as done, the copy in use left. It now waits with `other_server`.
+  - A cell that stops answering while a deletion is checked no longer holds the control database's connection until TCP gives up: the wait is a few seconds, and the next round tries again.
+  - The scratch database of a replay comparison under the tenant's own name is always among those dropped.
+- Updated dependencies [f4fb3e2]
+- Updated dependencies [4d810d1]
+- Updated dependencies [48966ba]
+- Updated dependencies [7050288]
+- Updated dependencies [ed52aa9]
+- Updated dependencies [8386bf3]
+- Updated dependencies [942039a]
+- Updated dependencies [36d928b]
+- Updated dependencies [69e7f1a]
+- Updated dependencies [6483978]
+- Updated dependencies [87cb0b5]
+- Updated dependencies [dccbcf8]
+- Updated dependencies [e9f8394]
+- Updated dependencies [48aa5af]
+- Updated dependencies [52ecabc]
+- Updated dependencies [aa664cd]
+- Updated dependencies [10cc08d]
+- Updated dependencies [6c4854a]
+- Updated dependencies [bc32e24]
+- Updated dependencies [c507108]
+- Updated dependencies [20754c5]
+- Updated dependencies [fcb3d67]
+- Updated dependencies [04995a1]
+- Updated dependencies [204b719]
+- Updated dependencies [4c04cb2]
+- Updated dependencies [01e91ba]
+- Updated dependencies [d05a41f]
+  - @fluxvita/saveslot-kernel@0.6.1
+  - @fluxvita/saveslot-contract@0.6.1
+  - @fluxvita/saveslot-contract-core@0.6.1
+  - @fluxvita/saveslot-artifact@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes
