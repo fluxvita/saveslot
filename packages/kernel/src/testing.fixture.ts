@@ -51,6 +51,7 @@ export {
   scenario,
   shape,
 } from "./judge/scenarios.fixture.ts";
+export { RowState } from "./judge/state.ts";
 // Which judged steps give a row a new version, as the version table has it.
 export { cellsOf, givesVersion, seenAsVersions, versionsOf } from "./judge/versions.fixture.ts";
 export { unsupportedProvider } from "./linked/provider.fixture.ts";
