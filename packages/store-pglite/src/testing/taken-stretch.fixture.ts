@@ -19,6 +19,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -39,7 +40,7 @@ let events: Map<string, number>;
 const ctx = (who = "1") =>
   createOpsContext({
     tenant: TENANT,
-    actor: `u_${who.repeat(26)}`,
+    actor: `${who === "1" ? "u" : "ci"}_${who.repeat(26)}`,
     trigger: null,
     task: "w",
     visibility: { kind: "all" },
@@ -88,6 +89,7 @@ export async function history(steps: readonly Step[]) {
   events = new Map();
   anchor = openFileAnchorStore(join(dir, `anchor-${++n}.json`));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [`ci_${"2".repeat(26)}`]);
   await schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
