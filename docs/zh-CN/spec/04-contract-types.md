@@ -3051,7 +3051,7 @@ type ValidationDetailCode =
 | `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`，其中不含 `confirm` 与 `confirm_expires_at`；这两项与 `preview` 并列，是新的 `dc_` 的。这次删除现在会被拒绝时，没有新预览，这三项都不给，改给 `preview_refused`：会得到的那个错误（`code`、`reason?` 与该错误自己的字段） |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
-| `action_refused` | `changed` / `not_enabled` / `date_passed` / `future_date` / `row_appeared` / `row_gone` | `view`（12-artifacts/05-actions §3） |
+| `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` | `view`（12-artifacts/05-actions §3） |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `reverification_required` | — | `pending`（记下的那项操作的 ID，`cf_…`）、`expires_at`；13-web-viewer/08-reverification §3.4 |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限，或 `activity` 等待中的长轮询到了某一道上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
@@ -3094,7 +3094,7 @@ type ValidationDetailCode =
 | `artifact.list` | `not_found`（`slot`：`slot` 过滤给的 slot 不存在或不可见） |
 | `artifact.create` / `update` / `restore` | `validation_failed`（`artifact`；含 `patch_test_failed`、`patch_path_missing`、`trial_budget_exceeded`）、`artifact_outdated`、`not_found`（`artifact`、`slot`；`restore` 的 `to_rev` 不在了：`revision`）、`insufficient_scope`（`saveslot.artifact`）、`invalid_argument`（含 `too_many_artifacts`；网页会话的 `update` / `restore`：`queries_need_agent`、`actions_need_agent`）、`unavailable`（`outdated`：存下的 Spec 有这个进程不认识的写法，12-artifacts/01-spec-format §7） |
 | `artifact.delete` | `artifact_outdated`、`not_found`（`artifact`）、`insufficient_scope`（`saveslot.artifact`） |
-| `artifact.action_view` / `action_enable` / `action_disable` / `action_run` / `action_undo` | 只在 `/web` 上：`action_refused`（`action_enable` 只有 `changed`）、`not_found`（`artifact`；区块或记录不存在也是它）、`insufficient_scope`（`saveslot.write`）；`action_run`、`action_undo` 另有 `write` 的各种错误与 `idempotency_key_reuse` |
+| `artifact.action_view` / `action_enable` / `action_disable` / `action_run` / `action_undo` | 只在 `/web` 上：`action_refused`（`action_enable` 只有 `changed`、`unavailable`）、`not_found`（`artifact`；区块或记录不存在也是它）、`insufficient_scope`（`saveslot.write`）；`action_run`、`action_undo` 另有 `write` 的各种错误与 `idempotency_key_reuse` |
 | `artifact.get` / `evaluate` / `health` | `not_found`（`artifact`；`get` 的 `rev` 不在了：`revision`）、`invalid_argument`（`param` 指到不合法的参数）、`rate_limited`（`min_interval`：只对带 `if_none_match` 的 `evaluate`）、`unavailable`（`outdated`：同上，附带求值或检查时） |
 
 ---
