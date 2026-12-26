@@ -3241,6 +3241,7 @@ interface ArtifactEvaluation {
   at: Instant;                                    // the evaluation instant
   params: Record<ParamName, ResolvedParam>;       // the parameters actually used
   sv: Sv;                                         // the schema version of the referenced slot
+  timezone?: string;                              // the time zone of the referenced slot, in which instants in the results are shown (12-artifacts/03-evaluation §5); absent when the slot is not there any more
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
   tables?: TableId[];                             // the tables the queries that succeeded read: the table IDs the analysis bound, linked tables included, each once (12-artifacts/03-evaluation §5)
