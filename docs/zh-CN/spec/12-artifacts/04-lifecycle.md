@@ -84,6 +84,7 @@
 
 - **查询按名字保存，每次求值重新绑定**（同 `sql` 的场合，[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「三种场合」）。改名后，旧名在最近 10 个 schema 版本内仍能解析并给 `renamed` 提醒（[`../03-data-model/07-schema-evolution.md`](../03-data-model/07-schema-evolution.md)）；之后不再能解析，查询失败，健康状态变为 `broken`。
 - **schema 草稿的回执另列受影响的 Artifact**：草稿删表、删字段、改名时，服务层按各 Artifact 当前修订里查询引用的表与字段，算出会受影响的 Artifact，放进回执的 `affected_artifacts`。表与字段取自受限 SQL 的名字解析：服务层对每条查询调内核的 `analyzeSql`（[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「处理步骤」第 1–6 步，像 `sql` 那样检查并绑定，不执行；[`../02-architecture.md`](../02-architecture.md) §4「契约操作与内部操作」），得到它解析到的表 ID 与字段 ID，与草稿改到的比较。这一步由服务层做：内核不依赖外层（[`../02-architecture.md`](../02-architecture.md) §11）。
+  - **操作区块也算**：它的 `table`、`fields` 与 `match` 按草稿的基础版本解析成 ID，与草稿改到的比较（[`05-actions.md`](05-actions.md) §2）。
   - **按草稿的基础版本绑定**：每条查询绑定时，这个 slot 按草稿编译时所基于的版本，所以草稿当场生效还是待确认、请求是否重发，列出的都一样（Artifact 本身按当时的读：其间新建、改过或删掉的会让列表跟着变）。草稿改到了什么，按 ID 从它的编译结果读（`draftNameChanges`，[`../02-architecture.md`](../02-architecture.md) §4）。
   - **在基础版本上就绑不上的查询不算**：它在这份草稿之前就已经坏了，不是这份草稿弄坏的，健康检查已经会报它。
   - **slot 改名只算写了 slot 名的查询**：slot 改名后旧名不再解析（[`../03-data-model/07-schema-evolution.md`](../03-data-model/07-schema-evolution.md)「旧名字还认多久」），把表写成 `slot_name.table_name` 的查询立刻失败；只写表名的按表解析，不受影响。

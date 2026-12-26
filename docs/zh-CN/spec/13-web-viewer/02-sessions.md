@@ -66,6 +66,7 @@
 | 认证 | 只认网页会话；带了 `Authorization` 一律拒绝，不两个都认 |
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
+| 只在 `/web` 上的操作 | 操作区块的五个（[`../12-artifacts/05-actions.md`](../12-artifacts/05-actions.md) §5）：`/v1` 上没有对应的路径 |
 | 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
 | 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有三处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项 `user_session_only` 里的处理方式（slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），在 `resolve` 的事务里按当时的状态判，和那一节判连接实例的调用一样；网页会话看到的 `decisions` 不列这些，由本人在服务来源自己的确认页（`confirm_url`，见下一行）或命令行上做；`connections.update` 放宽 slot 范围（§3.2）；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它。按 ID 查整个 slot 的删除的状态（`slots.deletion_status`）在集合之外，同样这样拒绝 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果。一项已经处理过时，网页会话对它重发同一个处理方式（带不带同一个键），只要处理它的不是连接实例、处理方式相同、slot 策略把这种处理方式保留给用户会话（待确认的 `confirm` 看现在或曾经的策略；`schema_change` 的确认、冲突的 `take_candidate` 与 `take_previous`、已标记的 `revoke` 看现在的策略），就按集合之外的操作拒绝，页面应重新读取这一项：日志里不记处理时保留了哪些处理方式，所以宁可多拒，网页会话自己做过的同一个处理重试时也会被拒 |
