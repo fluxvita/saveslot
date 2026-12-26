@@ -2634,6 +2634,37 @@ describe("runServer: POST /v1/import", () => {
     ]);
 
   /**
+   * Once the import `upload` asks for, its body held back, has the tenant: its staging database is
+   * recorded. Fails when it was answered instead (refused, so it will not begin), saying with what,
+   * or when it has not begun in `ms`, saying how long that was.
+   */
+  const begun = async (
+    cp: ServerControlPlane,
+    tenant: `tn_${string}`,
+    upload: Promise<Reply>,
+    ms = 60_000,
+  ) => {
+    let ended: string | undefined;
+    upload.then(
+      (r) => {
+        ended = `was answered ${r.status} ${r.body}`;
+      },
+      (e: unknown) => {
+        ended = `failed: ${e}`;
+      },
+    );
+    const from = performance.now();
+    while ((await cp.tenant(tenant))?.staging === undefined) {
+      const waited = Math.round(performance.now() - from);
+      if (ended !== undefined) {
+        throw new Error(`the import never began: after ${waited} ms it ${ended}`);
+      }
+      if (waited > ms) throw new Error(`the import had not begun after ${waited} ms, unanswered`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+
+  /**
    * The tenant as the anchor and the directory have it: empty, no import left over, once the
    * staging database's drop (after a refusal's answer, outside the exclusive) has finished.
    */
@@ -2778,10 +2809,7 @@ describe("runServer: POST /v1/import", () => {
         });
         const first = upload(s, target.token, bodyOf(file, held));
         // The import holds the tenant once its staging database is recorded.
-        for (let i = 0; (await cp.tenant(target.tenant))?.staging === undefined; i++) {
-          if (i === 600) throw new Error("the import never began");
-          await new Promise((r) => setTimeout(r, 10));
-        }
+        await begun(cp, target.tenant, first);
         const second = await within(upload(s, target.token, bodyOf(file)), "the second import");
         expect(second.status).toBe(429);
         expect(second.headers["retry-after"]).toBe("5");
@@ -2891,10 +2919,7 @@ describe("runServer: POST /v1/import", () => {
         release = r;
       });
       const r = upload(s, target.token, bodyOf(file, held));
-      for (let i = 0; (await cp.tenant(target.tenant))?.staging === undefined; i++) {
-        if (i === 600) throw new Error("the import never began");
-        await new Promise((r) => setTimeout(r, 10));
-      }
+      await begun(cp, target.tenant, r);
       await within(s.close(), "the stop", 90_000);
       release();
       const answered = await within(r, "the abandoned import");
