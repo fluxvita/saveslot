@@ -550,7 +550,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   let viewer: Promise<LocalViewerListener> | undefined;
   let viewerClosed = false;
   const webSessions = new LocalWebSessions();
-  // What the viewer asked for that waits for `saveslot approve` (13-web-viewer/06-reverification).
+  // What the viewer asked for that waits for `saveslot approve` (13-web-viewer/08-reverification).
   const pendingOperations = new LocalPendingOperations({
     now,
     live: (session, at) => webSessions.live(session, at),

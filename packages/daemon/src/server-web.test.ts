@@ -1664,7 +1664,7 @@ describe("the web viewer's routes, server mode", () => {
       ]).toEqual([200, [a, b].sort()]);
       expect((await seen(token)).sort()).toEqual(["paddock", "pasture"]);
 
-      // Recorded, for a person to confirm outside the page (13-web-viewer/06-reverification §3.4).
+      // Recorded, for a person to confirm outside the page (13-web-viewer/08-reverification §3.4).
       const ASKED = {
         error: expect.objectContaining({
           code: "reverification_required",

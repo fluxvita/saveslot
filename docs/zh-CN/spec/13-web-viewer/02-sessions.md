@@ -10,7 +10,7 @@
 |---|---|---|
 | 用户会话 | 用户 | 一切 |
 | 连接实例 | 连接实例 | 按 scope 与 slot 范围 |
-| **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`06-reverification.md`](06-reverification.md)） |
+| **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`08-reverification.md`](08-reverification.md)） |
 
 - 写、确认、裁决记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。读按下面那一条。
 - 网页会话只在查看界面的来源上、只对 `/web/…` 有效；`/v1` 照旧只认 `Authorization` 里的用户会话或连接实例令牌。
@@ -41,7 +41,7 @@
 
 **写请求**：一切非 GET 请求（含 Artifact 求值的 `POST`）校验 `Origin` 等于查看界面的来源，并在 `X-CSRF-Token` 请求头里带 CSRF 令牌（`GET /web/session` 取得，§5）。**CSRF 令牌不存**：它是网页会话令牌的 HMAC-SHA256，密钥由句柄签名密钥按「网页 CSRF」这一用途派生（[`../02-architecture.md`](../02-architecture.md) §5，与 05-surfaces 表单令牌的做法相同）；页面刷新之后只剩 Cookie，`GET /web/session` 从 Cookie 里的会话令牌重算出它交给页面，请求带来时同样重算比较。例外是 `POST /web/session`：兑换时还没有会话，它只核 `Origin`，安全靠 `code_verifier`；已有会话 Cookie 时，换出的新会话替换旧的，旧的作废。
 
-**GET 不改动任何东西**：`/web` 上没有一个 `GET` 会改数据、设置或凭证，也不会记下待确认的操作（[`06-reverification.md`](06-reverification.md) §3.1）。GET 不核 `Origin`、也不必带令牌，所以同站的别的页面或浏览器预取，就能带着 Cookie 发出一个。
+**GET 不改动任何东西**：`/web` 上没有一个 `GET` 会改数据、设置或凭证，也不会记下待确认的操作（[`08-reverification.md`](08-reverification.md) §3.1）。GET 不核 `Origin`、也不必带令牌，所以同站的别的页面或浏览器预取，就能带着 Cookie 发出一个。
 
 **带了令牌的 GET**：GET 可以不带 `X-CSRF-Token`；带了的同样要核，在读任何数据之前核，令牌不是 Cookie 里那个会话的就以 `csrf_mismatch` 拒绝。令牌认得出会话，所以 Cookie 被另一个标签页替换之后，原来的页面拿不到后来登录的用户的数据。查看界面的页面对 `/web/…` 的每个请求都带它，只有 `GET /web/session` 与 `POST /web/session` 除外，令牌正是从这两个取得的。只有脚本发出的请求带得了这个头：在浏览器里打开的地址（跳转、重定向、下载链接）、图片与表单都带不了，按没带的 GET 应答。查看界面的页面不以这些方式访问 `/web/…`；登录入口（§2.1）与查看界面自己的文件不在 `/web/…` 下。核对在请求到达时做，与非 GET 请求一样，应答之前不再核：长轮询一直用它到达时的那个会话，每次唤醒后的读重新认证它（§3），不管 Cookie 后来变成什么，所以答的是那个会话的数据，或者 401。本机模式没有 CSRF 令牌，不看这个头。
 
@@ -57,7 +57,7 @@
 - **停用账户**：不删，认证时拒绝；再启用后照常可用，同用户会话（[`../06-cli.md`](../06-cli.md) 4.1 `server user disable`）。
 - **控制面库从备份还原之后**：控制面库自己发现不了被还原，部署方要运行 `saveslot server web revoke-all`，作废全部网页会话与一次性码，以及全部等待确认的操作（[`../06-cli.md`](../06-cli.md) 4.1），否则已经退出的会话会随备份回来。
 
-网页会话发起的、还在等待确认的操作随它一起作废（[`06-reverification.md`](06-reverification.md) §3.2）。
+网页会话发起的、还在等待确认的操作随它一起作废（[`08-reverification.md`](08-reverification.md) §3.2）。
 
 作废的次序与兑换的锁见 [`../02-architecture.md`](../02-architecture.md) §12（「锁的次序」与「退出登录」）：先删一次性码、再删网页会话；兑换时对账户行与那次登录取共享锁，并核对登录还在。所以退出与兑换同时发生时，不会留下一个没被作废的会话。
 
@@ -70,7 +70,7 @@
 | 认证 | 只认网页会话；带了 `Authorization` 一律拒绝，不两个都认 |
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
-| 要确认的操作 | 记下来、不执行，回 403 `reverification_required`（[`06-reverification.md`](06-reverification.md) §3）；导出用 `POST /web/export` 发起，`GET` 回 405 |
+| 要确认的操作 | 记下来、不执行，回 403 `reverification_required`（[`08-reverification.md`](08-reverification.md) §3）；导出用 `POST /web/export` 发起，`GET` 回 405 |
 | 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
 | 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有两处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项 `user_session_only` 里的处理方式（slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），在 `resolve` 的事务里按当时的状态判，和那一节判连接实例的调用一样；网页会话看到的 `decisions` 不列这些，由本人在服务来源自己的确认页（`confirm_url`，见下一行）或命令行上做；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它。按 ID 查整个 slot 的删除的状态（`slots.deletion_status`）在集合之外，同样这样拒绝 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果。一项已经处理过时，网页会话对它重发同一个处理方式（带不带同一个键），只要处理它的不是连接实例、处理方式相同、slot 策略把这种处理方式保留给用户会话（待确认的 `confirm` 看现在或曾经的策略；`schema_change` 的确认、冲突的 `take_candidate` 与 `take_previous`、已标记的 `revoke` 看现在的策略），就按集合之外的操作拒绝，页面应重新读取这一项：日志里不记处理时保留了哪些处理方式，所以宁可多拒，网页会话自己做过的同一个处理重试时也会被拒 |
@@ -108,14 +108,14 @@
 
 网页会话可以吊销连接实例、给它改名、收窄它的 slot 范围，以及移除空 slot，都与 `/v1` 上一样（[`../04-contract.md`](../04-contract.md) 第 12、17 节），不要重新验证：它们只收回权限或改名字。
 
-- **只许收窄**：新范围里的每个 slot 都在连接实例现在的范围里，才接受。其余都算放宽，要确认：记下来、不执行（`reverification_required`，[`06-reverification.md`](06-reverification.md) §3）。从「全部」改成列表算收窄；从列表改成「全部」算放宽，即使列表里已经有现存的每一个 slot，因为「全部」包括以后新建的。在写入的事务里按当时的范围判，所以先一步完成的另一次修改算在内。`connections.update` 的其他拒绝都在它之前判：空列表报 `empty_slots`；要收回全部访问，就吊销。
+- **只许收窄**：新范围里的每个 slot 都在连接实例现在的范围里，才接受。其余都算放宽，要确认：记下来、不执行（`reverification_required`，[`08-reverification.md`](08-reverification.md) §3）。从「全部」改成列表算收窄；从列表改成「全部」算放宽，即使列表里已经有现存的每一个 slot，因为「全部」包括以后新建的。在写入的事务里按当时的范围判，所以先一步完成的另一次修改算在内。`connections.update` 的其他拒绝都在它之前判：空列表报 `empty_slots`；要收回全部访问，就吊销。
 - **正在删除宽限期里的 slot** 还在范围里，但 `connections.list` 不列它，所以照页面上显示的列出新范围，就会把它一并移出，撤回删除也不会把它加回来。页面无从知道有没有这样的 slot，在收窄范围的地方写明这一点：要把它加回来，用命令行（`saveslot connection slots … --add`），或放宽范围再确认。
 - **吊销**的保证与 `/v1` 上相同：这个连接实例的下一次请求被拒（`unauthenticated`，`revoked`），正在等待的长轮询在下一次读取时同样被拒；已经通过认证的请求照旧做完。
 - **移除 slot** 只接受空的，按 ID；是不是空，在移除它的那个事务里判。有记录的被拒（`slot_not_empty`），绝不会当作整个 slot 的删除来做，网页会话做不了那种删除。
 
 ## 4. 存储
 
-控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（共享、公开链接）各自按步骤加表，格式号随之加一；重新验证的表不在这一组，在远程授权组（[`06-reverification.md`](06-reverification.md) §6），关掉查看界面的部署也有：
+控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（共享、公开链接）各自按步骤加表，格式号随之加一；重新验证的表不在这一组，在远程授权组（[`08-reverification.md`](08-reverification.md) §6），关掉查看界面的部署也有：
 
 | 表 | 内容 |
 |---|---|

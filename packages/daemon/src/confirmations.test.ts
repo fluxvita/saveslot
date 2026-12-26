@@ -1,5 +1,5 @@
 // The operations a web session asks for and a person confirms on the command line, end to end over
-// HTTP in both modes (13-web-viewer/06-reverification): recorded and refused, `/v1/confirmations`,
+// HTTP in both modes (13-web-viewer/08-reverification): recorded and refused, `/v1/confirmations`,
 // the result given to the approver only. The clock is the real one, as the control database's is.
 // Fictional names.
 

@@ -1,5 +1,5 @@
 // Operations waiting for a person's confirmation outside the front end that asked for them
-// (docs/spec/13-web-viewer/06-reverification.md «Pending operations»). A web session that asks for
+// (docs/spec/13-web-viewer/08-reverification.md «Pending operations»). A web session that asks for
 // one of `PENDING_KINDS` has it recorded here, with its parameters, and refused
 // (`reverification_required`); a person confirms the recorded one elsewhere.
 //

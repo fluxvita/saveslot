@@ -1688,7 +1688,7 @@ describe("carrying it out", () => {
              VALUES ($1, $2, 'l1', $3, $4, $5, $5)`,
           [`s_${a.tenant}`, o, a.name, `c_${a.tenant}`, NOW],
         );
-        // An operation it asked for, waiting to be confirmed (13-web-viewer/06-reverification).
+        // An operation it asked for, waiting to be confirmed (13-web-viewer/08-reverification).
         await tx.query(
           `INSERT INTO pending_operations (id, user_id, tenant, web_session, kind, params,
              params_hash, created_at, expires_at, state)

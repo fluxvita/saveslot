@@ -1,4 +1,4 @@
-// `saveslot approve` (docs/spec/06-cli.md §4.4; docs/spec/13-web-viewer/06-reverification.md
+// `saveslot approve` (docs/spec/06-cli.md §4.4; docs/spec/13-web-viewer/08-reverification.md
 // «Approval on the command line»): what the web viewer asked for, confirmed or refused by the user
 // here, where no script of a page reaches. On a terminal it is always shown and asked, `--yes` or
 // not: a page may have told the user what to paste. Names were written elsewhere: untrusted.

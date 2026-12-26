@@ -357,7 +357,7 @@ export interface ImportResult {
   unregistered_actors_total?: number;
 }
 
-/** The state of an operation a web session asked for (13-web-viewer/06-reverification «Endpoints»). */
+/** The state of an operation a web session asked for (13-web-viewer/08-reverification «Endpoints»). */
 export interface ConfirmationStatus {
   /** `cf_…` */
   id: string;

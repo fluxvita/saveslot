@@ -1,4 +1,4 @@
-// A change recorded first and confirmed later (13-web-viewer/06-reverification «Initiating»): the
+// A change recorded first and confirmed later (13-web-viewer/08-reverification «Initiating»): the
 // policy and the slot range are compared with what was recorded inside the write transaction, and a
 // slot goes by its ID, whatever it is called by then. Fictional IDs and names.
 

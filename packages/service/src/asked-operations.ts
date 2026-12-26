@@ -1,5 +1,5 @@
 // What a web session's call of one of `PENDING_KINDS` becomes (docs/spec/13-web-viewer/
-// 06-reverification.md «Pending operations»): recorded, to be confirmed by a person elsewhere, or
+// 08-reverification.md «Pending operations»): recorded, to be confirmed by a person elsewhere, or
 // run now (a rename, a slot range that takes nothing in). Judged as the operation itself would be,
 // so that what could not be done is refused at once and never waits; what is recorded names slots by
 // ID, their names beside them to be shown.

@@ -72,7 +72,7 @@ export const OUTER_ERROR_REASONS = {
   // Artifact operations (section 10): base_rev is not the current revision's token.
   artifact_outdated: [],
   // A web session asked for an operation a person confirms outside its front end
-  // (13-web-viewer/06-reverification): recorded, not done.
+  // (13-web-viewer/08-reverification): recorded, not done.
   reverification_required: [],
 } as const satisfies Record<string, readonly string[]>;
 

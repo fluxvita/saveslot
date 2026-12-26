@@ -1084,7 +1084,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `invalid_argument` | 400 |
 | `unauthenticated` | 401, with `WWW-Authenticate` (see below) |
 | `insufficient_scope` | 403, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`; when `required_scope` is not a scope (`user_session`, `all_slots`), `scope` is not carried |
-| `reverification_required` | 403, without `WWW-Authenticate`; [`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §3.4 |
+| `reverification_required` | 403, without `WWW-Authenticate`; [`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.4 |
 | `unknown_table` / `unknown_field`, `not_found` | 404 |
 | `derived_readonly`, `revoked`, `read_first`, `schema_incompatible`, `draft_outdated`, `confirmation_mismatch`, `partially_shown`, `item_closed`, `preview_outdated`, `referenced`, `artifact_outdated` | 409 |
 | `handle_expired`, `lease_expired` | 410 |
@@ -1137,7 +1137,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`, range all slots |
 | `POST /v1/log/reconcile` | `log.reconcile`: returns synchronously, and the time grows with the size of the log | — | User session |
 | `GET /v1/export` | `export` | `after_seq`, `include_pending_deletion` | User session |
-| `GET /v1/confirmations`, `GET /v1/confirmations/{id}`, `POST /v1/confirmations/{id}/approve`, `POST /v1/confirmations/{id}/reject`, `POST /v1/confirmations/reject` | The operations web sessions asked for that wait for confirmation: list them, look up the state of one, carry it out, reject it, or reject all; carrying one out answers as calling the operation directly ([`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §5) | None | User session |
+| `GET /v1/confirmations`, `GET /v1/confirmations/{id}`, `POST /v1/confirmations/{id}/approve`, `POST /v1/confirmations/{id}/reject`, `POST /v1/confirmations/reject` | The operations web sessions asked for that wait for confirmation: list them, look up the state of one, carry it out, reject it, or reject all; carrying one out answers as calling the operation directly ([`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §5) | None | User session |
 | `POST /v1/web/open` | The viewer's address (used by `saveslot open`): request body `{path?}`, a path on the viewer origin: well-formed Unicode that starts with `/` and not `//`, holds no backslash, no control character and no `#`, at most 2048 characters (`invalid_argument`, `malformed`, `path`, otherwise), so that it can name no other host or scheme; absent, `/`. In local mode it opens the viewer's loopback listener when needed and issues a one-time code, answering `{url, expires_at}`; in server mode it answers `{url}` (`SAVESLOT_WEB_ORIGIN` plus the path, with no code). When the viewer is not turned on, `not_found` ([`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md)) | Request body | User session |
 | `POST /v1/import` | `import`: loads an export into an empty tenant; returns synchronously | The request body is the NDJSON of the export file, `Content-Type: application/x-ndjson`, uploaded as a stream; the segments cut by resuming with `after` are joined in order in the same request body | User session |
 

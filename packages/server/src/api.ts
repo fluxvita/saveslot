@@ -193,7 +193,7 @@ export interface ApiContext {
   readonly confirmUrl?: ConfirmUrlOf;
   /**
    * The operations web sessions asked for that wait for a person's confirmation
-   * (13-web-viewer/06-reverification): `/v1/confirmations…`, and what `/web` may start. Absent:
+   * (13-web-viewer/08-reverification): `/v1/confirmations…`, and what `/web` may start. Absent:
    * neither.
    */
   readonly pending?: PendingOperations;
@@ -521,10 +521,10 @@ const ROUTES: readonly Route[] = [
     params: ([id], q) => ({ ...q, id }),
   }),
   route("GET", "/v1/export", "export", { operation: "export" }),
-  // A web session asks for an export by POST only (13-web-viewer/06-reverification «Initiating»):
+  // A web session asks for an export by POST only (13-web-viewer/08-reverification «Initiating»):
   // a GET is one another page of the site, or a prefetch, could make with its cookie.
   route("POST", "/v1/export", "export", { operation: "export", body: true, webOnly: true }),
-  // The operations waiting for a person's confirmation (13-web-viewer/06-reverification).
+  // The operations waiting for a person's confirmation (13-web-viewer/08-reverification).
   route("GET", "/v1/confirmations", "confirmations", { confirmations: "list" }),
   route("POST", "/v1/confirmations/reject", "confirmations_reject", {
     confirmations: "reject_all",
@@ -1368,7 +1368,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             cursors: ctx.cursors,
           });
           for (let again = 2; ; again--) {
-            // Recorded and refused, unless it may be run now (13-web-viewer/06-reverification).
+            // Recorded and refused, unless it may be run now (13-web-viewer/08-reverification).
             const asked = asks && pending !== undefined && isPendingKind(operation);
             if (asked) {
               await askInWeb({

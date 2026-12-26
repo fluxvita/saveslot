@@ -1,4 +1,4 @@
-// `saveslot approve` (06-cli §4.4, 13-web-viewer/06-reverification «Approval on the command line»)
+// `saveslot approve` (06-cli §4.4, 13-web-viewer/08-reverification «Approval on the command line»)
 // against a stand-in service on a home's socket: what is shown before it asks, that a terminal is
 // always asked, and that nothing is approved otherwise. The real service's answers are the daemon's
 // tests' (confirmations.test.ts). Fictional names.

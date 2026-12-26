@@ -1127,7 +1127,7 @@ export type RunOperation = {
   /** The kernel's whole-slot deletion operations: tests give their own (./slot-deletions.ts). */
   readonly slotDeletions?: SlotDeletionKernel;
   /**
-   * An operation recorded and confirmed since (13-web-viewer/06-reverification): run from what was
+   * An operation recorded and confirmed since (13-web-viewer/08-reverification): run from what was
    * recorded, `call`'s parameters not read.
    */
   readonly recorded?: PendingParams;

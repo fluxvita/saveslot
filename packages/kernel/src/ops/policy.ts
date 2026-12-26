@@ -56,7 +56,7 @@ const samePolicy = (a: PolicyState, b: PolicyState) =>
 
 /**
  * What `policySet` would refuse now of `params`, judged without changing: the slot named and its
- * policy now, for a change recorded to be confirmed later (13-web-viewer/06-reverification
+ * policy now, for a change recorded to be confirmed later (13-web-viewer/08-reverification
  * «Initiating»). Given back to `policySet` as `confirmed`.
  */
 export async function policyStateOf(

@@ -386,7 +386,7 @@ export const TEXTS = {
   approveRange: s("widen a connection's slot range"),
   approvePolicy: s("change a slot's policy"),
   approveExport: s("export the whole log"),
-  approveUnknown: s("an operation this saveslot does not know; update it"),
+  approveUnknown: s("an operation this SaveSlot does not know; update it"),
   approveFrom: s("asked for in the web viewer"),
   approveName: s("name:"),
   approveScopes: s("scope:"),

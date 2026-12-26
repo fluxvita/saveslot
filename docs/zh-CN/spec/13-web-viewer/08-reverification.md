@@ -1,6 +1,6 @@
-# SaveSlot · 网页查看界面 · 06 重新验证
+# SaveSlot · 网页查看界面 · 08 重新验证
 
-[English](../../../spec/13-web-viewer/06-reverification.md) · 简体中文
+[English](../../../spec/13-web-viewer/08-reverification.md) · 简体中文
 
 ## 1. 防的是什么
 

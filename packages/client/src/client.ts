@@ -362,7 +362,7 @@ export interface Client {
    */
   export(p?: ExportParams): Promise<ExportStream>;
   /**
-   * The operations the web viewer asked for that wait for the user (13-web-viewer/06-reverification
+   * The operations the web viewer asked for that wait for the user (13-web-viewer/08-reverification
    * «Endpoints»): the user session's only. `approve` answers as the operation itself does; an
    * export is `approveExport`'s, `after` the position it was asked to start after.
    */

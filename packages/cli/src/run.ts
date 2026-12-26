@@ -1776,7 +1776,7 @@ async function openCommand(
       { json: { opened: false }, lines: [], errLines: [[words(TEXTS.openNotOpened)]], exit: 1 };
 }
 
-/** `saveslot approve [<cf_…>]` (06 §4.4, 13-web-viewer/06-reverification): ./approve.ts. */
+/** `saveslot approve [<cf_…>]` (06 §4.4, 13-web-viewer/08-reverification): ./approve.ts. */
 async function approveCommand(
   o: Options,
   client: () => Promise<Client>,
@@ -3431,7 +3431,7 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "verify",
   "export",
   "import",
-  // What the web viewer asked for, confirmed by the user (13-web-viewer/06-reverification).
+  // What the web viewer asked for, confirmed by the user (13-web-viewer/08-reverification).
   "approve",
   // The web viewer in the browser, with the user session (13-web-viewer/03-local-access).
   "open",

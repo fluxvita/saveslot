@@ -1,4 +1,4 @@
-// Operations waiting to be confirmed (13-web-viewer/06-reverification «Pending operations»): the
+// Operations waiting to be confirmed (13-web-viewer/08-reverification «Pending operations»): the
 // same cases on the control database, on either backend, and in the local mode's memory; then what
 // only the control database has: a sign-out, revoke-all and the sweep. Fictional IDs.
 

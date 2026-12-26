@@ -1,5 +1,5 @@
 // The operations a web session asks for and a person confirms elsewhere, over HTTP (docs/spec/
-// 13-web-viewer/06-reverification.md «Endpoints»): recording one, listing and rejecting them, and
+// 13-web-viewer/08-reverification.md «Endpoints»): recording one, listing and rejecting them, and
 // running one that is approved. Its result goes to whoever approves it, never to the web session.
 
 import {

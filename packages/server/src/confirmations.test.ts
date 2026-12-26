@@ -1,4 +1,4 @@
-// Approving an operation waiting for confirmation (13-web-viewer/06-reverification «Pending
+// Approving an operation waiting for confirmation (13-web-viewer/08-reverification «Pending
 // operations»), where the tenant the request reaches is not the one the operation is of. Over HTTP a
 // user reaches only their own; the rest is in packages/daemon/src/confirmations.test.ts.
 

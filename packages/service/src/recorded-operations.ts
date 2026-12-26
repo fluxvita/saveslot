@@ -1,5 +1,5 @@
 // The parameters recorded for an operation a person confirms later (docs/spec/13-web-viewer/
-// 06-reverification.md «Pending operations»), by operation: written by `askedOperation`, read by
+// 08-reverification.md «Pending operations»), by operation: written by `askedOperation`, read by
 // what shows them and by `runOperation` when it is confirmed.
 
 import type { SlotId } from "@fluxvita/saveslot-contract";

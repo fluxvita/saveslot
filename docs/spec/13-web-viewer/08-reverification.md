@@ -1,6 +1,6 @@
-# saveslot · Web viewer · 06 Re-verification
+# SaveSlot · Web viewer · 08 Re-verification
 
-English · [简体中文](../../zh-CN/spec/13-web-viewer/06-reverification.md)
+English · [简体中文](../../zh-CN/spec/13-web-viewer/08-reverification.md)
 
 ## 1. What it guards against
 

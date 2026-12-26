@@ -265,7 +265,7 @@ export async function issueConnection(
 
 /**
  * What `issueConnection` would refuse now, judged without issuing: for one recorded to be confirmed
- * later (13-web-viewer/06-reverification «Initiating»). The scopes and slots it would be given.
+ * later (13-web-viewer/08-reverification «Initiating»). The scopes and slots it would be given.
  */
 export async function checkIssue(
   store: TenantStore,
@@ -364,7 +364,7 @@ export async function renameConnection(
  * another change of the range cannot come between. A list is never as wide as all, whatever it
  * lists: all includes the slots created later.
  *
- * `o.from`: the range a person confirmed the change from (13-web-viewer/06-reverification), as
+ * `o.from`: the range a person confirmed the change from (13-web-viewer/08-reverification), as
  * `checkConnectionSlots` gave it. A stored range other than it is `confirmation_mismatch`
  * (`changed`), judged in the write transaction too.
  */

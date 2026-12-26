@@ -150,7 +150,7 @@ export async function deleteWebSessions(
 
 /**
  * Deletes web sessions before their time, and voids what they asked for that still waits to be
- * confirmed (13-web-viewer/06-reverification «What is recorded»); how many sessions. The sweep of
+ * confirmed (13-web-viewer/08-reverification «What is recorded»); how many sessions. The sweep of
  * expired ones does not come here: what waits lasts ten minutes at most.
  */
 async function endSessions(tx: Tx, where: string, params: string[]): Promise<number> {
