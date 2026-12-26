@@ -40,6 +40,7 @@ import {
   page,
   readForm,
   sendPage,
+  switchAccount,
   withoutPrompt,
 } from "./consent.ts";
 import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
@@ -169,7 +170,7 @@ function verifyPage(
 ): string {
   const parts = [
     `<h1>${escapeHtml(t.device.title)}</h1>`,
-    `<p class="note">${escapeHtml(t.device.explain)}</p>`,
+    `<p class="note">${escapeHtml(t.device.explain[0])}<code>saveslot login --device</code>${escapeHtml(t.device.explain[1])}</p>`,
   ];
   if (o.problem !== undefined) {
     parts.push(`<p class="note bad" role="alert">${escapeHtml(o.problem)}</p>`);
@@ -177,18 +178,15 @@ function verifyPage(
   parts.push(
     `<form method="post" action="${DEVICE_VERIFY_PATH}" autocomplete="off">`,
     `<input type="hidden" name="form_token" value="${escapeHtml(o.form)}">`,
-    `<label class="field">${escapeHtml(t.device.codeLabel)}<input type="text" name="user_code" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" required value="${escapeHtml(o.code)}" aria-describedby="code-hint"></label>`,
-    `<p class="fine" id="code-hint">${escapeHtml(t.device.codeHint)}</p>`,
-    `<p class="fine">${escapeHtml(t.signedInAs(o.userName))}</p>`,
+    `<label class="field">${escapeHtml(t.device.codeLabel)}<input type="text" name="user_code" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" required value="${escapeHtml(o.code)}" placeholder="BCDF-GHJK"></label>`,
     '<div class="actions">',
     `<button type="submit" class="primary" name="decision" value="approve" data-busy="${escapeHtml(t.device.approving)}">${escapeHtml(t.device.approve)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.device.deny)}</button>`,
     "</div>",
-    // After the answers, so that Enter still gives "approve"; sent without the user_code check.
-    `<p class="fine switch"><button type="submit" class="link" name="decision" value="switch" formnovalidate>${escapeHtml(t.switchAccount)}</button></p>`,
+    switchAccount(t),
     "</form>",
   );
-  return page(t, parts.join("\n"), t.device.title, "CODE");
+  return page(t, parts.join("\n"), t.device.title, "", "", o);
 }
 
 /** Answers `GET` and `POST /oauth/device/verify`; gives the status sent. Other methods: 405. */
