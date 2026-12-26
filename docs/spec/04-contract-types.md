@@ -197,6 +197,8 @@ interface Target {
 /** Row identification in results: the server always gives the ID; when there is a natural key / external key / group key it is given too. A derived row gives only key (the group key; an overall aggregate without grouping is the empty object {}). */
 interface TargetRef {
   table: TableName;
+  /** Given by a deletion's preview, receipt and item details, and by the receipt of its cancellation, when the table was dropped since: table is then the last name it had, and this is its ID, as another table may have that name now. As of the operation for a receipt, also when the request is sent again; as of the read for a preview and item details. */
+  dropped_table?: TableId;
   row?: RowId;
   entity?: EntityId;
   entity_key?: Record<FieldName, Value>;
@@ -2170,7 +2172,7 @@ interface SchemaImpact {
   /** Derivation rules whose group key comes from a free-text field. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;   // when a written table is rebuilt: about how many seconds the tenant pauses during the migration, estimated on the data as of the draft's submission (by the confirmation there may be more)
-  source_deletion_lost?: TableName[];   // for a draft awaiting confirmation: of the tables that confirming drops, or rebuilds (other than by only adding optional fields without a backfill), those already written now (a write revoked since counts); a source that wrote a row there before the switch can then no longer be deleted, with anything it wrote in other tables, and neither can one that writes such a row again later; a row added after the switch can be deleted by its source. A dropped table by its former name, a renamed one by its new name; the schema_draft receipt works it out as of the submission, the item details as of the read, and a closed item does not give it; not given when there is no such table
+  source_deletion_lost?: TableName[];   // for a draft awaiting confirmation: of the tables that confirming rebuilds (other than by only adding optional fields without a backfill), those already written now (a write revoked since counts); a source that wrote a row there before the switch can then no longer be deleted, with anything it wrote in other tables, and neither can one that writes such a row again later; a row added after the switch can be deleted by its source. A dropped table is not given: what was written there can still be deleted. A renamed one by its new name; the schema_draft receipt works it out as of the submission, the item details as of the read, and a closed item does not give it; not given when there is no such table
   sources_to_reextract?: number; // @later
 }
 ```

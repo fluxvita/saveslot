@@ -197,6 +197,8 @@ interface Target {
 /** 结果里的行标识：服务端总是给出 ID；有自然键 / 来源键 / 分组键时一并给出。派生行只给 key（分组键；不分组的整体聚合是空对象 {}）。 */
 interface TargetRef {
   table: TableName;
+  /** 表已被去掉时，删除的预览、回执与事项详情，以及撤回它的回执给出：此时 table 是这张表最后的名字，这里是它的 ID，因为现在可能有别的表用这个名字。回执按那次操作的那一刻算，重发时也一样；预览与事项详情按读取的那一刻算。 */
+  dropped_table?: TableId;
   row?: RowId;
   entity?: EntityId;
   entity_key?: Record<FieldName, Value>;
@@ -2173,7 +2175,7 @@ interface SchemaImpact {
   /** 分组键来自自由文本字段的派生规则。 */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;   // 要在写入过的表上重建时：迁移期间这个租户暂停约多少秒，按草稿提交时的数据估算，确认时数据可能已经变多
-  source_deletion_lost?: TableName[];   // 草稿等确认时：确认会去掉、或重建（只加不带 backfill 的可选字段除外）的表里，此刻已写入过的那些（写入后被撤销的也算）；切换之前写过其中的行的来源，之后不能再删，它在别的表里写的也一样；之后再写这些已有的行，来源同样不能删，切换之后新增的行可以按来源删。去掉的表用原来的名字，改名的用新名字；schema_draft 的回执按提交时算，事项详情按读取那一刻算，已关闭的事项不给；没有这样的表时不给
+  source_deletion_lost?: TableName[];   // 草稿等确认时：确认会重建（只加不带 backfill 的可选字段除外）的表里，此刻已写入过的那些（写入后被撤销的也算）；切换之前写过其中的行的来源，之后不能再删，它在别的表里写的也一样；之后再写这些已有的行，来源同样不能删，切换之后新增的行可以按来源删。去掉的表不给：里面写过的内容仍可以删。改名的用新名字；schema_draft 的回执按提交时算，事项详情按读取那一刻算，已关闭的事项不给；没有这样的表时不给
   sources_to_reextract?: number; // @later
 }
 ```
