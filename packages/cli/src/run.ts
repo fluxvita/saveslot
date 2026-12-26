@@ -3311,7 +3311,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
 
 /**
  * The old spellings (06 §4 «The command list»): each with the command it runs as. They work in
- * 0.5.x and say the new spelling on stderr; the next minor version removes them.
+ * 0.5.x and 0.6.x and say the new spelling on stderr; 0.7.0 removes them.
  */
 export const OLD_SPELLINGS: ReadonlyMap<string, string> = new Map([
   ["query", "record read"],
