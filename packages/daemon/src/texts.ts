@@ -179,7 +179,9 @@ export function residueLine(r: NonNullable<HealthBody["residue"]>): string {
       ? undefined
       : r.why === "disk_full"
         ? `no room on the disk at ${r.step}`
-        : `lock wait ran out at ${r.step}`,
+        : r.why === "rewrite_cut_off"
+          ? `connection lost at ${r.step}`
+          : `lock wait ran out at ${r.step}`,
     r.next_at !== undefined ? `tried again at ${r.next_at}` : undefined,
   ]
     .filter((x) => x !== undefined)
