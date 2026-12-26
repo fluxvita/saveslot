@@ -97,15 +97,12 @@ const histories = fc
     ];
     if (c !== null) steps.push(["C", "B", c[1], c[0][0], to(c[0][1], c[2])]);
     steps.push(["D", "A", d, day(from), day(Math.min(72, index(b[0]) + dTo))]);
-    if (e !== null)
-      steps.push([
-        "E",
-        e[3] ? "D" : c === null ? "B" : "C",
-        e[1],
-        e[0][0],
-        to(e[0][1], e[2]),
-        ...(e[3] ? [] : (["other"] as const)),
-      ]);
+    if (e !== null) {
+      const [[start, end], value, open, read] = e;
+      const saw = read ? "D" : c === null ? "B" : "C";
+      const said = ["E", saw, value, start, to(end, open)] as const;
+      steps.push(read ? said : [...said, "other"]);
+    }
     steps.push({ take: "D" });
     const last: Said = ["F", e === null ? "D" : "E", f[1], f[0][0], to(f[0][1], f[2])];
     return { steps, last, shape };
