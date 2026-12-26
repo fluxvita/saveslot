@@ -78,8 +78,8 @@ const BY_FIELD: Allowed = {
   "kernel/src/ops/slot-deletion.ts": [1, "`isUser`: a whole slot's deletion is the user's only"],
   "daemon/src/run-server.ts": [1, "the import is the user session's; any other is refused"],
   "server/src/api.ts": [
-    3,
-    "the import, opening the viewer and moving the clock are the user session's; any other is refused",
+    4,
+    "the import, opening the viewer, moving the clock and confirming what waits are the user session's; any other is refused",
   ],
   "service/src/calls.ts": [1, "an operation of the user session only; any other is refused"],
   "service/src/auth.ts": [
