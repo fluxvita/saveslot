@@ -19,7 +19,7 @@
 // the reference evaluator are the others); `apply` does not depend on `judge`, so the repetition
 // is deliberate, and property tests hold the three together.
 
-import type { FieldId, FieldValue, Seq } from "@fluxvita/saveslot-contract-core";
+import type { BizPoint, FieldId, FieldValue, Seq } from "@fluxvita/saveslot-contract-core";
 import {
   canonical,
   cut,
@@ -27,6 +27,7 @@ import {
   type Interval,
   type IntervalSet,
   meet,
+  minus,
   WHOLE,
   within,
 } from "../time/index.ts";
@@ -117,23 +118,24 @@ const registeredOn = (x: SettleItem, piece: Interval) =>
 const valueKey = (v: FieldValue) => JSON.stringify(v);
 
 /**
- * The item a field takes its state from on a piece: a value or a no-value item, or on a state
+ * Whether a field may take its state from the item: a value or a no-value item, or on a state
  * table a revoke (on event and timeless tables a revoke changes only existence, 04-write-and-read:
- * the values stay on the row).
+ * the values stay on the row). It takes it from the latest that lies there, not registered as
+ * reverted there.
  */
-function fieldItem(
-  items: readonly SettleItem[],
-  f: FieldId,
-  piece: Interval,
-  isState: boolean,
-): SettleItem | undefined {
+function givesState(x: SettleItem, f: FieldId, isState: boolean): boolean {
+  return (
+    x.status === "applied" &&
+    ((x.target === f && (x.content.kind === "value" || x.content.kind === "no_value")) ||
+      (isState && x.content.kind === "revoke"))
+  );
+}
+
+/** The item a field of an event or timeless table's row takes its state from. */
+function fieldItem(items: readonly SettleItem[], f: FieldId): SettleItem | undefined {
   let best: SettleItem | undefined;
   for (const x of items) {
-    if (x.status !== "applied" || !within(piece, x.valid)) continue;
-    const counts =
-      (x.target === f && (x.content.kind === "value" || x.content.kind === "no_value")) ||
-      (isState && x.content.kind === "revoke");
-    if (!counts || registeredOn(x, piece)) continue;
+    if (!givesState(x, f, false) || !within(WHOLE, x.valid) || registeredOn(x, WHOLE)) continue;
     if (best === undefined || x.event > best.event) best = x;
   }
   return best;
@@ -143,20 +145,99 @@ export function settle(table: SettleTable, items: readonly SettleItem[]): Settle
   return table.kind === "state" ? settleState(table, items) : settleRow(table, items);
 }
 
-/** Adds a state table's cell, running the field's last cell on when it touches and is the same. */
-function pushCell(cells: Cell[], c: Cell & { valid: Interval }): void {
-  const i = cells.findLastIndex((x) => x.field === c.field);
-  const last = i < 0 ? undefined : cells[i];
-  if (
-    last?.valid !== undefined &&
-    last.valid.to === c.valid.from &&
-    valueKey(last.value) === valueKey(c.value) &&
-    last.revoked === c.revoked &&
-    last.noValue === c.noValue &&
-    JSON.stringify(last.by) === JSON.stringify(c.by)
-  ) {
-    cells[i] = { ...last, valid: { from: last.valid.from, to: c.valid.to } };
-  } else cells.push(c);
+/**
+ * The pieces a state table's items cut the timeline into, and what holds on each, by its index.
+ * Every interval of an item or a registration starts and ends where a piece does, so it covers a
+ * run of pieces: what is asked of each piece is found run by run, not item by item for each piece.
+ */
+class Pieces {
+  readonly all: readonly Interval[];
+  private readonly items: readonly SettleItem[];
+  /** By a cut point: the index of the piece that starts at it. */
+  private readonly startAt: ReadonlyMap<BizPoint, number>;
+  /** The latest event first, the items of one in the order given. */
+  private readonly latestFirst: readonly SettleItem[];
+
+  constructor(items: readonly SettleItem[]) {
+    this.items = items;
+    const points = cutPoints(items.flatMap((x) => [x.valid, ...x.reverted.map((r) => r.valid)]));
+    this.all = cut(points);
+    this.startAt = new Map(points.map((p, i) => [p, i + 1]));
+    this.latestFirst = [...items].sort((a, b) => b.event - a.event);
+  }
+
+  /** The runs of pieces `v` covers: the first of each, and the one after its last. */
+  private runs(v: IntervalSet): [number, number][] {
+    return v.map((x) => [
+      x.from === null ? 0 : (this.startAt.get(x.from) as number),
+      x.to === null ? this.all.length : (this.startAt.get(x.to) as number),
+    ]);
+  }
+
+  /** The item the field takes its state from on each piece (`givesState`). */
+  governing(f: FieldId): readonly (SettleItem | undefined)[] {
+    const out: (SettleItem | undefined)[] = this.all.map(() => undefined);
+    // By piece: itself where no item is found for it yet, else one after it to look on from.
+    const next = Array.from({ length: this.all.length + 1 }, (_, i) => i);
+    const free = (i: number): number => {
+      let at = i;
+      while (next[at] !== at) {
+        next[at] = next[next[at] as number] as number;
+        at = next[at] as number;
+      }
+      return at;
+    };
+    for (const x of this.latestFirst) {
+      if (!givesState(x, f, true)) continue;
+      const on =
+        x.reverted.length === 0
+          ? x.valid
+          : minus(x.valid, canonical(x.reverted.flatMap((r) => r.valid)));
+      for (const [from, to] of this.runs(on)) {
+        for (let i = free(from); i < to; i = free(i)) {
+          out[i] = x;
+          next[i] = i + 1;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Whether an item on a field lies over each piece, whatever its status. */
+  underField(): readonly boolean[] {
+    const fields = this.items.filter((x) => x.target !== "existence");
+    const out = this.all.map(() => false);
+    for (const [from, to] of this.runs(canonical(fields.flatMap((x) => x.valid)))) {
+      out.fill(true, from, to);
+    }
+    return out;
+  }
+}
+
+/** A state table's cells: one touching the field's last and the same runs it on. */
+class Cells {
+  readonly all: Cell[] = [];
+  /** By field, where its last cell is. */
+  private readonly lastOf = new Map<string, number>();
+
+  push(c: Cell & { valid: Interval }): void {
+    const i = this.lastOf.get(c.field);
+    const last = i === undefined ? undefined : this.all[i];
+    if (
+      i !== undefined &&
+      last?.valid !== undefined &&
+      last.valid.to === c.valid.from &&
+      valueKey(last.value) === valueKey(c.value) &&
+      last.revoked === c.revoked &&
+      last.noValue === c.noValue &&
+      JSON.stringify(last.by) === JSON.stringify(c.by)
+    ) {
+      this.all[i] = { ...last, valid: { from: last.valid.from, to: c.valid.to } };
+    } else {
+      this.lastOf.set(c.field, this.all.length);
+      this.all.push(c);
+    }
+  }
 }
 
 /**
@@ -169,16 +250,15 @@ function pushCell(cells: Cell[], c: Cell & { valid: Interval }): void {
  * entity has no value there).
  */
 function settleState(table: SettleTable, items: readonly SettleItem[]): Settled {
-  const pieces = cut(
-    cutPoints([
-      ...items.map((x) => x.valid),
-      ...items.flatMap((x) => x.reverted.map((r) => r.valid)),
-    ]),
-  );
+  const pieces = new Pieces(items);
+  const governingOf = new Map(table.fields.map((f) => [f, pieces.governing(f)]));
+  // Asked only where no field is required.
+  const gone = table.required.length > 0 ? [] : (table.gone ?? []).map((f) => pieces.governing(f));
+  const underField = pieces.underField();
   const rows: BusinessRow[] = [];
-  const cells: Cell[] = [];
-  for (const piece of pieces) {
-    const governing = new Map(table.fields.map((f) => [f, fieldItem(items, f, piece, true)]));
+  const cells = new Cells();
+  for (const [i, piece] of pieces.all.entries()) {
+    const governing = new Map(table.fields.map((f) => [f, governingOf.get(f)?.[i]]));
     const valued = (f: FieldId) => governing.get(f)?.content.kind === "value";
     // A schema switch's constant is settled as its event records it, whether or not the entity
     // exists there (09 §5.5: the stretch is built with that field only).
@@ -187,24 +267,20 @@ function settleState(table: SettleTable, items: readonly SettleItem[]): Settled 
       filled ||
       (table.required.length > 0
         ? table.required.every(valued)
-        : table.fields.some(valued) ||
-          (table.gone ?? []).some(
-            (f) => fieldItem(items, f, piece, true)?.content.kind === "value",
-          ));
+        : table.fields.some(valued) || gone.some((of) => of[i]?.content.kind === "value"));
     if (!has) {
       let revoke: SettleItem | undefined;
       for (const f of table.required.length > 0 ? table.required : table.fields) {
         const x = governing.get(f);
         if (x?.content.kind === "no_value")
-          pushCell(cells, { field: f, valid: piece, value: null, noValue: true, by: keyOf(x) });
+          cells.push({ field: f, valid: piece, value: null, noValue: true, by: keyOf(x) });
         if (x?.content.kind === "revoke" && (revoke === undefined || x.event > revoke.event))
           revoke = x;
       }
       // Only over a field item: a revoke reaching beyond everything the entity ever had leaves
       // nothing to say there (and a version cell needs a start).
-      const underRevoke = items.some((x) => x.target !== "existence" && within(piece, x.valid));
-      if (revoke !== undefined && underRevoke) {
-        pushCell(cells, {
+      if (revoke !== undefined && underField[i] === true) {
+        cells.push({
           field: "existence",
           valid: piece,
           value: null,
@@ -220,7 +296,7 @@ function settleState(table: SettleTable, items: readonly SettleItem[]): Settled 
       const value = x?.content.kind === "value" ? x.content.value : null;
       values[f] = value;
       const by = x !== undefined && x.content.kind !== "revoke" ? keyOf(x) : null;
-      pushCell(cells, { field: f, valid: piece, value, by });
+      cells.push({ field: f, valid: piece, value, by });
     }
     // A business row runs on while every field's value stays the same.
     const last = rows.at(-1);
@@ -232,7 +308,7 @@ function settleState(table: SettleTable, items: readonly SettleItem[]): Settled 
       rows[rows.length - 1] = { ...last, valid: { from: last.valid.from, to: piece.to } };
     } else rows.push({ valid: piece, revoked: false, values });
   }
-  return { rows, cells };
+  return { rows, cells: cells.all };
 }
 
 /**
@@ -263,7 +339,7 @@ function settleRow(table: SettleTable, items: readonly SettleItem[]): Settled {
   const values: Record<FieldId, FieldValue> = {};
   const cells: Cell[] = [];
   for (const f of table.fields) {
-    const x = fieldItem(items, f, WHOLE, false);
+    const x = fieldItem(items, f);
     values[f] = x?.content.kind === "value" ? x.content.value : null;
     cells.push({ field: f, value: values[f] ?? null, by: x === undefined ? null : keyOf(x) });
   }
