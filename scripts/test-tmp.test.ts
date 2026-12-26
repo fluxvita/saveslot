@@ -6,7 +6,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { processesUnder, RUN_PREFIX, staleRuns, stopProcessesUnder } from "./test-tmp.ts";
+import {
+  processesUnder,
+  RUN_PREFIX,
+  removeRun,
+  staleRuns,
+  stopProcessesUnder,
+} from "./test-tmp.ts";
 
 const dirs: string[] = [];
 const pids: number[] = [];
@@ -99,6 +105,52 @@ describe("the runs left by a killed process", () => {
     run(`${RUN_PREFIX}zero`, "0\n");
     run("another-dead", "101\n");
     expect(staleRuns(base, (pid) => pid === 102)).toEqual([join(base, `${RUN_PREFIX}dead`)]);
+  });
+});
+
+describe("removing a run's directory", () => {
+  /** A run's directory whose owner, 101, is not running. */
+  function dead(): { base: string; dir: string } {
+    const base = scratch();
+    const dir = join(base, `${RUN_PREFIX}dead`);
+    for (const d of ["t/home", "templates"]) mkdirSync(join(dir, d), { recursive: true });
+    writeFileSync(join(dir, "owner"), "101\n");
+    writeFileSync(join(dir, "t/home/file"), "");
+    return { base, dir };
+  }
+
+  it("removes all of it", () => {
+    const { base, dir } = dead();
+    removeRun(dir);
+    expect([existsSync(dir), staleRuns(base, () => false)]).toEqual([false, []]);
+  });
+
+  it("killed partway: the next run still finds it", () => {
+    const { base, dir } = dead();
+    const code = `
+      import { rmSync } from "node:fs";
+      import { removeRun } from ${JSON.stringify(join(import.meta.dirname, "test-tmp.ts"))};
+      removeRun(${JSON.stringify(dir)}, (path) => {
+        // As \`rmSync\` goes through a directory: its first entries gone, then the kill.
+        for (const x of ["owner", "t/home/file"]) rmSync(path + "/" + x, { force: true });
+        process.kill(process.pid, "SIGKILL");
+      });`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+    });
+    expect(r.signal, r.stderr).toBe("SIGKILL");
+    expect(staleRuns(base, () => false)).toEqual([dir]);
+  });
+
+  it("refused, as when a process still writes in it: the next run still finds it", () => {
+    const { base, dir } = dead();
+    expect(() =>
+      removeRun(dir, (path) => {
+        rmSync(join(path, "owner"), { force: true });
+        throw Object.assign(new Error("directory not empty"), { code: "ENOTEMPTY" });
+      }),
+    ).toThrow("directory not empty");
+    expect(staleRuns(base, () => false)).toEqual([dir]);
   });
 });
 
