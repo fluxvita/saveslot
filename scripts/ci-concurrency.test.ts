@@ -90,7 +90,7 @@ describe("on a pull request, a push's run and the one before it", () => {
     };
     for (const part of ["unit", "prop"]) {
       const standing = job(`check-${part}`);
-      expect(standing.when).toBe("always()");
+      expect(standing.when).toBe("always() && inputs.postgres_only != true");
       expect(from(standing, "    steps:\n")).toBe(
         [
           "    steps:",
@@ -114,12 +114,36 @@ describe("on a pull request, a push's run and the one before it", () => {
       ["dco", always],
       ["forbidden-terms", `${always} || github.event_name == 'push'`],
       ["secrets", `${always} || github.event_name == 'push'`],
-      ["check", ""],
+      ["check", "inputs.postgres_only != true"],
     ] as const) {
       expect(job(name).when, name).toBe(when);
       expect(job(name).text, name).not.toMatch(/^ {6}(- | {2})if:/m);
     }
     // Its steps have conditions: it passes without its test when the request does not touch it.
     expect(job("age-interop").when).toBe("");
+  });
+
+  it("a run by hand of test-postgres alone leaves out no job that reports as a required check", () => {
+    const left = "inputs.postgres_only != true";
+    const out = jobs.filter((j) => j.when.includes("postgres_only"));
+    expect(out.map((j) => j.name)).toEqual([
+      "check",
+      "check-unit-shard",
+      "check-browser",
+      "check-prop-shard",
+      "check-prop",
+      "check-unit",
+    ]);
+    for (const j of out) {
+      expect([left, `always() && ${left}`], j.name).toContain(j.when);
+      // Skipped, a job with a matrix reports under its name as written; without one, under the
+      // name itself, and a required check so skipped counts as passed on the pull request's head.
+      if (j.name !== "check-browser")
+        expect(j.text, j.name).toMatch(/^ {4}name: .*\$\{\{ matrix\./m);
+    }
+    expect(head).toMatch(/^ {6}postgres_only:\n {8}.*\n {8}type: boolean\n {8}default: false$/m);
+    expect(jobs.find((j) => j.name === "test-postgres-shard")?.when).toBe(
+      "github.event_name != 'pull_request'",
+    );
   });
 });
