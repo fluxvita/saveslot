@@ -2177,6 +2177,97 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       ),
     );
 
+  // Seed 7505 (150 samples), found while the stated days were spread out differently: a candidate
+  // taken, two deletions cancelled and one pending; the write after them was refused, the row being
+  // other than its replay (03-deletion «The authoritative definition of reverting» step 2).
+  it.runIf(isState)("a write after deletions cancelled over a taken candidate", async () => {
+    await checkSample(
+      [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: { mode: "given", value: "2026-01-01" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 20,
+          event: 21,
+          valid: {
+            from: { mode: "given", value: "2026-02-18" },
+            to: { mode: "given", value: "2026-03-14" },
+          },
+          fields: { f2: { value: "2", sources: ["S20"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          valid: {
+            from: { mode: "given", value: "2026-05-01" },
+            to: { mode: "given", value: "2026-05-25" },
+          },
+          fields: { f2: { value: "2", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 40,
+          event: 41,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-02-19" },
+            to: { mode: "given", value: "2026-05-26" },
+          },
+          fields: { f2: { value: "1", sources: ["S40"], explicit: true } },
+        },
+        {
+          kind: "resolve",
+          op: 50,
+          event: 51,
+          decision: "take_candidate",
+          candidates: [41],
+          take: 41,
+          unit: "f2",
+        },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          valid: {
+            from: { mode: "given", value: "2026-01-25" },
+            to: { mode: "given", value: "2026-05-02" },
+          },
+          fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+        },
+        {
+          kind: "write",
+          op: 70,
+          event: 71,
+          seen: 60,
+          valid: { from: { mode: "given", value: "2026-01-26" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+        },
+      ] as never,
+      [
+        { after: 1806193507, pick: 318957630, kind: "undo", flag: 6, focus: false },
+        { after: 591883104, pick: 1875564011, kind: "reject", flag: 5, focus: true },
+        { after: 1330837390, pick: 1147407799, kind: "undo", flag: 3, focus: false },
+        { after: 2146899955, pick: 1854494034, kind: "keep", flag: 2, focus: false },
+        { after: 1848145622, pick: 1499843312, kind: "undo", flag: 2, focus: false },
+      ] as never,
+      [1367917014, 673461961, 134722136],
+      1707243535,
+      [
+        { ver: 18, fields: ["f2", "f3"], value: "1", from: "2026-04-07", to: "next_change" },
+      ] as never,
+    );
+  });
   it.runIf(isState)(
     "an end a later deletion's restatement records with the cell's bounds, the cell recorded before it (fixed sample)",
     async () => {

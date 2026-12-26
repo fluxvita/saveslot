@@ -179,6 +179,7 @@ import {
   type Fallback,
   missedDeletions,
   proposalPolicies,
+  readSlots,
   readUnderAnotherTask,
   rowEvents,
   rowTable,
@@ -1571,6 +1572,10 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
 export const ROW_AS_READ_DIFFERS =
   "the row as read differs from what the source table holds for it: judging it is not implemented, and reading it again does not change that";
 
+/** The same, on a row a pending deletion an earlier version confirmed touches. */
+export const ROW_WAITS_FOR_DELETION =
+  "the target is affected by a deletion an earlier version confirmed, still in its grace period: try again after it runs, or cancel it first";
+
 /**
  * The items in effect on a row as the source table holds them and as the log gives them (`state`,
  * before the request's own operations), one key each: event, target, index, status, and on a state
@@ -1600,12 +1605,15 @@ export async function sourceAndLog(
  * A row a deletion touched, as read (`state`, before the request's own operations): its items in
  * effect (event, target, index, status, and on a state table the interval) are the ones the source
  * table holds for it, as `apply` reads them (apply/row-items.ts). They are by construction; where
- * they are not, the row is not judged: `not_implemented` (`executed_deletion_on_row` where a
- * carried-out deletion touched it), which reading the row again does not lift. What is compared is
+ * they are not, the row is not judged. With a deletion still pending on it, one an earlier version
+ * confirmed by the rules it had: `pending_deletion_target`, naming the deletions and when they are
+ * due, since once they are carried out or cancelled the row is judged as usual (03-deletion
+ * «Cancelling a deletion and the grace period»). Else `not_implemented` (`executed_deletion_on_row`
+ * where a carried-out deletion touched it), which reading the row again does not lift. What is compared is
  * that much: neither the items' content nor the "reverted" registrations, which the reading gives
  * from the same blocks `apply` stored them from.
  */
-async function heldToSource(
+export async function heldToSource(
   tx: ReadTx,
   ctx: RowContext,
   id: string,
@@ -1625,6 +1633,21 @@ async function heldToSource(
     tx,
     asWritten.map((e) => e.header.seq as number),
   );
+  const pending = executed ? undefined : (await readPendingTargets(tx)).on(ctx.table, id);
+  if (pending !== undefined) {
+    const at = (await readSlots(tx)).find((x) => x.slot === slot);
+    const table = at?.compiled.tables.find((x) => x.id === ctx.table);
+    throw new WriteError(
+      "invalid_argument",
+      ROW_WAITS_FOR_DELETION,
+      pendingDeletionTargetDetail(param, {
+        table: `${at?.name}.${table?.name}`,
+        isState: ctx.shape.kind === "state",
+        row: id,
+        blocked: pending,
+      }),
+    );
+  }
   throw new WriteError("internal", ROW_AS_READ_DIFFERS, {
     reason: "not_implemented",
     ...(executed ? { kind: "executed_deletion_on_row" } : {}),

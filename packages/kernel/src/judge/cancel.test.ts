@@ -436,14 +436,14 @@ describe("a cancellation with a write in the grace period that saw what the dele
   });
 });
 
-describe("an item's interval as written, once what gives its end is deleted, is read as the log last gave it", () => {
+describe("a take of a write that repeats the value there now lands only where a later write covers that", () => {
   // f2 and f3 one group. #10 f2=1, f3=a from 10-01; #20 revokes [11-01, 11-07) (S20); #30 writes
   // f2=2, f3=b on [11-03, 11-05); #40 (seen 0) f2=9 on [11-01, 11-03): a candidate; #50 (seen
   // #10) f2=1 from 11-01, pointing at its evidence: a candidate on [11-01, 11-07) (its end the
   // revoke's), a corroboration from 11-07. #53 takes #50. A deletes S20, then B deletes S10, then
-  // B is cancelled: as A alone, with #51's blocks as A restated them. Its candidate's end 11-07
-  // came from the revoke, which is deleted: its interval is A's restatement [11-01, 11-03), so
-  // from 11-05 #51 was a corroboration when written and the take does not land there.
+  // B is cancelled: as A alone. With the revoke gone #51 repeats #11 throughout; #31 is in effect
+  // over it on [11-03, 11-05), so the value taken is written there, and only there: 1 from 11-01
+  // on either way.
   const ops: Op[] = [
     {
       ...w(10, 0, { f2: "1", f3: "a" }, { ack: true }),
@@ -481,7 +481,7 @@ describe("an item's interval as written, once what gives its end is deleted, is 
     } as Op,
   ];
   const schema = { ...STATE, groups: [["f2", "f3"]] } as typeof STATE;
-  it("the take lands on [11-01, 11-05), as the reference evaluator gives it", () => {
+  it("the take lands on [11-03, 11-05), whatever the order, as the reference evaluator gives it", () => {
     const { table, steps } = judged(schema, ops, []);
     expect(steps).toHaveLength(ops.length);
     const records = steps.map((x) => x.judgement.record);
@@ -523,19 +523,20 @@ describe("an item's interval as written, once what gives its end is deleted, is 
       { kind: "cancel", op: 63, id: "pi_b" },
     ]).final;
     expect(at54(cB.replay.state.items)).toEqual([
-      ["applied", [{ from: d("11-01"), to: d("11-05") }]],
+      ["applied", [{ from: d("11-03"), to: d("11-05") }]],
     ]);
+    expect(at54(cB.replay.state.items)).toEqual(at54(alone.state.items));
     expect(at54(cB.replay.state.items)).toEqual(at54(ref.items));
+    expect(new Set(ref.fields["f2"]?.map((x) => x.value))).toEqual(new Set(["1"]));
   });
 });
 
-describe("an item a deletion restated as dropped: its interval is the last one given", () => {
+describe("a take of a write one of whose candidates repeats the value there now", () => {
   // #10 f2=1; #20 f2=2 on [11-01, 11-03); #30 f2=2 on [11-07, 11-09); #40 (seen #10) f2=1 on
   // [11-01, 11-09), pointing at its evidence: candidates on [11-01, 11-03) and [11-07, 11-09), a
   // corroboration between; #50 takes it. A deletes S30: the candidate on [11-07, 11-09) is the
   // same as the value now, restated as dropped. B deletes S20, then is cancelled: as A alone.
-  // The dropped block gives no interval; the last one that did is the write's own, so the take
-  // still lands on [11-01, 11-09).
+  // The take lands on what is still a candidate, [11-01, 11-03); on the rest 1 is there already.
   const ops: Op[] = [
     w(10, 0, { f2: "1" }, { ack: true }),
     w(20, 10, { f2: "2" }, { from: "11-01", to: "11-03", ack: true }),
@@ -554,7 +555,7 @@ describe("an item a deletion restated as dropped: its interval is the last one g
       take: 41,
     } as Op,
   ];
-  it("the take on [11-01, 11-09), as the reference evaluator gives it", () => {
+  it("the take on [11-01, 11-03), as the reference evaluator gives it", () => {
     const { table, steps } = judged(STATE, ops, []);
     const records = steps.map((x) => x.judgement.record);
     const kept = steps.map((x) => x.op);
@@ -571,7 +572,8 @@ describe("an item a deletion restated as dropped: its interval is the last one g
       { kind: "deletion", op: 62, id: "pi_b", sources: ["S20f2"] },
       { kind: "cancel", op: 63, id: "pi_b" },
     ]).final;
-    expect(at51(replay.state.items)).toEqual([["applied", [{ from: d("11-01"), to: d("11-09") }]]]);
+    expect(at51(replay.state.items)).toEqual([["applied", [{ from: d("11-01"), to: d("11-03") }]]]);
+    expect(new Set(ref.fields["f2"]?.map((x) => x.value))).toEqual(new Set(["1"]));
     expect(at51(replay.state.items)).toEqual(at51(ref.items));
   });
 });

@@ -1345,12 +1345,11 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     expect(b.ref).toEqual(b.kernel);
   });
 
-  it("a candidate's part a deletion extended stays in K: the take lands on it too", () => {
+  it("a write taken that a deletion turned into a repetition of the value there: the take lands where a later write covers it", () => {
     // Found by the comparison (3000 runs). #70 writes 1 from 11-03 to the next change: when
     // written it ends at 11-09 (#30's end) and is a candidate; #73 takes it. S20 and S30 deleted:
-    // #70's default end runs on past 11-09; the part beyond (the same as the value before it now,
-    // a corroboration) meets no block written, and takes the write's status there, a candidate:
-    // in K (03-deletion «The authoritative definition of reverting» step 2). The take lands on [11-03, ∞).
+    // #70 repeats #10's value but on [11-07, 11-09), where #60 wrote 9. The take lands there
+    // (03-deletion «Carried values»); on the rest 1 is there already.
     const ops: Op[] = [
       refWrite(10, 0, "10-01", null, "1", { ack: true }),
       refWrite(20, 10, "11-01", "11-05", "2", { ack: true }),
@@ -1376,11 +1375,12 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     );
     expect(b.records.at(-1)).toMatchObject({ kind: "take_candidate" });
     expect(takeItems(b.after.state, 74)).toEqual([
-      ["f2", "applied", [{ from: d("11-03"), to: null }], "value"],
+      ["f2", "applied", [{ from: d("11-07"), to: d("11-09") }], "value"],
     ]);
     expect(b.refFinal.items.filter((x) => x.event === 74).map((x) => x.valid)).toEqual([
-      [{ from: d("11-03"), to: null }],
+      [{ from: d("11-07"), to: d("11-09") }],
     ]);
+    expect(b.kernel).toEqual([[d("10-01"), "1"]]);
     expect(b.ref).toEqual(b.kernel);
   });
 
@@ -1408,10 +1408,10 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     expect(b.ref).toEqual(b.kernel);
   });
 
-  it("a candidate turned the same as the value before it stays in K: the take lands on it too", () => {
+  it("a part of the write taken the same as the value before it now: the take does not land on it", () => {
     // #40 (seen #10) writes 1 over [11-01, 11-05), a candidate (#20 and #25 wrote 2 there). S25
     // deleted: on [11-03, 11-05) #41 is the same as the value before it now, a corroboration,
-    // still in K (03-deletion «The authoritative definition of reverting» step 2); the take lands on [11-01, 11-05).
+    // which keeps its own ends (03-deletion «Carried values»): the take lands on [11-01, 11-03).
     const ops: Op[] = [
       refWrite(10, 0, "10-01", null, "1", { ack: true }),
       refWrite(20, 10, "11-01", "11-03", "2", { ack: true }),
@@ -1427,11 +1427,82 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
       ["corroborated", [{ from: d("11-03"), to: d("11-05") }]],
     ]);
     expect(takeItems(b.after.state, 51)).toEqual([
-      ["f2", "applied", [{ from: d("11-01"), to: d("11-05") }], "value"],
+      ["f2", "applied", [{ from: d("11-01"), to: d("11-03") }], "value"],
     ]);
     const refTake = b.refFinal.items.filter((x) => x.event === 51).map((x) => x.valid);
-    expect(refTake).toEqual([[{ from: d("11-01"), to: d("11-05") }]]);
+    expect(refTake).toEqual([[{ from: d("11-01"), to: d("11-03") }]]);
+    expect(b.kernel).toEqual([[d("10-01"), "1"]]);
     expect(b.ref).toEqual(b.kernel);
+  });
+
+  it("a write that said again, before the take, the value it was taken over: deleted under it, the value taken stays", () => {
+    // #40 (seen #10) writes 1 over what #20 wrote, a candidate. #45 says #20's 2 again on part of
+    // it, pointing at its evidence: a corroboration, the item stays open. #50 takes #40. S20
+    // deleted: #40 repeats #10 and #45 is a write in effect over it: the take has to write 1 there.
+    const b = sideBySide(
+      [
+        refWrite(10, 0, "10-01", null, "1", { ack: true }),
+        refWrite(20, 10, "11-01", "11-09", "2", { ack: true }),
+        refWrite(40, 10, "11-01", "11-09", "1", { explicit: true }),
+        refWrite(45, 40, "11-03", "11-05", "2", { explicit: true }),
+        takeOp(50, 41),
+      ],
+      ["S20"],
+      [contributionKey(21, "f2")],
+    );
+    expect(takeItems(b.after.state, 51)).toEqual([
+      ["f2", "applied", [{ from: d("11-03"), to: d("11-05") }], "value"],
+    ]);
+    expect(b.kernel).toEqual([[d("10-01"), "1"]]);
+    expect(b.ref).toEqual(b.kernel);
+  });
+
+  // #40 (seen #20) writes 1 by the span of the value now, the givers of whose ends are #10 and
+  // #20 (09-event-format §5.7: both ends' count): a candidate on #30's days, a corroboration on the
+  // rest, #35's and #36's days with it. S20 deleted: what told the parts apart is gone.
+  const corrected = (last: Op): Op[] => [
+    refWrite(10, 0, "10-01", null, "1", { ack: true }),
+    refWrite(20, 10, "12-01", null, "2", { ack: true }),
+    refWrite(30, 20, "11-01", "11-03", "3", { ack: true }),
+    refWrite(35, 30, "11-09", "11-11", "4", { ack: true }),
+    refWrite(36, 35, "11-09", "11-11", "1", { ack: true }),
+    {
+      kind: "write",
+      op: 40,
+      event: 41,
+      seen: 20,
+      now: d("11-05"),
+      valid: "corrected_span",
+      fields: { f2: { value: "1", sources: ["S40"], explicit: true } },
+    } as Op,
+    last,
+  ];
+  const appliedAt = (items: readonly { event: number; status: string; valid: unknown }[]) =>
+    items.filter((x) => x.event === 51 && x.status === "applied").map((x) => x.valid);
+  it.each([
+    ["S20", "take_candidate", [[{ from: d("11-01"), to: d("11-03") }]]],
+    ["S30", "take_candidate", []],
+    ["S20", "take_previous", [[{ from: d("11-01"), to: d("11-03") }]]],
+  ])("a correction by its span in a conflict, %s deleted after %s", (gone, decision, writes) => {
+    const last =
+      decision === "take_candidate"
+        ? takeOp(50, 41)
+        : ({
+            kind: "resolve",
+            op: 50,
+            event: 51,
+            decision: "take_previous",
+            candidates: [41],
+            unit: "f2",
+          } as Op);
+    const b = sideBySide(
+      corrected(last),
+      [gone],
+      [contributionKey(Number(gone.slice(1)) + 1, "f2")],
+    );
+    expect(b.ref).toEqual(b.kernel);
+    expect(appliedAt(b.after.state.items)).toEqual(writes);
+    expect(appliedAt(b.refFinal.items)).toEqual(writes);
   });
 
   // #20 writes 2; #30 and #35, both seen only #10, write 3: candidates in one item. #40 takes #30.

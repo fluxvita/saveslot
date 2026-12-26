@@ -92,6 +92,7 @@ import {
   rowInputs,
 } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
+import { heldToSource } from "../write/pipeline.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
@@ -1063,7 +1064,6 @@ export async function planDeletionOf(
             new Set(),
             inputs.keptEffective,
             undefined,
-            undefined,
             replayOthers,
           ).state
         : stateFromRecord(shape, records);
@@ -1098,7 +1098,6 @@ export async function planDeletionOf(
               new Set(),
               inputs.keptEffective,
               undefined,
-              undefined,
               replayOthers,
             ).restated,
             new Set(),
@@ -1115,7 +1114,6 @@ export async function planDeletionOf(
               baseline,
               new Set(),
               inputs.keptEffective,
-              undefined,
               undefined,
               replayOthers,
             ).restated
@@ -1190,6 +1188,9 @@ export async function planDeletionOf(
       }
       throw e;
     }
+    // Judged against the row as the pending deletions leave it: held to what is stored, which one
+    // an earlier version confirmed may have left otherwise.
+    if (inputs.pendingBefore.size > 0) await heldToSource(tx, ctx, id, events, state, "sources");
     // An item index a restatement gives that the (event, target) did not have.
     for (const r of result.replay.restated) {
       const had = result.before.items.some(
@@ -1256,7 +1257,6 @@ export async function planDeletionOf(
             then.latest,
             new Set(),
             then.keptEffective,
-            undefined,
             undefined,
             replayOthers,
           ).state;

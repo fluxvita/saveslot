@@ -119,7 +119,11 @@ export function judgeTakeCandidate(
     const same = state.piecesIn(valid).every((s) => state.token(f, s, cur) === v);
     if (same) continue;
     const giving = k.filter(
-      (x) => x.target === f && x.content.kind === "value" && sameValue(x.content.value, value),
+      (x) =>
+        x.target === f &&
+        x.content.kind === "value" &&
+        sameValue(x.content.value, value) &&
+        !isNothing(x.valid),
     );
     const carried = uniqueRefs(giving.map(refOf));
     // A shadow carried: the interval it gives rests on what cuts it, as a take_previous's

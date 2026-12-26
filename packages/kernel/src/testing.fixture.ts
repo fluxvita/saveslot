@@ -141,6 +141,7 @@ export {
   loadRow,
   proposalOwnDepsOnlyForTests,
   ROW_AS_READ_DIFFERS,
+  ROW_WAITS_FOR_DELETION,
   type WriteInput,
   writeInTx,
 } from "./write/pipeline.ts";
