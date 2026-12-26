@@ -65,6 +65,17 @@ const BUDGET = {
   time: { type: "state", granularity: "date" },
   fields: [{ name: "amount", type: "text", required: true, description: "how much" }],
 };
+/** Two required fields on a state table: a write giving only one cannot hold the entity up alone. */
+const SHARES = {
+  name: "shares",
+  kind: "base",
+  description: "who pays how much over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "amount", type: "text", required: true, description: "how much" },
+    { name: "owner", type: "text", required: true, description: "who pays" },
+  ],
+};
 const KEYED = {
   name: "imported",
   kind: "base",
@@ -243,7 +254,7 @@ beforeEach(async () => {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [LUNCH, BUDGET, KEYED, MEALS, DISHES, DUPS, PAIRS, TABS],
+      tables: [LUNCH, BUDGET, SHARES, KEYED, MEALS, DISHES, DUPS, PAIRS, TABS],
     },
   });
 }, T);
@@ -898,7 +909,7 @@ describe("a deletion previewed and confirmed", () => {
         ],
         "4000 for ten days",
       );
-      const { preview } = await previewDeletion(s.store, {
+      const { preview, binding } = await previewDeletion(s.store, {
         sources: [await sourceId("budget is 5000 from october")],
       });
       expect(preview.rows.map((r) => [r.result, r.after])).toEqual([
@@ -916,6 +927,216 @@ describe("a deletion previewed and confirmed", () => {
           },
         ],
       ]);
+      // The entity has no value before and after the 4000 any more: both stretches are listed,
+      // with their cause (04-contract-types `DeletionRowResult.gaps_opened`), in the receipt too.
+      const opened = [
+        {
+          valid: {
+            valid_from: "2026-10-01",
+            valid_to: "2026-11-10",
+            valid_to_inclusive: "2026-11-09",
+          },
+          cause: "required_field_removed",
+        },
+        { valid: { valid_from: "2026-11-20", valid_to: null }, cause: "required_field_removed" },
+      ];
+      expect(preview.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      const receipt = await confirm(binding);
+      expect(receipt.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a state entity: a revoke whose end the deletion takes away extends, and the stretch it swallows is revocation_extended",
+    async () => {
+      // amount and owner both required. 4000 from 11-20 gives the revoke from 11-05 its end; 4500
+      // from 11-20 gives only amount. Deleting the 4000's words extends the revoke for good, and
+      // from 11-20 owner has nothing in effect: no value there
+      // (03-deletion «Intervals that will go from having a value to having none»).
+      const r1 = await w(
+        [
+          {
+            intent: "insert",
+            table: "shares",
+            valid_from: "2026-10-01",
+            set: { amount: "5000", owner: "Ann" },
+          },
+        ],
+        "Ann pays 5000 from october",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      await w(
+        [
+          {
+            intent: "update",
+            table: "shares",
+            entity,
+            valid_from: "2026-11-20",
+            set: { amount: "4000" },
+          },
+        ],
+        "4000 from the 20th",
+      );
+      await w([{ intent: "revoke", table: "shares", entity, valid_from: "2026-11-05" }]);
+      await w(
+        [
+          {
+            intent: "update",
+            table: "shares",
+            entity,
+            valid_from: "2026-11-20",
+            set: { amount: "4500" },
+          },
+        ],
+        "4500 from the 20th",
+      );
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("4000 from the 20th")],
+      });
+      const opened = [
+        { valid: { valid_from: "2026-11-20", valid_to: null }, cause: "revocation_extended" },
+      ];
+      expect(preview.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      const receipt = await confirm(binding);
+      expect(receipt.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      await replaysTheSame();
+    },
+    T,
+  );
+  it(
+    "a state entity: a revoke given both ends, a write filling its hole deleted, is required_field_removed",
+    async () => {
+      // The revoke of 11-05..11-10 does not move: what goes is the write over that stretch, which
+      // gave every required field. The revoke covered the stretch before the deletion too, so it is
+      // not extended (03-deletion «Intervals that will go from having a value to having none»).
+      const r1 = await w(
+        [
+          {
+            intent: "insert",
+            table: "shares",
+            valid_from: "2026-10-01",
+            set: { amount: "5000", owner: "Ann" },
+          },
+        ],
+        "Ann pays 5000 from october",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      await w([
+        {
+          intent: "revoke",
+          table: "shares",
+          entity,
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-10",
+        },
+      ]);
+      await w(
+        [
+          {
+            intent: "update",
+            table: "shares",
+            entity,
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+            set: { amount: "4500", owner: "Ann" },
+          },
+        ],
+        "Ann pays 4500 from the 5th to the 10th",
+      );
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("Ann pays 4500 from the 5th to the 10th")],
+      });
+      const opened = [
+        {
+          valid: {
+            valid_from: "2026-11-05",
+            valid_to: "2026-11-10",
+            valid_to_inclusive: "2026-11-09",
+          },
+          cause: "required_field_removed",
+        },
+      ];
+      expect(preview.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      const receipt = await confirm(binding);
+      expect(receipt.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a state entity deleted as a whole: no gaps_opened, its outcome says it",
+    async () => {
+      await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("budget is 5000 from october")],
+      });
+      expect(preview.rows.map((r) => [r.result, "gaps_opened" in r])).toEqual([["deleted", false]]);
+      const receipt = await confirm(binding);
+      expect(receipt.rows.map((r) => [r.result, "gaps_opened" in r])).toEqual([["deleted", false]]);
+    },
+    T,
+  );
+
+  it(
+    "a state entity an earlier, confirmed deletion already changed: what goes is worked out from the row as that deletion left it",
+    async () => {
+      // 5000 from October, 4000 on 11-10..11-20, 3000 on 12-01..12-10. The 5000's words deleted
+      // and confirmed: only the 4000 and the 3000 are left. Deleting the 3000's words then opens
+      // only its own stretch; the stretches the first deletion opened are not listed again. (A
+      // row a deletion carried out has touched is refused, executed_deletion_on_row.)
+      const r1 = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      for (const [from, to, amount, words] of [
+        ["2026-11-10", "2026-11-20", "4000", "4000 for ten days"],
+        ["2026-12-01", "2026-12-10", "3000", "3000 in early december"],
+      ] as const) {
+        await w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              valid_from: from,
+              valid_to: to,
+              set: { amount },
+            },
+          ],
+          words,
+        );
+      }
+      await confirm(
+        (
+          await previewDeletion(s.store, {
+            sources: [await sourceId("budget is 5000 from october")],
+          })
+        ).binding,
+      );
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("3000 in early december")],
+      });
+      expect(preview.rows.map((r) => r.result)).toEqual(["resegmented"]);
+      const opened = [
+        {
+          valid: {
+            valid_from: "2026-12-01",
+            valid_to: "2026-12-10",
+            valid_to_inclusive: "2026-12-09",
+          },
+          cause: "required_field_removed",
+        },
+      ];
+      expect(preview.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      const receipt = await confirm(binding, "dc_second");
+      expect(receipt.rows.map((r) => r.gaps_opened)).toEqual([opened]);
+      await replaysTheSame();
     },
     T,
   );
