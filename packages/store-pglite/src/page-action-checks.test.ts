@@ -112,7 +112,7 @@ async function applied(
       first = op.op;
       if (cleared !== undefined)
         await tx.query(
-          "UPDATE log_content SET body = NULL, removed_by = $1 WHERE seq = $1 AND path = 'request'",
+          "UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, removed_by = $1 WHERE seq = $1 AND path = 'request'",
           [first + cleared] as never,
         );
       await applyEvents(
