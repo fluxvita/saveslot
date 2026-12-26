@@ -697,7 +697,7 @@ export function slotDeletionPreview(
     .map((k) => SLOT_NOT_DELETED_WORDS[k]?.() ?? [code(k, SLOT_NOT_DELETED)]);
   out.push(t`Not deleted: ${join([t`files already exported`, ...notDeleted], t`; `)}`);
   out.push(t`Consider exporting before deleting: saveslot export -o <file>`);
-  // The grace period's end as the preview gives it: the deployment sets its length.
+  // The grace period's end as the preview gives it, not computed here.
   out.push(
     o.now === true
       ? t`No grace period: executed at once after confirmation, cannot be cancelled`

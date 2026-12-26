@@ -844,7 +844,7 @@ $ saveslot slot delete ledger
 ```
 
 - 预览的各段按 data-model「整个 slot 的删除」里"预览与回执要写明的内容"渲染；"将关闭的事项"与"不会被吊销的连接实例"没有时也写"（无）"。
-- 可撤回到何时照给出的写，不按时长推算：确认屏用预览的 `grace_until`，回执用回执的 `deletion.expires_at`（宽限期由部署设定）。
+- 可撤回到何时照给出的写，不按时长推算：确认屏用预览的 `grace_until`，回执用回执的 `deletion.expires_at`。
 - **确认要输入 slot 的名字**，不接受单键 `y`，也不接受 `delete`：删掉的是整个 slot，输入名字让人确认删的是哪一个。
 - `--now`：确认屏另写一句"不留宽限期，确认后立即执行，不能撤回"。回执写"已删除并执行完毕"，或"已确认，执行稍后由到期执行完成"（契约的 `execution`）。
 - 删除只能由用户会话确认：CLI 凭连接实例令牌运行（`SAVESLOT_TOKEN`）时契约报 `insufficient_scope`，照 6.3 展示。迁移进行中报 `migration_in_progress` 时写明等迁移做完或失败再删，退出码 5。
