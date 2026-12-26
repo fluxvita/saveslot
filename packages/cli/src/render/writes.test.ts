@@ -32,6 +32,7 @@ const undone = (fields: Record<string, unknown>) =>
             },
           ],
           reverted_later: [{ seq: 5, actor: USER, fields: ["note"] }],
+          dropped_fields: ["due"],
         },
       },
     ],
@@ -47,6 +48,7 @@ describe("an undo's receipt on the command line", () => {
     expect(x).toContain("skipped amount (2026-11-01 until 2026-11-08): changed since by #4");
     expect(x).toContain('"include_later": true');
     expect(x).toContain("also undoes #5");
+    expect(x).toContain("not written back: due (dropped from the schema since)");
   });
 
   it("while it awaits confirmation, leaves the later writes to its item", () => {
