@@ -776,6 +776,7 @@ async function evaluation(
     at: c.ctx.now,
     params: r.params as ArtifactEvaluation["params"],
     sv: found.slot?.sv ?? 0,
+    ...(found.slot !== undefined ? { timezone: found.slot.timezone } : {}),
     etag,
     queries,
     ...(r.evaluated !== undefined && r.evaluated.tables.length > 0

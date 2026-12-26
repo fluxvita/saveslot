@@ -258,6 +258,12 @@ export interface ArtifactEvaluation {
   params: Record<ParamName, ResolvedParam>;
   /** The schema version of the referenced slot. */
   sv: Sv;
+  /**
+   * The time zone of the referenced slot, in which instants in the results are shown
+   * (12-artifacts/03-evaluation «Results»). Absent when the slot is not there any more, and from an
+   * older service.
+   */
+  timezone?: string;
   etag: string;
   queries: Record<QueryName, QueryOutcome>;
   /**

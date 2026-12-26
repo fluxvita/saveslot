@@ -588,6 +588,7 @@ describe("artifact.get", () => {
 
 type Evaluation = {
   rev: number;
+  timezone?: string;
   params: Record<string, unknown>;
   etag: string;
   queries: Record<string, Loose>;
@@ -601,6 +602,7 @@ describe("artifact.evaluate", () => {
     async () => {
       const e = (await artifactEvaluate(call({ artifact: A }))) as Evaluation;
       expect(e.rev).toBe(3);
+      expect(e.timezone).toBe("Asia/Shanghai");
       expect(e.params).toEqual({
         period: { kind: "date_range", preset: "this_month", from: "2026-12-01", to: "2026-12-31" },
       });
@@ -763,6 +765,7 @@ describe("artifact.evaluate", () => {
         { status: "source_removed" },
         { status: "source_removed" },
       ]);
+      expect(e).not.toHaveProperty("timezone");
       const h = (await artifactHealth(call({ artifact: R }))) as Record<string, Loose>;
       expect(h).toEqual({ health: "source_removed" });
     },

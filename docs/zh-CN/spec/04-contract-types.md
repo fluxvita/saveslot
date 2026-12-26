@@ -3240,6 +3240,7 @@ interface ArtifactEvaluation {
   at: Instant;                                    // 求值时刻
   params: Record<ParamName, ResolvedParam>;       // 实际用的参数
   sv: Sv;                                         // 引用 slot 的 schema 版本
+  timezone?: string;                              // 引用的 slot 的时区，结果里的时刻按它显示（12-artifacts/03-evaluation §5）；slot 已经不在时没有
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
   tables?: TableId[];                             // 这次求值执行成功的各条查询读到的表：分析时绑定的表 ID，外部只读表也算，去重（12-artifacts/03-evaluation §5）
