@@ -18,3 +18,10 @@ export const BUDGET_TEXT = RESULT_BUDGET_TEXT;
  * kernel already leaves parts out (a repeated deletion's receipt has `rows`, and may have `lists`).
  */
 export const SHORTENED = new WeakSet<object>();
+
+/**
+ * The lengths before the cut of the lists a cancellation's receipt was shortened by (05 §6
+ * `pending_resolve`), by list: `cancelled`'s lists carry no totals in the contract, so what cuts
+ * them keeps how long they were, for the text to count what it leaves out. Never sent.
+ */
+export const CUT_LENGTHS = new WeakMap<object, Readonly<Record<string, number>>>();
