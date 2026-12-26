@@ -1,0 +1,64 @@
+{
+  "refused": {
+    "daily": [
+      {
+        "group_key": "[\"2026-01-04\"]",
+        "total": "7",
+        "ver": "15"
+      }
+    ],
+    "release_imported": "apply stopped at this event"
+  },
+  "wrong": {
+    "daily": [
+      {
+        "group_key": "[\"2026-01-04\"]",
+        "total": "7",
+        "ver": "15"
+      },
+      {
+        "group_key": "[\"2026-01-06\"]",
+        "total": "100",
+        "ver": "25"
+      }
+    ],
+    "release_imported": [
+      {
+        "group_key": "[\"2026-01-04\"]",
+        "total": "107",
+        "ver": "15"
+      },
+      {
+        "group_key": "[\"2026-01-06\"]",
+        "total": "100",
+        "ver": "25"
+      }
+    ]
+  },
+  "pending": {
+    "daily": [
+      {
+        "group_key": "[\"2026-01-04\"]",
+        "total": "7",
+        "ver": "15"
+      },
+      {
+        "group_key": "[\"2026-01-06\"]",
+        "total": "100",
+        "ver": "25"
+      }
+    ],
+    "release_imported": [
+      {
+        "group_key": "[\"2026-01-04\"]",
+        "total": "107",
+        "ver": "15"
+      },
+      {
+        "group_key": "[\"2026-01-06\"]",
+        "total": "100",
+        "ver": "25"
+      }
+    ]
+  }
+}

@@ -18,6 +18,8 @@
 //   mapping is pending deletion, and one giving the key back once a tombstone cleared it;
 // - with no group key (the event carries none, and its `key` block was removed or the mapping
 //   cleared), the partition recomputes to no rows and `emptied` and `checksum` are not checked;
+// - in a replay, where the write rests on content a deletion confirmed later took (`deferred`), the
+//   partition is not recomputed here but at that confirmation (./derived-ahead.ts);
 // - the derived row is set to the recomputed values with `ver` = the operation, or removed when
 //   emptied; `partitions` and `derived_reads` are kept.
 //
@@ -33,6 +35,7 @@ import {
   isCanonicalDecimal,
   isDate,
   type JsonValue,
+  type PartitionId,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { type DerivedRow, derivedLayout, rowChecksum } from "../rules/index.ts";
@@ -63,6 +66,16 @@ export interface DerivedInput {
    * event may then carry the same key again, registering the mapping anew (09 §5.7).
    */
   readonly heldPending?: boolean;
+  /**
+   * In a replay: a deletion confirmed after this event took content it rests on, so the partition is
+   * recomputed at that confirmation, not here (09 §5.7, `apply`; ./derived-ahead.ts).
+   */
+  readonly deferred?: boolean;
+  /**
+   * In a replay: the event is of the confirmation that ends such a stretch, before which the
+   * partition's row is not the store's; whether it had a row to empty is not known.
+   */
+  readonly rowUnknown?: boolean;
 }
 
 const T = 'TEXT COLLATE "C"';
@@ -87,6 +100,24 @@ function cell(v: FieldValue): SqlValue {
 /** The table IDs a rule reads, once each, in ascending string order (09 §5.7 `reads`). */
 export function readsOf(t: CompiledDerivedTable): string[] {
   return [...new Set(t.rule.depends_on.map((d) => d.table))].sort();
+}
+
+/** The derived row of `partition` set to `row`, with version `ver`. */
+export function derivedSet(
+  t: CompiledDerivedTable,
+  partition: PartitionId,
+  row: DerivedRow,
+  ver: Seq,
+): Change {
+  const l = derivedLayout(t);
+  return {
+    kind: "derived_set",
+    table: l.table,
+    partition,
+    columns: l.fields.map((f) => f.column),
+    values: l.fields.map((f) => cell(row.values[f.field.id] ?? null)),
+    ver,
+  };
 }
 
 /** The changes of one `write.derived`. Pure; throws {@link ApplyError}. */
@@ -182,6 +213,20 @@ export function planDerived(
     keyBlock === undefined &&
     (input.registered === undefined ? keyRemoved : input.registered.groupKey === null);
 
+  const readsChange: Change = {
+    kind: "derived_reads",
+    rows: reads.map((base) => ({
+      derived_seq: seq,
+      base_table_id: base,
+      partition_id: partition,
+      rule_version: t.rule.version,
+      read_pos: readPos,
+    })),
+  };
+  // A key at fault stops apply all the same.
+  if (!noGroupKey && input.deferred === true && input.recomputed === undefined)
+    return [...changes, readsChange];
+
   // The partition recomputed.
   const r = input.recomputed;
   if (r === undefined) throw inconsistent(`partition ${partition} was not recomputed`);
@@ -190,7 +235,8 @@ export function planDerived(
     if (r.rows.length !== 0) throw inconsistent(`partition ${partition} has no group key but rows`);
   } else if (emptied) {
     if (r.rows.length !== 0) throw inconsistent(`partition ${partition} is not empty`);
-    if (!input.exists) throw inconsistent(`partition ${partition} has no row to empty`);
+    if (!input.exists && input.rowUnknown !== true)
+      throw inconsistent(`partition ${partition} has no row to empty`);
   } else if (r.rows.length !== 1) {
     throw inconsistent(`partition ${partition} gives ${r.rows.length} rows, not one`);
   }
@@ -215,28 +261,12 @@ export function planDerived(
 
   const l = derivedLayout(t);
   if (row === undefined) {
-    if (!noGroupKey || input.exists)
+    if (!(noGroupKey || input.rowUnknown === true) || input.exists)
       changes.push({ kind: "derived_delete", table: l.table, partition });
   } else {
-    changes.push({
-      kind: "derived_set",
-      table: l.table,
-      partition,
-      columns: l.fields.map((f) => f.column),
-      values: l.fields.map((f) => cell(row.values[f.field.id] ?? null)),
-      ver: op,
-    });
+    changes.push(derivedSet(t, partition as PartitionId, row, op));
   }
-  changes.push({
-    kind: "derived_reads",
-    rows: reads.map((base) => ({
-      derived_seq: seq,
-      base_table_id: base,
-      partition_id: partition,
-      rule_version: t.rule.version,
-      read_pos: readPos,
-    })),
-  });
+  changes.push(readsChange);
   return changes;
 }
 
