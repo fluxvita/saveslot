@@ -141,12 +141,11 @@ interface Recorded {
    */
   readonly writeTime: Map<string, (Block & { status: Status; content: ItemContent })[]>;
   /**
-   * What a write's stretches on a target rest on where they were told apart when written, part
-   * corroborating and part a change (09 §5.7 `span` `deps`): the contributions that gave its
-   * default end, or both ends of a correction's span, and those that changed the field in its
-   * interval after the version seen.
+   * The days a write's stretches on a target were told apart by when written, each with who gives
+   * it (09 §5.7 `span` `deps`): `own` the write's own words; otherwise the contributions having an
+   * end there that it rests on.
    */
-  readonly cutBy: Map<string, ReadonlySet<string>>;
+  readonly lines: Map<string, ReadonlyMap<Point, { own: boolean; by: ReadonlySet<string> }>>;
   /**
    * Every interval block each item was given, in log order: by its write, by deletion
    * confirmations (`by`: the deletion ID) and by cancellations (`by`: "cancel"); `dropped` marks
@@ -250,7 +249,7 @@ function emptyRecorded(): Recorded {
   return {
     judged: new Set(),
     writeTime: new Map(),
-    cutBy: new Map(),
+    lines: new Map(),
     history: new Map(),
     removed: new Set(),
     cancelled: new Set(),
@@ -685,17 +684,7 @@ class Replay {
     const base = this.rec.writeTime.get(key);
     if (base === undefined) return undefined;
     // By the write as it was written, never by a block a deletion gave since (the answer would
-    // follow the order of the deletions). Once a contribution its stretches were told apart by is
-    // in the deleted set, pending or carried out alike, they cannot be told apart any more: a
-    // write with a candidate among them counts as one on the whole target.
-    if (
-      base.some((b) => b.status === "candidate") &&
-      [...(this.rec.cutBy.get(key) ?? [])].some((k) => {
-        const at = k.indexOf("/");
-        return this.deletedItem(Number(k.slice(0, at)), k.slice(at + 1) as Target);
-      })
-    )
-      return "candidate";
+    // follow the order of the deletions).
     const hit = base.filter((b) => !isEmpty(intersect(b.valid, valid)));
     const pool = hit.length > 0 ? hit : base;
     if (pool.some((b) => b.status === "candidate")) return "candidate";
@@ -1423,8 +1412,8 @@ class Replay {
       };
       const eq = normalize(segs.filter((s) => visFor(s, cur) === v));
       const changed = subtract(res.valid, eq);
-      if (!this.rec.judged.has(n) && !isEmpty(changed))
-        this.rec.cutBy.set(key, this.cutBy(f, o.valid === "corrected_span", res, seen, cur));
+      if (!this.rec.judged.has(n))
+        this.rec.lines.set(key, this.linesOf(o, f, [eq, changed], res, seen, cur));
       if (isEmpty(changed) || !res.defaultEnd) {
         corroborate(eq, res.explicitEnds, out);
         for (const piece of pieces(changed)) {
@@ -1467,44 +1456,89 @@ class Replay {
     this.ordinary(o, f, input, res.valid, res.defaultEnd, res.from, true, seen, cur, out);
   }
 
-  /** See `Recorded.cutBy`: field `f`, the interval `res` the write resolved to. */
-  cutBy(
+  /** See `Recorded.lines`: `parts`, the stretches write `o` was split into on field `f`. */
+  linesOf(
+    o: WriteOp,
     f: FieldId,
-    correctedSpan: boolean,
-    res: { readonly valid: IvSet; readonly defaultEnd: boolean },
+    parts: readonly IvSet[],
+    res: { readonly from: Point | null; readonly explicitEnds: readonly Point[] },
     seen: number,
     cur: number,
-  ): ReadonlySet<string> {
-    const on = (x: Item) => x.target === f || x.target === "existence";
-    const out = this.items.filter(
-      (x) =>
-        x.op > seen &&
-        x.op <= cur &&
-        x.status === "applied" &&
-        on(x) &&
-        !isEmpty(intersect(x.valid, res.valid)),
-    );
-    const resolved = [
-      ...(correctedSpan ? [res.valid[0]?.from ?? null] : []),
-      ...(correctedSpan || res.defaultEnd ? [res.valid.at(-1)?.to ?? null] : []),
-    ];
-    for (const end of resolved) {
-      if (end === null) continue;
+  ): Map<Point, { own: boolean; by: Set<string> }> {
+    const segs = this.segments();
+    const out = new Map<Point, { own: boolean; by: Set<string> }>();
+    for (const p of new Set(parts.flat().flatMap((x) => [x.from, x.to]))) {
+      if (p === null) continue;
       // Where the entity begins or stops having a value, the fields that decide that give the end
       // too (05-time «State of a state table: per field, per instant»).
-      const segs = this.segments();
       const none = (s: Iv | undefined) => s === undefined || this.vis(f, s, seen) === NO_VALUE;
-      const edge = none(segs.find((s) => s.to === end)) !== none(segs.find((s) => s.from === end));
+      const edge = none(segs.find((x) => x.to === p)) !== none(segs.find((x) => x.from === p));
       const { required } = this.schema;
-      const decides = (x: Item) =>
-        edge && (required.length === 0 || required.includes(x.target as FieldId));
-      out.push(
-        ...this.items.filter(
-          (x) => x.op <= seen && effective(x.status) && endsAt(x, end) && (on(x) || decides(x)),
+      const by = this.items.filter(
+        (x) =>
+          x.op <= cur &&
+          x.event !== o.event &&
+          effective(x.status) &&
+          endsAt(x, p) &&
+          (x.target === f ||
+            x.target === "existence" ||
+            (edge && (required.length === 0 || required.includes(x.target as FieldId)))),
+      );
+      out.set(p, {
+        own: o.valid !== "corrected_span" && (res.from === p || res.explicitEnds.includes(p)),
+        by: new Set(by.map((x) => etKey(x.event, x.target))),
+      });
+    }
+    return out;
+  }
+
+  /** Whether day `p` of contribution `key` is still given by someone who stands. */
+  given(key: string, p: Point): boolean {
+    const line = this.rec.lines.get(key)?.get(p);
+    // Not told apart by the evaluation: an item's own start or end.
+    if (line === undefined || line.own) return true;
+    return [...line.by].some((k) => {
+      const at = k.indexOf("/");
+      return (
+        !this.deletedItem(Number(k.slice(0, at)), k.slice(at + 1) as Target) && this.given(k, p)
+      );
+    });
+  }
+
+  /**
+   * Where write (event, target) only repeated the value when written, so that the decision of its
+   * conflict decided nothing there (03-deletion «Carried values»): what of it was no candidate
+   * then, less what a line nobody gives any more joins to a candidate, up to the nearest line still
+   * given. Nothing where it had no candidate when written.
+   */
+  repeatedOnly(event: Seq, target: Target): IvSet {
+    const key = etKey(event, target);
+    const base = this.rec.writeTime.get(key) ?? [];
+    let taken = union(...base.filter((b) => b.status === "candidate").map((b) => b.valid));
+    if (isEmpty(taken)) return [];
+    // What it did not reach then too: a line nobody gives any more lets it run on there, and it is
+    // there as it is on this side of the line.
+    const beyond = pieces(subtract([ALL], union(...base.map((b) => b.valid))));
+    let rest = [
+      ...base.filter((b) => b.status !== "candidate").flatMap((b) => pieces(b.valid)),
+      ...beyond,
+    ];
+    const joins = (x: IvSet, y: IvSet) =>
+      [...x].some((a) =>
+        [...y].some(
+          (b) =>
+            (a.to !== null && a.to === b.from && !this.given(key, a.to)) ||
+            (b.to !== null && b.to === a.from && !this.given(key, b.to)),
         ),
       );
+    // One joined may join the next.
+    for (;;) {
+      const next = rest.filter((x) => joins(x, taken));
+      if (next.length === 0) break;
+      rest = rest.filter((x) => !next.includes(x));
+      taken = union(taken, ...next);
     }
-    return new Set(out.map((x) => etKey(x.event, x.target)));
+    return union(...rest);
   }
 
   ordinary(
@@ -1852,22 +1886,37 @@ class Replay {
     const pool = [...this.items, ...this.shadows];
     const recorded = this.rec.decidedItems.get(at) ?? this.decidedItems.get(at);
     if (recorded !== undefined) {
-      const mine = pool.filter((x) => recorded.has(etKey(x.event, x.target)));
-      if (!taking) return mine.filter(stillCandidate);
-      // A take again: where a write it took only repeats the value there, nothing is taken, the
-      // corroboration says it and keeps its ends; but on what was written over it since, the
-      // value taken has to be written.
+      const mine = pool.filter(
+        (x) =>
+          recorded.has(etKey(x.event, x.target)) &&
+          (x.status === "candidate" || (x.status === "corroborated" && x.putBack === undefined)),
+      );
       return mine.flatMap((x) => {
-        if (x.status === "candidate") return [x];
-        if (x.status !== "corroborated" || x.putBack !== undefined) return [];
-        const since = this.items.filter(
-          (y) =>
-            y.status === "applied" &&
-            y.op > x.op &&
-            y.op < at &&
-            (y.target === x.target || y.target === "existence"),
+        const only = this.repeatedOnly(x.event, x.target);
+        if (!taking) {
+          const valid = subtract(x.valid, only);
+          return isEmpty(valid) ? [] : [{ ...x, valid }];
+        }
+        // A take again. Where a write it took only repeats the value there, nothing is taken, the
+        // corroboration says it and keeps its ends; but on what was written over it since, the
+        // value taken has to be written. What it only repeated when written stays with what was
+        // written there since.
+        const since = union(
+          ...this.items
+            .filter(
+              (y) =>
+                y.status === "applied" &&
+                y.op > x.op &&
+                y.op < at &&
+                (y.target === x.target || y.target === "existence"),
+            )
+            .map((y) => intersect(y.valid, x.valid)),
         );
-        return [{ ...x, valid: union(...since.map((y) => intersect(y.valid, x.valid))) }];
+        const valid =
+          x.status === "candidate"
+            ? subtract(x.valid, intersect(only, since))
+            : subtract(since, only);
+        return [{ ...x, valid }];
       });
     }
     // Judged now: the item's candidates as they are, recorded for every replay. A candidate put
