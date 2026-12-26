@@ -130,6 +130,7 @@ export const VOCABULARY = {
     { path: "ctx", kind: "meta", shape: "WriteCtx", always: true },
     ...REQUEST_ID_BLOCKS,
     { path: "request", kind: "meta", shape: "WriteRequest", always: true },
+    { path: "origin", kind: "meta", shape: "WriteOrigin" },
     { path: "ops/<n>/target", kind: "meta", shape: "OpTarget" },
     { path: "ops/<n>/set/<field>", kind: "data", shape: "RawValue" },
     { path: "ops/<n>/noop", kind: "meta", shape: "FieldIdList" },

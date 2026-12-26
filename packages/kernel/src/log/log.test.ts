@@ -229,8 +229,8 @@ describe("building an operation", () => {
       refuse(tail, genesis());
     });
     it("a format version its type does not have (09 §1.6, FORMAT_VERSIONS)", () => {
-      // write.head has only version 1; slot.policy_set has 1 to 4, not 5.
-      refuse(tail, { ...w, events: [{ ...head, v: 2 }, source, base] });
+      // write.head has versions 1 and 2; slot.policy_set has 1 to 4, not 5.
+      refuse(tail, { ...w, events: [{ ...head, v: 3 }, source, base] });
       const policy = {
         policy_version: 2,
         effective_value_rule: "keep_current",

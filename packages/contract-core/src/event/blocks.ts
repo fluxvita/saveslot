@@ -447,14 +447,15 @@ interface SourceTargetBase {
 
 /**
  * `source.recorded` `target` (meta). `op_index` exists only on a `write`'s `api_call` source;
- * a `resolve`'s `api_call` has none.
+ * a `resolve`'s `api_call` has none. A `page_action` always has it.
  */
 export type SourceTarget =
   | (SourceTargetBase & {
       readonly kind: "user_message" | "agent_note" | "tool_result" | "file_ref";
       readonly op_index?: never;
     })
-  | (SourceTargetBase & { readonly kind: "api_call"; readonly op_index?: Index });
+  | (SourceTargetBase & { readonly kind: "api_call"; readonly op_index?: Index })
+  | (SourceTargetBase & { readonly kind: "page_action"; readonly op_index: Index });
 
 /** `source.recorded` `text` (data): `user_message`, `agent_note`, `tool_result`. */
 export interface SourceTextBlock {
@@ -488,6 +489,14 @@ export interface WriteRequestBlock {
   readonly sv_basis: SvBasis;
   /** All ops of the request, including those that did not enter any event. */
   readonly op_count: number;
+}
+
+/** `write.head` `origin` (meta): the page of an Artifact the write was made on. */
+export interface WriteOriginBlock {
+  /** `ar_…` (§1.4). */
+  readonly artifact: string;
+  /** The revision of the Artifact, from 1. */
+  readonly rev: number;
 }
 
 /** `ops/<i>/target` (meta). */
@@ -1216,6 +1225,7 @@ export interface BlockShapes {
   SourceRequest: SourceRequestBlock;
   StatedAt: StatedAtBlock;
   WriteRequest: WriteRequestBlock;
+  WriteOrigin: WriteOriginBlock;
   OpTarget: OpTargetBlock;
   RawValue: RawValueBlock;
   FieldIdList: FieldIdListBlock;

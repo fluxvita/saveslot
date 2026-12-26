@@ -183,6 +183,23 @@ const SAMPLES: Record<string, Sample> = {
       stated_at: { at: AT },
     },
   },
+  "write.head (on a page)": {
+    header: { ...head("write.head", 25), v: 2 },
+    blocks: {
+      ctx: { ...ctx, literal_checker: "literal@1" },
+      request: { sv: 1, sv_basis: "explicit", op_count: 1 },
+      origin: { artifact: `ar_${"5".repeat(16)}`, rev: 12 },
+      "ops/0/target": { table: "t1", row: ROW, intent: "insert", created: true },
+      "ops/0/set/f3": { value: "32.50", unit: "CNY" },
+    },
+  },
+  "source.recorded (page action)": {
+    header: { ...member("source.recorded", 26), v: 2 },
+    blocks: {
+      target: { source_id: SOURCE, kind: "page_action", level: "user_stated", op_index: 0 },
+      request: { intent: "update", table: "body", row: ROW, ver: "21", set: { weight: "72.4" } },
+    },
+  },
   "source.recorded (file)": {
     header: member("source.recorded", 26),
     blocks: {
@@ -654,6 +671,67 @@ function patched(name: string, path: string, patch: Record<string, unknown>): Sa
 }
 const BAD_ID = "x_1";
 
+describe("parseEvent: a write made on a page (§5.6, §5.7)", () => {
+  const HEAD = "write.head (on a page)";
+  const SRC = "source.recorded (page action)";
+  const at = (s: Sample, v: number): Sample => ({ ...s, header: { ...s.header, v } });
+  const without = (s: Sample, path: string): Sample => {
+    const { [path]: _, ...blocks } = s.blocks;
+    return { ...s, blocks };
+  };
+
+  it("is at v = 2 exactly: with an origin, or of the kind page_action", () => {
+    expect(issues(parse(at(S(HEAD), 1)))).toEqual(["header.v: 2 exactly with an origin"]);
+    expect(issues(parse(without(S(HEAD), "origin")))).toEqual([
+      "header.v: 2 exactly with an origin",
+    ]);
+    expect(issues(parse(at(S(SRC), 1)))).toEqual(["header.v: 2 exactly with kind page_action"]);
+    expect(issues(parse(at(S("source.recorded"), 2)))).toEqual([
+      "header.v: 2 exactly with kind page_action",
+    ]);
+  });
+
+  it("has an op_index, and a request and no text", () => {
+    expect(issues(parse(patched(SRC, "target", { op_index: undefined })))).toContain(
+      "target: op_index required on page_action",
+    );
+    const text = withBlock(without(S(SRC), "request"), "text", { text: "72.4" });
+    expect(issues(parse(text))).toContain("text: kind");
+  });
+
+  it.each([
+    [{ entity_key: "k" }, "request: unknown key entity_key"],
+    [{ external_key: { id: "1" } }, "request: unknown key external_key"],
+    [{ intent: "revoke" }, "request: intent"],
+    [{ intent: "undo" }, "request: intent"],
+    [{ table: "" }, "request: table"],
+    [{ row: ENTITY }, "request: row"],
+    [{ entity: ENTITY }, "request: not both row and entity"],
+    [{ ver: 21 }, "request: ver"],
+    [{ set: {} }, "request: no field in set or noop"],
+    [{ set: undefined }, "request: no field in set or noop"],
+    [{ noop: [] }, "request: noop"],
+    [{ noop: ["date", "date"] }, "request: noop"],
+    [{ noop: ["weight"] }, "request: noop"],
+  ])("its request: %j is refused", (patch, issue) => {
+    expect(issues(parse(patched(SRC, "request", patch)))).toContain(issue);
+  });
+
+  it("its request may name unchanged fields, with none changed", () => {
+    expect(parse(patched(SRC, "request", { set: undefined, noop: ["weight"] })).ok).toBe(true);
+    expect(parse(patched(SRC, "request", { noop: ["date"] })).ok).toBe(true);
+  });
+
+  it.each([
+    [{ artifact: SOURCE }, "origin: artifact"],
+    [{ rev: 0 }, "origin: rev"],
+    [{ rev: 1.5 }, "origin: rev"],
+    [{ block: "b" }, "origin: unknown key block"],
+  ])("its origin: %j is refused", (patch, issue) => {
+    expect(issues(parse(patched(HEAD, "origin", patch)))).toContain(issue);
+  });
+});
+
 describe("parseEvent: a write's blocks, value by value", () => {
   // [sample, block, patch, the issue it must report]
   const cases: [string, string, Record<string, unknown>, string][] = [
@@ -907,7 +985,12 @@ describe("parseEvent: a write's blocks, value by value", () => {
       "revert: unknown key skipped",
     ],
     ["write.base", "revert", { before_op: undefined }, "revert: missing key before_op"],
-    ["source.recorded (file)", "target", { op_index: 0 }, "target: op_index only on api_call"],
+    [
+      "source.recorded (file)",
+      "target",
+      { op_index: 0 },
+      "target: op_index only on api_call or page_action",
+    ],
     // more shapes
     ["write.base", "ack/0", { no_value: true }, "ack/0: exactly one of value and no_value"],
     ["write.base", "ack/1", { no_value: undefined }, "ack/1: exactly one of value and no_value"],
