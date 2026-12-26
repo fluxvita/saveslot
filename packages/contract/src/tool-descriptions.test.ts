@@ -21,6 +21,7 @@ const TOOL = new RegExp(
 
 /** The descriptions where a tool and its command are written differently, and only these. */
 const VOICED: ReadonlySet<ToolName> = new Set([
+  "pending_resolve",
   "artifact_blocks",
   "artifact_get",
   "artifact_delete",
@@ -82,6 +83,17 @@ describe("the tools' descriptions", () => {
       }[])
         expect(v.names, t).not.toBe(v.commands);
     }
+  });
+
+  it("pending_resolve cancels a deletion; the command says which one does", () => {
+    const d = TOOL_DESCRIPTIONS.pending_resolve as Description;
+    const names = composeDescription(d, ALL, "names");
+    expect(names).toContain("schema changes saveslot.schema, deletions saveslot.delete; others");
+    expect(names).toContain("`cancel` restores what a deletion removed.");
+    const commands = composeDescription(d, ALL, "commands");
+    expect(commands).toContain("schema changes saveslot.schema; others");
+    expect(commands).toContain("A deletion is cancelled with saveslot deletion cancel instead");
+    expect(commands).not.toContain("saveslot.delete");
   });
 
   it("no tool written by hand: every one a reference, so that the CLI writes it as its command", () => {

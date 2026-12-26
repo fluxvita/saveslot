@@ -443,7 +443,7 @@
   {
     "name": "pending_list",
     "title": "See what is waiting for this user's decision",
-    "description": "Lists the items waiting for the user's decision.\nUse for: a receipt or read names an item, or the user asks what waits for them. Not for: one item's detail → pending_show.\nEffect: Read-only.\nReturns: conflicts, writes awaiting confirmation, flagged records, schema changes; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
+    "description": "Lists the items waiting for the user's decision.\nUse for: a receipt or read names an item, or the user asks what waits for them. Not for: one item's detail → pending_show.\nEffect: Read-only.\nReturns: conflicts, writes awaiting confirmation, flagged records, schema changes, deletions that can still be cancelled; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
