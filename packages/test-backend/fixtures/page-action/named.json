@@ -1,0 +1,110 @@
+{
+  "before": {
+    "op": 7,
+    "row": "r_T5FXR3NS3BVRAHGBENRYSPK2DS"
+  },
+  "weight": {
+    "op": 10,
+    "row": "r_4JSQBKER86E5N6APZDT7GTTW5M"
+  },
+  "fives": {
+    "op": 14,
+    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+  },
+  "noted": {
+    "op": 18,
+    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+  },
+  "fixed": {
+    "op": 21,
+    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+  },
+  "cleared": {
+    "op": 24,
+    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+  },
+  "two ops": {
+    "op": 27,
+    "row": "r_CSG24BZFG1VWRWGSV3JDVV5EG9"
+  },
+  "pressed": {
+    "op": 32,
+    "row": "r_CVS5DWA45HB6VQTNXCTFVQ88FE"
+  },
+  "unchanged": {
+    "op": 35,
+    "row": "r_CVS5DWA45HB6VQTNXCTFVQ88FE"
+  },
+  "half changed": {
+    "op": 37,
+    "row": "r_CVS5DWA45HB6VQTNXCTFVQ88FE"
+  },
+  "plan": {
+    "op": 40,
+    "row": "e_8RGYEZY044CF6HKY0R2QQ089SA"
+  },
+  "plan later": {
+    "op": 43,
+    "row": "e_8RGYEZY044CF6HKY0R2QQ089SA"
+  },
+  "plan on the page": {
+    "op": 46,
+    "row": "e_8RGYEZY044CF6HKY0R2QQ089SA"
+  },
+  "steady": {
+    "op": 50,
+    "row": "e_F6RBXHXF2EGNF6RS9YY3NDYYN6"
+  },
+  "steady until today": {
+    "op": 53,
+    "row": "e_F6RBXHXF2EGNF6RS9YY3NDYYN6"
+  },
+  "awaiting": {
+    "op": 56,
+    "row": "e_F6RBXHXF2EGNF6RS9YY3NDYYN6"
+  },
+  "contested": {
+    "op": 61,
+    "row": "r_ZS41N9G6CB8QXBNB7HZJWE2WYT"
+  },
+  "contested since": {
+    "op": 64,
+    "row": "r_ZS41N9G6CB8QXBNB7HZJWE2WYT"
+  },
+  "candidate": {
+    "op": 67,
+    "row": "r_ZS41N9G6CB8QXBNB7HZJWE2WYT"
+  },
+  "written back": {
+    "op": 71,
+    "row": "r_VWNWBYG6C7VBYDFVQDQ4T4N2Z7"
+  },
+  "changed after": {
+    "op": 75,
+    "row": "r_VWNWBYG6C7VBYDFVQDQ4T4N2Z7"
+  },
+  "undone": {
+    "op": 78,
+    "row": "r_VWNWBYG6C7VBYDFVQDQ4T4N2Z7"
+  },
+  "corroborated": {
+    "op": 81,
+    "row": "r_F11XMQWKTHTHFTW5SPTNA3DQE6"
+  },
+  "to change": {
+    "op": 88,
+    "row": "r_HMR8Q94DK1X6ZR5B2D9HZJS3HJ"
+  },
+  "to undo": {
+    "op": 91,
+    "row": "r_HMR8Q94DK1X6ZR5B2D9HZJS3HJ"
+  },
+  "undone on the page": {
+    "op": 94,
+    "row": "r_HMR8Q94DK1X6ZR5B2D9HZJS3HJ"
+  },
+  "after": {
+    "op": 97,
+    "row": "r_50NPNVK3X9D2A8K4AH50EZF97Q"
+  }
+}
