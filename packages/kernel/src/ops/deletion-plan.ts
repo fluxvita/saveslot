@@ -1388,7 +1388,7 @@ export interface PreviewRow {
    * State tables: the stretches that had a value before the deletion and have none after, with
    * why (04-contract-types §4.7 `DeletionRowResult.gaps_opened`).
    */
-  readonly gaps_opened?: readonly (Interval & { readonly cause: GapCause })[];
+  readonly gaps_opened?: readonly { readonly valid: Interval; readonly cause: GapCause }[];
   /** Each required field: the writes (their `write.base` seq) still giving it. */
   readonly basis?: Readonly<Record<string, readonly Seq[]>>;
 }
@@ -1506,7 +1506,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       }
       after = { spans };
       const gaps = gapsOpened(r.result.before, state).map((g) => ({
-        ...intervalOut({ from: g.from, to: g.to }, byDate),
+        valid: intervalOut({ from: g.from, to: g.to }, byDate),
         cause: g.cause,
       }));
       if (gaps.length > 0) {

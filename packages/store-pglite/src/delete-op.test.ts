@@ -931,12 +931,14 @@ describe("a deletion previewed and confirmed", () => {
       // with their cause (04-contract-types `DeletionRowResult.gaps_opened`), in the receipt too.
       const opened = [
         {
-          valid_from: "2026-10-01",
-          valid_to: "2026-11-10",
-          valid_to_inclusive: "2026-11-09",
+          valid: {
+            valid_from: "2026-10-01",
+            valid_to: "2026-11-10",
+            valid_to_inclusive: "2026-11-09",
+          },
           cause: "required_field_removed",
         },
-        { valid_from: "2026-11-20", valid_to: null, cause: "required_field_removed" },
+        { valid: { valid_from: "2026-11-20", valid_to: null }, cause: "required_field_removed" },
       ];
       expect(preview.rows.map((r) => r.gaps_opened)).toEqual([opened]);
       const receipt = await confirm(binding);
@@ -950,7 +952,8 @@ describe("a deletion previewed and confirmed", () => {
     async () => {
       // amount and owner both required. 4000 from 11-20 gives the revoke from 11-05 its end; 4500
       // from 11-20 gives only amount. Deleting the 4000's words extends the revoke for good, and
-      // from 11-20 owner has nothing in effect: no value there (03-deletion «gaps_opened»).
+      // from 11-20 owner has nothing in effect: no value there
+      // (03-deletion «Intervals that will go from having a value to having none»).
       const r1 = await w(
         [
           {
@@ -991,7 +994,9 @@ describe("a deletion previewed and confirmed", () => {
       const { preview, binding } = await previewDeletion(s.store, {
         sources: [await sourceId("4000 from the 20th")],
       });
-      const opened = [{ valid_from: "2026-11-20", valid_to: null, cause: "revocation_extended" }];
+      const opened = [
+        { valid: { valid_from: "2026-11-20", valid_to: null }, cause: "revocation_extended" },
+      ];
       expect(preview.rows.map((r) => r.gaps_opened)).toEqual([opened]);
       const receipt = await confirm(binding);
       expect(receipt.rows.map((r) => r.gaps_opened)).toEqual([opened]);
