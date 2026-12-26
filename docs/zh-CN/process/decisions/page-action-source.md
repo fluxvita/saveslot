@@ -113,9 +113,11 @@
 | `page_action` 所在的操作，头事件不是 `write.head`（如 `item.resolved`），或是而没有 `origin` | 不合法 |
 | `op_index` 不小于 `op_count`，或指向没进事件的 op | 不合法 |
 | 同一个 op 有两段级别相同，或多于两段 | 不合法 |
-| 两段的次序不是先本人、后预设 | 不合法 |
+| 各段的次序不对：不按 op 在请求里的先后，或同一个 op 里不是先本人、后预设 | 不合法 |
 | 同一个字段在一个 op 的两段里都有（`set` 与 `noop` 合起来看） | 不合法 |
 | 同一个 op 既有 `page_action` 又有 `api_call` | 不合法 |
+| 同一次操作里既有 `page_action` 又有调用方带的证据（`user_message`、`agent_note`、`tool_result`、`file_ref`） | 不合法：页面的写入不带证据 |
+| `page_action` 用在撤回（`undo`）或撤销（`revoke`）的 op 上 | 不合法：它们不带值，存 `api_call` |
 | 有 `origin` 而没有 `page_action` | 收：页面上的撤销就是这样 |
 | 段里的字段与 `write.head` 里这个 op 的字段对不上 | 不查，`api_call` 现在也不查 |
 | Artifact 或它的修订不存在；字段归哪一段与 Spec 不符 | 不查，日志里没有依据 |
