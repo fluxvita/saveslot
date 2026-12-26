@@ -1,0 +1,5 @@
+---
+"@fluxvita/saveslot-kernel": patch
+---
+
+Undoing the write that created a row or entity is now refused, with the hint to revoke it instead, after a schema change that filled a required field with a constant or dropped the only field that write gave. Until now such an undo went through and left the row with the fields that write gave empty, or, sent with a `ver`, failed with `internal`; and the first later write that gave every field was taken for the creation and could not be undone. If a row was emptied this way, undo that undo (`revert: { undo: <its seq> }`): its values come back.
