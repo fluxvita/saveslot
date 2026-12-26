@@ -31,10 +31,23 @@ interface Written {
  * while the write itself gave it, or one of the contributions it came from, not deleted, does
  * (followed through `deps`). Nothing for a target with no candidate as written.
  */
+export interface Repeated {
+  (event: number, target: Target): IntervalSet;
+  /**
+   * The contributions standing that state day `p` where a stretch of (event, target) was cut when
+   * written, as its record names them: what a decision that stops there rests on (09 §3.5).
+   */
+  statedAt(
+    event: number,
+    target: Target,
+    p: BizPoint,
+  ): readonly { readonly event: number; readonly target: Target }[];
+}
+
 export function repeatedWhenWritten(
   records: readonly OpRecord[],
   deleted: ReadonlySet<string>,
-): (event: number, target: Target) => IntervalSet {
+): Repeated {
   const written = new Map<string, Written>();
   for (const op of records)
     for (const item of "items" in op ? op.items : [])
@@ -60,10 +73,10 @@ export function repeatedWhenWritten(
     // None of what it rests on has the day as an end: told only while all of that stands.
     return found === "unknown" && item.deps.some(gone) ? "deleted" : found;
   };
-  return (event, target) => {
-    const own = [...written.values()].filter(
-      (x) => x.op.event === event && x.item.target === target,
-    );
+  const itemsOf = (event: number, target: Target) =>
+    [...written.values()].filter((x) => x.op.event === event && x.item.target === target);
+  const repeated = (event: number, target: Target): IntervalSet => {
+    const own = itemsOf(event, target);
     const candidate = canonical(
       own.filter((x) => x.item.status === "candidate").flatMap((x) => x.item.valid),
     );
@@ -80,4 +93,20 @@ export function repeatedWhenWritten(
       if (lost[i] === true && reached[i + 1]) reached[i] = true;
     return canonical(cells.filter((_, i) => reached[i] !== true));
   };
+  return Object.assign(repeated, {
+    statedAt: (event: number, target: Target, p: BizPoint) =>
+      itemsOf(event, target)
+        .filter((x) => bounds(x.item.valid, p))
+        .flatMap((x) => x.item.deps)
+        .filter((d) => {
+          const from = written.get(`${d.event}/${d.target}/${d.k}`);
+          return (
+            !gone(d) &&
+            from !== undefined &&
+            from.op.event < event &&
+            bounds(from.item.valid, p) &&
+            statedBy(from, p) === "standing"
+          );
+        }),
+  });
 }

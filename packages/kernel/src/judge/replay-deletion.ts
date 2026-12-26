@@ -37,7 +37,7 @@
 // effect (`revoke_awaiting_now_effective`).
 
 import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
-import { canonical, type IntervalSet, isNothing, meet, minus } from "../time/index.ts";
+import { bounds, canonical, type IntervalSet, isNothing, meet, minus } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
 import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
@@ -60,11 +60,11 @@ import {
   type WriteRecord,
 } from "./model.ts";
 import { removedByRecord, writersOf } from "./others.ts";
-import { repeatedWhenWritten } from "./repeated.ts";
+import { type Repeated, repeatedWhenWritten } from "./repeated.ts";
 import { givenByRecords, type LatestGiven, renumber, restatements } from "./restate.ts";
 import { ALL_TIME, type Outcome, outcomeOf, type RowResult, rowResult } from "./results.ts";
 import { judgeRevertOf } from "./revert.ts";
-import { type Item, RowState } from "./state.ts";
+import { type Item, RowState, refOf } from "./state.ts";
 import { judgeTakeCandidate } from "./take.ts";
 import { judgeRevoke, judgeWrite, type ReplayOptions, type Shadow } from "./write.ts";
 
@@ -203,7 +203,7 @@ function revertAgain(
   r: RevertRecord,
   deleted: (event: number, target: Target) => boolean,
   decided: boolean,
-  repeated: (event: number, target: Target) => IntervalSet,
+  repeated: Repeated,
   shadows: readonly Shadow[],
   records: readonly OpRecord[],
   latest: LatestGiven,
@@ -302,7 +302,7 @@ function kOf(
   state: RowState,
   r: RevertRecord | TakeCandidateRecord,
   deleted: (event: number, target: Target) => boolean,
-  repeated: (event: number, target: Target) => IntervalSet,
+  repeated: Repeated,
   shadows: readonly Shadow[],
   records: readonly OpRecord[],
   latest: LatestGiven,
@@ -314,11 +314,27 @@ function kOf(
     const since = coveredSinceWritten(state, x, r.op);
     return x.status === "corroborated" ? minus(since, only) : minus(x.valid, meet(only, since));
   };
+  /** `x` on `valid`, with who states each day it now begins or ends at that is no end of its own. */
+  const cutTo = (x: Item, valid: IntervalSet): Item => {
+    const cuts = valid
+      .flatMap((v) => [v.from, v.to])
+      .filter((p) => p !== null && !bounds(x.valid, p))
+      .flatMap((p) => {
+        const at = p as NonNullable<typeof p>;
+        const by = repeated.statedAt(x.event, x.target, at);
+        const items = state.items.filter(
+          (y) =>
+            by.some((d) => d.event === y.event && d.target === y.target) && bounds(y.valid, at),
+        );
+        return items.length > 0 ? [{ at, by: items.map(refOf) }] : [];
+      });
+    return { ...x, valid, ...(cuts.length > 0 ? { cuts } : {}) };
+  };
   const k: Item[] = state.items.flatMap((x) => {
     if (!recorded.has(contributionKey(x.event, x.target))) return [];
     if (x.status !== "candidate" && x.status !== "corroborated") return [];
     const valid = counts(x);
-    return r.kind === "take_candidate" || !isNothing(valid) ? [{ ...x, valid }] : [];
+    return r.kind === "take_candidate" || !isNothing(valid) ? [cutTo(x, valid)] : [];
   });
   /** Those with an item in the replay: what is left out of it above is not a shadow's to give. */
   const inReplay = new Set(
@@ -366,7 +382,7 @@ function kOf(
         explicitEnds: [],
         defaultEnd: sh.defaultEnd,
       };
-      k.push({ ...item, valid: counts(item) });
+      k.push(cutTo(item, counts(item)));
     }
   }
   return k;
@@ -397,7 +413,7 @@ function takeAgain(
   r: TakeCandidateRecord,
   records: readonly OpRecord[],
   deleted: (event: number, target: Target) => boolean,
-  repeated: (event: number, target: Target) => IntervalSet,
+  repeated: Repeated,
   shadows: readonly Shadow[],
   latest: LatestGiven,
 ): TakeCandidateRecord {
