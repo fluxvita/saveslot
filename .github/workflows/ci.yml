@@ -15,9 +15,10 @@
 #                      to be settled before it is required. Also check-browser (packages/ui's
 #                      guarantees to a host page, in Chromium), not required yet: a maintainer
 #                      decides when to require it.
-#   push to a main line: forbidden-terms, secrets; `pnpm check` on the pinned Node and on Node 26
-#                      LTS; test-postgres (in two shards, see below), age-interop
-#   nightly, by hand:  the same as a push to a main line but forbidden-terms and secrets, with the
+#   push to a main line: forbidden-terms, secrets; `pnpm check` on the pinned Node, and on a
+#                      release branch also on Node 26 LTS; test-postgres (in two shards, see below), age-interop
+#   nightly, by hand:  the same as a push to a main line but forbidden-terms and secrets, on Node 26
+#                      LTS too (by hand: when the input `node26` asks for it), with the
 #                      tests on the host's fsync (SAVESLOT_TEST_DURABILITY,
 #                      packages/test-backend/src/index.fixture.ts)
 #
@@ -64,6 +65,11 @@ on:
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
+    inputs:
+      node26:
+        description: Also run pnpm check on Node 26 LTS
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -73,6 +79,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
+  # A fetch that receives nothing for 30 s is given up, and actions/checkout tries it again (three
+  # times in all): one that stands still otherwise lasts until the job's timeout.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
   SAVESLOT_CI_BASE: ${{ github.event.pull_request.base.sha }}
   SAVESLOT_CI_TITLE: ${{ github.event.pull_request.title }}
   SAVESLOT_TEST_DURABILITY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'host-fsync' || '' }}
@@ -176,7 +186,7 @@ jobs:
   # `pnpm check` (type check, lint, unit and property tests, dependency rules, doc links, JSON
   # examples, the English documents' source lines, the claims index, the code's references to the
   # specification, merge conflict markers) as three jobs. On Node 26 LTS
-  # only on a main line, nightly and by hand. Each job first prints the CPUs and the memory it can use
+  # only on a release branch, nightly, and by hand when asked for. Each job first prints the CPUs and the memory it can use
   # (`ci:resources`).
   check:
     name: check-${{ matrix.part }} (Node ${{ matrix.node }})
@@ -186,7 +196,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [static]
-        node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
+        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
         include:
           # check:static dates each translated document by its last commit (docs:translations),
           # which needs the whole history: a shallow clone dates every file to its one commit.
@@ -207,7 +217,8 @@ jobs:
   # test:unit in two shards, each on a runner of its own: the job takes about the sum of its files'
   # times over the runner's workers, so two runners take it in about half the time. Vitest splits
   # the files by the hash of their path, the same number in each, not by their times: the two are
-  # not even.
+  # not even. On a pull request that changes documents only, just the tests that read documents run,
+  # here and in test:prop; when everything runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
     name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
@@ -215,12 +226,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
+        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # The merge commit and its parents: what the pull request changes.
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -228,7 +240,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: pnpm test:unit --shard=${{ matrix.shard }}/2
+      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/2
 
   # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
   # content security policy with Trusted Types (packages/ui, decision record
@@ -267,12 +279,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
+        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # The merge commit and its parents: what the pull request changes.
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -280,7 +293,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: pnpm test:prop --shard=${{ matrix.shard }}/2
+      - run: node scripts/doc-tests.ts prop --shard=${{ matrix.shard }}/2
 
   # The required check `check-prop (Node …)`, as `check-unit` below: it passes only when every
   # shard of test:prop passed, a shard failed, cancelled (as at its timeout) or skipped failing it.
@@ -292,7 +305,7 @@ jobs:
     timeout-minutes: 5
     strategy:
       matrix:
-        node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
+        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
     steps:
       - env:
           SHARDS: ${{ needs.check-prop-shard.result }}
@@ -314,7 +327,7 @@ jobs:
     timeout-minutes: 5
     strategy:
       matrix:
-        node: ${{ fromJSON(github.event_name == 'pull_request' && '["24.22.3"]' || '["24.22.3", "26.13.1"]') }}
+        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
     steps:
       - env:
           SHARDS: ${{ needs.check-unit-shard.result }}
