@@ -2570,13 +2570,17 @@ const partDeleted = (r: R): boolean =>
 /**
  * One field's result in a receipt (05 §6 `record_write`). `cut`: a replay some of whose content a
  * deletion took (`partDeleted`), where a value not given is one deleted, not the lack of one.
+ * `closed`: its item was closed by a later op of the request (`closedInRequest`).
  */
-function fieldResult(f: string, x: unknown, cut: boolean): Part[] {
+function fieldResult(f: string, x: unknown, cut: boolean, closed: boolean): Part[] {
   const c = obj(x);
   const period = isObj(c["valid"]) ? t` ${periodOf(c["valid"])}` : [];
   const result = str(c["result"]) ?? "applied";
   if (result === "candidate") return t`${fieldOf(f)}${period} not in effect (see below)`;
-  if (result === "awaiting") return t`${fieldOf(f)}${period} awaits confirmation (see below)`;
+  if (result === "awaiting")
+    return closed
+      ? t`${fieldOf(f)}${period} not in effect, nothing to confirm (see below)`
+      : t`${fieldOf(f)}${period} awaits confirmation (see below)`;
   if (result === "corroborated")
     return t`${fieldOf(f)}${period} unchanged; this was added as its evidence`;
   if (result === "noop") return [];
@@ -2718,6 +2722,12 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
     }),
     t`; `,
   );
+  // Closed by a later op of the same request (04-contract-types `status`): nothing to ask.
+  if (closedInRequest(r, item)) {
+    return [
+      t`  ${what}: not carried out. Later ops of this request left it nothing to revert, so ${idOf(item)} is closed; nothing is left to decide.`,
+    ];
+  }
   const lines = impactLines(first.c["impact"], "    ");
   // A replayed receipt's item closed since: what it was, and how it ended; nothing to ask.
   const closed = closedRef(ref, true);
@@ -2875,7 +2885,7 @@ function receiptOps(r: R): Line[] {
       const fields: Part[][] = [];
       for (const [f, v] of Object.entries(obj(x["fields"]))) {
         for (const one of Array.isArray(v) ? v : [v]) {
-          const p = fieldResult(f, one, cut);
+          const p = fieldResult(f, one, cut, closedInRequest(r, obj(one)["item"]));
           if (p.length > 0) fields.push(p);
         }
       }
@@ -3185,6 +3195,14 @@ function statusOf(r: R): Part[] {
 
 /** An item of a receipt still open: a replayed receipt says how each stands now (`PendingRef.state`). */
 const openRef = (x: R): boolean => x["state"] === undefined || x["state"] === "open";
+
+/**
+ * Whether the item a part of a write went to was closed by a later op of the same request, left
+ * nothing to revert: the receipt lists it superseded, or, that list cut to fit, says `saved`
+ * (04-contract-types `status`: pending while an item of a part is open).
+ */
+const closedInRequest = (r: R, item: unknown): boolean =>
+  r["status"] === "saved" || arr(r["superseded"]).some((x) => obj(x)["item"] === item);
 
 /** An item a replayed receipt names, closed since: how, and that nothing is left to decide. */
 function closedRef(x: R | undefined, nested = false): Line[] {
