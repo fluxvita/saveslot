@@ -76,6 +76,7 @@ import {
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
 import { withCreationTurn, withDropTurn, withRewriteTurn } from "./maintenance.ts";
+import { type CheckpointRead, RewriteBudget } from "./rewrite-budget.ts";
 import { affectedRows } from "./values.ts";
 
 export interface PostgresBackendOptions {
@@ -93,6 +94,11 @@ export interface PostgresBackendOptions {
   readonly purgeLockWaitMs?: number;
   /** How long a clean-up waits for the process's turn at rewriting tables; a minute if absent. */
   readonly rewriteTurnWaitMs?: number;
+  /**
+   * How much the residue clean-ups may rewrite on one cell before a checkpoint passes, where they
+   * do the steps on the tenants' own databases only (`REWRITE_LIMIT_BYTES` if absent; 0: nothing).
+   */
+  readonly rewriteLimitBytes?: number;
   /** Tests only: called before each step of the residue clean-up, which waits for it, with the step's name. */
   readonly purgeBeforeStep?: (step: string) => Promise<void>;
   /**
@@ -255,6 +261,9 @@ export class PostgresBackend implements StorageBackend {
   readonly #purgeBeforeStep: PostgresBackendOptions["purgeBeforeStep"];
   /** By cell: whether the role may run `pg_switch_wal()` in its maintenance database, once known. */
   readonly #switchGranted = new Map<string, boolean>();
+  /** By cell: what the residue clean-ups of this process may still rewrite there. */
+  readonly #budgets = new Map<string, RewriteBudget>();
+  readonly #rewriteLimitBytes: number | undefined;
 
   /** `make` is for tests: the driver's client is made by it instead. */
   constructor(opts: PostgresBackendOptions, make?: MakeClient) {
@@ -267,6 +276,16 @@ export class PostgresBackend implements StorageBackend {
     this.#purgeLockWaitMs = opts.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
     this.#rewriteTurnWaitMs = opts.rewriteTurnWaitMs ?? REWRITE_TURN_WAIT_MS;
     this.#purgeBeforeStep = opts.purgeBeforeStep;
+    this.#rewriteLimitBytes = opts.rewriteLimitBytes;
+  }
+
+  #budgetOf(cell: string): RewriteBudget {
+    let b = this.#budgets.get(cell);
+    if (b === undefined) {
+      b = new RewriteBudget(this.#rewriteLimitBytes);
+      this.#budgets.set(cell, b);
+    }
+    return b;
   }
 
   /**
@@ -516,6 +535,7 @@ export class PostgresBackend implements StorageBackend {
         ...(this.#purgeBeforeStep !== undefined ? { purgeBeforeStep: this.#purgeBeforeStep } : {}),
         switchWal: () => this.#switchWalIn(tenant.cell, cell),
         maySwitchWal: () => this.#askSwitch(tenant.cell, cell),
+        rewriteBudget: this.#budgetOf(tenant.cell),
         ...tenant,
       });
     } catch (e) {
@@ -1043,6 +1063,26 @@ class PurgeDiskFull extends Error {
   }
 }
 
+/** The connection gone while the clean-up rewrote tables, for a reason the server did not give. */
+class PurgeCutOff extends Error {
+  readonly step: string;
+  readonly sqlState: string | undefined;
+  constructor(step: string, sqlState: string | undefined) {
+    super(`the connection ended during the residue clean-up's ${step}`);
+    this.step = step;
+    this.sqlState = sqlState;
+  }
+}
+
+/** Nothing is rewritten now, for what `outcome` says. */
+class PurgeHeldBack extends Error {
+  readonly outcome: PurgeOutcome;
+  constructor(outcome: PurgeOutcome) {
+    super("the residue clean-up rewrites nothing now");
+    this.outcome = outcome;
+  }
+}
+
 export class PostgresTenantStore implements TenantStore {
   readonly formatVersion: number;
   /** PostgreSQL enforces `statement_timeout` (the kernel sets one for a `sql` call). */
@@ -1057,6 +1097,9 @@ export class PostgresTenantStore implements TenantStore {
   readonly #purgeBeforeStep: ((step: string) => Promise<void>) | undefined;
   readonly #switchWal: (() => Promise<void>) | undefined;
   readonly #maySwitchWal: (() => Promise<boolean>) | undefined;
+  readonly #budget: RewriteBudget;
+  /** Whether the running clean-up is at the steps that rewrite tables. */
+  #rewriting = false;
   /** The running clean-up's signal (`purgeResidue`'s `signal`), between its steps. */
   #purgeSignal: AbortSignal | undefined;
   /** Who is told of the head events a write appended (05-surfaces section 14). */
@@ -1083,6 +1126,8 @@ export class PostgresTenantStore implements TenantStore {
     /** Step 6's `pg_switch_wal()` on the cell's maintenance database (the backend's). */
     switchWal?: () => Promise<void>;
     maySwitchWal?: () => Promise<boolean>;
+    /** The cell's, shared by its tenants (the backend's). */
+    rewriteBudget?: RewriteBudget;
     database: string;
     cell: string;
   }) {
@@ -1094,6 +1139,7 @@ export class PostgresTenantStore implements TenantStore {
     this.#purgeBeforeStep = init.purgeBeforeStep;
     this.#switchWal = init.switchWal;
     this.#maySwitchWal = init.maySwitchWal;
+    this.#budget = init.rewriteBudget ?? new RewriteBudget();
     this.formatVersion = init.formatVersion;
     this.database = init.database;
     this.cell = init.cell;
@@ -1240,11 +1286,22 @@ export class PostgresTenantStore implements TenantStore {
       // any step, and again at the end (02-architecture §7 «How residue is cleaned up», step 7).
       if (!lacking.includes("wal_recycle") && !(await this.#walRecycleIsOff()))
         lacking.push("wal_recycle");
+      const bounded = lacking.length > 0;
+      await this.#roomFor(names, bounded);
       const before = await this.#waitHorizon("wait_snapshots");
       if (before !== undefined) return before;
       await withRewriteTurn(
         async () => {
-          for (const t of names) await this.#rewrite("rewrite", quotedTable(t));
+          // Again in its turn: other tenants' tables were rewritten while it waited.
+          const bytes = await this.#roomFor(names, bounded);
+          this.#rewriting = true;
+          try {
+            for (const t of names) await this.#rewrite("rewrite", quotedTable(t));
+          } finally {
+            this.#rewriting = false;
+            if (bounded)
+              this.#budget.rewrote(bytes, await this.#checkpoint().catch(() => undefined));
+          }
           await this.#mayMaintain(names);
           // Each table's statistics cleared before ANALYZE gathers them again: ANALYZE of a table a
           // deletion emptied writes none, and would leave the old ones live (step 3).
@@ -1258,7 +1315,9 @@ export class PostgresTenantStore implements TenantStore {
       );
       const statistics = await this.#waitHorizon("wait_snapshots");
       if (statistics !== undefined) return statistics;
+      this.#rewriting = true;
       await this.#rewrite("rewrite_statistics", "pg_catalog.pg_statistic");
+      this.#rewriting = false;
       await opts.onDatabaseDone?.();
       if (lacking.length > 0) {
         throw new PurgePermissionError(
@@ -1284,12 +1343,76 @@ export class PostgresTenantStore implements TenantStore {
       if (e === IN_LINE)
         return { ok: false, why: opts.signal?.aborted === true ? "stopped" : "in_line" };
       if (e instanceof PurgeLockTimeout) return { ok: false, why: "lock_timeout", step: e.step };
-      if (e instanceof PurgeDiskFull) return { ok: false, why: "disk_full", step: e.step };
+      if (e instanceof PurgeHeldBack) return e.outcome;
+      if (e instanceof PurgeDiskFull) {
+        this.#budget.pause();
+        return { ok: false, why: "disk_full", step: e.step };
+      }
+      if (e instanceof PurgeCutOff) {
+        this.#budget.pause();
+        return {
+          ok: false,
+          why: "rewrite_cut_off",
+          step: e.step,
+          ...(e.sqlState !== undefined ? { sqlState: e.sqlState } : {}),
+        };
+      }
       throw e;
     } finally {
       this.#purgeSignal = undefined;
       this.#purging = false;
+      this.#rewriting = false;
     }
+  }
+
+  /**
+   * What rewriting `tables` and pg_statistic comes to, in bytes; `PurgeHeldBack` when nothing is
+   * rewritten on the cell now, or, with `bounded`, when that is too much at once
+   * (./rewrite-budget.ts).
+   */
+  async #roomFor(tables: readonly string[], bounded: boolean): Promise<number> {
+    const waitMs = this.#budget.pausedMs();
+    if (waitMs > 0) throw new PurgeHeldBack({ ok: false, why: "server_paused", waitMs });
+    if (!bounded) return 0;
+    const r = await this.read((tx) =>
+      tx.query<{ bytes: string }>(
+        `SELECT coalesce(sum(pg_total_relation_size(r::regclass)), 0)::text AS bytes
+           FROM jsonb_array_elements_text($1::jsonb) r`,
+        [JSON.stringify([...tables.map(quotedTable), "pg_catalog.pg_statistic"])],
+      ),
+    );
+    const bytes = Number(r.rows[0]?.bytes);
+    const no = this.#budget.room(bytes, await this.#checkpoint());
+    if (no !== undefined) throw new PurgeHeldBack({ ok: false, ...no });
+    return bytes;
+  }
+
+  /** What the server tells of its last checkpoint: by the log, or by the count, or nothing. */
+  async #checkpoint(): Promise<CheckpointRead> {
+    const row = async (sql: string) => {
+      try {
+        return (await this.read((tx) => tx.query<Record<string, string>>(sql))).rows[0];
+      } catch (e) {
+        // Refused: not to be read by this role, or not there. Anything else is a failure.
+        if ((e as { code?: unknown }).code === "query_failed") return undefined;
+        throw e;
+      }
+    };
+    const log = await row(
+      `SELECT (redo_lsn - '0/0'::pg_lsn)::text AS redo,
+              (pg_current_wal_insert_lsn() - '0/0'::pg_lsn)::text AS now
+         FROM pg_control_checkpoint()`,
+    );
+    if (log?.["redo"] != null && log["now"] != null)
+      return { by: "log", redo: BigInt(log["redo"]), now: BigInt(log["now"]) };
+    const count = await row(
+      `SELECT num_done::text AS done,
+              (extract(epoch FROM current_setting('checkpoint_timeout')::interval) * 1000)::text AS every
+         FROM pg_stat_checkpointer`,
+    );
+    if (count?.["done"] != null && count["every"] != null)
+      return { by: "count", done: Number(count["done"]), everyMs: Number(count["every"]) };
+    return { by: "nothing" };
   }
 
   /**
@@ -1460,6 +1583,11 @@ export class PostgresTenantStore implements TenantStore {
         }
       } catch (e) {
         if (e instanceof Gone && this.#state === "open") this.#state = "failed";
+        // A server that ran out of room for its log stops: it may say so as it goes, or not.
+        if (e instanceof Gone && this.#rewriting)
+          throw e.sqlState === DISK_FULL
+            ? new PurgeDiskFull(step)
+            : new PurgeCutOff(step, e.sqlState);
         if (e instanceof Refused && e.sqlState === LOCK_NOT_AVAILABLE)
           throw new PurgeLockTimeout(step);
         if (e instanceof Refused && e.sqlState === DISK_FULL) throw new PurgeDiskFull(step);

@@ -471,6 +471,7 @@ export function cellBackend(
 ): PostgresBackend {
   return new PostgresBackend({
     cells: { [config.cellName]: config.cell },
+    rewriteLimitBytes: config.residueRewriteLimitMb * 1024 * 1024,
     onEvent: (event, fields) =>
       log(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)]))),
     ...(formatUpgrade !== undefined ? { formatUpgrade } : {}),
@@ -481,14 +482,29 @@ export function cellBackend(
  * The service log's `residue_cleanup_not_done` (and, at start, `residue_cleanup_unavailable`) with
  * `pg_switch_wal` missing names where to grant it (02-architecture §9 «Service log (server mode)»):
  * `grant`, the statement, and `in`, the cell's maintenance database, where the clean-up runs it.
- * Every other event goes on as it is.
+ * One that rewrites nothing until the operator lets it says which setting does (`set`), and one
+ * that may after a restart too says so (`until`). Every other event goes on as it is.
  */
 export function grantWhere(
   log: (event: string, fields: Readonly<Record<string, string>>) => void,
   config: Pick<ServerConfig, "cell">,
 ): (event: string, fields: Readonly<Record<string, string>>) => void {
   return (event, fields) =>
-    log(event, event === "residue_cleanup_not_done" ? withGrant(fields, config) : fields);
+    log(
+      event,
+      event === "residue_cleanup_not_done" ? withLimit(withGrant(fields, config)) : fields,
+    );
+}
+
+/** `fields` with `set`, and `until`, where the clean-up waits for the operator (`grantWhere`). */
+function withLimit(fields: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  const why = fields["why"];
+  if (why !== "rewrite_too_large" && why !== "checkpoint_unreadable") return fields;
+  return {
+    ...fields,
+    set: `SAVESLOT_RESIDUE_REWRITE_LIMIT_MB=${fields["rewrite_mb"] ?? ""}`,
+    ...(why === "checkpoint_unreadable" ? { until: "restart" } : {}),
+  };
 }
 
 /** `fields` with `grant` and `in` added when their `missing` has `pg_switch_wal` (`grantWhere`). */

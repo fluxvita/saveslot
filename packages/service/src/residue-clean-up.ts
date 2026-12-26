@@ -18,6 +18,16 @@ import {
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 
+/** In whole megabytes, rounded up. */
+const mb = (bytes: number): string => String(Math.ceil(bytes / (1024 * 1024)));
+
+/**
+ * The free space rewriting `bytes` of tables, with their indexes and TOAST, may take beside what the
+ * instance writes anyway: at most the new files' size, and twice it of write-ahead log
+ * (02-architecture §7 «How residue is cleaned up»).
+ */
+export const rewriteRoom = (bytes: number): number => 3 * bytes;
+
 /** One holder as a log field's part: what it is and where, as far as the server showed it. */
 const holderText = (h: PurgeHolder): string =>
   [
@@ -61,6 +71,9 @@ export async function cleanUpResidue(o: {
       ...(r.view !== undefined ? { view: r.view } : {}),
       ...(r.sqlState !== undefined ? { sql_state: r.sqlState } : {}),
       ...(r.step !== undefined ? { step: r.step } : {}),
+      ...(r.bytes !== undefined ? { rewrite_mb: mb(r.bytes) } : {}),
+      ...(r.limitBytes !== undefined ? { limit_mb: mb(r.limitBytes) } : {}),
+      ...(r.bytes !== undefined ? { free_mb: mb(rewriteRoom(r.bytes)) } : {}),
       ...(r.missing !== undefined ? { missing: r.missing.join(",") } : {}),
       ...(r.left !== undefined ? { left: r.left.join(",") } : {}),
     });

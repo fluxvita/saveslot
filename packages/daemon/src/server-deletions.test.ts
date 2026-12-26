@@ -63,6 +63,7 @@ const configOf = (cell: ServerConfig["cell"], control: string): ServerConfig => 
   allowedOrigins: [],
   shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
   tenants: { maxOpen: 50, idleSeconds: 300 },
+  residueRewriteLimitMb: 64,
 });
 
 /** Records, as a server's start does, which server the cell is on. */

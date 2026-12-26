@@ -107,9 +107,37 @@ export type PurgeOutcome =
     }
   | {
       readonly ok: false;
-      /** No room for a statement's writes (PostgreSQL, SQLSTATE 53100), at this step. */
-      readonly why: "disk_full";
+      /**
+       * No room for a statement's writes (PostgreSQL, SQLSTATE 53100), at this step; or, with no
+       * SQLSTATE or another, the connection gone while tables were rewritten: the server may have
+       * stopped for want of room, which it had no way to say. Either way nothing is rewritten on
+       * this server for a day.
+       */
+      readonly why: "disk_full" | "rewrite_cut_off";
       readonly step: string;
+      readonly sqlState?: string;
+    }
+  | {
+      readonly ok: false;
+      /**
+       * Nothing is rewritten on the tenant's server for another `waitMs`: a rewrite of some
+       * tenant's tables there ended with the disk full or its connection gone.
+       */
+      readonly why: "server_paused";
+      readonly waitMs: number;
+    }
+  | {
+      readonly ok: false;
+      /**
+       * Only the steps on the tenant's own database were asked for, and rewriting its tables (with
+       * their indexes and TOAST: `bytes`) would pass the bound (`limitBytes`) on what is rewritten on
+       * one server before a checkpoint passes: by themselves (`rewrite_too_large`); with what was
+       * rewritten there since the last one (`checkpoint_awaited`); or with all rewritten there in
+       * this process, as whether one passed cannot be read (`checkpoint_unreadable`).
+       */
+      readonly why: "rewrite_too_large" | "checkpoint_awaited" | "checkpoint_unreadable";
+      readonly bytes: number;
+      readonly limitBytes: number;
     }
   | {
       readonly ok: false;

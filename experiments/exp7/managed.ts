@@ -90,6 +90,22 @@ try {
   await store.write((tx) => tx.exec("DELETE FROM notes"));
   const lacking = await store.residueLacks();
   console.log(`missing for the whole clean-up: ${JSON.stringify(lacking)}`);
+  // How the bound on rewriting tells that a checkpoint has passed (packages/store-postgres/src/rewrite-budget.ts).
+  for (const [what, sql] of [
+    [
+      "pg_control_checkpoint()",
+      "SELECT redo_lsn::text AS redo, (pg_current_wal_insert_lsn() - redo_lsn)::text AS written_since FROM pg_control_checkpoint()",
+    ],
+    [
+      "pg_stat_checkpointer",
+      "SELECT num_done::text AS done, current_setting('checkpoint_timeout') AS timeout, current_setting('max_wal_size') AS max_wal_size, current_setting('data_checksums') AS checksums FROM pg_stat_checkpointer",
+    ],
+  ] as const) {
+    const r = await store.read((tx) => tx.query(sql)).catch((e: unknown) => told(e));
+    console.log(
+      `${what}: ${typeof r === "string" ? `NOT readable ${r}` : `readable ${JSON.stringify(r.rows[0])}`}`,
+    );
+  }
   const was = await files();
   console.log(
     `statistics with the made-up text before: ${await statistics()} (expected 1 or more)`,

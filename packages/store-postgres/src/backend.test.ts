@@ -2136,11 +2136,133 @@ describe.skipIf(cell === undefined)("against a server", () => {
               r = await s.purgeResidue(["notes"]).catch((x: unknown) => x);
             }
             expect(r).toEqual({ ok: false, why: "disk_full", step: "rewrite" });
+            const next = await s.purgeResidue(["notes"]);
+            expect(next).toMatchObject({ ok: false, why: "server_paused" });
           },
         );
       },
       TP,
     );
+
+    it(
+      "the connection gone during a rewrite: its own reason, and no other database of the server rewritten for a day",
+      async (ctx) => {
+        let roles: PostgresBackend | undefined;
+        await asRole(
+          () => ctx.skip(),
+          { maintain: true, checkpoint: true, switchWal: true, ownsNotes: true },
+          async (s, db, as) => {
+            await pg.sql(
+              db,
+              `SET test.room = 'yes';
+               CREATE FUNCTION public.room(t text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$
+               BEGIN
+                 IF current_setting('test.room', true) IS DISTINCT FROM 'yes' THEN
+                   PERFORM pg_terminate_backend(pg_backend_pid());
+                   PERFORM pg_sleep(1);
+                 END IF;
+                 RETURN t;
+               END $$;
+               INSERT INTO notes (body) VALUES ('kept');
+               CREATE INDEX notes_room ON notes (public.room(body))`,
+            );
+            roles = new PostgresBackend({ cells: { [CELL]: as, other: as } });
+            const [a, b, c] = await Promise.all([
+              roles.open(pg.ref(db), {}),
+              roles.open(pg.ref(db), {}),
+              roles.open({ ...pg.ref(db), cell: "other" } as never, {}),
+            ]);
+            try {
+              let r = await a.purgeResidue(["notes"]).catch((x: unknown) => x);
+              for (let i = 0; i < 10 && outcomeOf(r as never) === "snapshot_timeout"; i++)
+                r = await a.purgeResidue(["notes"]).catch((x: unknown) => x);
+              expect(r).toEqual({
+                ok: false,
+                why: "rewrite_cut_off",
+                step: "rewrite",
+                sqlState: "57P01",
+              });
+              const file = await fileOf(db);
+              const paused = await b.purgeResidue([]);
+              expect(paused).toMatchObject({ ok: false, why: "server_paused" });
+              expect((paused as { waitMs: number }).waitMs).toBeGreaterThan(23 * 3_600_000);
+              expect(await fileOf(db)).toBe(file);
+              // Another server's databases go on.
+              expect(
+                outcomeOf((await c.purgeResidue([]).catch((x: unknown) => x)) as never),
+              ).not.toBe("server_paused");
+            } finally {
+              for (const x of [a, b, c]) await x.close().catch(() => {});
+            }
+            expect(s.usable).toBe(true);
+          },
+        );
+      },
+      TP,
+    );
+
+    for (const [what, revoke] of [
+      ["by the log's position", []],
+      ["by the count of checkpoints", ["pg_control_checkpoint()"]],
+    ] as const) {
+      it(
+        `without the instance's grants, at most so much rewritten before a checkpoint passes, ${what}`,
+        async (ctx) => {
+          await asRole(
+            () => ctx.skip(),
+            { maintain: true, checkpoint: false, switchWal: false, ownsNotes: true },
+            async (_s, db, as) => {
+              for (const f of revoke)
+                await pg.sql(db, `REVOKE EXECUTE ON FUNCTION ${f} FROM PUBLIC`);
+              const bytes = Number(
+                (
+                  await pg.sql(
+                    db,
+                    `SELECT pg_total_relation_size('public.notes') + pg_total_relation_size('pg_statistic') AS b`,
+                  )
+                ).rows[0]?.["b"],
+              );
+              const tried = async (rewriteLimitBytes: number, times: number) => {
+                const roles = new PostgresBackend({ cells: { [CELL]: as }, rewriteLimitBytes });
+                const s = await roles.open(pg.ref(db), {});
+                const out: unknown[] = [];
+                try {
+                  for (let i = 0; i < times; ) {
+                    const r = await s
+                      .purgeResidue(["notes"], { lacking: ["pg_checkpoint"] })
+                      .catch((x: unknown) => x);
+                    if (outcomeOf(r as never) === "snapshot_timeout") continue;
+                    out.push(r instanceof PurgePermissionError ? "rewritten" : r);
+                    i++;
+                    if (i === 2) {
+                      await pg.admin("CHECKPOINT");
+                      await pg.sql(db, "CREATE TABLE more (); DROP TABLE more");
+                      await pg.admin("CHECKPOINT");
+                    }
+                  }
+                } finally {
+                  await s.close();
+                }
+                return out;
+              };
+              const was = await fileOf(db);
+              expect(await tried(0, 1)).toEqual([
+                expect.objectContaining({ why: "rewrite_too_large", limitBytes: 0 }),
+              ]);
+              expect(await fileOf(db)).toBe(was);
+              // Room for one, not for two; again once checkpoints passed.
+              const limit = Math.floor(bytes * 1.5);
+              expect(await tried(limit, 3)).toEqual([
+                "rewritten",
+                expect.objectContaining({ why: "checkpoint_awaited", limitBytes: limit }),
+                "rewritten",
+              ]);
+            },
+          );
+        },
+        TP,
+      );
+    }
 
     it(
       "the owner of the table, not of the database, without pg_maintain: refused before any step, the table not rewritten",
