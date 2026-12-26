@@ -73,6 +73,7 @@
 | `pi_…` | 待处理事项 ID；逐条删除的删除 ID 与它是同一个（整个 slot 的删除的 ID 也是这个形状，但不是任何事项的 ID） | |
 | `d_…`、`m_…` | schema 草稿 ID、迁移 ID | |
 | `rs_…` | 一次恢复的 ID（`restore_id`） | |
+| `ar_…` | Artifact ID | 只出现在 `write.head` 的 `origin`（§5.7）；日志里没有 Artifact 的内容 |
 
 各前缀的位数与生成方式见 [`03-data-model/01-objects.md`](03-data-model/01-objects.md)「标识的写法」；例子里的 ID 用 `…` 缩写。
 
@@ -105,6 +106,7 @@
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
+| 5 | 版本 4，加上 0.7.0 开始读懂的：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7）；`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。0.7.0 只读，不写 |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -292,7 +294,7 @@
 一次 `write` 请求追加的事件，按这个顺序：
 
 1. `write.head`：一条。
-2. `source.recorded`：每段新证据一条，按证据在请求里的先后（先请求级、再各 op 的内联段）。没带证据时，**每个进了事件的 op 一条 `api_call`**：请求级证据与内联证据都没有的 op 才产生；没进事件的 op 不存。一次请求里有的 op 带证据、有的不带时，`api_call` 排在全部证据段之后，按 op 在请求里的顺序。`source_ref` 不产生事件。
+2. `source.recorded`：每段新证据一条，按证据在请求里的先后（先请求级、再各 op 的内联段）。没带证据时，**每个进了事件的 op 一条 `api_call`**：请求级证据与内联证据都没有的 op 才产生；没进事件的 op 不存。一次请求里有的 op 带证据、有的不带时，`api_call` 排在全部证据段之后，按 op 在请求里的顺序。`source_ref` 不产生事件。在 Artifact 的页面上做的写入不带证据，每个进了事件的 op 存一条或两条 `page_action`；其中的撤回与撤销仍存 `api_call`（§5.6「页面上的写入」）。
 3. 逐个进了事件的 op，按请求里的顺序：
    - `write.base`：这个 op 作用的行或实体一条（一个 op 只作用于一行或一个实体；回退连带改动多行时每行一条）。无操作的字段不进 `write.base`；这个 op 的全部字段都是无操作时不产生，只改前提的 op（重申、清除）也不产生。
    - 这个 op 开出或并入的事项：`item.created`、`item.merged`（条目按整次请求结束时的状态，见第 4 步）。
@@ -799,17 +801,56 @@
 
 | path | 种类 | 内容 |
 |---|---|---|
-| `target` | 元 | `{"source_id": "s_…", "kind": <证据种类>, "level": "user_stated" \| "agent_inferred", "op_index": <整数>}`。`op_index` 只在 `write` 的 `api_call` 时有：这条源数据是请求里第几个 op 的请求（与 `write.head` 的 `ops/<i>` 的 `i` 相同）。`resolve` 的 `api_call` 没有 |
+| `target` | 元 | `{"source_id": "s_…", "kind": <证据种类>, "level": "user_stated" \| "agent_inferred", "op_index": <整数>}`。`op_index` 只在 `write` 的 `api_call` 与 `page_action` 时有：这条源数据是请求里第几个 op 的请求（与 `write.head` 的 `ops/<i>` 的 `i` 相同）；`page_action` 必有。`resolve` 的 `api_call` 没有 |
 | `text` | 数 | `{"text": <原文>}`。`user_message`、`agent_note`、`tool_result` |
 | `file` | 数 | `{"name": …, "mime": …, "size": <整数>, "sha256": <哈希>, "origin": …, "excerpt": …}`。`file_ref`；后三个键可缺 |
-| `request` | 数 | 请求本身的 JSON。`api_call`：`write` 是那一个 op（无操作字段的值不记，只留字段名；按来源键的 op 含 `external_key` 的值；重申与清除含它的 `premises`）；`resolve` 只记 `id`、`decision`、`candidate`、`note` 与所带证据的引用（`evidence`：各段的源数据 ID，按证据在请求里的先后；没带证据时没有这个键），**不含证据段的内容**——证据各有自己的源数据，这里再记一份就是一处删不到的副本 |
+| `request` | 数 | 请求本身的 JSON。`api_call`：`write` 是那一个 op（无操作字段的值不记，只留字段名；按来源键的 op 含 `external_key` 的值；重申与清除含它的 `premises`）；`resolve` 只记 `id`、`decision`、`candidate`、`note` 与所带证据的引用（`evidence`：各段的源数据 ID，按证据在请求里的先后；没带证据时没有这个键），**不含证据段的内容**——证据各有自己的源数据，这里再记一份就是一处删不到的副本。`page_action`：见「页面上的写入」 |
 | `stated_at` | 数 | `{"at": <时刻>}`。调用方给的"这句话是什么时候说的"，可缺 |
 
-- `kind` 取值：`user_message`、`agent_note`、`tool_result`、`file_ref`、`api_call`。`source_ref` 不产生事件。
+- `kind` 取值：`user_message`、`agent_note`、`tool_result`、`file_ref`、`api_call`、`page_action`。`source_ref` 不产生事件。`kind` 是 `page_action` 的写 `v` = 2，其余写 `v` = 1。
 - **`api_call` 的粒度**：`write` 没带证据时，每个进了事件的 op 各一条（§4.2），只含该 op；没进事件的按来源键 op 不存。一条同步来的记录对应一个 op，删掉它的源数据只去掉这条记录的贡献，不牵连同批的别的记录。`resolve` 的 `api_call` 一次请求至多一条（§4.3）。请求产生了事件时，调用方显式带的证据照存，不论有没有被进了事件的 op 引用；请求没有产生事件时（§4.2 末段），没有任何东西需要源数据，证据也不存；回执如实写明证据没有存下。
 - 每条源数据恰有 `text`、`file`、`request` 之一。
 - 四个数据块的来源都是本事件自己：这条源数据被隐私删除时，四块全部删除，`target` 留下。
 - `apply`：登记源数据（供来源表引用、供 `sources` 列出与搜索）。
+
+**页面上的写入**：人在 Artifact 的页面上做的写入，由服务端把请求本身存为 `page_action`，它不是谁说的话。`write.head` 带 `origin`（§5.7）。一个 op 的请求按字段分成至多两段：
+
+- **本人给的**：人填的、选的、清空的，`level` 是 `user_stated`。
+- **预设的**：页面的配置给出的，如默认的今天、固定值，`level` 是 `agent_inferred`。
+
+例：记一次体重，日期是没动过的默认值，`source` 是固定值。两条的 `target` 与 `request`：
+
+```json
+{ "target": { "source_id": "s_…", "kind": "page_action", "level": "user_stated", "op_index": 0 },
+  "request": { "intent": "insert", "table": "body", "set": { "weight": { "value": "72.4", "unit": "kg" } } } }
+```
+
+```json
+{ "target": { "source_id": "s_…", "kind": "page_action", "level": "agent_inferred", "op_index": 0 },
+  "request": { "intent": "insert", "table": "body", "set": { "date": "2026-11-10", "source": "manual" } } }
+```
+
+- **`request` 的键**只有这些，别的键算事件不合法：
+  - `intent`（`insert`、`update`、`correct`）与 `table`，必有；`row` 或 `entity`，至多一个；`ver`。它们说明写的是哪一行，两段都带。
+  - `set`：这一段里有变化的字段与值。`noop`：这一段里无操作的字段名，不留值。两者至少有一个不为空，同一个字段不能两处都有。
+- **存几段**：一段里没有任何有变化的字段就不存；整个 op 都没有变化时，仍存本人那一段。
+- **字段的来源**是它所属的那一段。字面命中一律是 `na`；级别不看字面命中（[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「来源级别」）。
+- **同一操作里各事件要对得上**。下表里不合法的，`apply` 按事件不合法停止，导入拒绝：
+
+| 情形 | |
+|---|---|
+| 有 `page_action`，而头事件不是 `write.head`，或没有 `origin` | 不合法 |
+| `op_index` 不小于 `op_count`，或指向没进事件的 op | 不合法 |
+| 指向撤回或撤销的 op | 不合法：它们不带值，存 `api_call` |
+| 同一个 op 有两段级别相同，或多于两段 | 不合法 |
+| 各段不按 op 在请求里的先后，或同一个 op 里不是先本人、后预设 | 不合法 |
+| 同一个字段在一个 op 的两段里都有（`set` 与 `noop` 合起来看） | 不合法。其中一段的 `request` 已移除或待删除时，不查这一项 |
+| 同一个 op 既有 `page_action` 又有 `api_call` | 不合法 |
+| 同一操作里还有别的证据（`user_message`、`agent_note`、`tool_result`、`file_ref`） | 不合法。用 `source_ref` 引用的不产生事件，所以查不到 |
+| 有 `origin` 而没有 `page_action` | 合法：页面上的撤回就是这样 |
+| 段里的字段与 `write.head` 里这个 op 的字段对不上；Artifact 或它的修订不存在 | 不查 |
+
+- **删除**：与 `api_call` 相同，按 `op_index` 归到各自的 op。删一段，只删这一段与它给出的值。
 
 ### 5.7 写入
 
@@ -820,6 +861,7 @@
 | path | 种类 | 内容 | 来源 |
 |---|---|---|---|
 | `request` | 元 | `{"sv": <整数>, "sv_basis": "explicit" \| "fallback", "op_count": <整数>}`：请求带的 schema 版本，它是调用方带的还是按读取记录兜底取得的，以及请求里 op 的总数（含没进事件的） | — |
+| `origin` | 元 | `{"artifact": "ar_…", "rev": <整数>}`：这次写入是在哪个 Artifact 的哪个修订的页面上做的；`rev` 不小于 1。只由服务端写。不是页面上的写入时不出现。有它的写 `v` = 2，没有的写 `v` = 1 | — |
 | `ops/<i>/target` | 元 | 见下 | — |
 | `ops/<i>/set/<字段ID>` | 数 | 这个字段的**原始值**（§1.3）。只对不是无操作的字段记。来源键的键字段只在得到键的那次写入里记（按来源键新增，或补键） | 该字段在这个 op 里引用的全部证据（同时需要）；键字段：这个 op 的全部证据 |
 | `ops/<i>/noop` | 元 | 这个 op 里无操作的字段 ID 列表：`["f4"]`。按来源键命中已有行时，键字段也列在这里。没有无操作字段时不出现 | — |
@@ -839,7 +881,7 @@
 
 **无操作的字段不留值**：与所见版本同值、又没有显式指向证据的字段，事件里只在 `ops/<i>/noop` 列出字段 ID，任何块里都没有它的值。显式指向了证据的同值字段是佐证（`ops/<i>/explicit`），照常有项与来源。
 
-**op 的个数由 `request.op_count` 给出**。`ops/<i>` 的 `i` 是 op 在请求里的下标；没进事件的 op（按来源键的 `unchanged`、`skipped`）留空号，它的下标下没有任何块。`write.base` 的 `target.op_index`、`api_call` 的 `target.op_index`、前提声明的身份都用这个下标。
+**op 的个数由 `request.op_count` 给出**。`ops/<i>` 的 `i` 是 op 在请求里的下标；没进事件的 op（按来源键的 `unchanged`、`skipped`）留空号，它的下标下没有任何块。`write.base` 的 `target.op_index`、`api_call` 与 `page_action` 的 `target.op_index`、前提声明的身份都用这个下标。
 
 `ops/<i>/target`：
 
@@ -1859,7 +1901,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 字段 | 取值 |
 |---|---|
-| `source.recorded` 的 `kind` | `user_message`、`agent_note`、`tool_result`、`file_ref`、`api_call` |
+| `source.recorded` 的 `kind` | `user_message`、`agent_note`、`tool_result`、`file_ref`、`api_call`、`page_action` |
 | 来源级别 `level` | `user_stated`、`agent_inferred`。保留：`external_authority` |
 | 字面命中 `result` | `hit`、`miss`、`na` |
 | `ver.basis` | `explicit`、`fallback`、`same_request`、`external_key`（最后一个只在 `ops/<i>/target` 里，不在前提声明里） |
@@ -2105,6 +2147,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 连接实例的 slot 范围（`principal.registered`、`principal.scope_changed` 的 `slots`） | 某个连接实例被授权访问哪几个 slot、什么时候改过（只有不透明 ID） | 不涉及用户内容；slot 名不在这里 |
 | 来源键的定位与基线（`ops/<i>/target` 的 `by_external_key`、`key_from`，`ops/<i>/baseline`，`request.op_count`） | 某次写入是按来源键定位的、落到哪一行；某一行的来源键是从哪一行转来的；每个字段的同步基线在哪次操作；一次同步请求里一共有几个 op（含没变、被跳过、没进事件的）。**来源键的值不在这里**：它是键字段的普通数据块，随证据删除 | 做法同表 ID、行 ID 一行：整行被隐私删除时，把涉及这一行的 `ops/<i>/target`、`ops/<i>/baseline` 也列进位置列表。`op_count` 只是请求级的一个计数，不随某一行删除 |
 | 前提的声明与状态变化（`ops/<i>/premises/<j>`、`ops/<i>/premise_covers`、`ops/<i>/premises_cleared`，`premise.changed`） | 某次写入声明过以某张表的某一行、第几号字段、在哪个版本上的值为前提；某次写入清除过前提；某条声明在哪次操作里变了状态。看不出前提的值、依赖行的值与声明的业务时间（`premise_valid` 是数据块） | 同上：依赖行被整行隐私删除时，把它的声明块也列进位置列表；不改事件头 |
+| 页面写入的来源（`write.head` 的 `origin`） | 某次写入是在哪个 Artifact 的第几个修订上做的。Artifact 删除后，它的 ID 与修订号仍留着，查不到对应的内容 | 不涉及用户内容 |
 | 导入的记录（`tenant.imported` 的 `tenant`、`export`） | 这条日志从哪个租户 ID 导入、导出于什么时刻、是否含待删除内容 | 不涉及用户内容 |
 
 ### 9.3 看不出什么

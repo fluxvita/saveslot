@@ -73,6 +73,7 @@ Every identifier in an event is an opaque string, allocated by SaveSlot, and con
 | `pi_…` | Pending item ID; the deletion ID of a per-source deletion is the same as it (the ID of a whole-slot deletion has the same form but is no item's ID) | |
 | `d_…`, `m_…` | schema draft ID, migration ID | |
 | `rs_…` | The ID of a restore (`restore_id`) | |
+| `ar_…` | Artifact ID | Appears only in the `origin` of `write.head` (§5.7); nothing of the Artifact's content is in the log |
 
 For the number of digits and the way each prefix is generated, see [`03-data-model/01-objects.md`](03-data-model/01-objects.md), "How identifiers are written"; IDs in examples are abbreviated with `…`.
 
@@ -105,6 +106,7 @@ Event format versions give each (type, `v`) pair a version number. The export ma
 | 2 | Version 1, plus what 0.4.0 adds: `principal.scope_changed` at `v` = 2, `principal.revoked` at `v` = 2, `slot.policy_set` at `v` = 3, `schema.compiled` at `v` = 2 and 3, `item.created` at `v` = 2, `item.refreshed` at `v` = 2, `deletion.confirmed` at `v` = 2, `deletion.executed` at `v` = 2 |
 | 3 | Version 2, plus what 0.5.0 adds: `principal.registered` at `v` = 2 and `principal.scope_changed` at `v` = 3, written when `scopes` contains `saveslot.artifact` (§5.3); `schema.compiled` at `v` = 4, written when a linked table's field has `aliases` (§5.5); `slot.policy_set` at `v` = 4, written when the policy's `user_session_only` is not empty (§5.4) |
 | 4 | Version 3, plus what 0.6.0 adds: `schema.compiled` at `v` = 5, written when a table or a field has a display name `label`, or the changes have `change_labels` (§5.5) |
+| 5 | Version 4, plus what 0.7.0 starts to read: `write.head` at `v` = 2, written with an `origin` (§5.7); `source.recorded` at `v` = 2, written when `kind` is `page_action` (§5.6). 0.7.0 reads them and does not write them |
 
 - **A shape belongs to the first release that reads it**: a new event type or a new `v` of an existing type belongs to the event format version of the first release that can replay it. A release that starts reading new shapes raises the event format version by one, even if it writes none of them yet: a release shipped as a rolling update reads first and the next one writes ([`02-architecture.md`](02-architecture.md) §8, "Each version's upgrade kind"), and the release that reads a shape has to import files the next one writes with it. The additions of one release share one version; a bug-fix release (0.x.y on `release/0.<minor>`) adds no shape and no version.
 - **Only growth, never change**: a version is settled with the release that introduces it and never changes afterwards, as a type's `v` does not. Version 2 is settled with 0.4.0. Version 3 is settled with the release that adds Artifacts; every new shape that lands before then belongs to it.
@@ -292,7 +294,7 @@ The head events that carry the metadata block `ctx` (§5.1): **all head events i
 The events that one `write` request appends, in this order:
 
 1. `write.head`: one.
-2. `source.recorded`: one per piece of new evidence, in the order of the evidence in the request (request-level first, then the inline pieces of each op). When no evidence is given, **one `api_call` per op that got into an event**: it is produced only for an op that has neither request-level evidence nor inline evidence; an op that did not get into an event is not stored. When in one request some ops carry evidence and some do not, the `api_call` entries come after all evidence pieces, in the order of the ops in the request. `source_ref` produces no event.
+2. `source.recorded`: one per piece of new evidence, in the order of the evidence in the request (request-level first, then the inline pieces of each op). When no evidence is given, **one `api_call` per op that got into an event**: it is produced only for an op that has neither request-level evidence nor inline evidence; an op that did not get into an event is not stored. When in one request some ops carry evidence and some do not, the `api_call` entries come after all evidence pieces, in the order of the ops in the request. `source_ref` produces no event. A write made on the page of an Artifact carries no evidence: each op that got into an event stores one or two `page_action`; an undo or a revoke in it still stores an `api_call` (§5.6 "A write made on a page").
 3. For each op that got into an event, in the order in the request:
    - `write.base`: one for the row or entity this op acts on (an op acts on only one row or one entity; when a revert changes several rows as a consequence, one per row). A field that is a no-op does not enter `write.base`; when all fields of this op are no-ops it is not produced, and an op that only changes premises (restate, clear) does not produce it either.
    - The item that this op opens or merges into: `item.created`, `item.merged` (the entries are as at the end of the whole request, see step 4).
@@ -799,17 +801,56 @@ A piece of evidence is stored as one source data record. Other events refer to i
 
 | path | Kind | Content |
 |---|---|---|
-| `target` | metadata | `{"source_id": "s_…", "kind": <evidence kind>, "level": "user_stated" \| "agent_inferred", "op_index": <integer>}`. `op_index` is present only for the `api_call` of a `write`: which op of the request this source data is the request of (the same as the `i` of `ops/<i>` in `write.head`). The `api_call` of a `resolve` has none |
+| `target` | metadata | `{"source_id": "s_…", "kind": <evidence kind>, "level": "user_stated" \| "agent_inferred", "op_index": <integer>}`. `op_index` is present only for the `api_call` and the `page_action` of a `write`: which op of the request this source data is the request of (the same as the `i` of `ops/<i>` in `write.head`); a `page_action` always has it. The `api_call` of a `resolve` has none |
 | `text` | data | `{"text": <original text>}`. For `user_message`, `agent_note`, `tool_result` |
 | `file` | data | `{"name": …, "mime": …, "size": <integer>, "sha256": <hash>, "origin": …, "excerpt": …}`. For `file_ref`; the last three keys may be absent |
-| `request` | data | The JSON of the request itself. `api_call`: for `write` it is that one op (the values of no-op fields are not recorded, only the field names are kept; an op by external key includes the value of `external_key`; a restate and a clear include their `premises`); `resolve` records only `id`, `decision`, `candidate`, `note` and the references to the evidence it carries (`evidence`: the source data IDs of the segments, in the order the evidence appears in the request; this key is absent when no evidence was carried), and **does not include the content of the evidence segments**: each piece of evidence has its own source data, and recording a second copy here would be a copy that cannot be reached for deletion |
+| `request` | data | The JSON of the request itself. `api_call`: for `write` it is that one op (the values of no-op fields are not recorded, only the field names are kept; an op by external key includes the value of `external_key`; a restate and a clear include their `premises`); `resolve` records only `id`, `decision`, `candidate`, `note` and the references to the evidence it carries (`evidence`: the source data IDs of the segments, in the order the evidence appears in the request; this key is absent when no evidence was carried), and **does not include the content of the evidence segments**: each piece of evidence has its own source data, and recording a second copy here would be a copy that cannot be reached for deletion. `page_action`: see "A write made on a page" |
 | `stated_at` | data | `{"at": <instant>}`. The caller's statement of "when this sentence was said"; may be absent |
 
-- Values of `kind`: `user_message`, `agent_note`, `tool_result`, `file_ref`, `api_call`. `source_ref` produces no event.
+- Values of `kind`: `user_message`, `agent_note`, `tool_result`, `file_ref`, `api_call`, `page_action`. `source_ref` produces no event. An event whose `kind` is `page_action` is at `v` = 2, every other at `v` = 1.
 - **The granularity of `api_call`**: when a `write` carries no evidence, there is one for each op that entered the events (§4.2), containing only that op; an op by external key that did not enter the events is not stored. A record that arrives by sync corresponds to one op, and deleting its source data removes only the contribution of this record, without affecting the other records of the same batch. The `api_call` of a `resolve` is at most one per request (§4.3). When the request produced events, the evidence that the caller carried explicitly is stored as it is, whether or not an op that entered the events refers to it; when the request produced no events (the last paragraph of §4.2), nothing needs source data and the evidence is not stored either; the receipt states truthfully that the evidence was not stored.
 - Each source data record has exactly one of `text`, `file`, `request`.
 - All four data blocks have this event itself as their provenance: when this source data is privacy-deleted, all four blocks are deleted and `target` stays.
 - `apply`: registers the source data (for the provenance tables to refer to, and for `sources` to list and search).
+
+**A write made on a page**: for a write a person makes on the page of an Artifact, the server stores the request itself as `page_action`; it is not something anyone said. `write.head` has an `origin` (§5.7). The request of an op is split by field into at most two parts:
+
+- **What the person gave**: filled in, chosen or cleared by them; `level` is `user_stated`.
+- **What was preset**: given by the page's configuration, such as today as a default or a fixed value; `level` is `agent_inferred`.
+
+Example: recording a weight, with the date left at its default and `source` a fixed value. The `target` and `request` of the two events:
+
+```json
+{ "target": { "source_id": "s_…", "kind": "page_action", "level": "user_stated", "op_index": 0 },
+  "request": { "intent": "insert", "table": "body", "set": { "weight": { "value": "72.4", "unit": "kg" } } } }
+```
+
+```json
+{ "target": { "source_id": "s_…", "kind": "page_action", "level": "agent_inferred", "op_index": 0 },
+  "request": { "intent": "insert", "table": "body", "set": { "date": "2026-11-10", "source": "manual" } } }
+```
+
+- **The keys of `request`** are only these; any other key makes the event invalid:
+  - `intent` (`insert`, `update`, `correct`) and `table`, always present; `row` or `entity`, at most one; `ver`. They say which row is written, and both parts carry them.
+  - `set`: the fields of this part that change, with their values. `noop`: the names of the fields of this part that are no-ops, without values. At least one of the two is not empty, and a field cannot be in both.
+- **How many parts are stored**: a part with no field that changes is not stored; when nothing in the whole op changes, the person's part is still stored.
+- **The provenance of a field** is the part it belongs to. The literal match is always `na`; the level does not depend on it ([`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md), "Source level").
+- **The events of one operation have to agree**. For what the table calls invalid, `apply` stops with an invalid event and an import is refused:
+
+| Case | |
+|---|---|
+| There is a `page_action`, and the head event is not a `write.head` or has no `origin` | Invalid |
+| `op_index` is not below `op_count`, or names an op that did not enter the events | Invalid |
+| It names an op that is an undo or a revoke | Invalid: those carry no values and store an `api_call` |
+| An op has two parts of the same level, or more than two parts | Invalid |
+| The parts are not in the order of the ops in the request, or within an op the person's part does not come before the preset one | Invalid |
+| A field is in both parts of an op (`set` and `noop` taken together) | Invalid. Not checked when the `request` of one of the parts was removed or is pending deletion |
+| An op has both a `page_action` and an `api_call` | Invalid |
+| The operation also has other evidence (`user_message`, `agent_note`, `tool_result`, `file_ref`) | Invalid. Evidence given as `source_ref` produces no event, so it is not seen |
+| There is an `origin` and no `page_action` | Valid: an undo made on a page is so |
+| The fields of a part are not those of the op in `write.head`; the Artifact or its revision does not exist | Not checked |
+
+- **Deletion**: the same as for `api_call`, tied to its op by `op_index`. Deleting one part deletes only this part and the values it gave.
 
 ### 5.7 Writes
 
@@ -820,6 +861,7 @@ One for each `write` request that produced events, as the head event (a request 
 | path | Kind | Content | Provenance |
 |---|---|---|---|
 | `request` | metadata | `{"sv": <integer>, "sv_basis": "explicit" \| "fallback", "op_count": <integer>}`: the schema version the request carried, whether the caller carried it or it was obtained by falling back on the read record, and the total number of ops in the request (including those that did not enter the events) | — |
+| `origin` | metadata | `{"artifact": "ar_…", "rev": <integer>}`: on the page of which revision of which Artifact this write was made; `rev` is at least 1. Written only by the server. Absent when the write was not made on a page. An event with it is at `v` = 2, one without it at `v` = 1 | — |
 | `ops/<i>/target` | metadata | See below | — |
 | `ops/<i>/set/<field ID>` | data | The **original value** of this field (§1.3). Recorded only for a field that is not a no-op. The key field of an external key is recorded only in the write that obtained the key (adding by external key, or supplying the key) | All the evidence this field refers to in this op (all of it is needed at the same time); for a key field: all the evidence of this op |
 | `ops/<i>/noop` | metadata | The list of IDs of the fields that are no-ops in this op: `["f4"]`. When an external key hits an existing row, the key field is also listed here. Absent when there is no no-op field | — |
@@ -839,7 +881,7 @@ One for each `write` request that produced events, as the head event (a request 
 
 **A no-op field leaves no value**: for a field that has the same value as the version seen and does not explicitly point to evidence, the event lists only the field ID in `ops/<i>/noop`, and no block holds its value. A same-value field that explicitly points to evidence is a corroboration (`ops/<i>/explicit`) and has items and provenance as usual.
 
-**The number of ops is given by `request.op_count`**. The `i` of `ops/<i>` is the index of the op in the request; an op that did not enter the events (`unchanged` or `skipped` by external key) leaves its number empty, and no block exists under its index. The `target.op_index` of `write.base`, the `target.op_index` of `api_call` and the identity of a premise declaration all use this index.
+**The number of ops is given by `request.op_count`**. The `i` of `ops/<i>` is the index of the op in the request; an op that did not enter the events (`unchanged` or `skipped` by external key) leaves its number empty, and no block exists under its index. The `target.op_index` of `write.base`, the `target.op_index` of `api_call` and `page_action` and the identity of a premise declaration all use this index.
 
 `ops/<i>/target`:
 
@@ -1859,7 +1901,7 @@ Reserved values: `evidence_deleted`, `migration_failed`.
 
 | Field | Values |
 |---|---|
-| `kind` of `source.recorded` | `user_message`, `agent_note`, `tool_result`, `file_ref`, `api_call` |
+| `kind` of `source.recorded` | `user_message`, `agent_note`, `tool_result`, `file_ref`, `api_call`, `page_action` |
 | Source level `level` | `user_stated`, `agent_inferred`. Reserved: `external_authority` |
 | Literal match `result` | `hit`, `miss`, `na` |
 | `ver.basis` | `explicit`, `fallback`, `same_request`, `external_key` (the last appears only in `ops/<i>/target`, not in premise declarations) |
@@ -2105,6 +2147,7 @@ Privacy deletion empties only the content blocks. The event header stays on the 
 | The slot scope of a connection (`slots` of `principal.registered` and `principal.scope_changed`) | Which slots a connection is authorized to access, and when that was changed (only opaque IDs) | Involves no user content; the slot name is not here |
 | The location and baseline of an external key (`by_external_key` and `key_from` of `ops/<i>/target`, `ops/<i>/baseline`, `request.op_count`) | That a write was located by external key and which row it landed on; from which row a row's external key was transferred; in which operation each field's sync baseline is; how many ops a sync request contained in total (including unchanged, skipped and those that did not enter an event). **The value of the external key is not here**: it is an ordinary data block of the key field and is deleted with the evidence | Handled as with the table ID and row ID entry: when a whole row is privacy-deleted, also list the `ops/<i>/target` and `ops/<i>/baseline` that involve that row in the position list. `op_count` is only a request-level count and is not deleted with any one row |
 | Premise declarations and state changes (`ops/<i>/premises/<j>`, `ops/<i>/premise_covers`, `ops/<i>/premises_cleared`, `premise.changed`) | That a write declared as its premise the value of a given row of a given table, a given field number, at a given version; that a write cleared premises; in which operation a declaration changed state. The premise's value, the value of the depended-on row and the valid time of the declaration cannot be seen (`premise_valid` is a data block) | Same as above: when a depended-on row is privacy-deleted as a whole row, also list its declaration blocks in the position list; no change to the event header |
+| The origin of a write made on a page (`origin` of `write.head`) | On which revision of which Artifact a write was made. After the Artifact is deleted its ID and revision number stay, with no content to be found for them | Involves no user content |
 | Import records (`tenant` and `export` of `tenant.imported`) | From which tenant ID this log was imported, when it was exported, whether it contained content awaiting deletion | Involves no user content |
 
 ### 9.3 What cannot be inferred
