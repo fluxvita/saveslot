@@ -2,7 +2,7 @@
 // `reads.list` (§8.3), `log.verify` (§8.4), `log.end` (§8.5) and `slots.remove` (§8.6). They take a user session and are HTTP only; they
 // have no `CommonParams` and, except where the spec says so, no `CommonResult`.
 
-import type { PrincipalVia, Scope } from "@fluxvita/saveslot-contract-core";
+import type { PrincipalVia, Scope, TableId } from "@fluxvita/saveslot-contract-core";
 import type { ArtifactId } from "./artifacts.ts";
 import type {
   Actor,
@@ -181,11 +181,13 @@ export interface ReadRecord {
   slot?: SlotName;
   sv?: Sv;
   table?: TableName;
+  /** `table` was dropped since: its ID, beside the last name it had (another table may have it). */
+  dropped_table?: TableId;
   /** Rows and versions read, no values; at most 50. */
-  rows?: Array<{ target: TargetRef; seq: Seq }>;
+  rows?: Array<{ target: TargetRef; seq: Seq; dropped_table?: TableId }>;
   rows_total?: number;
   /** Tables recorded at table level. */
-  coarse?: Array<{ table: TableName; pos: Seq }>;
+  coarse?: Array<{ table: TableName; pos: Seq; dropped_table?: TableId }>;
   /** The business time asked. */
   valid?: { at?: BizTime; during?: [BizTime, BizTime | null] };
   /** A source's text was read. */

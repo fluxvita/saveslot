@@ -53,6 +53,22 @@ interface Read {
   readonly entry: ReadEntry;
 }
 
+/** The slots a shape names, and the tables a statement's does: read as JSON, or as printed SQL. */
+function shapeNames(shape: string | undefined): { slots: Set<string>; tables: Set<string> } {
+  const out = { slots: new Set<string>(), tables: new Set<string>() };
+  if (shape === undefined) return out;
+  if (shape.startsWith("{")) {
+    const v = JSON.parse(shape) as { slots?: string[] };
+    for (const s of v.slots ?? []) out.slots.add(s);
+    return out;
+  }
+  for (const m of shape.matchAll(/"(sl_[0-9A-Z]+)"\."([^"]+)"/g)) {
+    out.slots.add(m[1] as string);
+    out.tables.add(m[2] as string);
+  }
+  return out;
+}
+
 /** `reads.list` for a user session, read whole. */
 export async function readsListWholeInTx(
   tx: ReadTx,
@@ -171,6 +187,7 @@ export async function readsListWholeInTx(
       ...(x["slot_id"] !== null ? { slot: x["slot_id"] as never } : {}),
       ...(x["sv"] !== null ? { sv: Number(x["sv"]) } : {}),
       ...(x["table_id"] !== null ? { table: x["table_id"] as never } : {}),
+      ...(x["shape"] !== null ? { shape: String(x["shape"]) } : {}),
       ...(x["valid"] !== null ? { valid: JSON.parse(String(x["valid"])) as ReadValid } : {}),
       ...(x["source_id"] !== null ? { source: x["source_id"] as never } : {}),
       ...(x["rule_version"] !== null ? { ruleVersion: Number(x["rule_version"]) } : {}),
@@ -194,6 +211,9 @@ export async function readsListWholeInTx(
     return { n: Number(x["n"]), entry };
   });
 
+  const slotTables = new Set(
+    slots.filter((x) => x.slot === slotId).flatMap((x) => x.tables.map((t) => t.id as string)),
+  );
   const kept = all
     .filter(({ entry: e }) => {
       if (actorFilter !== undefined && e.actor !== actorFilter) return false;
@@ -201,11 +221,23 @@ export async function readsListWholeInTx(
       if (originArtifact !== undefined && e.origin?.artifact !== originArtifact) return false;
       if (since !== undefined && e.at < since) return false;
       if (until !== undefined && e.at >= until) return false;
-      if (slotId !== undefined && e.slot !== slotId) return false;
+      const inShape = shapeNames(e.shape);
+      if (
+        slotId !== undefined &&
+        !(
+          e.slot === slotId ||
+          (e.slot === undefined &&
+            (inShape.slots.has(slotId) ||
+              e.rows.some((r) => slotTables.has(r.table)) ||
+              e.coarse.some((t) => slotTables.has(t))))
+        )
+      )
+        return false;
       if (
         tableIds !== undefined &&
         !(
           (e.table !== undefined && tableIds.has(e.table)) ||
+          [...inShape.tables].some((t) => tableIds.has(t)) ||
           e.rows.some((r) => tableIds.has(r.table)) ||
           e.coarse.some((t) => tableIds.has(t))
         )

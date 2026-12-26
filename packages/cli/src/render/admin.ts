@@ -21,11 +21,14 @@ export function readsList(r: ReadsListResult): Line[] {
   const out: Line[] = [
     t`${more ? t`the latest ${num(reads.length)} reads (more on the next page)` : t`${num(reads.length)} reads`} · kept since ${time(String(x["covered_since"] ?? ""))}`,
   ];
+  // A table dropped since, by its ID too: another may have the name it had.
+  const dropped = (x: R) =>
+    x["dropped_table"] !== undefined ? t` (dropped, ${idOf(x["dropped_table"])})` : [];
   for (const rd of reads) {
     const e = obj(rd);
     const where =
       e["table"] !== undefined
-        ? t`  ${table(String(e["table"]))}`
+        ? t`  ${table(String(e["table"]))}${dropped(e)}`
         : e["slot"] !== undefined
           ? t`  slot ${name(String(e["slot"]))}`
           : [];
@@ -35,7 +38,9 @@ export function readsList(r: ReadsListResult): Line[] {
     const rowsRead =
       rows.length > 0
         ? t`  rows ${join(
-            rows.map((x) => t`${targetOf(obj(x)["target"])} ${op(obj(x)["seq"])}`),
+            rows.map(
+              (x) => t`${targetOf(obj(x)["target"])}${dropped(obj(x))} ${op(obj(x)["seq"])}`,
+            ),
             t`, `,
           )}${total !== undefined && total > rows.length ? t` (of ${num(total)})` : []}`
         : [];
@@ -43,7 +48,10 @@ export function readsList(r: ReadsListResult): Line[] {
     const tables =
       coarse.length > 0
         ? t`  whole tables ${join(
-            coarse.map((c) => t`${table(String(obj(c)["table"] ?? ""))} to ${op(obj(c)["pos"])}`),
+            coarse.map(
+              (c) =>
+                t`${table(String(obj(c)["table"] ?? ""))}${dropped(obj(c))} to ${op(obj(c)["pos"])}`,
+            ),
             t`, `,
           )}`
         : [];
