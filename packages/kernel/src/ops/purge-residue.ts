@@ -161,13 +161,22 @@ const PHYSICAL = /^[td]_(.+)_v[0-9]+(?:__ver)?$/;
  * (`horizon_unreadable`, with `view` and `sqlState`); a statement that did not get its locks within
  * its bound (`lock_timeout`, with `step`); a step refused or skipped for want of a grant
  * (`purge_permission`, with `step`), not tried again in place; no room on the disk for a
- * statement's writes (`disk_full`, with `step`), tried again a day later.
+ * statement's writes (`disk_full`, with `step`), or the connection gone while tables were rewritten
+ * (`rewrite_cut_off`, with `step`), both tried again a day later, and until then nothing rewritten
+ * for another tenant of that server (`server_paused`); too much to rewrite at once
+ * (`rewrite_too_large`, `checkpoint_awaited`, `checkpoint_unreadable`, with `bytes` and
+ * `limitBytes`), of which only the second goes away by itself.
  */
 export type ResidueWhy =
   | "snapshot_timeout"
   | "horizon_unreadable"
   | "lock_timeout"
   | "disk_full"
+  | "rewrite_cut_off"
+  | "server_paused"
+  | "rewrite_too_large"
+  | "checkpoint_awaited"
+  | "checkpoint_unreadable"
   | "purge_permission";
 
 /**
@@ -179,6 +188,18 @@ const LOG_LEFT: readonly ResidueLeft[] = ["write_ahead_log"];
 
 /** The wait after a full disk: each try writes every table over again, so it is not one of minutes. */
 export const DISK_FULL_RETRY_MS = 24 * 3_600_000;
+/** The reasons with a wait of their own, kept to whatever is opened or executed meanwhile. */
+const OWN_WAIT: ReadonlySet<ResidueWhy> = new Set([
+  "disk_full",
+  "rewrite_cut_off",
+  "server_paused",
+]);
+/** The reasons that do not go away by trying again: no time is given. */
+const NO_RETRY: ReadonlySet<ResidueWhy> = new Set([
+  "purge_permission",
+  "rewrite_too_large",
+  "checkpoint_unreadable",
+]);
 
 /** A clean-up not done, as kept for the reminder and the back-off. */
 export interface ResidueNotDone {
@@ -193,7 +214,8 @@ export interface ResidueNotDone {
   readonly view?: string;
   readonly sqlState?: string;
   /**
-   * `lock_timeout`, `disk_full`: the step whose statement did not get its locks or its room;
+   * `lock_timeout`, `disk_full`, `rewrite_cut_off`: the step whose statement did not get its locks
+   * or its room, or lost its connection;
    * `purge_permission`: the step refused or skipped (`grants`: what was known to be missing).
    */
   readonly step?: string;
@@ -204,9 +226,12 @@ export interface ResidueNotDone {
   readonly missing?: readonly ResidueGrant[];
   /** What is left where the steps on the tenant's own database are done for `fromSeq` to `upTo`. */
   readonly left?: readonly ResidueLeft[];
+  /** What was to be rewritten, and the bound on it (`rewrite_too_large`, `checkpoint_…`). */
+  readonly bytes?: number;
+  readonly limitBytes?: number;
   /** When it was found not done (the context's `now`). */
   readonly at: Instant;
-  /** When to try again; null for `purge_permission` (not again in place). */
+  /** When to try again; null where trying again changes nothing (`NO_RETRY`). */
   readonly nextAt: Instant | null;
   /** The wait that gave `nextAt`; null with it. */
   readonly delayMs: number | null;
@@ -297,15 +322,32 @@ export async function runResidueCleanUp(
       state.notDone = x;
       return { outcome: "not_done", ...x };
     };
-    if (last?.why === "disk_full" && last.nextAt !== null && later(ctx.now, 0) < last.nextAt)
-      return notYet({ ...last, fromSeq: plan.fromSeq, upTo: plan.upTo });
+    let covered = onDatabase >= plan.upTo;
+    if (
+      last !== undefined &&
+      OWN_WAIT.has(last.why) &&
+      last.nextAt !== null &&
+      later(ctx.now, 0) < last.nextAt
+    ) {
+      // What is left is said of the tombstones as they are now, not of those the last run was for.
+      const { left: _, ...kept } = last;
+      return notYet({
+        ...kept,
+        fromSeq: plan.fromSeq,
+        upTo: plan.upTo,
+        ...(covered ? { left: LOG_LEFT } : {}),
+      });
+    }
     // The steps on the database done, nothing executed since: nothing more to do here.
     if (state.notDone?.why === "purge_permission" && state.notDone.upTo >= plan.upTo)
       return { outcome: "not_done", ...state.notDone };
     const lacking = (await store.residueLacks?.()) ?? [];
-    let covered = onDatabase >= plan.upTo;
     let why: ResidueWhy;
-    let detail: Pick<ResidueNotDone, "holders" | "view" | "sqlState" | "step"> = {};
+    let ownWaitMs = DISK_FULL_RETRY_MS;
+    let detail: Pick<
+      ResidueNotDone,
+      "holders" | "view" | "sqlState" | "step" | "bytes" | "limitBytes"
+    > = {};
     let missing = lacking;
     // Only the steps on the tenant's own database, and those were done after the last tombstone.
     if (lacking.length > 0 && !lacking.includes("pg_maintain") && covered) {
@@ -344,7 +386,14 @@ export async function runResidueCleanUp(
         if (r.why === "snapshot_timeout") detail = { holders: r.holders };
         else if (r.why === "horizon_unreadable")
           detail = { view: r.view, ...(r.sqlState !== undefined ? { sqlState: r.sqlState } : {}) };
-        else detail = { step: r.step };
+        else if (r.why === "server_paused") ownWaitMs = r.waitMs;
+        else if ("bytes" in r) detail = { bytes: r.bytes, limitBytes: r.limitBytes };
+        else {
+          detail = {
+            step: r.step,
+            ...("sqlState" in r && r.sqlState !== undefined ? { sqlState: r.sqlState } : {}),
+          };
+        }
       } catch (e) {
         // Another clean-up on this store's backend, through another store object: this one is not.
         if (e instanceof PurgeRunningError) return { outcome: "running" };
@@ -354,13 +403,14 @@ export async function runResidueCleanUp(
         missing = e.missing;
       }
     }
-    // A day's wait is a full disk's own: the next back-off starts over.
-    const delayMs =
-      why === "purge_permission"
-        ? null
-        : why === "disk_full"
-          ? DISK_FULL_RETRY_MS
-          : nextRetryDelay(failedHere?.why === "disk_full" ? null : (failedHere?.delayMs ?? null));
+    // A reason's own wait is no back-off: the next one starts over.
+    const delayMs = NO_RETRY.has(why)
+      ? null
+      : OWN_WAIT.has(why)
+        ? ownWaitMs
+        : nextRetryDelay(
+            failedHere === undefined || OWN_WAIT.has(failedHere.why) ? null : failedHere.delayMs,
+          );
     return notYet({
       fromSeq: plan.fromSeq,
       upTo: plan.upTo,

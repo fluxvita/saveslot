@@ -685,6 +685,68 @@ describe("the progress", () => {
   );
 
   it(
+    "a full disk's wait, a deletion carried out meanwhile: what is left is said of all, not of those the database was cleaned up for",
+    async () => {
+      const ledger = await slotId("ledger");
+      const t1 = await tombstone(ledger, [{ seq: ledgerWrite, path: "fields/f1/0" }]);
+      // The database's steps done for t1; then the whole clean-up, its grant supplied, meets a full disk.
+      await runResidueCleanUp(databaseOnly({ missing: ["pg_checkpoint"] }).store, system(now()));
+      const at = (h: number) => new Date(Date.UTC(2026, 10, 21, h)).toISOString();
+      const full = answering({ ok: false, why: "disk_full", step: "rewrite" });
+      expect(await runResidueCleanUp(full.store, system(at(0)))).toMatchObject({
+        why: "disk_full",
+        left: ["write_ahead_log"],
+      });
+      const t2 = await tombstone(ledger, [{ seq: ledgerUpdate, path: "fields/f1/0" }]);
+      const r = await runResidueCleanUp(full.store, system(at(1)));
+      expect(r).toMatchObject({ why: "disk_full", fromSeq: t1, upTo: t2, nextAt: at(24) });
+      expect(r).not.toHaveProperty("left");
+      expect(full.calls).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "nothing rewritten for now, or until the operator lets it: each with its own time, or none",
+    async () => {
+      const t1 = await tombstone(await slotId("ledger"), [
+        { seq: ledgerWrite, path: "fields/f1/0" },
+      ]);
+      const at = (h: number, m = 0) => new Date(Date.UTC(2026, 10, 21, h, m)).toISOString();
+      const size = { bytes: 100, limitBytes: 64 };
+      for (const [o, want] of [
+        [
+          { why: "rewrite_cut_off", step: "rewrite" },
+          { step: "rewrite", nextAt: at(24) },
+        ],
+        [{ why: "server_paused", waitMs: 3 * 3_600_000 }, { nextAt: at(3) }],
+        [
+          { why: "checkpoint_awaited", ...size },
+          { ...size, nextAt: at(0, 1) },
+        ],
+        [
+          { why: "rewrite_too_large", ...size },
+          { ...size, nextAt: null, delayMs: null },
+        ],
+        [
+          { why: "checkpoint_unreadable", ...size },
+          { ...size, nextAt: null, delayMs: null },
+        ],
+      ] as const) {
+        const a = answering({ ok: false, ...o } as never);
+        const r = await runResidueCleanUp(a.store, system(at(0)));
+        expect(r).toMatchObject({ outcome: "not_done", why: o.why, upTo: t1, ...want });
+        // Asked before its time: only the two with a wait of their own hold it back.
+        await runResidueCleanUp(a.store, system(at(1)));
+        const holds = o.why === "rewrite_cut_off" || o.why === "server_paused";
+        expect([o.why, a.calls.length]).toEqual([o.why, holds ? 1 : 2]);
+      }
+      expect(await progress()).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
     "the progress only moves forward: a run planned to a lower tombstone, ending last, leaves it at the higher",
     async () => {
       const ledger = await slotId("ledger");
