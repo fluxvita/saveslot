@@ -130,6 +130,8 @@ export function describeError(
     readonly nextStep?: boolean;
     /** The command ran against a server profile: a transport failure is the server's. */
     readonly remote?: boolean;
+    /** The command's ops are records (`record upsert`): a detail's op is "record n" (05 §6). */
+    readonly records?: boolean;
   } = {},
 ): { readonly lines: Line[]; readonly exit: number } {
   if (e instanceof ContractCallError) {
@@ -154,7 +156,7 @@ export function describeError(
         .filter((k) => x[k] !== undefined)
         .map(
           (k) =>
-            t`${words(TEXTS.detailKey(k))} ${typeof x[k] === "number" ? num(x[k] as number) : untrusted(String(x[k]))}`,
+            t`${words(TEXTS.detailKey(k === "op" && o.records === true ? "record" : k))} ${typeof x[k] === "number" ? num(x[k] as number) : untrusted(String(x[k]))}`,
         );
       if (typeof x["valid"] === "object" && x["valid"] !== null) {
         where.push(t`${words(TEXTS.detailValid)} ${periodOf(x["valid"])}`);

@@ -196,3 +196,77 @@ describe("an undo that a later op of its request left nothing to revert (04-cont
     }
   });
 });
+
+describe("record_upsert names its records (05 §6 «Writing by source key»)", () => {
+  const of = (name: string) => (SAMPLES[name] as { result: R }).result;
+  const text = (tool: ToolName, r: R) => fixed(renderStrict(tool, r, NOW)).split("\n");
+
+  it("a skipped record, and the note of it, by its index in records; record_write keeps op", () => {
+    const skipped = of("write-by-key-skipped");
+    const upsert = text("record_upsert", skipped);
+    expect(upsert).toContain("record 0 skipped: its row was revoked in #24");
+    expect(upsert).toContain("Note (external_key_skipped): record 0 skipped; each says why above");
+    expect(upsert.join("\n")).not.toMatch(/\bops?\b \d/);
+    const write = text("record_write", skipped);
+    expect(write).toContain("op 0 skipped: its row was revoked in #24");
+    expect(write).toContain("Note (external_key_skipped): op 0 skipped; each says why above");
+  });
+
+  it("a record skipped because the one it refers to was: both are records", () => {
+    const r = of("write-by-key-skipped");
+    const ops = (r["ops"] as R[]).map((o, i) =>
+      i === 0 ? { ...o, skip_reason: "ref_skipped", ref_op: 1, revoked_by: undefined } : o,
+    );
+    expect(text("record_upsert", { ...r, ops })).toContain(
+      "record 0 skipped: record 1, which it refers to, was skipped",
+    );
+  });
+
+  it("a replayed record that entered no event", () => {
+    expect(text("record_upsert", of("write-by-key-replay"))).toContain(
+      "record 0: unchanged or skipped then; its details were not recorded",
+    );
+  });
+
+  it("a note told once for several records, and the notes' own sentences", () => {
+    const r = {
+      ...of("write-by-key-skipped"),
+      warnings: [
+        {
+          code: "unit_converted",
+          op: 0,
+          field: "distance",
+          from: { value: 1, unit: "km" },
+          to: { value: 1000, unit: "m" },
+        },
+        {
+          code: "unit_converted",
+          op: 3,
+          field: "distance",
+          from: { value: 2, unit: "km" },
+          to: { value: 2000, unit: "m" },
+        },
+        { code: "evidence_not_stored", evidence: [], op_evidence: [{ op: 1, evidence: [0] }] },
+        { code: "evidence_not_stored", evidence: [], op_evidence: [{ op: 1, evidence: [0] }] },
+        { code: "multi_segment_unmapped", op: 2, fields: ["distance"] },
+        { code: "evidence_unreferenced", evidence: [1] },
+      ],
+    };
+    const upsert = text("record_upsert", r).join("\n");
+    expect(upsert).toContain(
+      "Note (unit_converted, 2 times, records: 0, 3): distance: converted to the field's unit",
+    );
+    expect(upsert).toContain(
+      "Note (evidence_not_stored, 2 times): evidence not stored, as nothing it backs was recorded: record 1's own segments 0",
+    );
+    expect(upsert).toContain("distance: this record cites several evidence segments");
+    expect(upsert).toContain("give each record only the segments");
+    expect(upsert).toContain("evidence segment 1 is cited by no record");
+    expect(upsert).not.toMatch(/\bops?\b/);
+    const write = text("record_write", r).join("\n");
+    expect(write).toContain("Note (unit_converted, 2 times, ops: 0, 3)");
+    expect(write).toContain("op 1's own segments 0");
+    expect(write).toContain("this op cites several evidence segments");
+    expect(write).toContain("is cited by no op");
+  });
+});

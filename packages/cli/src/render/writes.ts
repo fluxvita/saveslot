@@ -4,8 +4,9 @@
 // the derived values and premises affected, the items superseded. The next steps are written as CLI
 // commands. Stored values and names go inside the boundary.
 
-import type { WriteResult } from "@fluxvita/saveslot-client";
+import type { WriteResult, WriteToolName } from "@fluxvita/saveslot-client";
 import { premiseAffectedLines } from "./pending.ts";
+import { OP, type OpUnit, RECORD } from "./reminders.ts";
 import { warningsAndNotices } from "./results.ts";
 import { join, type Line, num, type Part, t, untrusted, viewLine } from "./text.ts";
 import {
@@ -36,20 +37,23 @@ function fieldResult(f: string, x: unknown): Part[] {
   return t`${fieldOf(f)} ${join(parts, t`; `)}`;
 }
 
-/** One op's line: its index, intent, target and version; how an op by source key came out. */
-function opLines(x: unknown, i: number): Line[] {
+/**
+ * One op's line: its index, intent, target and version; how an op by source key came out. A record
+ * of `record upsert` is "record n", by its index in `records`, as MCP says it (05 §6).
+ */
+function opLines(x: unknown, i: number, one: OpUnit): Line[] {
   const o = obj(x);
   // A replay's op by source key that entered no event then (05 §6 «Replay»), as MCP says it.
   if (o["target"] === undefined)
     return [
-      t`  op ${num(int(o["op_index"]) ?? i)}: unchanged or skipped then; its details were not recorded`,
+      t`  ${one.one} ${num(int(o["op_index"]) ?? i)}: unchanged or skipped then; its details were not recorded`,
     ];
   const outcome = o["outcome"] !== undefined ? t` · ${untrusted(String(o["outcome"]))}` : [];
   const skipped =
     o["skip_reason"] !== undefined ? t` (${untrusted(String(o["skip_reason"]))})` : [];
   const ver = o["ver"] !== undefined ? t` · ver ${idOf(o["ver"])}` : [];
   const out: Line[] = [
-    t`  op ${num(i)}: ${untrusted(String(o["intent"] ?? ""))} ${targetOf(o["target"])}${ver}${outcome}${skipped}`,
+    t`  ${one.one} ${num(i)}: ${untrusted(String(o["intent"] ?? ""))} ${targetOf(o["target"])}${ver}${outcome}${skipped}`,
   ];
   const fields = Object.entries(obj(o["fields"]));
   if (fields.length > 0)
@@ -82,21 +86,23 @@ function opLines(x: unknown, i: number): Line[] {
 }
 
 /** The receipt of a write the CLI sent with a tool's arguments. */
-export function writeReceipt(r: WriteResult): Line[] {
+export function writeReceipt(r: WriteResult, tool?: WriteToolName): Line[] {
   const x = r as unknown as R;
   const ops = arr(x["ops"]);
+  const one = tool === "record_upsert" ? RECORD : OP;
+  const many = t`${num(ops.length)} ${one.many}`;
   const out: Line[] = [
     x["replayed"] === true
       ? t`Already recorded as ${op(x["seq"])}; nothing new was recorded`
       : x["seq"] === undefined
-        ? t`Nothing was recorded (${num(ops.length)} ops)`
+        ? t`Nothing was recorded (${many})`
         : x["status"] === "pending"
-          ? t`Recorded as ${op(x["seq"])}, part of it waiting for the user's decision (${num(ops.length)} ops, schema v${count(x["sv"])})`
-          : t`Saved as ${op(x["seq"])} (${num(ops.length)} ops, schema v${count(x["sv"])})`,
+          ? t`Recorded as ${op(x["seq"])}, part of it waiting for the user's decision (${many}, schema v${count(x["sv"])})`
+          : t`Saved as ${op(x["seq"])} (${many}, schema v${count(x["sv"])})`,
     ...viewLine(x),
   ];
   ops.forEach((o, i) => {
-    out.push(...opLines(o, i));
+    out.push(...opLines(o, i, one));
   });
   const keys = obj(x["external_key_summary"]);
   if (isObj(x["external_key_summary"])) {
@@ -140,5 +146,5 @@ export function writeReceipt(r: WriteResult): Line[] {
       t`To take it back: saveslot record undo --args with the table, the row or entity, and "undo": ${num(int(x["seq"]) ?? 0)}`,
     );
   }
-  return [...out, ...warningsAndNotices(r)];
+  return [...out, ...warningsAndNotices(r, one)];
 }

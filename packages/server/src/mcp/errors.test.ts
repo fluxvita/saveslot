@@ -441,3 +441,47 @@ describe("refusals as text: what the samples do not show", () => {
     );
   });
 });
+
+describe("record_upsert's refusals name its records (05 §7)", () => {
+  // What record_upsert takes: records, not ops; record_write the other way round.
+  const upsert = (p: string) => ["table", "records", "sv", "evidence", "task"].includes(p);
+  const write = (p: string) => ["ops", "evidence", "op_evidence", "premises", "task"].includes(p);
+  const text = (error: R, takes: (p: string) => boolean) => fixed(renderError(error, NOW, takes));
+
+  it("two records by one source key, and a detail of a record; record_write keeps op", () => {
+    const dup = SAMPLES["error-duplicate-external-key"]?.error as R;
+    expect(text(dup, upsert)).toContain("Records 0 and 1 have the same source key");
+    expect(text(dup, write)).toContain("Ops 0 and 1 have the same source key");
+    const detail = {
+      code: "validation_failed",
+      details: [{ op: 2, field: "note", code: "type_mismatch" }],
+    };
+    expect(text(detail, upsert)).toContain("  record 2 note");
+    expect(text(detail, write)).toContain("  op 2 note");
+    // A refusal rendered without the tool's parameters keeps op.
+    expect(fixed(renderError(detail, NOW))).toContain("  op 2 note");
+    const many = { code: "too_large", reason: "ops", limit: 1000, actual: 1001 };
+    expect(text(many, upsert)).toContain("At most 1000 records in one write");
+    expect(text(many, write)).toContain("At most 1000 ops in one write");
+  });
+
+  it("a slot given and no table: the slot's tables, each as table is given", () => {
+    const x = text(
+      {
+        code: "invalid_argument",
+        reason: "missing",
+        param: "table",
+        slot: "ledger",
+        slot_tables: ["ledger.budgets", "ledger.expenses"],
+      },
+      upsert,
+    );
+    expect(x).toContain(
+      "The slot's tables: ledger.budgets, ledger.expenses. Give table as one of them.",
+    );
+    // None looked up (no such slot, or not this connection's): nothing said of the slot.
+    expect(
+      text({ code: "invalid_argument", reason: "missing", param: "table", slot: "ledger" }, upsert),
+    ).not.toContain("The slot's tables");
+  });
+});

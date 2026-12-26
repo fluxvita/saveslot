@@ -2,8 +2,10 @@
 // «Forms written without the schema in view», §7 `invalid_argument`): a host that defers its tools has the model call
 // one by its name before loading its schema. The forms models send are read as the schema has them:
 // the statement under `query`, a table named by `slot` and `table` apart, or by `slot` alone. A
-// bare table name two slots have stays refused, listing both. A refused argument comes with a whole
-// call of the tool that works.
+// bare table name two slots have stays refused, listing both. The write tools record_undo and
+// record_upsert read `slot` and `table` apart too, but never `slot` alone, which is refused as a
+// missing table with the slot's tables named. A refused argument comes with a whole call of the
+// tool that works.
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -158,4 +160,44 @@ describe("refused, with what makes it work", () => {
       expect(r.text).toContain(JSON.stringify(shown));
     },
   );
+});
+
+describe("the write tools: slot and table apart, never slot alone (05 §2)", () => {
+  it.each([
+    ["record_undo", { undo: 999_999 }],
+    ["record_upsert", { records: [{ key: { id: "k-1" }, set: {} }] }],
+  ] as const)("%s: slot and a bare table are one name", async (name, rest) => {
+    const r = await call(name, { slot: "trip", table: "stops", ...rest });
+    // Refused for what the call writes, not for how it named the table.
+    const error = r.result["error"] as Record<string, unknown>;
+    expect(error["param"]).not.toBe("slot");
+    expect(error["param"]).not.toBe("table");
+    expect(error["code"]).not.toBe("unknown_table");
+  });
+
+  it.each(["record_undo", "record_upsert"])(
+    "%s: slot alone is a missing table, the slot's tables named",
+    async (name) => {
+      for (const slot of ["trip", "Trip"]) {
+        const r = await call(name, { slot, undo: 1, records: [] });
+        expect(r.isError).toBe(true);
+        expect(r.result).toMatchObject({
+          error: { code: "invalid_argument", reason: "missing", param: "table" },
+        });
+        expect(r.text).toContain("The slot's tables: trip.expenses, trip.stops.");
+      }
+      // A slot this connection does not see: refused alike, no tables named.
+      const r = await call(name, { slot: "nowhere", undo: 1, records: [] });
+      expect(r.result).toMatchObject({
+        error: { code: "invalid_argument", reason: "missing", param: "table" },
+      });
+      expect(r.text).not.toContain("The slot's tables");
+    },
+  );
+
+  it.each(["record_undo", "record_upsert"])("%s: two slots named: refused", async (name) => {
+    const r = await call(name, { slot: "ledger", table: "trip.stops", undo: 1, records: [] });
+    expect(r.isError).toBe(true);
+    expect(r.result).toMatchObject({ error: { code: "invalid_argument", param: "slot" } });
+  });
 });

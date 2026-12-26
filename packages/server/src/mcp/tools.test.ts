@@ -16,7 +16,7 @@ import {
   WRITE_TOOL_PARAMS,
   wordsText,
 } from "@fluxvita/saveslot-contract";
-import type { Principal } from "@fluxvita/saveslot-service";
+import { ContractError, type Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
@@ -1456,6 +1456,41 @@ group(
       },
     );
 
+    it.each(["record_undo", "record_upsert"] as const)(
+      "%s: slot and table apart are one name; slot alone is a missing table, not its name",
+      (name) => {
+        expect(read(name, { slot: "ledger", table: "expenses", undo: 3 })).toEqual({
+          table: "ledger.expenses",
+          undo: 3,
+        });
+        // The slot named twice, in either case: once.
+        expect(read(name, { slot: "Ledger", table: "ledger.expenses" })).toEqual({
+          table: "ledger.expenses",
+        });
+        // Another slot named: left as sent, for the tool to refuse (it takes no slot).
+        const two = { slot: "diary", table: "ledger.expenses" };
+        expect(read(name, two)).toBe(two);
+        // A slot alone would write to a table of that name in any slot: refused, the slot said.
+        for (const slot of ["ledger", "ledger.expenses", "expenses"]) {
+          let refused: unknown;
+          try {
+            read(name, { slot });
+          } catch (e) {
+            refused = e;
+          }
+          expect(refused).toBeInstanceOf(ContractError);
+          expect((refused as ContractError).code).toBe("invalid_argument");
+          expect((refused as ContractError).detail).toMatchObject({
+            reason: "missing",
+            param: "table",
+            slot,
+          });
+        }
+        const plain = { table: "expenses" };
+        expect(read(name, plain)).toBe(plain);
+      },
+    );
+
     it("the other tools take what they are sent", () => {
       expect(TOOLS.filter((t) => t.read !== undefined).map((t) => t.name)).toEqual([
         "record_read",
@@ -1463,6 +1498,8 @@ group(
         "history_show",
         "history_as_of",
         "history_changes",
+        "record_undo",
+        "record_upsert",
       ]);
     });
 

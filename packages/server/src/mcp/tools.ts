@@ -257,10 +257,26 @@ const WRITE_OP: JsonSchema = objectOf(
  * names its slot already drops a `slot` that is that slot, and keeps any other, which the
  * operation refuses.
  */
-function tableNamed(args: Args): Args {
+const tableNamed = (args: Args): Args => slotAndTable(args, true);
+
+/**
+ * The same for the write tools, but for `slot` alone (05 §2): that is not the table's name, since
+ * a caller who gave only the slot could then write to a table of that name in another slot. It is
+ * refused as a missing `table`, the slot said, for the text to name its tables.
+ */
+const tableNamedToWrite = (args: Args): Args => slotAndTable(args, false);
+
+function slotAndTable(args: Args, slotAlone: boolean): Args {
   const { slot, table, ...rest } = args;
   if (typeof slot !== "string" || slot === "") return args;
-  if (table === undefined) return { ...rest, table: slot };
+  if (table === undefined) {
+    if (slotAlone) return { ...rest, table: slot };
+    throw invalid("table is required: a slot alone does not name the table to write to", {
+      reason: "missing",
+      param: "table",
+      slot,
+    });
+  }
   if (typeof table !== "string" || table === "") return args;
   const dot = table.indexOf(".");
   if (dot < 0) return { ...rest, table: `${slot}.${table}` };
@@ -847,6 +863,7 @@ export const TOOLS: readonly Tool[] = [
       sv: "an undo names no field: the version its write was in is the one undone (05 §2)",
       "evidence/*/kind": SOURCE_REF_LATER,
     },
+    read: tableNamedToWrite,
     ...writeTool("record_undo"),
     annotations: changes,
     examples: [{ table: "ledger.expenses", row: R, undo: 1 }],
@@ -871,6 +888,7 @@ export const TOOLS: readonly Tool[] = [
     },
     fills: ["ops"],
     withheld: { "evidence/*/kind": SOURCE_REF_LATER },
+    read: tableNamedToWrite,
     ...writeTool("record_upsert"),
     annotations: changes,
     examples: [

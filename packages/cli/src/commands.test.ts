@@ -416,6 +416,31 @@ describe("record write, undo, upsert: the tool's arguments, as the contract's wr
     expect(JSON.parse(b.out).error.param).toBe("undo");
   });
 
+  it("a detail of record upsert's names its record, as MCP does (05 §6); record write keeps op", async () => {
+    const refused = {
+      error: {
+        code: "validation_failed",
+        message: "no",
+        details: [{ op: 2, field: "minutes", code: "type_mismatch" }],
+      },
+    };
+    writes(400, refused);
+    const u = await cli(
+      [
+        "record",
+        "upsert",
+        "--args",
+        JSON.stringify({ table: "t", records: [{ key: { id: "1" }, set: { a: 1 } }] }),
+      ],
+      { token: true },
+    );
+    expect(u.err).toContain("record 2");
+    expect(u.err).not.toMatch(/\bop 2\b/);
+    writes(400, refused);
+    const w = await cli(["record", "write", "--args", JSON.stringify(ARGS)], { token: true });
+    expect(w.err).toContain("op 2");
+  });
+
   it.each([
     [{ ...ARGS, mode: "job" }, "mode"],
     [{ ...ARGS, ops: [{ ...ARGS.ops[0], revert: { undo: 1 } }] }, "ops/0/revert"],

@@ -390,6 +390,8 @@ interface Command {
   readonly whenBroken?: Static;
   /** A line to add to an error this command knows the cause of, from its own options. */
   readonly hint?: (e: ContractCallError, o: Options) => Static | undefined;
+  /** Its ops are records (`record upsert`): its errors name them so (05 §6). */
+  readonly records?: true;
 }
 /** A position as the options take it (06 §4.7): `<seq>:<restore_count>`, or for `--after` `end`. */
 function positionArg(v: string, end: boolean): ActivityPosition | "end" {
@@ -2101,7 +2103,7 @@ const writeCommand = (tool: WriteToolName): Command => ({
         ...(typeof task === "string" ? { task } : {}),
         ...(typeof idempotencyKey === "string" ? { idempotency_key: idempotencyKey } : {}),
       });
-      return { json: r, lines: writeReceipt(r) };
+      return { json: r, lines: writeReceipt(r, tool) };
     } catch (e) {
       // The parameter and the details' paths as the tool names them (`ops/0/revert/undo` is
       // `undo`), as MCP names them.
@@ -2111,6 +2113,7 @@ const writeCommand = (tool: WriteToolName): Command => ({
     }
   }),
   who: "connection",
+  ...(tool === "record_upsert" ? { records: true as const } : {}),
 });
 
 /**
@@ -3666,7 +3669,7 @@ export async function run(
       io.err(`${e.text}\n`);
       return e.exit;
     }
-    const d = describeError(e, { remote });
+    const d = describeError(e, { remote, ...(found.records === true ? { records: true } : {}) });
     const hint = e instanceof ContractCallError ? found.hint?.(e, o) : undefined;
     if (hint !== undefined) d.lines.push(t`  ${words(hint)}`);
     // The request went and the answer did not come: say where to see whether it took effect.
