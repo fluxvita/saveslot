@@ -20,7 +20,13 @@
 #   nightly, by hand:  the same as a push to a main line but forbidden-terms and secrets, on Node 26
 #                      LTS too (by hand: when the input `node26` asks for it), with the
 #                      tests on the host's fsync (SAVESLOT_TEST_DURABILITY,
-#                      packages/test-backend/src/index.fixture.ts)
+#                      packages/test-backend/src/index.fixture.ts). By hand with the input
+#                      `postgres_only`: test-postgres alone, for a pull request's head, whose own run
+#                      has the rest. GitHub counts a skipped required check as passed, and a run by
+#                      hand reports on the same commit as the pull request's: so only jobs with a
+#                      matrix are left out (skipped, they report under their name as written,
+#                      `${{ matrix.node }}` and all, which is no required check's) and check-browser,
+#                      not required. age-interop, required and without a matrix, still runs.
 #
 # The property soak is not here: it is a search, not a gate, so it runs in a workflow of its own
 # (soak.yml) on a schedule and by hand, and its failures open issues rather than turn this badge
@@ -69,6 +75,10 @@ on:
     inputs:
       node26:
         description: Also run pnpm check on Node 26 LTS
+        type: boolean
+        default: false
+      postgres_only:
+        description: Run the tests on PostgreSQL only (on a pull request's head, whose own run has the rest)
         type: boolean
         default: false
 
@@ -213,6 +223,7 @@ jobs:
   # (`ci:resources`).
   check:
     name: check-${{ matrix.part }} (Node ${{ matrix.node }})
+    if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-${{ matrix.part }}-${{ matrix.node }}
       cancel-in-progress: true
@@ -249,6 +260,7 @@ jobs:
   # runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
     name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
+    if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-unit-shard-${{ matrix.node }}-${{ matrix.shard }}
       cancel-in-progress: true
@@ -280,6 +292,7 @@ jobs:
   # each pull request.
   check-browser:
     name: check-browser
+    if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-browser
       cancel-in-progress: true
@@ -308,6 +321,7 @@ jobs:
   # runner, its longest property cut short there, about 21 had it finished; 30 leaves about 40%.
   check-prop-shard:
     name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-prop-shard-${{ matrix.node }}-${{ matrix.shard }}
       cancel-in-progress: true
@@ -337,7 +351,7 @@ jobs:
   check-prop:
     name: check-prop (Node ${{ matrix.node }})
     needs: check-prop-shard
-    if: always()
+    if: always() && inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-prop-${{ matrix.node }}
       cancel-in-progress: true
@@ -362,7 +376,7 @@ jobs:
   check-unit:
     name: check-unit (Node ${{ matrix.node }})
     needs: check-unit-shard
-    if: always()
+    if: always() && inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-unit-${{ matrix.node }}
       cancel-in-progress: true
