@@ -8,7 +8,7 @@
 //    gives it, to text that the parser reads back as an equal tree, that holds only whitelisted nodes
 //    and functions, and that is accepted again with the same result columns.
 // 3. Text that is mostly not a statement never throws, and is refused for a reason of the contract,
-//    with a line that is in the text, no physical name, and no "not compiled yet".
+//    with a line that is in the text, no physical name, and no word of a derived rule.
 
 import { hasPhysicalTable, SQL_REASONS } from "@fluxvita/saveslot-contract-core";
 import fc from "fast-check";
@@ -53,7 +53,7 @@ function wellFormedRefusal(sql: string, r: ReturnType<typeof check>): void {
   if (r.ok) return;
   const e = r.error;
   expect(e.message.length).toBeGreaterThan(0);
-  expect(e.message).not.toMatch(/not compiled yet|not implemented/);
+  expect(e.message).not.toMatch(/in a derived rule|not implemented/);
   if (e.code === "sql_rejected") expect(SQL_REASONS).toContain(e.reason);
   else expect(["ambiguous_table", "granularity", "malformed"]).toContain(e.reason);
   const line = "line" in e ? e.line : undefined;

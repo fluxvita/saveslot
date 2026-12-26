@@ -21,6 +21,8 @@ export const op = (x: unknown): Part[] =>
 /** A count or a version number. */
 export const count = (x: unknown): Part =>
   int(x) !== undefined ? num(int(x) as number) : untrusted(String(x));
+/** "1 row" or "3 rows". */
+export const rowCount = (x: unknown): Part[] => (x === 1 ? t`1 row` : t`${count(x)} rows`);
 /** A table's name: checked by its shape. */
 export const tableOf = (x: unknown): Part => table(String(x ?? ""));
 /** A field name; `*` is a row's being there. */

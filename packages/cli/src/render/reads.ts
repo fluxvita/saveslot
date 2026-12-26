@@ -50,6 +50,7 @@ import {
   op,
   periodOf,
   type R,
+  rowCount,
   str,
   tableOf,
   targetOf,
@@ -347,7 +348,7 @@ export function pageOf(r: R, shown: number, unit: () => Part[]): Line[] {
 export function queryResult(r: QueryResult): Line[] {
   const rows = r.rows;
   return [
-    t`${tableOf(r.table)} · ${name(r.slot)} schema v${count(r.sv)} · ${num(rows.length)} rows`,
+    t`${tableOf(r.table)} · ${name(r.slot)} schema v${count(r.sv)} · ${rowCount(rows.length)}`,
     ...columnsOf(rows),
     ...rowsOf(rows),
     // Rows in a stretch an executed deletion erased are not listed, as MCP says.
@@ -425,7 +426,7 @@ export function sqlResult(r: SqlResult): Line[] {
   const rows = arr(r.rows);
   const slots = Object.entries(obj(r.sv)).map(([s, v]) => t`${name(s)} schema v${count(v)}`);
   return [
-    t`${join(slots, t`, `)} · ${num(rows.length)} rows`,
+    t`${join(slots, t`, `)} · ${rowCount(rows.length)}`,
     ...rowsTable(r.columns, r.rows, r.marks_summary),
     ...arr(r.linked).flatMap((l) => linkedOf(l, "sql")),
     ...pageOf(r as unknown as R, rows.length, () => t`rows`),
@@ -843,7 +844,7 @@ export function lookupResult(r: LookupResult): Line[] {
   }
   const rows = obj(x["rows"]);
   if (Array.isArray(rows["rows"]) && Array.isArray(rows["columns"])) {
-    out.push(t`latest ${num(arr(rows["rows"]).length)} rows:`);
+    out.push(t`latest ${rowCount(arr(rows["rows"]).length)}:`);
     out.push(...sqlResult({ ...(rows as object), sv: {} } as unknown as SqlResult).slice(1));
   }
   const q = obj(x["queries"]);

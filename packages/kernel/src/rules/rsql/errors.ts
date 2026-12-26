@@ -27,7 +27,7 @@ export type RsqlStop =
     }
   /** Outermost level not an aggregate (06 «Refresh scope and admission of writes»). */
   | { readonly kind: "not_in_this_version"; readonly loc?: number; readonly message: string }
-  /** In the whitelist, not compiled by this kernel yet. */
+  /** In the whitelist, not compiled by this kernel yet. `message` names the construct only: who reports it says that it is not implemented. */
   | { readonly kind: "not_implemented"; readonly loc?: number; readonly message: string };
 
 /** Where restricted SQL is written: a `sql` query (S) or a derived rule (D); the wording follows. */
@@ -95,6 +95,6 @@ export const notYet = (loc: number | undefined, what: string, place: Place = "D"
   throw new RsqlError({
     kind: "not_implemented",
     ...(loc !== undefined ? { loc } : {}),
-    message: `${what} in ${placeName(place)} is not compiled yet`,
+    message: `${what} in ${placeName(place)}`,
   });
 };

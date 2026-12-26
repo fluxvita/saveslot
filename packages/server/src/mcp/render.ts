@@ -168,6 +168,8 @@ const op = (x: unknown): Part[] =>
 /** A count or schema version. */
 const count = (x: unknown): Part =>
   int(x) !== undefined ? num(int(x) as number) : untrusted(String(x));
+/** "1 row" or "3 rows". */
+const rowCount = (x: unknown): Part[] => (x === 1 ? t`1 row` : t`${count(x)} rows`);
 
 /** A table's name, `slot.table` or `table`: names; untrusted when it is not made of names. */
 function tableOf(x: unknown): Part[] {
@@ -528,6 +530,10 @@ function rowsOf(rows: readonly unknown[], historical = false): Line[] {
 /** `N of total`, or `N` when the result gives no total. */
 const ofTotal = (shown: number, total: unknown): Part[] =>
   int(total) !== undefined ? t`${num(shown)} of ${num(int(total) as number)}` : t`${num(shown)}`;
+
+/** The same with the noun: "1 row", "1 of 3 rows". */
+const rowsOfTotal = (shown: number, total: unknown): Part[] =>
+  int(total) !== undefined ? t`${num(shown)} of ${rowCount(total)}` : rowCount(shown);
 
 /** Why a result shows fewer than asked: cut at the result budget (05 §3 «Result budget»). */
 const cutAt = (r: R): Part[] =>
@@ -951,7 +957,7 @@ function linkFactsOf(tb: R): Part[] {
   const f = link["facts"];
   if (f["unavailable"] === true)
     return t` · from its provider; its rows and time span cannot be told now`;
-  const rows = f["rows"] !== undefined ? t`, about ${count(f["rows"])} rows` : [];
+  const rows = f["rows"] !== undefined ? t`, about ${rowCount(f["rows"])}` : [];
   const span =
     f["earliest"] !== undefined && f["latest"] !== undefined
       ? t` · ${inZone(f["earliest"], tb["timezone"])} to ${inZone(f["latest"], tb["timezone"])}`
@@ -1331,7 +1337,7 @@ function query(r: R, now: Date): Line[] {
   const rows = arr(r["rows"]);
   const entity = oneEntity(rows);
   return [
-    t`${tableOf(r["table"])} · ${tableOf(r["slot"])} schema v${count(r["sv"])}${entity !== undefined ? t` · entity ${namedValues(entity)}` : []} · ${ofTotal(rows.length, r["total"])} rows`,
+    t`${tableOf(r["table"])} · ${tableOf(r["slot"])} schema v${count(r["sv"])}${entity !== undefined ? t` · entity ${namedValues(entity)}` : []} · ${rowsOfTotal(rows.length, r["total"])}`,
     ...columnsOf(rows),
     ...rowsOf(rows),
     // Rows in a stretch an executed deletion erased are not listed (04-contract-types §4.2).
@@ -1507,10 +1513,12 @@ function sql(r: R, now: Date): Table {
   const total = int(r["total"]);
   // Without a total the count shown must not read as all of them (05 §6).
   const shown =
-    more && total === undefined ? t`the first ${num(rows.length)}` : ofTotal(rows.length, total);
+    more && total === undefined
+      ? t`the first ${rowCount(rows.length)}`
+      : rowsOfTotal(rows.length, total);
   return {
     table: true,
-    lead: [t`${join(slots, t`, `)} · ${shown} rows`, ...sqlMarksOf(r["marks_summary"])],
+    lead: [t`${join(slots, t`, `)} · ${shown}`, ...sqlMarksOf(r["marks_summary"])],
     header: columns.map((c) => {
       const unit = str(c["unit"]);
       return unit !== undefined ? `${String(c["name"])} (${unit})` : String(c["name"]);
@@ -1524,7 +1532,7 @@ function sql(r: R, now: Date): Table {
         ? [
             total !== undefined
               ? t`Showing the first ${num(rows.length)} of ${num(total)} rows${cutAt(r)}. Add conditions or aggregate (max_rows is at most 1,000)${latestOf(r, sqlLatest)}.`
-              : t`Showing the first ${num(rows.length)} rows${cutAt(r)}; there are more. Add conditions or aggregate (max_rows is at most 1,000)${latestOf(r, sqlLatest)}.`,
+              : t`Showing the first ${rowCount(rows.length)}${cutAt(r)}; there are more. Add conditions or aggregate (max_rows is at most 1,000)${latestOf(r, sqlLatest)}.`,
           ]
         : []),
       ...remindersOf(r, now),
@@ -1688,8 +1696,8 @@ function lookup(r: R, now: Date): Line[] | Table {
   const cut = isObj(r["truncated"]);
   lead.push(
     cut
-      ? t`Latest ${num(list.length)} rows (fewer shown to fit):`
-      : t`Latest ${num(list.length)} rows:`,
+      ? t`Latest ${rowCount(list.length)} (fewer shown to fit):`
+      : t`Latest ${rowCount(list.length)}:`,
   );
   return {
     table: true,
@@ -3017,8 +3025,6 @@ function opPremiseLines(x: R): Line[] {
   return out;
 }
 
-/** "1 row" or "3 rows". */
-const rowCount = (n: number): Part[] => (n === 1 ? t`1 row` : t`${num(n)} rows`);
 /** A verb agreeing with a count: its singular form for 1. */
 const one = (n: number, singular: Part[], plural: Part[]): Part[] => (n === 1 ? singular : plural);
 
@@ -3465,14 +3471,14 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
   const impact = obj(x);
   const derived = arr(impact["derived_changed"]).map((y) => {
     const d = obj(y);
-    return t`${tableOf(d["table"])} ${count(d["rows"])} rows`;
+    return t`${tableOf(d["table"])} ${rowCount(d["rows"])}`;
   });
   // A migration's pause (08 «Building and switching (one write transaction)»): reads and writes of the tenant wait for it.
   const pause =
     typeof impact["estimated_seconds"] === "number"
       ? t`; confirming pauses saveslot for about ${count(impact["estimated_seconds"])} s while the tables are rebuilt (estimated on the data as of the draft)`
       : [];
-  return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
+  return t`${pad === "" ? [] : t`  `}Impact: ${rowCount(impact["rows_affected"])} to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }
 
 /** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */

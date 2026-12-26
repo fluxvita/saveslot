@@ -36,6 +36,7 @@ import {
   op,
   periodOf,
   type R,
+  rowCount,
   str,
   targetOf,
 } from "./values.ts";
@@ -314,10 +315,10 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     const impact = obj(x["impact"]);
     const derived = arr(impact["derived_changed"]).map((y) => {
       const d = obj(y);
-      return t`${name(String(d["table"] ?? ""))} ${count(d["rows"])} rows`;
+      return t`${name(String(d["table"] ?? ""))} ${rowCount(d["rows"])}`;
     });
     out.push(
-      t`  impact (an estimate made when the draft was submitted): ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}`,
+      t`  impact (an estimate made when the draft was submitted): ${rowCount(impact["rows_affected"])} to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}`,
     );
     // A migration's pause (08 «Building and switching (one write transaction)»): reads and writes of the tenant wait for it.
     const seconds = obj(x["impact"])["estimated_seconds"];
@@ -353,7 +354,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
           ? []
           : t` · its grace period ended ${until}`;
     out.push(
-      t`  deletes ${count(totals["sources"])} sources, ${count(totals["rows"])} rows, ${count(totals["derived"])} derived values${when}`,
+      t`  deletes ${count(totals["sources"])} sources, ${rowCount(totals["rows"])}, ${count(totals["derived"])} derived values${when}`,
     );
     for (const st of arr(x["states"])) out.push(deletionStateLine(st));
     out.push(...cancelFirstLines(x));
@@ -408,8 +409,6 @@ const revertedWrite = (w: unknown): Part[] => {
   return t`${op(x["seq"])} (${actorOf(x["actor"])})${fields.length > 0 ? t` ${join(fields.map(fieldOf), t`, `)}` : []}`;
 };
 
-/** "1 row" or "3 rows". */
-const rowCount = (n: number): Part[] => (n === 1 ? t`1 row` : t`${num(n)} rows`);
 /** A verb agreeing with a count: its singular form for 1. */
 const one = (n: number, singular: Part[], plural: Part[]): Part[] => (n === 1 ? singular : plural);
 

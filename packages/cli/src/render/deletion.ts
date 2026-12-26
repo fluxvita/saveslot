@@ -53,6 +53,7 @@ import {
   op,
   periodOf,
   type R,
+  rowCount,
   str,
   tableOf,
   targetOf,
@@ -65,7 +66,6 @@ const RETAINED: ReadonlySet<string> = new Set<string>(RETAINED_METADATA);
 const DECISION: ReadonlySet<string> = new Set<string>(DECISIONS);
 
 const sources = (n: number): Part[] => (n === 1 ? t`1 source` : t`${num(n)} sources`);
-const rows = (n: number): Part[] => (n === 1 ? t`1 row` : t`${num(n)} rows`);
 const derived = (n: number): Part[] => (n === 1 ? t`1 derived value` : t`${num(n)} derived values`);
 const writes = (n: number): Part[] => (n === 1 ? t`1 write` : t`${num(n)} writes`);
 const totalOf = (r: R, k: string): number => int(obj(r["totals"])[k]) ?? 0;
@@ -307,7 +307,7 @@ function sections(r: R, receipt: boolean): Line[] {
     if (n > 0) {
       const listed = arr(a["rows"]).map((x) => targetOf(obj(x)["target"]));
       out.push(
-        t`${rows(n)} ${receipt ? t`took` : t`take`} a changed value as a premise and ${receipt ? t`now carry` : t`will carry`} "premise changed", not deleted${listed.length > 0 ? t`: ${join(listed, t`, `)}` : []}`,
+        t`${rowCount(n)} ${receipt ? t`took` : t`take`} a changed value as a premise and ${receipt ? t`now carry` : t`will carry`} "premise changed", not deleted${listed.length > 0 ? t`: ${join(listed, t`, `)}` : []}`,
       );
     }
   }
@@ -359,7 +359,7 @@ function sections(r: R, receipt: boolean): Line[] {
 
 /** The totals line a preview begins with (06 §5.3). */
 const totalsLine = (r: R): Line =>
-  t`Will delete ${sources(totalOf(r, "sources"))}, affecting ${rows(totalOf(r, "rows"))}, recomputing ${derived(totalOf(r, "derived"))}`;
+  t`Will delete ${sources(totalOf(r, "sources"))}, affecting ${rowCount(totalOf(r, "rows"))}, recomputing ${derived(totalOf(r, "derived"))}`;
 
 /**
  * The preview (06 §5.3), totals first; with `handle`, the line that says how to carry it out with
@@ -407,7 +407,7 @@ export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   const parts: Part[][] = [];
   if (shown > LONG) {
     parts.push(
-      t`will delete ${sources(totalOf(r, "sources"))}, affecting ${rows(totalOf(r, "rows"))}`,
+      t`will delete ${sources(totalOf(r, "sources"))}, affecting ${rowCount(totalOf(r, "rows"))}`,
     );
   }
   if (effective > 0) parts.push(t`${writes(effective)} will take effect`);
@@ -440,7 +440,7 @@ export function deleteReceipt(d: DeleteResult): Line[] {
     [words(TEXTS.cancelBeforeWriting)],
   );
   out.push(
-    t`Deleted ${sources(totalOf(r, "sources"))}; ${rows(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,
+    t`Deleted ${sources(totalOf(r, "sources"))}; ${rowCount(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,
   );
   const detailsOmitted = arr(r["omitted"]).includes("rows");
   for (const row of arr(r["rows"])) out.push(...rowLines(obj(row), detailsOmitted));
@@ -645,7 +645,7 @@ export function slotDeletionPreview(
   const totals = obj(x["totals"]);
   const n = (k: string) => num(int(totals[k]) ?? 0);
   const out: Line[] = [
-    t`Will delete slot ${name(String(slot["name"] ?? ""))} (${idOf(slot["slot_id"])}) with all its data: ${n("tables")} tables, ${n("rows")} rows, ${n("sources")} pieces of source data`,
+    t`Will delete slot ${name(String(slot["name"] ?? ""))} (${idOf(slot["slot_id"])}) with all its data: ${n("tables")} tables, ${rowCount(int(totals["rows"]) ?? 0)}, ${n("sources")} pieces of source data`,
   ];
   const closed = arr(x["items_closed"]).map(obj);
   const closedTotal = int(x["items_closed_total"]) ?? closed.length;

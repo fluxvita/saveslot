@@ -265,7 +265,7 @@ describe("the compiled derived table", () => {
       errorOf(compile(withRule("SELECT count(*) AS n FROM weekly_mileage", [f("n")]))),
     ).toEqual({
       code: "not_implemented",
-      what: "reading a derived table in a derived rule is not compiled yet",
+      what: "reading a derived table in a derived rule",
       param: "tables/2/rule/sql",
     });
   });
