@@ -109,12 +109,12 @@ const warningsFor = (unit: OpUnit) =>
     renamed: (w) =>
       t`${opPrefix(w, unit)}${w["table"] !== undefined ? t`${table(String(w["table"]))}: ` : []}${untrusted(String(w["from"] ?? ""))} was renamed to ${untrusted(String(w["to"] ?? ""))}`,
     multi_segment_unmapped: (w) =>
-      t`${opPrefix(w, unit)}the op cites several evidence segments, so ${join(
+      t`${opPrefix(w, unit)}the ${unit.one} cites several evidence segments, so ${join(
         arr(w["fields"]).map((f) => fieldOf(f)),
         t`, `,
       )} take them all as their source`,
     evidence_unreferenced: (w) =>
-      t`evidence ${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])} ${plural(w["evidence"], t`is`, t`are`)} cited by no op: stored as source data, but no value comes from ${plural(w["evidence"], t`it`, t`them`)}`,
+      t`evidence ${plural(w["evidence"], t`segment`, t`segments`)} ${indexes(w["evidence"])} ${plural(w["evidence"], t`is`, t`are`)} cited by no ${unit.one}: stored as source data, but no value comes from ${plural(w["evidence"], t`it`, t`them`)}`,
     overwrote_corroborated: (w) =>
       t`${opPrefix(w, unit)}${fieldOf(w["field"])} (${periodOf(w["valid"])}) was overwritten, though other source data backed it: ${named(arr(w["sources"]), (s) => [idOf(s)])}`,
     pending_deletion_on_target: (w) =>

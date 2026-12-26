@@ -227,4 +227,46 @@ describe("record_upsert names its records (05 §6 «Writing by source key»)", (
       "record 0: unchanged or skipped then; its details were not recorded",
     );
   });
+
+  it("a note told once for several records, and the notes' own sentences", () => {
+    const r = {
+      ...of("write-by-key-skipped"),
+      warnings: [
+        {
+          code: "unit_converted",
+          op: 0,
+          field: "distance",
+          from: { value: 1, unit: "km" },
+          to: { value: 1000, unit: "m" },
+        },
+        {
+          code: "unit_converted",
+          op: 3,
+          field: "distance",
+          from: { value: 2, unit: "km" },
+          to: { value: 2000, unit: "m" },
+        },
+        { code: "evidence_not_stored", evidence: [], op_evidence: [{ op: 1, evidence: [0] }] },
+        { code: "evidence_not_stored", evidence: [], op_evidence: [{ op: 1, evidence: [0] }] },
+        { code: "multi_segment_unmapped", op: 2, fields: ["distance"] },
+        { code: "evidence_unreferenced", evidence: [1] },
+      ],
+    };
+    const upsert = text("record_upsert", r).join("\n");
+    expect(upsert).toContain(
+      "Note (unit_converted, 2 times, records: 0, 3): distance: converted to the field's unit",
+    );
+    expect(upsert).toContain(
+      "Note (evidence_not_stored, 2 times): evidence not stored, as nothing it backs was recorded: record 1's own segments 0",
+    );
+    expect(upsert).toContain("distance: this record cites several evidence segments");
+    expect(upsert).toContain("give each record only the segments");
+    expect(upsert).toContain("evidence segment 1 is cited by no record");
+    expect(upsert).not.toMatch(/\bops?\b/);
+    const write = text("record_write", r).join("\n");
+    expect(write).toContain("Note (unit_converted, 2 times, ops: 0, 3)");
+    expect(write).toContain("op 1's own segments 0");
+    expect(write).toContain("this op cites several evidence segments");
+    expect(write).toContain("is cited by no op");
+  });
 });

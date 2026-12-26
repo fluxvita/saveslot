@@ -448,6 +448,9 @@ describe("record_upsert's refusals name its records (05 §7)", () => {
     expect(text(detail, write)).toContain("  op 2 note");
     // A refusal rendered without the tool's parameters keeps op.
     expect(fixed(renderError(detail, NOW))).toContain("  op 2 note");
+    const many = { code: "too_large", reason: "ops", limit: 1000, actual: 1001 };
+    expect(text(many, upsert)).toContain("At most 1000 records in one write");
+    expect(text(many, write)).toContain("At most 1000 ops in one write");
   });
 
   it("a slot given and no table: the slot's tables, each as table is given", () => {
