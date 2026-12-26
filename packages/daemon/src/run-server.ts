@@ -1028,6 +1028,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         for (const line of deletionDeferredLines({ tenant, deletion, reason }))
           warn(line.event, line.fields);
       },
+      // What an earlier release's cancellation left on a row, not put right on opening: IDs only.
+      onRowNotRepaired: (tenant, row, code) => warn("row_not_repaired", { tenant, row, code }),
       // A tenant opened again for a use: its connection gone, or another database named for it.
       onReopen: (tenant, why) => warn("tenant_reopened", { tenant, why }),
       // A use refused while a failed storage format upgrade waits out its back-off, once a wait

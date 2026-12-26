@@ -1224,7 +1224,7 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
  * every physical version table of the table, retired ones included): each table's `physical.table`
  * in every version of its slot current or retired, whose tables exist. By table ID, sorted.
  */
-async function physicalTablesOf(
+export async function physicalTablesOf(
   tx: ReadTx,
   ids: ReadonlySet<string>,
 ): Promise<Map<string, PhysicalTable[]>> {
@@ -1587,7 +1587,7 @@ const asText = (col: string, instant: boolean) =>
   instant ? `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `${col}::text`;
 
 /** A row's or entity's open version cells and its row count now. */
-async function cellsOf(
+export async function cellsOf(
   tx: ReadTx,
   table: CompiledBaseTable,
   rowId: string,

@@ -1572,6 +1572,31 @@ export const ROW_AS_READ_DIFFERS =
   "the row as read differs from what the source table holds for it: judging it is not implemented, and reading it again does not change that";
 
 /**
+ * The items in effect on a row as the source table holds them and as the log gives them (`state`,
+ * before the request's own operations), one key each: event, target, index, status, and on a state
+ * table the interval.
+ */
+export async function sourceAndLog(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  slot: string,
+  state: RowState,
+): Promise<{ readonly stored: Map<string, ItemRef>; readonly read: Map<string, ItemRef> }> {
+  const isState = ctx.shape.kind === "state";
+  const key = (x: ItemRef & { status: string; valid: IntervalSet }) =>
+    `${x.event}/${x.target}/${x.k} ${x.status}${isState ? ` ${JSON.stringify(canonical([...x.valid]))}` : ""}`;
+  const byKey = (xs: readonly (ItemRef & { status: string; valid: IntervalSet })[]) =>
+    new Map(xs.map((x) => [key(x), { event: x.event, target: x.target, k: x.k } as ItemRef]));
+  return {
+    stored: byKey((await rowItems(tx, ctx.table, id, constsOf(tx, slot))) as never),
+    read: byKey(
+      state.items.filter((x) => x.status === "applied" || x.status === "corroborated") as never,
+    ),
+  };
+}
+
+/**
  * A row a deletion touched, as read (`state`, before the request's own operations): its items in
  * effect (event, target, index, status, and on a state table the interval) are the ones the source
  * table holds for it, as `apply` reads them (apply/row-items.ts). They are by construction; where
@@ -1594,17 +1619,8 @@ async function heldToSource(
     ])
   ).rows[0]?.slot;
   if (slot === null || slot === undefined) return;
-  const isState = ctx.shape.kind === "state";
-  const key = (ref: string, status: string, valid: IntervalSet) =>
-    `${ref} ${status}${isState ? ` ${JSON.stringify(canonical([...valid]))}` : ""}`;
-  const stored = (await rowItems(tx, ctx.table, id, constsOf(tx, slot)))
-    .map((x) => key(`${x.event}/${x.target}/${x.k}`, x.status, x.valid as IntervalSet))
-    .sort();
-  const read = state.items
-    .filter((x) => x.status === "applied" || x.status === "corroborated")
-    .map((x) => key(`${x.event}/${x.target}/${x.k}`, x.status, x.valid))
-    .sort();
-  if (JSON.stringify(stored) === JSON.stringify(read)) return;
+  const { stored, read } = await sourceAndLog(tx, ctx, id, slot, state);
+  if (stored.size === read.size && [...stored.keys()].every((k) => read.has(k))) return;
   const executed = await executedTouching(
     tx,
     asWritten.map((e) => e.header.seq as number),

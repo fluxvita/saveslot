@@ -36,6 +36,7 @@ import {
   openTenant,
   readTail,
   reconcileDeletionRegistry,
+  repairSources,
   restorePoint,
   resumeMigrations,
   runDueDeletions,
@@ -159,6 +160,10 @@ const reportDeletionToStderr = (deletion: string, reason: string): void => {
   console.error(`saveslot: deletion_overdue: ${deletion} ${reason}`);
 };
 
+const reportRowToStderr = (row: string, code: string): void => {
+  console.error(`saveslot: row_not_repaired: ${row} ${code}`);
+};
+
 /** An error's code for a report: its own `code`, or its name. Never its message. */
 const errorCode = (e: unknown): string => {
   const c = (e as { code?: unknown } | null)?.code;
@@ -224,6 +229,13 @@ export async function openLocalTenant(o: {
    * tenant serves all the same. Standard error otherwise.
    */
   readonly onDeletionDeferred?: (deletion: string, reason: string) => void;
+  /**
+   * Told when what a cancellation of an earlier release left on a row could not be put right on
+   * opening (03-deletion «Cancelling a deletion and the grace period»): the row's or entity's ID (empty: the
+   * looking itself failed) and an error's code, `differs` without one. The tenant serves all the
+   * same; the next opening tries again. Standard error otherwise.
+   */
+  readonly onRowNotRepaired?: (row: string, code: string) => void;
   /**
    * Told when a deletion was carried out on opening and the high water mark could not be advanced
    * after it (the close advances it).
@@ -329,6 +341,16 @@ export async function openLocalTenant(o: {
         mismatches: registry.mismatches,
       };
     }
+    // What cancellations of earlier releases left on rows, put right before those rows' deletions are
+    // carried out and before the tenant serves. One that cannot be is reported.
+    const rows = await repairSources(store).catch((error: unknown) => ({
+      failed: [{ id: "", error }],
+    }));
+    for (const f of rows.failed)
+      (o.onRowNotRepaired ?? reportRowToStderr)(
+        f.id,
+        f.error === undefined ? "differs" : errorCode(f.error),
+      );
     // `openTenant` step 5: the deletions that fell due while nothing ran, carried out before the
     // tenant serves (02-architecture «When storage is opened, tasks that are already due are run first»). Only with the registry
     // reconciled: an entry it could not read is left to the next opening. One that fails stays
