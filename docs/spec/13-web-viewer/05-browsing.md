@@ -19,7 +19,7 @@ Every page reads through the operations of the "What it does" table in [`README.
 | Pending items: the list | `pending` (list, `summary: true`) |
 | Pending items: one item | `pending` (details) |
 | The read audit | `reads.list` |
-| The connections, with their scope, slot range and last use | `connections.list` (read only here) |
+| The connections, with their scope, slot range and last use | `connections.list` (what is done with one: §11) |
 
 A page reads only what it shows; a list does not fetch each item's details to fill itself.
 
@@ -95,7 +95,8 @@ What opens over a page (a source's details, a deletion, an Artifact's revisions,
 
 A connection is revoked, renamed or narrowed from its row in the list of connections, and an empty slot is removed from its own page. What the service takes is in [`02-sessions.md`](02-sessions.md) §3.2.
 
-- **Each step is asked about once**, in a dialog that says what follows from it. Revoking a connection and removing a slot say that they cannot be undone.
-- **No button that is certain to be refused**: a revoked or disabled connection has none; one that sees a single slot or none is not narrowed; a slot that has rows now has no button to remove it. A slot with none now may still have had records: the service judges it, and the page says what the refusal means.
+- **Each step is asked about once**, in a dialog that says what follows from it. Revoking a connection and removing a slot say that they cannot be undone. Removing a slot also says that a connection which reaches only this slot then sees nothing, and does not get a slot created later with the same name.
+- **A revoked or disabled connection has no buttons**: it gives no access, so there is nothing to manage on it here; renaming it is left to the command line.
+- **No button that is certain to be refused**: a connection that sees a single slot or none is not narrowed; a slot that has rows or open items now has no button to remove it. A slot with neither now may still have had records: the service judges it, and the page says what the refusal means.
 - **Narrowing** offers the slots in the range, for a connection with all slots every slot there is, and says that a slot created later is then not seen. It does not send an empty choice. It says that a slot waiting to be deleted is taken out as well, and names the command that gives it back.
-- **When a step is done** the page says so, moves the focus there, and reads the list again; after a slot is removed it goes to the list of slots.
+- **When a step is done** the page says so, moves the focus there, and reads the list again; after a slot is removed it goes to the list of slots, which says so.

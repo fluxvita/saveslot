@@ -64,7 +64,7 @@ export function ConnectionRow({
             </>
           )}
         </dl>
-        {/* A revoked or disabled one gives no access: nothing to take away. */}
+        {/* A revoked or disabled one gives no access: nothing to manage here. */}
         {c.state === undefined && (
           <div className="wv-row-actions">
             <button type="button" className="wv-btn wv-btn-sm" onClick={() => onAction("rename")}>

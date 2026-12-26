@@ -49,13 +49,14 @@ function RevokeDialog({ client, connection: c, onDone, ...p }: DialogProps) {
 
 function RenameDialog({ client, connection: c, onDone, ...p }: DialogProps) {
   const s = getStrings(p.locale);
-  const [name, setName] = useState(c.name);
+  const [typed, setName] = useState(c.name);
+  const name = typed.trim();
   return (
     <ActionDialog
       {...p}
       title={s.connectionRename}
       confirm={s.connectionRename}
-      ready={name.trim() !== "" && name !== c.name}
+      ready={name !== "" && name !== c.name}
       run={async () => {
         const now = await client.updateConnection(c.id, { name });
         onDone(s.connectionRenamed(c.name, now.name));
@@ -63,7 +64,7 @@ function RenameDialog({ client, connection: c, onDone, ...p }: DialogProps) {
     >
       <label className="wv-field">
         <span>{s.connectionNewName}</span>
-        <input className="wv-input" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="wv-input" value={typed} onChange={(e) => setName(e.target.value)} />
       </label>
       <p className="wv-hint-text">{s.connectionRenameHint}</p>
     </ActionDialog>

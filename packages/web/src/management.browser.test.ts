@@ -89,7 +89,7 @@ it(
 
     await button(page, name, s.connectionRename).click();
     expect(await send(s.connectionRename).isDisabled()).toBe(true);
-    await dialog.getByLabel(s.connectionNewName).fill("Desk");
+    await dialog.getByLabel(s.connectionNewName).fill("  Desk ");
     await page.keyboard.press("Enter");
     expect(await told(page)).toBe(s.connectionRenamed(name, "Desk"));
 
@@ -134,8 +134,14 @@ it(
     await page.unroute(`**/web/slots/${MOCK_SCRATCH_SLOT_ID}`);
     await send.click();
     await page.waitForURL((u) => u.pathname === "/");
+    expect(await told(page)).toBe(s.slotRemoved("scratch"));
     await page.getByRole("heading", { name: "reading" }).waitFor();
     expect(await page.getByText("scratch", { exact: true }).count()).toBe(0);
+    // Gone once the person goes on.
+    await page.getByRole("button", { name: s.navConnections }).click();
+    await page.getByRole("button", { name: s.navSlots }).first().click();
+    await page.getByRole("heading", { name: "reading" }).waitFor();
+    expect(await page.locator(".wv-told").count()).toBe(0);
     await page.context().close();
   },
   T,

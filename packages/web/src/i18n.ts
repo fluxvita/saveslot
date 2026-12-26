@@ -154,6 +154,8 @@ export interface ViewerStrings extends UiStrings {
   slotRemove: string;
   slotRemoveAsk: (slot: string) => string;
   slotRemoveArtifacts: string;
+  slotRemoveConnections: string;
+  slotRemoved: (slot: string) => string;
   slotRemoveNotEmpty: string;
   connectionsEmptyTitle: string;
   connectionsEmptyDesc: string;
@@ -671,6 +673,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotRemove: "移除空间",
     slotRemoveAsk: (slot) =>
       `移除空的数据空间「${slot}」，连同它的表结构和策略。移除不能撤销；这个名字之后可以再用。`,
+    slotRemoveConnections:
+      "只能访问这个空间的连接，移除后什么都看不到；以后用同名新建的是另一个空间，不会自动给它们访问。",
+    slotRemoved: (slot) => `已移除空间「${slot}」。`,
     slotRemoveArtifacts: "引用它的 Artifact 会保留，但会标为数据来源已移除。",
     slotRemoveNotEmpty:
       "这个空间有过记录，或有还没处理的结构变更，不是空的，不能在这里移除。要删除整个空间，请用命令行 saveslot slot delete。",
@@ -1290,6 +1295,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotRemove: "Remove slot",
     slotRemoveAsk: (slot) =>
       `Removes the empty slot “${slot}”, with its table structure and its policy. This cannot be undone; the name can be used again.`,
+    slotRemoveConnections:
+      "A connection that can reach only this slot then sees nothing. A slot created later with this name is another slot, and such a connection does not get it.",
+    slotRemoved: (slot) => `The slot “${slot}” is removed.`,
     slotRemoveArtifacts:
       "Artifacts that use it are kept, and are marked as having lost their source.",
     slotRemoveNotEmpty:

@@ -45,6 +45,7 @@ export function SlotDetailPage({
   slotId,
   locale,
   onGoSlots,
+  onRemoved,
   onOpenTable,
   onOpenArtifact,
   onOpenPending,
@@ -54,6 +55,8 @@ export function SlotDetailPage({
   readonly slotId: string;
   readonly locale: ViewerLocale;
   readonly onGoSlots: () => void;
+  /** The slot, by its name, was removed. */
+  readonly onRemoved: (name: string) => void;
   readonly onOpenTable: (slotId: string, tableId: string) => void;
   readonly onOpenArtifact: (artifactId: string) => void;
   readonly onOpenPending: () => void;
@@ -217,8 +220,8 @@ export function SlotDetailPage({
           )}
         </div>
         <div className="wv-detail-actions">
-          {/* Rows now: not empty for certain. None now: the service judges by the log. */}
-          {slot.counts?.rows === 0 && (
+          {/* Rows or open items now: not empty for certain. Neither: the service judges by the log. */}
+          {slot.counts?.rows === 0 && slot.counts.pending === 0 && (
             <button
               type="button"
               className="wv-btn wv-btn-sm wv-btn-danger"
@@ -411,7 +414,7 @@ export function SlotDetailPage({
           danger
           run={async () => {
             await client.removeSlot(slot.slot_id);
-            onGoSlots();
+            onRemoved(slot.slot);
           }}
           refusal={(e) => (e.reason === "slot_not_empty" ? s.slotRemoveNotEmpty : undefined)}
           locale={locale}
@@ -419,6 +422,7 @@ export function SlotDetailPage({
           onUnauthorized={onUnauthorized}
         >
           <p className="wv-hint-text">{s.slotRemoveAsk(slot.slot)}</p>
+          <p className="wv-hint-text">{s.slotRemoveConnections}</p>
           {artifactsTotal !== 0 && <p className="wv-hint-text">{s.slotRemoveArtifacts}</p>}
         </ActionDialog>
       )}
