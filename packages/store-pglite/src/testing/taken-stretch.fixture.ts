@@ -34,6 +34,8 @@ let n = 0;
 let entity: string | undefined;
 /** Each write's version, by its words. */
 let vers: Map<string, string>;
+/** The last event of the log once each write was made, by its words. */
+let events: Map<string, number>;
 const ctx = (who = "1") =>
   createOpsContext({
     tenant: TENANT,
@@ -83,6 +85,7 @@ export async function history(steps: readonly Step[]) {
   second = 0;
   entity = undefined;
   vers = new Map();
+  events = new Map();
   anchor = openFileAnchorStore(join(dir, `anchor-${++n}.json`));
   await createTenant(s.store, ctx());
   await schemaDraft(s.store, ctx(), {
@@ -140,6 +143,9 @@ export async function history(steps: readonly Step[]) {
     } as never)) as Any;
     entity ??= r.ops[0].target.entity;
     vers.set(words, r.ops[0].ver);
+    // Not read from the version: a write kept out answers with the row's, an earlier event.
+    const [last] = await rowsOf("SELECT max(seq)::int AS seq FROM log_events");
+    events.set(words, last.seq);
   }
   return true;
 }
@@ -168,25 +174,35 @@ export const sound = async () => {
   return (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
 };
 
-/** The entity's amount now: from which day which value, cells saying the same joined. */
+/**
+ * The entity's amount now: from which day which value, cells saying the same joined. Days with no
+ * value read as null, those after the last cell's end too.
+ */
 export async function amounts(givers = false): Promise<string[]> {
   const [t] = await rowsOf(
     "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
   );
   const out: string[] = [];
+  const add = (from: string, says: string) => {
+    if (out.at(-1)?.split(": ")[1] !== says) out.push(`${from.slice(5)}: ${says}`);
+  };
+  const nothing = givers ? "null by 0" : "null";
+  let end: string | null = null;
   for (const c of await rowsOf(
-    `SELECT valid_from::text AS a, f_f1 AS v, src_event AS e FROM "${t.t}"
+    `SELECT valid_from::text AS a, valid_to::text AS b, f_f1 AS v, src_event AS e FROM "${t.t}"
      WHERE rec_to IS NULL AND field_id = 'f1' ORDER BY valid_from NULLS FIRST`,
   )) {
-    const says = givers ? `${c.v} by ${c.e}` : `${c.v}`;
-    if (out.at(-1)?.split(": ")[1] !== says) out.push(`${String(c.a).slice(5)}: ${says}`);
+    if (end !== null && end !== c.a) add(end, nothing);
+    add(String(c.a), givers ? `${c.v} by ${c.e}` : `${c.v}`);
+    end = c.b;
   }
+  if (end !== null) add(end, nothing);
   return out;
 }
 
 /** The words of the write an event is of: an entry names the event that wrote the values. */
 const wordsOf = (event: number): string =>
-  [...vers].filter(([, v]) => Number(v.split(".").at(-1)) <= event).at(-1)?.[0] as string;
+  [...events].find(([, last]) => event <= last)?.[0] as string;
 const until = (d: string | null) => (d === null ? "" : d.slice(-5));
 
 /** What the preview of deleting `words` says a choice covers only after it. */

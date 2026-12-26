@@ -10,6 +10,7 @@ import {
   carryOut,
   close,
   confirm,
+  coveredBetween,
   history,
   open,
   overridden,
@@ -102,6 +103,29 @@ it(
     await cancel(id);
     expect(await amounts(true)).toEqual(givers);
     expect(await sound()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "the first write deleted leaves no value beside the one taken, and no choice covers one there",
+  async () => {
+    // F, said without having seen the choice, is a candidate and changes no day.
+    await history([
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "01-06", "01-11"],
+      ["C", "B", "2", "01-06", "01-11"],
+      ["D", "A", "3", "01-06", "01-11"],
+      ["E", "C", "2", "01-06", "01-11", "other"],
+      { take: "D" },
+      ["F", "E", "1", "01-06", "01-11"],
+    ]);
+    const before = await amounts(true);
+    expect(await overridden("A")).toEqual([]);
+    await confirm("A");
+    const after = await amounts(true);
+    expect(await amounts()).toEqual(["01-06: 3", "01-11: null"]);
+    expect(await coveredBetween(before, after, "A")).toEqual([]);
   },
   T,
 );
