@@ -2,7 +2,6 @@
 "@fluxvita/saveslot-kernel": patch
 "@fluxvita/saveslot-contract": patch
 "@fluxvita/saveslot-server": patch
-"@fluxvita/saveslot-web": patch
 "@fluxvita/saveslot-service": patch
 "@fluxvita/saveslot-daemon": patch
 "@fluxvita/saveslot": patch

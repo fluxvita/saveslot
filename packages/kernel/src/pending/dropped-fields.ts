@@ -5,6 +5,7 @@
 
 import { slotVersions } from "../apply/shapes.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { READABLE_CONTENT } from "../store/readable-content.ts";
 import type { Span } from "./detail.ts";
 
 /** Fields `ids` of `table` by ID, with the names they had last as of version `sv`. */
@@ -54,8 +55,8 @@ export async function droppedFieldsOf(
   const now = new Set<string>(t?.kind === "base" ? t.fields.map((f) => f.id) : []);
   const r = await tx.query<{ path: string; status: string | null; span: string | null }>(
     `SELECT c.path, c.body::jsonb ->> 'status' AS status, s.body AS span
-     FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'fields/%'
-     LEFT JOIN log_content s ON s.seq = e.seq AND s.path = 'span/' || substr(c.path, 8)
+     FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path LIKE 'fields/%'
+     LEFT JOIN ${READABLE_CONTENT} s ON s.seq = e.seq AND s.path = 'span/' || substr(c.path, 8)
      WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = $2
        AND e.op BETWEEN $3 AND $4`,
     [o.table, o.row, o.from, o.to],
@@ -64,7 +65,8 @@ export async function droppedFieldsOf(
   for (const x of r.rows) {
     const id = x.path.split("/")[1] as string;
     if (now.has(id) || gone.has(id)) continue;
-    // A block a deletion cleared has no status left: the write had the field all the same.
+    // A block a deletion cleared, or a pending one hides, gives no status: the write had the field
+    // all the same.
     if (x.status !== null && x.status !== "applied" && x.status !== "corroborated") continue;
     if (o.within !== undefined && x.span !== null && !reaches(JSON.parse(x.span), o.within))
       continue;
@@ -89,10 +91,10 @@ export async function undoneByItem(tx: ReadTx, item: string): Promise<number | u
   const r = await tx.query<{ undo: unknown }>(
     `SELECT v.body::jsonb ->> 'undo_op' AS undo
      FROM log_events i
-     JOIN log_content t ON t.seq = i.seq AND t.path = 'target' AND t.body IS NOT NULL
+     JOIN ${READABLE_CONTENT} t ON t.seq = i.seq AND t.path = 'target' AND t.body IS NOT NULL
      JOIN log_events w ON w.seq = (t.body::jsonb ->> 'origin_event')::bigint
-     JOIN log_content o ON o.seq = w.seq AND o.path = 'target' AND o.body IS NOT NULL
-     JOIN log_content v ON v.seq = w.op AND v.body IS NOT NULL
+     JOIN ${READABLE_CONTENT} o ON o.seq = w.seq AND o.path = 'target' AND o.body IS NOT NULL
+     JOIN ${READABLE_CONTENT} v ON v.seq = w.op AND v.body IS NOT NULL
        AND v.path = 'ops/' || coalesce(o.body::jsonb ->> 'op_index', '0') || '/revert'
      WHERE i.type = 'item.created' AND t.body::jsonb ->> 'item' = $1`,
     [item],
