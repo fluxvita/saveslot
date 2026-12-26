@@ -336,3 +336,12 @@ interface WorklistRunParams {
   values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // required with edit, not accepted otherwise
 }
 ```
+
+## 7. What is not offered
+
+Action blocks do not offer the writes below, and the event format of a write from a page does not accept their keys ([`../09-event-format.md`](../09-event-format.md) §5.6). The reasons are in the decision records [`artifact-actions.md`](../../zh-CN/process/decisions/artifact-actions.md), section 10, and [`page-action-source.md`](../../zh-CN/process/decisions/page-action-source.md), section 4 (both in Chinese).
+
+- **A write with a start or an end**, such as "the target is B from next Monday": there is no place yet to record who gave the interval.
+- **A new entity of a state table**: it needs `entity_key`, which is content; with both segments of the source carrying it, deleting one would leave it in the other.
+- **A write by source key**: source keys are for syncing and carry no `ver`, so they would not catch what others changed since the page was opened.
+- **Two rows that refer to each other in one write**: this needs a temporary name. Adding a row under an existing one is not concerned, as the value of a `ref` is that row's ID; it is not offered yet either.

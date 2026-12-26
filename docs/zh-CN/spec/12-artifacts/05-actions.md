@@ -336,3 +336,12 @@ interface WorklistRunParams {
   values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // edit 时必填，别的不收
 }
 ```
+
+## 7. 不做
+
+下面几种写入，操作区块不提供，页面写入的事件格式也不收它们的键（[`../09-event-format.md`](../09-event-format.md) §5.6）。理由见决定记录 [`artifact-actions.md`](../../process/decisions/artifact-actions.md) 第 10 节与 [`page-action-source.md`](../../process/decisions/page-action-source.md) 第 4 节。
+
+- **带起止时间的写入**，如「从下周一起目标改成 B」：区间是谁给的，还没有地方记。
+- **新建状态类表的实体**：要给 `entity_key`，它是内容，两段来源都带的话，删了一段还留在另一段里。
+- **按来源键写**：来源键给同步用，不带 `ver`，挡不住页面打开之后别人的改动。
+- **一次写下互相引用的两行**：要用临时名。在已有的行下新增一行不受此限，`ref` 的值就是那一行的 ID；它也还没有提供。
