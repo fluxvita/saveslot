@@ -107,7 +107,7 @@ A value that breaks a rule of its field is `validation_failed`, as with `write`,
 
 ## 4. Records of actions, and undo
 
-**The records of actions** are in the application-layer storage (`artifact_actions`) and commit in the same transaction as the data. A record has: the Artifact, the block, the principal, the operation number, the restore count, the row ID, the instant, the result code of each field, item IDs, what became of an undo, and keyed hashes of the idempotency key and of the request's content. It also says whether a row was added or changed. **It has no value.**
+**The records of actions** are in the application-layer storage (`artifact_actions`) and commit in the same transaction as the data. A record has: the Artifact, the block, the principal, the operation number, the restore count, the IDs of the table and the row, the instant, the result code of each field, item IDs, what became of an undo, and keyed hashes of the idempotency key and of the request's content. It also says whether a row was added or changed. **It has no value.**
 
 - The latest 20 are kept for each person and block; those within the idempotency window (25 hours) are not dropped for that limit. After the window, the hashes of the key and of the request are deleted.
 - They go with the Artifact when it is deleted, and with the slot when it is removed or deleted whole. A privacy deletion of single data does not clear them: the row ID, operation number, instant and block ID stay until the record is pushed out, and the deletion preview lists this under what will not be deleted.
