@@ -1,11 +1,13 @@
 // The connections (`/connections`, docs/spec/13-web-viewer/05-browsing.md §1): each with its
-// scopes, its slot range and its last use. Read only.
+// scopes, its slot range and its last use, and what a person does with it (§11).
 
 import type { Connection, ConnectionsListResult } from "@fluxvita/saveslot-contract";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { WebClient } from "../client.ts";
 import { useCursorList } from "../hooks/useCursorList.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { type ConnectionAction, ConnectionDialog } from "./ConnectionDialogs.tsx";
 import { CursorListBody } from "./CursorListBody.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 
@@ -13,9 +15,11 @@ import { RefreshIcon } from "./Icons.tsx";
 export function ConnectionRow({
   connection: c,
   locale,
+  onAction,
 }: {
   readonly connection: Connection;
   readonly locale: ViewerLocale;
+  readonly onAction: (action: ConnectionAction) => void;
 }) {
   const s = getStrings(locale);
   const at = (iso: string) => formatInstantShort(iso, locale, { includeYear: true });
@@ -60,6 +64,26 @@ export function ConnectionRow({
             </>
           )}
         </dl>
+        {/* A revoked or disabled one gives no access: nothing to manage here. */}
+        {c.state === undefined && (
+          <div className="wv-row-actions">
+            <button type="button" className="wv-btn wv-btn-sm" onClick={() => onAction("rename")}>
+              {s.connectionRename}
+            </button>
+            {(c.slots === undefined || c.slots.length > 1) && (
+              <button type="button" className="wv-btn wv-btn-sm" onClick={() => onAction("narrow")}>
+                {s.connectionNarrow}
+              </button>
+            )}
+            <button
+              type="button"
+              className="wv-btn wv-btn-sm wv-btn-danger"
+              onClick={() => onAction("revoke")}
+            >
+              {s.connectionRevoke}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -76,6 +100,9 @@ export function ConnectionsPage({
 }) {
   const s = getStrings(locale);
   const [inactive, setInactive] = useState(false);
+  const [asked, setAsked] = useState<{ connection: Connection; action: ConnectionAction }>();
+  const [told, setTold] = useState("");
+  const toldRef = useRef<HTMLParagraphElement>(null);
   const read = useCallback(
     (cursor: string | undefined, signal: AbortSignal) =>
       client.listConnections({
@@ -111,6 +138,11 @@ export function ConnectionsPage({
         </button>
       </div>
 
+      {/* Takes the focus once a step is done: the row it was started from may be gone. */}
+      <p ref={toldRef} tabIndex={-1} role="status" className="wv-told">
+        {told}
+      </p>
+
       <div className="wv-pending-filters">
         <label className="wv-reconfirm-check">
           <input
@@ -135,10 +167,37 @@ export function ConnectionsPage({
         </div>
         <div className="wv-pending-list">
           {connections.map((c) => (
-            <ConnectionRow key={c.id} connection={c} locale={locale} />
+            <ConnectionRow
+              key={c.id}
+              connection={c}
+              locale={locale}
+              onAction={(action) => {
+                setTold("");
+                setAsked({ connection: c, action });
+              }}
+            />
           ))}
         </div>
       </CursorListBody>
+
+      {asked !== undefined && (
+        <ConnectionDialog
+          client={client}
+          connection={asked.connection}
+          action={asked.action}
+          locale={locale}
+          onClose={() => setAsked(undefined)}
+          onDone={(text) => {
+            flushSync(() => {
+              setAsked(undefined);
+              setTold(text);
+            });
+            toldRef.current?.focus();
+            list.reload();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
     </div>
   );
 }

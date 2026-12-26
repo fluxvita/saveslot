@@ -123,6 +123,8 @@ export function App({
   /** The open items' count, and the client it was read with: another's is not shown. */
   const [pending, setPending] = useState<{ of: WebClient; total: number } | undefined>(undefined);
   const [signingOut, setSigningOut] = useState(false);
+  /** The slot just removed, for the list of slots to say so, until the person goes on. */
+  const [removedSlot, setRemovedSlot] = useState<string | undefined>(undefined);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -260,6 +262,7 @@ export function App({
       window.history.pushState(null, "", nextPath);
     }
     setPathname(nextPath);
+    setRemovedSlot(undefined);
     window.scrollTo({ top: 0 });
   }, []);
 
@@ -368,6 +371,7 @@ export function App({
           <SlotsListPage
             client={client}
             locale={locale}
+            removed={removedSlot}
             onOpenSlot={(id) => navigate(slotPath(id))}
             onOpenTable={(sid, tid) => navigate(tablePath(sid, tid))}
             onOpenPending={() => navigate(pendingListPath())}
@@ -382,6 +386,10 @@ export function App({
             slotId={route.slotId}
             locale={locale}
             onGoSlots={() => navigate(slotsPath())}
+            onRemoved={(name) => {
+              navigate(slotsPath());
+              setRemovedSlot(name);
+            }}
             onOpenTable={(sid, tid) => navigate(tablePath(sid, tid))}
             onOpenArtifact={(id) => navigate(artifactPath(id))}
             onOpenPending={() => navigate(pendingListPath())}

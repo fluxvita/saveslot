@@ -24,6 +24,7 @@ import type {
   ArtifactListResult,
   ArtifactRevisionEntry,
   ArtifactWriteResult,
+  Connection,
   DateRangePreset,
   DateStr,
   Decision,
@@ -102,6 +103,9 @@ export interface MockStore {
   nextDeletionNum: number;
   signedOut: boolean;
   activity: MockActivity;
+  connections: Connection[];
+  /** The IDs of the slots removed. */
+  removedSlots: Set<string>;
 }
 
 /** The log as `activity` reads it, and the long polls waiting on it. */
@@ -277,6 +281,8 @@ export function createMockStore(): MockStore {
   return {
     signedOut: false,
     activity: newActivity(),
+    connections: structuredClone([...MOCK_CONNECTIONS]),
+    removedSlots: new Set(),
     pendingItems: structuredClone([...MOCK_PENDING_ITEMS]),
     pendingDetails: new Map(
       Object.entries(MOCK_PENDING_DETAILS).map(([k, v]) => [k, structuredClone(v)]),
@@ -1075,7 +1081,9 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   if (path === "/web/slots" && method === "GET") {
     const counts = url.searchParams.get("counts") === "true";
     const includeProfiles = url.searchParams.get("include_profiles") === "true";
-    const slots = MOCK_SLOTS.map((s) => projectSlotSummary(s.summary, counts, includeProfiles));
+    const slots = MOCK_SLOTS.filter(
+      (s) => scenario.store?.removedSlots.has(s.summary.slot_id) !== true,
+    ).map((s) => projectSlotSummary(s.summary, counts, includeProfiles));
     const body: BrowsingCatalogList = {
       level: "list",
       slots,
@@ -1122,7 +1130,11 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const slotMatch = MOCK_SLOTS.find(
       (s) => s.summary.slot_id === slotKey || s.summary.slot === slotKey,
     );
-    if (slotMatch === undefined) return error(404, "not_found", { reason: "slot" });
+    if (
+      slotMatch === undefined ||
+      scenario.store?.removedSlots.has(slotMatch.summary.slot_id) === true
+    )
+      return error(404, "not_found", { reason: "slot" });
     const counts = url.searchParams.get("counts") === "true";
     const includeProfiles = url.searchParams.get("include_profiles") === "true";
     const body: BrowsingCatalogList = {
@@ -1132,6 +1144,16 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       caller: mockCaller,
     };
     return { status: 200, body };
+  }
+
+  if (singleSlotMatch !== null && method === "DELETE") {
+    const id = decodeURIComponent(singleSlotMatch[1] ?? "");
+    const found = MOCK_SLOTS.find((s) => s.summary.slot_id === id)?.summary;
+    if (found === undefined) return error(404, "not_found", { reason: "slot" });
+    if (found.counts?.rows !== 0)
+      return error(400, "invalid_argument", { reason: "slot_not_empty", param: "slot_id" });
+    scenario.store?.removedSlots.add(id);
+    return { status: 200, body: { slot: { slot: found.slot, slot_id: id } } };
   }
 
   const projectDetailForMode = (detail: PendingDetailResult): PendingDetailResult => {
@@ -1163,8 +1185,31 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   // Both in one page, however small the `limit`.
   if (path === "/web/connections" && method === "GET") {
     const all = url.searchParams.get("include_revoked") === "true";
-    const connections = MOCK_CONNECTIONS.filter((c) => all || c.state === undefined);
+    const connections = (scenario.store?.connections ?? MOCK_CONNECTIONS).filter(
+      (c) => all || c.state === undefined,
+    );
     return { status: 200, body: { connections, total: connections.length } };
+  }
+  const connectionMatch = /^\/web\/connections\/([^/]+)$/.exec(path);
+  if (connectionMatch !== null && (method === "PATCH" || method === "DELETE")) {
+    const c = scenario.store?.connections.find((x) => x.id === connectionMatch[1]);
+    if (c === undefined) return error(404, "not_found", { reason: "connection" });
+    if (method === "DELETE") {
+      c.state = "revoked";
+      c.revoked_at = "2026-12-14T10:00:00.000Z";
+      return { status: 200, body: c };
+    }
+    const o = JSON.parse(req.body ?? "{}") as { name?: string; slots?: string[] };
+    if (o.name !== undefined) c.name = o.name;
+    if (o.slots !== undefined) {
+      const now = c.slots?.map((x) => x.slot_id as string);
+      if (now !== undefined && o.slots.some((x) => !now.includes(x)))
+        return error(403, "insufficient_scope", { required_scope: "user_session" });
+      c.slots = MOCK_SLOTS.map((x) => x.summary)
+        .filter((x) => o.slots?.includes(x.slot_id))
+        .map((x) => ({ slot: x.slot, slot_id: x.slot_id }));
+    }
+    return { status: 200, body: c };
   }
   if (path === "/web/reads" && method === "GET") {
     const connection = url.searchParams.get("connection");

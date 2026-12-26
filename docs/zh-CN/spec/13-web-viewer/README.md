@@ -18,7 +18,7 @@
 | 管理 | 吊销连接实例、改名、收窄 slot 范围；移除空 slot | `connections.revoke` / `update`、`slots.remove` |
 | Artifact | 列出、打开、切换参数、调整版式（只改展示部分）、恢复修订、删除、健康检查 | `artifact.list`、`artifact.get`、`artifact.evaluate`、`artifact.update`、`artifact.restore`、`artifact.delete`、`artifact.health`（[`../12-artifacts/`](../12-artifacts/README.md)）；不含 `artifact.create` |
 
-**先发布的范围**：上表的 Artifact、跟随变化与浏览三行；人的环节里的处理待确认事项与按来源删除（[`05-browsing.md`](05-browsing.md)）；以及本目录的机制（两个来源、网页会话、本机访问、打包与开关）。管理的页面在它们之后加入：在那之前导航里没有这些页面，网页会话可以调用管理的操作。
+**先发布的范围**：上表的 Artifact、跟随变化、浏览与管理四行；人的环节里的处理待确认事项与按来源删除（[`05-browsing.md`](05-browsing.md)）；以及本目录的机制（两个来源、网页会话、本机访问、打包与开关）。
 
 签发连接实例、放宽 slot 范围、改 slot 策略、导出这类高后果的操作，要在查看界面之外、绑定参数地重新验证之后才能做；它们的机制另行规定，在那之前网页会话做不了它们（[`02-sessions.md`](02-sessions.md) §1）。
 

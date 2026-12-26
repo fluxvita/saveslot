@@ -1,7 +1,7 @@
 // Slots list page (`/` and `/slots`) — read-only overview of slots with counts and table shortcuts.
 // Never auto-refreshes; updates only when the user explicitly refreshes.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import { mergeCatalogSlots } from "../catalog-paging.ts";
 import { type WebClient, WebError } from "../client.ts";
@@ -12,6 +12,7 @@ import { ChevronRightIcon, RefreshIcon, SlotsIcon } from "./Icons.tsx";
 export function SlotsListPage({
   client,
   locale,
+  removed,
   onOpenSlot,
   onOpenTable,
   onOpenPending,
@@ -19,6 +20,8 @@ export function SlotsListPage({
 }: {
   readonly client: WebClient;
   readonly locale: ViewerLocale;
+  /** The slot just removed, by its name: said here, with the focus on it. */
+  readonly removed: string | undefined;
   readonly onOpenSlot: (slotId: string) => void;
   readonly onOpenTable: (slotId: string, tableId: string) => void;
   readonly onOpenPending: () => void;
@@ -63,6 +66,11 @@ export function SlotsListPage({
     void loadSlots();
   }, [loadSlots]);
 
+  const removedRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (removed !== undefined) removedRef.current?.focus();
+  }, [removed]);
+
   return (
     <div className="wv-list-page">
       <div className="wv-list-head">
@@ -81,6 +89,12 @@ export function SlotsListPage({
           <RefreshIcon className={loading ? "wv-spin" : undefined} />
         </button>
       </div>
+
+      {removed !== undefined && (
+        <p ref={removedRef} tabIndex={-1} role="status" className="wv-told">
+          {s.slotRemoved(removed)}
+        </p>
+      )}
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">

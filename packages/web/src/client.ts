@@ -25,6 +25,8 @@ import type {
   AsOfResult,
   ConnectionsListParams,
   ConnectionsListResult,
+  ConnectionsRevokeResult,
+  ConnectionsUpdateResult,
   DeleteConfirm,
   DeleteResult,
   DeletionPreviewResult,
@@ -40,6 +42,7 @@ import type {
   ReadsListParams,
   ReadsListResult,
   ResolveResult,
+  SlotsRemoveResult,
   SourcesGetResult,
   TimelineParams,
   TimelineResult,
@@ -474,6 +477,28 @@ export class WebClient {
       `/web/connections${queryOf(rest)}`,
       signal !== undefined ? { signal } : {},
     );
+  }
+
+  /** `DELETE /web/connections/{id}` (`connections.revoke`). */
+  revokeConnection(id: string) {
+    return this.#call<ConnectionsRevokeResult>(
+      "DELETE",
+      `/web/connections/${encodeURIComponent(id)}`,
+    );
+  }
+
+  /** `PATCH /web/connections/{id}` (`connections.update`): the name, or a narrower slot range. */
+  updateConnection(id: string, o: { name: string } | { slots: string[] }) {
+    return this.#call<ConnectionsUpdateResult>(
+      "PATCH",
+      `/web/connections/${encodeURIComponent(id)}`,
+      { body: o },
+    );
+  }
+
+  /** `DELETE /web/slots/{slot_id}` (`slots.remove`): an empty slot, by its ID only. */
+  removeSlot(slotId: string) {
+    return this.#call<SlotsRemoveResult>("DELETE", `/web/slots/${encodeURIComponent(slotId)}`);
   }
 
   /** `GET /web/reads` (`reads.list`): the read records, the newest first; versions, no values. */

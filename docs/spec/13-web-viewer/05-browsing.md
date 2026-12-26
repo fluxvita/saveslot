@@ -19,7 +19,7 @@ Every page reads through the operations of the "What it does" table in [`README.
 | Pending items: the list | `pending` (list, `summary: true`) |
 | Pending items: one item | `pending` (details) |
 | The read audit | `reads.list` |
-| The connections, with their scope, slot range and last use | `connections.list` (read only here) |
+| The connections, with their scope, slot range and last use | `connections.list` (what is done with one: §11) |
 
 A page reads only what it shows; a list does not fetch each item's details to fill itself.
 
@@ -27,7 +27,7 @@ A page reads only what it shows; a list does not fetch each item's details to fi
 
 - **A web session's reads are not in the read record, and past reads are not taken as seen**: none of the reads of §1 writes `read_log` or updates `last_read`, and none falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1) (03-data-model/02-integrity-and-records.md "The read record"). The person reads their own data; the read record keeps what connections read, and what a user session reads on the command line or the API. Where the deployer turns call records on, in server mode, they show the deployer when a web session called which operation, not what it read; the user does not see them, and local mode has none ([`../02-architecture.md`](../02-architecture.md) §9 "Call records").
 - **A list carries no values**: `pending` with `summary` gives each item's fields, number of changes or the size of a deletion, never a value. `item_ver` is given only by an item's details ([`../04-contract.md`](../04-contract.md) section 2), so only then can the page offer its decisions; nothing on `/web` falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1).
-- **The read audit page** lists what connections and the user session read; it does not include what the person looked at in the viewer, and says so. Filtered by slot, it says that the lists which do not record their slots ([`../04-contract.md`](../04-contract.md) section 17 `reads.list`) are not in it.
+- **The read audit page** lists what connections and the user session read; it does not include what the person looked at in the viewer, and says so. Filtered by slot, it says that the lists and searches which do not record their slots ([`../04-contract.md`](../04-contract.md) section 17 `reads.list`) are not in it.
 - **A page does not read again by itself** (§7).
 
 ## 3. Data marks and the items behind them
@@ -89,4 +89,14 @@ The defences are those of the viewer as a whole: the viewer origin apart from th
 
 ## 10. Drawers and dialogs
 
-What opens over a page (a source's details, a deletion, an Artifact's revisions, health, layout and deletion) is modal, for the keyboard and a screen reader too: opening it moves the focus into it; until it closes nothing of the page behind can be reached; closing it returns the focus to what opened it (to the menu's button, when that was an item of a menu). When one is open over another this holds for the one on top, and closing that returns to the one below. Escape closes the one on top, except the layout editor, which holds an edit that is not saved.
+What opens over a page (a source's details, a deletion, an Artifact's revisions, health, layout and deletion, a step of management) is modal, for the keyboard and a screen reader too: opening it moves the focus into it; until it closes nothing of the page behind can be reached; closing it returns the focus to what opened it (to the menu's button, when that was an item of a menu). When one is open over another this holds for the one on top, and closing that returns to the one below. Escape closes the one on top, except the layout editor, which holds an edit that is not saved.
+
+## 11. Managing connections and slots
+
+A connection is revoked, renamed or narrowed from its row in the list of connections, and an empty slot is removed from its own page. What the service takes is in [`02-sessions.md`](02-sessions.md) §3.2.
+
+- **Each step is asked about once**, in a dialog that says what follows from it. Revoking a connection and removing a slot say that they cannot be undone. Removing a slot also says that a connection which reaches only this slot then sees nothing, and does not get a slot created later with the same name.
+- **A revoked or disabled connection has no buttons**: it gives no access, so there is nothing to manage on it here; renaming it is left to the command line.
+- **No button that is certain to be refused**: a connection that sees a single slot or none is not narrowed; a slot that has rows or open items now has no button to remove it. A slot with neither now may still have had records: the service judges it, and the page says what the refusal means.
+- **Narrowing** offers the slots in the range, for a connection with all slots every slot there is, and says that a slot created later is then not seen. It does not send an empty choice. It says that a slot waiting to be deleted is taken out as well, and names the command that gives it back.
+- **When a step is done** the page says so, moves the focus there, and reads the list again; after a slot is removed it goes to the list of slots, which says so.

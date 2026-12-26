@@ -46,7 +46,7 @@ export function viewerOnMock(): {
       skip = true;
       return;
     }
-    out = mkdtempSync(join(tmpdir(), "saveslot-web-overlay-"));
+    out = mkdtempSync(join(tmpdir(), "saveslot-web-on-mock-"));
     // As it is shipped: Vitest sets NODE_ENV to test, which Vite would keep, and React's development
     // build opens each overlay twice.
     const env = process.env["NODE_ENV"];

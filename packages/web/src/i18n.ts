@@ -134,6 +134,29 @@ export interface ViewerStrings extends UiStrings {
   connectionsHeading: string;
   connectionsSubtitle: string;
   connectionsShowInactive: string;
+  manageSending: string;
+  connectionRevoke: string;
+  connectionRevokeAsk: (name: string) => string;
+  connectionRevoked: (name: string) => string;
+  connectionRename: string;
+  connectionNewName: string;
+  connectionRenameHint: string;
+  connectionRenamed: (from: string, to: string) => string;
+  connectionNarrow: string;
+  connectionNarrowAsk: (name: string) => string;
+  connectionNarrowFromAll: string;
+  connectionNarrowKeep: string;
+  connectionNarrowNone: string;
+  /** Before the command that gives a slot back. */
+  connectionNarrowDeleting: string;
+  connectionNarrowRefused: string;
+  connectionNarrowed: (name: string) => string;
+  slotRemove: string;
+  slotRemoveAsk: (slot: string) => string;
+  slotRemoveArtifacts: string;
+  slotRemoveConnections: string;
+  slotRemoved: (slot: string) => string;
+  slotRemoveNotEmpty: string;
   connectionsEmptyTitle: string;
   connectionsEmptyDesc: string;
   connectionScopes: string;
@@ -615,7 +638,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsConnectionsMissing: "连接没有取全",
     readsSlotsMissing: "空间没有取全",
     readsSlotNotice:
-      "没有限定空间的待处理事项列表和源数据列表，不记录涉及哪些空间，不在这里，请选「全部空间」查看。",
+      "没有限定空间的待处理事项列表、源数据列表与搜索，不记录涉及哪些空间，不在这里，请选「全部空间」查看。",
     readsDropped: "已移除",
     readsActorKind: { user: "用户会话", connection: undefined, system: undefined },
     readsSelfcheck: "连接自检",
@@ -626,8 +649,36 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsEmptyTitle: "没有读取记录",
     readsEmptyDesc: "在当前筛选下没有读取记录。",
     connectionsHeading: "连接",
-    connectionsSubtitle:
-      "能访问这些数据的连接实例，以及各自的权限、数据空间范围与最近使用。这里只读。",
+    connectionsSubtitle: "能访问这些数据的连接实例，以及各自的权限、数据空间范围与最近使用。",
+    manageSending: "正在提交…",
+    connectionRevoke: "吊销",
+    connectionRevokeAsk: (name) =>
+      `吊销「${name}」后，它的下一次请求起就会被拒绝。吊销不能撤销；要再给它访问，只能重新签发一个连接。它写过的数据不受影响。`,
+    connectionRevoked: (name) => `已吊销「${name}」。`,
+    connectionRename: "改名",
+    connectionNewName: "新名字",
+    connectionRenameHint: "只改显示的名字；它的凭据、权限和历史不变。",
+    connectionRenamed: (from, to) => `已把「${from}」改名为「${to}」。`,
+    connectionNarrow: "收窄范围",
+    connectionNarrowAsk: (name) =>
+      `「${name}」只能再访问下面勾选的空间。这里只能收窄，放宽要用命令行。`,
+    connectionNarrowFromAll:
+      "它现在可以访问全部空间，包括以后新建的。改成列表后，以后新建的空间它看不到。",
+    connectionNarrowKeep: "保留访问",
+    connectionNarrowNone: "至少保留一个空间；要收回全部访问，请吊销它。",
+    connectionNarrowDeleting:
+      "正在等待删除的空间不会列在这里，收窄时会一并移出范围。之后若撤回那次删除，要用命令行加回：",
+    connectionNarrowRefused: "它的范围已经变了，这样改会放宽范围。请关闭后刷新，再重新选择。",
+    connectionNarrowed: (name) => `已收窄「${name}」的范围。`,
+    slotRemove: "移除空间",
+    slotRemoveAsk: (slot) =>
+      `移除空的数据空间「${slot}」，连同它的表结构和策略。移除不能撤销；这个名字之后可以再用。`,
+    slotRemoveConnections:
+      "只能访问这个空间的连接，移除后什么都看不到；以后用同名新建的是另一个空间，不会自动给它们访问。",
+    slotRemoved: (slot) => `已移除空间「${slot}」。`,
+    slotRemoveArtifacts: "引用它的 Artifact 会保留，但会标为数据来源已移除。",
+    slotRemoveNotEmpty:
+      "这个空间有过记录，或有还没处理的结构变更，不是空的，不能在这里移除。要删除整个空间，请用命令行 saveslot slot delete。",
     connectionsShowInactive: "也列出已吊销与已停用的",
     connectionsEmptyTitle: "没有连接实例",
     connectionsEmptyDesc: "在当前筛选下没有连接实例。",
@@ -1207,7 +1258,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsConnectionsMissing: "Not all connections could be loaded",
     readsSlotsMissing: "Not all slots could be loaded",
     readsSlotNotice:
-      "A list of pending items or of source data not confined to one slot does not record which slots it covered, and is not here: choose “All slots” to see it.",
+      "A list of pending items, or a list or search of source data, not confined to one slot does not record which slots it covered, and is not here: choose “All slots” to see it.",
     readsDropped: "dropped",
     readsActorKind: { user: "User session", connection: undefined, system: undefined },
     readsSelfcheck: "Connection self-check",
@@ -1219,7 +1270,38 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     readsEmptyDesc: "No read is recorded for these filters.",
     connectionsHeading: "Connections",
     connectionsSubtitle:
-      "The connections that can reach this data, with their scopes, slot range and last use. Read only here.",
+      "The connections that can reach this data, with their scopes, slot range and last use.",
+    manageSending: "Sending…",
+    connectionRevoke: "Revoke",
+    connectionRevokeAsk: (name) =>
+      `Once “${name}” is revoked, its requests are refused from the next one on. This cannot be undone: to give it access again, issue a new connection. The data it wrote stays.`,
+    connectionRevoked: (name) => `“${name}” is revoked.`,
+    connectionRename: "Rename",
+    connectionNewName: "New name",
+    connectionRenameHint: "Only the name shown changes; its credential, scopes and history stay.",
+    connectionRenamed: (from, to) => `“${from}” is now named “${to}”.`,
+    connectionNarrow: "Narrow range",
+    connectionNarrowAsk: (name) =>
+      `“${name}” keeps access only to the slots ticked below. The range can only be narrowed here; to widen it, use the command line.`,
+    connectionNarrowFromAll:
+      "It can reach every slot now, those created later included. With a list, it does not see slots created later.",
+    connectionNarrowKeep: "Keeps access to",
+    connectionNarrowNone: "Keep at least one slot; to take back all access, revoke it.",
+    connectionNarrowDeleting:
+      "A slot waiting to be deleted is not listed here, and is taken out of the range too. If that deletion is cancelled later, give the slot back on the command line:",
+    connectionNarrowRefused:
+      "Its range has changed, and this would widen it. Close this, refresh, and choose again.",
+    connectionNarrowed: (name) => `The range of “${name}” is narrowed.`,
+    slotRemove: "Remove slot",
+    slotRemoveAsk: (slot) =>
+      `Removes the empty slot “${slot}”, with its table structure and its policy. This cannot be undone; the name can be used again.`,
+    slotRemoveConnections:
+      "A connection that can reach only this slot then sees nothing. A slot created later with this name is another slot, and such a connection does not get it.",
+    slotRemoved: (slot) => `The slot “${slot}” is removed.`,
+    slotRemoveArtifacts:
+      "Artifacts that use it are kept, and are marked as having lost their source.",
+    slotRemoveNotEmpty:
+      "This slot has had records, or has a schema change still open: it is not empty and cannot be removed here. To delete a whole slot, use the command line: saveslot slot delete.",
     connectionsShowInactive: "Show revoked and disabled ones too",
     connectionsEmptyTitle: "No connections",
     connectionsEmptyDesc: "There is no connection for this filter.",

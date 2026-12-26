@@ -17,6 +17,7 @@ let ReadRow: ComponentType<{ readonly read: ReadRecord; readonly locale: ViewerL
 let ConnectionRow: ComponentType<{
   readonly connection: Connection;
   readonly locale: ViewerLocale;
+  readonly onAction: (action: "revoke" | "rename" | "narrow") => void;
 }>;
 
 beforeAll(async () => {
@@ -74,7 +75,11 @@ describe("a read", () => {
 describe("a connection", () => {
   const row = (i: number) =>
     renderToStaticMarkup(
-      createElement(ConnectionRow, { connection: at(MOCK_CONNECTIONS, i), locale: "en" }),
+      createElement(ConnectionRow, {
+        connection: at(MOCK_CONNECTIONS, i),
+        locale: "en",
+        onAction: () => {},
+      }),
     );
 
   it("tells every slot, some and none apart", () => {
@@ -90,8 +95,18 @@ describe("a connection", () => {
     expect(row(3)).toContain("Revoked");
   });
 
-  it("offers no action", () => {
-    for (const i of MOCK_CONNECTIONS.keys()) expect(row(i)).not.toContain("<button");
+  it("offers only what is not certain to be refused", () => {
+    const s = getStrings("en");
+    const offered = (i: number) =>
+      [s.connectionRename, s.connectionNarrow, s.connectionRevoke].filter((x) =>
+        row(i).includes(`>${x}</button>`),
+      );
+    expect(offered(0)).toEqual([s.connectionRename, s.connectionNarrow, s.connectionRevoke]);
+    // One slot, and none: nothing narrower.
+    expect(offered(1)).toEqual([s.connectionRename, s.connectionRevoke]);
+    expect(offered(2)).toEqual([s.connectionRename, s.connectionRevoke]);
+    // Revoked.
+    expect(offered(3)).toEqual([]);
   });
 });
 
