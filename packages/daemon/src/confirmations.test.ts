@@ -94,6 +94,7 @@ async function local(): Promise<Deployment> {
     signals: false,
     webFiles: files,
     log: (l) => log.push(l),
+    testing: { backend: (o) => testBackend(o) },
   });
   tmp.track("the service", { close: () => service.stop() } as never);
   const v1: Call = async (method, path, o = {}) =>
