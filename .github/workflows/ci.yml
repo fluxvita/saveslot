@@ -2,14 +2,14 @@
 # platform. See docs/zh-CN/spec/02-architecture.md §11.
 #
 #   pull request:      title, dco, forbidden-terms, secrets; `pnpm check` as three jobs on the
-#                      pinned Node (test:unit's and test:prop's runs in two shards each, see below);
+#                      pinned Node (test:unit's run in three shards and test:prop's in two, see below);
 #                      age-interop when the
 #                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file;
 #                      test-postgres-connector-core when it changes packages/connector-core/,
 #                      packages/connector-ts/, the fixtures and config its run on PostgreSQL uses,
 #                      scripts/test-postgres.ts, package.json, pnpm-lock.yaml or this file.
 #                      All of them are the required checks of main (of test:unit and test:prop, the
-#                      job that stands for both shards). Also changesets, not required yet: it
+#                      job that stands for the shards). Also changesets, not required yet: it
 #                      reads the description, and an edited description does not re-run it
 #                      (the jobs run on opened, synchronize and reopened), so it waits for that
 #                      to be settled before it is required. Also check-browser (packages/ui's
@@ -32,15 +32,16 @@
 #
 # `pnpm check` runs as three jobs of the same scripts (check:static, test:unit, test:prop), each
 # with a timeout of its own, so one part running out of time does not take the others' results
-# with it. test:unit and test:prop each run in two shards on runners of their own, and one job under
-# each name passes only when both of its shards did (`check-unit`, `check-prop` below). Locally each
-# stays one command. test:prop also runs the few slow tests that are not property tests
+# with it. test:unit runs in three shards and test:prop in two, on runners of their own, and one job
+# under each name passes only when all of its shards did (`check-unit`, `check-prop` below). Locally
+# each stays one command. test:prop also runs the few slow tests that are not property tests
 # (`*.slow.test.ts`), so that test:unit, which every pull request waits for, stays quick; the
 # scheduled soak runs property tests only, each file in a process of its own within its time budget,
 # so it has no shards.
 #
-# A newer push to the same pull request, or to the same main line, cancels the run before it. A
-# nightly or by-hand run is never cancelled. Each job has a runner of its own, so the heavy jobs run
+# A newer push to the same pull request cancels the old head's jobs, each as its own successor starts
+# (`concurrency` below); one to the same main line cancels the run before it. A nightly or by-hand
+# run is never cancelled. Each job has a runner of its own, so the heavy jobs run
 # side by side.
 #
 # Node is pinned to an exact version: 24.22.3 (as `.nvmrc`) in every job but the Node 26 ones, which

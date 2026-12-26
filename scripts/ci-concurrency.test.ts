@@ -1,5 +1,5 @@
-// How a run of ci.yml gives way to the next one (.github/workflows/ci.yml, its `concurrency`), and
-// what its shards leave out: nothing.
+// How a run of ci.yml gives way to the next one (.github/workflows/ci.yml, its `concurrency`),
+// what its shards leave out (nothing), and what a required check passes on.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -79,5 +79,47 @@ describe("on a pull request, a push's run and the one before it", () => {
       // In the job's name and in what it runs.
       expect(of, j.name).toEqual([shards.length, shards.length]);
     }
+  });
+
+  it("what makes a required check pass is written once, word for word", () => {
+    const job = (name: string) => jobs.find((j) => j.name === name) as Job;
+    /** A job's last step or steps, from `from` to the blank line before the next job. */
+    const from = (j: Job, at: string) => {
+      const i = j.text.indexOf(at);
+      return i < 0 ? "" : (j.text.slice(i).split("\n\n")[0] as string).trimEnd();
+    };
+    for (const part of ["unit", "prop"]) {
+      const standing = job(`check-${part}`);
+      expect(standing.when).toBe("always()");
+      expect(from(standing, "    steps:\n")).toBe(
+        [
+          "    steps:",
+          "      - env:",
+          `          SHARDS: \${{ needs.check-${part}-shard.result }}`,
+          "        run: |",
+          `          echo "the shards of test:${part}: $SHARDS"`,
+          '          [ "$SHARDS" = success ]',
+        ].join("\n"),
+      );
+      const shard = job(`check-${part}-shard`);
+      const count = shard.text.match(/shard: \[.*?(\d+)\]/)?.[1];
+      const run = "      - run: node scripts/doc-tests.ts";
+      expect(from(shard, run)).toBe(`${run} ${part} --shard=\${{ matrix.shard }}/${count}`);
+    }
+    expect(text).not.toMatch(/^\s*(- )?continue-on-error:/m);
+    // The other required checks: on every pull request, each step of them.
+    const always = "github.event_name == 'pull_request'";
+    for (const [name, when] of [
+      ["title", always],
+      ["dco", always],
+      ["forbidden-terms", `${always} || github.event_name == 'push'`],
+      ["secrets", `${always} || github.event_name == 'push'`],
+      ["check", ""],
+    ] as const) {
+      expect(job(name).when, name).toBe(when);
+      expect(job(name).text, name).not.toMatch(/^ {6}(- | {2})if:/m);
+    }
+    // Its steps have conditions: it passes without its test when the request does not touch it.
+    expect(job("age-interop").when).toBe("");
   });
 });
