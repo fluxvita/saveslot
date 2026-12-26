@@ -650,7 +650,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 |---|---|---|---|---|
 | `saveslot pending [list]` | `pending`（列出） | `--slot`、`--type`、`--status` | 按挂起时长排序：ID、类型、目标、一句原因、已挂多久 | P1 |
 | `saveslot pending show <pi_…>` | `pending`（详情） | — | 见第 5 节；含 `item_ver` 与当前凭证可用的处理方式 | P1 |
-| `saveslot pending resolve <pi_…> <处理方式>` | 先 `pending`（详情）再 `resolve` | `--candidate <下标>`（冲突事项有多个候选时）、`--item-ver`、`--note`、`--evidence-json <文件>`（证据段，形状同契约；处理会触发写入时作这次写入的源数据）、`--diff-upto`（随 P4b）、`--yes` | 见第 5 节；触发的写入、派生变化、被取代的事项 | P1（`awaiting_confirmation`、`conflict`、`flagged` 的 `keep` / `revoke`），P3（`deletion` 的 `cancel`），P4（`schema_change`） |
+| `saveslot pending resolve <pi_…> <处理方式>` | 先 `pending`（详情）再 `resolve` | `--candidate <下标>`（冲突事项有多个候选时）、`--item-ver`、`--note`、`--evidence-json <文件>`（证据段，形状同契约；处理会触发写入时作这次写入的源数据）、`--diff-upto`（随 P4b）、`--yes` | 见第 5 节；触发的写入、派生变化、被取代的事项。不收 `cancel`：撤回删除只用 `saveslot deletion cancel`（4.6），拒绝时写明这条命令 | P1（`awaiting_confirmation`、`conflict`、`flagged` 的 `keep` / `revoke`），P4（`schema_change`） |
 
 ### 4.6 删除
 

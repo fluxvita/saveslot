@@ -295,7 +295,7 @@ export const TOOL_DESCRIPTIONS = {
       "conflicts, writes awaiting confirmation",
       ", flagged records",
       ", schema changes",
-      { text: ", deletions that can still be cancelled", later: "P3" },
+      ", deletions that can still be cancelled",
       "; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
     ],
   },
@@ -397,15 +397,22 @@ export const TOOL_DESCRIPTIONS = {
     returns: ["the item, decision and new version, and its writes, each row with its new `ver`."],
     facts: [
       [
-        "Only ways the detail lists for this connection: conflicts and awaiting need saveslot.write",
-        ", flagged too",
-        ", schema changes saveslot.schema",
-        { text: ", cancelling a deletion saveslot.delete", later: "P3" },
+        "Only ways the detail lists: conflicts, awaiting and flagged need saveslot.write",
+        [
+          ", schema changes saveslot.schema",
+          // The command `pending resolve` cancels no deletion (06-cli «Pending items»).
+          voiced(", deletions saveslot.delete", ""),
+        ],
         "; others are refused (`insufficient_scope`). One marked the user's own is not for you; `reject` is.",
       ],
       [
         "`confirm` applies the proposal; `reject` keeps the current value (the proposal stays in history; a schema draft is dropped). Resolved items stay closed: on a change of mind, write the value.",
-        { text: "Cancelling a deletion restores what it removed.", later: "P3" },
+        [
+          voiced(
+            "`cancel` restores what a deletion removed.",
+            "A deletion is cancelled with saveslot deletion cancel instead; that restores what it removed.",
+          ),
+        ],
       ],
     ],
   },
