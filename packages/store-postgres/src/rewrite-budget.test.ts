@@ -56,6 +56,28 @@ describe("the budget of rewriting", () => {
     expect(b.room(25 * MB, count(8))).toBeUndefined();
   });
 
+  it("by the count: one that began again is counted from there", () => {
+    const { now, pass } = at();
+    const b = new RewriteBudget(undefined, now);
+    b.rewrote(60 * MB, count(700));
+    pass(600_000);
+    // The count's start is no checkpoint, whatever time has passed.
+    expect(b.room(25 * MB, count(1))).toMatchObject({ why: "checkpoint_awaited" });
+    expect(b.room(25 * MB, count(2))).toMatchObject({ why: "checkpoint_awaited" });
+    expect(b.room(25 * MB, count(3))).toBeUndefined();
+  });
+
+  it("the log's position is the last rewrite's, also of one that adds nothing to the sum", () => {
+    const b = new RewriteBudget();
+    b.rewrote(60 * MB, log(0, 120));
+    b.rewrote(0, log(0, 130));
+    expect(b.room(25 * MB, log(125, 140))).toMatchObject({ why: "checkpoint_awaited" });
+    expect(b.room(25 * MB, log(130, 140))).toBeUndefined();
+    b.rewrote(39 * MB, log(130, 200));
+    expect(b.room(25 * MB, log(130, 200))).toBeUndefined();
+    expect(b.room(26 * MB, log(130, 200))).toMatchObject({ why: "checkpoint_awaited" });
+  });
+
   it("neither to be read: added up for as long as the process runs", () => {
     const { now, pass } = at();
     const b = new RewriteBudget(undefined, now);

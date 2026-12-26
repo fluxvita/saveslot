@@ -5,8 +5,10 @@
 // server keeps until a checkpoint has passed. A disk the log fills up stops the whole instance, and
 // it may not start again before room is made. So where a clean-up does the steps on the tenant's
 // own database only, what the clean-ups themselves add before a checkpoint passes is bounded, over
-// all the cell's tenants (what others write is what its disk has room for anyway); and after a rewrite that ended with the disk full or the connection gone, nothing is
-// rewritten on the cell for a day.
+// all the cell's tenants; and after a rewrite that ended with the disk full or the connection gone,
+// nothing is rewritten on the cell for a day. What others write is not counted: the disk needs room
+// for their log up to `max_wal_size` besides, as the checkpoint after a rewrite has the rewritten
+// pages to write out too, and their log is kept until it is done.
 
 /** What may be rewritten, tables with their indexes and TOAST, before a checkpoint passes. */
 export const REWRITE_LIMIT_BYTES = 64 * 1024 * 1024;
@@ -68,6 +70,11 @@ export class RewriteBudget {
     if (read.by === "log") {
       since.log ??= read.now;
       return read.redo >= since.log;
+    }
+    // Fewer than were counted: the count began again (a crash recovery, the statistics reset).
+    if (since.done !== undefined && read.done < since.done) {
+      since.done = read.done;
+      since.at = this.#now();
     }
     since.done ??= read.done;
     const more = read.done - since.done;
