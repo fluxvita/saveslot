@@ -20,7 +20,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 
 **What is released first**: the Artifacts, Following changes, Browsing and Management rows of the table above; of the steps that need a person, handling pending items and deleting by source data ([`05-browsing.md`](05-browsing.md)); and this directory's mechanisms (the two origins, the web session, local access, packaging and the switch).
 
-Operations with heavy consequences, such as issuing a connection, widening a slot range, changing a slot policy and export, can be done only after a re-verification outside the viewer, bound to their parameters; its mechanism is specified separately, and until then a web session cannot do them ([`02-sessions.md`](02-sessions.md) §1).
+Operations with heavy consequences, such as issuing a connection, widening a slot range, changing a slot policy and export, a web session can only ask for: the server records the operation with its parameters, a person confirms that record outside the viewer, only then is it carried out, and the result does not come back to the viewer ([`06-reverification.md`](06-reverification.md)).
 
 **Not done**: editing tables, adding or deleting records, creating an Artifact, changing an Artifact's queries (left to Agents); import, log verification and the replay comparison (they stay in the CLI).
 
@@ -34,3 +34,4 @@ Operations with heavy consequences, such as issuing a connection, widening a slo
 | [`04-host-components.md`](04-host-components.md) | Components for host pages: what the component package covers, its interface, what it guarantees a host page and what a host page must do, versions and compatibility |
 | [`05-browsing.md`](05-browsing.md) | Browsing and the steps that need a person: what is read, the read record, data marks and their items, no edits to data, confirming and deciding, deleting, reading again after a change, page addresses |
 | [`06-styles.md`](06-styles.md) | Styles: what one is made of, where they come from, how they are switched, what an accepted one has to pass |
+| [`06-reverification.md`](06-reverification.md) | Re-verification: the operations that need confirmation, pending operations, approval on the command line |

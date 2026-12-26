@@ -1083,6 +1083,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `invalid_argument` | 400 |
 | `unauthenticated` | 401，带 `WWW-Authenticate`（见下） |
 | `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`all_slots`）时不带 `scope` |
+| `reverification_required` | 403，不带 `WWW-Authenticate`；[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §3.4 |
 | `unknown_table` / `unknown_field`、`not_found` | 404 |
 | `derived_readonly`、`revoked`、`read_first`、`schema_incompatible`、`draft_outdated`、`confirmation_mismatch`、`partially_shown`、`item_closed`、`preview_outdated`、`referenced`、`artifact_outdated` | 409 |
 | `handle_expired`、`lease_expired` | 410 |
@@ -1135,6 +1136,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`，范围为全部 slot |
 | `POST /v1/log/reconcile` | `log.reconcile`：同步返回，耗时随日志大小增长 | — | 用户会话 |
 | `GET /v1/export` | `export` | `after_seq`、`include_pending_deletion` | 用户会话 |
+| `GET /v1/confirmations`、`GET /v1/confirmations/{id}`、`POST /v1/confirmations/{id}/approve`、`POST /v1/confirmations/{id}/reject`、`POST /v1/confirmations/reject` | 网页会话发起、等待确认的操作：列出、查状态、执行、拒绝、拒绝全部；执行的回应同直接调用那个操作（[`13-web-viewer/06-reverification.md`](13-web-viewer/06-reverification.md) §5） | 无 | 用户会话 |
 | `POST /v1/web/open` | 查看界面的地址（`saveslot open` 用）：请求体 `{path?}`，查看界面来源上的一个路径：良构的 Unicode，以 `/` 开头且不以 `//` 开头，不含反斜杠、控制字符和 `#`，最多 2048 个字符（否则 `invalid_argument`，`malformed`，`path`），这样它带不出别的主机或协议；不给时为 `/`。本机模式在需要时打开查看界面的回环监听并签一次性码，回 `{url, expires_at}`；服务器模式回 `{url}`（`SAVESLOT_WEB_ORIGIN` 加路径，不带码）。查看界面没打开时报 `not_found`（[`13-web-viewer/03-local-access.md`](13-web-viewer/03-local-access.md)） | 请求体 | 用户会话 |
 | `POST /v1/import` | `import`：把一份导出装进一个空租户；同步返回 | 请求体是导出文件的 NDJSON，`Content-Type: application/x-ndjson`，流式上传；按 `after` 续传切出的几段按顺序接在同一个请求体里 | 用户会话 |
 
