@@ -900,7 +900,7 @@ describe.skipIf(cell === undefined || second === undefined)(
           await b.s.close();
         }
         expect(await isThere(robin)).toBe(false);
-        expect(await status()).toContain("saveslot found them on the server in use");
+        expect(await status()).toContain("SaveSlot found them on the server in use");
       },
       4 * T,
     );

@@ -34,7 +34,7 @@ beforeAll(() => loadRsql());
 
 /** A rule reading no field (count(*) alone) stops as not yet compiled: not a failure of the generator. */
 const readsNoField = (r: DerivedRuleResult) =>
-  !r.ok && r.error.code === "not_implemented" && r.error.what.includes("reads no field");
+  !r.ok && r.error.code === "not_implemented" && r.error.what.includes("no field of its table");
 
 /** `code/sql_reason`, the error code, or "compiled". */
 function outcome(r: DerivedRuleResult): string {
