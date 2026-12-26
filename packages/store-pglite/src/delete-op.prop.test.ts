@@ -513,6 +513,85 @@ const RETURNS_AS_ANOTHER_KIND = {
   pick: 1162701414,
 } as unknown as { ops: Op[]; decisions: Decision[]; pick: number };
 
+/**
+ * State table: #51, stale, stops at the start of #21 and is taken (#64). An earlier deletion, still
+ * pending, gives the stretch taken again, naming only #51 for its end; deleting #21 lists that
+ * block, though nothing it names is deleted or restated (09-event-format §3.5). Found by the
+ * property (seed 1518236120).
+ */
+const FOLLOWED_RESTATED = {
+  ops: [
+    {
+      kind: "write",
+      op: 10,
+      event: 11,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      valid: { from: { mode: "given", value: "2026-11-09" }, to: { mode: "open" } },
+      fields: { f2: { value: "7", sources: ["S12"] } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 30,
+      event: 31,
+      seen: 20,
+      valid: {
+        from: { mode: "given", value: "2026-11-03" },
+        to: { mode: "given", value: "2026-11-05" },
+      },
+      fields: { f2: { value: "2", sources: ["S20"] } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "revoke",
+      op: 40,
+      event: 41,
+      seen: 30,
+      valid: { from: { mode: "given", value: "2026-11-11" }, to: { mode: "open" } },
+      validSources: ["S30"],
+    },
+    {
+      kind: "write",
+      op: 50,
+      event: 51,
+      seen: 20,
+      valid: { from: { mode: "given", value: "2026-11-03" }, to: { mode: "next_change" } },
+      fields: { f2: { value: "5", sources: ["S40"] }, f3: { value: "b", sources: ["S40"] } },
+    },
+    {
+      kind: "write",
+      op: 60,
+      event: 61,
+      seen: 20,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "9", sources: ["S3"], explicit: false } },
+    },
+    {
+      kind: "write",
+      op: 70,
+      event: 71,
+      seen: 60,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "9", sources: ["S1"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+  ] as unknown as Op[],
+  decisions: [
+    { after: 1346299204, pick: 88914997, kind: "take", flag: 0, focus: false },
+    { after: 111331874, pick: 1416803570, kind: "confirm", flag: 2, focus: true },
+    { after: 1677670785, pick: 4297865, kind: "confirm", flag: 6, focus: true },
+  ] as Decision[],
+  pick: 25,
+};
+
 const CTX_DELETE = {
   now: "2026-11-10T06:00:00.000Z",
   today: "2026-11-10",
@@ -615,6 +694,56 @@ const both = [
   ["event", EVENT, false],
 ] as const;
 
+/** A row as a replay leaves it. */
+type RowOfReplay = ReturnType<DeletionSessionForTests["confirm"]>["replay"]["state"];
+
+/**
+ * The `restated/<k>` an earlier deletion gave that this one lists though their `deps` name nothing
+ * it takes away: those lead to it, link by link, through contributions with the same end on the
+ * replay with the earlier one pending (09-event-format §3.5). Worked out here on the model's
+ * replay, not by the kernel's function.
+ */
+async function restatedFollowed(
+  tx: ReadTx,
+  row: RowOfReplay,
+  deleted: ReadonlySet<string>,
+  own: readonly { readonly item: { event: number; target: string; k: number } }[],
+) {
+  const restated = new Set(own.map((r) => `${r.item.event}/${r.item.target}/${r.item.k}`));
+  const given = await tx.query<{ seq: unknown; path: string; body: string }>(
+    `SELECT c.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.type = 'deletion.confirmed' AND c.path LIKE 'restated/%'`,
+  );
+  type Ref = { event: number; field?: string; existence?: number; k?: number };
+  type Span = { from?: string | null; to?: string | null };
+  const at = (r: Ref) =>
+    r.existence !== undefined
+      ? { event: r.event, target: "existence", k: r.existence }
+      : { event: r.event, target: r.field as string, k: r.k as number };
+  return given.rows.flatMap((x) => {
+    const b = JSON.parse(x.body) as { deps?: Ref[]; valid?: Span; seen_valid?: Span };
+    const v = b.valid ?? b.seen_valid;
+    const reaches = [v?.from, v?.to].some((day) => {
+      if (day === undefined || day === null) return false;
+      const met = new Set<string>();
+      const walk = (r: { event: number; target: string; k: number }): boolean => {
+        const key = `${r.event}/${r.target}/${r.k}`;
+        if (met.has(key)) return false;
+        met.add(key);
+        if (deleted.has(`${r.event}/${r.target}`) || restated.has(key)) return true;
+        const item = row.items.find(
+          (y) => y.event === r.event && y.target === r.target && y.k === r.k,
+        );
+        return (
+          item?.valid.some((s) => s.from === day || s.to === day) === true && item.deps.some(walk)
+        );
+      };
+      return (b.deps ?? []).map(at).some(walk);
+    });
+    return reaches ? [{ seq: Number(x.seq) as never, path: x.path }] : [];
+  });
+}
+
 describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   const seen = {
     samples: 0,
@@ -631,6 +760,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     cancelled: 0,
     cancelRefused: 0,
     listedUnknown: 0,
+    followed: 0,
     revokedRows: 0,
     emptyKept: 0,
     executed: 0,
@@ -715,6 +845,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const records = steps.map((x) => x.judgement.record);
     const session = new DeletionSessionForTests(shape(schema));
     let earlier: readonly number[] = [];
+    let afterEarlier: RowOfReplay | undefined;
     {
       const all = await citedNow();
       if ((pick >> 5) % 3 === 0 && all.length >= 2) {
@@ -741,7 +872,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           // The model's table shape does not say whether the table may be referred to: a sample
           // it cannot replay is skipped (the kernel's replay of the same is refused there too).
           try {
-            session.confirm(records, EARLIER, takenAway(bases, new Set([src])));
+            afterEarlier = session.confirm(records, EARLIER, takenAway(bases, new Set([src])))
+              .replay.state;
           } catch (e) {
             if (!(e instanceof JudgeError)) throw e;
             seen.skipped++;
@@ -826,7 +958,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         deleted,
         restated: own,
       });
-      const positions = positionsOf({ sources, deleted, restated: own, index, self });
+      const byDeps = positionsOf({ sources, deleted, restated: own, index, self });
+      const has = new Set(byDeps.map((p) => `${p.seq} ${p.path}`));
+      const followed =
+        afterEarlier === undefined
+          ? []
+          : (await restatedFollowed(tx, afterEarlier, deleted, own)).filter(
+              (p) => !has.has(`${p.seq} ${p.path}`),
+            );
+      seen.followed += followed.length;
+      const positions = [...byDeps, ...followed].sort(
+        (a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+      );
       const r = replay.result;
       const blocks = encodeDeletion({
         id: DELETION,
@@ -1644,6 +1787,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         13,
       );
       expect(notYet["items_restored"]).toBe(before + 1);
+    }
+    // Built in (state table): a block the earlier deletion gave, reached through what it names.
+    if (isState) {
+      const at = seen.followed;
+      const x = FOLLOWED_RESTATED;
+      await checkSample(x.ops, x.decisions, x.pick);
+      expect(seen.followed).toBeGreaterThan(at);
     }
     // Built in (state table): a write an earlier deletion took out of its conflict comes back as
     // awaiting; the conflict, superseded, is succeeded by a new awaiting item.
