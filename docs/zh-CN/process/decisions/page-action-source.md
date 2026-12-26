@@ -1,6 +1,6 @@
 # 决定：页面上的写入怎样记来源
 
-> 待审。改动面：
+> 已审（2026-12-26，维护者在 [#1699](https://github.com/fluxvita/saveslot/pull/1699) 批准）。改动面：
 > - **事件格式**：`write.head` 与 `source.recorded` 各加一个 `v`，归第一个读懂它们的发布版的事件格式版本（09-event-format §1.4、§1.6、§1.7、§4.2、§5.6、§5.7、§6.1、§9.2）。已发布的事件字节不变。
 > - **操作契约**：源数据的种类在**读出**的一侧多一个取值；写入的证据不收它，也不能用 `source_ref` 引用它（04-contract 第 3 节，04-contract-types 第 2 节的 `SourceKind`，05-surfaces 里对种类的文字）。读出的 `level` 与 `literal` 也变：现在只有命中的段才给 `level`，以后页面的段是 `literal: "na"` 而带 `level`；行详情的字段（`RowDetail`）、来源引用（`SourceRef`）、事项里的候选三处都改（第 4 节）。
 > - **数据模型**：01-objects「每段证据有种类」，04-write-and-read「来源级别」，03-deletion 预览的「不会删除」。
