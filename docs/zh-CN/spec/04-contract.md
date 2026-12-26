@@ -34,7 +34,7 @@
 | `write` | 写 | `saveslot.write` | 写基础表：新增 / 变更 / 纠错 / 撤销，含回退 | 做（无作业） |
 | `resolve` | 写 | 按事项类型 × 处理方式（第 6 节） | 处理一个待处理事项 | 做（无 `migration_diff`） |
 | `schema_draft` | 写 | `saveslot.schema` | 提交 schema 草稿，返回编译结果与影响预览 | 做（无重新抽取） |
-| `delete` | 写（不可逆） | `saveslot.delete` | 执行一次已预览的删除 | 做 |
+| `delete` | 写（不可逆） | `saveslot.delete` / `saveslot.delete_own` | 执行一次已预览的删除 | 做 |
 | `extract_claim` / `extract_submit` | 写 | `saveslot.read` + `saveslot.write` | 领取、提交抽取工作项 | 后续 |
 | `artifact.catalog` / `list` / `get` / `evaluate` / `health` | 读 | `saveslot.read` | Artifact：区块目录、列出、读取（可附带求值）、求值、健康检查（第 18 节） | 后续 |
 | `artifact.create` / `update` / `restore` / `delete` | 写 | `saveslot.artifact` | Artifact：新建、修改、恢复修订、删除（第 18 节） | 后续 |
@@ -355,7 +355,7 @@
 | `flagged` | 疑似重复（`duplicate_keys`） | 是 | `keep` / `revoke` | `saveslot.write` |
 | `conflict` | 带过期 `ver` 的写入改到了之后被别人改过的冲突单元；同一目标的后续候选并入同一事项 | 生效值按规则给出（第一版：保持当前值） | `keep_effective` / `take_candidate`（多个候选时带 `candidate`：候选的下标）/ `take_previous` | `saveslot.write` |
 | `schema_change` | `schema_draft`（不能自动生效的变更） | 否 | `confirm` / `reject` | `saveslot.schema` |
-| `deletion` | 已确认的删除，处于 24 小时宽限期 | 已逻辑删除 | `cancel` | `saveslot.delete`；作者撤回别人删掉的自己的内容不要它（data-model「谁能删，谁能撤回」） |
+| `deletion` | 已确认的删除，处于 24 小时宽限期 | 已逻辑删除 | `cancel` | `saveslot.delete` / `saveslot.delete_own`；作者撤回别人删掉的自己的内容不要它（data-model「谁能删，谁能撤回」） |
 | `migration_diff`（后续） | 结果要进差异清单的迁移 | 否 | `accept_all` / `rows` / `keep_rest_and_switch` / `abandon` | `saveslot.schema` |
 
 - **事项的目标**：行 / 实体，加冲突单元（`unit`），状态类表另加区间（逐段给出，可以是几段不相连的区间）。同一（行 / 实体，冲突单元）上，候选区间与已有事项的区间相交（按任一段）的并入它，同时与几个相交时并入最早的那个；不相交的另成一项。撤销参与的冲突，`unit` 是 `["*"]`。待确认事项不合并，每次高影响写入各成一项。
@@ -887,7 +887,8 @@
   | `saveslot.read` | 全部读操作（含 `deletion_preview`、`policy.get`；整个 slot 的删除的预览另要 `saveslot.delete`） |
   | `saveslot.write` | `write`；`resolve` 中 `saveslot.write` 的组合 |
   | `saveslot.schema` | `schema_draft`；`resolve` 中 `schema_change` 的处理 |
-  | `saveslot.delete` | `delete`，不论谁写的；`resolve` 中 `deletion` 的 `cancel`，谁能撤回，作者什么时候不要它，见 data-model「谁能删，谁能撤回」；整个 slot 的删除的预览（确认、撤回、列出与状态查询只给用户会话） |
+  | `saveslot.delete_own` | `delete`，只限自己写的源数据；`resolve` 中 `deletion` 的 `cancel`。谁写的、谁能撤回，作者什么时候不要它，见 data-model「谁能删，谁能撤回」 |
+  | `saveslot.delete` | `delete`，不论谁写的，含 `saveslot.delete_own` 的全部；`resolve` 中 `deletion` 的 `cancel`，能撤回哪些同上；整个 slot 的删除的预览（确认、撤回、列出与状态查询只给用户会话） |
   | `saveslot.artifact` | `artifact.create`、`update`、`restore`、`delete`（第 18 节）。能写数据不等于能改用户看到的视图，所以单设 |
   | `saveslot.connect` | 签发自己的连接实例；列出与吊销自己签发的不要它，所以收回之后照样能吊销。只给成员；连接实例不能有它，授权页也不提供 |
 
@@ -897,6 +898,7 @@
   - `connections.issue` 上 `saveslot.delete` 与 `saveslot.artifact` 总要显式加上（脚本与连接器用不到 `saveslot.artifact`）。
   - 加入 `saveslot.artifact` 之前签发的连接实例、授权过的宿主都没有它；scope 签发后不能改，要用 Artifact 得重新授权或重新签发。
 
+- **`saveslot.delete` 与 `saveslot.delete_own` 只写一个**：前者含后者，两个都给报 `invalid_argument`（`redundant_scope`）。成员签发的连接实例取交集时照此算：登记的是 `saveslot.delete`、签发者只有 `saveslot.delete_own` 的，得到 `saveslot.delete_own`。`saveslot.delete` 的意思没有变，已签发的连接实例能删的不变多也不变少。
 - **每个连接实例都必须有 `saveslot.read`**：写入要先读（`ver`、`sv`、事项详情），没有读权限的连接实例走不通任何流程。签发时不含 `saveslot.read` 报 `invalid_argument`（`missing_read_scope`）。只读的连接实例就是只有 `saveslot.read`。
 - **授权 = scope × slot 范围**：slot 范围是"全部"或"一个 slot 列表"，签发时给出（`connections.issue` 的 `slots`，不给 = 全部），之后可以由用户会话修改（`connections.update` 的 `slots`，见下）。同一组 scope 对范围内的每个 slot 一样；要"A 可写、B 只读"就签发两个连接实例。slot 是凭证授权范围的最小单位；表级、字段级的数据权限是后续（open-questions「数据权限的表级、字段级」）。用户会话的范围恒为全部。
   - **范围外的 slot 对这个凭证与不存在完全相同**：各处的表现与判定规则见第 11 节「不存在与不可见报同一个错误」。

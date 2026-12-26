@@ -34,7 +34,7 @@ English · [简体中文](../zh-CN/spec/04-contract.md)
 | `write` | Write | `saveslot.write` | Write base tables: add / change / correct / revoke, including revert | Yes (no jobs) |
 | `resolve` | Write | By item kind × decision (section 6) | Handle one pending item | Yes (no `migration_diff`) |
 | `schema_draft` | Write | `saveslot.schema` | Submit a schema draft; returns the compile result and an impact preview | Yes (no re-extraction) |
-| `delete` | Write (irreversible) | `saveslot.delete` | Execute one deletion that has been previewed | Yes |
+| `delete` | Write (irreversible) | `saveslot.delete` / `saveslot.delete_own` | Execute one deletion that has been previewed | Yes |
 | `extract_claim` / `extract_submit` | Write | `saveslot.read` + `saveslot.write` | Claim and submit extraction work items | Later |
 | `artifact.catalog` / `list` / `get` / `evaluate` / `health` | Read | `saveslot.read` | Artifacts: block catalog, list, read (optionally with an evaluation), evaluate, health check (section 18) | Later |
 | `artifact.create` / `update` / `restore` / `delete` | Write | `saveslot.artifact` | Artifacts: create, change, restore a revision, delete (section 18) | Later |
@@ -354,7 +354,7 @@ The authoritative definitions of execution semantics, the rules for superseding 
 | `flagged` | Suspected duplicate (`duplicate_keys`) | Yes | `keep` / `revoke` | `saveslot.write` |
 | `conflict` | A write carrying a stale `ver` changed a conflict unit that someone else has changed since; later candidates on the same target are merged into the same item | The value in effect is given by the rule (the first version: keep the current value) | `keep_effective` / `take_candidate` (with `candidate`, the index of the candidate, when there are several candidates) / `take_previous` | `saveslot.write` |
 | `schema_change` | `schema_draft` (a change that cannot take effect automatically) | No | `confirm` / `reject` | `saveslot.schema` |
-| `deletion` | A confirmed deletion, in its 24-hour grace period | Logically deleted | `cancel` | `saveslot.delete`; not needed by an author taking back their own content that someone else deleted (data-model "Who can delete and who can cancel") |
+| `deletion` | A confirmed deletion, in its 24-hour grace period | Logically deleted | `cancel` | `saveslot.delete` / `saveslot.delete_own`; not needed by an author taking back their own content that someone else deleted (data-model "Who can delete and who can cancel") |
 | `migration_diff` (later) | A migration whose result must go into the list of differences | No | `accept_all` / `rows` / `keep_rest_and_switch` / `abandon` | `saveslot.schema` |
 
 - **The target of an item**: a row / entity plus the conflict unit (`unit`), and on a state table also the intervals (given segment by segment, possibly several disjoint intervals). On the same (row / entity, conflict unit), a candidate whose interval intersects the interval of an existing item (by any one segment) is merged into it; when it intersects several at once it is merged into the earliest; one that does not intersect becomes a separate item. For a conflict in which a revocation takes part, `unit` is `["*"]`. Awaiting-confirmation items are not merged: each high-impact write makes one item of its own.
@@ -901,7 +901,8 @@ For the shape of the error object, the fields each error code carries, and which
   | `saveslot.read` | All read operations (including `deletion_preview`, `policy.get`; the preview of a whole-slot deletion also needs `saveslot.delete`) |
   | `saveslot.write` | `write`; the combinations of `resolve` that need `saveslot.write` |
   | `saveslot.schema` | `schema_draft`; the handling of `schema_change` in `resolve` |
-  | `saveslot.delete` | `delete`, whoever wrote it; `cancel` of `deletion` in `resolve`, for who can cancel, and when an author does not need it, see data-model "Who can delete and who can cancel"; the preview of a whole-slot deletion (its confirmation, cancellation, listing and status query are for user sessions only) |
+  | `saveslot.delete_own` | `delete`, only of source data one wrote oneself; `cancel` of `deletion` in `resolve`. For who wrote it, who can cancel, and when an author does not need it, see data-model "Who can delete and who can cancel" |
+  | `saveslot.delete` | `delete`, whoever wrote it, all of `saveslot.delete_own` included; `cancel` of `deletion` in `resolve`, which ones as above; the preview of a whole-slot deletion (its confirmation, cancellation, listing and status query are for user sessions only) |
   | `saveslot.artifact` | `artifact.create`, `update`, `restore`, `delete` (section 18). Being able to write data does not mean being able to change the views the user sees, so it is a scope of its own |
   | `saveslot.connect` | Issuing connections of one's own; listing and revoking the ones issued needs no scope, so they can still be revoked after it is withdrawn. For members only; a connection cannot have it, and the authorization page does not offer it |
 
@@ -911,6 +912,7 @@ For the shape of the error object, the fields each error code carries, and which
   - On `connections.issue`, `saveslot.delete` and `saveslot.artifact` are always added explicitly (scripts and connectors have no use for `saveslot.artifact`).
   - Connections issued and hosts authorized before `saveslot.artifact` was added do not have it; a scope cannot be changed after issue, so to use Artifacts, authorize again or issue again.
 
+- **Only one of `saveslot.delete` and `saveslot.delete_own` is written**: the first includes the second, and giving both gets `invalid_argument` (`redundant_scope`). The intersection for a connection a member issued is taken the same way: registered with `saveslot.delete`, with an issuer who has only `saveslot.delete_own`, it gets `saveslot.delete_own`. What `saveslot.delete` means has not changed: a connection already issued can delete neither more nor less.
 - **Every connection must have `saveslot.read`**: a write has to read first (`ver`, `sv`, the item detail), and a connection without read permission cannot get through any flow. Issuing without `saveslot.read` reports `invalid_argument` (`missing_read_scope`). A read-only connection is one that has only `saveslot.read`.
 - **Authorization = scope × slot range**: the slot range is "all" or "a list of slots", given at issue (`slots` of `connections.issue`; when not given, all) and changeable afterwards by a user session (`slots` of `connections.update`, see below). The same set of scopes applies equally to every slot in the range; for "A writable, B read-only", issue two connections. A slot is the smallest unit of a credential's authorization range; table-level and field-level data permissions are later (open-questions "Table-level and field-level data permissions"). A user session's range is always all.
   - **A slot out of range is exactly the same as one that does not exist for this credential**: for how this shows up in each place and the judgement rules, see "Nonexistent and invisible report the same error" in section 11.

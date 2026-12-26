@@ -106,7 +106,7 @@
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
-| 5 | 版本 4，加上 0.7.0 带来的：`principal.registered` 的 `v` = 3，登记成员；`principal.scope_changed` 的 `v` = 4，改成员的 scope 与 slot 范围；`principal.revoked` 的 `v` = 3，因账户注销吊销成员与他签发的连接实例（都见 §5.3） |
+| 5 | 版本 4，加上 0.7.0 带来的：`principal.registered` 的 `v` = 3，登记成员；`principal.scope_changed` 的 `v` = 4，改成员的 scope 与 slot 范围；`principal.revoked` 的 `v` = 3，因账户注销吊销成员与他签发的连接实例；`principal.registered` 的 `v` = 4、`principal.scope_changed` 的 `v` = 5、`principal.revoked` 的 `v` = 4，成员能写入与管理，租户的用户主体也能改权限、能吊销；`tenant.responsible_named` 的 `v` = 5（都见 §5.3） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -406,7 +406,7 @@
 
 ### 4.6 后台任务与恢复
 
-内核自己发起的操作，头事件的 `actor` 是 `system`，并带 `trigger`。有九种：到期物理删除（`deletion.executed`）、迁移切换或失败、恢复流程里追加的 `tenant.restored`、恢复流程里按删除登记补出的删除事件（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`）、恢复流程按连接状态补回的连接实例范围（`principal.scope_changed`，`trigger: "restore"`，§5.3）、恢复流程按连接状态补回的吊销（`principal.revoked`，`trigger: "restore"`，`v` = 2，§5.3）、导入时为占位的待删除项补的墓碑（`deletion.executed`，`trigger: "import"`）、刷新令牌被重放时吊销连接实例（`principal.revoked`，`trigger: "oauth_refresh_replay"`）、成员的账户注销时吊销他与他签发的连接实例（`principal.revoked`，`trigger: "account_deleted"`，`v` = 3，§5.3）。导入本身的 `tenant.imported` 由发起导入的用户主体做，不是 `system`。
+内核自己发起的操作，头事件的 `actor` 是 `system`，并带 `trigger`。有十一种：到期物理删除（`deletion.executed`）、迁移切换或失败、恢复流程里追加的 `tenant.restored`、恢复流程里按删除登记补出的删除事件（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`）、恢复流程按连接状态补回的连接实例范围（`principal.scope_changed`，`trigger: "restore"`，§5.3）、恢复流程按连接状态补回的吊销（`principal.revoked`，`trigger: "restore"`，`v` = 2，§5.3）、导入时为占位的待删除项补的墓碑（`deletion.executed`，`trigger: "import"`）、恢复之后给负责账户补回管理权限（`principal.registered` 或 `principal.scope_changed`，`trigger: "restore_manage"`，§5.3）、运维另指定负责账户（`tenant.responsible_named`，`trigger: "operator"`，§5.3）、刷新令牌被重放时吊销连接实例（`principal.revoked`，`trigger: "oauth_refresh_replay"`）、成员的账户注销时吊销他与他签发的连接实例（`principal.revoked`，`trigger: "account_deleted"`，`v` = 3，§5.3）。导入本身的 `tenant.imported` 由发起导入的用户主体做，不是 `system`。
 
 读取记录的落盘与清理、残留清理、高水位推进、对拍、日志校验、导出都不产生事件。
 
@@ -527,11 +527,11 @@
 - 已导入事件的字节不变：创世事件里仍是原来的租户 ID。**当前的租户 ID 以最近一条 `tenant.genesis` 或 `tenant.imported` 为准**；导出时清单里的 `tenant_id` 取它。
 - 导入只能对空租户做一次：导入之后租户不再是空的。
 
-`apply`：登记新的用户主体；**把在它之前登记过、仍有效的用户主体、成员与连接实例置为停用**（`disabled`；`system` 除外）；已吊销的保持已吊销（`revoked`）。本事件 `user` 里的主体不被停用、状态为有效：它在导入的日志里登记过时（同一个用户把自己的导出装回一个空租户），也是如此；记下当前恢复次数与当前租户 ID。停用的主体不能认证、第一版不能恢复；它们写过的事件 `actor` 不变。
+`apply`：登记新的用户主体；**把在它之前登记过、仍有效的用户主体、成员与连接实例置为停用**（`disabled`；`system` 除外）；已吊销的保持已吊销（`revoked`）。本事件 `user` 里的主体不被停用、状态为有效，权限重置为全部、范围重置为全部，不论它在导入的日志里被收窄过还是吊销过：它在导入的日志里登记过时（同一个用户把自己的导出装回一个空租户），也是如此；记下当前恢复次数与当前租户 ID。停用的主体不能认证、第一版不能恢复；它们写过的事件 `actor` 不变。
 
 ### 5.3 主体
 
-四种都是头事件，带 §5.1 的 `ctx`（没有 slot，所以只有 `now`、`ruleset_version`）。`principal.renamed` 的 `actor` 是发起的用户主体；其余三种的 `actor` 见各自类型下的说明，各种发起者的 `ctx` 形状相同。**第一版不带 `task`、`request_key`、`idempotency`**：契约的 `connections.*` 没有任务标识与幂等键参数，主体管理不做幂等去重。
+五种都是头事件，带 §5.1 的 `ctx`（没有 slot，所以只有 `now`、`ruleset_version`）。`principal.renamed` 的 `actor` 是发起的人，有管理权限的用户主体或成员；其余四种的 `actor` 见各自类型下的说明，各种发起者的 `ctx` 形状相同。**第一版不带 `task`、`request_key`、`idempotency`**：契约的 `connections.*` 没有任务标识与幂等键参数，主体管理不做幂等去重。
 
 #### `principal.registered`
 
@@ -552,15 +552,23 @@
 
 日志里有没有登记过的用户主体或连接实例时，导入与重放比对（`log.reconcile`）的结果给出它们的 ID 与各自的事件数，最多列 100 个，另给总数。升级与恢复不从头重放日志，不给。不自动补登记，它们不能认证；读到它们的地方按 ID 的形状认是用户还是连接实例，名字给 ID。要用原来的连接实例 ID 再写，先由有效的用户主体用这个 ID 登记它；没有登记过的用户主体补不上登记。
 
-`actor`：登记成员的只能是用户主体；登记连接实例的是用户主体或成员，它就是这个连接实例的**签发者**，之后不变。
+`actor`：登记成员的是有管理权限的人，用户主体或成员，或带 `trigger: "restore_manage"` 的 `system`（见下）；登记连接实例的是用户主体或成员，它就是这个连接实例的**签发者**，之后不变。
 
-`scopes` 不重复、必含 `saveslot.read`，按 `Scope` 枚举的列出顺序（`saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`、`saveslot.artifact`）排列：同一组权限只有一种写法。成员的 `scopes` 只有两种：`["saveslot.read"]` 与 `["saveslot.read","saveslot.connect"]`。`saveslot.connect` 是能签发连接实例，排在最后，只给成员：连接实例的 `scopes` 里没有它。
+`scopes` 不重复、必含 `saveslot.read`，按 `Scope` 枚举的列出顺序（`saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`、`saveslot.artifact`）排列：同一组权限只有一种写法。成员的 `scopes` 照「人的权限」，其中 `["saveslot.read"]` 与 `["saveslot.read","saveslot.connect"]` 两种叫**只读的**。`saveslot.delete_own` 排在 `saveslot.delete` 的位置，两者不同时出现。`saveslot.connect` 是能签发连接实例，`saveslot.manage` 是管理这个租户，依次排在最后，只给人：连接实例的 `scopes` 里没有这两个。
 
-**版本**：`saveslot.artifact` 是 0.4 之后加的枚举值（§1.6）。`scopes` 含它的 `principal.registered` 写 `v` = 2，不含的照旧写 `v` = 1；`scopes` 含它的 `principal.scope_changed` 写 `v` = 3，不含的照旧写 `v` = 2（它照记全量的 `scopes`）。块的形状不变，原有的 `v` 照旧可读。这两个新的 `v` 都属于事件格式版本 3（§1.7）。登记成员写 `v` = 3，而且只有登记成员写它；成员登记连接实例照旧是 `v` = 1 或 2（§1.6 的例外）。成员将来能有别的 scope 时，`v` 再加一。不认识这些 `v` 的内核按 §1.6 停下，报「版本不认识」，而不是不认识这个 scope 时把它当作不合法的事件。
+**人的权限**：租户的用户主体与成员按同一条规则，看 `principals` 里现在记着的 `scopes`。
+
+- 创世与导入登记的用户主体有全部权限（`saveslot.delete_own` 已含在 `saveslot.delete` 里，不另列），范围是全部，那两条事件里不写出来。之后可以由 `principal.scope_changed` 改，也可以被吊销，与成员相同。
+- `scopes` 含 `saveslot.manage` 的，必须同时有其余全部权限（`saveslot.delete` 一种，不是 `saveslot.delete_own`），范围必须是全部：管理的是整个租户，能导出全部、能给别人权限，少列一项只是样子。**「全部」按 `v` 固定**：`principal.registered` 的 `v` = 4 与 `principal.scope_changed` 的 `v` = 5，就是 `saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`、`saveslot.artifact`、`saveslot.connect`、`saveslot.manage` 这七项，`apply` 按这一组核。以后加了新的 scope，由更高的 `v` 带，旧事件照旧按自己的 `v` 核。原有的管理者不自动得到新的 scope，重放旧事件时也不补：补了，同一份日志在不同版本上读出的权限就不同。由有管理权限的人用一条更高 `v` 的 `principal.scope_changed` 加上，可以加给自己：对后来新加的 scope，「给出的不超过自己有的」以有 `saveslot.manage` 为准。创世与导入登记、之后没有改过权限的用户主体也一样，他的「全部」由登记他的那条事件的 `v` 定，这两种事件现有的 `v` 都指这七项。
+- **登记成员、改名、改权限与范围、吊销别人，`actor` 当时必须有效、有 `saveslot.manage`**，由 `apply` 核；用户主体只在这份日志里已经改掉了他的这项权限、或吊销过他时才因此停止，没有登记过的与因导入停用的照旧不停：以前的日志里可能有，不能因此打不开；吊销自己与自己签发的连接实例不要它。给出的不超过 `actor` 自己有的，由操作核，`apply` 不核。
+- 「至少留一个能进来的管理者」不是日志的不变量：账户还能不能用日志里看不出，由控制面核。
+- **补回管理权限**：恢复备份之后，租户目录里的负责账户在恢复出的日志里没有管理权限时，`system` 带 `trigger: "restore_manage"` 补给他：他在日志里是有效主体的，写 `principal.scope_changed`，`scopes` 是全部、不给 `slots`；不是的，写 `principal.registered`，登记一个新的成员。控制面库从旧备份放回之后，由运维登记新的管理者（[`02-architecture.md`](02-architecture.md) §9「共享租户」），用的也是这一种 `principal.registered`。这样登记的成员，`name` 是 `Manager ` 加他的成员 ID 里前几个字符，取到与现有的名字都不重为止，管理者之后可以改。这个 `trigger` 只有这两种写法，`actor` 只能是 `system`。
+
+**版本**：`saveslot.artifact` 是 0.4 之后加的枚举值（§1.6）。`scopes` 含它的 `principal.registered` 写 `v` = 2，不含的照旧写 `v` = 1；`scopes` 含它的 `principal.scope_changed` 写 `v` = 3，不含的照旧写 `v` = 2（它照记全量的 `scopes`）。块的形状不变，原有的 `v` 照旧可读。这两个新的 `v` 都属于事件格式版本 3（§1.7）。`v` = 3 是登记只读的成员，而且只有它写；`v` = 4 有两种：登记 `scopes` 不是只读的成员（含带 `trigger` 的），与登记 `scopes` 含 `saveslot.delete_own` 的连接实例。几条都套得上时写最高的那个 `v`，`principal.scope_changed` 同。成员登记别的连接实例照旧是 `v` = 1 或 2，成员作 `actor` 本身不加 `v`（§1.6 的例外）：能做这件事的成员，给他权限的那条事件已经是 `v` = 4 或 `principal.scope_changed` 的 `v` = 5，不认识的内核停在那里。不认识这些 `v` 的内核按 §1.6 停下，报「版本不认识」，而不是不认识这个 scope 时把它当作不合法的事件。
 
 `slots` 是这个连接实例或成员的 **slot 范围**：slot ID 的数组，按 ID 升序、不重复、不为空。**缺省 = 全部**，含之后新建的 slot（缺省字段不编码，不限定范围的登记事件里没有这个键）。同一组 `scopes` 对范围内的每个 slot 一样。它只含 saveslot 分配的不透明 ID，与 `scopes` 同放在元数据块里；主体事件是租户级事件，事件头没有 `slot`，范围也不进事件头。连接实例的 `scopes` 签发后不能改，成员的可以；范围之后都可以由 `principal.scope_changed` 改。服务层按 `principals` 里记下的范围构造调用上下文的可见范围，控制面不另存一份。
 
-`apply`：在 `principals` 里登记这个主体，连接实例另记签发者。下面几种出现时 `apply` 停止：`actor` 是连接实例或 `system`；登记成员而 `actor` 不是用户主体；`actor` 是成员而他已吊销、已停用，或当时的 `scopes` 里没有 `saveslot.connect`（操作在写事务里核这两样，所以内核写不出这样的事件）；`principal` 的 ID 形状与 `kind` 不符，或已经登记过；`v` 与 `kind`、`scopes` 不是上面写的搭配。成员签发的连接实例的 scope 与范围是不是在他自己的之内，`apply` 不核：操作里核，用的时候另取两者的交集。
+`apply`：在 `principals` 里登记这个主体，连接实例另记签发者。下面几种出现时 `apply` 停止：`actor` 是连接实例，或是不带这个 `trigger` 的 `system`；登记成员而 `actor` 当时没有 `saveslot.manage`，`system` 带 `trigger: "restore_manage"` 的除外；`scopes` 含 `saveslot.manage` 而缺别的权限，或给了 `slots`；`actor` 是成员而他已吊销、已停用，或当时的 `scopes` 里没有 `saveslot.connect`（操作在写事务里核这两样，所以内核写不出这样的事件）；`principal` 的 ID 形状与 `kind` 不符，或已经登记过；`v` 与 `kind`、`scopes` 不是上面写的搭配。成员签发的连接实例的 scope 与范围是不是在他自己的之内，`apply` 不核：操作里核，用的时候另取两者的交集。
 
 #### `principal.renamed`
 
@@ -575,14 +583,16 @@
 |---|---|---|
 | `principal` | 元 | `{"principal": <主体 ID>, "scopes": [...], "slots": ["sl_4KTZ…"]}`：改完之后的**全量**状态，不是增减。`scopes`、`slots` 的写法与 `principal.registered` 完全相同：`slots` 缺省 = 全部（含之后新建的），给了是按 ID 升序、不重复的数组；只有下面的 `system` 写法可以是空数组，其余不为空 |
 
-改一个连接实例的 slot 范围，或一个成员的 scope 与 slot 范围。`actor` 有两种：
+改一个连接实例的 slot 范围，或一个人（用户主体或成员）的 scope 与 slot 范围。`actor` 有三种：
 
-- 发起的用户主体，不带 `trigger`。成员不能改自己的，也不能改他签发的连接实例的。`slots` 不为空：契约不收空数组（`empty_slots`），要收回全部访问就吊销。
+- 发起的人，有 `saveslot.manage` 的用户主体或成员，不带 `trigger`。没有它的，不能改自己的，也不能改他签发的连接实例的。`slots` 不为空：契约不收空数组（`empty_slots`），要收回全部访问就吊销。
 - `system`，`trigger: "restore"`：恢复备份时，恢复流程把备份之后改过的范围（成员还有 scope）补回成这个主体最后的那一份（#381）。补回的范围去掉恢复出的日志里没有出现过或已经移除的 slot ID，去完可能为空，**空数组只在这个写法里允许**：这个主体照常能认证，看不到任何 slot，也不能新建 slot（空数组是列表，契约第 12 节「限定了范围的凭证不能新建 slot」），直到用户改它的范围或吊销它。不吊销它，是因为用户留着它；不保留备份时的范围，是因为那正是要补回的放宽。
 
-两种写法的块形状相同、`apply` 相同。这个类型在事件格式版本 2 引入，第一个 `v` 就是 2（§1.6、§1.7），没有 `v` = 1；`principal` 是连接实例时，`scopes` 含 `saveslot.artifact` 的是 `v` = 3，否则是 `v` = 2（§5.3「版本」）：这两个版本都只改范围，`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。`principal` 是成员时一律是 `v` = 4，不论改的是 scope 还是范围：`scopes` 可以与当前的不同，取值限于上面成员的两种。改成与当前相同的不产生事件；已吊销、已停用的不能改，也不产生事件。
+- `system`，`trigger: "restore_manage"`：补回管理权限，见上面「人的权限」。
 
-`apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 既不是用户主体，也不是带 `trigger: "restore"` 的 `system`（`system` 不带 `trigger` 或带别的值都算）；`principal` 在这条事件之前没有登记过、既不是连接实例也不是成员，或已吊销、已停用；`v` = 4 而 `principal` 不是成员，或 `principal` 是成员而 `v` 不是 4；`principal` 是成员而 `scopes` 不是那两种之一；`principal` 是连接实例而 `scopes` 与它当前的不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`actor` 是用户主体而 `slots` 是空数组；`slots` 不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。被整体删除的 slot 的 ID 不在此列：连接实例的范围里可以留着它（它对读写与目录都不存在，留着不给任何权限），改范围时的全量状态里带着它不让 `apply` 停止。
+三种写法的块形状相同、`apply` 相同。这个类型在事件格式版本 2 引入，第一个 `v` 就是 2（§1.6、§1.7），没有 `v` = 1；`principal` 是连接实例时，`scopes` 含 `saveslot.artifact` 的是 `v` = 3，否则是 `v` = 2（§5.3「版本」）：这两个版本都只改范围，`scopes` 照记全量，且必须等于这个连接实例当前的 `scopes`。`principal` 是人时 `scopes` 可以与当前的不同；`principal` 是成员、`scopes` 是只读的写 `v` = 4，`scopes` 不是只读的，或 `principal` 是用户主体的，写 `v` = 5。连接实例的 `scopes` 含 `saveslot.delete_own` 的也写 `v` = 5，`scopes` 照旧必须等于当前的。改成与当前相同的不产生事件；已吊销、已停用的不能改，也不产生事件。
+
+`apply`：用块里的 `scopes` 与 `slots` 覆盖 `principals` 里这个主体的 scope 与 slot 范围（缺省 `slots` 覆盖成全部）。改之前是什么，看这个主体之前最近的一条 `principal.registered` 或 `principal.scope_changed`。下面几种日志里出现时 `apply` 停止（内核不会写出这样的事件）：`actor` 既不是当时有 `saveslot.manage` 的人，也不是带 `trigger: "restore"` 或 `"restore_manage"` 的 `system`（`system` 不带 `trigger` 或带别的值都算）；`principal` 在这条事件之前没有登记过、是 `system`，或已吊销、已停用；`v` 与 `principal` 的种类、`scopes` 不是上面写的搭配；`principal` 是人而 `scopes` 有重复、次序不对、缺 `saveslot.read`，或含 `saveslot.manage` 而缺别的权限、给了 `slots`；`principal` 是连接实例而 `scopes` 与它当前的不同（当前的总是合法的写法，所以重复、次序不对、缺 `saveslot.read` 都在这一条里）；`actor` 是人而 `slots` 是空数组；`slots` 不按 ID 升序、有重复，或含有这条事件之前日志里没有出现过、或已经移除（`slot.removed`）的 slot ID。被整体删除的 slot 的 ID 不在此列：连接实例的范围里可以留着它（它对读写与目录都不存在，留着不给任何权限），改范围时的全量状态里带着它不让 `apply` 停止。
 
 收窄范围不回溯：鉴权时已经定下范围、正在处理的请求按原来的范围做完（契约第 12 节），所以这条事件之后，日志里仍可能出现这个连接实例写进刚被去掉的 slot 的事件。`apply` 与 `verify` 不按范围核对 `actor`：写入时的范围核对在服务层与操作里做，不是日志的不变量。
 
@@ -594,13 +604,23 @@
 |---|---|---|
 | `principal` | 元 | `{"principal": <主体 ID>}` |
 
-`actor` 有四种：发起吊销的用户主体（`connections.revoke`，或撤回成员）；被吊销的连接实例自己（经 OAuth 吊销端点吊销自己的授权，[`05-surfaces.md`](05-surfaces.md) 第 15 节），这时 `actor` 必须等于 `principal` 块里的主体，连接实例不能吊销别的主体，日志里出现这样的事件时 `apply` 停止；成员，只能吊销自己（离开）或他签发的连接实例，吊销别的主体时，或他自己已吊销、已停用时，`apply` 停止：是谁签发的按 `principals` 里记下的签发者核；`system`，`trigger` 是 `oauth_refresh_replay`（同一张刷新令牌被第二次使用，按令牌泄露处理）、`account_deleted`（成员的账户注销，或他自己的租户被删除）或 `restore`（恢复流程按锚点存储里的连接状态补回备份之后的吊销，[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「连接状态：恢复备份不让吊销与范围变化失效」）。用户主体、连接实例与成员发起的不带 `trigger`。各种的 `apply` 相同。
+`actor` 有四种：发起吊销的人，当时有 `saveslot.manage` 的用户主体或成员（`connections.revoke`，或撤回成员）；被吊销的连接实例自己（经 OAuth 吊销端点吊销自己的授权，[`05-surfaces.md`](05-surfaces.md) 第 15 节），这时 `actor` 必须等于 `principal` 块里的主体，连接实例不能吊销别的主体，日志里出现这样的事件时 `apply` 停止；没有 `saveslot.manage` 的人，只能吊销自己（离开）或自己签发的连接实例，吊销别的主体时，或自己已吊销、已停用时，`apply` 停止：是谁签发的按 `principals` 里记下的签发者核；`system`，`trigger` 是 `oauth_refresh_replay`（同一张刷新令牌被第二次使用，按令牌泄露处理）、`account_deleted`（这个人的账户注销，或他自己的租户被删除）或 `restore`（恢复流程按锚点存储里的连接状态补回备份之后的吊销，[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「连接状态：恢复备份不让吊销与范围变化失效」）。用户主体、连接实例与成员发起的不带 `trigger`。各种的 `apply` 相同。
 
-**吊销成员时，他签发的、仍有效的连接实例一起吊销**：每个主体一条事件、各是一次操作，在同一个事务里；连接实例在前，按登记的次序，成员在最后，`actor` 与 `trigger` 都相同。`apply` 不核这一组齐不齐，所以**认证时核签发者是必须的**，不是多一层防护：连接实例的权限取它自己与签发者现在的交集，签发者已吊销就什么都没有，漏了吊销的那个也用不了（[`04-contract.md`](04-contract.md) 第 12 节「成员」）。
+**吊销一个人时，用户主体或成员，他签发的、仍有效的连接实例一起吊销**：每个主体一条事件、各是一次操作，在同一个事务里；连接实例在前，按登记的次序，这个人在最后，`actor` 与 `trigger` 都相同。`apply` 不核这一组齐不齐，所以**认证时核签发者是必须的**，不是多一层防护：连接实例的权限取它自己与签发者现在的交集，签发者已吊销就什么都没有，漏了吊销的那个也用不了（[`04-contract.md`](04-contract.md) 第 12 节「成员」）。
 
-三个 `v`（§1.6）：`trigger` 是 `restore` 的是 `v` = 2，是 `account_deleted` 的是 `v` = 3，其余照旧是 `v` = 1，字节与以前相同。`restore` 是 0.4.0 才给这个类型加的取值，只认 `v` = 1 的内核不接受它；按 §1.6 带了旧内核不认识的形状就要更高的 `v`，这样 0.3.x 重放时在这条事件上报「版本不认识」（`unknown_version`），而不是「事件不合法」；带它的导出清单是版本 2（§1.7），0.3.x 导入时在清单这一步就报 `newer_version`（§8）。`v` = 2 只有这一种写法：`actor` 是 `system`，`trigger` 是 `restore`。`v` = 3 也只有一种：`actor` 是 `system`，`trigger` 是 `account_deleted`，`principal` 是成员或成员签发的连接实例。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
+四个 `v`（§1.6）：`principal` 是用户主体的，不论谁发起，是 `v` = 4；`principal` 不是用户主体的，`trigger` 是 `restore` 的是 `v` = 2，是 `account_deleted` 的是 `v` = 3，其余照旧是 `v` = 1，字节与以前相同。`restore` 是 0.4.0 才给这个类型加的取值，只认 `v` = 1 的内核不接受它；按 §1.6 带了旧内核不认识的形状就要更高的 `v`，这样 0.3.x 重放时在这条事件上报「版本不认识」（`unknown_version`），而不是「事件不合法」；带它的导出清单是版本 2（§1.7），0.3.x 导入时在清单这一步就报 `newer_version`（§8）。`v` = 2 只有这一种写法：`actor` 是 `system`，`trigger` 是 `restore`。`v` = 3 也只有一种：`actor` 是 `system`，`trigger` 是 `account_deleted`，`principal` 是成员，或随一个人一起吊销的连接实例。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
 
 `apply`：维护 `principals`（种类、名称、scope、slot 范围、签发者、状态；scope 与 slot 范围由最近一条 `principal.registered` 或 `principal.scope_changed` 得出）。状态由事件得出：`principal.revoked` 之后是已吊销（`revoked`）；`tenant.imported` 把它之前登记、仍有效的主体置为已停用（`disabled`，§5.2），已吊销的保持已吊销；都没有的是有效的。令牌本身不在日志里，在控制面。
+
+#### `tenant.responsible_named`
+
+| path | 种类 | 内容 |
+|---|---|---|
+| `principal` | 元 | `{"principal": <主体 ID>, "change": "rc_…"}`：新的负责账户在这个租户里的主体，与这次指定的编号 |
+
+运维给共享租户另指定了负责账户（[`02-architecture.md`](02-architecture.md) §9「共享租户」）。负责账户的权威在控制面，这条只让管理者看得到运维做过这件事；负责账户自己换人不写它。`actor` 是 `system`，`trigger` 是 `operator`。这个类型在事件格式版本 5 引入，第一个 `v` 就是 5。
+
+`apply`：不改任何表。`actor`、`trigger` 不是上面的写法，或块里的主体不是当时有效、有 `saveslot.manage` 的人时停止。
 
 ### 5.4 slot 策略与移除
 
