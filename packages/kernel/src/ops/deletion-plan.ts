@@ -567,13 +567,10 @@ async function checksumsInvalidated(
  * with the other pending deletions (each deletion lists its own blocks in full). On this version's
  * blocks it gives nothing their `deps` do not already name.
  *
- * One exception: a block a deletion or a cancellation gave in its own item event (its operation is
- * that event's) was worked out on the replay with that deletion, not on the records as written; a
- * deletion confirmed before 0.5.1 and still pending leaves such blocks in the earlier form. For
- * those, the sources are also worked out on `replayed`, the state with the row's pending deletions
- * (as this deletion's plan takes it), and the two are joined. `replayed` may hold deletions
- * confirmed after the one that gave the block, so on a closed item this may list a block more than
- * needed, never fewer: what is left never holds deleted content (09 §3.5).
+ * A block a deletion or a cancellation gave in its own item event (its operation is that event's)
+ * was worked out on the replay right after it (`stateAfter`), not on the records as written, and so
+ * are its sources: on the records as written its stretches can be others', which that deletion took
+ * away. A deletion confirmed before 0.5.1 and still pending leaves such blocks in the earlier form.
  */
 async function removalEntriesResting(
   tx: ReadTx,
@@ -582,7 +579,7 @@ async function removalEntriesResting(
   shape: TableShape,
   deleted: ReadonlySet<string>,
   restatedAlone: readonly Restatement[],
-  replayed: RowState | undefined,
+  stateAfter: (seq: Seq) => Promise<RowState>,
 ): Promise<BlockAddress[]> {
   const r = await tx.query<{
     seq: unknown;
@@ -643,6 +640,7 @@ async function removalEntriesResting(
         ? undefined
         : records.find((y) => y.event === Number(opened.event));
     if (o === undefined) continue;
+    const on = x.by_deletion ? await stateAfter(Number(x.op) as Seq) : atWrite;
     // A high-impact write awaiting confirmation: the stretches it would overwrite named their
     // givers, not the write's own items where they end on its edge (#1146). Its scope is the union
     // of its own items' intervals, every end its own. A conflict's entries name their candidate
@@ -665,11 +663,7 @@ async function removalEntriesResting(
           },
           state.items.filter((y) => y.event === o.event && y.target === field),
         );
-      const from = [
-        ...sourcesOf(atWrite),
-        ...(x.by_deletion && replayed !== undefined ? sourcesOf(replayed) : []),
-      ];
-      if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
+      if (sourcesOf(on).some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
       continue;
     }
     // An undo's or a revoke's entry written before 0.5.1 named its stretch's writer alone: one
@@ -705,11 +699,7 @@ async function removalEntriesResting(
         );
       }
     };
-    const from = [
-      ...sourcesOn(atWrite),
-      ...(x.by_deletion && replayed !== undefined ? sourcesOn(replayed) : []),
-    ];
-    if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
+    if (sourcesOn(on).some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
   }
   return out;
 }
@@ -750,13 +740,6 @@ async function endsResting(
     restated.has(`${g.event}/${g.target}/${g.k}`);
   const out: BlockAddress[] = [];
   const atWrite = stateFromRecord(shape, records);
-  // One replay for each earlier deletion or cancellation, not one for each block it gave.
-  const states = new Map<Seq, Promise<RowState>>();
-  const after = (seq: Seq) => {
-    const s = states.get(seq) ?? stateAfter(seq);
-    states.set(seq, s);
-    return s;
-  };
   for (const o of records) {
     if (!("ack" in o) || o.ack === undefined) continue;
     const own = atWrite.items.filter((x) => x.event === o.event);
@@ -799,7 +782,7 @@ async function endsResting(
         ? [b.valid]
         : (b.items ?? []).flatMap((i) => (i.valid === undefined ? [] : [i.valid])));
     if (spans.length === 0 || b.deps === undefined) continue;
-    const state = x.after === null ? atWrite : await after(Number(x.after) as Seq);
+    const state = x.after === null ? atWrite : await stateAfter(Number(x.after) as Seq);
     if (endOrigins(state, b.deps.map(refIn), endsOf(spans.map(iv))).some(away))
       out.push({ seq: Number(x.seq) as Seq, path: x.path });
   }
@@ -815,7 +798,7 @@ async function endsResting(
       };
       const v = b.valid ?? b.seen_valid;
       if (!rowSeqs.has(b.event) || v === undefined || b.deps === undefined) continue;
-      const state = await after(e.header.seq);
+      const state = await stateAfter(e.header.seq);
       // The item's own sources on that replay: an earlier version named fewer for a write-back.
       const it = refIn(b);
       const own = state.items.find(
@@ -834,7 +817,7 @@ async function endsResting(
     const prefix = at.slice(0, -"target".length);
     for (const [path, body] of Object.entries(e.blocks)) {
       if (!path.startsWith(prefix) || path === at) continue;
-      const state = await after(e.header.seq);
+      const state = await stateAfter(e.header.seq);
       const field = /^fields\/(f\d+)\/\d+$/.exec(path.slice(prefix.length));
       const b = body as { valid?: Valid; gaps?: readonly Valid[] };
       const from =
@@ -1212,6 +1195,37 @@ export async function planDeletionOf(
       resting.add(x);
     // An end followed through a write-back an earlier version wrote needs what that one left out.
     const completed = withWriteBackSources(shape, records);
+    // The row as the replay had it right after a deletion or a cancellation on it: one replay for
+    // each, not one for each block it gave.
+    const states = new Map<Seq, Promise<RowState>>();
+    const replayedAt = async (seq: Seq): Promise<RowState> => {
+      // Without the item events of the deletions after it.
+      const until = events.filter((e) => (e.header.op ?? e.header.seq) <= seq);
+      const then = rowInputs(ctx, until, await priorAt(seq));
+      if ("kind" in then) {
+        throw new WriteError("internal", "a deletion on the row that its log does not read", {
+          reason: "inconsistent",
+          row: id,
+        });
+      }
+      return replayDeletion(
+        shape,
+        records,
+        then.pendingBefore,
+        [],
+        then.latest,
+        new Set(),
+        then.keptEffective,
+        undefined,
+        undefined,
+        replayOthers,
+      ).state;
+    };
+    const stateAfter = (seq: Seq) => {
+      const known = states.get(seq) ?? replayedAt(seq);
+      states.set(seq, known);
+      return known;
+    };
     removalEnds.push(
       ...(await removalEntriesResting(
         tx,
@@ -1220,7 +1234,7 @@ export async function planDeletionOf(
         shape,
         deleted,
         restatedAlone,
-        inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0 ? state : undefined,
+        stateAfter,
       )),
       ...(await writeBacksResting(tx, completed, deleted, restatedAlone)),
       ...(await endsResting(
@@ -1232,29 +1246,7 @@ export async function planDeletionOf(
         prior,
         deleted,
         restatedAlone,
-        async (seq) => {
-          // Without the item events of the deletions after it.
-          const until = events.filter((e) => (e.header.op ?? e.header.seq) <= seq);
-          const then = rowInputs(ctx, until, await priorAt(seq));
-          if ("kind" in then) {
-            throw new WriteError("internal", "a deletion on the row that its log does not read", {
-              reason: "inconsistent",
-              row: id,
-            });
-          }
-          return replayDeletion(
-            shape,
-            records,
-            then.pendingBefore,
-            [],
-            then.latest,
-            new Set(),
-            then.keptEffective,
-            undefined,
-            undefined,
-            replayOthers,
-          ).state;
-        },
+        stateAfter,
       )),
     );
     rows.push({

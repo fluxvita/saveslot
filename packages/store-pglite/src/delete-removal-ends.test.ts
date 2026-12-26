@@ -803,29 +803,24 @@ it(
 );
 
 it(
-  "known: a deletion confirmed after the one that gave a block counts in its sources, and may list it more than needed",
+  "a deletion confirmed after the one that gave a block is no source of it",
   async () => {
     await refreshed();
     // D1 takes D's values away: the revoke's entries are given again; R2 is still awaiting then,
     // so they do not rest on R2.
-    await deleteListing("src-d");
+    const d1 = await deleteListing("src-d");
     removalOwnDepsOnlyForTests(false);
     const given = await givenByDeletions();
-    // D3, confirmed after D1, puts R2 in effect; D2 takes R2 away.
-    await deleteListing("src-b");
+    expect(given.length).toBeGreaterThan(0);
+    // D3, confirmed after D1, puts R2 in effect; D2 takes R2 away. As D1 gave them, the ends at
+    // 10-15 and 10-20 of its two stretches of A's title were B's: nothing in them came from R2.
+    const d3 = await deleteListing("src-b");
     const d2 = await deleteListing("src-r2");
-    // The same holds for a `scope_valid` a deletion gave, in either form: its earlier and present
-    // forms cannot be told apart, so it is worked out on both states too, and may likewise be
-    // listed more than needed.
-    // Worked out on the state with every pending deletion, D3's included, D1's two stretches of
-    // A's title ending at 10-15 and 10-20 are listed: as D1 gave them, those ends were B's, and
-    // nothing in them came from R2. A block listed more than needed, never one left holding
-    // deleted content.
-    const seq = given[0]?.split(" ")[0];
-    expect(d2.entries.filter((p) => given.includes(p))).toEqual([
-      `${seq} impact/0`,
-      `${seq} impact/2`,
-    ]);
+    expect(d2.entries.filter((p) => given.includes(p))).toEqual([]);
+    // Carried out, nothing is left that ends on R2's day.
+    for (const x of [d1, d3, d2]) await execute(x.d);
+    expect(await entriesHolding("2026-10-20", "f1")).toEqual([]);
+    await replaysTheSame();
   },
   T,
 );
