@@ -1028,7 +1028,7 @@ interface DeletionRowResult {
   result: "deleted" | "kept_fields_cleared" | "fields_reverted" | "resegmented" | "sources_changed";
   /** 删除后的样子。事件类表与无时间表给 values；状态类表给 spans。deleted 时不给；事件类表或无时间表的行删除后不存在、又不是被这次删除删掉的，也不给：它删除前也不存在（一直撤销着），结果是 sources_changed，被删来源给它的值从它的历史里去掉。删除后存在、字段全为空的行给空的 values，所以凭给不给 after 就能分清这两种。 */
   after?: { values?: Values; spans?: Span[] };
-  /** 只有状态类表：删除后由有值变成无值的区间，以及原因。没有时不给。一个区间只列一次：落在撤销之内取 revocation_extended，否则 required_field_removed。
+  /** 只有状态类表：删除后由有值变成无值的区间，以及原因。没有时不给；整个实体被删（deleted）时也不给，由 result 表达。一个区间只列一次：落在某次撤销因这次删除延伸出的部分之内取 revocation_extended，否则 required_field_removed（删除前已在撤销之内、只是填补空洞的写入被删的，也取 required_field_removed）。
    *  required_field_removed：某个必填字段在该处已没有仍在的贡献。
    *  revocation_extended：一次只带起点的撤销，终点停在被删写入给出的挡点上，删除后延伸过去；
    *  落在延伸部分里的写入没带齐必填字段，撑不起这一段。 */
