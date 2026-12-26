@@ -1084,7 +1084,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `unauthenticated` | 401, with `WWW-Authenticate` (see below) |
 | `insufficient_scope` | 403, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`; when `required_scope` is not a scope (`user_session`, `all_slots`), `scope` is not carried |
 | `unknown_table` / `unknown_field`, `not_found` | 404 |
-| `derived_readonly`, `revoked`, `read_first`, `schema_incompatible`, `draft_outdated`, `confirmation_mismatch`, `partially_shown`, `item_closed`, `preview_outdated`, `referenced`, `artifact_outdated` | 409 |
+| `derived_readonly`, `revoked`, `read_first`, `schema_incompatible`, `draft_outdated`, `confirmation_mismatch`, `partially_shown`, `item_closed`, `preview_outdated`, `referenced`, `artifact_outdated`, `action_refused` | 409 |
 | `handle_expired`, `lease_expired` | 410 |
 | `too_large` | 413 |
 | `validation_failed`, `sql_rejected`, `field_unmatched`, `sql_timeout`, `import_rejected` | 422 |

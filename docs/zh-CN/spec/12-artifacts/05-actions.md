@@ -42,6 +42,7 @@ type RecordField =
 - **`match` 不是唯一约束。** 只有页面上的写入看它，Agent 与连接器不知道它，所以同一天可能有几行：至多列出 5 行，由人选一行改，超过的写明还有更多。
 - **改已有的行，只写人改过的字段**；`match` 的字段、`const`、`today`、`now` 都不写。
 - **意图**：显示时是空的字段填上值，是 `update`；已有值的再改，照 `on_change`。空不空按人所见的那一版算。两种都有时拆成同一请求的两个 op，带同一个 `ver`。
+- **一个 Spec 至多 8 个操作区块**，超过报 `out_of_bounds`。
 - **不收 `note`**：操作区块旁的说明文字不由 Agent 写，免得与将要写入的内容不符。
 
 **保存时另外检查**（[`01-spec-format.md`](01-spec-format.md) §6 第 4 步，不写任何数据）。都报 `action_invalid`，附 `reason`：
@@ -59,40 +60,44 @@ type RecordField =
 启用的意思是「我看过这个内容，同意用我的名义写」。没有启用的区块显示它会写什么与「启用」，不能填。
 
 - **按人**：每个人为自己启用，谁也不能替别人启用。要对引用的 slot 有 `saveslot.write`，slot 在自己范围内。
-- **绑定内容**：记下的是区块的**内容哈希**，此刻的哈希与记下的相同才算启用。每人每区块只记最近一次；停用就删掉它。
-- **哈希盖住解析后的整个区块，只除去标题、宽度、显示与否。** 表与字段以 ID 进哈希，连同类型与单位，以及显示用的名字：各种语言的展示名，没有展示名的是表名或字段名。所以改类型、改单位、改显示的名字、删掉后同名重建，都要重新启用；有展示名的字段只改字段名，不用。
+- **绑定内容**：记下的是区块的**内容哈希**与当时的恢复次数，两样都与此刻的相同才算启用。恢复备份之后全部要重新启用，否则备份之后停用过的会复活。每人每区块只记最近一次；停用就删掉它。
+- **哈希盖住解析后的整个区块，只除去标题、宽度、显示与否。** 表与字段以 ID 进哈希，连同类型、单位、枚举的取值、是否必填，以及显示用的名字：各种语言的展示名，没有展示名的是表名或字段名。所以改类型、改单位、改显示的名字、删掉后同名重建，都要重新启用；有展示名的字段只改字段名，不用。
 - **启用的请求带人看到的哈希**，与此刻的不同就拒绝，并给回新视图。比较与记下在同一个事务里。
-- **启用前显示哈希盖住的全部内容**，用服务端给的文字：写哪张表，每个字段的值从哪来，固定的值是什么，怎样找已有的行。
+- **启用前显示哈希盖住的全部内容**：写哪张表，每个字段的值从哪来，固定的值是什么，怎样找已有的行；名字有几种语言的，几种都列出。名字与值都取自服务端给的视图，句子由组件照视图拼，不取自 Spec 里的文字。
+- **标题画在操作的框外。** 标题与相邻区块的文字不进哈希，启用之后 Agent 仍能改；框里只有服务端给的名字与值，人以框里的为准。
 - **每次执行都再核对。** 停用之后，还没写成的重试不再写入；已写成的重试照样得到原结果。
 - **网页会话不能新增或改动操作区块**：`artifact.update` 与 `artifact.restore` 的结果里，每个操作区块除去标题、宽度、显示与否之后，须与 `base_rev` 里同一个 `id` 的相同，不同或多出来就拒绝（`invalid_argument`，`actions_need_agent`）。比较的写法同查询部分（[`../04-contract.md`](../04-contract.md) §18）。移除与挪动可以。
 - **不要求重新验证身份。** 残余的风险：查看界面被注入脚本时，脚本能代人启用 Spec 里已有的操作、填值并点击，但加不出新的操作；写下的都留有历史，能撤销。
-- **表或字段变了**：删掉了区块用到的表或字段，它的状态是 `unavailable`，写明原因，不能填。健康检查把这样的区块报为 `action_invalid`，schema 草稿回执的 `affected_artifacts` 也算上操作区块用到的表与字段（[`04-lifecycle.md`](04-lifecycle.md) §5）。
+- **表或字段变了**：第 1 节保存时的检查此刻有一条不过，区块就是 `unavailable`，写明原因，不能启用也不能填。所以不只是删掉了表或字段：类型改了使固定的值不合，或表加了新的必填字段，也算。健康检查把这样的区块报为 `action_invalid`，schema 草稿回执的 `affected_artifacts` 也算上操作区块用到的表与字段（[`04-lifecycle.md`](04-lifecycle.md) §5）。
 
 ## 3. 执行
 
-页面带回：区块 ID、所见的哈希、幂等键、日期与人动没动过它、所选的行与它的 `ver`（或「没有行」）、人改过的字段与新值、每个这样的字段显示时是不是空的。没改过的字段不带。表名、字段的意图都不由页面带。
+页面带回：区块 ID、所见的哈希、幂等键、显示着的日期（逐个字段，连同人动没动过它）、所选的行与它的 `ver`（或「没有行」）、人改过的字段与新值、每个这样的字段显示时是不是空的。没改过的字段不带。表名、字段的意图都不由页面带。
 
 服务端在一个写事务里（[`../02-architecture.md`](../02-architecture.md) §4「页面写入的内部入口」）依次：
 
 1. 核对调用者：对 slot 有 `saveslot.write`，slot 在自己范围内，Artifact 还在；
-2. 按幂等键查操作记录，查到就照它作答；内容不同的，答 `idempotency_key_reuse`；
+2. 按幂等键查操作记录，不论恢复次数，查到就照它作答；内容不同的，答 `idempotency_key_reuse`；
 3. 所见的哈希、此刻的哈希、启用时记下的哈希，三者相同；
 4. 核对日期；有 `match` 的，按条件再找一次行；
 5. 以本人的身份写；
 6. 写操作记录，提交。
 
-- **日期**：「今天」由服务端按 slot 的时区算，取请求到达的那一刻。人没动过的默认日期，须仍是此刻的今天，否则拒绝；人选的日期不受影响。`match` 的日期不收未来的；别的日期照字段自己的规则。
+- **日期**：「今天」由服务端按 slot 的时区算，取请求到达的那一刻。人没动过的默认日期，须仍是此刻的今天，否则拒绝；人选的日期不受影响。`match` 的日期取自 `today` 时也一样：页面带回它显示的是哪一天，否则跨过零点后，人看着昨天「没有行」，写下的却是今天。`match` 的日期不收未来的；别的日期照字段自己的规则。
 - **行变了**：人看到「没有行」而此刻有了，拒绝并给回新视图。人选定了一行的，只要它仍符合 `match` 就写，不管又多了哪一行；`ver` 旧了走冲突规则。
 - **清空**一个可选字段，值写成 `null`；必填字段不能清空。
 - **幂等键由页面在可以点的时候生成**，拿到确定的结果才换新的。交给内核的键由服务端从主体、Artifact、区块与页面的键算出。应答没收到时用同一个键重试，页面锁住输入；过了 24 小时不再用它重试。
 - **来源**：事件头记下 Artifact 与修订。人填的、选的、清空的值记为本人给的，`const`、`today`、`now` 与没动过的默认日期记为预设（[`../09-event-format.md`](../09-event-format.md)）。
 
-**拒绝**都不写任何数据，报 `action_refused`，附 `reason` 与此刻的视图；没有权限看这个区块的，不带视图：
+**请求本身不对的**，报 `invalid_argument`，不写：`values` 里有不是 `input` 的字段或 `match` 的字段；没有 `match` 却带了 `row`，或有 `match` 而没带；该带的日期没带；改已有的行，却一个字段都没改，或缺 `was_empty`。
+
+**拒绝**都不写任何数据，报 `action_refused`，附 `reason` 与此刻的视图，按请求的那个日期取；没有权限看这个区块的，不带视图：
 
 | `reason` | 什么时候 | 页面 |
 |---|---|---|
 | `changed` | 区块的内容与人看到的不同 | 显示新内容，要重新启用；填的值留着 |
-| `not_enabled` | 没有启用，或已停用 | 显示启用 |
+| `not_enabled` | 没有启用、已停用，或启用之后恢复过备份 | 显示启用 |
+| `unavailable` | 打开页面之后，表或字段变得不合第 1 节的检查，或 slot 冻结了 | 写明原因，填的值留着 |
 | `date_passed` | 没动过的默认日期已不是今天 | 问人写到哪一天，填的值留着 |
 | `future_date` | `match` 的日期在未来 | 标在日期上 |
 | `row_appeared` | 人看到没有行，此刻有了 | 显示那一行，填的值留着 |
@@ -102,29 +107,42 @@ type RecordField =
 
 ## 4. 操作记录与撤销
 
-**操作记录**存在应用层存储里（`artifact_actions`），与数据在同一个事务里提交。它记：Artifact、区块、主体、操作号、恢复次数、行 ID、时刻、每个字段的结果码、事项 ID、撤销的情况，以及幂等键与请求内容的带密钥哈希。**不记任何值。**
+**操作记录**存在应用层存储里（`artifact_actions`），与数据在同一个事务里提交。它记：Artifact、区块、主体、操作号、恢复次数、行 ID、时刻、每个字段的结果码、事项 ID、撤销的情况，以及幂等键与请求内容的带密钥哈希。它也记是新增还是改动。**不记任何值。**
 
 - 每人每区块保留最近 20 条；幂等窗口（25 小时）内的不因这个上限删。过了窗口，键与请求的哈希删掉。
 - 随 Artifact 删除、slot 移除或整个删除一起清掉。单条的隐私删除不清它：行 ID、操作号、时刻与区块 ID 会留到被挤出为止，删除预览的「不会删除」列出这一条。
-- 恢复备份之后，恢复次数不同的记录不能撤销，也不参加查重。
+- 恢复备份之后，恢复次数不同的记录不能撤销，但窗口内的照样参加查重：内核的键随日志一起恢复，不看恢复次数，这里若不认，同一个键每次重试都会失败，而数据其实已经写过。
 
-**每个区块列出本人最近写的 3 条**，刷新后仍在。值按行现读，不来自操作记录。每条显示一种状态：
+**每个区块列出本人最近写的 3 条**，刷新后仍在。值按行现读，不来自操作记录。状态由操作记录、事项此刻的状态与这一行的历史得出：
 
-| 状态 | 什么时候 | 能撤销 |
-|---|---|---|
-| 已写入 | 至少一个字段生效 | 能 |
-| 没有变化 | 所有字段与现值相同 | 不能 |
-| 等待确认、有冲突 | 没有字段生效，进了事项；链过去 | 不能，去事项里处理 |
-| 撤销等待确认 | 撤销进了待确认；链过去 | 不能再开一次 |
-| 已撤销 | 在这里或在别处撤销了 | 不能 |
-| 之后又改过 | 这一行后来又写过，撤销会碰到别的改动；链到历史 | 不能 |
+| 状态 | 什么时候 |
+|---|---|
+| 已写入 | 至少一个字段生效，而且这次写的字段里仍有生效的；要确认或有冲突的，后来确认、采纳了也算 |
+| 没有变化 | 所有字段与现值相同 |
+| 等待确认、有冲突 | 没有字段生效，进了事项，事项仍开着；链过去 |
+| 没有生效 | 没有字段生效，事项已被拒绝或被取代 |
+| 撤销等待确认 | 撤销进了待确认，事项仍开着；链过去 |
+| 已撤销 | 这次写的已撤销，在这里或在别处，此后没有恢复 |
+| 之后又改过 | 这次写的字段已没有一个仍生效；新增的，那一行后来又写过；撤销之后又在别处恢复的也算。链到历史 |
+
+**只比 `ver` 不够**：别的字段被改过，`ver` 也会变，而这次写的仍然生效。所以按这一行历史里每个字段现在的值出自哪次操作来定。
+
+**能不能撤销另有一项**，不从状态推断。只有已写入的可能可以，其中下面几种不行，写明原因：
+
+| 原因 | 什么时候 |
+|---|---|
+| `confirmed_item` | 它是经事项确认或采纳才生效的，生效的是另一次操作；去历史里处理 |
+| `deleting` | 这一行在删除宽限期 |
+| `source_deleted` | 这次写入的来源已被隐私删除 |
+| `restored` | 这次写入之后恢复过备份 |
 
 部分字段生效的，算已写入，另写明哪些字段在等待。
 
-- **撤销用同样的入口**，带自己的幂等键，只指明哪一条记录。核对：是本人写的，属于这个 Artifact，恢复次数相同。不要求区块仍是启用的或还在。
-- **改动用 `revert: {undo}`；新增用 `revoke`**，而且那一行的 `ver` 须仍是那次写出的。
+- **撤销用同样的入口**，带自己的幂等键，指明哪一条记录。核对：是本人写的，属于这个 Artifact，恢复次数相同。不要求区块仍是启用的或还在。
+- **新增用 `revoke`**，而且那一行的 `ver` 须仍是那次写出的。
+- **改动用 `revert: {undo}`。** 内核跳过已被后来盖住的字段，列在 `skipped_superseded`：有一部分仍生效的，可以撤，结果写明跳过了哪些。全部被跳过时，收尾让整笔回滚，不留下一次什么都没改的写入，照「之后又改过」作答。
 - **只有真的生效才标已撤销。** 新增的行已被别的行引用时，撤销它要确认：记下事项 ID，状态按事项现读。确认了是已撤销；拒绝了回到已写入，可以再撤；事项因那一行又被写过而被取代的，是之后又改过。
-- 换一个键再撤已撤销或等待确认的，照状态作答，不报错，不另开事项。撤销在页面上不能再撤。
+- 换一个键再撤，而那条此刻不能撤销的，照它的状态与原因作答，不报错，不另开事项。撤销在页面上不能再撤。
 
 ## 5. 操作与类型
 
@@ -142,11 +160,14 @@ type RecordField =
 interface RecordView {
   block: BlockId;
   state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only：没有写权限；unavailable：表或字段不在了，或 slot 冻结
+  unavailable_reason?: "schema" | "frozen";   // unavailable 时才有
+  enabled_before?: true;               // needs_enable 时：启用过，之后内容变了
   hash?: string;                       // unavailable 时没有
   table: { name: string; label?: Record<string, UntrustedText> };
   fields: Array<{
     field: FieldName; label?: Record<string, UntrustedText>;
     type: FieldType; unit?: string; values?: string[]; required: boolean;
+    min?: string; max?: string; scale?: number;   // 字段定了才有；不进哈希，它们只会让写入被拒
     from: "input" | "const" | "today" | "now";
     value?: unknown;                   // const 的值
     default?: "today"; match?: true;
@@ -160,31 +181,43 @@ interface RecordView {
 }
 
 interface ActionEntry {
-  id: string; at: Instant; row?: RowId;
-  state: "written" | "unchanged" | "waiting" | "conflict" | "undo_waiting" | "undone" | "changed_since";
-  values?: Values;                     // 现读；行读不到时没有
+  id: string; at: Instant; kind: "created" | "changed";
+  table: TableId; row?: RowId;         // 区块后来改了表的，仍是当时写的那张
+  state: "written" | "unchanged" | "waiting" | "conflict" | "not_applied" | "undo_waiting" | "undone" | "changed_since";
+  undoable?: true;
+  undo_blocked?: "confirmed_item" | "deleting" | "source_deleted" | "restored";
+  values?: Values;                     // 现读，只含区块此刻还有的字段；行读不到、或已不是同一张表时没有
   pending?: Array<{ field: FieldName; item: ItemId }>;
   item?: ItemId;
 }
 
 interface ActionRunParams {
   hash: string;
-  key: string;                         // 幂等键
-  date?: { value: DateStr; touched: boolean };
+  /** 带默认值的日期字段，以及 match 的日期字段（不论从哪来），都必须在这里，动没动过都带；不放进 values。 */
+  dates?: Array<{ field: FieldName; value: DateStr; touched: boolean }>;
   row?: { row: RowId; ver: Ver } | null;   // 有 match 时必填；null：人看到的是没有行
   values: Array<{ field: FieldName; value: unknown; was_empty?: boolean }>;   // 改已有的行时必须带 was_empty
 }
 
-interface ActionUndoParams { entry: string; key: string }
+interface ActionEnableParams { hash: string }
+
+interface ActionUndoParams { entry: string; date?: DateStr }   // date：结果里的视图取哪一天，默认今天
+
+/** view、enable、disable 的结果。 */
+interface ActionViewResult extends CommonResult { view: RecordView }
 
 /** run 与 undo 的结果。 */
 interface ActionResult extends CommonResult {
   entry: ActionEntry;
-  view?: RecordView;                   // 此刻的视图；区块已不在时没有
+  skipped?: FieldName[];               // undo：已被后来的改动盖住、没有退回的字段
+  view?: RecordView;                   // 此刻的视图，按请求的那个日期取；区块已不在时没有
   replayed?: true;
 }
 ```
 
-- **求值带上视图**：网页会话的 `artifact.evaluate` 结果多一项 `actions`，按区块 ID 给出每个显示着的操作区块的视图，进 `etag`。别的调用方没有这一项。
+- **幂等键**照现有的写法：`action_run` 与 `action_undo` 必须带 `Idempotency-Key` 头，没带报 `invalid_argument`（`missing`）。
+- **值的写法**与 `query`、`write` 相同，带单位的是 `Quantity`。`rows[].values` 只含区块里的字段。
+- **求值带上视图**：网页会话的 `artifact.evaluate` 结果多一项 `actions`，按区块 ID 给出每个显示着的操作区块的视图，进 `etag`。别的调用方没有这一项。它总是今天的：人选了别的日期之后，自动刷新不能拿它替换，页面另取那一天的 `artifact.action_view`。
+- **不计入求值的时间与大小预算**：区块数、行数与记录条数都有上限。
 - **自动刷新不覆盖正在填的内容**：底下的行变了就提示，保存时按人所见的 `ver` 走冲突规则。
 - **渲染组件**只发出事件，不自己调用；宿主页面不接的，`record` 不显示（[`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)）。
