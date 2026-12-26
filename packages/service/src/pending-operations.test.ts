@@ -16,6 +16,7 @@ import {
 } from "./oauth-store.ts";
 import {
   ControlPendingOperations,
+  claimOnPage,
   EXECUTING_SECONDS,
   LocalPendingOperations,
   type NewPending,
@@ -409,5 +410,100 @@ describe("in the control database only", () => {
     await b.pass(PENDING_SECONDS);
     await sweep();
     expect(await left()).toEqual([]);
+  });
+
+  describe("carried out from its page", () => {
+    const NOW = "2026-11-21T08:00:05.000Z";
+    const SHOWN = "2026-11-21T08:00:01.000Z";
+    /** One waiting, with its link shown and its form handed out. */
+    const shown = async (tag: string) => {
+      const p = await b.ops.begin(asked());
+      await db.write(async (tx) => {
+        await tx.query("INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ($1, $2, $3)", [
+          `form-${tag}`,
+          `page-${tag}`,
+          FAR,
+        ]);
+        await tx.query(
+          `INSERT INTO confirmations (hash, id, key_id, return_hash, account, tenant, kind, object,
+               version, issuer, issued_at, expires_at, shown_at)
+             VALUES ($1, $1, 'k1', $2, $3, $4, 'operation', $5, $6, '', $7, $8, $7)`,
+          [`link-${tag}`, `back-${tag}`, USER, TENANT, p.id, p.paramsHash, SHOWN, FAR],
+        );
+      });
+      return p.id;
+    };
+    const claim = (tag: string, id: string, login: string, o: { shownBy?: string } = {}) =>
+      db.write((tx) =>
+        claimOnPage(tx, {
+          user: USER,
+          id,
+          login,
+          form: { hash: `form-${tag}`, boundTo: `page-${tag}` },
+          link: `link-${tag}`,
+          now: NOW,
+          shownBy: o.shownBy ?? NOW,
+        }),
+      );
+    const not = (why: string) => expect.objectContaining({ name: "PageClaimRefused", why });
+    const left = async () =>
+      (
+        await db.read((tx) =>
+          tx.query<{ forms: number; links: number }>(
+            `SELECT (SELECT count(*)::int FROM web_forms) AS forms,
+               (SELECT count(*)::int FROM confirmations WHERE used_at IS NULL) AS links`,
+          ),
+        )
+      ).rows[0];
+
+    it("takes the operation, the form and the link at once, and once", async () => {
+      const id = await shown("a");
+      expect((await claim("a", id, "l1")).status).toBe("executing");
+      expect(await left()).toEqual({ forms: 0, links: 0 });
+      await expect(claim("a", id, "l1")).rejects.toEqual(not("not_waiting"));
+    });
+
+    it("one sign-in, one operation: the other still waits, its form and link good, for another sign-in", async () => {
+      const [a, c] = [await shown("a"), await shown("c")];
+      const both = await Promise.allSettled([claim("a", a, "l1"), claim("c", c, "l1")]);
+      expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+      const lost = both.find((r) => r.status === "rejected") as PromiseRejectedResult;
+      expect(lost.reason).toEqual(not("login_used"));
+      expect(await left()).toEqual({ forms: 1, links: 1 });
+      const [tag, id] = both[0]?.status === "rejected" ? (["a", a] as const) : (["c", c] as const);
+      expect((await b.ops.get(USER, id))?.status).toBe("waiting");
+      expect((await claim(tag, id, "l2")).status).toBe("executing");
+    });
+
+    it.each([
+      ["another page's form", "UPDATE web_forms SET bound_to = 'else'", "form", {}],
+      ["a form past its time", `UPDATE web_forms SET expires_at = '${NOW}'`, "form", {}],
+      ["a link used", `UPDATE confirmations SET used_at = '${SHOWN}'`, "link", {}],
+      ["a link of another operation", "UPDATE confirmations SET object = 'cf_else'", "link", {}],
+      ["a click too soon", "SELECT 1", "link", { shownBy: "2026-11-21T08:00:00.500Z" }],
+    ] as const)("%s: nothing changes, and it still waits", async (_, sql, why, o) => {
+      const id = await shown("a");
+      await db.write((tx) => tx.query(sql));
+      const before = await left();
+      await expect(claim("a", id, "l1", o)).rejects.toEqual(not(why));
+      expect((await b.ops.get(USER, id))?.status).toBe("waiting");
+      expect(await left()).toEqual(before);
+    });
+
+    it("one released frees the sign-in, as nothing was done", async () => {
+      const id = await shown("a");
+      await claim("a", id, "l1");
+      const ops = b.ops as ControlPendingOperations;
+      expect(await ops.loginUsed("l1")).toBe(true);
+      await ops.release(id);
+      expect(await ops.loginUsed("l1")).toBe(false);
+    });
+
+    it("a sign-in that came back no newer is recorded on it", async () => {
+      const id = await shown("a");
+      expect((await b.ops.get(USER, id))?.reloginFailed).toBeUndefined();
+      await (b.ops as ControlPendingOperations).reloginFailed(USER, id);
+      expect((await b.ops.get(USER, id))?.reloginFailed).toBe(true);
+    });
   });
 });
