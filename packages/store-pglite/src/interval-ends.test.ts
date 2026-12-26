@@ -22,6 +22,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KINDS, ReadLog, readInto, watch } from "../../test-backend/src/interval-ends.fixture.ts";
+import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -229,50 +230,100 @@ describe("the check notices", () => {
   });
 });
 
+/** A check told by hand, so that the first one after a change is of the whole log. */
+function byHand() {
+  const to = { found: [], running: new Set<Promise<void>>() };
+  let tell: AppendListener = () => {};
+  const store = {
+    read: s.store.read.bind(s.store),
+    listen: (fn: AppendListener) => {
+      tell = fn;
+      return () => {};
+    },
+  };
+  watch(store as unknown as TenantStore, to);
+  const checked = async () => {
+    const ops = [...everyOp(await readLog())];
+    tell(ops.map((seq) => ({ seq })) as unknown as Parameters<AppendListener>[0]);
+    await Promise.all(to.running);
+    return ops.length;
+  };
+  return { to, checked };
+}
+
+/** a from 2025-01-05, b from 03-09, then c from 02-11 to b's day. */
+async function threeWrites() {
+  await s.reset();
+  sv = 1;
+  await createTenant(s.store, ctx());
+  await schema(null, []);
+  const first = await w("a", {
+    table: "plans",
+    intent: "insert",
+    valid_from: "2025-01-05",
+    set: { x: "a" },
+  });
+  const on = { table: "plans", intent: "update", entity: first.target.entity };
+  const later = await w("b", { ...on, ver: first.ver, valid_from: "2025-03-09", set: { x: "b" } });
+  await w("c", { ...on, ver: later.ver, valid_from: "2025-02-11", set: { x: "c" } });
+}
+
 it(
   "the log is read again from the start when a test puts another in its place",
   async () => {
-    const to = { found: [], running: new Set<Promise<void>>() };
-    // Told by hand, so that the first check after the change is of the whole second log.
-    let tell: AppendListener = () => {};
-    const store = {
-      read: s.store.read.bind(s.store),
-      listen: (fn: AppendListener) => {
-        tell = fn;
-        return () => {};
-      },
-    };
-    watch(store as unknown as TenantStore, to);
-    const checked = async () => {
-      const ops = [...everyOp(await readLog())];
-      tell(ops.map((seq) => ({ seq })) as unknown as Parameters<AppendListener>[0]);
-      await Promise.all(to.running);
-      return ops.length;
-    };
+    const { to, checked } = byHand();
     // A short history, then a longer one of other days whose events have the same numbers: kept, the
     // first would stand for the start of the second, and ends in the rest would have no source.
-    await s.reset();
-    sv = 1;
-    await createTenant(s.store, ctx());
-    await schema(null, []);
-    const first = await w("a", {
-      table: "plans",
-      intent: "insert",
-      valid_from: "2025-01-05",
-      set: { x: "a" },
-    });
-    const on = { table: "plans", intent: "update", entity: first.target.entity };
-    const later = await w("b", {
-      ...on,
-      ver: first.ver,
-      valid_from: "2025-03-09",
-      set: { x: "b" },
-    });
-    await w("c", { ...on, ver: later.ver, valid_from: "2025-02-11", set: { x: "c" } });
+    await threeWrites();
     const short = await checked();
     expect(to.found).toEqual([]);
     await history();
     expect(await checked()).toBeGreaterThan(short);
+    expect(to.found).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "and when the events of the one before have the same headers, their content other days",
+  async () => {
+    const { to, checked } = byHand();
+    await threeWrites();
+    type Row = Record<string, unknown>;
+    const rows = (table: string) =>
+      s.store.read(async (tx) => (await tx.query<Row>(`SELECT * FROM ${table} ORDER BY seq`)).rows);
+    const events = await rows("log_events");
+    const content = await rows("log_content");
+    const last = Number(events.at(-1)?.["op"]);
+    const put = async (keep: (seq: number) => boolean, body: (x: unknown) => unknown) => {
+      await s.reset();
+      await s.store.write(async (tx) => {
+        await insertRows(
+          tx,
+          "log_events",
+          events.filter((x) => keep(Number(x["seq"]))),
+        );
+        await insertRows(
+          tx,
+          "log_content",
+          content
+            .filter((x) => keep(Number(x["seq"])))
+            .map((x) => ({ ...x, body: body(x["body"]) })),
+        );
+      });
+    };
+    // Up to c, with b on another day; then the log as written, where c ends on b's day.
+    await put(
+      (seq) => seq < last,
+      (x) => (typeof x === "string" ? x.replaceAll("2025-03-09", "2025-03-10") : x),
+    );
+    await checked();
+    expect(to.found).toEqual([]);
+    await put(
+      () => true,
+      (x) => x,
+    );
+    await checked();
     expect(to.found).toEqual([]);
   },
   T,

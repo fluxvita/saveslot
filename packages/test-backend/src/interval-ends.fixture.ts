@@ -243,31 +243,37 @@ export interface Findings {
 /**
  * Checks each operation appended to `store` from now on into `to`. Told by the store's own notice
  * of a commit, it queues one read behind the write and wraps nothing, so the write's caller goes on
- * when it did. The log read is kept from one check to the next while storage still has the event it
- * ends at, by its hash, which holds every event before it; a test that puts another log in its place
- * has it read again from the start.
+ * when it did. The log read is kept from one check to the next while storage is the same and still
+ * has the event it ends at; a test that puts another log in its place has it read again from the
+ * start. The event's hash does not tell that alone: it is of the headers, and a test that puts its
+ * log and its clock back writes the same headers over other content. Emptying the table gives it a
+ * new file, on either backend.
  */
 export function watch(store: TenantStore, to: Findings): void {
   const read = store.read.bind(store);
   let log = new ReadLog();
-  let end: { readonly seq: number; readonly hash: string } | undefined;
+  let end: { readonly seq: number; readonly hash: string; readonly file: string } | undefined;
   const check = (ops: ReadonlySet<number>) =>
     read(async (tx) => {
-      const hashAt = async (seq: number | undefined) =>
+      const at = async (seq: number | undefined) =>
         (
-          await tx.query<{ seq: unknown; hash: string }>(
-            `SELECT seq, COALESCE(header_hash_text, encode(header_hash, 'hex')) AS hash
+          await tx.query<{ seq: unknown; hash: string; file: string }>(
+            `SELECT seq, COALESCE(header_hash_text, encode(header_hash, 'hex')) AS hash,
+                    pg_relation_filenode('log_events')::text AS file
              FROM log_events WHERE $1::bigint IS NULL OR seq = $1 ORDER BY seq DESC LIMIT 1`,
             [seq ?? null],
           )
         ).rows[0];
-      if (end !== undefined && (await hashAt(end.seq))?.hash !== end.hash) {
-        log = new ReadLog();
-        end = undefined;
+      if (end !== undefined) {
+        const kept = await at(end.seq);
+        if (kept?.hash !== end.hash || kept.file !== end.file) {
+          log = new ReadLog();
+          end = undefined;
+        }
       }
       await readInto(tx, log, end?.seq ?? 0);
-      const now = await hashAt(undefined);
-      end = now === undefined ? undefined : { seq: Number(now.seq), hash: now.hash };
+      const now = await at(undefined);
+      end = now === undefined ? undefined : { ...now, seq: Number(now.seq) };
       to.found.push(...log.unnamed(ops));
     });
   store.listen?.((heads) => {
