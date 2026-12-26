@@ -34,7 +34,7 @@ import type {
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadId } from "../audit/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
-import { EVERYTHING, stateFromRecord } from "../judge/index.ts";
+import { EVERYTHING, type RowState, stateFromRecord } from "../judge/index.ts";
 import { type ActorAsOf, actorsAsOf } from "../log/index.ts";
 import {
   type Blocks,
@@ -660,6 +660,8 @@ async function resolvedOf(
     readonly op: OpNumber;
     /** This op's `write.base`: the row right before it is rebuilt from the events before it. */
     readonly baseSeq: number;
+    /** The entity right before it, where it need not be rebuilt (`readReceipt`). */
+    readonly stateBefore: RowState | undefined;
     readonly valid: RawValid | undefined;
     readonly blocks: Blocks;
     readonly name: (f: string) => string;
@@ -707,7 +709,9 @@ async function resolvedOf(
   const applies = [...byTarget].some(([t, xs]) => t !== "existence" && xs.some((x) => x.applied));
   if (before && applies && !o.created) o.took();
   const valuedBefore =
-    o.created || before ? [] : await valuedBeforeSeq(tx, o.table, o.rowId, o.baseSeq);
+    o.created || before || !applies
+      ? []
+      : valuedIn(o.stateBefore ?? (await stateBeforeSeq(tx, o.table, o.rowId, o.baseSeq)));
   const out: Record<string, ResolvedInterval> = {};
   for (const [target, xs] of byTarget) {
     const from = xs.some((x) => x.span.from === null)
@@ -783,18 +787,22 @@ async function resolvedOf(
   return out;
 }
 
+/** Where a state entity has a value (05-time «Intervals without a value»). */
+const valuedIn = (state: RowState): IntervalSet =>
+  canonical(state.pieces().filter((p) => state.hasValue(p, EVERYTHING)));
+
 /**
- * Where a state entity has a value (05-time «Intervals without a value») right before the event `seq`: the row
+ * A state entity right before the event `seq`, to tell where it has a value (`valuedIn`): the row
  * rebuilt from its events before it, as a write rebuilds it to judge (`loadRow`). Only where each
  * piece has a value is used, which converting the records between versions does not change, so
  * the version they are read in (the table's here, a replay's included) does not matter.
  */
-async function valuedBeforeSeq(
+async function stateBeforeSeq(
   tx: ReadTx,
   table: CompiledBaseTable,
   entity: string,
   seq: number,
-): Promise<IntervalSet> {
+): Promise<RowState> {
   const events = (await rowEvents(tx, table.id, entity)).filter((e) => e.header.seq < seq);
   const granularity = table.time.type === "state" ? table.time.granularity : "date";
   const shape = tableShape(table);
@@ -810,8 +818,7 @@ async function valuedBeforeSeq(
   const { records } = await readRowRecords(tx, ctx, entity, events, seq);
   // In the current version's shape, with the constants of the switches before `seq` (as `loadRow`).
   const shaped = (await recordsInShape(tx, table.id, entity, records)).filter((r) => r.event < seq);
-  const state = stateFromRecord(shape, shaped);
-  return canonical(state.pieces().filter((p) => state.hasValue(p, EVERYTHING)));
+  return stateFromRecord(shape, shaped);
 }
 
 /** The row's version (01-objects «Version mark») as of operation `op`. */
@@ -877,6 +884,12 @@ export async function readReceipt(
      * pipeline judged them, by op index. Not in the log: a replay gives their index only.
      */
     readonly unrecorded?: ReadonlyMap<number, OpReceipt>;
+    /**
+     * A first receipt: a state table's entity right before each op, by op index, as the pipeline
+     * judged the op on it. What the receipt tells of the entity after the op is read from the
+     * tables, which hold the write by then; a replay rebuilds the entity from the log.
+     */
+    readonly stateBefore?: ReadonlyMap<number, RowState>;
   },
 ): Promise<WriteReceipt | undefined> {
   const events = await operationEvents(tx, op);
@@ -1338,6 +1351,7 @@ export async function readReceipt(
             rowId,
             op,
             baseSeq: base.header.seq,
+            stateBefore: o.stateBefore?.get(i),
             valid: head[`ops/${i}/valid`] as RawValid | undefined,
             blocks: base.blocks,
             name,
