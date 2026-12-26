@@ -22,6 +22,7 @@ import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture
 import {
   CURRENT_FORMAT,
   expectedOf,
+  ownerNamesIn,
   packLocalSample,
   REPO,
   SAMPLE_REVOKED,
@@ -186,6 +187,10 @@ describe("a sample of the current storage format, local mode", () => {
     },
     T,
   );
+
+  it("is packed without the name of the account that made it", () => {
+    expect(ownerNamesIn(join(out, "home.tar.gz"))).toEqual([]);
+  });
 });
 
 // None is kept until the first release's sample is added; then every format's is read.
@@ -201,4 +206,12 @@ describe.skipIf(KEPT.length === 0)("the samples kept in the repository, local mo
     },
     T,
   );
+
+  // The samples of formats 5 to 7 were packed with the names, and a sample is not replaced.
+  it("those from format 8 on name no account in their archives; the older ones do", () => {
+    for (const { format, name } of KEPT) {
+      const names = ownerNamesIn(join(REPO, SAMPLES_DIR, name, "home.tar.gz"));
+      expect(names.length > 0, name).toBe(format < 8);
+    }
+  });
 });
