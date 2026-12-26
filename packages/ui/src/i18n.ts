@@ -689,6 +689,14 @@ export function formatInstantFull(iso: string, given: ViewerLocale, timeZone?: s
   }).format(at);
 }
 
+/** A value used as a label (a title, a group, a stage): as it is, an instant as a time; `none` for no value. */
+export const labelText = (
+  val: string | number | boolean | null | undefined,
+  col: ShownColumn | undefined,
+  none: string,
+  locale: ViewerLocale,
+): string => (isInstantValue(val, col) ? formatValue(val, col, { locale }) : String(val ?? none));
+
 /** What a value's hover text says: `shown`, or the whole of an instant. */
 export const hoverText = (
   val: string | number | boolean | null | undefined,

@@ -4,7 +4,7 @@
 import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
-import { formatValue, getStrings, type ViewerLocale } from "../i18n.ts";
+import { formatValue, getStrings, labelText, type ViewerLocale } from "../i18n.ts";
 import { highlightColor, otherColor, rankedBarColor, type ThemeMode } from "./chart-theme.ts";
 import { type CellValue, type QueryRow, rowKey } from "./StateParts.tsx";
 
@@ -52,6 +52,7 @@ export function HbarBlockView({
   const ySpec = firstY !== undefined ? normalizeYSpec(firstY) : { column: "", label: "" };
   const yKey = ySpec.column;
   const valMeta = colMap.get(yKey);
+  const xMeta = colMap.get(block.x);
   const highlightCol = block.highlight_column;
   const sep = locale === "en" ? ": " : "：";
 
@@ -82,7 +83,7 @@ export function HbarBlockView({
     };
 
     const capped: HbarEntry[] = withNum.slice(0, 6).map((item) => {
-      const label = String(item.row[block.x] ?? s.untitled);
+      const label = labelText(item.row[block.x], xMeta, s.untitled, locale);
       return {
         key: makeKey(label, "row"),
         label,
@@ -108,7 +109,7 @@ export function HbarBlockView({
       });
     }
     return capped;
-  }, [rows, block.x, yKey, highlightCol, s]);
+  }, [rows, block.x, xMeta, yKey, highlightCol, s, locale]);
 
   const maxVal = Math.max(
     0,
@@ -168,6 +169,7 @@ export function FunnelBlockView({
   readonly locale: ViewerLocale;
 }) {
   const valMeta = colMap.get(block.value_column);
+  const stageMeta = colMap.get(block.stage_column);
   const nums = rows.map((r) => toFiniteOrNull(r[block.value_column]));
   const maxVal = Math.max(1, ...nums.filter((n): n is number => n !== null && n > 0));
   const sep = locale === "en" ? ": " : "：";
@@ -176,7 +178,7 @@ export function FunnelBlockView({
   return (
     <div className="ss-funnel">
       {rows.map((r, i) => {
-        const name = String(r[block.stage_column] ?? "");
+        const name = labelText(r[block.stage_column], stageMeta, "", locale);
         const rawVal = r[block.value_column] ?? null;
         const realVal = toFiniteOrNull(rawVal);
         const isNonPos = realVal === null || realVal <= 0;

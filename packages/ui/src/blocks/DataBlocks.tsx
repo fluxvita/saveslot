@@ -19,6 +19,7 @@ import {
   instantHover,
   isInstantValue,
   knownTimeZone,
+  labelText,
   type ShownColumn,
   toLocalDateKey,
   type ViewerLocale,
@@ -523,7 +524,9 @@ export function GoalsBlockView({
         return (
           <div key={rowKey(r)} className="ss-goal-item">
             <div className="ss-goal-top">
-              <span className="ss-goal-name">{String(r[block.label_column] ?? "")}</span>
+              <span className="ss-goal-name">
+                {labelText(r[block.label_column], colMap.get(block.label_column), "", locale)}
+              </span>
               {hasRatio && <span className={`num ${statusCls}`}>{statusLabel}</span>}
             </div>
             <div className="ss-goal-track">
@@ -768,11 +771,10 @@ export function BoardBlockView({
 }) {
   const s = getStrings(locale);
   /** A card's title or meta: the value as it is, an instant as a time. */
-  const cardText = (r: QueryRow, column: string, none: string): string => {
-    const raw = r[column];
-    const col = colMap.get(column);
-    return isInstantValue(raw, col) ? formatValue(raw, col, { locale }) : String(raw ?? none);
-  };
+  const cardText = (r: QueryRow, column: string, none: string): string =>
+    labelText(r[column], colMap.get(column), none, locale);
+  const groupText = (group: string): string =>
+    labelText(group, colMap.get(block.group_column), "", locale);
   const cardHover = (r: QueryRow, column: string | undefined, shown: string): string =>
     column === undefined ? shown : hoverText(r[column], colMap.get(column), shown, locale);
   const declared = Array.isArray(block.groups) ? block.groups : [];
@@ -802,7 +804,7 @@ export function BoardBlockView({
               className={effectiveActive === g ? "active" : ""}
               onClick={() => setActiveGroup(g)}
             >
-              {g} ({cnt})
+              {groupText(g)} ({cnt})
             </button>
           );
         })}
@@ -822,7 +824,7 @@ export function BoardBlockView({
           return (
             <div key={g} className={`ss-board-col ${effectiveActive !== g ? "m-hidden" : ""}`}>
               <div className="ss-board-col-head">
-                <span>{g}</span>
+                <span>{groupText(g)}</span>
                 <span className="ss-board-cnt num">{list.length}</span>
               </div>
               {list.length === 0 ? (
@@ -939,6 +941,11 @@ export function SpansBlockView({
     const meta = colMap.get(column);
     return toLocalDateKey(raw, meta?.type, meta?.timeZone) ?? String(raw);
   };
+  /** What a span's end says in the hover text: its day, or the whole of an instant. */
+  const endText = (row: QueryRow, column: string): string =>
+    hoverText(row[column], colMap.get(column), dayOf(row, column) ?? "", locale);
+  const stageText = (stage: string): string =>
+    labelText(stage, colMap.get(block.stage_column), "", locale);
   const parseTs = (day: string | null, fallback?: string): number => {
     const ts = new Date(`${day ?? fallback ?? ""}T00:00:00Z`).getTime();
     return Number.isFinite(ts) ? ts : Number.NaN;
@@ -980,21 +987,22 @@ export function SpansBlockView({
           {[...stageColors.entries()].map(([stage, color]) => (
             <span key={stage} className="ss-spans-legend-item">
               <span className="ss-donut-swatch" style={{ background: color }} />
-              <span>{stage}</span>
+              <span>{stageText(stage)}</span>
             </span>
           ))}
         </div>
       )}
 
-      {[...byLabel.entries()].map(([lbl, segs]) => {
-        const isOpen = expandedLabel === lbl;
+      {[...byLabel.entries()].map(([key, segs]) => {
+        const lbl = labelText(key, colMap.get(block.label_column), "", locale);
+        const isOpen = expandedLabel === key;
         return (
-          <div key={lbl} className="ss-span-group">
+          <div key={key} className="ss-span-group">
             <button
               type="button"
               className={`ss-span-row ${isNarrow ? "is-stacked" : ""}`}
               aria-expanded={isOpen}
-              onClick={() => setExpandedLabel((prev) => (prev === lbl ? null : lbl))}
+              onClick={() => setExpandedLabel((prev) => (prev === key ? null : key))}
             >
               <span
                 className={isNarrow ? "ss-span-lbl-full td-main" : "ss-trunc td-main"}
@@ -1004,7 +1012,8 @@ export function SpansBlockView({
               </span>
               <div className="ss-span-track">
                 {segs.map((seg, si) => {
-                  const stageName = String(seg[block.stage_column] ?? "");
+                  const stage = String(seg[block.stage_column] ?? "");
+                  const stageName = stageText(stage);
                   const startDay = dayOf(seg, block.start_column);
                   const endDay = dayOf(seg, block.end_column);
                   const sT = parseTs(startDay);
@@ -1016,7 +1025,7 @@ export function SpansBlockView({
                   const segPx = (w / 100) * trackWidth;
                   const neededPx = estimateTextWidthPx(stageName, 10.5) + 12;
                   const showInnerLabel = segPx >= neededPx;
-                  const color = stageColors.get(stageName) ?? paletteColor(mode, si);
+                  const color = stageColors.get(stage) ?? paletteColor(mode, si);
                   return (
                     <div
                       key={rowKey(seg)}
@@ -1026,7 +1035,7 @@ export function SpansBlockView({
                         width: `${Math.min(100 - left, w).toFixed(1)}%`,
                         background: color,
                       }}
-                      title={`${lbl} · ${stageName} (${startDay ?? ""} ~ ${endDay ?? s.spansOngoing})`}
+                      title={`${lbl} · ${stageName} (${endText(seg, block.start_column)} ~ ${endText(seg, block.end_column) || s.spansOngoing})`}
                     >
                       {showInnerLabel ? stageName : ""}
                     </div>
@@ -1040,8 +1049,8 @@ export function SpansBlockView({
                 <div className="ss-span-detail-title">{lbl}</div>
                 <div className="ss-span-detail-list">
                   {segs.map((seg, si) => {
-                    const stageName = String(seg[block.stage_column] ?? "");
-                    const color = stageColors.get(stageName) ?? paletteColor(mode, si);
+                    const stage = String(seg[block.stage_column] ?? "");
+                    const color = stageColors.get(stage) ?? paletteColor(mode, si);
                     const startDay = dayOf(seg, block.start_column) ?? "";
                     const endDay = dayOf(seg, block.end_column);
                     const sT = parseTs(startDay);
@@ -1059,7 +1068,7 @@ export function SpansBlockView({
                       <div key={rowKey(seg)} className="ss-span-detail-item">
                         <span className="ss-span-detail-stage">
                           <span className="ss-donut-swatch" style={{ background: color }} />
-                          <span>{stageName}</span>
+                          <span>{stageText(stage)}</span>
                         </span>
                         <span className="ss-span-detail-dates num">
                           {sFmt} — {eFmt} · {s.daysDuration(days)}

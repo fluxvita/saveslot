@@ -12,6 +12,7 @@ import {
   getStrings,
   hasCrossYearDates,
   instantDate,
+  labelText,
   makeValueAxisFormatter,
   type ShownColumn,
   type ViewerLocale,
@@ -79,6 +80,7 @@ function DonutBlockView({
   const firstY = block.y[0];
   const ySpec = firstY !== undefined ? normalizeYSpec(firstY) : { column: "", label: "" };
   const valMeta = colMap.get(ySpec.column);
+  const xMeta = colMap.get(block.x);
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const sep = locale === "en" ? ": " : "：";
@@ -91,7 +93,7 @@ function DonutBlockView({
       if (typeof raw === "string" && raw.trim() === "") continue;
       const num = Number(raw);
       if (!Number.isFinite(num) || num < 0) continue;
-      valid.push({ name: String(r[block.x] ?? s.untitled), value: num });
+      valid.push({ name: labelText(r[block.x], xMeta, s.untitled, locale), value: num });
     }
     valid.sort((a, b) => b.value - a.value);
 
@@ -109,7 +111,7 @@ function DonutBlockView({
       });
     }
     return { items: top, total: top.reduce((sum, x) => sum + x.value, 0) };
-  }, [rows, block.x, ySpec.column, mode, s]);
+  }, [rows, block.x, xMeta, ySpec.column, mode, s, locale]);
 
   useLayoutEffect(() => {
     if (truncated || items.length === 0) return;

@@ -24,6 +24,7 @@ import {
   getStrings,
   hoverText,
   knownTimeZone,
+  labelText,
   normalizeLocale,
   otherTimeZone,
   type ViewerLocale,
@@ -576,6 +577,10 @@ export function ArtifactBlocks({
                       const hasTarget = targetRaw !== null && targetRaw !== undefined;
                       const ctxRaw =
                         it.context_column !== undefined ? row0[it.context_column] : null;
+                      const ctxCol =
+                        it.context_column !== undefined
+                          ? res.colMap.get(it.context_column)
+                          : undefined;
                       const hasCtx =
                         ctxRaw !== null && ctxRaw !== undefined && String(ctxRaw).trim() !== "";
 
@@ -612,7 +617,7 @@ export function ArtifactBlocks({
                               )}
                               <span className="ss-kpi-ctx num">
                                 {hasCtx
-                                  ? String(ctxRaw)
+                                  ? labelText(ctxRaw, ctxCol, "", locale)
                                   : hasTarget && it.target_column !== undefined
                                     ? s.targetPrefix(
                                         formatValue(targetRaw, res.colMap.get(it.target_column), {
