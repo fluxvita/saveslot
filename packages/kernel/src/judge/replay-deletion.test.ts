@@ -1505,6 +1505,57 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     expect(appliedAt(b.refFinal.items)).toEqual(writes);
   });
 
+  // Found by the comparison: #50 ends by default at 11-03, where #30's value began in the version it
+  // saw. With S30 deleted nobody states that day any more: #50 runs on to 11-07, a candidate all
+  // along, and so does the resolution, over what #45 wrote since.
+  const toNext = {
+    from: { mode: "given", value: d("11-01") },
+    to: { mode: "next_change" },
+  } as const;
+  const byDefault = (kind: "write" | "revoke", decision: "take_previous" | "take_candidate") =>
+    [
+      refWrite(10, 0, "10-01", null, "1", { ack: true }),
+      refWrite(20, 10, "11-01", "11-07", "2", { ack: true }),
+      refWrite(30, 20, "11-03", "11-09", "3", { ack: true }),
+      refWrite(45, 30, "11-01", "11-09", "6", { ack: true }),
+      kind === "write"
+        ? {
+            kind,
+            op: 50,
+            event: 51,
+            seen: 30,
+            valid: toNext,
+            fields: { f2: { value: "9", sources: ["S50"] } },
+          }
+        : { kind, op: 50, event: 51, seen: 30, valid: toNext, validSources: ["S50"] },
+      {
+        kind: "resolve",
+        op: 60,
+        event: 61,
+        decision,
+        candidates: [51],
+        unit: kind === "write" ? "f2" : "existence",
+        ...(decision === "take_candidate" ? { take: 51 } : {}),
+      },
+    ] as Op[];
+  it.each([
+    ["write", "take_previous"],
+    ["write", "take_candidate"],
+    ["revoke", "take_previous"],
+    ["revoke", "take_candidate"],
+  ] as const)(
+    "a %s in a conflict, whose default end's giver is deleted after %s",
+    (kind, decision) => {
+      const b = sideBySide(byDefault(kind, decision), ["S30"], [contributionKey(31, "f2")]);
+      const at = (items: readonly { event: number; status: string; valid: unknown }[]) =>
+        items.filter((x) => x.event === 61 && x.status === "applied").map((x) => x.valid);
+      expect(b.ref).toEqual(b.kernel);
+      expect(b.refFinal.gaps).toEqual(view(b.after.state).gaps);
+      expect(at(b.refFinal.items)).toEqual(at(b.after.state.items));
+      expect(at(b.after.state.items)).toEqual([[{ from: d("11-01"), to: d("11-07") }]]);
+    },
+  );
+
   // #20 writes 2; #30 and #35, both seen only #10, write 3: candidates in one item. #40 takes #30.
   const twoSame: Op[] = [
     refWrite(10, 0, "10-01", null, "1", { ack: true }),

@@ -1453,13 +1453,17 @@ class Replay {
       }
       return;
     }
+    // Its ends are read from the version it saw: a default end is who stated the day there.
+    if (!this.rec.judged.has(n))
+      this.rec.lines.set(key, this.linesOf(o, f, [res.valid], res, seen, seen));
     this.ordinary(o, f, input, res.valid, res.defaultEnd, res.from, true, seen, cur, out);
   }
 
-  /** See `Recorded.lines`: `parts`, the stretches write `o` was split into on field `f`. */
+  /** See `Recorded.lines`: `parts`, the stretches `o` was split into on field `f`. */
   linesOf(
-    o: WriteOp,
-    f: FieldId,
+    o: WriteOp | RevokeOp,
+    /** `any`: a revoke's, which ends by default where any field changes. */
+    f: FieldId | "any",
     parts: readonly IvSet[],
     res: { readonly from: Point | null; readonly explicitEnds: readonly Point[] },
     seen: number,
@@ -1471,7 +1475,8 @@ class Replay {
       if (p === null) continue;
       // Where the entity begins or stops having a value, the fields that decide that give the end
       // too (05-time «State of a state table: per field, per instant»).
-      const none = (s: Iv | undefined) => s === undefined || this.vis(f, s, seen) === NO_VALUE;
+      const none = (s: Iv | undefined) =>
+        s === undefined || (f !== "any" && this.vis(f, s, seen) === NO_VALUE);
       const edge = none(segs.find((x) => x.to === p)) !== none(segs.find((x) => x.from === p));
       const { required } = this.schema;
       const by = this.items.filter(
@@ -1480,7 +1485,8 @@ class Replay {
           x.event !== o.event &&
           effective(x.status) &&
           endsAt(x, p) &&
-          (x.target === f ||
+          (f === "any" ||
+            x.target === f ||
             x.target === "existence" ||
             (edge && (required.length === 0 || required.includes(x.target as FieldId)))),
       );
@@ -1629,6 +1635,10 @@ class Replay {
       const c = this.resolve(o.valid, "any", cur, o.now);
       if (s === null || c === null) return;
       seenValid = s.valid;
+      if (!this.rec.judged.has(n)) {
+        const lines = this.linesOf(o, "any", [seenValid], s, seen, seen);
+        this.rec.lines.set(etKey(o.event, "existence"), lines);
+      }
       valid = c.valid;
     } else if (!this.isState && this.revokedRow()) {
       // Revoking a revoked row again is a no-op (04-write-and-read «A revoked row cannot be written»).
