@@ -443,7 +443,7 @@
   {
     "name": "pending_list",
     "title": "See what is waiting for this user's decision",
-    "description": "Lists the items waiting for the user's decision.\nUse for: a receipt or read names an item, or the user asks what waits for them. Not for: one item's detail → pending_show.\nEffect: Read-only.\nReturns: conflicts, writes awaiting confirmation, flagged records, schema changes; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
+    "description": "Lists the items waiting for the user's decision.\nUse for: a receipt or read names an item, or the user asks what waits for them. Not for: one item's detail → pending_show.\nEffect: Read-only.\nReturns: conflicts, writes awaiting confirmation, flagged records, schema changes, deletions that can still be cancelled; longest waiting first. Open ones only by default; a resolved one is still read by its ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -804,7 +804,7 @@
   {
     "name": "pending_resolve",
     "title": "Apply this user's decision on something waiting for them",
-    "description": "Resolves one pending item as the user decided.\nUse for: the user decided on an item or asked for its change. Not for: changing a value afterwards → record_write.\nEffect: Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.\nReturns: the item, decision and new version, and its writes, each row with its new `ver`.\nOnly ways the detail lists for this connection: conflicts and awaiting need saveslot.write, flagged too, schema changes saveslot.schema; others are refused (`insufficient_scope`). One marked the user's own is not for you; `reject` is.\n`confirm` applies the proposal; `reject` keeps the current value (the proposal stays in history; a schema draft is dropped). Resolved items stay closed: on a change of mind, write the value.",
+    "description": "Resolves one pending item as the user decided.\nUse for: the user decided on an item or asked for its change. Not for: changing a value afterwards → record_write.\nEffect: Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.\nReturns: the item, decision and new version, and its writes, each row with its new `ver`.\nOnly ways the detail lists: conflicts, awaiting and flagged need saveslot.write, schema changes saveslot.schema, deletions saveslot.delete; others are refused (`insufficient_scope`). One marked the user's own is not for you; `reject` is.\n`confirm` applies the proposal; `reject` keeps the current value (the proposal stays in history; a schema draft is dropped). Resolved items stay closed: on a change of mind, write the value. `cancel` restores what a deletion removed.",
     "inputSchema": {
       "type": "object",
       "properties": {
