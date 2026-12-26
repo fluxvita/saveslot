@@ -1,0 +1,195 @@
+// Histories of one amount over time in which a value is taken from a conflict, on a real store: said,
+// deleted, cancelled, carried out, and read back by value and by giver. Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  pending,
+  previewDeletion,
+  reconcileLog,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+export const T = 120_000;
+const TENANT = `tn_${"4".repeat(26)}`;
+let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let second = 0;
+let n = 0;
+let entity: string | undefined;
+/** Each write's version, by its words. */
+let vers: Map<string, string>;
+const ctx = (who = "1") =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: `u_${who.repeat(26)}`,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: new Date(Date.parse("2026-11-10T08:00:00.000Z") + ++second * 1000).toISOString(),
+    confirmation: null,
+  });
+export async function open() {
+  dir = mkdtempSync(join(tmpdir(), "saveslot-taken-stretch-anchor-"));
+  s = await openReusable("saveslot-taken-stretch-");
+  scratch = await openReusable("saveslot-taken-stretch-scratch-");
+}
+export async function close() {
+  await s?.close();
+  await scratch?.close();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+const rowsOf = async (sql: string, p: readonly unknown[] = []): Promise<Any[]> => [
+  ...(await s.store.read((tx) => tx.query(sql, p as never))).rows,
+];
+
+/**
+ * One write: its words, the write whose version it saw, the value, and from which day to which.
+ * `other`: said by someone who has not read the open conflict, which their write leaves open.
+ */
+export type Said = readonly [
+  words: string,
+  saw: string | null,
+  value: string,
+  from: string,
+  to?: string | null,
+  other?: "other",
+];
+/** The step that takes the write of these words from its open conflict. */
+export type Step = Said | { readonly take: string };
+
+const day = (d: string) => `2026-${d}`;
+/** Makes it. False, and nothing more is done, where no conflict is open to take from. */
+export async function history(steps: readonly Step[]) {
+  await s.reset();
+  second = 0;
+  entity = undefined;
+  vers = new Map();
+  anchor = openFileAnchorStore(join(dir, `anchor-${++n}.json`));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "a budget over time",
+          time: { type: "state", granularity: "date" },
+          fields: [{ name: "amount", type: "text", required: true, description: "how much" }],
+        },
+      ],
+    },
+  } as never);
+  for (const x of steps) {
+    if ("take" in x) {
+      const [open] = await rowsOf("SELECT id FROM pending_items WHERE state = 'open'");
+      if (open === undefined) return false;
+      const item = (await pending(s.store, ctx(), { id: open.id })) as Any;
+      const candidate = item.candidates.findIndex(
+        (c: Any) => String(c.seq) === vers.get(x.take)?.split(".").at(-1),
+      );
+      await resolve(s.store, ctx(), {
+        id: open.id,
+        item_ver: item.item_ver,
+        decision: "take_candidate",
+        candidate: Math.max(0, candidate),
+      } as never);
+      continue;
+    }
+    const [words, saw, value, from, to, other] = x;
+    // The taken write saw an older version and acknowledges nothing: a candidate.
+    const candidate = steps.some((y) => "take" in y && y.take === words);
+    const r = (await write(s.store, ctx(other === undefined ? "1" : "2"), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: `${words}-WORDS` }],
+      idempotency_key: `k-${++n}`,
+      ops: [
+        {
+          table: "budget",
+          ...(entity === undefined
+            ? { intent: "insert" }
+            : { entity, intent: "update", ver: vers.get(saw as string) }),
+          valid_from: day(from),
+          ...(to !== undefined && to !== null ? { valid_to: day(to) } : {}),
+          set: { amount: value },
+          evidence_by_field: { amount: [0] },
+          ...(candidate || entity === undefined ? {} : { acknowledge: ["overwrite"] }),
+        },
+      ],
+    } as never)) as Any;
+    entity ??= r.ops[0].target.entity;
+    vers.set(words, r.ops[0].ver);
+  }  return true;
+}
+
+async function preview(words: string): Promise<Any> {
+  const [x] = await rowsOf(
+    `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
+     WHERE c.path = 'text' AND c.body LIKE $1`,
+    [`%"${words}-WORDS%`],
+  );
+  return previewDeletion(s.store, { sources: [x.source_id] } as never);
+}
+export const confirm = async (words: string): Promise<string> =>
+  (
+    await confirmDeletion(s.store, anchor, ctx(), {
+      binding: (await preview(words)).binding,
+      handle: `dc_${++n}`,
+    })
+  ).deletion.id;
+export const cancel = (id: string) =>
+  cancelDeletion(s.store, anchor, ctx() as never, { id, request: { content: "cancel" } });
+export const carryOut = (id: string) =>
+  executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
+export const sound = async () => {
+  await scratch.reset();
+  return (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
+};
+
+/** The entity's amount now: from which day which value, cells saying the same joined. */
+export async function amounts(givers = false): Promise<string[]> {
+  const [t] = await rowsOf(
+    "SELECT table_name AS t FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
+  );
+  const out: string[] = [];
+  for (const c of await rowsOf(
+    `SELECT valid_from::text AS a, f_f1 AS v, src_event AS e FROM "${t.t}"
+     WHERE rec_to IS NULL AND field_id = 'f1' ORDER BY valid_from NULLS FIRST`,
+  )) {
+    const says = givers ? `${c.v} by ${c.e}` : `${c.v}`;
+    if (out.at(-1)?.split(": ")[1] !== says) out.push(`${String(c.a).slice(5)}: ${says}`);
+  }
+  return out;
+}
+
+/** What the preview of deleting `words` says a choice covers only after it. */
+export async function overridden(words: string): Promise<string[]> {
+  const p = (await preview(words)).preview as Any;
+  // An entry names the event that wrote the values: the write's own is the last request before it.
+  const said = [...vers].map(([w, v]) => [Number(v.split(".").at(-1)), w] as const);
+  return (p.now_overridden ?? []).map(
+    (x: Any) =>
+      `${said.filter(([seq]) => seq <= x.seq).at(-1)?.[1]} ${x.field} ${x.valid.valid_from.slice(5)}..${x.valid.valid_to.slice(5)}: ${x.before} -> ${x.after} (${x.decision})`,
+  );
+}
