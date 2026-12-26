@@ -1701,6 +1701,77 @@ describe("what 05 §6 asks for", () => {
     expect(renderResult("pending_list", list, at)).not.toContain("cannot decide");
   });
 
+  // An item's detail names pending_resolve only to a connection that can take the step (05 §6
+  // `pending_list`; #1350): cancelling a blocking deletion takes saveslot.delete, confirming a
+  // schema change saveslot.schema.
+  it("an item's detail on a credential that cannot take the step: no pending_resolve, which scope it needs", () => {
+    const reads = JSON.parse(
+      readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),
+    ) as Record<string, { result: R }>;
+    const of = (k: string) => {
+      const s = reads[k];
+      if (s === undefined) throw new Error(k);
+      return s.result;
+    };
+    const at = new Date("2026-11-18T00:00:00.000Z");
+    const blocked = of("pending-awaiting-blocked-two");
+    const noDelete = renderResult("pending_show", blocked, at, {
+      scoped: false,
+      schema: true,
+      write: true,
+      delete: false,
+    });
+    expect(noDelete).not.toContain("pending_resolve");
+    expect(noDelete).toContain("decide after they have all run");
+    expect(noDelete).toContain("this connection cannot cancel them (needs saveslot.delete)");
+    const deleter = renderResult("pending_show", blocked, at, {
+      scoped: false,
+      schema: false,
+      write: false,
+      delete: true,
+    });
+    expect(deleter).toContain("pending_resolve pi_D3X7T10N0000AAAA cancel");
+    expect(deleter).not.toContain("cannot cancel");
+    const change = of("pending-schema-change-open");
+    const noSchema = renderResult("pending_show", change, at, {
+      scoped: false,
+      schema: false,
+      write: true,
+    });
+    expect(noSchema).not.toContain("pending_resolve");
+    expect(noSchema).toContain("Not in effect; the slot is unchanged.");
+    const schema = renderResult("pending_show", change, at, { scoped: false, schema: true });
+    expect(schema).toContain(`pending_resolve ${String(change["id"])} confirm`);
+    // A draft a pending deletion holds up: rejecting is still a choice, cancelling the deletion
+    // is named as a call only with saveslot.delete.
+    const held = {
+      ...change,
+      decisions: ["reject"],
+      blocked: {
+        reason: "pending_deletion",
+        deletions: ["pi_D3X7T10N0000AAAA"],
+        expires_at: "2026-11-19T12:40:00.000Z",
+      },
+    };
+    const heldNoDelete = renderResult("pending_show", held, at, {
+      scoped: false,
+      schema: true,
+      write: true,
+      delete: false,
+    });
+    expect(heldNoDelete).not.toContain("pending_resolve");
+    expect(heldNoDelete).toContain("this connection cannot cancel it (needs saveslot.delete)");
+    expect(heldNoDelete).toContain("Choices: reject");
+    const heldDeleter = renderResult("pending_show", held, at, {
+      scoped: false,
+      schema: true,
+      write: true,
+      delete: true,
+    });
+    expect(heldDeleter).toContain("pending_resolve pi_D3X7T10N0000AAAA cancel");
+    expect(heldDeleter).not.toContain("cannot cancel");
+  });
+
   it("confirmation_mismatch: the item as it is now, and to ask the user again (05 §7)", () => {
     const text = renderError(
       {
@@ -2824,6 +2895,15 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       `  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${PI("K")} cancel`,
     );
     expect(text).not.toContain("Choices:");
+    // Without saveslot.delete: no call, which scope cancelling needs (05 §6 `pending_list`).
+    const noDelete = renderResult("pending_show", item, new Date("2026-11-11T12:12:30Z"), {
+      scoped: false,
+      schema: true,
+      write: true,
+      delete: false,
+    });
+    expect(noDelete).not.toContain("pending_resolve");
+    expect(noDelete).toContain("this connection cannot cancel it (needs saveslot.delete)");
     // Past its grace period and erased: no cancel, how it ended.
     const done = renderStrict(
       "pending_show",
