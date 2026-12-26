@@ -1,4 +1,4 @@
-# saveslot · 数据层机制（目录）
+# SaveSlot · 数据层机制（目录）
 
 [English](../../../spec/03-data-model/README.md) · 简体中文
 

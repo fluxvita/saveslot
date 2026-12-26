@@ -1,4 +1,4 @@
-# saveslot · 网页查看界面 · 03 本机访问
+# SaveSlot · 网页查看界面 · 03 本机访问
 
 [English](../../../spec/13-web-viewer/03-local-access.md) · 简体中文
 

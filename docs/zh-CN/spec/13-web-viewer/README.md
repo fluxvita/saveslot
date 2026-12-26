@@ -1,4 +1,4 @@
-# saveslot · 网页查看界面（目录）
+# SaveSlot · 网页查看界面（目录）
 
 [English](../../../spec/13-web-viewer/README.md) · 简体中文
 

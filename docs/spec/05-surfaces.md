@@ -696,7 +696,7 @@ Each tool has a `title`: the name a host shows a person; many hosts also give it
 | `deletion_apply` | 预览之后删除用户的原话 | Delete what this user said, after a preview |
 | `channel_list` | 查看可连接和已连接的数据来源 | Discover connectable data sources and list connected sources |
 | `channel_tables` | 查看一个数据来源能提供哪些表 | See the tables a connected data source offers |
-| `skill_read` | 查看怎么开始记一类新事情的官方指南 | See saveslot's guides to starting a new kind of record |
+| `skill_read` | 查看怎么开始记一类新事情的官方指南 | See SaveSlot's guides to starting a new kind of record |
 | `artifact_blocks` | 看做看板能用的区块 | See the blocks a live board can use |
 | `artifact_list` | 列出给用户做的看板或报告 | List the boards and reports made for this user |
 | `artifact_get` | 打开一个看板或报告 | Open a board or report made for this user |
