@@ -14,6 +14,7 @@ import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
+import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
@@ -169,6 +170,10 @@ export function SlotDetailPage({
     void loadSlot();
   };
 
+  useViewerTitle(
+    locale,
+    notFound ? s.notFoundTitle : slot?.slot || (loading ? s.loading : s.genericErrorTitle),
+  );
   if (loading && slot === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
   }

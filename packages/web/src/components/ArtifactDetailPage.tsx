@@ -26,6 +26,7 @@ import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { EvaluationShare, paramsKey, type SharedEvaluation } from "../evaluation-share.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { useViewerTitle } from "../viewer-title.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
 import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, TrashIcon } from "./Icons.tsx";
@@ -625,6 +626,10 @@ export function ArtifactDetailPage({
     return count;
   }, [rawBlocks]);
 
+  useViewerTitle(
+    locale,
+    notFound ? s.notFoundTitle : specTitle || (loading ? s.loading : s.genericErrorTitle),
+  );
   if (loading && data === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
   }

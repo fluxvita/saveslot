@@ -80,6 +80,8 @@ export interface ViewerStrings extends UiStrings {
   tableKindLinked: string;
   tableTabFields: string;
   tableTabRecords: string;
+  /** The record page on the browser tab: its heading is an identifier. */
+  rowDetailHeading: string;
   tableNoFields: string;
   fieldColName: string;
   fieldColType: string;
@@ -528,6 +530,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableKindLinked: "外部只读",
     tableTabFields: "字段与结构",
     tableTabRecords: "记录",
+    rowDetailHeading: "记录详情",
     tableNoFields: "该表暂无已声明的字段。",
     fieldColName: "字段",
     fieldColType: "类型",
@@ -1073,6 +1076,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableKindLinked: "Linked",
     tableTabFields: "Fields & schema",
     tableTabRecords: "Records",
+    rowDetailHeading: "Record detail",
     tableNoFields: "No declared fields on this table.",
     fieldColName: "Field",
     fieldColType: "Type",

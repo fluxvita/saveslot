@@ -40,6 +40,7 @@ import { formatRecordValue, formatTargetLabel } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { pendingItemPath, pendingListPath } from "../routes.ts";
 import type { WebSession } from "../session.ts";
+import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { ArrowLeftIcon, RefreshIcon } from "./Icons.tsx";
@@ -1322,6 +1323,7 @@ export function PendingDetailPage({
     onGoPendingList();
   };
 
+  useViewerTitle(locale, notFound ? s.notFoundTitle : s.pendingHeading);
   if (notFound) {
     return <NotFoundView locale={locale} onGoHome={onGoPendingList} />;
   }
