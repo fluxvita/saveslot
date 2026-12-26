@@ -60,11 +60,11 @@ const CASES: readonly {
       ["E", "Z", "3", "02-10", "08-24", "other"],
       { take: "D" },
     ],
-    before: ["01-01: 1", "02-10: 3", "06-20: 1"],
+    before: ["01-01: 1", "02-10: 3", "06-20: 1", "11-02: null"],
     gone: "X",
     // Y, said from 08-04 with no end given, stopped where X started: it runs on now, and is there
-    // again from where the value taken ends.
-    after: ["01-01: 1", "02-10: 3", "06-20: 1", "09-23: 2"],
+    // again from where the value taken ends, up to 11-02, where A ends and nothing is left.
+    after: ["01-01: 1", "02-10: 3", "06-20: 1", "09-23: 2", "11-02: null"],
   },
   {
     // B alone said 06-01, where what D repeated ends and its candidate begins. With B deleted
