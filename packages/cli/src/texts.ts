@@ -641,7 +641,7 @@ export const TEXTS = {
     ),
   } as Readonly<Record<string, Static>>,
   /** A draft's linked table naming a provider the service does not configure (`link_provider_unknown`). */
-  linkProviderUnknown: s("no provider of linked tables by this name here; this saveslot's:"),
+  linkProviderUnknown: s("no provider of linked tables by this name here; this SaveSlot's:"),
   linkProviderCopy: s(
     "copy each table's provider and target as saveslot channel tables gives them, without the marks around them",
   ),
