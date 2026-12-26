@@ -96,6 +96,7 @@ import {
   refIn,
   type StoredEvent,
 } from "../write/record.ts";
+import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
@@ -150,6 +151,8 @@ export interface RowPlan {
   readonly removes: ReadonlySet<number>;
   /** What a connection did that removes another principal's stretches only after the deletion. */
   readonly removesOthersNow: readonly RemovesOthersNow[];
+  /** The standing values a person's choice covers only after the deletion. */
+  readonly overridden: readonly NowOverridden[];
 }
 
 /**
@@ -1279,6 +1282,13 @@ export async function planDeletionOf(
       removesOthersNow: everOthers
         ? await removesOthersNowOf(tx, records, result.before, result.replay.state, events)
         : [],
+      overridden: nowOverridden(
+        records,
+        table.fields.map((f) => f.id),
+        result.before,
+        result.replay.state,
+        deleted,
+      ),
     });
   }
 

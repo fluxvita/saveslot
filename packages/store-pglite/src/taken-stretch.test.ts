@@ -191,6 +191,8 @@ const CASES: readonly {
   /** The words deleted, and the values after. */
   gone: string;
   after: readonly string[];
+  /** The stretches the preview says the choice covers only then: whose, from what to what. */
+  overridden?: readonly string[];
 }[] = [
   {
     // D repeats A before 06-01 and is a candidate from there; E covers a part of what it repeated.
@@ -225,15 +227,44 @@ const CASES: readonly {
     // again from where the value taken ends.
     after: ["01-01: 1", "02-10: 3", "06-20: 1", "09-23: 2"],
   },
+  {
+    // B alone said 06-01, where what D repeated ends and its candidate begins. With B deleted
+    // nobody does, and D's value lands on all of it, over what E said there after D: E met the
+    // conflict from 06-01, and the choice was made against it.
+    name: "the only write that states the line between them is deleted: each stretch it covers is listed",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "06-01", "12-01"],
+      ["D", "A", "1", "02-01", "12-01"],
+      ["E", "D", "2", "04-01", "07-01"],
+      { take: "D" },
+    ],
+    before: ["01-01: 1", "04-01: 2", "06-01: 1"],
+    gone: "B",
+    after: ["01-01: 1"],
+    overridden: ["E amount 04-01..06-01: 2 -> 1 (take_candidate)"],
+  },
 ];
+
+/** What the preview of deleting `words` says a choice covers only after it. */
+async function overridden(words: string): Promise<string[]> {
+  const p = (await preview(words)).preview as Any;
+  // An entry names the event that wrote the values: the write's own is the last request before it.
+  const said = [...vers].map(([w, v]) => [Number(v.split(".").at(-1)), w] as const);
+  return (p.now_overridden ?? []).map(
+    (x: Any) =>
+      `${said.filter(([seq]) => seq <= x.seq).at(-1)?.[1]} ${x.field} ${x.valid.valid_from.slice(5)}..${x.valid.valid_to.slice(5)}: ${x.before} -> ${x.after} (${x.decision})`,
+  );
+}
 
 describe("a value taken stays out of what the taken write only repeated", () => {
   it.each(CASES)(
     "$name",
-    async ({ steps, before, gone, after }) => {
+    async ({ steps, before, gone, after, overridden: says = [] }) => {
       await history(steps);
       expect(await amounts()).toEqual(before);
       const givers = await amounts(true);
+      expect(await overridden(gone)).toEqual(says);
       const id = await confirm(gone);
       expect(await amounts()).toEqual(after);
       expect(await sound()).toEqual([]);
