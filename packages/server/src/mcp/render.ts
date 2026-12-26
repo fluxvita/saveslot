@@ -56,7 +56,7 @@ import {
 import { blockCatalog, CHANNELS_PROVIDER, releasedSkill } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { pageNarrowBy } from "./narrow.ts";
-import { BUDGET, SHORTENED } from "./result-budget.ts";
+import { BUDGET, CUT_LENGTHS, SHORTENED } from "./result-budget.ts";
 import { shownInPart } from "./spec-shown.ts";
 import {
   cells,
@@ -2405,6 +2405,13 @@ function choicesOf(r: R, who?: RenderFor): Line[] {
   return [...choices, ...inPersonLines(r)];
 }
 
+/**
+ * An item's type as its decision tells it, when the item could not be looked up (04-contract §6:
+ * kind × decision): `confirm` / `reject` are taken by two types, which keep the same way out.
+ */
+const typeByDecision = (decision: unknown): string | undefined =>
+  [...DECISIONS_BY_TYPE].find(([, ds]) => ds.includes(String(decision)))?.[0];
+
 /** What this connection can still do on an item only the user may confirm: what removes nothing. */
 function stillYours(item: unknown, type: unknown): Part[] {
   if (type === "conflict")
@@ -2434,13 +2441,17 @@ const whyInPerson = (type: unknown): Part[] =>
 function inPersonNext(x: R): Part[] {
   const item = x["item"];
   const decision = codeIn(x["decision"], DECISIONS);
+  // What it can still do by its type, looked up; else as the decision tells it, not taken for one
+  // that rejects. Why only the user may: by the type looked up only, no reason guessed.
+  const type = x["type"] ?? typeByDecision(x["decision"]);
+  const candidate = x["candidate"] !== undefined ? t` --candidate ${count(x["candidate"])}` : [];
   const way =
     typeof x["confirm_url"] === "string"
       ? t`hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(x["confirm_url"])}`
       : x["local"] === true
-        ? t`hand them the command: saveslot pending resolve ${idOf(item)} ${decision}`
+        ? t`hand them the command: saveslot pending resolve ${idOf(item)} ${decision}${candidate}`
         : t`hand them its confirmation page's address, which pending_show ${idOf(item)} gives`;
-  return t`Only the user in person can take ${decision} on ${idOf(item)}: ${whyInPerson(x["type"])}. Tell them, and ${way}. Do not send it again, nor do it with their user session. This connection can still ${stillYours(item, x["type"])}.`;
+  return t`Only the user in person can take ${decision} on ${idOf(item)}: ${whyInPerson(x["type"])}. Tell them, and ${way}. Do not send it again, nor do it with their user session. This connection can still ${stillYours(item, type)}.`;
 }
 
 /**
@@ -3247,7 +3258,9 @@ function receiptTail(r: R, now: Date): Line[] {
 function shortened(r: R): Line[] {
   const omitted = arr(r["omitted"]);
   if (!omitted.includes("field_results") && !omitted.includes("lists")) return [];
-  if (r["replayed"] === true) {
+  // A decision's write gives no status of its own (04-contract-types `ResolveResult.write`): not
+  // said to have taken effect, nor not to.
+  if (r["replayed"] === true || r["status"] === undefined) {
     return [t`The receipt was shortened to fit. history_changes shows all of it.`];
   }
   return r["status"] === "pending"
@@ -3380,11 +3393,21 @@ function resolve(r: R, now: Date): Line[] {
     r["replayed"] === true
       ? [t`This item was already resolved this way; nothing new was changed.`]
       : [];
-  // The write is replayed with the decision: what a deletion took of it is told as in a write's.
-  const w = isObj(r["write"])
+  // The write the decision triggered: its operation and schema version first (05 §6). It is
+  // replayed with the decision: what a deletion took of it is told as in a write's.
+  const w: R | undefined = isObj(r["write"])
     ? { ...r["write"], ...(r["replayed"] === true ? { replayed: true } : {}) }
     : undefined;
-  const receipt = w !== undefined ? [...receiptOps(w), ...receiptTail(w, now)] : [];
+  const receipt =
+    w !== undefined
+      ? [
+          ...(w["seq"] !== undefined
+            ? [t`Wrote ${op(w["seq"])} · ${slotOf(w)}schema v${count(w["sv"])}`]
+            : []),
+          ...receiptOps(w),
+          ...receiptTail(w, now),
+        ]
+      : [];
   // take_previous: the writes it took back or hid, as the item's details listed them.
   const reverted = arr(r["reverted_by_previous"]);
   const undid = reverted.length > 0 ? [t`Undid: ${join(reverted.map(revertedWrite), t`; `)}`] : [];
@@ -3430,6 +3453,12 @@ function migrationOf(sc: R): Line[] {
  */
 function cancelledLines(r: R): Line[] {
   const c = obj(r["cancelled"]);
+  // The lists the budget cut, by their length before the cut (05 §6: each says how many more).
+  const lengths = CUT_LENGTHS.get(r) ?? {};
+  const more = (k: (typeof CANCELLED_LISTS)[number], text: (n: number) => Line): Line[] => {
+    const n = (lengths[k] ?? 0) - arr(c[k]).length;
+    return n > 0 ? [text(n)] : [];
+  };
   const out: Line[] = [t`Cancelled: what the deletion removed is back.`];
   for (const x of arr(c["rows"])) {
     const row = obj(x);
@@ -3439,6 +3468,7 @@ function cancelledLines(r: R): Line[] {
         : t`${targetOf(row["target"])} does not exist after the cancellation`,
     );
   }
+  out.push(...more("rows", (n) => t`${num(n)} more rows are not listed in this receipt.`));
   const reverted = arr(c["reverted"]);
   if (reverted.length > 0) {
     out.push(
@@ -3448,24 +3478,45 @@ function cancelledLines(r: R): Line[] {
       )}`,
     );
   }
+  out.push(
+    ...more(
+      "reverted",
+      (n) => t`${num(n)} more writes pending again are not listed in this receipt.`,
+    ),
+  );
   const restored = arr(c["restored"]);
   if (restored.length > 0) {
     out.push(
       t`Items put back, undecided: ${join(restored.map(idOf), t`, `)} (pending_list shows them)`,
     );
   }
+  out.push(
+    ...more("restored", (n) => t`${num(n)} more items put back are not listed in this receipt.`),
+  );
   for (const x of arr(c["kept_superseded"])) {
     const k = obj(x);
     out.push(
       t`${idOf(k["item"])} stays superseded by ${op(k["by"])}, written within the grace period`,
     );
   }
+  out.push(
+    ...more(
+      "kept_superseded",
+      (n) => t`${num(n)} more items staying superseded are not listed in this receipt.`,
+    ),
+  );
   for (const x of arr(c["kept_effective"])) {
     const k = obj(x);
     out.push(
       t`${op(k["seq"])} ${targetOf(k["target"])} stays in effect: ${op(k["by"])} was written on it within the grace period`,
     );
   }
+  out.push(
+    ...more(
+      "kept_effective",
+      (n) => t`${num(n)} more writes staying in effect are not listed in this receipt.`,
+    ),
+  );
   for (const x of arr(c["same_key"])) {
     const k = obj(x);
     out.push(
@@ -3478,15 +3529,33 @@ function cancelledLines(r: R): Line[] {
       t`Still pending on the same or connected rows: ${deletionsDue(left)}. They may now hold each other up. If the user wants them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due. Tell the user.`,
     );
   }
-  out.push(...derivedLines(c));
+  // The derived values counted as a write's receipt does, when the budget cut them.
+  const derivedTotal = lengths["derived"];
+  out.push(...derivedLines(derivedTotal === undefined ? c : { ...c, derived_total: derivedTotal }));
+  // The rows resting on what the cancellation changed (04-contract-types `cancelled.premise_affected`):
+  // their `count` stays whole when their rows are cut, so the line counts those not listed.
+  out.push(...premiseAffectedLines(c));
   const omitted = arr(r["omitted"]);
   if (r["replayed"] === true && omitted.length > 0) {
+    // `omitted` already holds `lists` on a repeated receipt: whether the budget cut it too is
+    // told only by SHORTENED.
     out.push(
-      t`A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.`,
+      t`A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed${SHORTENED.has(r) ? t`; it was also shortened to fit` : []}.`,
     );
+  } else if (omitted.includes("lists")) {
+    out.push(t`The receipt was shortened to fit; the cancellation took effect.`);
   }
   return out;
 }
+
+/** The lists of `cancelled` the budget may cut (`shortenCancel`), but `rejudged`, never written. */
+const CANCELLED_LISTS = [
+  "rows",
+  "reverted",
+  "restored",
+  "kept_superseded",
+  "kept_effective",
+] as const;
 
 /** The changes a new slot's receipt says by its tables already (05 §6 `slot_create`). */
 const SAID_BY_TABLES: ReadonlySet<unknown> = new Set([

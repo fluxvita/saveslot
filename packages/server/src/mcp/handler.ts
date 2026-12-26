@@ -266,7 +266,14 @@ export async function inPersonOf(
   ) {
     return {};
   }
-  const said = { item: id, decision, local: ctx.confirmUrl === undefined };
+  // The candidate taken, so that the command handed over takes the same one (#1142).
+  const candidate = params?.["candidate"];
+  const said = {
+    item: id,
+    decision,
+    ...(typeof candidate === "number" ? { candidate } : {}),
+    local: ctx.confirmUrl === undefined,
+  };
   try {
     // Looked up, not read: the caller is not taken to have seen the item by a refusal's text.
     const now = ctx.now();
