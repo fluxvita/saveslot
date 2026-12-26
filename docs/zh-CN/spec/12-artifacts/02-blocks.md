@@ -64,7 +64,7 @@ interface DataBlockBase extends BlockBase {
 
 所有区块用同一套，避免同一个数在两个区块里显示得不一样：
 
-- **按类型与单位显示**：数值按十进制原文与列的单位显示，不经过浮点；`quantity` 带单位；日期照原样显示，时刻按 slot 的时区显示（求值结果的 `timezone`，[`03-evaluation.md`](03-evaluation.md) §5），`unknown` 列里的时刻（`timestamptz` 列，[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「类型」）也一样。按天分组的查询也按 slot 的时区取那一天（`saveslot_date`），按天给时刻分组的区块同样如此；所以不论谁来读，一个时刻显示的日期就是它归入的那一天。读者的设备在别的时区时，组件在区块之前写明时区（[`../13-web-viewer/05-browsing.md`](../13-web-viewer/05-browsing.md) §12）。求值结果里没有 `timezone` 时（来自较旧的服务），时刻按读者设备的时区显示。
+- **按类型与单位显示**：数值按十进制原文与列的单位显示，不经过浮点；`quantity` 带单位；日期照原样显示，查询结果里的时刻按 slot 的时区显示（求值结果的 `timezone`，[`03-evaluation.md`](03-evaluation.md) §5），`unknown` 列里的时刻（`timestamptz` 列，[`../03-data-model/11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「类型」）也一样。按天分组的查询也按 slot 的时区取那一天（`saveslot_date`），按天给时刻分组的区块同样如此；所以不论谁来读，一个时刻显示的日期就是它归入的那一天。读者的设备在别的时区时，组件在区块之前写明时区（[`../13-web-viewer/05-browsing.md`](../13-web-viewer/05-browsing.md) §12）。求值结果里没有 `timezone` 时（来自较旧的服务），时刻按读者设备的时区显示；`insight` 的撰写时刻始终按读者设备的时区显示。
 - **`null` 与 `0` 不混**：`null` 显示「暂无记录」，`0` 显示 `0`。
 - **缺的不补**：序列里没有行的日期不补成 0（受限 SQL 的分组聚合本来就不为没有输入的分组产生行）；`line` 与 `area` 图遇到 `null` 点时断线，不跨过连线也不补 0。
 - **截断**：行数超过 `max_rows` 时显示「仅显示前 N 项」；占比类图表（`donut`）在截断时不画，改显示「数据过多，无法完整显示占比」。
