@@ -17,7 +17,7 @@
 | 跟随变化 | 一个位置之后发生了哪些操作、哪些表变了，让页面能提示可能有更新的数据 | `activity`（`feed`、`tables`） |
 | 管理 | 吊销连接实例、改名、收窄 slot 范围；移除空 slot | `connections.revoke` / `update`、`slots.remove` |
 | Artifact | 列出、打开、切换参数、调整版式（只改展示部分）、恢复修订、删除、健康检查 | `artifact.list`、`artifact.get`、`artifact.evaluate`、`artifact.update`、`artifact.restore`、`artifact.delete`、`artifact.health`（[`../12-artifacts/`](../12-artifacts/README.md)）；不含 `artifact.create` |
-| 在页面上写数据 | 启用与停用一个操作区块、记一条、撤销本人刚写的 | `artifact.action_view`、`artifact.action_enable`、`artifact.action_disable`、`artifact.action_run`、`artifact.action_undo`（[`../12-artifacts/05-actions.md`](../12-artifacts/05-actions.md)） |
+| 在页面上写数据 | 启用与停用一个操作区块、记一条、在清单上改状态与字段、撤销本人刚写的 | `artifact.action_view`、`artifact.action_enable`、`artifact.action_disable`、`artifact.action_run`、`artifact.action_undo`（[`../12-artifacts/05-actions.md`](../12-artifacts/05-actions.md)） |
 
 **先发布的范围**：上表的 Artifact、跟随变化、浏览与管理四行；人的环节里的处理待确认事项与按来源删除（[`05-browsing.md`](05-browsing.md)）；以及本目录的机制（两个来源、网页会话、本机访问、打包与开关）。
 
