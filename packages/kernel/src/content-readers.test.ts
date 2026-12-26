@@ -302,6 +302,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks of the items the deletion lists, and of items closed before it for another reason (their item.superseded target, metadata), read for their event numbers only, and the earlier restatements of those events for their status only, pending blocks included so the count is the first receipt's",
       readers: { confirmedAs: 1, replayedItems: 6 },
     },
+    "ops/repair-empty-cells.ts": {
+      why: "the versions' compiled definitions, for the fields a switch added (addedFields), and a `write.base`'s own `target`, for its intent (emptyCells): metadata",
+      readers: { addedFields: 1, emptyCells: 1 },
+    },
     "ops/repair-sources.ts": {
       why: "the rows a cancellation of an earlier release may have left an item on, by ID: a cancellation's `results/<k>/target`, its deletion's `positions` and the `target` of the events they name (metadata), and whether an item's own interval block was cleared (removed_by), its address only, never its body",
       readers: { suspects: 4 },
