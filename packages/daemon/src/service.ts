@@ -1274,7 +1274,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
 /**
  * The last residue clean-up not done, or failed, as `/health` gives it (`residue`): from which
  * tombstone, why, when, when it is tried again (none for a missing grant), and what held a wait, the
- * step whose lock wait ran out or that found no room on the disk, what is missing, and what is left. No paths, no user data.
+ * step whose lock wait ran out, that found no room on the disk or that was cut off, what is missing,
+ * and what is left. No paths, no user data.
  */
 export function residueHealth(r: ResidueReport): NonNullable<HealthBody["residue"]> {
   return {
@@ -1283,7 +1284,8 @@ export function residueHealth(r: ResidueReport): NonNullable<HealthBody["residue
     at: r.at,
     ...(r.nextAt !== null ? { next_at: r.nextAt } : {}),
     ...(r.why !== "failed" && r.holders !== undefined ? { holders: r.holders } : {}),
-    ...((r.why === "lock_timeout" || r.why === "disk_full") && r.step !== undefined
+    ...((r.why === "lock_timeout" || r.why === "disk_full" || r.why === "rewrite_cut_off") &&
+    r.step !== undefined
       ? { step: r.step }
       : {}),
     ...(r.why !== "failed" && r.missing !== undefined ? { missing: r.missing } : {}),
