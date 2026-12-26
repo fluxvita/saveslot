@@ -40,6 +40,7 @@ type RecordField =
 
 - **`match`**: exactly one `date` field, whose `from` is `input` or `today`; fields whose `from` is `const` can be added (such as the row of one habit on that day). When no row meets it, a row is added; when one does, that row is changed.
 - **`match` is not a unique constraint.** Only writes from the page look at it; Agents and connectors do not know it, so a day can have several rows. At most 5 are listed and the person picks the one to change; when there are more, the block says so.
+- **`default` is used for a new row only**: for an existing row, the values it has are shown.
 - **Changing an existing row writes only the fields the person changed**; the fields of `match`, `const`, `today` and `now` are not written.
 - **The intent**: filling a field that was shown empty is an `update`; changing an existing value follows `on_change`. Whether it is empty goes by the version the person saw. When both occur, they are two ops of one request with the same `ver`.
 - **A Spec has at most 8 action blocks**; more is `out_of_bounds`.
@@ -89,7 +90,7 @@ The server, in one write transaction ([`../02-architecture.md`](../02-architectu
 - **The page makes the idempotency key when the control becomes usable**, and a new one only after a definite result. The key given to the kernel is computed by the server from the principal, the Artifact, the block and the page's key. When no answer came, the page locks the input and retries with the same key; after 24 hours it no longer retries with it.
 - **The source**: the head event records the Artifact and the revision. Values the person filled in, picked or cleared are recorded as given by them; `const`, `today`, `now` and a default date not touched, as preset ([`../09-event-format.md`](../09-event-format.md)).
 
-**A request that is itself wrong** is `invalid_argument`, and nothing is written: `values` has a field that is not `input`, or a field of `match`; `row` is given without `match`, or not given with it; a date that has to be sent is missing; an existing row is changed with no field changed, or without `was_empty`.
+**A request that is itself wrong** is `invalid_argument`, and nothing is written: `values` has a field that is not `input`, or a field of `match`; `row` is given without `match`, or not given with it; a date that has to be sent is missing; a date that comes from `today` has `touched: true`; an existing row is changed with no field changed, or without `was_empty`.
 
 **A refusal** writes no data. It is `action_refused`, with a `reason` and the view now, taken for the date of the request; whoever may not see the block gets no view:
 
@@ -97,7 +98,7 @@ The server, in one write transaction ([`../02-architecture.md`](../02-architectu
 |---|---|---|
 | `changed` | The block's content differs from what the person saw | Shows the new content, to be enabled again; what was filled in stays |
 | `not_enabled` | Not enabled, disabled since, or enabled before a restore from a backup | Shows "Enable" |
-| `unavailable` | Since the page was opened, a table or field no longer passes the checks of section 1, or the slot was frozen | Says why; what was filled in stays |
+| `unavailable` | Since the page was opened, a table or field no longer passes the checks of section 1, or the referenced slot was removed (one deleted whole is answered the same way, [`04-lifecycle.md`](04-lifecycle.md) §2) | Says why; what was filled in stays |
 | `date_passed` | A default date not touched is no longer today | Asks which day to write to; what was filled in stays |
 | `future_date` | The date of `match` is in the future | Marks the date |
 | `row_appeared` | The person saw no row and there is one now | Shows that row; what was filled in stays |
@@ -110,7 +111,7 @@ A value that breaks a rule of its field is `validation_failed`, as with `write`,
 **The records of actions** are in the application-layer storage (`artifact_actions`) and commit in the same transaction as the data. A record has: the Artifact, the block, the principal, the operation number, the restore count, the IDs of the table and the row, the instant, the result code of each field, item IDs, what became of an undo, and keyed hashes of the idempotency key and of the request's content. It also says whether a row was added or changed. **It has no value.**
 
 - The latest 20 are kept for each person and block; those within the idempotency window (25 hours) are not dropped for that limit. After the window, the hashes of the key and of the request are deleted.
-- They go with the Artifact when it is deleted, and with the slot when it is removed or deleted whole. A privacy deletion of single data does not clear them: the row ID, operation number, instant and block ID stay until the record is pushed out, and the deletion preview lists this under what will not be deleted.
+- The records and what was enabled go with the Artifact when it is deleted, and with the slot when it is removed or deleted whole. A privacy deletion of single data does not clear them: the row ID, operation number, instant and block ID stay until the record is pushed out, and the deletion preview lists this under what will not be deleted.
 - After a restore from a backup, records with another restore count cannot be undone, but those within the window still answer for their keys: the kernel's keys are restored with the log and do not look at the restore count, so if they were not recognized here, every retry with the same key would fail although the data had been written.
 
 **Each block lists the latest 3 the person wrote themselves**, also after a reload. The values are read from the rows, not from the records. The state follows from the record, the state of its item now and the history of the row:
@@ -159,8 +160,9 @@ All on `/web` only ([`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sess
 ```ts
 interface RecordView {
   block: BlockId;
-  state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only: no permission to write; unavailable: a table or field is gone, or the slot is frozen
-  unavailable_reason?: "schema" | "frozen";   // only when unavailable
+  state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only: no permission to write; unavailable: a check of section 1 fails now, or the referenced slot was removed
+  /** Only when unavailable. Apart from source_removed, the reasons of section 1, with the field when one is concerned. */
+  unavailable?: { reason: "source_removed" | "table" | "field" | "value" | "required" | "match"; field?: FieldName };
   enabled_before?: true;               // when needs_enable: it was enabled, and the content changed since
   hash?: string;                       // absent when unavailable
   table: { name: string; label?: Record<string, UntrustedText> };
@@ -193,7 +195,8 @@ interface ActionEntry {
 
 interface ActionRunParams {
   hash: string;
-  /** Every date field with a default, and the date field of match wherever it comes from, has to be here, touched or not; they are not in values. */
+  /** The date field of match, wherever it comes from, is always here; for a new row, so is every date field with a default. Touched or not, and not in values.
+   *  When an existing row is changed, date fields other than that of match go into values like any field. For one that comes from today, touched can only be false. */
   dates?: Array<{ field: FieldName; value: DateStr; touched: boolean }>;
   row?: { row: RowId; ver: Ver } | null;   // required with match; null: the person saw no row
   values: Array<{ field: FieldName; value: unknown; was_empty?: boolean }>;   // was_empty is required when an existing row is changed

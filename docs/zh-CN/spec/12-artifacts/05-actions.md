@@ -40,6 +40,7 @@ type RecordField =
 
 - **`match`**：恰好一个 `date` 字段，它的 `from` 是 `input` 或 `today`；可以再加 `from` 为 `const` 的字段（如某一种习惯的当天那一行）。符合的行没有就新增，有就改那一行。
 - **`match` 不是唯一约束。** 只有页面上的写入看它，Agent 与连接器不知道它，所以同一天可能有几行：至多列出 5 行，由人选一行改，超过的写明还有更多。
+- **`default` 只在新增时用**：改已有的行，显示的是那一行现有的值。
 - **改已有的行，只写人改过的字段**；`match` 的字段、`const`、`today`、`now` 都不写。
 - **意图**：显示时是空的字段填上值，是 `update`；已有值的再改，照 `on_change`。空不空按人所见的那一版算。两种都有时拆成同一请求的两个 op，带同一个 `ver`。
 - **一个 Spec 至多 8 个操作区块**，超过报 `out_of_bounds`。
@@ -89,7 +90,7 @@ type RecordField =
 - **幂等键由页面在可以点的时候生成**，拿到确定的结果才换新的。交给内核的键由服务端从主体、Artifact、区块与页面的键算出。应答没收到时用同一个键重试，页面锁住输入；过了 24 小时不再用它重试。
 - **来源**：事件头记下 Artifact 与修订。人填的、选的、清空的值记为本人给的，`const`、`today`、`now` 与没动过的默认日期记为预设（[`../09-event-format.md`](../09-event-format.md)）。
 
-**请求本身不对的**，报 `invalid_argument`，不写：`values` 里有不是 `input` 的字段或 `match` 的字段；没有 `match` 却带了 `row`，或有 `match` 而没带；该带的日期没带；改已有的行，却一个字段都没改，或缺 `was_empty`。
+**请求本身不对的**，报 `invalid_argument`，不写：`values` 里有不是 `input` 的字段或 `match` 的字段；没有 `match` 却带了 `row`，或有 `match` 而没带；该带的日期没带；取自 `today` 的日期带了 `touched: true`；改已有的行，却一个字段都没改，或缺 `was_empty`。
 
 **拒绝**都不写任何数据，报 `action_refused`，附 `reason` 与此刻的视图，按请求的那个日期取；没有权限看这个区块的，不带视图：
 
@@ -97,7 +98,7 @@ type RecordField =
 |---|---|---|
 | `changed` | 区块的内容与人看到的不同 | 显示新内容，要重新启用；填的值留着 |
 | `not_enabled` | 没有启用、已停用，或启用之后恢复过备份 | 显示启用 |
-| `unavailable` | 打开页面之后，表或字段变得不合第 1 节的检查，或 slot 冻结了 | 写明原因，填的值留着 |
+| `unavailable` | 打开页面之后，表或字段变得不合第 1 节的检查，或引用的 slot 已移除（整个删除的也这样答，[`04-lifecycle.md`](04-lifecycle.md) §2） | 写明原因，填的值留着 |
 | `date_passed` | 没动过的默认日期已不是今天 | 问人写到哪一天，填的值留着 |
 | `future_date` | `match` 的日期在未来 | 标在日期上 |
 | `row_appeared` | 人看到没有行，此刻有了 | 显示那一行，填的值留着 |
@@ -110,7 +111,7 @@ type RecordField =
 **操作记录**存在应用层存储里（`artifact_actions`），与数据在同一个事务里提交。它记：Artifact、区块、主体、操作号、恢复次数、表与行的 ID、时刻、每个字段的结果码、事项 ID、撤销的情况，以及幂等键与请求内容的带密钥哈希。它也记是新增还是改动。**不记任何值。**
 
 - 每人每区块保留最近 20 条；幂等窗口（25 小时）内的不因这个上限删。过了窗口，键与请求的哈希删掉。
-- 随 Artifact 删除、slot 移除或整个删除一起清掉。单条的隐私删除不清它：行 ID、操作号、时刻与区块 ID 会留到被挤出为止，删除预览的「不会删除」列出这一条。
+- 操作记录与启用都随 Artifact 删除、slot 移除或整个删除一起清掉。单条的隐私删除不清它：行 ID、操作号、时刻与区块 ID 会留到被挤出为止，删除预览的「不会删除」列出这一条。
 - 恢复备份之后，恢复次数不同的记录不能撤销，但窗口内的照样参加查重：内核的键随日志一起恢复，不看恢复次数，这里若不认，同一个键每次重试都会失败，而数据其实已经写过。
 
 **每个区块列出本人最近写的 3 条**，刷新后仍在。值按行现读，不来自操作记录。状态由操作记录、事项此刻的状态与这一行的历史得出：
@@ -159,8 +160,9 @@ type RecordField =
 ```ts
 interface RecordView {
   block: BlockId;
-  state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only：没有写权限；unavailable：表或字段不在了，或 slot 冻结
-  unavailable_reason?: "schema" | "frozen";   // unavailable 时才有
+  state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only：没有写权限；unavailable：第 1 节的检查此刻不过，或引用的 slot 已移除
+  /** unavailable 时才有。除 source_removed 外同第 1 节的 reason；与某个字段有关的带上它。 */
+  unavailable?: { reason: "source_removed" | "table" | "field" | "value" | "required" | "match"; field?: FieldName };
   enabled_before?: true;               // needs_enable 时：启用过，之后内容变了
   hash?: string;                       // unavailable 时没有
   table: { name: string; label?: Record<string, UntrustedText> };
@@ -193,7 +195,8 @@ interface ActionEntry {
 
 interface ActionRunParams {
   hash: string;
-  /** 带默认值的日期字段，以及 match 的日期字段（不论从哪来），都必须在这里，动没动过都带；不放进 values。 */
+  /** match 的日期字段（不论从哪来）总要在这里；新增时，带默认值的日期字段也都要在这里。动没动过都带，不放进 values。
+   *  改已有的行时，match 之外的日期字段照普通字段放进 values。取自 today 的，touched 只能是 false。 */
   dates?: Array<{ field: FieldName; value: DateStr; touched: boolean }>;
   row?: { row: RowId; ver: Ver } | null;   // 有 match 时必填；null：人看到的是没有行
   values: Array<{ field: FieldName; value: unknown; was_empty?: boolean }>;   // 改已有的行时必须带 was_empty
