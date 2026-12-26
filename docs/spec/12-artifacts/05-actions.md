@@ -126,7 +126,7 @@ A value that breaks a rule of its field is `validation_failed`, as with `write`,
 | Undone | What was written is undone, here or elsewhere, and was not brought back since |
 | Changed since | None of the fields written is still in effect; for a new row, the row was written again later; also when an undo was itself reverted elsewhere. Links to the history |
 
-**Comparing `ver` alone is not enough**: it also changes when other fields change, while what was written here is still in effect. So the state goes by which operation each field's present value comes from, in the history of the row.
+**Comparing `ver` alone is not enough**: it also changes when other fields change, while what was written here is still in effect. So the state goes by which operation each field's present value comes from, in the history of the row. For a state table it is whether any part of the interval written here still comes from it: when it was written up to a certain day, the present value comes from another operation after that day, though nobody changed it.
 
 **Whether it can be undone is given apart**, not inferred from the state. Only one that is written may be, and not in these cases, with the reason shown:
 
@@ -258,13 +258,16 @@ interface WorklistBlock extends Omit<BlockBase, "note"> {
 type WorklistAction = { name: string } & (   // unique in the block, written like a block ID; not shown
   | { kind: "set"; field: FieldName; to: Value }          // written in one click
   | { kind: "set"; field: FieldName; choose: true }       // the person picks one of the field's values
-  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 to 6 fields; on_change is correct by default
+  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 to 6 fields; the default of on_change is below
 ```
 
 - **The rows are read from the table, not taken from a query of the Spec.** A query could put another row's ID beside a row, and what the person clicks would not be what is changed. The price is that it can only filter and order one table; totals and charts cannot be changed.
-- **A row of a state table is an entity**, with the values in effect now; the write carries no interval and follows the rules of `write` for that.
+- **A row of a state table is an entity**, with the values in effect now. An entity none of whose fields used here has a value now (a stretch was revoked, or it has not begun) is not listed, and a run on it answers `row_gone`.
+- **A write to a state table carries no interval** and follows the rules of `write` ([`../04-contract.md`](../04-contract.md) section 5): `update` holds from now until the next change already recorded; `correct` changes the whole stretch that contains now, from its start. So a control has to say how far it reaches, and for this the view gives the start and end of the present stretch of each field an action changes.
+- **The default of `on_change`** is `update` for a state table and `correct` for the others. With `correct` as the default there, changing a target set three months ago from A to B would turn the past three months into B as well.
 - **`set` is for `enum` and `boolean` fields only**, and its intent is always `update`.
 - **`edit`** writes only the fields the person changed, with the intent as in section 1: filling a field shown empty is an `update`, an existing value follows `on_change`.
+- **A field of `entity_key` cannot be changed**: that would change which one the row is.
 - **The text of a control is put together by the components from the view**, such as "Set status to done", not written by an Agent. Enum values have no display names and are shown as they are.
 - **When it is not enabled, or the person may not write, the list is shown all the same**, without the actions.
 
@@ -273,7 +276,7 @@ type WorklistAction = { name: string } & (   // unique in the block, written lik
 | `reason` | When |
 |---|---|
 | `table` | The table does not exist, or is a derived table or an external read-only one |
-| `field` | A field used does not exist; an action changes a source key field or a `ref` field |
+| `field` | A field used does not exist; an action changes a source key field, a `ref` field or a field of `entity_key` |
 | `value` | The value of `to` is not one of the field's |
 | `where` | The field, comparison and value of a condition do not fit |
 | `show` | `show` has neither a required `text` or `date` field nor a field of `entity_key`: one cannot tell which row it is |
@@ -281,15 +284,22 @@ type WorklistAction = { name: string } & (   // unique in the block, written lik
 
 **Running** (section 3):
 
-- The page sends the hash seen, the name of the action, the target row and its `ver`; the value picked where the person chooses, and the fields changed for `edit`. There are no dates to send.
+- The page sends the hash seen, the name of the action, the target row and its `ver`; the value picked where the person chooses, and the fields changed for `edit`. There are no dates to send; for a state table, the start of the stretch shown goes with each field to change.
 - What step 4 checks is that the target row still meets `where`; otherwise `row_gone`. The order and `limit` are not checked: other rows coming and going do not affect this one.
-- The refusals are `changed`, `not_enabled`, `unavailable` and `row_gone` only.
+- **When the stretch has changed**: in a state table a value also changes as time passes, while `ver` does not. "done from the 20th" was recorded earlier, the page was opened on the 19th and shows todo, and the person clicks on the 20th: the write would land on another stretch. So when the present stretch of a field to change starts elsewhere than the page sent, the run is refused as `span_changed`, with the new view; what was filled in stays.
+- The refusals are `changed`, `not_enabled`, `unavailable`, `row_gone` and `span_changed` only.
 - **A request that is itself wrong** also covers: no action of that name; a value that has to be sent is missing, or one the action does not take is there; the value picked is not one of the field's; `edit` with no field changed.
 - **The source**: the target value of `set` and the values changed by `edit` are recorded as given by the person, also when `to` was set by the Agent: clicking it is deciding on that value.
 
-**After a write**, the row stays where it is, even when it no longer meets `where`, with only undo beside it, and goes at the next refresh. If it went at once, a second click would land on another row.
+**After a write**, the row stays where it is, even when it no longer meets `where`, with only undo beside it. An automatic refresh does not take it away (this very write sets one off); it goes when the person refreshes or opens the page again. If it went at once, a second click would land on another row.
 
-**Reading the list scans a table**, so unlike `record` it counts towards the time budget of an evaluation ([`03-evaluation.md`](03-evaluation.md) §4); a block that runs out of it is `unavailable` (`timeout`), and the others are not affected.
+- Its undo uses the record in the result of the run, not the latest 3: after clicking several rows, 3 are not enough.
+- **The view in the result is read after the write has committed**, and is left out when reading it times out; what was written is not reported as failed for that.
+- **A wrong click is undone, not clicked back.** In a state table kept by day, changing the same field a second time on one day erases that day's change and needs confirmation; the page shows it as waiting for confirmation, and says this.
+
+**Reading the list scans a table**, so unlike `record` it counts towards the time budget of an evaluation ([`03-evaluation.md`](03-evaluation.md) §4); a block that runs out of it is `unavailable` (`timeout`), and the others are not affected. This is for the moment only: it stays enabled, and a run on a row already shown goes ahead, since it checks that row alone.
+
+**It also counts towards the size limit of the whole response** (4 MiB). Beyond it fewer rows are given, with `more_rows`; a single value is never cut: a cut value used to fill in the form would shorten the original on saving.
 
 ```ts
 interface WorklistView {
@@ -308,9 +318,11 @@ interface WorklistView {
   show: FieldName[];
   where: WorklistBlock["where"];
   order: WorklistBlock["order"];
+  limit: number;
   actions: WorklistAction[];
   timezone: string;
-  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values }>;   // entity for a state table, row for the others; values has every field in fields
+  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values;
+                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // entity and spans for a state table, row for the others; values has every field in fields, spans the present stretch of the fields an action changes
   more_rows?: true;
   recent: ActionEntry[];
 }
@@ -319,6 +331,7 @@ interface WorklistRunParams {
   hash: string;
   action: string;                      // WorklistAction.name
   target: { row?: RowId; entity?: EntityId; ver: Ver };   // only one of row and entity
+  spans?: Record<FieldName, { from?: string }>;   // required for a state table: for each field to change, the start of the stretch shown, as in the view
   value?: Value;                       // required with choose, not accepted otherwise
   values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // required with edit, not accepted otherwise
 }

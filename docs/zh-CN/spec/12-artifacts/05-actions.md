@@ -126,7 +126,7 @@ type RecordField =
 | 已撤销 | 这次写的已撤销，在这里或在别处，此后没有恢复 |
 | 之后又改过 | 这次写的字段已没有一个仍生效；新增的，那一行后来又写过；撤销之后又在别处恢复的也算。链到历史 |
 
-**只比 `ver` 不够**：别的字段被改过，`ver` 也会变，而这次写的仍然生效。所以按这一行历史里每个字段现在的值出自哪次操作来定。
+**只比 `ver` 不够**：别的字段被改过，`ver` 也会变，而这次写的仍然生效。所以按这一行历史里每个字段现在的值出自哪次操作来定。状态类表看的是这次写下的区间里，还有没有仍由它给出的部分：只写到某一天为止的，过了那一天，现在的值出自别的操作，但没有人改过它。
 
 **能不能撤销另有一项**，不从状态推断。只有已写入的可能可以，其中下面几种不行，写明原因：
 
@@ -258,13 +258,16 @@ interface WorklistBlock extends Omit<BlockBase, "note"> {
 type WorklistAction = { name: string } & (   // 区块内唯一，写法同区块 ID；不显示
   | { kind: "set"; field: FieldName; to: Value }          // 一点即写
   | { kind: "set"; field: FieldName; choose: true }       // 由人从取值里选
-  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 到 6 个字段；on_change 默认 correct
+  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 到 6 个字段；on_change 的默认值见下
 ```
 
 - **行按表读，不取自 Spec 的查询。** 取自查询的话，一行里可以拼上另一行的 ID，人点的与改的就不是同一行。代价是只能是一张表上的筛选与排序，汇总与图表上不能改。
-- **状态类表的一行是一个实体**，取此刻生效的值；写入不带区间，照 `write` 对不带区间的规则。
+- **状态类表的一行是一个实体**，取此刻生效的值。用到的字段此刻都没有值的实体（撤销了一段，或还没开始）不列，执行时按 `row_gone` 答。
+- **写状态类表不带区间**，照 `write` 的规则（[`../04-contract.md`](../04-contract.md) 第 5 节）：`update` 从现在起，到已记录的下一次变化为止；`correct` 改的是包含现在的那一整段，从那一段的起点算起。所以控件要说出管到哪里，视图为此给出操作用到的每个字段此刻那一段的起止。
+- **`on_change` 的默认值**：状态类表是 `update`，别的是 `correct`。状态类表上默认成 `correct` 的话，把三个月前定的目标从 A 改成 B，过去三个月也会一起变成 B。
 - **`set` 只用于 `enum` 与 `boolean` 字段**，意图一律是 `update`。
 - **`edit`** 只写人改过的字段，意图照第 1 节的规则：显示时是空的填上值是 `update`，已有值的照 `on_change`。
+- **`entity_key` 的字段不能改**：改它等于改这一行是谁。
 - **控件的文字由组件照视图拼**，如「状态改为 done」，不由 Agent 写。枚举值没有展示名，照原值显示。
 - **没启用、或没有写权限的，清单照样显示**，只是没有操作。
 
@@ -273,7 +276,7 @@ type WorklistAction = { name: string } & (   // 区块内唯一，写法同区�
 | `reason` | 什么时候 |
 |---|---|
 | `table` | 表不存在，是派生表或外部只读表 |
-| `field` | 用到的字段不存在；操作要改的是来源键字段或 `ref` 字段 |
+| `field` | 用到的字段不存在；操作要改的是来源键字段、`ref` 字段或 `entity_key` 的字段 |
 | `value` | `to` 的值不合字段的取值 |
 | `where` | 条件的字段、比较符与值对不上 |
 | `show` | `show` 里既没有必填的 `text` 或 `date` 字段，也没有 `entity_key` 的字段：认不出是哪一行 |
@@ -281,15 +284,22 @@ type WorklistAction = { name: string } & (   // 区块内唯一，写法同区�
 
 **执行**（第 3 节）时：
 
-- 页面带回所见的哈希、操作的名字、目标行与它的 `ver`；由人选的带选中的值，`edit` 带改过的字段。没有日期要带。
+- 页面带回所见的哈希、操作的名字、目标行与它的 `ver`；由人选的带选中的值，`edit` 带改过的字段。没有日期要带；状态类表上，另带要改的每个字段显示时那一段的起点。
 - 第 4 步核对的是：目标行仍符合 `where`，不符合的报 `row_gone`。排序与 `limit` 不核对，别的行增减不影响这一行。
-- 拒绝只有 `changed`、`not_enabled`、`unavailable`、`row_gone` 四种。
+- **段变了**：状态类表上，时间过去也会让值变，而 `ver` 不变。早先记下「从 20 日起 done」，页面在 19 日打开，显示 todo，人 20 日才点，写下的就落在另一段上。所以要改的字段此刻所在的段，起点与页面带回的不同就拒绝，报 `span_changed`，给回新视图，填的值留着。
+- 拒绝只有 `changed`、`not_enabled`、`unavailable`、`row_gone`、`span_changed` 五种。
 - **请求不对的**，另有：操作的名字不存在；该带的值没带，或带了这种操作不收的；选的值不在字段的取值里；`edit` 一个字段都没改。
 - **来源**：`set` 的目标值与 `edit` 改的值都记为本人给的，`to` 是 Agent 配的也一样：点它就是为了定下这个值。
 
-**写完之后**，那一行即使不再符合 `where`，也留在原位，只给撤销，下次刷新才移走。立刻消失的话，第二下会点到别的行。
+**写完之后**，那一行即使不再符合 `where`，也留在原位，只给撤销。自动刷新不移走它（这次写入自己就会触发一次），人主动刷新或重新打开才移走。立刻消失的话，第二下会点到别的行。
 
-**读清单要扫表**，所以与 `record` 不同，它计入一次求值的时间预算（[`03-evaluation.md`](03-evaluation.md) §4），超时的区块是 `unavailable`（`timeout`），不影响别的区块。
+- 它的撤销用执行结果里的那条记录，不靠「最近 3 条」：连点几行时，3 条装不下。
+- **结果里的视图在写入提交之后读**，读超时就不带；已经写成的，不因此报失败。
+- **点错了用撤销，不要再点回来。** 状态类表按日记的，同一天第二次改同一个字段会抹掉当天的那次变化，要确认；页面照「等待确认」显示，并这样提示。
+
+**读清单要扫表**，所以与 `record` 不同，它计入一次求值的时间预算（[`03-evaluation.md`](03-evaluation.md) §4），超时的区块是 `unavailable`（`timeout`），不影响别的区块。这是一时的：启用状态不变，对已显示的行执行也照常，因为执行只核对那一行。
+
+**也计入整个响应的大小上限**（4 MiB）。超出时少给行，标 `more_rows`；单个值从不截断：截过的值拿去预填，一保存就把原文盖短了。
 
 ```ts
 interface WorklistView {
@@ -308,9 +318,11 @@ interface WorklistView {
   show: FieldName[];
   where: WorklistBlock["where"];
   order: WorklistBlock["order"];
+  limit: number;
   actions: WorklistAction[];
   timezone: string;
-  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values }>;   // 状态类表给 entity，别的给 row；values 含 fields 里的全部字段
+  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values;
+                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // 状态类表给 entity 与 spans，别的给 row；values 含 fields 里的全部字段，spans 是操作要改的字段此刻那一段
   more_rows?: true;
   recent: ActionEntry[];
 }
@@ -319,6 +331,7 @@ interface WorklistRunParams {
   hash: string;
   action: string;                      // WorklistAction.name
   target: { row?: RowId; entity?: EntityId; ver: Ver };   // row 与 entity 只给一个
+  spans?: Record<FieldName, { from?: string }>;   // 状态类表必填：要改的每个字段，显示时那一段的起点，照视图里的带回
   value?: Value;                       // choose 时必填，别的不收
   values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // edit 时必填，别的不收
 }
