@@ -1,5 +1,5 @@
 ---
-"@fluxvita/saveslot-ui": minor
+"@fluxvita/saveslot-ui": patch
 "@fluxvita/saveslot": patch
 ---
 
