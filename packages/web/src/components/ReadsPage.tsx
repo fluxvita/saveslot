@@ -4,6 +4,7 @@
 
 import type { Connection, ReadRecord, ReadsListResult } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useState } from "react";
+import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import type { WebClient } from "../client.ts";
 import { everyPage } from "../cursor-list.ts";
 import { useCursorList } from "../hooks/useCursorList.ts";
@@ -24,8 +25,10 @@ export function ReadRow({
   const rows = read.rows ?? [];
   const total = read.rows_total ?? rows.length;
   const kind = s.readsActorKind[read.actor.kind];
-  // A table comes with its slot's name.
-  const where = read.table ?? read.slot;
+  // A table comes with its slot's name; one dropped since, with the last name it had.
+  const named = (table: string, dropped: string | undefined) =>
+    dropped === undefined ? table : `${table} (${s.readsDropped})`;
+  const where = read.table !== undefined ? named(read.table, read.dropped_table) : read.slot;
   return (
     <div className="wv-pending-row">
       <div className="wv-pending-row-main">
@@ -48,7 +51,9 @@ export function ReadRow({
           )}
           {read.fetched_rows !== undefined && <span>{s.readsFetched(read.fetched_rows)}</span>}
           {(read.coarse ?? []).map((c) => (
-            <span key={c.table}>{s.readsWholeTable(c.table, c.pos)}</span>
+            <span key={c.dropped_table ?? c.table}>
+              {s.readsWholeTable(named(c.table, c.dropped_table), c.pos)}
+            </span>
           ))}
           {read.origin !== undefined && (
             <span>
@@ -68,10 +73,11 @@ export function ReadRow({
             <ul>
               {rows.map((r) => (
                 <li
-                  key={`${r.target.table}/${formatTargetLabel(r.target, locale)}/${r.seq}`}
+                  key={`${r.dropped_table ?? r.target.table}/${formatTargetLabel(r.target, locale)}/${r.seq}`}
                   className="wv-mono-sub num"
                 >
-                  {r.target.table} · {formatTargetLabel(r.target, locale)} · {s.readsVersion(r.seq)}
+                  {named(r.target.table, r.dropped_table)} · {formatTargetLabel(r.target, locale)} ·{" "}
+                  {s.readsVersion(r.seq)}
                 </li>
               ))}
               {total > rows.length && <li>{s.readsMoreRows(total - rows.length)}</li>}
@@ -96,8 +102,11 @@ export function ReadsPage({
   const [connection, setConnection] = useState("");
   const [connections, setConnections] = useState<readonly Connection[]>([]);
   const [missing, setMissing] = useState(false);
+  const [slot, setSlot] = useState("");
+  const [slots, setSlots] = useState<readonly BrowsingCatalogSlot[]>([]);
+  const [slotsMissing, setSlotsMissing] = useState(false);
 
-  // What the filter offers: every connection. Without them the list still works.
+  // What the filters offer: every connection, every slot. Without them the list still works.
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -111,10 +120,17 @@ export function ReadsPage({
         }),
       (page) => !signal.aborted && setConnections((had) => [...had, ...page.connections]),
     ).catch(() => !signal.aborted && setMissing(true));
+    everyPage(
+      (cursor) =>
+        client.listSlots({ limit: 200, ...(cursor !== undefined ? { cursor } : {}), signal }),
+      (page) => !signal.aborted && setSlots((had) => [...had, ...page.slots]),
+    ).catch(() => !signal.aborted && setSlotsMissing(true));
     return () => {
       controller.abort();
       setConnections([]);
       setMissing(false);
+      setSlots([]);
+      setSlotsMissing(false);
     };
   }, [client]);
 
@@ -122,14 +138,15 @@ export function ReadsPage({
     (cursor: string | undefined, signal: AbortSignal) =>
       client.listReads({
         ...(connection !== "" ? { connection } : {}),
+        ...(slot !== "" ? { slot } : {}),
         limit: 50,
         ...(cursor !== undefined ? { cursor } : {}),
         signal,
       }),
-    [client, connection],
+    [client, connection, slot],
   );
   const list = useCursorList<ReadsListResult>({
-    scope: connection,
+    scope: JSON.stringify([connection, slot]),
     read,
     onUnauthorized,
   });
@@ -179,7 +196,25 @@ export function ReadsPage({
             {missing && <option disabled>{s.readsConnectionsMissing}</option>}
           </select>
         </label>
+        <label className="wv-field wv-pending-filter-field">
+          <span>{s.pendingSlotFilterLabel}</span>
+          <select className="wv-select" value={slot} onChange={(e) => setSlot(e.target.value)}>
+            <option value="">{s.allSlots}</option>
+            {slots.map((sl) => (
+              <option key={sl.slot_id} value={sl.slot}>
+                {sl.slot}
+              </option>
+            ))}
+            {slotsMissing && <option disabled>{s.readsSlotsMissing}</option>}
+          </select>
+        </label>
       </div>
+
+      {slot !== "" && (
+        <div className="wv-banner wv-banner-neutral" role="note">
+          <span>{s.readsSlotNotice}</span>
+        </div>
+      )}
 
       <CursorListBody
         list={list}

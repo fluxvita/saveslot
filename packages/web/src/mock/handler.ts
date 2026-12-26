@@ -1172,7 +1172,11 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const reads = MOCK_READS.filter(
       (r) =>
         (connection === null || r.actor.id === connection || r.actor.name === connection) &&
-        (slot === null || r.slot === slot),
+        (slot === null ||
+          r.slot === slot ||
+          [...(r.rows ?? []).map((x) => x.target.table), ...(r.coarse ?? []).map((x) => x.table)]
+            // As `reads.list` has it: a read of several slots is in the list of each.
+            .some((table) => table.startsWith(`${slot}.`))),
     );
     const body = { reads, total: reads.length, covered_since: "2026-10-01T08:00:00.000Z" };
     return { status: 200, body };

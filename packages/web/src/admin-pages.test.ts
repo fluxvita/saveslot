@@ -63,6 +63,12 @@ describe("a read", () => {
     expect(row(4)).toContain("Revoked");
     expect(row(4)).toContain("Connection self-check");
   });
+
+  it("marks a table dropped since, and only that one", () => {
+    expect(row(5)).toContain("health.sleep (dropped)");
+    expect(row(5)).not.toContain("ledger.expenses (dropped)");
+    expect(row(5, "zh-CN")).toContain("health.sleep (已移除)");
+  });
 });
 
 describe("a connection", () => {
