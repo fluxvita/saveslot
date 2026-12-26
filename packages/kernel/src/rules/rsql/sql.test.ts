@@ -1674,7 +1674,7 @@ describe("the whole refused list at once, and the same for every spelling and pl
       if (r.error.code === "sql_rejected") expect(SQL_REASONS).toContain(r.error.reason);
       const line = "line" in r.error ? r.error.line : undefined;
       if (line !== undefined) expect(Number.isInteger(line) && line >= 1).toBe(true);
-      expect(r.error.message).not.toMatch(/not compiled yet/);
+      expect(r.error.message).not.toMatch(/in a derived rule|not implemented/);
     }
   });
 });

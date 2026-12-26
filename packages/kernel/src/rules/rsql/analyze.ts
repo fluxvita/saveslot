@@ -2036,7 +2036,7 @@ export function analyze(stmt: RuleStatement, input: AnalyzeInput): Analysis {
   if (stmt.having !== undefined) a.grouped(stmt.having, keys, "HAVING");
 
   const dependsOn = a.dependsOn();
-  if (dependsOn.length === 0) notYet(stmt.from.loc, "a rule that reads no field of its table");
+  if (dependsOn.length === 0) notYet(stmt.from.loc, "reading no field of its table");
 
   // Time dependency (06 «Time dependence», 11 «Time»): now > bucketed > none. Bucketed: a group key is a
   // date field, saveslot_date(<field>), or date_trunc(<unit>, …) of one of these.

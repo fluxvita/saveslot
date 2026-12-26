@@ -295,6 +295,30 @@ describe("a derived table added on a slot with data", () => {
   );
 });
 
+describe("a derived rule of a form not compiled yet", () => {
+  const joined = {
+    ...whole,
+    rule: {
+      sql: "SELECT sum(runs.km) AS total FROM runs JOIN plans ON plans.row_id = runs.row_id",
+      time_dependency: "none",
+    },
+  };
+  it(
+    "is refused in one sentence, on a new slot and on a change",
+    async () => {
+      await expect(
+        schemaDraft(s.store, ctx("schema"), {
+          document: { ...adding(RUNS, PLANS, joined), slot: "other", base_version: null },
+        }),
+      ).rejects.toThrow(/^JOIN in a derived rule is not implemented$/);
+      await expect(
+        schemaDraft(s.store, ctx("schema"), { document: adding(joined) }),
+      ).rejects.toThrow(/^JOIN in a derived rule is not in this version$/);
+    },
+    T,
+  );
+});
+
 describe("a derived table reading a base table the same draft adds", () => {
   // The new base table has no rows, and its physical table is made only when the switch applies:
   // the fill reads it empty (06-derived «How they are filled at a schema switch»).

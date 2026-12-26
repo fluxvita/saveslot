@@ -506,7 +506,7 @@ export const TEXTS = {
   oneOf: s("one of"),
   refersTo: s("refers to"),
   fromProvider: s("from its provider"),
-  providerRows: (n: number) => s(`about ${n} rows`),
+  providerRows: (n: number) => s(`about ${n} ${n === 1 ? "row" : "rows"}`),
   providerUnavailable: s("from its provider; its rows and time span cannot be told now"),
   asItSaysNow: s("(as it says now)"),
   decimals: s("dp"),

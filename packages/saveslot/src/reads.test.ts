@@ -139,7 +139,7 @@ describe("saveslot record read", () => {
     const r = await saveslot("record", "read", "food.meals", "--where", "cost>60CNY");
     expect(r.code).toBe(0);
     const lines = r.out.trim().split("\n");
-    expect(lines[0]).toBe("food.meals · food schema v1 · 1 rows");
+    expect(lines[0]).toBe("food.meals · food schema v1 · 1 row");
     expect(lines[1]).toContain("「2026-11-10T19:02:00+08:00[Asia/Shanghai]」");
     expect(lines[1]).toContain("cost 80 「CNY」");
   });

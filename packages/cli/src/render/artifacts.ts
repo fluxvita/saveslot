@@ -32,7 +32,7 @@ import {
   time,
   untrusted,
 } from "./text.ts";
-import { actorOf, arr, count, idOf, isObj, obj, type R, str } from "./values.ts";
+import { actorOf, arr, count, idOf, isObj, obj, type R, rowCount, str } from "./values.ts";
 
 const HEALTH: ReadonlySet<string> = new Set(ARTIFACT_HEALTH);
 const SHAPES: ReadonlySet<string> = new Set(BLOCK_SHAPES);
@@ -135,7 +135,7 @@ function evaluationLines(x: unknown): Line[] {
     out.push(t`query ${name(q)}: ${code(status, QUERY_STATUSES)}`);
     if (status === "ok") {
       const rows = arr(o["rows"]);
-      out.push(t`${num(rows.length)} rows${o["truncated"] === true ? t` (truncated)` : []}`);
+      out.push(t`${rowCount(rows.length)}${o["truncated"] === true ? t` (truncated)` : []}`);
       out.push(...arr(o["linked"]).flatMap((l) => linkedOf(l, "sql")));
       out.push(...rowsTable(o["columns"], o["rows"], o["marks_summary"]));
     } else if (status === "failed") {
