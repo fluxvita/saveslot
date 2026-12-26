@@ -1582,6 +1582,198 @@ describe("the web viewer's routes, server mode", () => {
     T,
   );
 
+  /** The web session's and the user session's requests, and an empty slot made for a test. */
+  const manager = async () => {
+    const w = await signedIn();
+    const as =
+      (headers: (method: string) => Record<string, string>) =>
+      (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { ...headers(method), "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+    const web = as((method) => ({
+      cookie: w.cookie,
+      ...(method === "GET" ? {} : { origin: VIEWER, "x-csrf-token": w.csrf }),
+    }));
+    const v1 = as(() => ({ authorization: `Bearer ${session}` }));
+    const slot = async (name: string): Promise<string> => {
+      const r = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: name,
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: `${name}_notes`,
+              kind: "base",
+              description: "one row per note",
+              time: { type: "none" },
+              fields: [{ name: "note", type: "text", description: "what was seen" }],
+            },
+          ],
+        },
+      });
+      expect(r.status).toBe(200);
+      return json(await v1("GET", "/v1/slots")).slots.find((x: { slot: string }) => x.slot === name)
+        .slot_id;
+    };
+    const issue = async (name: string, slots?: string[]) => {
+      const r = await v1("POST", "/v1/connections", { name, ...(slots ? { slots } : {}) });
+      expect(r.status).toBe(200);
+      return json(r) as { id: string; token: string };
+    };
+    const seen = async (token: string) => {
+      const r = await send(s, {
+        path: "/v1/slots",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      return r.status === 200
+        ? json(r).slots.map((x: { slot: string }) => x.slot)
+        : [r.status, json(r).error.code, json(r).error.reason];
+    };
+    /** Where the tenant's log ends: a call refused moves nothing. */
+    const last = async () => {
+      const r = await v1("GET", "/v1/log/end");
+      expect(r.status).toBe(200);
+      return json(r);
+    };
+    return { web, v1, slot, issue, seen, last };
+  };
+  const OUTSIDE = {
+    error: {
+      code: "insufficient_scope",
+      message: "a web session may not call this operation",
+      required_scope: "user_session",
+    },
+  };
+
+  it(
+    "a connection through /web: renamed, and its slot range narrowed; a wider one refused as an operation outside the set, with nothing written; an empty list as on /v1",
+    async () => {
+      const { web, v1, slot, issue, seen, last } = await manager();
+      const [a, b, c] = [await slot("paddock"), await slot("pasture"), await slot("quarry")];
+      const { id, token } = await issue("Laptop · Agent", undefined);
+      const path = `/web/connections/${id}`;
+
+      const renamed = await web("PATCH", path, { name: "Desk · Agent" });
+      expect([renamed.status, json(renamed).name]).toEqual([200, "Desk · Agent"]);
+
+      // From all slots to a list: narrower, whatever it lists.
+      const narrowed = await web("PATCH", path, { slots: [a, b] });
+      expect([
+        narrowed.status,
+        json(narrowed)
+          .slots.map((x: { slot_id: string }) => x.slot_id)
+          .sort(),
+      ]).toEqual([200, [a, b].sort()]);
+      expect((await seen(token)).sort()).toEqual(["paddock", "pasture"]);
+
+      const before = await last();
+      const every = json(await v1("GET", "/v1/slots")).slots.map(
+        (x: { slot_id: string }) => x.slot_id,
+      );
+      for (const slots of [[a, b, c], [c], [a, c], every, "all"]) {
+        const r = await web("PATCH", path, { slots });
+        expect([slots, r.status, json(r)]).toEqual([slots, 403, OUTSIDE]);
+        expect(r.headers["www-authenticate"]).toBeUndefined();
+      }
+      const empty = await web("PATCH", path, { slots: [] });
+      expect([empty.status, json(empty).error]).toEqual([
+        400,
+        expect.objectContaining({ code: "invalid_argument", reason: "empty_slots" }),
+      ]);
+      // The range as it is: no change, not refused.
+      expect((await web("PATCH", path, { slots: [b, a] })).status).toBe(200);
+      expect(await last()).toEqual(before);
+      expect((await seen(token)).sort()).toEqual(["paddock", "pasture"]);
+
+      expect((await web("PATCH", path, { slots: [a] })).status).toBe(200);
+      expect(await seen(token)).toEqual(["paddock"]);
+
+      // A list of every slot there is does not make it all: that includes the slots made later.
+      expect((await v1("PATCH", `/v1/connections/${id}`, { slots: every })).status).toBe(200);
+      const all = await web("PATCH", path, { slots: "all" });
+      expect([all.status, json(all)]).toEqual([403, OUTSIDE]);
+      // The user session is not bound by it.
+      expect((await v1("PATCH", `/v1/connections/${id}`, { slots: "all" })).status).toBe(200);
+      expect((await web("PATCH", path, { slots: "all" })).status).toBe(200);
+
+      expect((await web("POST", "/web/connections", { name: "Shed · Agent" })).status).toBe(403);
+    },
+    T,
+  );
+
+  it(
+    "a connection revoked through /web: a long poll of it that waits ends 401 at its next read, and so does its next request; revoking again answers the same",
+    async () => {
+      const { web, v1, slot, issue, seen } = await manager();
+      await slot("ridge");
+      const { id, token } = await issue("Cabin · Agent");
+      expect(await seen(token)).toContain("ridge");
+      const counted = waits.counted();
+      const waiting = send(s, {
+        path: "/v1/activity?after=end&wait_ms=20000",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      await Promise.race([
+        counted,
+        waiting.then((r) => {
+          throw new Error(`the long poll answered before it waited: ${r.status} ${r.body}`);
+        }),
+      ]);
+      const revoked = await web("DELETE", `/web/connections/${id}`);
+      expect([revoked.status, json(revoked).state]).toEqual([200, "revoked"]);
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "ridge_notes", set: { note: "fog" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const answered = await waiting;
+      expect([answered.status, json(answered).error?.reason]).toEqual([401, "revoked"]);
+      expect(await seen(token)).toEqual([401, "unauthenticated", "revoked"]);
+      const again = await web("DELETE", `/web/connections/${id}`);
+      expect([again.status, json(again)]).toEqual([200, json(revoked)]);
+    },
+    T,
+  );
+
+  it(
+    "a slot removed through /web: only an empty one, by its ID; one with records is refused and stays, no deletion begun",
+    async () => {
+      const { web, v1, slot, last } = await manager();
+      const empty = await slot("tarn");
+      const full = await slot("upland");
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "upland_notes", set: { note: "heather" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const before = await last();
+      for (const [name, reason] of [
+        [full, "slot_not_empty"],
+        ["tarn", expect.anything()],
+      ] as const) {
+        const r = await web("DELETE", `/web/slots/${name}`);
+        expect([name, r.status, json(r).error]).toEqual([
+          name,
+          400,
+          expect.objectContaining({ code: "invalid_argument", reason }),
+        ]);
+      }
+      expect(await last()).toEqual(before);
+      expect(json(await v1("GET", "/v1/deletions?kind=slot")).deletions ?? []).toEqual([]);
+      const removed = await web("DELETE", `/web/slots/${empty}`);
+      expect([removed.status, json(removed).name]).toEqual([200, "tarn"]);
+      const left = json(await web("GET", "/web/slots")).slots.map((x: { slot: string }) => x.slot);
+      expect(left).toContain("upland");
+      expect(left).not.toContain("tarn");
+    },
+    T,
+  );
+
   /**
    * The viewer's own client signed in, on this server as a browser is: the cookie kept, the origin
    * named. `web` sends what the client has no method for, with the same session.

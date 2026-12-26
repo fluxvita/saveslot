@@ -304,13 +304,18 @@ export async function renameConnection(
  * an empty list, `empty_slots`; a slot that does not exist or is out of the caller's range,
  * `not_found` (`slot`). The same range as now appends nothing. Applies from the connection's next
  * request: its range is read when a request authenticates.
+ *
+ * With `widerRefused`, a caller that may only narrow: a range that is not within the stored one is
+ * refused with what it gives, and nothing is written. Judged here, in the write transaction, so that
+ * another change of the range cannot come between. A list is never as wide as all, whatever it
+ * lists: all includes the slots created later.
  */
 export async function changeConnectionSlots(
   store: TenantStore,
   anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
-  o: AfterCommit = {},
+  o: AfterCommit & { readonly widerRefused?: () => Error } = {},
 ): Promise<ConnectionRecord> {
   let committed: Seq | undefined;
   const out = await store.write(async (tx) => {
@@ -333,6 +338,12 @@ export async function changeConnectionSlots(
         ? kept === slots
         : kept.length === slots.length && kept.every((s, i) => s === slots[i]);
     if (same) return noteEffect(record(row), { effect: "none" });
+    if (
+      o.widerRefused !== undefined &&
+      now !== undefined &&
+      (slots === undefined || slots.some((s) => !now.includes(s)))
+    )
+      throw o.widerRefused();
     // At `v` = 2, or 3 with `saveslot.artifact` (09 §5.3 «Versions»), the scopes stay: the current
     // ones, written in full.
     const scopes = JSON.parse(row.scopes ?? "[]") as Scope[];

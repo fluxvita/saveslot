@@ -1563,7 +1563,11 @@ async function operate(o: RunOperation): Promise<unknown> {
               o.tenant.anchor,
               ctx,
               { id: params["id"] as never, slots: slots as never },
-              { onHighWaterError: highWaterNotAdvanced },
+              {
+                onHighWaterError: highWaterNotAdvanced,
+                // The web viewer's session only narrows (13-web-viewer/02-sessions §3).
+                ...(o.web === true ? { widerRefused: outsideWebSet } : {}),
+              },
             ),
           );
           return connectionOut(c, (await slotNames(o.tenant)).name);

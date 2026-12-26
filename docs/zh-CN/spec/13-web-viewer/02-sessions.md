@@ -67,7 +67,7 @@
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
 | 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
-| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有两处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项 `user_session_only` 里的处理方式（slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），在 `resolve` 的事务里按当时的状态判，和那一节判连接实例的调用一样；网页会话看到的 `decisions` 不列这些，由本人在服务来源自己的确认页（`confirm_url`，见下一行）或命令行上做；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它。按 ID 查整个 slot 的删除的状态（`slots.deletion_status`）在集合之外，同样这样拒绝 |
+| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有三处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项 `user_session_only` 里的处理方式（slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），在 `resolve` 的事务里按当时的状态判，和那一节判连接实例的调用一样；网页会话看到的 `decisions` 不列这些，由本人在服务来源自己的确认页（`confirm_url`，见下一行）或命令行上做；`connections.update` 放宽 slot 范围（§3.2）；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它。按 ID 查整个 slot 的删除的状态（`slots.deletion_status`）在集合之外，同样这样拒绝 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果。一项已经处理过时，网页会话对它重发同一个处理方式（带不带同一个键），只要处理它的不是连接实例、处理方式相同、slot 策略把这种处理方式保留给用户会话（待确认的 `confirm` 看现在或曾经的策略；`schema_change` 的确认、冲突的 `take_candidate` 与 `take_previous`、已标记的 `revoke` 看现在的策略），就按集合之外的操作拒绝，页面应重新读取这一项：日志里不记处理时保留了哪些处理方式，所以宁可多拒，网页会话自己做过的同一个处理重试时也会被拒 |
 | `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
 | 读取记录、兜底与提示 | 不写；不拿调用方本人过去的读当作看过（§1）：`ver` / `item_ver` / `sv` 不兜底（`read_first`，`no_read`），`since: "my_last_read"` 答 `read_first`，不给 `schema_updated`、`possibly_affected` |
@@ -98,6 +98,15 @@
 - **看不到的变化**：`activity` 只列进了日志的操作（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`「它看不到的」）。外部只读表的行不在日志里，Artifact 读外部只读表时，它们的变化不会让页面刷新。Artifact 存在应用存储里、不进日志，`activity` 里也没有它的条目：只改了 Spec 而数据没变时，页面不会自己刷新，除非这个浏览器里显示同样内容的另一个页面其后求过值；重新求值的结果带修订号，所以数据一变，Spec 改了没有也一并看出来。
 - 查看界面不用 `include_principals` 与 `exclude_actor`。
 - `activity` 只给网页会话这一种属于用户本人的查看方式：以后的共享视图与公开链接拿不到它，它们不该知道写入的时刻与频率（决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §3）。
+
+### 3.2 连接实例与 slot
+
+网页会话可以吊销连接实例、给它改名、收窄它的 slot 范围，以及移除空 slot，都与 `/v1` 上一样（[`../04-contract.md`](../04-contract.md) 第 12、17 节），不要重新验证：它们只收回权限或改名字。
+
+- **只许收窄**：新范围里的每个 slot 都在连接实例现在的范围里，才接受。其余都算放宽，按集合之外的操作拒绝，什么也不写。从「全部」改成列表算收窄；从列表改成「全部」算放宽，即使列表里已经有现存的每一个 slot，因为「全部」包括以后新建的。在写入的事务里按当时的范围判，所以先一步完成的另一次修改算在内。`connections.update` 的其他拒绝都在它之前判：空列表报 `empty_slots`；要收回全部访问，就吊销。
+- **正在删除宽限期里的 slot** 还在范围里，但 `connections.list` 不列它，所以照页面上显示的列出新范围，就会把它一并移出，撤回删除也不会把它加回来。页面无从知道有没有这样的 slot，在收窄范围的地方写明这一点：要把它加回来，用命令行（`saveslot connection slots … --add`），网页会话不能放宽。
+- **吊销**的保证与 `/v1` 上相同：这个连接实例的下一次请求被拒（`unauthenticated`，`revoked`），正在等待的长轮询在下一次读取时同样被拒；已经通过认证的请求照旧做完。
+- **移除 slot** 只接受空的，按 ID；是不是空，在移除它的那个事务里判。有记录的被拒（`slot_not_empty`），绝不会当作整个 slot 的删除来做，网页会话做不了那种删除。
 
 ## 4. 存储
 
