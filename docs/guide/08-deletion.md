@@ -525,6 +525,23 @@ The user no longer wants a slot: the ledger is no longer kept, a project has end
 
 Spec: [`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion.md) "Deleting a whole slot"; how it is written in the log: [`../spec/09-event-format.md`](../spec/09-event-format.md) 5.9 "Deleting a whole slot".
 
+## 13. When several people keep records together
+
+Several people can keep one tenant together (a shared tenant). Deletion then raises two more questions: who can delete, and who can take it back afterwards.
+
+The rule looks only at **who said it**, that is, who wrote the source data:
+
+- **What you said, you can delete, and no one can stop you.** It takes the permission to delete what you wrote, and a few cases cannot be deleted yet in this version, see [`07-scope-v1.md`](../spec/07-scope-v1.md) section 7. Lin wrote a sentence into the shared ledger and wants it forgotten: once confirmed, only Lin can cancel. If others could cancel too, each time Lin deleted it someone could bring it back, and it would never be forgotten.
+- **Deleting what someone else said takes the permission to delete what anyone wrote.** If Lin deletes a sentence of Zhou's by mistake, both Lin and Zhou can cancel, and so can anyone else with that permission.
+
+A few things are worth knowing before you start:
+
+- **A deletion can take away values other people wrote.** If Zhou only cited Lin's sentence and gave no grounds of their own, then when Lin deletes the sentence, Zhou's value has lost its source. The write receipt points this out; a write that brings one's own words is not affected.
+- **After a deletion, others can write it again.** Lin deleted what Lin said; if Zhou said the same thing too, that is Zhou's and is still there.
+- **Someone who has left cannot cancel.** A deletion they confirmed before leaving is carried out when it is due.
+- **A manager can see and export everything, each person's original words included, and can remove other managers.** That is why management permission has to be accepted by the person it is given to, and both sides verify who they are again.
+- **What is given cannot be taken back.** Someone new sees all the history in their range; taking them out later does not recover what they already took away.
+
 ## Corresponding spec
 
 | Content | Specification |

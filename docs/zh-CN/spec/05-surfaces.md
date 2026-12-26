@@ -488,7 +488,7 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
   未生效，当前值不变。可选：confirm / reject
 ```
 
-已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时，过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。
+已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时，过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。几个人一起写的租户里不一律写缺 `saveslot.delete`，照详情的 `cannot_cancel` 分两种写：带 `required_scope` 的，写明缺哪一项，让用户换一个有它的连接，或在自己的会话里撤回；用户自己也没有这项权限时，找管理这个租户的人；`reason` 是 `not_the_author` 的，写明这次删的全是确认的人自己写的，只有那个人能撤回（data-model「谁能删，谁能撤回」），换连接也没有用。上文 `blocked` 的事项与第 7 节的 `pending_deletion_target` 指着别的删除，不写需要哪项 scope，写明能不能撤回看那项删除的详情。
 
 **回执里的链接**：`record_write`、`record_undo`、`record_upsert`、`slot_create`、`slot_change` 的回执把结果里的 `link`（contract-types 5.1、5.3）单独写一行，紧跟第一行之后：`查看：https://view.example.com/slots/sl_…/tables/…/rows/r_…`。本机模式下结果里没有 `link`，而是 `path`（页面地址本身），这一行写成 `查看：saveslot open /slots/sl_…/tables/…/rows/r_…`（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。两者都没有就没有这一行。
 

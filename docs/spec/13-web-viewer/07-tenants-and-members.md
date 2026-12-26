@@ -142,3 +142,17 @@ What a web session that is not the person ([`05-browsing.md`](05-browsing.md) §
 - **See** the members of their own tenant, the other people's account names and the state of the invitations.
 - **Do damage**: revoking members, withdrawing invitations, narrowing ranges, leaving someone else's tenant for them. None gives anyone more access, but revoking and leaving cannot be undone and take a new invitation.
 - **Not do**: send or confirm an invitation, widen a range or add `saveslot.connect`; nor can it read an invitation's link (§5).
+
+## 8. Shared tenants
+
+For a tenant several people keep together ([`../04-contract.md`](../04-contract.md) section 17, "Shared tenants") the sections above hold, with these differences.
+
+- **Saying whose it is**: every page shows the tenant's name and "kept by several people", to the person who made it too. "Read only" is shown only to someone with no permission to write of any kind; for the others no permission is shown, and what they cannot do has no button, as in section 3.
+- **Who wrote it**: history, source data and items show names as in section 2; a confirmation page for acting on values other people wrote lists first whose rows it touches, and which.
+- **Deleting**: the preview has two groups, what one wrote oneself and what others wrote. Someone with only `saveslot.delete_own` who picks what others wrote is told it cannot be deleted and which source is not theirs (`not_yours` in the error), with no button to confirm. When others' content is included, the page says that those people, and everyone with the permission to delete what anyone wrote, can cancel; when all of it is one's own, that only oneself can.
+- **Someone deleted what I wrote**: for an entry in `activity` whose `affects_you` has `sources`, the page says who deleted what one wrote and until when it can be cancelled, and offers it only when `decisions` in the item's detail has `cancel`. Without `sources`, values only went along, and it says that one's own source data is still there and the value can be written again.
+- **The page for managing members**: permissions are listed one by one; someone with management permission is shown as a manager, and the responsible account is marked apart. Giving up one's own management permission, removing another manager and revoking the responsible account follow the contract: what cannot be done has no button, and the page says why ("name another responsible account first"). Open offers are listed with the invitations.
+- **Offers made to me** are shown where tenants are switched and on this tenant's first page until they are dealt with. Accepting `manage` or `responsible` goes to the confirmation page outside this one, which says what one can do and what one takes on.
+- **Making a shared tenant and changing one's own name** are where tenants are switched; for a tenant one has left with a name still kept, the name can be changed or cleared there and the tenant cannot be entered.
+
+Verified again (section 5) as well: making and accepting an offer, taking management permission from someone, revoking someone who has it.
