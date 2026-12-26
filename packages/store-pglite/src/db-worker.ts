@@ -176,7 +176,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
     if (hasMeta.rows[0]?.t == null) {
       throw new WorkerError(
         "not_a_store",
-        "the directory holds no saveslot storage (no meta table)",
+        "the directory holds no SaveSlot storage (no meta table)",
       );
     }
     const fmt = await pg.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
@@ -197,7 +197,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
     if (formatVersion > p.supportedFormat) {
       throw new WorkerError(
         "format_too_new",
-        `storage format ${formatVersion} is newer than the supported format ${p.supportedFormat}; upgrade saveslot`,
+        `storage format ${formatVersion} is newer than the supported format ${p.supportedFormat}; upgrade SaveSlot`,
       );
     }
 

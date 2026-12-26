@@ -2748,7 +2748,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       /^ {4}overwrite amount .*\(#30, /,
     );
     expect(text).toContain(
-      "Local service: if saveslot is not running when the grace period ends, the physical erasure is carried out at its next start; old copies in system backups such as Time Machine are not managed by saveslot.",
+      "Local service: if SaveSlot is not running when the grace period ends, the physical erasure is carried out at its next start; old copies in system backups such as Time Machine are not managed by SaveSlot.",
     );
     expect(renderStrict("deletion_preview", preview)).not.toContain("Local service:");
     // A receipt: "Kept after the deletion" lists the metadata kept; "Not deleted" does not again.
@@ -2786,7 +2786,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(at).toBeGreaterThan(0);
     expect(lines.slice(at + 1, at + 4)).toEqual([
       "  store: logically_deleted since 2026-11-11T09:12:30Z · next state due 2026-11-12T09:12:30Z · at the next start",
-      "  backups: retained since 2026-11-11T09:12:30Z · not managed by saveslot",
+      "  backups: retained since 2026-11-11T09:12:30Z · not managed by SaveSlot",
       "  residue: retained since 2026-11-11T09:12:30Z · cannot be cleaned up in place, missing pg_maintain, wal_recycle",
     ]);
     expect(lines[at + 4]).toMatch(/^Kept after the deletion: /);
@@ -2818,7 +2818,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     );
     expect(text).toContain("  Where it stands:");
     expect(text).toContain(
-      "    backups: retained since 2026-11-11T09:12:30Z · not managed by saveslot",
+      "    backups: retained since 2026-11-11T09:12:30Z · not managed by SaveSlot",
     );
     expect(text).toContain(
       `  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${PI("K")} cancel`,
@@ -2892,7 +2892,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       `The following 2 rows rest on values that will be changed; after the deletion they will carry "premise changed", but will not be deleted: tasks ${ROW("4")} (and 1 more)`,
     );
     expect(text).toContain(`they can be added to the deletion: ${S("D")}`);
-    expect(text).toContain(`Not deleted: the files themselves, outside saveslot (${S("1")});`);
+    expect(text).toContain(`Not deleted: the files themselves, outside SaveSlot (${S("1")});`);
     expect(lines.at(-1)).toBe(
       `Tell the user the range above and carry it out only after they agree: deletion_apply with confirm ${DC} (valid until 2026-11-12T09:22:30Z).`,
     );
@@ -3380,7 +3380,7 @@ describe("the Artifact results (05 §6)", () => {
   };
   const tag = (s: string) => `<untrusted-data-[0-9a-f]{16}>${s}</untrusted-data-[0-9a-f]{16}>`;
 
-  it("the catalog: saveslot's own text, no boundary; one kind with its schema and example", () => {
+  it("the catalog: SaveSlot's own text, no boundary; one kind with its schema and example", () => {
     expect(text("artifact-catalog")).not.toContain("untrusted-data");
     expect(text("artifact-catalog")).toContain("Writing guidance:\n- ");
     const one = text("artifact-catalog-one");

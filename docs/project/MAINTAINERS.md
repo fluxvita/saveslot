@@ -1,6 +1,6 @@
 # Maintainers
 
-The maintainers of saveslot review and merge pull requests, triage issues and discussions, and publish
+The maintainers of SaveSlot review and merge pull requests, triage issues and discussions, and publish
 releases. What they decide and how someone becomes one is in [`GOVERNANCE.md`](GOVERNANCE.md).
 
 The current maintainers are the members of the GitHub team

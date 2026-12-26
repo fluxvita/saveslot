@@ -966,7 +966,7 @@ class ControlAnchorStore implements AnchorStore {
     if (newer !== undefined) {
       throw new AnchorStoreError(
         "too_new",
-        `control anchor store: a tenant's anchor: deletions${newer}: written by a newer saveslot`,
+        `control anchor store: a tenant's anchor: deletions${newer}: written by a newer SaveSlot`,
       );
     }
     const p = anchorProblem(anchor);

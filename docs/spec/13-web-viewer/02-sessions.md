@@ -1,4 +1,4 @@
-# saveslot · Web viewer · 02 Web sessions
+# SaveSlot · Web viewer · 02 Web sessions
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/02-sessions.md)
 

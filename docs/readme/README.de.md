@@ -2,7 +2,7 @@
   <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — Historie wächst nach außen, Änderungen bleiben prüfbar. Zwei Zeitachsen, verankert an Belegen. Jeder Fakt bis zur Quelle nachvollziehbar." width="100%">
 </p>
 
-# saveslot
+# SaveSlot
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Deutsch** · [Français](README.fr.md)
 
@@ -11,7 +11,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](../../LICENSE)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![SaveSlot hosted MCP connector on Glama](https://glama.ai/mcp/connectors/ai.saveslot/saveslot/badges/score.svg)](https://glama.ai/mcp/connectors/ai.saveslot/saveslot)
-[![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
+[![SaveSlot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
 <p>
   <a href="https://app.saveslot.ai"><img src="https://img.shields.io/badge/SaveSlot_Cloud-Try_Hosted-111111?style=for-the-badge" alt="SaveSlot Cloud testen"></a>
@@ -23,13 +23,13 @@
 
 Nutze ChatGPT, Claude und deine bevorzugten KI-Tools, um Kunden zu verwalten, Bestellungen zu verfolgen, Ausgaben zu erfassen und mehr. Einfach im Chat.
 
-![Ein Agent erkennt eine bereits in saveslot gespeicherte doppelte Bestellung; ein zweiter Agent verknüpft dieselbe Bestellung mit der Bestandstabelle und berechnet den Restbestand](../assets/readme-dual-agent-demo.png)
+![Ein Agent erkennt eine bereits in SaveSlot gespeicherte doppelte Bestellung; ein zweiter Agent verknüpft dieselbe Bestellung mit der Bestandstabelle und berechnet den Restbestand](../assets/readme-dual-agent-demo.png)
 
 *Links: Bei der erneuten Eingabe von Mia Wangs Bestellung prüft Agent A `shop_order_book.orders`, erkennt den vorhandenen Eintrag und fragt vor einem Duplikat nach. Rechts: Agent B (Codex) liest dieselbe saveslot-Datenbank und verknüpft die Bestellung mit dem Bestand, um den Restbestand (`30 − 3 = 27` Beutel) zu berechnen.*
 
-## Warum saveslot
+## Warum SaveSlot
 
-- **Exaktes SQL statt vager Schätzungen.** Agenten übersetzen deine Aussagen in strukturierte Schreibvorgänge; saveslot validiert, speichert und fragt deterministisch per SQL ab — ohne Modellaufruf im Kernpfad.
+- **Exaktes SQL statt vager Schätzungen.** Agenten übersetzen deine Aussagen in strukturierte Schreibvorgänge; SaveSlot validiert, speichert und fragt deterministisch per SQL ab — ohne Modellaufruf im Kernpfad.
 - **Von jedem Agenten geteilt.** Eine Local-first-Datenbank (lokal eingebettetes PGlite, im Servermodus PostgreSQL), geteilt von Claude Code, Codex, Cursor, Claude Desktop, VS Code und deinen Skripten.
 - **Vollständige Historie, Belege und explizite Konflikte.** Der gesamte Zustand entsteht aus einem einzigen Append-only-Log. Jeder Wert behält Zeitachse und Originalzitat; widersprüchliche Änderungen pausieren zur Bestätigung statt vorherige Werte still zu ersetzen, und Datenschutz-Löschungen unterstützen Vorschau, Schonfrist und physische Bereinigung.
 
@@ -109,14 +109,14 @@ Schichtenmodell, Kernel-Invarianten (K1–K14) und Speicheraufbau findest du in 
 
 ## Zusammenspiel mit RAG und `MEMORY.md`
 
-saveslot ergänzt Vektorspeicher und einfache Markdown-Notizen statt sie zu ersetzen: Nutze RAG für unscharfen semantischen Abruf und saveslot für strukturierte Fakten, die exakte Berechnungen, gemeinsame Nutzung über Agenten hinweg und Prüfbarkeit erfordern.
+SaveSlot ergänzt Vektorspeicher und einfache Markdown-Notizen statt sie zu ersetzen: Nutze RAG für unscharfen semantischen Abruf und SaveSlot für strukturierte Fakten, die exakte Berechnungen, gemeinsame Nutzung über Agenten hinweg und Prüfbarkeit erfordern.
 
 | | Stärke | Exakte Zählungen & SQL | Agent-übergreifend | Historie & Originalbeleg |
 |---|---|---|---|---|
 | Vektorspeicher / RAG | Unscharfe semantische Suche | Nein | Variiert | Meist nicht |
 | `MEMORY.md` / flache Dateien | Leichte Präferenzen & Notizen | Nein | Manuell | Nein |
 | Klassische Datenbank | App-eigener Ist-Zustand | Ja | App-spezifisch | Nicht integriert |
-| **saveslot** | **Strukturierte Fakten & Zeitachsen** | **Ja** | **Ja (MCP + HTTP)** | **Jeder Schreibvorgang** |
+| **SaveSlot** | **Strukturierte Fakten & Zeitachsen** | **Ja** | **Ja (MCP + HTTP)** | **Jeder Schreibvorgang** |
 
 ## Unterstützte Hosts
 
@@ -134,13 +134,13 @@ Lokal verbinden sich Agenten über `saveslot mcp` (stdio). Im Servermodus verbin
 
 ## Status
 
-saveslot ist vor Version 1.0; Schnittstellen können sich zwischen Minor-Versionen ändern. Es läuft im lokalen Modus sowie im gehosteten oder selbst gehosteten Servermodus. Die aktuelle Version und ihren Umfang findest du im [neuesten Release](https://github.com/fluxvita/saveslot/releases/latest).
+SaveSlot ist vor Version 1.0; Schnittstellen können sich zwischen Minor-Versionen ändern. Es läuft im lokalen Modus sowie im gehosteten oder selbst gehosteten Servermodus. Die aktuelle Version und ihren Umfang findest du im [neuesten Release](https://github.com/fluxvita/saveslot/releases/latest).
 
 ## Dokumentation
 
 Englische (`docs/`) und chinesische (`docs/zh-CN/`) Ausgaben werden synchron gepflegt ([`docs/README.md`](../README.md)). Weichen Leitfaden und Spezifikation voneinander ab, gilt die Spezifikation.
 
-- **Neu bei saveslot:** [`docs/guide/`](../guide/README.md) — Problemstellung, Walkthrough, Konzepte und Architektur.
+- **Neu bei SaveSlot:** [`docs/guide/`](../guide/README.md) — Problemstellung, Walkthrough, Konzepte und Architektur.
 - **Agent oder App anbinden:** [Integrationsleitfaden](../integration/README.md).
 - **Exakte Regeln & Verträge:** [`docs/spec/`](../spec/README.md).
 - **Ausführbare Beispiele:** [`examples/`](../../examples/) — lokale MCP-Workflows für Rechnungsabgleich und zweiphasige externe Aktionen.

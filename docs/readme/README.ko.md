@@ -2,7 +2,7 @@
   <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — 이력은 바깥으로 자라며 변경은 감사 가능하게 남습니다. 두 개의 시간축이 원본 근거에 고정되고, 모든 사실은 출처까지 추적됩니다." width="100%">
 </p>
 
-# saveslot
+# SaveSlot
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
@@ -11,7 +11,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](../../LICENSE)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![SaveSlot hosted MCP connector on Glama](https://glama.ai/mcp/connectors/ai.saveslot/saveslot/badges/score.svg)](https://glama.ai/mcp/connectors/ai.saveslot/saveslot)
-[![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
+[![SaveSlot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
 <p>
   <a href="https://app.saveslot.ai"><img src="https://img.shields.io/badge/SaveSlot_Cloud-Try_Hosted-111111?style=for-the-badge" alt="SaveSlot Cloud 시작하기"></a>
@@ -23,13 +23,13 @@
 
 ChatGPT, Claude 등 즐겨 쓰는 AI 도구와 대화하는 것만으로 고객 관리, 주문 추적, 지출 기록 등을 처리하세요.
 
-![첫 번째 에이전트가 saveslot에 이미 저장된 중복 주문을 감지해 확인을 요청하고, 두 번째 에이전트가 같은 주문을 재고 테이블과 조인해 남은 수량을 계산하는 화면](../assets/readme-dual-agent-demo.png)
+![첫 번째 에이전트가 SaveSlot에 이미 저장된 중복 주문을 감지해 확인을 요청하고, 두 번째 에이전트가 같은 주문을 재고 테이블과 조인해 남은 수량을 계산하는 화면](../assets/readme-dual-agent-demo.png)
 
-*왼쪽: Mia Wang의 주문을 다시 기록하라는 요청에 Agent A가 `shop_order_book.orders`를 조회해 기존 행을 찾아내고, 중복 저장 전 사용자 확인을 요청합니다. 오른쪽: Agent B(Codex)가 동일한 saveslot 데이터베이스에서 해당 주문을 조회하고 재고 테이블과 조인해 잔여 수량(`30 − 3 = 27`봉지)을 계산합니다.*
+*왼쪽: Mia Wang의 주문을 다시 기록하라는 요청에 Agent A가 `shop_order_book.orders`를 조회해 기존 행을 찾아내고, 중복 저장 전 사용자 확인을 요청합니다. 오른쪽: Agent B(Codex)가 동일한 SaveSlot 데이터베이스에서 해당 주문을 조회하고 재고 테이블과 조인해 잔여 수량(`30 − 3 = 27`봉지)을 계산합니다.*
 
-## 왜 saveslot인가
+## 왜 SaveSlot인가
 
-- **모호한 추측이 아닌 정확한 SQL.** 에이전트가 자연어를 구조화된 쓰기로 바꾸면, saveslot은 핵심 경로에서 모델을 호출하지 않고 결정론적으로 검증·저장·SQL 조회를 실행합니다.
+- **모호한 추측이 아닌 정확한 SQL.** 에이전트가 자연어를 구조화된 쓰기로 바꾸면, SaveSlot은 핵심 경로에서 모델을 호출하지 않고 결정론적으로 검증·저장·SQL 조회를 실행합니다.
 - **모든 에이전트가 공유.** 로컬 우선 데이터베이스(로컬은 내장 PGlite, 서버 모드는 PostgreSQL)를 Claude Code, Codex, Cursor, Claude Desktop, VS Code 및 스크립트와 함께 공유합니다.
 - **완전한 이력, 원본 증거, 명시적 충돌 처리.** 모든 상태는 하나의 Append-only 로그에서 파생됩니다. 각 값은 타임라인과 원문 인용을 유지하고, 충돌하는 업데이트는 조용히 덮어쓰지 않고 확인 대기 상태로 멈추며, 프라이버시 삭제는 미리보기·유예 기간·물리적 파기를 지원합니다.
 
@@ -109,14 +109,14 @@ SaveSlot은 바로 활용할 수 있는 스키마와 워크플로를 담은 오�
 
 ## RAG 및 `MEMORY.md`와의 역할 분담
 
-saveslot은 벡터 메모리나 텍스트 메모를 대체하지 않고 보완합니다. 모호한 의미 회상은 RAG에 맡기고, 정확한 계산·에이전트 간 공유·감사 가능성이 필요한 구조화된 사실은 saveslot에 저장하세요.
+SaveSlot은 벡터 메모리나 텍스트 메모를 대체하지 않고 보완합니다. 모호한 의미 회상은 RAG에 맡기고, 정확한 계산·에이전트 간 공유·감사 가능성이 필요한 구조화된 사실은 SaveSlot에 저장하세요.
 
 | | 강점 | 정확한 계산 및 SQL | 에이전트 간 공유 | 이력 및 원본 증거 |
 |---|---|---|---|---|
 | 벡터 메모리 / RAG | 모호한 의미 기반 검색 | 아니요 | 구현에 따라 다름 | 보통 없음 |
 | `MEMORY.md` / 일반 파일 | 가벼운 선호도 및 메모 | 아니요 | 수동 동기화 | 없음 |
 | 기존 데이터베이스 | 앱 전용 현재 상태 | 예 | 단일 앱에 종속 | 기본 미제공 |
-| **saveslot** | **구조화된 사실과 타임라인** | **예** | **예 (MCP + HTTP)** | **모든 쓰기에 포함** |
+| **SaveSlot** | **구조화된 사실과 타임라인** | **예** | **예 (MCP + HTTP)** | **모든 쓰기에 포함** |
 
 ## 지원 호스트
 
@@ -134,7 +134,7 @@ ChatGPT, Claude 웹 등 호스팅 배포에만 연결하는 호스트는 [savesl
 
 ## 상태
 
-saveslot은 1.0 이전 단계이므로 마이너 버전 간 인터페이스가 변경될 수 있습니다. 로컬 모드와 호스팅/셀프 호스팅 서버 모드를 지원합니다. 최신 버전과 포함 내용은 [최신 릴리스](https://github.com/fluxvita/saveslot/releases/latest)를 확인하세요.
+SaveSlot은 1.0 이전 단계이므로 마이너 버전 간 인터페이스가 변경될 수 있습니다. 로컬 모드와 호스팅/셀프 호스팅 서버 모드를 지원합니다. 최신 버전과 포함 내용은 [최신 릴리스](https://github.com/fluxvita/saveslot/releases/latest)를 확인하세요.
 
 ## 문서
 

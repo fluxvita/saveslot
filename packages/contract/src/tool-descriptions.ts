@@ -507,7 +507,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
   },
   skill_read: {
-    what: ["Lists saveslot's guides to keeping a kind of record, or reads one."],
+    what: ["Lists SaveSlot's guides to keeping a kind of record, or reads one."],
     useFor: [["the user wants to keep something no slot fits, before ", ref("slot_create")]],
     notFor: [{ when: "their slots", use: [ref("slot_list")] }],
     effect: "read",

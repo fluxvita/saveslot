@@ -1,7 +1,7 @@
 {
   "name": "@fluxvita/saveslot-cli",
   "version": "0.6.0",
-  "description": "The saveslot command line client.",
+  "description": "The SaveSlot command line client.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

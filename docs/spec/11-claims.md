@@ -1,4 +1,4 @@
-# saveslot · Claims index
+# SaveSlot · Claims index
 
 English · [简体中文](../zh-CN/spec/11-claims.md)
 

@@ -1,4 +1,4 @@
-# saveslot · Data-layer mechanisms · 09 References, conflicts and sync
+# SaveSlot · Data-layer mechanisms · 09 References, conflicts and sync
 
 English · [简体中文](../../zh-CN/spec/03-data-model/09-references-conflict-sync.md)
 
@@ -25,13 +25,13 @@ if it still holds and only "once pointed to a thing that has since been deleted"
 
 ## Where the model lives
 
-**The core path of saveslot does not depend on a model; work that depends on a model is submitted, as an ordinary client, through the same interface.**
+**The core path of SaveSlot does not depend on a model; work that depends on a model is submitted, as an ordinary client, through the same interface.**
 
 - **The deterministic kernel (no model)**: log, storage, schema validation, versions, conflict rules, permissions, audit.
-  The trustworthiness that saveslot guarantees cannot be built on model output.
-- **Extraction at write time, preferably done by the caller's agent**: the schema is maintained by saveslot, but the reasoning for the step of "turning a sentence into structured data according to the schema"
-  is done with the model behind the caller's own agent (it is running a model anyway), so saveslot does not need to call one again;
-  and the agent knows best what the user intends at this moment. It reads the schema through MCP, submits structured writes according to the schema with the source data attached, and saveslot only does deterministic validation.
+  The trustworthiness that SaveSlot guarantees cannot be built on model output.
+- **Extraction at write time, preferably done by the caller's agent**: the schema is maintained by SaveSlot, but the reasoning for the step of "turning a sentence into structured data according to the schema"
+  is done with the model behind the caller's own agent (it is running a model anyway), so SaveSlot does not need to call one again;
+  and the agent knows best what the user intends at this moment. It reads the schema through MCP, submits structured writes according to the schema with the source data attached, and SaveSlot only does deterministic validation.
 - **A caller without an agent** (a script, a program) writes structured data directly through the API; when it can only supply raw data, the raw data is handed to a background executor that calls a model (a worker) for extraction (the worker is not in the first version, see "Later plans" in the positioning document).
 - **The output of the model is recorded as log events**: the result of each extraction (with the source data it refers to and the schema version it used) is recorded in the log as an event.
   Replay uses the recorded result and does not call the model again, like the row-based binlog of MySQL, which records results,
@@ -39,11 +39,11 @@ if it still holds and only "once pointed to a thing that has since been deleted"
 - **Work with no agent present is done by a background executor that calls a model (a worker)** (not in the first version): synchronization from external sources, scheduled tasks,
   bulk recomputation after a schema change, and drafting a new schema from accumulated source data.
 - A worker is also a client with an identity; the source level of its writes is "agent inferred", and its writes go through the same permissions and conflict rules.
-- Model access: **the user brings their own API key**. Without a key, saveslot still runs, only without background extraction and recomputation.
+- Model access: **the user brings their own API key**. Without a key, SaveSlot still runs, only without background extraction and recomputation.
 
 ## Semantics: dynamic schema
 
-- **saveslot provides dynamic semantics** (following the "draft → human confirmation → publish" of NVIDIA Auto Ontology),
+- **SaveSlot provides dynamic semantics** (following the "draft → human confirmation → publish" of NVIDIA Auto Ontology),
   so that everyone can have their own shape of data.
 - **A curated set of schemas is provided officially**: for example the Health Data Schema and the ledger schema. An official schema is also a public convention:
   a user schema can extend it, and capabilities written for the official schema can be reused.
@@ -60,7 +60,7 @@ if it still holds and only "once pointed to a thing that has since been deleted"
    the read request itself is the notification channel.
 3. **Never blocks.** During a conflict, a definite value in effect is given by the rule for the value in effect in the slot policy. **The rule of the first version is to keep the current value (the one committed first)**; automatic ruling by source level is in "System ruling", later.
    The reader gets "the value in effect + a dispute mark" and decides for itself whether the task goes on (for high impact it stops and asks, for low impact it goes on with the mark).
-4. **Does not expire, but does not pile up.** saveslot has no judgement and does not decide for people; conflicts on the same target are merged into one item, and once a writer that has read it changes it, it is marked "superseded" (see "Pending items · No expiry"); when privacy deletion removes the cause of a conflict or all the value sources of the candidates, it is likewise superseded (see "Deletion · Replay rules"); if it stays unhandled for a long time, only the reminder escalates.
+4. **Does not expire, but does not pile up.** SaveSlot has no judgement and does not decide for people; conflicts on the same target are merged into one item, and once a writer that has read it changes it, it is marked "superseded" (see "Pending items · No expiry"); when privacy deletion removes the cause of a conflict or all the value sources of the candidates, it is likewise superseded (see "Deletion · Replay rules"); if it stays unhandled for a long time, only the reminder escalates.
 5. **Records reads.** It records which task used which version; once a conflict is ruled on afterwards, it can be found out which tasks used the overturned version.
 
 (1 and 2 answer "cannot be notified"; 3 and 4 answer "nobody responds" by relying on a definite value in effect, not on expiry; 5 answers "responds too late".)
@@ -119,7 +119,7 @@ The criteria replace only two inputs and the rest is unchanged:
 
 - The conflict item is the same as for an ordinary write: the target is (row, conflict unit), and candidates are merged into it; the "`ver` it carries" of a candidate is the baseline position of this field, and the merge base is as usual the earliest of the versions carried by the candidates.
 - The "symmetry" above is about two writes that carry the same `ver`; the version seen for a write by external key is taken by the kernel by log position, writes of the same tenant are serialized, and the result depends only on the log.
-- Effect: a value that the user changed in saveslot is not overwritten by every sync (if the source has not changed it is a no-op); when the source changed and the value was also changed locally, it becomes a candidate and does not overwrite; a candidate is also a sync contribution, so the same candidate is not merged in again by every sync, and a source value that the user rejected by "keep the value in effect" or "go back to before the conflict" does not take effect directly in the next sync; when the source changes again, a person is asked again.
+- Effect: a value that the user changed in SaveSlot is not overwritten by every sync (if the source has not changed it is a no-op); when the source changed and the value was also changed locally, it becomes a candidate and does not overwrite; a candidate is also a sync contribution, so the same candidate is not merged in again by every sync, and a source value that the user rejected by "keep the value in effect" or "go back to before the conflict" does not take effect directly in the next sync; when the source changes again, a person is asked again.
 
 **Why two writes with default end points and different starts do not conflict**: each declares only "from some day on the value is v", and whichever arrives first the result is the same (except when one side erases the stop point the other stops at, see (c) of the symmetry clause above). Once one side gives an explicit interval, the range it covers no longer changes with the other side and must be judged by the interval seen, otherwise the merge result would depend on the order.
 
@@ -168,7 +168,7 @@ Conflict takes precedence: this write becomes a candidate and a conflict item is
 > - **`sync_rejected` item**: generated when an offline write is demoted to a candidate by the primary node or rejected for violating the schema; decisions `rewrite` (returns the original write and the current schema, and the caller rewrites it by the current schema, with this item as a source) / `discard`.
 
 A lightweight HTTP log synchronization protocol is written in-house, with a transport layer compatible with Durable Streams (MIT, draft), and without introducing a full sync engine
-(Electric / PowerSync / Zero all take the server as authoritative by default, Turso quietly overwrites, and CRDTs pick a winner automatically; none of these fits the conflict rules of saveslot).
+(Electric / PowerSync / Zero all take the server as authoritative by default, Turso quietly overwrites, and CRDTs pick a winner automatically; none of these fits the conflict rules of SaveSlot).
 
 | Identifier | Meaning |
 |---|---|

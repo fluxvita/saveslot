@@ -31,10 +31,10 @@ import { dirname, join, resolve } from "node:path";
 import { inlineProblems } from "../packages/web/src/csp.ts";
 
 export const ENTRY = "@fluxvita/saveslot";
-/** The Artifact components, which a host page installs apart from saveslot. */
+/** The Artifact components, which a host page installs apart from SaveSlot. */
 export const UI = "@fluxvita/saveslot-ui";
 export const VERDACCIO = "verdaccio@7.1.2";
-export const INTERNAL_NOTE = "**Internal package of saveslot.**";
+export const INTERNAL_NOTE = "**Internal package of SaveSlot.**";
 /**
  * The fixed group's packages whose interface is promised, so their README does not call them
  * internal: the entry, and the Artifact components, whose properties and events host pages build

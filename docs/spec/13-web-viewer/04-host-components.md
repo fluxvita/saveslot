@@ -1,4 +1,4 @@
-# saveslot · Web viewer · 04 Components for host pages
+# SaveSlot · Web viewer · 04 Components for host pages
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/04-host-components.md)
 

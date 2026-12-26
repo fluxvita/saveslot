@@ -1,6 +1,6 @@
 # @fluxvita/saveslot-ui
 
-The Artifact components of saveslot. The web viewer renders Artifacts with them, and so can a deployer's console.
+The Artifact components of SaveSlot. The web viewer renders Artifacts with them, and so can a deployer's console.
 
 - `ArtifactView`: the parameter bar with the data's time and its refresh, then the blocks; `ArtifactBlocks`, the blocks alone.
 - `onOpenPendingItem`, optional, on both: the ID of a pending item chosen in a block's data marks, for the host to open. Without it, the IDs are plain text.
@@ -31,11 +31,11 @@ The host keeps its side: it serves the page with such a policy, shows no data it
 npm install @fluxvita/saveslot-ui react react-dom
 ```
 
-React and react-dom (19.3.1 or later on the 19 line) are peer dependencies, at the version the host chooses; ECharts comes with the package, at the exact version its browser tests ran on, and is loaded only when a chart is drawn. ESM only. Import `@fluxvita/saveslot-ui/styles.css` once in the host page. A TypeScript host also installs `@types/react` and `@types/react-dom`, which the declarations refer to. `engines` names the Node versions saveslot itself runs on; a package manager set to enforce it refuses the package on another version.
+React and react-dom (19.3.1 or later on the 19 line) are peer dependencies, at the version the host chooses; ECharts comes with the package, at the exact version its browser tests ran on, and is loaded only when a chart is drawn. ESM only. Import `@fluxvita/saveslot-ui/styles.css` once in the host page. A TypeScript host also installs `@types/react` and `@types/react-dom`, which the declarations refer to. `engines` names the Node versions SaveSlot itself runs on; a package manager set to enforce it refuses the package on another version.
 
 The stylesheet also reaches the page around the components: it sets `color-scheme: light` on `:root` (`dark` where `data-theme` is `dark`), and a few of its classes have no prefix (`.num`, `.c-4`, `.c-6`, `.c-8`, `.c-12`, `.td-main`, `.td-null`, `.td-good`, `.td-warn`, `.td-bad`). A host with classes of these names keeps them apart.
 
-The package is released with saveslot, at saveslot's version. Install the version of the service the page talks to, or a newer one: what a newer service saves or returns shows as a placeholder in older components, and the rest renders. The layout editor edits only when the components and the service are the same minor version, and is read-only otherwise; give it the service's version (`serviceVersion`), as `GET /ready` gives it. The components' properties and events may change with saveslot's minor versions before 1.0, as the changelog says; from 1.0 they follow semantic versioning.
+The package is released with SaveSlot, at SaveSlot's version. Install the version of the service the page talks to, or a newer one: what a newer service saves or returns shows as a placeholder in older components, and the rest renders. The layout editor edits only when the components and the service are the same minor version, and is read-only otherwise; give it the service's version (`serviceVersion`), as `GET /ready` gives it. The components' properties and events may change with SaveSlot's minor versions before 1.0, as the changelog says; from 1.0 they follow semantic versioning.
 
 ## Theme
 

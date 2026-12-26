@@ -1,6 +1,6 @@
 # @fluxvita/saveslot-web
 
-The web viewer: a browser application, built into static files and served by the saveslot service on an origin of its own, calling the service through `/web/…`. The mechanism (the two origins, web sessions, local access, response headers) is in [`docs/spec/13-web-viewer/`](../../docs/spec/13-web-viewer/README.md); Artifacts and their blocks in [`docs/spec/12-artifacts/`](../../docs/spec/12-artifacts/README.md). Pages and visual design are not in the specification.
+The web viewer: a browser application, built into static files and served by the SaveSlot service on an origin of its own, calling the service through `/web/…`. The mechanism (the two origins, web sessions, local access, response headers) is in [`docs/spec/13-web-viewer/`](../../docs/spec/13-web-viewer/README.md); Artifacts and their blocks in [`docs/spec/12-artifacts/`](../../docs/spec/12-artifacts/README.md). Pages and visual design are not in the specification.
 
 This package is private: the service carries its built files (the npm entry package and the container image). It contains the Artifact list and detail pages, the 16-block renderer (with lazy-loaded ECharts 6 charts), a typed client of `/web/…`, and a mock of the service for local development. For the block visual design and six-state presentation, see [`visual-spec.md`](visual-spec.md); for the chart library decision, see [`docs/zh-CN/process/decisions/artifact-chart-library.md`](../../docs/zh-CN/process/decisions/artifact-chart-library.md) (Chinese).
 
@@ -13,7 +13,7 @@ pnpm install
 pnpm --filter @fluxvita/saveslot-web dev
 ```
 
-Then open the address Vite prints. The dev server answers `/web/…` from a mock (`src/mock/`), so no saveslot service is needed. `SAVESLOT_WEB_MOCK` picks what the mock plays: a mode and a state, separated by commas.
+Then open the address Vite prints. The dev server answers `/web/…` from a mock (`src/mock/`), so no SaveSlot service is needed. `SAVESLOT_WEB_MOCK` picks what the mock plays: a mode and a state, separated by commas.
 
 | `SAVESLOT_WEB_MOCK` | What the page meets |
 |---|---|

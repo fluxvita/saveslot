@@ -258,7 +258,7 @@ describe("the server not reachable", () => {
     );
     expect(e).toMatchObject({
       code: "unreachable",
-      message: "the saveslot server is not reachable",
+      message: "the SaveSlot server is not reachable",
     });
   });
 });
