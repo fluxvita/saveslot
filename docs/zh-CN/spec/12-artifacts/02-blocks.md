@@ -136,7 +136,7 @@ interface TableBlock extends DataBlockBase {
   columns: Array<{
     label: string;                      // 1–60 个字符
     column: string;
-    /** 取值列：这一格的语气，取值 "good"、"warn"、"bad"，其余（含 null）不着色。由查询算出，例如 CASE WHEN spent > budget THEN 'bad' END。 */
+    /** 取值列：这一格的语气，取值 "good"、"warn"、"bad"，其余（含 null）不着色。由查询算出，例如 CASE WHEN spent > budget THEN 'bad' END。`text` 列里着色的格子按 enum 值的样子显示，不着色的照常显示文字；别的类型、空的格子，以及画了 bar_column 的首列，只给文字着色。 */
     tone_column?: string;
   }>;
   /** 数值列：在首列背后画按比例的浅色条（例如各分类的金额）。不必出现在 columns 里；负值与 null 不画条。 */
@@ -254,14 +254,18 @@ interface FunnelBlock extends DataBlockBase {
 
 区块目录（MCP 的 `artifact_blocks`）把下面这些写给 Agent。它们不是校验规则，是写得好看的做法：
 
-- **整行的区块**：时间线、表格、日历占整行（`width: "full"`）；KPI 不与它们并排，否则矮的一边留出大片空白。
+- **区块的宽度**：时间线与表格通常占整行（`width: "full"`），KPI 不与它们并排，否则矮的一边留出大片空白。至多 4 列的表格可以用 `two_thirds`，旁边放图表或 `insight`；至多 8 行的时间线也可以用 `two_thirds`。
+- **日历的宽度**：格子有最大尺寸，放得太宽两边会空着。约 20 周以内用 `half`，一年以内用 `two_thirds`，更长的占整行；范围随参数变时按最长的算。
 - **`stats`** 一行至多 4 项；有上一期可比时给 `delta_column` 与 `polarity`。
-- **表格**：查询的 `max_rows` 按要展示的量写，不要整表全给；最要紧的列放前 3 列。
+- **表格**：不要整表全给；最要紧的列放前 3 列。
+- **只要前 N 行**：在 SQL 里写 `ORDER BY … LIMIT N`，排序值会并列时再加一列把次序定下来，并在标题里说明是前 N 项。N 超过 100 时把 `max_rows` 写成不小于 N（至多 500）。不要拿 `max_rows` 当 N 用：行数超过它，区块会显示「仅显示前 N 项」，读者会以为数据缺了。时间线要最近的 N 条时写 `ORDER BY <时间列> DESC NULLS LAST LIMIT N`，显示仍是升序。
+- **一个 `stats` 放几个来源的数**：`stats` 只绑一条查询，而且只有一行。每个数写成一个标量子查询，例如 `SELECT (SELECT count(*) FROM tasks) AS tasks, (SELECT sum(amount) FROM orders) AS sales`。
 - **长时间序列**：超过约 120 个点（例如一年的日数据）时，在 SQL 里按周分组再画；渲染器不替你聚合。
 - **排序**：按可能为空的列降序排时写 `NULLS LAST`，否则空值排在最前（受限 SQL 收这个写法）。
 - **枚举**：图例、表格里要给人看的文字，在 SQL 里用 `CASE` 把枚举值转成显示文字，不要把英文枚举值直接画出来。
-- **着色由查询决定**：表格里要标出超支、逾期、冲突这类格子，用 `tone_column` 让查询算出语气；渲染器不按列名或文字猜。
+- **着色由查询决定**：表格里要标出超支、逾期、冲突这类格子，用 `tone_column` 让查询算出语气，取值只有 `good`、`warn`、`bad`（`callout` 的 `tone` 是另一组取值）；渲染器不按列名或文字猜。用 `CASE` 转成的显示文字也这样着色。不要只靠颜色说明状态：给写着状态的那一列着色（如「逾期」），给名称或数值着色时，另有一列用文字写出状态。
 - **指标的方向**：`stats.polarity` 按用户的目标选（在减重的人，体重 `down_good`），拿不准时用 `neutral`。
+- **漏斗**：每个阶段的数量是到过这个阶段的数量，不是现在停在这个阶段的数量，否则后面的阶段可能比前面的多。只记了当前阶段时，先在 CTE 里按阶段数出 `n`，并用 `CASE` 给出阶段的次序 `ord`，外层再取 `sum(n) OVER (ORDER BY ord DESC)`；中途退出的只计入第一个阶段，并在 `note` 里说明。
 - **文字不要假设数值**：`text`、`insight` 里的句子要在值为 0 或 `null` 时也通顺；不写「其中 {{q.n}} 个，建议优先跟进」这类在 0 时不成立的话，需要时把判断放进查询，例如用 `CASE` 算出要显示的短语，再用 `{{查询.列}}` 引用。
 - **文字里的动态值**：`{{查询.列}}` 显示出来已经带单位，正文里不要再写（写「累计 {{q.total_min}}」，不写「累计 {{q.total_min}} 分钟」）。
 - **`description`** 显示在标题下：只在标题说不清时写一句，不复述标题或用户的原话。

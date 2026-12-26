@@ -787,6 +787,9 @@ button.ss-mark-item-tag:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ss-pill > .ss-trunc {
+  min-width: 0;
+}
 .ss-tbl th.ss-bar-col {
   padding-left: 0;
 }
@@ -869,6 +872,7 @@ button.ss-mark-item-tag:hover {
   color: var(--ssui-ink-2);
   font-size: 12.5px;
   white-space: nowrap;
+  max-width: 100%;
 }
 .ss-pill::before {
   content: "";

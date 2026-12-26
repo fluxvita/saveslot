@@ -136,7 +136,7 @@ interface TableBlock extends DataBlockBase {
   columns: Array<{
     label: string;                      // 1–60 characters
     column: string;
-    /** A value column: the tone of this cell, with values "good", "warn" and "bad"; anything else (null included) is not colored. Computed by the query, for example CASE WHEN spent > budget THEN 'bad' END. */
+    /** A value column: the tone of this cell, with values "good", "warn" and "bad"; anything else (null included) is not colored. Computed by the query, for example CASE WHEN spent > budget THEN 'bad' END. In a `text` column a colored cell is shown the way an enum value is, and one without color as plain text; in any other type, in an empty cell, and in a first column with bar_column behind it, only the text is colored. */
     tone_column?: string;
   }>;
   /** A numeric column: a light proportional bar is drawn behind the first column (for example the amount of each category). It need not appear in columns; negative values and null get no bar. */
@@ -254,14 +254,18 @@ There is no HTML block.
 
 The block catalog (MCP's `artifact_blocks`) gives Agents the following. They are not validation rules, but ways to make a page look good:
 
-- **Full-width blocks**: timelines, tables and calendars take a whole row (`width: "full"`); KPIs do not sit beside them, or the shorter side leaves a large blank.
+- **Width of a block**: timelines and tables usually take a whole row (`width: "full"`), and KPIs do not sit beside them, or the shorter side leaves a large blank. A table of at most 4 columns may take `two_thirds`, with a chart or an `insight` beside it; so may a timeline of at most 8 rows.
+- **Width of a calendar**: its cells have a largest size, and in too wide a block both sides are left empty. Use `half` for up to about 20 weeks, `two_thirds` for up to a year, and a whole row beyond that; when the range changes with a parameter, go by the longest.
 - **`stats`**: at most 4 items in a row; when there is a previous period to compare with, give `delta_column` and `polarity`.
-- **Tables**: set the query's `max_rows` to the amount to be shown, not the whole table; put the most important columns among the first 3.
+- **Tables**: do not give the whole table; put the most important columns among the first 3.
+- **Only the first N rows**: write `ORDER BY … LIMIT N` in the SQL, with one more column to settle the order when values can be equal, and say in the title that these are the first N. For an N above 100, set `max_rows` to no less than N (at most 500). Do not use `max_rows` as the N: when there are more rows than it, the block shows "Showing the first N only", and a reader takes the data to be incomplete. For the latest N of a timeline, write `ORDER BY <time column> DESC NULLS LAST LIMIT N`; they are still shown ascending.
+- **Numbers from several sources in one `stats`**: a `stats` binds one query, of one row. Write each number as a scalar subquery, for example `SELECT (SELECT count(*) FROM tasks) AS tasks, (SELECT sum(amount) FROM orders) AS sales`.
 - **Long time series**: beyond about 120 points (for example a year of daily data), group by week in the SQL before drawing; the renderer does not aggregate for you.
 - **Ordering**: when sorting descending by a column that may be empty, write `NULLS LAST`, otherwise empty values come first (restricted SQL accepts this).
 - **Enumerations**: for text meant for people in legends and tables, use `CASE` in the SQL to turn enum values into display text; do not draw raw English enum values.
-- **Coloring is decided by the query**: to mark cells such as overspending, overdue or conflicting in a table, use `tone_column` to have the query compute the tone; the renderer does not guess from column names or text.
+- **Coloring is decided by the query**: to mark cells such as overspending, overdue or conflicting in a table, use `tone_column` to have the query compute the tone, whose only values are `good`, `warn` and `bad` (a `callout`'s `tone` has values of its own); the renderer does not guess from column names or text. Display text made with `CASE` is colored in the same way. Do not let color alone tell the state: color the column that names it (such as "Overdue"), and when a name or a number is colored, have another column give the state in words.
 - **Direction of a metric**: choose `stats.polarity` by the user's goal (for someone losing weight, weight is `down_good`); when unsure, use `neutral`.
+- **Funnels**: the number of a stage is how many have reached it, not how many are in it now; otherwise a later stage can have more than an earlier one. When only the current stage is recorded, count each stage as `n` in a CTE, with `CASE` giving the order of the stages as `ord`, and take `sum(n) OVER (ORDER BY ord DESC)` outside it; count those who dropped out in the first stage only, and say so in `note`.
 - **Text should not assume values**: sentences in `text` and `insight` must still read well when a value is 0 or `null`; do not write something like "{{q.n}} of them, follow up on these first", which does not hold at 0; when needed, put the judgement in the query, for example compute the phrase to show with `CASE`, and refer to it with `{{query.column}}`.
 - **Dynamic values in text**: `{{query.column}}` already carries its unit when shown; do not write it again in the body (write "Total {{q.total_min}}", not "Total {{q.total_min}} minutes").
 - **`description`** is shown under the title: write one sentence only when the title does not say enough, and do not restate the title or the user's words.

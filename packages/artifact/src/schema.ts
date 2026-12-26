@@ -231,7 +231,7 @@ export const TableBlock = z.strictObject({
         .string()
         .meta({
           description:
-            "A column of the query's result with this cell's tone: good, warn or bad; any other value is not colored",
+            "A column of the query's result with this cell's tone: good, warn or bad; any other value is not colored. A colored cell of a text column is shown as a tag, as an enum value is",
         })
         .optional(),
     }),

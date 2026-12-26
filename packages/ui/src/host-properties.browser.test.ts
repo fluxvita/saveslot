@@ -253,4 +253,102 @@ describe("the tone of a table's cell (12-artifacts/02-blocks «Core blocks»)", 
     },
     T,
   );
+
+  it(
+    "a colored text cell is a tag, as an enum value is, but over a bar; a long one is cut in its cell",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const long = "Overdue since the first reminder ".repeat(6).trim();
+      const rows = [
+        ["Rent", "Overdue", "open", 3, "bad"],
+        ["Water", "Paid", "open", 2, null],
+        ["Power", long, "open", 1, "warn"],
+        ["Phone", null, "open", 0, "bad"],
+        ["Gas", "", "open", 0, "bad"],
+        ["Post", " ", "open", 0, "bad"],
+      ];
+      const body = renderToStaticMarkup(
+        createElement(ArtifactView, {
+          spec: {
+            spec_version: 1,
+            title: "Tags",
+            queries: { q: { sql: "SELECT 1" } },
+            blocks: [
+              {
+                id: "t",
+                type: "table",
+                query: "q",
+                bar_column: "n",
+                columns: ["name", "said", "state", "n"].map((c) => ({
+                  label: c,
+                  column: c,
+                  tone_column: "tone",
+                })),
+              },
+            ],
+          },
+          evaluation: {
+            artifact: `ar_${"A".repeat(16)}`,
+            rev: 1,
+            at: "2026-12-14T08:00:00.000Z",
+            params: {},
+            sv: 1,
+            etag: "e",
+            queries: {
+              q: {
+                status: "ok",
+                columns: [
+                  { name: "name", type: "text" },
+                  { name: "said", type: "text" },
+                  { name: "state", type: "enum" },
+                  { name: "n", type: "integer" },
+                  { name: "tone", type: "text" },
+                ],
+                rows,
+              },
+            },
+          } as never,
+          locale: "en",
+          onParamsChange: () => {},
+          onRefresh: () => {},
+        }),
+      );
+      const p = page as Page;
+      await p.setContent(
+        `<!doctype html><html><head><style>${UI}</style></head><body>${body}</body></html>`,
+      );
+      const seen = await p.evaluate(() => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals; the type check has no DOM library
+        const g = globalThis as any;
+        return [...g.document.querySelectorAll("tbody tr")].map((tr) =>
+          [...tr.children].map((td) => {
+            const text = td.querySelector(".ss-trunc");
+            const [box, cell] = [text.getBoundingClientRect(), td.getBoundingClientRect()];
+            return {
+              tag: td.querySelector(".ss-pill") !== null,
+              cut: text.scrollWidth > text.clientWidth + 1,
+              inside: box.right <= cell.right + 0.5,
+              height: Math.round(cell.height),
+            };
+          }),
+        );
+      });
+      const tags = seen.map((r) => r.map((c) => c.tag));
+      // The name has a bar behind it; `n` is a number; `state` is an enum in every row.
+      expect(tags).toEqual([
+        [false, true, true, false],
+        [false, false, true, false],
+        [false, true, true, false],
+        [false, false, true, false],
+        [false, false, true, false],
+        [false, false, true, false],
+      ]);
+      expect(seen.flat().every((c) => c.inside)).toBe(true);
+      expect(seen.map((r) => r[1]?.cut)).toEqual([false, false, true, false, false, false]);
+      // A tag does not make its row taller.
+      expect(new Set(seen.flat().map((c) => c.height)).size).toBeLessThanOrEqual(2);
+      expect(seen[0]?.[0]?.height).toBe(seen[1]?.[0]?.height);
+    },
+    T,
+  );
 });
