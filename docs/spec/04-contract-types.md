@@ -994,6 +994,9 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
    *  writers: the writers of the segments removed other than that connection, that is, the other principals the undo_revoke_others check speaks of (the writer in data-model "Undoing a write (`undo`)"); segments that connection wrote itself are not counted. They take effect as recorded; listed only so that the side confirming the deletion sees them first; computed, not in the deletion event. Not given when there are none; at most 50, with the total. */
   now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
   now_removes_others_total?: number;
+  /** Values that stand (before, given by the write seq) and that a choice made in a conflict (by: the resolve) covers only after the deletion: one entry for each stretch of a field, with the value it gets (after; null: no value).
+   *  Computed, not in the deletion event. Not given when there are none; no cap, so there is no total. */
+  now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value; after: Value | null }>;
   /** Items that will be superseded because of the deletion. */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
@@ -2275,6 +2278,7 @@ interface DeleteResult extends CommonResult {
   now_awaiting_total: number;
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
+  now_overridden?: DeletionPreviewResult["now_overridden"];
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];

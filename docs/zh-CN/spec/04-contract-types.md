@@ -996,6 +996,9 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
    *  writers：被去掉的段的写入者里不是那个连接实例的，也就是 undo_revoke_others 的判定里所说的别的主体（data-model「撤回某次写入（`undo`）」的写入者）；那个连接实例自己写下的段不计。照记录生效，单列只供确认删除的一方在确认之前看到；现算，不进删除事件。没有时不给，最多 50 条，另给总数。 */
   now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
   now_removes_others_total?: number;
+  /** 本身没被删的值（before，由写入 seq 给出），删除之后才被某次冲突处理（by：那次 resolve）选定的值盖住：每个字段的每一段一条，after 是删后的值（null：无值）。
+   *  现算，不进删除事件。没有时不给；没有上限，所以不另给总数。 */
+  now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value; after: Value | null }>;
   /** 将因删除被取代的事项。 */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
@@ -2278,6 +2281,7 @@ interface DeleteResult extends CommonResult {
   now_awaiting_total: number;
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
+  now_overridden?: DeletionPreviewResult["now_overridden"];
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];

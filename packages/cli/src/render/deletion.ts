@@ -283,6 +283,24 @@ function sections(r: R, receipt: boolean): Line[] {
       );
     }
   }
+  // Values that stand, covered only after the deletion by a choice made in a conflict
+  // (04-contract-types `now_overridden`): each stretch with its value before and after.
+  const overridden = arr(r["now_overridden"]);
+  if (overridden.length > 0) {
+    out.push(
+      receipt
+        ? t`These values stand, and a choice made in a conflict now covers them:`
+        : t`These values stand, and a choice made in a conflict will cover them:`,
+    );
+    for (const e of overridden) {
+      const x = obj(e);
+      const field = String(x["field"] ?? "");
+      const period = isObj(x["valid"]) ? t` · ${periodOf(x["valid"])}` : [];
+      out.push(
+        t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues({ [field]: x["before"] })} → ${namedValues({ [field]: x["after"] })}${period} · ${op(x["by"])} ${code(String(x["decision"] ?? ""), DECISION)}`,
+      );
+    }
+  }
   const superseded = arr(r["superseded"]);
   if (superseded.length > 0) {
     out.push(
@@ -396,8 +414,8 @@ const LONG = 20;
 /**
  * What the confirmation prompt repeats of a preview (06 §5.3): the totals when the preview is
  * long, and the counts of the writes that will take effect, that will become awaiting
- * confirmation, and of the undos, revokes and resolutions that will remove other writers' values,
- * when there are any. Empty when it repeats nothing.
+ * confirmation, of the undos, revokes and resolutions that will remove other writers' values, and
+ * of the stretches of standing values a choice will cover, when there are any. Empty when it repeats nothing.
  */
 export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   const r = p as unknown as R;
@@ -415,6 +433,12 @@ export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   if (removes > 0) {
     parts.push(
       t`${num(removes)} ${removes === 1 ? t`undo, revoke or resolution` : t`undos, revokes or resolutions`} will remove other writers' values`,
+    );
+  }
+  const overridden = arr(r["now_overridden"]).length;
+  if (overridden > 0) {
+    parts.push(
+      t`${num(overridden)} ${overridden === 1 ? t`stretch of a standing value` : t`stretches of standing values`} will be covered by a choice made in a conflict`,
     );
   }
   return join(parts, t`; `);

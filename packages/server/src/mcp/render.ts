@@ -4301,6 +4301,7 @@ function deletionSections(r: R, receipt: boolean): Line[] {
     }
   }
   out.push(...removesOthersLines(r, receipt));
+  out.push(...overriddenLines(r, receipt));
   for (const s of arr(r["superseded"])) {
     const x = obj(s);
     out.push(
@@ -4385,6 +4386,29 @@ function removesOthersLines(r: R, receipt: boolean): Line[] {
       x["item"] !== undefined ? t` (${idOf(x["item"])} ${codeIn(x["decision"], DECISIONS)})` : [];
     out.push(
       t`  ${op(x["seq"])}${by} ${targetOf(x["target"])}: removes what ${join(arr(x["writers"]).map(actorOf), t`, `)} wrote`,
+    );
+  }
+  return out;
+}
+
+/**
+ * The values that stand and that a choice a person made in a conflict covers only after the
+ * deletion (05 §6; 04-contract-types `now_overridden`): each stretch with its value before and
+ * after, the write it is of and the resolution. All of them, so that whoever confirms sees them.
+ */
+function overriddenLines(r: R, receipt: boolean): Line[] {
+  const list = arr(r["now_overridden"]).map(obj);
+  if (list.length === 0) return [];
+  const out: Line[] = [
+    receipt
+      ? t`With the deletion, a choice made in a conflict now covers these values, which stand:`
+      : t`After the deletion, a choice made in a conflict will cover these values, which stand; tell the user before they confirm:`,
+  ];
+  for (const x of list) {
+    const field = String(x["field"] ?? "");
+    const valid = isObj(x["valid"]) ? t` ${periodOf(x["valid"])}` : [];
+    out.push(
+      t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues({ [field]: x["before"] })} → ${namedValues({ [field]: x["after"] })}${valid} · ${op(x["by"])} ${codeIn(x["decision"], DECISIONS)}`,
     );
   }
   return out;

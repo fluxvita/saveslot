@@ -228,6 +228,18 @@ const DEL = (() => {
       },
     ],
     now_removes_others_total: 3,
+    now_overridden: [
+      {
+        by: 30,
+        decision: "take_candidate",
+        seq: 29,
+        target: { table: "budgets", entity: ENT },
+        field: "amount",
+        valid: { valid_from: "2026-04-01", valid_to: "2026-06-01" },
+        before: { value: "2500", unit: "CNY" },
+        after: { value: "1000", unit: "CNY" },
+      },
+    ],
     superseded: [{ item: PI("A"), type: "conflict", reason: "deleted" }],
     superseded_total: 1,
     group_keys_cleared: [{ table: "daily", count: 2 }],
@@ -269,6 +281,7 @@ const DEL = (() => {
     now_awaiting_total: 1,
     now_removes_others: preview.now_removes_others,
     now_removes_others_total: 3,
+    now_overridden: preview.now_overridden,
     superseded: preview.superseded,
     superseded_total: 1,
     group_keys_cleared: preview.group_keys_cleared,
@@ -3092,6 +3105,18 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     });
     expect(text.split("\n")).toContain(
       "  residue: retained since 2026-11-11T09:12:30Z · cannot be wholly cleaned up in place, missing pg_checkpoint · cleaned up in the tenant's own database files, not yet in the database server's write-ahead log, which the server overwrites itself in time (its log archives, standbys and backups may keep it longer)",
+    );
+  });
+
+  it("now_overridden: each stretch of a standing value, before and after, before confirming", () => {
+    const text = renderStrict("source_find", preview);
+    expect(text).toContain(
+      "After the deletion, a choice made in a conflict will cover these values, which stand; tell the user before they confirm:",
+    );
+    const line = text.split("\n").find((l) => l.startsWith(`  #29 budgets ${ENT}: `)) ?? "";
+    expect(line).toMatch(/2500.*→.*1000.*2026-04-01.*2026-06-01.*#30 take_candidate$/);
+    expect(renderStrict("deletion_apply", DEL.receipt)).toContain(
+      "With the deletion, a choice made in a conflict now covers these values, which stand:",
     );
   });
 
