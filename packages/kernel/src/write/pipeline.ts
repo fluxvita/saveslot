@@ -750,7 +750,14 @@ export function itemContents(state: RowState, t: TrackedItem, at: Limit): ItemCo
     const revert = revertScope(state, now, t.refs, !removalOwnDepsOnlyNow());
     return {
       ...(state.isState ? { scope: revert } : {}),
-      current: unitEntries(state, t.unit, state.isState ? revert.valid : [WHOLE], at, t.refs),
+      current: unitEntries(
+        state,
+        t.unit,
+        state.isState ? revert.valid : [WHOLE],
+        at,
+        t.refs,
+        revert.deps,
+      ),
       proposed: proposedOf(state, t),
       impact: awaitingImpactNow(state, t, at),
     };
