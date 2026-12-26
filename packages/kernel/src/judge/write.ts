@@ -780,7 +780,7 @@ export interface GapEntry {
  * that is current: nothing was applied after it (05-time «High-impact writes»).
  */
 function acknowledges(state: RowState, w: WriteInput): boolean {
-  if (w.acknowledge !== true || !w.seenExplicit) return false;
+  if (w.acknowledge !== true || !w.seenExplicit || w.seenStale === true) return false;
   // A corroboration makes no version (05-time «Writing with the same value»): only applied items make it stale,
   // and a deletion or cancellation that changed the row or entity (it gave it a new version).
   const seen = seenOf(w);

@@ -3262,6 +3262,7 @@ async function writeIn(
       seen,
       seenExplicit,
       ...(seenCurrent ? { seenCurrent: true as const } : {}),
+      ...(seenExplicit && !seenCurrent ? { seenStale: true as const } : {}),
       ...(missed.length > 0 ? { external: missed } : {}),
       ...(exempt !== undefined && exempt.size > 0 ? { exempt } : {}),
     };

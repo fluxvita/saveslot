@@ -601,6 +601,7 @@ export function judgeRevertOf(
     seen?: OpNumber;
     seenExplicit?: boolean;
     seenCurrent?: true;
+    seenStale?: true;
     acknowledge?: boolean;
     /** `other_writer` (UndoInput): awaits whatever else holds; `acknowledge` does not skip it. */
     hold?: true;
@@ -705,6 +706,7 @@ export function judgeRevertOf(
       const ack =
         o.acknowledge === true &&
         o.seenExplicit === true &&
+        o.seenStale !== true &&
         o.seen !== undefined &&
         !state.items.some(
           (x) =>
