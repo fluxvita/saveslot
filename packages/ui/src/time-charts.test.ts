@@ -21,6 +21,7 @@ function draw(
     readonly type?: "date" | "zoned_datetime" | "text";
     readonly block?: Partial<ChartBlock>;
     readonly even?: boolean;
+    readonly snug?: boolean;
     readonly width?: number;
   } = {},
 ) {
@@ -48,6 +49,7 @@ function draw(
     width,
     narrow: false,
     even: o.even ?? false,
+    snug: o.snug ?? false,
   });
   const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height: 240 });
   chart.setOption(option);
@@ -59,7 +61,24 @@ function draw(
     (option["tooltip"] as { formatter: (p: unknown) => string }).formatter(
       dataIndex.map((i) => ({ seriesName: "v", dataIndex: i })),
     );
-  return { plot, option, svg, x, texts, series, tip };
+  /** The bars of a row, as laid out: their left ends and widths. */
+  const bars = (row: number) =>
+    (option["series"] as unknown[]).map((_, i) =>
+      (
+        chart as unknown as {
+          getModel(): {
+            getSeriesByIndex(i: number): {
+              getData(): { getItemLayout(row: number): { x: number; width: number } };
+            };
+          };
+        }
+      )
+        .getModel()
+        .getSeriesByIndex(i)
+        .getData()
+        .getItemLayout(row),
+    );
+  return { bars, plot, option, svg, x, texts, series, tip };
 }
 const rows = (...given: [string | null, number | null, boolean?][]) =>
   given.map(([d, v, h]) => ({ d, v, h: h ?? false }));
@@ -100,6 +119,22 @@ describe("a chart over dates", () => {
       [last, 5],
     ]);
     expect(tip([0])).toBe("Dec 1\nv: 1");
+  });
+
+  it("bars side by side near the limit take no more than the smallest gap, each at least 2 pixels", () => {
+    const data = [-120, -1, 0].map((n) => ({
+      d: new Date(Date.parse("2026-12-11") + n * 86_400_000).toISOString().slice(0, 10),
+      v: 1,
+      w: 2,
+    }));
+    const { bars, x } = draw("bar", data, { block: { y: ["v", "w"] }, snug: true });
+    const day = x("2026-12-11") - x("2026-12-10");
+    expect(day).toBeGreaterThan(4);
+    expect(day).toBeLessThan(5);
+    const [a, b] = bars(2);
+    if (a === undefined || b === undefined) throw new Error("no bars");
+    expect(Math.min(a.width, b.width)).toBeGreaterThanOrEqual(2);
+    expect(b.x + b.width - a.x).toBeLessThanOrEqual(day + 0.01);
   });
 
   it("evenly spaced bars are in the order of time too", () => {

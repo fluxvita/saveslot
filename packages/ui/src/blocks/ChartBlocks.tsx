@@ -248,6 +248,7 @@ export function cartesianOption({
   width,
   narrow,
   even,
+  snug = false,
 }: {
   readonly block: ChartBlockType;
   readonly plot: Plotted;
@@ -258,6 +259,8 @@ export function cartesianOption({
   readonly width: number;
   readonly narrow: boolean;
   readonly even: boolean;
+  /** Bars side by side without room between them, where they would take more than the smallest gap. */
+  readonly snug?: boolean;
 }): Record<string, unknown> {
   const { rows, time } = plot;
   const surfaceBg = surfaceBgColor(mode);
@@ -277,7 +280,16 @@ export function cartesianOption({
   const resolvedBand = resolveBand(block.band, rows);
   // Over time the last point is at the end of the axis, with no room beside it: above the line's end.
   const bandLabelPlace =
-    time !== undefined && !even ? { align: "right", verticalAlign: "bottom", distance: 0 } : {};
+    time !== undefined && !even
+      ? {
+          align: "right",
+          verticalAlign: "bottom",
+          distance: 0,
+          // Read over the lines that cross it.
+          textBorderColor: surfaceBg,
+          textBorderWidth: 3,
+        }
+      : {};
 
   const constantMarkArea =
     resolvedBand.kind === "constant"
@@ -573,7 +585,11 @@ export function cartesianOption({
               symbolSize: 5,
               lineStyle: { width: 2, color: seriesColor },
             }
-          : { barMaxWidth: 28, ...(overTime !== undefined ? { barMinWidth: NARROWEST_BAR } : {}) }),
+          : {
+              barMaxWidth: 28,
+              ...(overTime !== undefined ? { barMinWidth: NARROWEST_BAR } : {}),
+              ...(snug ? { barGap: 0, barCategoryGap: 0 } : {}),
+            }),
         // Only `area` draws a gradient fill; single-series `line` stays a crisp unshaded line.
         ...(kind === "area" ? { areaStyle: { color: makeAreaGradient(seriesColor, mode) } } : {}),
         itemStyle: !isLineOrArea
@@ -908,9 +924,19 @@ function CartesianChartBox({
     const el = ref.current;
     if (chart === null || el === null) return;
     const narrow = el.clientWidth > 0 ? el.clientWidth < 440 : isNarrow;
-    const draw = (even: boolean) =>
+    const draw = (even: boolean, snug = false) =>
       chart.setOption(
-        cartesianOption({ block, plot, colMap, mode, locale, width: el.clientWidth, narrow, even }),
+        cartesianOption({
+          block,
+          plot,
+          colMap,
+          mode,
+          locale,
+          width: el.clientWidth,
+          narrow,
+          even,
+          snug,
+        }),
         true,
       );
     const { time } = plot;
@@ -926,8 +952,12 @@ function CartesianChartBox({
       return;
     }
     draw(false);
-    const tight = time.smallestGap > 0 && barRoom(chart, time) < NARROWEST_BAR;
+    const beside = block.kind === "bar" ? block.y.length : 1;
+    const room = time.smallestGap > 0 ? barRoom(chart, time) : Number.POSITIVE_INFINITY;
+    const tight = room < NARROWEST_BAR * beside;
     if (tight) draw(true);
+    // Near the limit there is no room to leave between the bars of a date.
+    else if (beside > 1 && room < 2 * NARROWEST_BAR * beside) draw(false, true);
     setEven(tight && !time.regular ? "tight" : undefined);
   }, [block, plot, colMap, isNarrow, mode, locale, timedWidth]);
 

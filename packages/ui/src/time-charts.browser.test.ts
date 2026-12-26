@@ -74,12 +74,13 @@ afterAll(async () => {
 async function chart(
   kind: string,
   dates: readonly string[],
-  o: { readonly width?: number; readonly type?: string } = {},
+  o: { readonly width?: number; readonly type?: string; readonly two?: boolean } = {},
 ): Promise<Page> {
   const page = await (browser as Browser).newPage({
     viewport: { width: o.width ?? 900, height: 600 },
   });
   const asked = new URLSearchParams({ kind, dates: dates.join(","), type: o.type ?? "date" });
+  if (o.two === true) asked.set("two", "");
   await page.goto(`${origin}/?${asked}`);
   await page.locator(".ss-chart-box canvas, .ss-empty-compact").first().waitFor();
   return page;
@@ -111,6 +112,30 @@ it(
     const page = await chart("stacked_bar", ["2025-01-10", "2026-12-10", "2026-12-11"]);
     expect(await notes(page)).toEqual([TIGHT]);
     await page.close();
+  },
+  T,
+);
+
+it(
+  "two bars on a date need twice the room of one, or of two stacked",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    /** Two neighbouring days at the end of a time so long that a day has about this many pixels. */
+    const daysOf = (pixels: number) =>
+      [-Math.round(845 / pixels), -1, 0].map((n) =>
+        new Date(Date.parse("2026-12-11") + n * 86_400_000).toISOString().slice(0, 10),
+      );
+    for (const [kind, pixels, two, said] of [
+      ["bar", 3.6, true, [TIGHT]],
+      ["bar", 4.4, true, []],
+      ["bar", 3.6, false, []],
+      ["stacked_bar", 3.6, true, []],
+      ["stacked_bar", 1.8, true, [TIGHT]],
+    ] as const) {
+      const page = await chart(kind, daysOf(pixels), { two });
+      expect(await notes(page), `${kind} ${pixels}`).toEqual(said);
+      await page.close();
+    }
   },
   T,
 );
