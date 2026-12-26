@@ -37,7 +37,7 @@
 // effect (`revoke_awaiting_now_effective`).
 
 import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
-import { canonical, type IntervalSet, isNothing, meet } from "../time/index.ts";
+import { canonical, type IntervalSet, isNothing, meet, minus } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
 import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
@@ -60,6 +60,7 @@ import {
   type WriteRecord,
 } from "./model.ts";
 import { removedByRecord, writersOf } from "./others.ts";
+import { repeatedWhenWritten } from "./repeated.ts";
 import { givenByRecords, type LatestGiven, renumber, restatements } from "./restate.ts";
 import { ALL_TIME, type Outcome, outcomeOf, type RowResult, rowResult } from "./results.ts";
 import { judgeRevertOf } from "./revert.ts";
@@ -202,7 +203,7 @@ function revertAgain(
   r: RevertRecord,
   deleted: (event: number, target: Target) => boolean,
   decided: boolean,
-  candidateWhenWritten: (event: number, target: Target, valid: IntervalSet) => boolean,
+  repeated: (event: number, target: Target) => IntervalSet,
   shadows: readonly Shadow[],
   records: readonly OpRecord[],
   latest: LatestGiven,
@@ -217,7 +218,7 @@ function revertAgain(
         op: r.op,
       });
     }
-    const k = kOf(state, r, deleted, candidateWhenWritten, shadows, records, latest);
+    const k = kOf(state, r, deleted, repeated, shadows, records, latest);
     const out = judgeRevertOf(state, r, r.revert.entries, { asOf: mergeBase }, k, false);
     return { ...r, items: out.items };
   }
@@ -289,31 +290,45 @@ function revertAgain(
  * is still there (`resolved`, judgeWrite); one not deleted with no such item is a same value
  * without evidence pointed at, which leaves no item: not opened here.
  *
- * For a take, a corroboration counts only on what a later write covers, whatever it was when
- * written: elsewhere the value taken is there already, and the corroboration's own ends go on
- * stopping later default ends, which a take over it would hide. With nothing covered it stays in K
- * with no interval, so that no same-valued candidate stands in for the write taken.
+ * Of each, less what the write only repeated when written (`repeated`): the resolution decided
+ * nothing there, and what was said there since stays. A take leaves that out only where a write
+ * since covers it: elsewhere, a candidate in the replay there, the value taken is not there
+ * without the take. And for a take a corroboration counts only on what a write since covers:
+ * elsewhere the value taken is there already, and the corroboration's own ends go on stopping later
+ * default ends, which a take over it would hide. With nothing left it stays in a take's K with no
+ * interval, so that no same-valued candidate stands in for the write taken.
  */
 function kOf(
   state: RowState,
   r: RevertRecord | TakeCandidateRecord,
   deleted: (event: number, target: Target) => boolean,
-  candidateWhenWritten: (event: number, target: Target, valid: IntervalSet) => boolean,
+  repeated: (event: number, target: Target) => IntervalSet,
   shadows: readonly Shadow[],
   records: readonly OpRecord[],
   latest: LatestGiven,
 ): Item[] {
   const recorded = new Set((r.decided ?? []).map((x) => contributionKey(x.event, x.target)));
+  const counts = (x: Item): IntervalSet => {
+    const only = repeated(x.event, x.target);
+    if (r.kind !== "take_candidate") return minus(x.valid, only);
+    const since = coveredSinceWritten(state, x, r.op);
+    return x.status === "corroborated" ? minus(since, only) : minus(x.valid, meet(only, since));
+  };
   const k: Item[] = state.items.flatMap((x) => {
     if (!recorded.has(contributionKey(x.event, x.target))) return [];
-    if (x.status === "candidate") return [x];
-    if (x.status !== "corroborated") return [];
-    if (r.kind === "take_candidate") return [{ ...x, valid: coveredSinceWritten(state, x, r.op) }];
-    return candidateWhenWritten(x.event, x.target, x.valid) ? [x] : [];
+    if (x.status !== "candidate" && x.status !== "corroborated") return [];
+    const valid = counts(x);
+    return r.kind === "take_candidate" || !isNothing(valid) ? [{ ...x, valid }] : [];
   });
+  /** Those with an item in the replay: what is left out of it above is not a shadow's to give. */
+  const inReplay = new Set(
+    state.items
+      .filter((x) => x.status === "candidate" || x.status === "corroborated")
+      .map((x) => contributionKey(x.event, x.target)),
+  );
   for (const d of r.decided ?? []) {
     if (deleted(d.event, d.target)) continue;
-    if (k.some((x) => x.event === d.event && x.target === d.target)) continue;
+    if (inReplay.has(contributionKey(d.event, d.target))) continue;
     // The same as its seen version now with no evidence pointed at: no item, its shadow counts
     // (03-deletion «The authoritative definition of reverting» step 2: "a c that became the same value in the replay (no
     // longer a change) still counts").
@@ -351,7 +366,7 @@ function kOf(
         explicitEnds: [],
         defaultEnd: sh.defaultEnd,
       };
-      k.push(item);
+      k.push({ ...item, valid: counts(item) });
     }
   }
   return k;
@@ -382,11 +397,11 @@ function takeAgain(
   r: TakeCandidateRecord,
   records: readonly OpRecord[],
   deleted: (event: number, target: Target) => boolean,
-  candidateWhenWritten: (event: number, target: Target, valid: IntervalSet) => boolean,
+  repeated: (event: number, target: Target) => IntervalSet,
   shadows: readonly Shadow[],
   latest: LatestGiven,
 ): TakeCandidateRecord {
-  const k = kOf(state, r, deleted, candidateWhenWritten, shadows, records, latest);
+  const k = kOf(state, r, deleted, repeated, shadows, records, latest);
   // The taken write's value on each field it gave in the item, as written: the fields the
   // resolution recorded as decided for the taken write (from the record, not from the replay's
   // state, where a deleted contribution has no item to say which item it was in).
@@ -601,24 +616,7 @@ function replayIn(
   const shadows: Shadow[] = [];
   const decisions = decisionsOf(records);
   const resolutions = resolvedOf(records);
-  // Whether a stretch of a write's items on a target was a candidate when written (03-deletion «The
-  // authoritative definition of reverting» step 2). By what the write itself recorded, never by a
-  // block a deletion gave since: that would follow the order the deletions were made in. Where one
-  // of its blocks there rests on a contribution now deleted, its stretches cannot be told apart any
-  // more, and the whole target counts as the candidate's. Asked by `deps`, which stay when the
-  // deletion is carried out and the intervals are gone, so that the answer stays too. Otherwise a
-  // stretch counts where it meets a candidate item as recorded; one that meets none of the items
-  // (the part a deletion extended) takes the write's status on the target.
-  const candidateWhenWritten = (event: number, target: Target, valid: IntervalSet): boolean => {
-    const w = records.find((x) => x.event === event && (x.kind === "write" || x.kind === "revoke"));
-    if (w === undefined || (w.kind !== "write" && w.kind !== "revoke")) return false;
-    const own = w.items.filter((x) => x.target === target);
-    if (!own.some((x) => x.status === "candidate")) return false;
-    if (own.some((x) => x.deps.some((d) => deleted.has(contributionKey(d.event, d.target)))))
-      return true;
-    const hit = own.filter((x) => !isNothing(meet(x.valid, valid)));
-    return (hit.length > 0 ? hit : own).some((x) => x.status === "candidate");
-  };
+  const repeated = repeatedWhenWritten(records, deleted);
   for (const r of records) {
     if (
       r.kind !== "write" &&
@@ -662,7 +660,7 @@ function replayIn(
         r,
         (e, t) => deleted.has(contributionKey(e, t)),
         decided,
-        candidateWhenWritten,
+        repeated,
         shadows,
         records,
         latest,
@@ -679,7 +677,7 @@ function replayIn(
         r,
         records,
         (e, t) => deleted.has(contributionKey(e, t)),
-        candidateWhenWritten,
+        repeated,
         shadows,
         latest,
       );
