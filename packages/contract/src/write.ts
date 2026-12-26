@@ -410,8 +410,9 @@ export interface ResolveResult extends CommonResult {
     sv?: Sv;
     slot?: SlotName;
     /**
-     * Switched: the tables that a source that wrote in one until the switch can no longer be
-     * deleted for (as `SchemaImpact.source_deletion_lost`, at the switch). Absent when there are none.
+     * Switched: the tables it rebuilt or dropped with rows in them. A source that wrote in one of
+     * them before the switch can no longer be deleted (`SchemaImpact.source_deletion_lost`, as of
+     * the switch). Absent when there are none.
      */
     source_deletion_lost?: TableName[];
     migration?: MigrationStatus;
