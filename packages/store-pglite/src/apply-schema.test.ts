@@ -24,6 +24,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { COMPILED_V1, createSlotEvents, DRAFT, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import type { PgliteTenantStore } from "./backend.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
@@ -469,6 +470,7 @@ describe("sources, request keys and pending items", () => {
   it(
     "item.created: open items, their entries, the flags of their types",
     async () => {
+      endsMayBeUnnamed("written by hand, the candidates of events the log does not have");
       conflictOp = await run(store, [
         writeHead(),
         {
@@ -591,6 +593,7 @@ describe("sources, request keys and pending items", () => {
   it(
     "item.merged: a new candidate numbered on, the scope replaced, the flag's interval follows",
     async () => {
+      endsMayBeUnnamed("written by hand, the candidates of events the log does not have");
       const op = await run(store, [
         writeHead(),
         {
@@ -632,6 +635,7 @@ describe("sources, request keys and pending items", () => {
   it(
     "item.refreshed: candidates by index; no scope given empties the flag's interval",
     async () => {
+      endsMayBeUnnamed("written by hand, the candidates of events the log does not have");
       const op = await run(store, [
         writeHead(),
         {

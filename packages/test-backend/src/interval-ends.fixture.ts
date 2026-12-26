@@ -63,6 +63,10 @@ const itemOf = (d: Any): Item =>
 const endsOf = (v: Any): string[] =>
   [v?.from, v?.to, v?.at].filter((x): x is string => typeof x === "string");
 
+/** The day a moment falls on in a time zone. */
+const dayIn = (zone: string, moment: string): string =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short" }).format(new Date(moment));
+
 /** Each stretch in a body, with the `deps` nearest around it. A value is never looked into. */
 function* stretches(body: Any, deps: readonly Any[]): Generator<readonly [Any, readonly Any[]]> {
   if (body === null || typeof body !== "object") return;
@@ -95,11 +99,29 @@ export class ReadLog {
     this.#restated.set(key, [...(this.#restated.get(key) ?? []), { seq, body }]);
   }
 
-  /** Whether the op that wrote the item stated `end`; `undefined` where that cannot be read. */
+  /** Whether `end` is the day or the moment of operation `op`: what an interval from `now` starts at. */
+  #isNow(op: number, end: string): boolean | undefined {
+    const ctx = this.events.get(op)?.blocks.get("ctx");
+    return ctx === undefined ? undefined : ctx.today === end || ctx.now === end;
+  }
+
+  /** The time zones the versions of the log's slots up to event `seq` have. */
+  #zones(seq: number): string[] {
+    const zones = [...this.events].flatMap(([q, e]) =>
+      q <= seq ? [e.blocks.get("compiled")?.timezone] : [],
+    );
+    return [...new Set(zones.filter((z): z is string => typeof z === "string"))];
+  }
+
+  /**
+   * Whether the op that wrote the item stated `end`; `undefined` where that cannot be read, a block
+   * of it cleared. An item of no event of the log, or of one that writes no row, states nothing.
+   */
   #stated([event, target, k]: Item, end: string): boolean | undefined {
     const e = this.events.get(event);
-    const base = e?.blocks.get("target");
-    if (e === undefined || base === undefined) return undefined;
+    if (e?.blocks.has("target") !== true) return false;
+    const base = e.blocks.get("target");
+    if (base === undefined) return undefined;
     const path = `ops/${base.op_index ?? 0}/valid`;
     const head = this.events.get(e.op)?.blocks;
     if (head?.has(path) !== true) return false;
@@ -108,7 +130,8 @@ export class ReadLog {
     if (v.from?.value === end || v.to?.value === end) return true;
     // `now`: the day of the operation, no one's words.
     const own = e.blocks.get(`span/${target}/${k}`);
-    return v.from?.mode === "now" && (own?.valid ?? own?.seen_valid)?.from === end;
+    if (v.from?.mode !== "now" || (own?.valid ?? own?.seen_valid)?.from !== end) return false;
+    return this.#isNow(e.op, end);
   }
 
   /** Whether following `deps` from `items` reaches a contribution whose own op stated `end`. */
@@ -170,16 +193,22 @@ export class ReadLog {
     if (blocks.has(`${op}/valid`)) {
       const v = blocks.get(`${op}/valid`);
       if (v === undefined) return undefined;
-      return v.from?.value === end || v.to?.value === end || v.from?.mode === "now";
+      if (v.from?.value === end || v.to?.value === end) return true;
+      return v.from?.mode === "now" && this.#isNow(seq, end);
     }
     // On an event table: a time field this op writes, which `at` gives in the target's granularity.
     if (blocks.get(`${op}/target`)?.entity !== undefined) return undefined;
-    return (
-      body.deps === undefined &&
-      [...blocks].some(
-        ([p, x]) =>
-          p.startsWith(`${op}/set/`) && /^\d{4}-\d{2}-\d{2}/.test(String(x?.instant ?? x)),
-      )
+    if (body.deps !== undefined) return false;
+    const written = [...blocks].flatMap(([p, x]) => {
+      const text = String(x?.instant ?? x);
+      return p.startsWith(`${op}/set/`) && /^\d{4}-\d{2}-\d{2}/.test(text) ? [text] : [];
+    });
+    return written.some(
+      (x) =>
+        x === end ||
+        (x.includes("T") &&
+          (Date.parse(x) === Date.parse(end) ||
+            this.#zones(seq).some((zone) => dayIn(zone, x) === end))),
     );
   }
 
