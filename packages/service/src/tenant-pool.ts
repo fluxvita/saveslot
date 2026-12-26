@@ -110,6 +110,7 @@ import {
   openTenant,
   readTail,
   reconcileDeletionRegistry,
+  repairRetired,
   repairSources,
   resumeMigrations,
   runDueDeletions,
@@ -1537,7 +1538,11 @@ export class TenantPool {
       const rows = frozen
         ? { failed: [] }
         : await repairSources(store).catch((error: unknown) => ({ failed: [{ id: "", error }] }));
-      for (const f of rows.failed) {
+      // And what a deletion carried out by an earlier release left in retired versions' tables.
+      const retired = frozen
+        ? { failed: [] }
+        : await repairRetired(store).catch((error: unknown) => ({ failed: [{ id: "", error }] }));
+      for (const f of [...rows.failed, ...retired.failed]) {
         try {
           (this.options.onRowNotRepaired ?? reportRowToStderr)(
             tenant,

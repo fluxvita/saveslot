@@ -37,6 +37,7 @@ export * from "./purge-residue.ts";
 export * from "./read.ts";
 export * from "./reconcile-deletions.ts";
 export * from "./reconcile-log.ts";
+export * from "./repair-retired.ts";
 export * from "./repair-sources.ts";
 export * from "./resolve.ts";
 export * from "./restore.ts";

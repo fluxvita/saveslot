@@ -36,6 +36,7 @@ import {
   openTenant,
   readTail,
   reconcileDeletionRegistry,
+  repairRetired,
   repairSources,
   restorePoint,
   resumeMigrations,
@@ -346,7 +347,11 @@ export async function openLocalTenant(o: {
     const rows = await repairSources(store).catch((error: unknown) => ({
       failed: [{ id: "", error }],
     }));
-    for (const f of rows.failed)
+    // What a deletion carried out by an earlier release left in retired versions' tables, removed.
+    const retired = await repairRetired(store).catch((error: unknown) => ({
+      failed: [{ id: "", error }],
+    }));
+    for (const f of [...rows.failed, ...retired.failed])
       (o.onRowNotRepaired ?? reportRowToStderr)(
         f.id,
         f.error === undefined ? "differs" : errorCode(f.error),
