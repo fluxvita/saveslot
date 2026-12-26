@@ -1,0 +1,174 @@
+// Charts over time as ECharts lays them out (12-artifacts/02-blocks «Dates are placed by their real
+// distance»): drawn to SVG in Node from the option the component gives, and measured.
+
+import type { Block } from "@fluxvita/saveslot-artifact";
+import { SVGRenderer } from "echarts/renderers";
+import { describe, expect, it } from "vitest";
+import { cartesianOption, plotted } from "./blocks/ChartBlocks.tsx";
+import { echarts } from "./blocks/echarts-setup.ts";
+import type { QueryRow } from "./blocks/outcome.ts";
+import type { ShownColumn } from "./i18n.ts";
+
+echarts.use([SVGRenderer]);
+
+type ChartBlock = Extract<Block, { type: "chart" }>;
+type Pointed = { value: [number, number | null] | number | null };
+
+function draw(
+  kind: ChartBlock["kind"],
+  rows: readonly QueryRow[],
+  o: {
+    readonly type?: "date" | "zoned_datetime" | "text";
+    readonly block?: Partial<ChartBlock>;
+    readonly even?: boolean;
+    readonly width?: number;
+  } = {},
+) {
+  const block = {
+    type: "chart",
+    id: "c",
+    query: "q",
+    kind,
+    x: "d",
+    y: ["v"],
+    ...o.block,
+  } as ChartBlock;
+  const colMap = new Map<string, ShownColumn>([
+    ["d", { name: "d", type: o.type ?? "date", timeZone: "Asia/Shanghai" }],
+    ["v", { name: "v", type: "decimal" }],
+  ]);
+  const width = o.width ?? 600;
+  const plot = plotted(block, rows, colMap);
+  const option = cartesianOption({
+    block,
+    plot,
+    colMap,
+    mode: "light",
+    locale: "en",
+    width,
+    narrow: false,
+    even: o.even ?? false,
+  });
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height: 240 });
+  chart.setOption(option);
+  const svg = chart.renderToSVGString();
+  const x = (at: string) => Number(chart.convertToPixel({ xAxisIndex: 0 }, Date.parse(at)));
+  const texts = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1] ?? "");
+  const series = option["series"] as { name: string; data: (Pointed | Pointed["value"])[] }[];
+  const tip = (dataIndex: number[]) =>
+    (option["tooltip"] as { formatter: (p: unknown) => string }).formatter(
+      dataIndex.map((i) => ({ seriesName: "v", dataIndex: i })),
+    );
+  return { plot, option, svg, x, texts, series, tip };
+}
+const rows = (...given: [string | null, number | null, boolean?][]) =>
+  given.map(([d, v, h]) => ({ d, v, h: h ?? false }));
+const days = (n: number, from = "2026-09-01") =>
+  Array.from({ length: n }, (_, i) =>
+    new Date(Date.parse(from) + i * 86_400_000).toISOString().slice(0, 10),
+  );
+
+describe("a chart over dates", () => {
+  it.each(["line", "area", "scatter", "bar", "stacked_bar"] as const)(
+    "%s: a missing day takes the room of a day",
+    (kind) => {
+      const { x } = draw(kind, rows(["2026-12-01", 1], ["2026-12-02", 2], ["2026-12-05", 3]));
+      const day = x("2026-12-02") - x("2026-12-01");
+      expect(day).toBeGreaterThan(20);
+      expect(x("2026-12-05") - x("2026-12-02")).toBeCloseTo(3 * day, 3);
+    },
+  );
+
+  it("is drawn from the earliest date on; hover, highlight and band stay with their rows", () => {
+    const { series, tip, plot } = draw(
+      "line",
+      [
+        { d: "2026-12-09", v: 9, h: false, lo: 5 },
+        { d: null, v: 100, h: true, lo: 6 },
+        { d: "2026-12-01", v: 1, h: true, lo: 7 },
+      ],
+      { block: { highlight_column: "h", band: { from_column: "lo" } } },
+    );
+    const [first, last] = ["2026-12-01", "2026-12-09"].map((d) => Date.parse(d));
+    expect(plot.time?.undated).toBe(1);
+    expect(series.find((s) => s.name === "v")?.data).toEqual([
+      expect.objectContaining({ value: [first, 1], symbolSize: 8 }),
+      [last, 9],
+    ]);
+    expect(series.find((s) => s.name === "__ss_band_from__")?.data).toEqual([
+      [first, 7],
+      [last, 5],
+    ]);
+    expect(tip([0])).toBe("Dec 1\nv: 1");
+  });
+
+  it("evenly spaced bars are in the order of time too", () => {
+    const { option, texts } = draw("bar", rows(["2026-12-09", 9], ["2026-12-01", 1]), {
+      even: true,
+    });
+    expect((option["xAxis"] as { data: string[] }).data).toEqual(["12-01", "12-09"]);
+    expect(texts).toContain("12-01");
+  });
+
+  it("the hover text has every row of a date that several share", () => {
+    const { tip } = draw("line", rows(["2026-12-01", 1], ["2026-12-01", 2], ["2026-12-03", 3]));
+    expect(tip([0, 1])).toBe("Dec 1\nv: 1\nv: 2");
+  });
+
+  it("has ticks at dates with data only, fewer where there is no room", () => {
+    const seven = rows(
+      ...["01", "02", "03", "06", "07", "08", "09"].map(
+        (d) => [`2026-12-${d}`, 1] as [string, number],
+      ),
+    );
+    const labels = (width: number) =>
+      draw("bar", seven, { width }).texts.filter((t) => t.startsWith("12-"));
+    expect(labels(600)).toEqual(["12-01", "12-02", "12-03", "12-06", "12-07", "12-08", "12-09"]);
+    expect(labels(330)).toEqual(["12-01", "12-03", "12-06", "12-08"]);
+  });
+
+  it("a point with no value breaks the line, a day without a row does not", () => {
+    const { series } = draw(
+      "line",
+      rows(["2026-12-01", 1], ["2026-12-04", null], ["2026-12-09", 3]),
+    );
+    expect(series[0]).toMatchObject({ connectNulls: false });
+    expect(series[0]?.data[1]).toEqual([Date.parse("2026-12-04"), null]);
+  });
+
+  it("over 60 rows, only the points highlighted and those no line reaches are drawn", () => {
+    const data = days(70).map((d, i) => ({ d, v: i === 68 ? null : i, h: i === 30 }));
+    const long = draw("line", data, { block: { highlight_column: "h" } });
+    const points = long.series.find((s) => s.name === "__ss_points_0__")?.data as Pointed[];
+    expect(points.map((p) => (Array.isArray(p) ? p[1] : (p.value as number[])[1]))).toEqual([
+      30, 69,
+    ]);
+    expect(long.tip([30])).toBe("Oct 1\nv: 30");
+    const short = draw("line", data.slice(0, 60), { block: { highlight_column: "h" } });
+    expect(short.series.map((s) => s.name)).toEqual(["v"]);
+    expect(short.series[0]).toMatchObject({ showSymbol: true });
+  });
+});
+
+describe("a chart over instants", () => {
+  const instants = rows(
+    ["2026-12-01T03:20:00Z", 1],
+    ["2026-12-02T05:20:00Z", 2],
+    ["2026-12-04T05:20:00Z", 3],
+  );
+  it.each(["line", "scatter"] as const)("%s: ticks at midnights of the slot", (kind) => {
+    const { texts, x } = draw(kind, instants, { type: "zoned_datetime" });
+    expect(texts).toEqual(expect.arrayContaining(["Dec 2", "Dec 3", "Dec 4"]));
+    expect(x("2026-12-04T05:20:00Z") - x("2026-12-02T05:20:00Z")).toBeCloseTo(
+      (48 / 26) * (x("2026-12-02T05:20:00Z") - x("2026-12-01T03:20:00Z")),
+      3,
+    );
+  });
+});
+
+it("a chart over text is as it was: a step for each row, in the order given", () => {
+  const { option, series, plot } = draw("line", rows(["b", 2], ["a", 1]), { type: "text" });
+  expect(plot.time).toBeUndefined();
+  expect(option["xAxis"]).toMatchObject({ type: "category", data: ["b", "a"] });
+  expect(series[0]?.data).toEqual([2, 1]);
+});

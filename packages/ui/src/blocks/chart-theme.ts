@@ -95,6 +95,12 @@ export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
       axisLabel: { color: ink3, fontSize: 11.5 },
       splitLine: { show: false },
     },
+    timeAxis: {
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: ink3, fontSize: 11.5 },
+      splitLine: { show: false },
+    },
     valueAxis: {
       axisLine: { show: false },
       axisTick: { show: false },
