@@ -6,16 +6,20 @@
 // is named: in the item's details, the receipts (a repeat's too) and the refusal. Each history is replayed from empty. Fictional names.
 
 import {
+  appendImportEvent,
   createOpsContext,
   createTenant,
+  importIntoStaging,
   pending,
   query,
   reconcileLog,
   resolve,
   schemaDraft,
   write,
+  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bodyOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -313,3 +317,92 @@ describe("an awaiting undo on the whole entity, open across a switch", () => {
     T,
   );
 });
+
+/** The storage exported, and imported in its own place. */
+async function imported() {
+  const lines: string[] = [];
+  const at = () => ctx().now as never;
+  await s.store.read((tx) =>
+    writeExport(tx, { includePendingDeletion: true, exportedAt: at() }, async (l) => {
+      lines.push(l.replace(/\n$/, ""));
+    }),
+  );
+  await s.reset();
+  const { manifest } = await importIntoStaging({ staging: s.store, body: bodyOf(lines) });
+  await appendImportEvent(s.store, {
+    user: `u_${"1".repeat(26)}` as never,
+    tenant: `tn_${"4".repeat(26)}` as never,
+    manifest,
+    now: at(),
+  });
+}
+
+describe.each(["state", "timeless"] as const)("with the rules beside it, a %s table", (kind) => {
+  it.each([
+    ["both fields", { x: "a", y: "1" }],
+    ["only the dropped one", { y: "1" }],
+  ])(
+    "the insertion gave %s: refused as the first creation, not for the dropped field",
+    async (_, set) => {
+      await draft(null, plans(kind, [text("y")]));
+      const from = kind === "state" ? { valid_from: "2026-01-01" } : {};
+      const a = await w([{ intent: "insert", table: "plans", ...from, set }]);
+      const on = { table: "plans", [KINDS[kind].id]: a.ops[0].target[KINDS[kind].id] };
+      await dropY(kind);
+      const e: Any = await w([{ ...on, revert: { undo: a.seq } }], 2).then(
+        () => undefined,
+        (x) => x,
+      );
+      expect(e).toMatchObject({
+        code: "invalid_argument",
+        message: "the first creation cannot be undone; revoke it",
+        detail: { reason: "undo_target" },
+      });
+      expect(e.detail).not.toHaveProperty("dropped_fields");
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+it.each([
+  ["current", "applied"],
+  ["not current", "awaiting"],
+  ["current before an import", "awaiting"],
+])(
+  "an acknowledged undo past a dropped field, its ver %s: %s, and the field named",
+  async (which, outcome) => {
+    const { on, updated } = await changed("state");
+    const later = await w([
+      {
+        ...on,
+        intent: "update",
+        ver: updated.ops[0].ver,
+        valid_from: "2026-05-01",
+        set: { x: "e" },
+      },
+    ]);
+    await dropY("state");
+    const ver = (which === "not current" ? updated : later).ops[0].ver;
+    if (which === "current before an import") await imported();
+    const u = await w(
+      [{ ...on, ver, revert: { undo: updated.seq }, acknowledge: ["overwrite"] }],
+      2,
+    );
+    expect(u.ops[0].undo.dropped_fields).toEqual(["y"]);
+    const march = async () =>
+      (
+        (await query(s.store, ctx(), { table: "plans", valid_at: "2026-03-15" } as never)) as Any
+      ).rows.map((r: Any) => r.values);
+    if (outcome === "applied") expect(u.pending ?? []).toEqual([]);
+    else {
+      expect(await march()).toEqual([{ x: "c" }]);
+      const d = await detail(u.pending[0].id);
+      expect(d.proposal.revert.dropped_fields).toEqual(["y"]);
+      expect((await decide(d.id, "confirm", d.item_ver)).dropped_fields).toEqual(["y"]);
+    }
+    expect(await march()).toEqual([{ x: "a" }]);
+    await replaysTheSame();
+  },
+  T,
+);
