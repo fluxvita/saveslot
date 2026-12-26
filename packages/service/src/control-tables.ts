@@ -18,7 +18,9 @@ import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
 /**
  * The control database's own clock, the transaction's `now()`, in SQL, written as `toISOString`
  * writes an instant: for instants of different rows that are compared with each other, whichever
- * process wrote them.
+ * process wrote them. A transaction that waited for a lock dates what it writes from before the
+ * wait: right for a login, which then counts as older than it is; wrong for what a login has to be
+ * newer than, which takes the time of its own statement.
  */
 export const DATABASE_NOW = `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 

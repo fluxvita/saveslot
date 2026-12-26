@@ -13,7 +13,7 @@
 //   same; `source_address`, when there, a string that is a single bare IPv4 or IPv6 address
 //   (02-architecture §12 «The browser's source address»), kept in the form `normalizeAddress`
 //   writes;
-// - `auth_time`, when there, whole seconds since the epoch, not later than `iat`;
+// - `auth_time`, when there, whole seconds since the epoch, not negative, not later than `iat`;
 // - `purpose` the one this use takes (`authorize` for the login's return, `session` for the
 //   console's exchange), and for `authorize`, `nonce` the state of this login.
 //
@@ -105,7 +105,7 @@ export type AssertionRefusal =
   | "nonce"
   /** A `source_address` that is not a single bare address. */
   | "source_address"
-  /** An `auth_time` that is not whole seconds, or is later than `iat`. */
+  /** An `auth_time` that is not whole seconds, is negative, or is later than `iat`. */
   | "auth_time"
   /** An assertion that is a logout token. */
   | "logout"
