@@ -911,8 +911,8 @@
     - **重新授权得到的是一个新的连接实例，范围为全部**，不继承这个客户端之前那个连接实例被改过的范围（一个客户端可以同时持有几个连接实例，"之前那个"没有好的定义）。用户收窄了一个网页宿主的连接实例之后，宿主遇到 `insufficient_scope` 重新授权、或用户重新添加连接器，得到的新连接实例又能看到全部 slot；`connections.list` 里两个都在，用户可以收窄新的那个或吊销。
     - **恢复备份之后**范围回到备份那一刻：恢复出的日志里没有备份之后的改范围事件，服务层按日志里的范围构造可见范围。备份之后收窄的范围因此会被放回去，与备份之后吊销的连接实例回到未吊销相同（#381）。
   - **scope 签发后不能改**：要改就吊销后重签。远程授权的 step-up（越权后重新授权）得到的是一个新的连接实例，原来那个不变。来源键的唯一范围是表、不含连接实例，换一个连接实例接着同步不会重复新增。
-- **管理权限**（`saveslot.manage`）：管理这个租户的权限，是**人的**权限，不看他是谁，只看有没有。这一版只有租户自己的用户有，成员的 scope 里不能写它。它不在 scope 的枚举里：连接实例不登记它，授权页不提供，403 的 `WWW-Authenticate` 也不带它（surfaces 第 14 节），否则客户端会拿它去重新授权，而那永远要不到。看的是调用方代表的人：连接实例的签发者有，它做需要管理权限的事才不因这一条被拒，别的限制（scope、slot 范围、只给用户会话）照旧各自判。实现里只有一处回答「调用方的人有没有管理权限」，需要它的地方都问这一处，不各自比较是不是租户的用户。
-- **成员**：属主把一个人登记成成员，给他一组 scope 与一个 slot 范围。这一版成员只读：scope 是 `saveslot.read`，可以另加 `saveslot.connect`。
+- **管理权限**（`saveslot.manage`）：管理这个租户的权限，是**人的**权限，不看他是谁，只看有没有。建租户的用户有；共享租户里可以给成员（第 17 节「共享租户」），个人租户里只有租户自己的用户有。它记在人的权限里（09 §5.3「人的权限」），连接实例不登记它，授权页不提供，403 的 `WWW-Authenticate` 也不带它（surfaces 第 14 节），否则客户端会拿它去重新授权，而那永远要不到。看的是调用方代表的人：连接实例的签发者有，它做需要管理权限的事才不因这一条被拒，别的限制（scope、slot 范围、只给用户会话）照旧各自判。实现里只有一处回答「调用方的人有没有管理权限」，需要它的地方都问这一处，不各自比较是不是租户的用户。
+- **成员**：属主把一个人登记成成员，给他一组 scope 与一个 slot 范围。**个人租户的成员只读**：scope 是 `saveslot.read`，可以另加 `saveslot.connect`。**共享租户的成员**可以有任何一组 scope，含 `saveslot.manage`；下面的话与表说的是只读的成员。
   - **成员的会话与成员签发的连接实例都是受限的调用方。** 本文说连接实例看不到、不能做的，对它们一样；说「用户会话」能看到更多、能做更多的，只指有管理权限的人的会话，不含成员的会话。只有下面写明的几处不同。
   - **成员签发的连接实例，权限是它自己登记的与签发者现在的交集**：scope 与 slot 范围都取交集，每个请求现算。成员的范围收窄，它从下一个请求起跟着变窄；放宽时恢复，但不超过它自己登记的。交集里没有 slot 时与范围为空相同：能认证，看不到任何 slot。签发者已吊销或已停用的，凭证报 `unauthenticated`（`revoked`），不论它自己的吊销有没有写进日志：日志重放不核吊销成员时是不是连他签发的一起吊销了（09 §5.3），所以这一步是必须的，不是多一层防护；签发者现在没有 `saveslot.connect` 的，报 `unauthenticated`（`connect_withdrawn`），凭证不删，重新给了照常可用。下文与别处说「凭证的范围」，对它都指这个交集。
   - **读取记录只看得到自己这一边的**：成员与他签发的全部连接实例算一边，两者看到的相同。`history` 的 `reads` 只列这一边的读取；`as_of` 的 `{read}` 指向别人的读取报 `not_found`（`read`），与不存在相同。
@@ -920,7 +920,8 @@
   - **外部只读表读不了**：见第 10 节「读外部只读表」。
   - **下面几样拒绝**，报 `insufficient_scope`（`required_scope: "saveslot.manage"`）：`deletion_preview`；`channels.*`，不论范围是不是全部；以及第 17 节只给用户会话的操作，由成员的会话调用时。这不是缺 scope，重新授权也得不到。
   - **`activity`** 照常，限范围内的 slot；主体与租户两类条目不给。成员看得到自己最近一次的范围变化，他签发的连接实例看得到自己的与签发者的。
-  - **不能转授**：成员不能登记成员，给连接实例的 scope 与范围不能超过自己的。
+  - **不能转授**：没有管理权限的成员不能登记成员；给连接实例的、给别人的 scope 与范围都不能超过自己的，超过报 `insufficient_scope`，`required_scope` 是自己缺的那一项。
+  - **有管理权限的成员**（共享租户）：会话与租户自己用户的会话相同，不受只读成员的限制；网页会话的操作集合与重新验证照旧。他签发的连接实例照旧是连接实例。
 - **声明"外部权威"级别的权限**（后续）：将来开放 `external_authority` 时，它是用户会话在签发时授予连接实例的一项权限，与 scope、slot 范围一同记在主体登记事件里（第 3 节）。
 - **凭证失效**：令牌缺失、无效、已吊销、会话过期，一律 `unauthenticated`，`reason` 区分四种情形（第 16 节）。吊销立即生效。
 - **每个操作对成员的结果**。「自己的」指成员与他签发的连接实例这一边；「范围内」指调用方现在的可见范围，范围外的与不存在相同。拒绝都是 `insufficient_scope`，括号里是 `required_scope`。
@@ -939,18 +940,19 @@
   | `connections.list`、`revoke` | 只限自己签发的；每个连接实例的范围只列也在他自己现在范围里的 slot，别的不列、也不说有几个；别人的按 ID 吊销与不存在相同 | 拒绝（`user_session`） |
   | `connections.update` | 拒绝（`saveslot.manage`）：要改就吊销后重新签发。这是只读成员这一步的限制，不是原则 | 拒绝（`user_session`） |
   | `reads.list` | 只限自己的（第 17 节） | 拒绝（`user_session`） |
-  | `tenants.list` | 能：它问的是这个用户，不是这个租户 | 拒绝（`user_session`） |
+  | `tenants.list`、`tenants.create`、`tenants.set_my_name` | 能：问的是这个用户，不是这个租户 | 拒绝（`user_session`） |
+  | `tenants.accept_offer` | 能：只限给他自己的提议 | 拒绝（`user_session`） |
   | `members.leave` | 能：吊销自己与自己签发的 | 拒绝（`user_session`） |
   | `members.*` 的其余各项 | 拒绝（`saveslot.manage`） | 拒绝（`user_session`） |
   | `slots.deletion_status` | 不论 ID 是什么，都与不存在相同：`not_found`（`item`，第 17 节） | 同左 |
-  | `tenants.rename`、其余的 `slots.*`、`deletions.overdue`、`policy.set`、`log.*`、`export`、`import` | 拒绝（`saveslot.manage`） | 拒绝（`user_session`） |
+  | `tenants.rename`、`tenants.offer`、`tenants.withdraw_offer`、其余的 `slots.*`、`deletions.overdue`、`policy.set`、`log.*`、`export`、`import` | 拒绝（`saveslot.manage`） | 拒绝（`user_session`） |
   | `channels.*` | 拒绝（`saveslot.manage`） | 同左 |
 
   - 这张表列全契约里的操作。实现里每个操作登记它对这两种调用方的结果，与表一致，用例从登记生成，逐个以成员与他签发的连接实例调用；登记里没有的操作，检查不过。所以新加一个操作，先要写明成员能不能用。
   - **成员的网页会话先看网页会话自己的操作集合**：集合之外的一律答 `user_session`（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §3），与用户自己的网页会话相同，不论表里写的是什么；表只管集合之内的。
   - 这一版还没提供的操作（`log.reconcile`、`extract_claim`、`extract_submit` 等）一律答 `not_in_this_version`，不论调用方是谁；结果照样登记，提供之后按表答。
   - 一个操作同时有几条拒绝的理由时，按这个次序答第一条：网页会话的操作集合、只给用户会话、管理权限、scope、范围。范围在最后，前几条都不看请求指的是什么，所以指着范围外的 slot 与指着不存在的 slot，得到的拒绝相同。这个次序说的是整个拒绝的操作；`query`、`sql` 读到外部只读表时先看范围（第 10 节「读外部只读表」），范围外的照旧是不认识的名字。
-- **账户停用**（服务器模式）：租户属主的账户被停用期间，这个租户的全部凭证（用户会话与连接实例；成员的会话见 architecture §5）认证时都报 `unauthenticated`（`account_disabled`），不打开租户；日志里不写吊销，凭证也不删，账户重新启用后照常可用。账户状态由身份提供者给出（architecture §12），它不认识这个账户时按凭证无效（`invalid`）处理。
+- **账户停用**（服务器模式；共享租户的负责账户停用见第 17 节）：个人租户的用户，账户被停用期间，这个租户的全部凭证（用户会话与连接实例；成员的会话见 architecture §5）认证时都报 `unauthenticated`（`account_disabled`），不打开租户；日志里不写吊销，凭证也不删，账户重新启用后照常可用。账户状态由身份提供者给出（architecture §12），它不认识这个账户时按凭证无效（`invalid`）处理。
 - **吊销之后留下什么**：吊销只让这个凭证此后的请求被拒，不触发任何删除，也不改动已有的数据。它写过的数据 `actor` 不变；结果里的 `Actor.name` 照旧是它的名字，`Actor.state` 是 `revoked`，文本渲染时名字后标"已吊销"。它的名字**仍然占用**：同一个租户里不能再给别的连接实例或成员，历史里同一个名字只指一个主体。它发起而尚未处理的事项（冲突、待确认、已标记、schema 变更、宽限期内的删除）照常保留，由用户会话或其他有相应 scope 的连接实例处理，其中宽限期内的删除谁能撤回照 data-model「谁能删，谁能撤回」；宽限期内的删除照常到期执行。读取记录里它的读取照常参与影响查询。
 - **停用的主体**：导入到空租户（第 17 节）把导入前登记、仍有效的全部用户主体与连接实例置为停用（`system` 除外；已吊销的保持已吊销）。停用的主体不能认证，第一版不能恢复；它写过的数据、发起而未处理的事项，与吊销之后留下的完全一样；`Actor.state` 是 `disabled`，文本渲染时名字后标"已停用"，名字同样仍然占用。`connections.list` 里的连接实例同样带 `state`（`revoked` / `disabled`）。
 
@@ -1034,15 +1036,19 @@
 |---|---|
 | `connections.issue` | 签发连接实例：名字、scope、slot 范围（`slots`：slot 名或 `slot_id` 的数组，不给 = 全部；名字不分 ASCII 大小写，同一个 slot 列了几次只记一次；每个都必须存在且可见，否则 `not_found`（`slot`），按名字与按 ID 找不到的应答相同；空数组报 `invalid_argument`（`empty_slots`））。结果里的令牌只返回这一次，saveslot 只存它的哈希 |
 | `connections.list` / `update` / `revoke` | 列出（含每个连接实例的 slot 范围；它最近一次使用的时刻 `last_used_at`，取它在日志里最后一次操作的记录时刻与它还留着的最后一次读取记录的时刻中较晚的，它吊销自己与 `saveslot connect` 的自检不算，列出时得出，两者都没有时不给（types 第 8.1 节 `Connection`）；以及它最近一次调用 `activity` 的时刻 `last_activity_at`，没调用过时不给；`include_revoked: true` 时已吊销与已停用的都列出）、改名或改 slot 范围、吊销。`update` 一次只改一项（同时给 `name` 与 `slots` 报 `invalid_argument`（`mutually_exclusive`），都不给报 `invalid_argument`（`missing`））：`slots` 的校验同 `issue`，或为 `"all"`；改成当前的名字或当前的范围不记事件；已吊销、已停用的连接实例能改名、不能改范围（`invalid_argument`（`connection_inactive`））；吊销立即生效，重复吊销返回同一结果：吊销已吊销或已停用的连接实例不记事件，返回它的当前状态（已停用的仍是 `disabled`）。签发、改名、改范围、吊销都记为日志事件 |
-| `tenants.list` | 这个用户能进的租户（服务器模式）：自己的一个，与登记已写进日志的成员资格；每项是租户 ID、是不是自己的、名字（没填过就不给，不可信文本），自己的那一个另给他给自己填的名字 `user_name`，以及此刻不可用的标记（只标不可用，不说原因，architecture §5）。别人的租户不给它的账户信息。由控制面回答，不打开租户，所以刚被撤回的可能还列着，进去时才答 `not_found`（`tenant`）。只给用户会话与网页会话，不进 MCP；只读。调用方在那里有管理权限的带 `manage: true`；界面照它决定给不给管理入口，不用「是不是自己的」代替 |
-| `tenants.rename` | 填或改两个名字（服务器模式），各至多 64 个码点，`null` 清掉，至少给一个：`name` 是这个租户给成员看的名字；`user_name` 是调用方自己的名字，结果里说是谁做的时给出（contract-types §1.6）。只给用户会话，要管理权限。校验与成员的标签相同，空串不收：要清掉给 `null`。`user_name` 不与连接实例、成员的名字比重名。两个都只在控制面，不进日志，不随导出 |
-| `members.list` | 成员与没用掉的邀请（服务器模式）。成员：成员 ID、标签、账户名（不可信文本）、scope、slot 范围、登记时刻、他签发的有效连接实例的个数；已吊销、已停用的给 `include_revoked: true` 才列，带 `state`。控制面不知道是谁的没有账户名，带 `unrecognized: true`（architecture §9）。邀请：邀请 ID、标签、scope、范围、建立与过期时刻，状态是 `waiting`（等对方接受）、`accepted`（已接受，等确认）、`stalled`（确认停在半途）、`expired`（已过期，停在半途而过了期限的也算）之一；已过期的留在列表里，直到撤回；已接受的与停在半途的带接受者的账户名与 `acceptance`。不给链接：它只在发出时给一次。只读 |
-| `members.invite` | 发出一份邀请（architecture §9「邀请与确认」）：`label`、`slots`（slot 名或 ID 的数组，或 `"all"`，含以后新建的；**必须给**，没有缺省）、`connect`（能不能签发自己的连接实例，缺省 `false`）。校验同 `connections.issue`；标签与成员、连接实例合在一起不重名，也不与没用掉的邀请重名，报 `duplicate_name`，确认时再核一次；已过期、已撤回的邀请不占标签。结果里的 `link` 只返回这一次。不收 `Idempotency-Key`：链接只给一次，重放给不出来；没收到结果的，在 `members.list` 里找到那一份撤回，再发 |
+| `tenants.list` | 这个用户能进的租户（服务器模式）：自己的一个，与登记已写进日志的成员资格；每项是租户 ID、是不是自己的、名字（没填过就不给，不可信文本），自己的那一个另给他给自己填的名字 `user_name`，共享租户带 `shared: true`，调用方是它的负责账户的另带 `responsible: true`；已退出而还留着名字的，另列在 `left` 里，只给租户 ID 与那个名字；以及此刻不可用的标记（只标不可用，不说原因，architecture §5）。别人的租户不给它的账户信息。由控制面回答，不打开租户，所以刚被撤回的可能还列着，进去时才答 `not_found`（`tenant`）。只给用户会话与网页会话，不进 MCP；只读。调用方在那里有管理权限的带 `manage: true`；界面照它决定给不给管理入口，不用「是不是自己的」代替 |
+| `tenants.rename` | 填或改租户给成员看的名字 `name`（服务器模式），至多 64 个码点，`null` 清掉。只给用户会话，要管理权限。结果里说是谁做的时给出的、调用方自己的名字由 `tenants.set_my_name` 改（contract-types §1.6）。校验与成员的标签相同，空串不收：要清掉给 `null`。`user_name` 的校验相同，不与连接实例、成员的名字比重名。两个都只在控制面，不进日志，不随导出 |
+| `tenants.create` | 建一个共享租户（服务器模式）：`name` 必须给。建的人是它的第一个管理者与负责账户，见下「共享租户」 |
+| `tenants.set_my_name` | 填、改或清掉（`null`）调用方自己在一个租户里的名字 `user_name`。不要管理权限，也不要求现在还在那个租户里：按调用方的用户 ID 与 `tenant` 在控制面找，不打开租户。是那个租户的用户主体而还没有名字的，新建；已退出的只能改与清。都不是的报 `not_found`（`tenant`），与没有这个租户相同 |
+| `tenants.offer` | 向一个成员提议 `manage`（给他管理权限）或 `responsible`（由他当负责账户），见下「共享租户」 |
+| `tenants.accept_offer` / `withdraw_offer` | 对方接受；发起的人或别的管理者撤回 |
+| `members.list` | 成员与没用掉的邀请（服务器模式）。共享租户里也列建租户的用户：带 `user: true`，没有标签，给他自己填的名字 `user_name`（没填就不给）；负责账户那个人带 `responsible: true`。成员：成员 ID、标签、账户名（不可信文本）、scope、slot 范围、登记时刻、他签发的有效连接实例的个数；已吊销、已停用的给 `include_revoked: true` 才列，带 `state`。控制面不知道是谁的没有账户名，带 `unrecognized: true`（architecture §9）。邀请：邀请 ID、标签、scope、范围、建立与过期时刻，状态是 `waiting`（等对方接受）、`accepted`（已接受，等确认）、`stalled`（确认停在半途）、`expired`（已过期，停在半途而过了期限的也算）之一；已过期的留在列表里，直到撤回；已接受的与停在半途的带接受者的账户名与 `acceptance`。不给链接：它只在发出时给一次。只读 |
+| `members.invite` | 发出一份邀请（architecture §9「邀请与确认」）：`label`、`slots`（slot 名或 ID 的数组，或 `"all"`，含以后新建的；**必须给**，没有缺省）、`connect`（能不能签发自己的连接实例，缺省 `false`）；共享租户里可以改给 `scopes`，与 `connect` 只能给一个，含 `saveslot.manage` 的必须给全部 scope，`slots` 必须是 `"all"`；个人租户给了只读以外的报 `invalid_argument`（`tenant_not_shared`）。校验同 `connections.issue`；标签与成员、连接实例合在一起不重名，也不与没用掉的邀请重名，报 `duplicate_name`，确认时再核一次；已过期、已撤回的邀请不占标签。结果里的 `link` 只返回这一次。不收 `Idempotency-Key`：链接只给一次，重放给不出来；没收到结果的，在 `members.list` 里找到那一份撤回，再发 |
 | `members.withdraw_invitation` | 撤回一份邀请，按邀请 ID。停在半途的、已过期的也能撤回。已撤回的再撤回一次返回同一结果；已用掉、成员已登记的报 `invalid_argument`（`invitation_used`）：要用 `members.revoke`。登记做成了的与已撤回的，过期 30 天之后不再留着，报 `not_found`（`invitation`） |
 | `members.confirm` | 确认一份已接受的邀请：`id` 与 `acceptance`，对方这时成为成员。核对与两处写入的次序见 architecture §9「邀请与确认」。没人接受、已过期或已撤回的报 `invalid_argument`（`invitation_not_accepted`、`invitation_expired`、`invitation_withdrawn`）；对方的账户停用、不在或在删除中，一律报 `invalid_argument`（`invitee_unavailable`），不说是哪一种；对方已是成员报 `invalid_argument`（`already_member`）；对方的另一份邀请停在半途报 `invalid_argument`（`invitation_unfinished`，带那份的 `invitation`）；标签其间被占了报 `duplicate_name`，要撤回后用另一个标签重新发。已确认过的再确认一次返回这个成员，他已被撤回的报 `invitation_used` |
-| `members.update` | 改标签，或改 slot 范围与 `connect`。标签与后两样不能在一次里给（`mutually_exclusive`），后两样可以一起给，记成一个事件；都不给报 `missing`。范围的写法与校验同 `connections.update`。从他与他签发的连接实例的下一个请求起生效；与现在相同的不记事件。已吊销、已停用的只能改标签，改别的报 `invalid_argument`（`member_inactive`） |
-| `members.revoke` | 撤回一个成员：吊销他与他签发的全部连接实例，下一个请求起生效，不能恢复，再来要重新邀请。重复撤回返回同一结果。他带走的收不回 |
-| `members.leave` | 成员自己离开这次请求指明的租户，效果同撤回他。在自己的租户里调用报 `invalid_argument`（`not_a_member`） |
+| `members.update` | 改标签，或改 slot 范围与 `connect`。共享租户里 `connect` 可以改给 `scopes`，但不能加上 `saveslot.manage`（报 `invalid_argument`（`needs_acceptance`），用 `tenants.offer`）；拿掉别人的 `saveslot.manage` 要在页面之外重新验证，拿掉负责账户的报 `invalid_argument`（`responsible_account`）。标签与后两样不能在一次里给（`mutually_exclusive`），后两样可以一起给，记成一个事件；都不给报 `missing`。范围的写法与校验同 `connections.update`。从他与他签发的连接实例的下一个请求起生效；与现在相同的不记事件。已吊销、已停用的只能改标签，改别的报 `invalid_argument`（`member_inactive`） |
+| `members.revoke` | 撤回一个成员：吊销他与他签发的全部连接实例，下一个请求起生效，不能恢复，再来要重新邀请。重复撤回返回同一结果。他带走的收不回。撤回一个有管理权限的人要在页面之外重新验证；撤回负责账户报 `invalid_argument`（`responsible_account`），要先换。也用来撤回建租户的用户（`id` 是他的主体 ID） |
+| `members.leave` | 成员自己离开这次请求指明的租户，效果同撤回他。在自己的个人租户里调用报 `invalid_argument`（`not_a_member`）；负责账户调用报 `invalid_argument`（`responsible_account`） |
 | `slots.remove` | 移除一个空的 slot。**只收 `slot_id`，不收名字**（`invalid_argument`，`param: "slot_id"`）：名字在 slot 移除后可以重用，按名字的移除一旦重发，会删掉后来同名新建的那个 slot；CLI 先把名字解析成 `slot_id`、在确认屏上显示，再按 ID 发。"空"按日志判：这个 slot 名下除结构（`schema.*`）与策略（`slot.policy_set`）外没有任何事件（结构变更事项的 `item.*` 也不算），在同一个写事务里判定并记下 `slot.removed`；不空报 `invalid_argument`（`slot_not_empty`），有记录的 slot 用整个 slot 的删除（第 10 节，`kind: "slot"`）；判据与各事件类型的归类见 [`../process/decisions/remove-empty-slot.md`](../process/decisions/remove-empty-slot.md)，与表级的"从未被写入"并排见 data-model「schema 演进」。结构变更事项还开着时同样报 `slot_not_empty`，错误体顶层另带 `cause: "open_schema_change"` 与 `item`（先处理的事项 ID）。不存在的 `slot_id` 报 `not_found`（`slot`）。不收 `Idempotency-Key`：已移除的 slot 再移除一次，返回第一次的结果、不记事件。移除之后：名字可以重用，用同一个名字新建的是另一个 slot（另一个 `slot_id`），连接实例的 slot 范围、读取记录不会指到它；范围只剩已移除 slot 的连接实例什么都看不到（范围为空不等于不限 slot；恢复备份补回的范围也可能为空，见第 12 节），`connections.list` 里它的 `slots` 是空数组；读取记录照旧保留，列出时查不到名字的写原始 `slot_id`，按名字过滤一个已移除的 slot 报 `not_found` |
 | `slots.cancel_deletion` | 撤回一次宽限期内的整个 slot 的删除（data-model「整个 slot 的删除」）。**按删除 ID**（`delete` 回执的 `deletion.id`，或 `name_pending_deletion` 附的 `deletion`），不按 slot：同一个 slot 撤回之后可能又被确认删除一次，按 slot 的撤回重发会撤掉后来那一次。一切回到确认之前：同一个 `slot_id`、同样的表与数据，确认时关闭的事项恢复为未决；记一条 `deletion.cancelled`。不核对任何版本，只要仍在宽限期；宽限期已过报 `item_closed`（`expired`，附到期时刻）。删除 ID 不是一次整个 slot 的删除报 `not_found`（`deletion`）；是一次逐条删除时，另带附带字段 `use: "resolve_cancel"`，指向 `resolve` 的 `cancel`，免得用户以为 ID 写错了，此外不透露这次删除的任何东西（这一条只到得了用户会话：连接实例在查 ID 之前就已被拒）。**先查会话、再查删除 ID**：连接实例调用，不论 ID 是什么都报 `insufficient_scope`（`required_scope: "user_session"`），不会因 ID 存在与否得到不同的应答。幂等照 `slots.remove`：不收 `Idempotency-Key`；已撤回的再撤回一次，返回第一次的结果，其中 slot 的名字是它现在的名字（之后改过名的，给新名字），不记事件，不带 `replayed`；这个 slot 之后已被执行（又一次确认并执行）时，结果不带 slot 的名字。**日志里没有它的撤回时**（恢复过较早的备份，只有同一个 slot 后来那次删除的墓碑说这次已撤回），没有第一次的结果可给：报 `item_closed`（`cancelled`） |
 | `slots.deletion_status` | 按删除 ID 查询一次整个 slot 的删除（data-model「整个 slot 的删除」）：`kind: "slot"`、状态（`pending` 宽限期中、`cancelled` 已撤回、`executed` 已执行）、确认、到期、撤回或执行的时刻，已到期而还没执行时带 `overdue: true`，以及每处的状态与时间（`states`）。执行之后、撤回之后照样查得到；执行之后不给 slot 的名字（已随删除清空），只给 `slot_id`。连接实例与成员的会话调用时，不论 ID 是什么，都得到与 ID 不存在时相同的 `not_found`（`item`）：不透露有没有这次删除；HTTP 上先按 ID 查出种类，再按种类核对凭证（surfaces 第 14 节）。用户会话给的删除 ID 不是一次整个 slot 的删除时报 `not_found`（`deletion`）。HTTP 上与逐条删除的状态共用一个入口（surfaces 第 14 节 `GET /v1/deletions/{id}`），按删除的种类分派。日志里没有的时刻不给，不编造：只有同一个 slot 后来那次删除的墓碑说已撤回的删除（恢复过较早的备份），没有 `cancelled_at`；备份比它的确认还早时，也没有 `confirmed_at`。只读 |
@@ -1060,6 +1066,15 @@
 
 - **`members.*` 只给有管理权限的人的会话，`members.leave` 除外；不进 MCP。** 网页会话与部署方前端的会话里，会让别人看到更多的要在页面之外重新验证：`members.invite`、`members.confirm`，以及放宽范围或打开 `connect` 的 `members.update`（既放宽又收窄的整个算放宽）；其余直接执行。命令行登录的用户会话直接执行。本机模式没有成员，这几个操作报 `not_in_this_version`。
 - 发邀请与确认的地方都要写明：给的是所选 slot 的全部，含以前的历史与源数据原文；撤回之后，对方已经带走的收不回；打开 `connect`，对方可以让自己的 Agent 与它背后的模型服务读到这些数据。
+
+**共享租户**（服务器模式）：几个人一起记的租户。能做什么只看各人的权限，不看是谁建的。一个账户至多负责 10 个（常量），满了再建、再接受 `responsible` 都报 `invalid_argument`（`too_many_shared_tenants`）：每个租户一个库，不限会用光一台实例。
+
+- **负责账户**：每个共享租户恰好一个。它负责注销前先交出或删除这个租户、向部署方提出整租户删除、额度与外部只读表的通道，不给任何权限。它停用时，这个租户停止服务，全部凭证报 `unavailable`（`tenant_unavailable`）。
+- **它的管理权限拿不走**，要先换负责账户；所以总有一个管理者。
+- **提议**：`tenants.offer` 给出 `member`（成员 ID，或建租户的用户的主体 ID）与 `kind`。对方接受之后才生效；有效 7 天。`manage` 由有管理权限的人发起，对方要是有效的成员；`responsible` 只能由现在的负责账户发起，对方要已有管理权限，否则报 `invalid_argument`（`not_a_manager`）。同一个人同一种只有一份未决的，再发一次返回那一份。对方在 `tenants.list` 那个租户的一项里看到给自己的未决提议（`offers`），管理者在 `members.list` 里看到全部未决的。
+- **接受**：`manage` 把对方的权限改成全部、范围改成全部，记一条 `principal.scope_changed`，`actor` 是发起提议的人：接受的人这时还没有管理权限，也不能给自己。`responsible` 只改控制面，不记事件，原来的负责账户权限不变。接受时重核一遍：发起的人仍有那时要的权限，否则报 `invalid_argument`（`offer_void`）；接受的人账户有效、不在注销中、也没有正在被收窄（architecture §9）。
+- **重新验证**：发起与接受都要在页面之外重新验证，与 `members.confirm` 相同；命令行登录的用户会话直接执行。确认页写明有管理权限的人能看到全部数据与读取记录、导出全部、删除整个 slot、管理成员、移除别的管理者。
+- **整租户删除的宽限期里**，租户不服务，提议、接受、改权限与撤回别人都做不了，答法同负责账户停用。
 
 有记录的 slot 整个删除用 `deletion_preview` → `delete`（`kind: "slot"`，第 10 节），撤回用 `slots.cancel_deletion`，列出与查状态用 `slots.list_deletions`、`slots.deletion_status`；空的 slot 用 `slots.remove` 移除。逾期未物理删除的删除（两种都算）用 `deletions.overdue` 读。
 

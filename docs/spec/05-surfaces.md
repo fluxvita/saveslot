@@ -1120,9 +1120,13 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `GET /v1/tenants` | `tenants.list` | — | User session |
 | `PATCH /v1/tenant` | `tenants.rename` (of the tenant this request is for) | Request body `{name}` | User session, with management permission |
 | `GET /v1/members` | `members.list` | `include_revoked`, `limit`, `cursor` | User session, with management permission |
-| `PATCH /v1/members/{id}`, `POST /v1/members/{id}/revoke` | `members.update`, `members.revoke` | Request body `{label}` or `{slots?, connect?}`; the revocation has no request body | The same |
+| `PATCH /v1/members/{id}`, `POST /v1/members/{id}/revoke` | `members.update`, `members.revoke` | Request body `{label}` or `{slots?, connect?, scopes?}` (at most one of `connect` and `scopes`); the revocation has no request body | The same |
 | `POST /v1/invitations` | `members.invite` | Request body `{label, slots, connect?}` | The same |
 | `POST /v1/invitations/{id}/confirm`, `POST /v1/invitations/{id}/withdraw` | `members.confirm`, `members.withdraw_invitation` | Request body `{acceptance}`; the withdrawal has no request body | The same |
+| `POST /v1/tenants` | `tenants.create` | Request body `{name}` | User session |
+| `PUT /v1/tenants/{id}/my-name` | `tenants.set_my_name` | Request body `{user_name}` | User session; the tenant in the path need not be one the caller can still enter |
+| `POST /v1/tenant/offers`, `POST /v1/tenant/offers/{id}/withdraw` | `tenants.offer`, `tenants.withdraw_offer` | Request body `{member, kind}`; no body to withdraw | User session, with management permission; with `kind` `responsible`, the responsible account only |
+| `POST /v1/tenant/offers/{id}/accept` | `tenants.accept_offer` | No request body | The user session of the person the offer is made to |
 | `POST /v1/membership/leave` | `members.leave` (of the tenant this request is for) | No request body | A member's user session |
 | `GET /v1/connections` | `connections.list` (each item carries its slot range) | `include_revoked` (when `true`, both revoked and deactivated ones are listed), `limit`, `cursor` | User session |
 | `PATCH /v1/connections/{id}` | `connections.update` | Request body `{name}` (rename) or `{slots}` (change the slot range: an array of slot names or `slot_id`s, or `"all"`), one item per call | User session |

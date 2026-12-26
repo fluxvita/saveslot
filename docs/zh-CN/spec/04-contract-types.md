@@ -219,7 +219,7 @@ interface Actor {
 
 写入回执（含 `resolve` 触发的写入）里的 `Actor` 取这次写入操作当时的样子：`name` 是日志里不晚于这次写入的最后一次登记或改名给出的名字，`state` 是那时的状态。"这次写入"指回执所属的那次操作，不是字段里 `seq` 指向的那次更早的操作：例如 `by: {seq: 11, actor}` 说的是现在生效的值由第 11 号操作给出，`actor` 的名字与状态仍取本次写入当时的。读操作与管理类操作的结果取现在的。所以之后的改名、吊销不改变一次写入的回执，幂等重放也给出同样的主体（[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「幂等重放的回执」）。
 
-**用户的名字**不在日志里：创世与导入登记用户时只有 ID。它由用户自己用 `tenants.rename` 填（服务器模式），只存在控制面（architecture §5 `principal_names`），由服务层填进 `Actor.name`：
+**用户的名字**不在日志里：创世与导入登记用户时只有 ID。它由用户自己用 `tenants.set_my_name` 填（服务器模式），只存在控制面（architecture §5 `principal_names`），由服务层填进 `Actor.name`：
 
 - **读操作与管理类操作的结果**给现在的名字，历史里的旧记录也是；没有填过、清掉了，给 ID。能看到这条记录的都看得到这个名字，成员与连接实例也是。
 - **写入回执一律给 ID**，不给名字：名字不在日志里，没有「写入当时的名字」可取，给现在的会让幂等重放前后不同。
@@ -1564,8 +1564,8 @@ interface ActivityEntry {
   slot?: SlotName;                     // slot 现在还在、没有冻结时给
   actor: {
     id: PrincipalId;
-    kind: "user" | "connection" | "system";
-    name?: UntrustedText;              // 连接实例的当前名字；用户与 system 不给
+    kind: "user" | "member" | "connection" | "system";
+    name?: UntrustedText;              // 现在的名字，取法同 Actor.name（§1.6）；用户没填过名字的与 system 不给
   };
   kind: ActivityKind;
   event_type: string;                  // 头事件的 type（09 §4.1）
@@ -2509,44 +2509,64 @@ type ConnectionsRevokeResult = Connection;                             // state 
 ```ts
 // tenants.list（04-contract 第 17 节）
 interface TenantsListResult {
-  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; user_name?: UntrustedText; manage?: true; unavailable?: true }>;   // own：是不是调用方自己的租户；manage：调用方在那里有管理权限；user_name：调用方给自己填的名字（§1.6），只在自己的那一个给
+  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; user_name?: UntrustedText; manage?: true; shared?: true; responsible?: true; offers?: TenantOffer[]; unavailable?: true }>;   // own：是不是调用方自己的个人租户；manage：调用方在那里有管理权限；user_name：调用方给自己填的名字（§1.6），只在他是用户主体的租户给
+  // offers: 给他自己的未决提议，没有就不给
+  left?: Array<{ tenant: string; user_name: UntrustedText }>;   // 已退出、还留着名字的
 }
 
-// tenants.rename
-interface TenantsRenameParams { name?: string | null; user_name?: string | null }   // 至少给一个；null 清掉；不给的不动
-interface TenantsRenameResult { tenant: string; name?: UntrustedText; user_name?: UntrustedText }
+// tenants.rename、tenants.set_my_name
+interface TenantsRenameParams { name: string | null }   // null 清掉
+interface TenantsRenameResult { tenant: string; name?: UntrustedText }
+interface TenantsSetMyNameParams { tenant: string; user_name: string | null }
+interface TenantsSetMyNameResult { tenant: string; user_name?: UntrustedText }
+
+// 共享租户（04-contract 第 17 节）
+type PersonScope = Scope | "saveslot.connect" | "saveslot.manage";
+type PrincipalId = string;    // mb_… / u_…
+interface TenantsCreateParams { name: string }
+interface TenantsCreateResult { tenant: string; name: UntrustedText }
+interface TenantsOfferParams { member: PrincipalId; kind: "manage" | "responsible" }
+interface TenantOffer {
+  id: string;                   // of_ 加 16 位随机字符
+  kind: "manage" | "responsible"; member: PrincipalId;
+  status: "waiting" | "accepted" | "withdrawn" | "expired";
+  created_at: Instant; expires_at: Instant;
+}
+interface TenantsOfferIdParams { id: string }   // tenants.accept_offer、tenants.withdraw_offer，结果都是 TenantOffer
 // members.*（04-contract 第 17 节）
 type MemberId = string;       // mb_…
 type InvitationId = string;   // in_ 加 16 位随机字符
 type MemberSlots = Array<{ slot: SlotName; slot_id: SlotId }>;   // 不给 = 全部，含以后新建的；空数组 = 看不到任何 slot
 
 interface Member {
-  id: MemberId; label: string;
+  id: PrincipalId; label?: string;   // 不给 = 建租户的用户没有标签
+  user?: true; user_name?: UntrustedText;   // 建租户的用户主体，没有 label
+  responsible?: true;
   account?: UntrustedText;      // 他接受邀请时的账户名，只给人看；控制面不知道是谁时不给，另带 unrecognized；不给而没有 unrecognized 的，是账户名已经清掉（architecture §9）
   unrecognized?: true;
-  scopes: Scope[];              // saveslot.read，可另有 saveslot.connect
+  scopes: PersonScope[];        // 个人租户里是 saveslot.read，可另有 saveslot.connect
   slots?: MemberSlots;
   registered_at: Instant;
   connections: number;          // 他签发的、有效的连接实例的个数
   state?: "revoked" | "disabled"; revoked_at?: Instant;
 }
 interface Invitation {
-  id: InvitationId; label: string; scopes: Scope[]; slots?: MemberSlots;
+  id: InvitationId; label: string; scopes: PersonScope[]; slots?: MemberSlots;
   status: "waiting" | "accepted" | "stalled" | "expired" | "withdrawn";   // members.list 不列 withdrawn
   created_at: Instant; expires_at: Instant;
   account?: UntrustedText;      // 接受者当时的账户名：accepted、stalled 时给
   acceptance?: string;          // 同上；确认时原样带回
 }
 interface MembersListParams { include_revoked?: boolean; limit?: number; cursor?: Cursor }
-interface MembersListResult extends PageResult { members: Member[]; invitations: Invitation[] }   // invitations 只在第一页给
-interface MembersInviteParams { label: string; slots: SlotName[] | "all"; connect?: boolean }
+interface MembersListResult extends PageResult { members: Member[]; invitations: Invitation[]; offers?: TenantOffer[] }   // invitations 与 offers 只在第一页给；offers 是未决的提议
+interface MembersInviteParams { label: string; slots: SlotName[] | "all"; connect?: boolean; scopes?: PersonScope[] }   // connect 与 scopes 至多给一个；scopes 只在共享租户里
 interface MembersInviteResult extends Invitation { link: string }   // 只返回这一次
 interface MembersConfirmParams { id: InvitationId; acceptance: string }
 interface MembersWithdrawParams { id: InvitationId }
 type MembersUpdateParams =
   | { id: MemberId; label: string }
-  | { id: MemberId; slots?: SlotName[] | "all"; connect?: boolean };   // 至少给一个
-interface MembersRevokeParams { id: MemberId }
+  | { id: PrincipalId; slots?: SlotName[] | "all"; connect?: boolean; scopes?: PersonScope[] };   // 至少给一个
+interface MembersRevokeParams { id: PrincipalId }
 type MembersConfirmResult = Member; type MembersUpdateResult = Member; type MembersRevokeResult = Member;
 type MembersWithdrawResult = Invitation;
 interface MembersLeaveResult { tenant: string; revoked_at: Instant }
@@ -3060,7 +3080,7 @@ type ValidationDetailCode =
 
 | `code` | `reason` | 其余附带字段 |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `redundant_scope` / `not_the_author` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `migration_in_progress`（`delete`：整个 slot 的删除，这个 slot 里有进行中的迁移）/ `name_pending_deletion`（新建 slot，或 `rename_slot` 的草稿在提交或确认时：同名的 slot 在整个 slot 的删除的宽限期内；只对用户会话这样答，附 `deletion` 与 `expires_at`，宽限期已过、删除尚未执行时也一样；在请求键之后、编译文档之前判，所以先于 `duplicate_name` 与 `out_of_bounds`；确认时 `param` 为 `decision` 而不是 `id`：被拒的是这个决定，同一事项的 `reject` 照样可以）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `queries_need_agent`（网页会话的 `artifact.update` / `restore` 改动了查询部分，04-contract §18）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项）；`name_pending_deletion` 时 `deletion: ItemId`、`expires_at: Instant` |
+| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `redundant_scope` / `not_the_author` / `tenant_not_shared` / `needs_acceptance` / `responsible_account` / `not_a_manager` / `offer_void` / `too_many_shared_tenants` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `migration_in_progress`（`delete`：整个 slot 的删除，这个 slot 里有进行中的迁移）/ `name_pending_deletion`（新建 slot，或 `rename_slot` 的草稿在提交或确认时：同名的 slot 在整个 slot 的删除的宽限期内；只对用户会话这样答，附 `deletion` 与 `expires_at`，宽限期已过、删除尚未执行时也一样；在请求键之后、编译文档之前判，所以先于 `duplicate_name` 与 `out_of_bounds`；确认时 `param` 为 `decision` 而不是 `id`：被拒的是这个决定，同一事项的 `reject` 照样可以）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `queries_need_agent`（网页会话的 `artifact.update` / `restore` 改动了查询部分，04-contract §18）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项）；`name_pending_deletion` 时 `deletion: ItemId`、`expires_at: Instant` |
 | `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序） |
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `read` / `slot` / `member`（`reads.list`）/ `tenant`（请求指明的租户不存在，或调用方不是它的属主也不是成员；服务器模式）/ `channel`（`channels.tables`：提供方没有这个通道）/ `deletion`（`slots.cancel_deletion`、`slots.deletion_status`：没有这次整个 slot 的删除；`slots.cancel_deletion` 收到逐条删除的 ID 时另带附带字段 `use: "resolve_cancel"`）/ `skill`（`skills`：没有这个 skill，或部署把它隐藏了）/ `skill_file`（`skills`：这个 skill 没有这个文件）/ `artifact` / `revision`（Artifact 的修订已删掉，或修订号比当前的大）/ `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）。所在 slot 在整个 slot 的删除的宽限期内的行与源数据，`not_found` 与不存在时相同，不带 `deletions`，`sources[]` 里写 `unknown`、不带 `deletion`；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |

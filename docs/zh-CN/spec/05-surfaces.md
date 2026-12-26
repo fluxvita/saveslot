@@ -1119,9 +1119,13 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/tenants` | `tenants.list` | — | 用户会话 |
 | `PATCH /v1/tenant` | `tenants.rename`（针对这次请求的租户） | 请求体 `{name}` | 用户会话，要管理权限 |
 | `GET /v1/members` | `members.list` | `include_revoked`、`limit`、`cursor` | 用户会话，要管理权限 |
-| `PATCH /v1/members/{id}`、`POST /v1/members/{id}/revoke` | `members.update`、`members.revoke` | 请求体 `{label}` 或 `{slots?, connect?}`；吊销没有请求体 | 同上 |
+| `PATCH /v1/members/{id}`、`POST /v1/members/{id}/revoke` | `members.update`、`members.revoke` | 请求体 `{label}` 或 `{slots?, connect?, scopes?}`（`connect` 与 `scopes` 至多一个）；吊销没有请求体 | 同上 |
 | `POST /v1/invitations` | `members.invite` | 请求体 `{label, slots, connect?}` | 同上 |
 | `POST /v1/invitations/{id}/confirm`、`POST /v1/invitations/{id}/withdraw` | `members.confirm`、`members.withdraw_invitation` | 请求体 `{acceptance}`；撤回没有请求体 | 同上 |
+| `POST /v1/tenants` | `tenants.create` | 请求体 `{name}` | 用户会话 |
+| `PUT /v1/tenants/{id}/my-name` | `tenants.set_my_name` | 请求体 `{user_name}` | 用户会话；路径里的租户不必是还能进的 |
+| `POST /v1/tenant/offers`、`POST /v1/tenant/offers/{id}/withdraw` | `tenants.offer`、`tenants.withdraw_offer` | 请求体 `{member, kind}`；撤回没有请求体 | 用户会话，要管理权限；`kind` 是 `responsible` 的只限负责账户 |
+| `POST /v1/tenant/offers/{id}/accept` | `tenants.accept_offer` | 没有请求体 | 提议给的那个人的用户会话 |
 | `POST /v1/membership/leave` | `members.leave`（针对这次请求的租户） | 没有请求体 | 成员的用户会话 |
 | `GET /v1/connections` | `connections.list`（每项带 slot 范围） | `include_revoked`（`true` 时已吊销与已停用的都列出）、`limit`、`cursor` | 用户会话 |
 | `PATCH /v1/connections/{id}` | `connections.update` | 请求体 `{name}`（改名）或 `{slots}`（改 slot 范围：slot 名或 `slot_id` 的数组，或 `"all"`），一次只给一项 | 用户会话 |
