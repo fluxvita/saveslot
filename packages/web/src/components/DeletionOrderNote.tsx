@@ -4,18 +4,22 @@
 
 import type { DeletionDetail } from "@fluxvita/saveslot-contract";
 import type { MouseEvent } from "react";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pendingItemPath } from "../routes.ts";
+import { deadlineText } from "./Zones.tsx";
 
 export function DeletionOrderNote({
   text,
   deletions,
   locale,
+  timeZone,
   onOpenPendingItem,
 }: {
   readonly text: string;
   readonly deletions: DeletionDetail["cancel_first"];
   readonly locale: ViewerLocale;
+  /** The slot's time zone, when it is known. */
+  readonly timeZone: string | undefined;
   readonly onOpenPendingItem: (itemId: string) => void;
 }) {
   if (deletions === undefined || deletions.length === 0) return null;
@@ -37,8 +41,7 @@ export function DeletionOrderNote({
               className="wv-mark-chip is-warn num"
               onClick={(e) => open(e, d.deletion)}
             >
-              {d.deletion} ·{" "}
-              {s.deletionDue(formatInstantShort(d.expires_at, locale, { includeYear: true }))}
+              {d.deletion} · {s.deletionDue(deadlineText(d.expires_at, locale, timeZone))}
             </a>
           ))}
         </div>

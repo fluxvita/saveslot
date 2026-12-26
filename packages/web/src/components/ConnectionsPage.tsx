@@ -6,10 +6,11 @@ import { useCallback, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { WebClient } from "../client.ts";
 import { useCursorList } from "../hooks/useCursorList.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { type ConnectionAction, ConnectionDialog } from "./ConnectionDialogs.tsx";
 import { CursorListBody } from "./CursorListBody.tsx";
 import { RefreshIcon } from "./Icons.tsx";
+import { InstantText } from "./Zones.tsx";
 
 /** One connection. No range given is every slot; an empty one is none, not all. */
 export function ConnectionRow({
@@ -22,7 +23,7 @@ export function ConnectionRow({
   readonly onAction: (action: ConnectionAction) => void;
 }) {
   const s = getStrings(locale);
-  const at = (iso: string) => formatInstantShort(iso, locale, { includeYear: true });
+  const at = (iso: string) => <InstantText at={iso} locale={locale} />;
   return (
     <div className="wv-pending-row">
       <div className="wv-pending-row-main">

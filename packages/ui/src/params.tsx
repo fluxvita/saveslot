@@ -12,6 +12,7 @@ import type {
 import { useId, useMemo, useState } from "react";
 import { isDateRangePreset, isParamDecl, specTooNew } from "./blocks/spec-guards.ts";
 import {
+  formatInstantFull,
   formatInstantShort,
   formatTimeOnly,
   formatValue,
@@ -370,7 +371,9 @@ export function Freshness({
             </span>
           </span>
         ) : evaluation !== null ? (
-          <span>{s.dataAsOf(formatInstantShort(evaluation.at, locale))}</span>
+          <span title={formatInstantFull(evaluation.at, locale)}>
+            {s.dataAsOf(formatInstantShort(evaluation.at, locale))}
+          </span>
         ) : null}
       </span>
 

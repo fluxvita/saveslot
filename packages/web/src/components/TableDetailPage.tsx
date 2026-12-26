@@ -8,7 +8,7 @@ import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-cont
 import type { WebClient } from "../client.ts";
 import { runTableDetailLoad } from "../detail-loaders.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
 import { useViewerTitle } from "../viewer-title.ts";
@@ -16,6 +16,7 @@ import { ActivityBanner } from "./ActivityBanner.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { TableRecordsTab } from "./TableRecordsTab.tsx";
+import { InstantText, ZoneNote } from "./Zones.tsx";
 
 function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -202,6 +203,8 @@ export function TableDetailPage({
         onRefresh={handleManualRefresh}
       />
 
+      <ZoneNote timeZone={table.timezone} dataOnly locale={locale} />
+
       <div className="wv-slot-meta-row wv-slot-meta-bar">
         <span className="wv-mono-id">{qualifiedTableName(table)}</span>
         {timeText !== undefined && <span className="wv-meta-chip">{timeText}</span>}
@@ -316,10 +319,21 @@ export function TableDetailPage({
                   {linkedFacts?.earliest !== undefined && (
                     <span className="wv-meta-sub num">
                       {" · "}
-                      {formatInstantShort(linkedFacts.earliest, locale)}
-                      {linkedFacts.latest !== undefined
-                        ? ` — ${formatInstantShort(linkedFacts.latest, locale)}`
-                        : ""}
+                      <InstantText
+                        at={linkedFacts.earliest}
+                        timeZone={table.timezone}
+                        locale={locale}
+                      />
+                      {linkedFacts.latest !== undefined && (
+                        <>
+                          {" — "}
+                          <InstantText
+                            at={linkedFacts.latest}
+                            timeZone={table.timezone}
+                            locale={locale}
+                          />
+                        </>
+                      )}
                     </span>
                   )}
                 </span>

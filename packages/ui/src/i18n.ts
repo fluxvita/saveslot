@@ -5,6 +5,37 @@ import type { ArtifactColumn, DateRangePreset, SqlResult } from "@fluxvita/saves
 
 export type ViewerLocale = "en" | "zh-CN";
 
+/** A column of a result, with the time zone its instants are shown in: the slot's, when it is known. */
+export type ShownColumn = ArtifactColumn & { readonly timeZone?: string };
+
+/**
+ * An instant's text as `Date` reads it: a zoned date-time ends in its zone's name in brackets
+ * (`2026-12-18T14:59:04+08:00[Asia/Singapore]`), which `Date` refuses.
+ */
+export const instantDate = (text: string): Date => new Date(text.trim().replace(/\[[^\]]*\]$/, ""));
+
+/** The time zone by the name this browser has for it, or `undefined` when it has none. */
+export function knownTimeZone(name: string | undefined): string | undefined {
+  if (name === undefined || name === "") return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The time zone of the reader's device. */
+export const deviceTimeZone = (): string => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+ * The slot's time zone when the page has to name it (13-web-viewer/05-browsing «The time zone of
+ * what is shown»): known, and not the device's.
+ */
+export function otherTimeZone(slot: string | undefined): string | undefined {
+  const zone = knownTimeZone(slot);
+  return zone === undefined || zone === knownTimeZone(deviceTimeZone()) ? undefined : slot;
+}
+
 export function normalizeLocale(input?: string | null): ViewerLocale {
   if (input?.toLowerCase().startsWith("zh")) return "zh-CN";
   return "en";
@@ -78,6 +109,9 @@ export interface UiStrings {
   insightDefault: string;
   agentInsight: string;
   writtenAt: (t: string) => string;
+  /** The line on time zones, when the slot's is not the device's. */
+  timesInZone: (slot: string) => string;
+  timesInZones: (slot: string, device: string) => string;
   staleShort: string;
   basedOn: (qs: string[]) => string;
   expandInsight: string;
@@ -172,6 +206,9 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     insightDefault: "解读",
     agentInsight: "Agent 解读",
     writtenAt: (t) => `写于 ${t}`,
+    timesInZone: (slot) => `数据里的时间按 ${slot} 显示。`,
+    timesInZones: (slot, device) =>
+      `数据里的时间按 ${slot} 显示，其余时间按你设备的时区（${device}）显示。`,
     staleShort: "数据已更新",
     basedOn: (qs) => `依据查询：${qs.join("、")}`,
     expandInsight: "展开",
@@ -272,6 +309,9 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     insightDefault: "Insight",
     agentInsight: "Agent insight",
     writtenAt: (t) => `Written ${t}`,
+    timesInZone: (slot) => `Times in the data are in ${slot}.`,
+    timesInZones: (slot, device) =>
+      `Times in the data are in ${slot}; other times are in your device's time zone (${device}).`,
     staleShort: "Data updated",
     basedOn: (qs) => `Based on: ${qs.join(", ")}`,
     expandInsight: "Expand",
@@ -425,11 +465,11 @@ export function toLocalDateKey(
   if (
     timeZone === undefined &&
     colType === "zoned_datetime" &&
-    /^(\d{4}-\d{2}-\d{2})T.*[+-]\d{2}:?\d{2}$/.test(trimmed)
+    /^(\d{4}-\d{2}-\d{2})T.*[+-]\d{2}:?\d{2}(\[[^\]]*\])?$/.test(trimmed)
   ) {
     return trimmed.slice(0, 10);
   }
-  const dt = new Date(trimmed);
+  const dt = instantDate(trimmed);
   if (Number.isNaN(dt.getTime())) {
     const m = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
     return m?.[1] ?? null;
@@ -484,7 +524,7 @@ export function formatAxisDate(
   if (raw === null || raw === undefined) return "";
   const str = String(raw).trim();
   if (colType === "zoned_datetime" || /^\d{4}-\d{2}-\d{2}T/.test(str)) {
-    const dt = new Date(str);
+    const dt = instantDate(str);
     if (!Number.isNaN(dt.getTime())) {
       try {
         return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {
@@ -548,10 +588,20 @@ export function isUnknownInstant(
   );
 }
 
+/** Whether a value of a column is an instant: of a `zoned_datetime` column, or an `unknown` one's. */
+export const isInstantValue = (
+  val: string | number | boolean | null | undefined,
+  col: ArtifactColumn | undefined,
+): val is string =>
+  isUnknownInstant(val, col) ||
+  (col?.type === "zoned_datetime" &&
+    typeof val === "string" &&
+    !Number.isNaN(instantDate(val).getTime()));
+
 export function formatValue(
   val: string | number | boolean | null | undefined,
-  col?: ArtifactColumn,
-  opts?: { compact?: boolean; locale?: ViewerLocale; includeYear?: boolean; timeZone?: string },
+  col?: ShownColumn,
+  opts?: { compact?: boolean; locale?: ViewerLocale; includeYear?: boolean },
 ): string {
   const loc = normalizeLocale(opts?.locale);
   const s = STRINGS[loc];
@@ -609,31 +659,23 @@ export function formatValue(
   if (col?.type === "zoned_datetime" && typeof val === "string" && val.trim() !== "") {
     return formatInstantShort(val, loc, {
       includeYear,
-      ...(opts?.timeZone !== undefined ? { timeZone: opts.timeZone } : {}),
+      ...(col?.timeZone !== undefined ? { timeZone: col.timeZone } : {}),
     });
   }
 
   if (isUnknownInstant(val, col))
     return formatInstantShort(String(val), loc, {
       includeYear: opts?.includeYear ?? true,
-      ...(opts?.timeZone !== undefined ? { timeZone: opts.timeZone } : {}),
+      ...(col?.timeZone !== undefined ? { timeZone: col.timeZone } : {}),
     });
 
   return String(val);
 }
 
-/**
- * What a value's hover text says: `shown`, or for an instant of an `unknown` column the whole of it,
- * to the second and with the zone it is shown in.
- */
-export function hoverText(
-  val: string | number | boolean | null | undefined,
-  col: ArtifactColumn | undefined,
-  shown: string,
-  given: ViewerLocale,
-  timeZone?: string,
-): string {
-  if (!isUnknownInstant(val, col)) return shown;
+/** The whole of an instant: to the second, with the zone's offset at that instant. */
+export function formatInstantFull(iso: string, given: ViewerLocale, timeZone?: string): string {
+  const at = instantDate(iso);
+  if (Number.isNaN(at.getTime())) return iso;
   return new Intl.DateTimeFormat(normalizeLocale(given) === "en" ? "en-US" : "zh-CN", {
     year: "numeric",
     month: "short",
@@ -644,13 +686,37 @@ export function hoverText(
     hour12: false,
     timeZoneName: "shortOffset",
     ...(timeZone !== undefined ? { timeZone } : {}),
-  }).format(new Date(String(val)));
+  }).format(at);
 }
+
+/** A value used as a label (a title, a group, a stage): as it is, an instant as a time; `none` for no value. */
+export const labelText = (
+  val: string | number | boolean | null | undefined,
+  col: ShownColumn | undefined,
+  none: string,
+  locale: ViewerLocale,
+): string => (isInstantValue(val, col) ? formatValue(val, col, { locale }) : String(val ?? none));
+
+/** What a value's hover text says: `shown`, or the whole of an instant. */
+export const hoverText = (
+  val: string | number | boolean | null | undefined,
+  col: ShownColumn | undefined,
+  shown: string,
+  locale: ViewerLocale,
+): string => (isInstantValue(val, col) ? formatInstantFull(val, locale, col?.timeZone) : shown);
+
+/** The hover text of a value shown whole but for an instant, which it completes. */
+export const instantHover = (
+  val: string | number | boolean | null | undefined,
+  col: ShownColumn | undefined,
+  locale: ViewerLocale,
+): string | undefined =>
+  isInstantValue(val, col) ? formatInstantFull(val, locale, col?.timeZone) : undefined;
 
 /** Splits a KPI value into main display text + optional muted unit suffix. */
 export function formatValueParts(
   val: string | number | boolean | null | undefined,
-  col?: ArtifactColumn,
+  col?: ShownColumn,
   given: ViewerLocale = "en",
 ): { main: string; unit?: string } {
   const locale = normalizeLocale(given);
@@ -709,7 +775,7 @@ export function formatInstantShort(
 ): string {
   if (!iso) return "";
   const includeYear = opts?.includeYear ?? false;
-  const dt = new Date(iso);
+  const dt = instantDate(iso);
   if (!Number.isNaN(dt.getTime())) {
     try {
       return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {

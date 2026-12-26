@@ -28,7 +28,8 @@ const TYPES: Record<string, string> = {
 };
 /** Serves the viewer for the tests of the file that calls it. */
 export function viewerOnMock(): {
-  readonly open: (path: string) => Promise<Page>;
+  /** Opens a page, on a device in `timezoneId` (the machine's by default). */
+  readonly open: (path: string, timezoneId?: string) => Promise<Page>;
   /** No browser is installed here, and none is required. */
   readonly skipped: () => boolean;
 } {
@@ -106,8 +107,11 @@ export function viewerOnMock(): {
     if (out !== "") rmSync(out, { recursive: true, force: true });
   }, T);
 
-  async function open(path: string): Promise<Page> {
-    const context = await (browser as Browser).newContext({ locale: "en-US" });
+  async function open(path: string, timezoneId?: string): Promise<Page> {
+    const context = await (browser as Browser).newContext({
+      locale: "en-US",
+      ...(timezoneId !== undefined ? { timezoneId } : {}),
+    });
     const page = await context.newPage();
     await page.goto(`${origin}${path}`);
     return page;

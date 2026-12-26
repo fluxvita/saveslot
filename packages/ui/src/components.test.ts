@@ -6,10 +6,12 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { text as streamText } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
 import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerenderToNodeStream } from "react-dom/static";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -256,7 +258,7 @@ describe("what the components render from their data", () => {
       const props = {
         rawBlocks: [block],
         evaluation,
-        mode: "light",
+        theme: "light",
         locale: "en",
       };
       const open = render(ui.ArtifactBlocks, { ...props, onOpenPendingItem: noop });
@@ -311,7 +313,7 @@ describe("what the components render from their data", () => {
       const html = render(ui.ArtifactBlocks, {
         rawBlocks: [{ id: "b", query: "visits", ...block }],
         evaluation,
-        mode: "light",
+        theme: "light",
         locale: "en",
       });
       expect([block.type, html.includes(at)]).toEqual([block.type, false]);
@@ -399,5 +401,107 @@ describe("what the components render from their data", () => {
     const tokensCss = readFileSync(join(ROOT, "src/styles/tokens.css"), "utf8");
     expect(tokensCss).toContain("--ssui-stage-max: min(1360px, 92vw);");
     expect(tokensCss).toContain("--ssui-row-hover:");
+  });
+});
+
+describe("a label that is an instant (12-artifacts/02-blocks «Shared data semantics»)", () => {
+  const at = "2026-12-12T17:10:00.000Z";
+  const end = "2026-12-14T01:30:00.000Z";
+  const query = {
+    status: "ok",
+    columns: [
+      { name: "at", type: "unknown" },
+      { name: "until", type: "unknown" },
+      { name: "what", type: "text" },
+      { name: "n", type: "integer" },
+    ],
+    rows: [[at, end, "x", 3]],
+  };
+  /** The page once the parts that load on their own are there. */
+  const render = async (block: Record<string, unknown>) => {
+    const { prelude } = await prerenderToNodeStream(
+      createElement(ui.ArtifactView, {
+        locale: "en",
+        theme: "light",
+        params: {},
+        onParamsChange: () => {},
+        onRefresh: () => {},
+        spec: {
+          spec_version: 1,
+          title: "T",
+          queries: { q: { sql: "SELECT 1" } },
+          blocks: [{ id: "b", ...block }],
+        },
+        evaluation: {
+          artifact: `ar_${"A".repeat(16)}`,
+          rev: 1,
+          etag: "e",
+          at: "2026-12-14T08:00:00.000Z",
+          params: {},
+          timezone: "Asia/Tokyo",
+          queries: { q: query },
+        },
+      }),
+    );
+    return streamText(prelude);
+  };
+  const bar = { type: "chart", query: "q", x: "at", y: [{ column: "n", label: "N" }] };
+
+  it.each([
+    [
+      "stats",
+      {
+        type: "stats",
+        query: "q",
+        items: [{ column: "n", label: "N", context_column: "at" }],
+      },
+    ],
+    [
+      "goals",
+      { type: "goals", query: "q", label_column: "at", current_column: "n", target_column: "n" },
+    ],
+    ["board: the group", { type: "board", query: "q", group_column: "at", title_column: "what" }],
+    [
+      "spans: the label",
+      {
+        type: "spans",
+        query: "q",
+        label_column: "at",
+        stage_column: "what",
+        start_column: "at",
+        end_column: "until",
+      },
+    ],
+    [
+      "spans: the stage",
+      {
+        type: "spans",
+        query: "q",
+        label_column: "what",
+        stage_column: "at",
+        start_column: "at",
+        end_column: "until",
+      },
+    ],
+    ["funnel", { type: "funnel", query: "q", stage_column: "at", value_column: "n" }],
+    ["horizontal bars", { ...bar, kind: "hbar" }],
+    ["donut", { ...bar, kind: "donut" }],
+  ])("%s: is a time in the slot's zone, not the text of the result", async (_name, block) => {
+    const html = await render(block);
+    expect(html).toContain("Dec 13, 2026, 02:10");
+    expect(html).not.toContain("2026-12-12T17:10");
+  });
+
+  it("a span's hover text has the whole instant of its ends", async () => {
+    expect(
+      await render({
+        type: "spans",
+        query: "q",
+        label_column: "what",
+        stage_column: "what",
+        start_column: "at",
+        end_column: "until",
+      }),
+    ).toContain("(Dec 13, 2026, 02:10:00 GMT+9 ~ Dec 14, 2026, 10:30:00 GMT+9)");
   });
 });

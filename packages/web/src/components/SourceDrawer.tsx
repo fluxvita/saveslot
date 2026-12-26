@@ -11,12 +11,14 @@ import { formatTargetLabel } from "../record-format.ts";
 import { pendingItemPath } from "../routes.ts";
 import { Overlay } from "./Overlay.tsx";
 import { PrivacyDeletionModal } from "./PrivacyDeletionModal.tsx";
+import { deadlineText, InstantText } from "./Zones.tsx";
 
 export function SourceDrawer({
   client,
   sourceId,
   locale,
   onClose,
+  timeZone,
   onOpenPendingItem,
   onPendingMutated,
   onUnauthorized,
@@ -24,6 +26,8 @@ export function SourceDrawer({
   readonly client: WebClient;
   readonly sourceId: string;
   readonly locale: ViewerLocale;
+  /** The time zone of the slot it was opened from. */
+  readonly timeZone: string | undefined;
   readonly onClose: () => void;
   readonly onOpenPendingItem: (itemId: string) => void;
   readonly onPendingMutated?: (() => void) | undefined;
@@ -127,14 +131,14 @@ export function SourceDrawer({
                 <div className="wv-meta-kv">
                   <span className="wv-meta-k">{s.sourceRecordedAt}</span>
                   <span className="wv-meta-v num">
-                    {formatInstantShort(source.recorded_at, locale, { includeYear: true })}
+                    <InstantText at={source.recorded_at} locale={locale} />
                   </span>
                 </div>
                 {source.stated_at !== undefined && (
                   <div className="wv-meta-kv">
                     <span className="wv-meta-k">{s.sourceStatedAt}</span>
                     <span className="wv-meta-v num">
-                      {formatInstantShort(source.stated_at, locale, { includeYear: true })}
+                      <InstantText at={source.stated_at} locale={locale} />
                     </span>
                   </div>
                 )}
@@ -151,9 +155,7 @@ export function SourceDrawer({
                   <span>
                     {source.deletion.state === "pending"
                       ? s.sourceDeletionPending(
-                          formatInstantShort(source.deletion.expires_at, locale, {
-                            includeYear: true,
-                          }),
+                          deadlineText(source.deletion.expires_at, locale, timeZone),
                         )
                       : s.sourceDeletionRemoved(
                           formatInstantShort(source.deletion.at, locale, { includeYear: true }),
@@ -269,6 +271,7 @@ export function SourceDrawer({
           client={client}
           sources={deletionSources}
           locale={locale}
+          timeZone={timeZone}
           onClose={() => setDeletionModalOpen(false)}
           onOpenPendingItem={(id) => {
             setDeletionModalOpen(false);

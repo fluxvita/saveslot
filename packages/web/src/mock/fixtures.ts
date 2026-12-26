@@ -173,6 +173,7 @@ const spending: MockArtifact = {
       period: { kind: "date_range", preset: "this_month", from: "2026-12-01", to: "2026-12-31" },
     },
     sv: 2,
+    timezone: "Asia/Shanghai",
     etag: "e-spending-1",
     blocks_meta: {
       summary_note: { written_at: "2026-12-13T18:00:00.000Z", stale: true },
@@ -307,6 +308,7 @@ const broken: MockArtifact = {
     at: AT,
     params: {},
     sv: 2,
+    timezone: "Asia/Shanghai",
     etag: "e-runs-1",
     queries: {
       weekly: { status: "failed", error: { code: "sql_rejected", reason: "unknown_name" } },
@@ -353,6 +355,7 @@ const removed: MockArtifact = {
     at: AT,
     params: {},
     sv: 1,
+    timezone: "Asia/Shanghai",
     etag: "e-garden-1",
     queries: { last: { status: "source_removed" } },
   },

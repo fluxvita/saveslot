@@ -2372,6 +2372,11 @@ textarea {
   color: var(--ssui-ink-3);
 }
 
+.wv-zone-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ssui-ink-3);
+}
 .wv-told {
   margin: 0;
   font-size: 13.5px;

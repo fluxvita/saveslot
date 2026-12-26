@@ -158,6 +158,8 @@ export interface ViewerStrings extends UiStrings {
   slotRemoveArtifacts: string;
   slotRemoveConnections: string;
   slotRemoved: (slot: string) => string;
+  /** An instant with the time zone it is in. */
+  timeInZone: (time: string, zone: string) => string;
   slotRemoveNotEmpty: string;
   connectionsEmptyTitle: string;
   connectionsEmptyDesc: string;
@@ -682,6 +684,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotRemoveConnections:
       "只能访问这个空间的连接，移除后什么都看不到；以后用同名新建的是另一个空间，不会自动给它们访问。",
     slotRemoved: (slot) => `已移除空间「${slot}」。`,
+    timeInZone: (time, zone) => `${time}（${zone}）`,
     slotRemoveArtifacts: "引用它的 Artifact 会保留，但会标为数据来源已移除。",
     slotRemoveNotEmpty:
       "这个空间有过记录，或有还没处理的结构变更，不是空的，不能在这里移除。要删除整个空间，请用命令行 saveslot slot delete。",
@@ -1311,6 +1314,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotRemoveConnections:
       "A connection that can reach only this slot then sees nothing. A slot created later with this name is another slot, and such a connection does not get it.",
     slotRemoved: (slot) => `The slot “${slot}” is removed.`,
+    timeInZone: (time, zone) => `${time} (${zone})`,
     slotRemoveArtifacts:
       "Artifacts that use it are kept, and are marked as having lost their source.",
     slotRemoveNotEmpty:

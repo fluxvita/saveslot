@@ -31,6 +31,7 @@ import {
 } from "../records-paging.ts";
 import { rowPath } from "../routes.ts";
 import { MarksBadges } from "./MarksBadges.tsx";
+import { bizTime, valueHover } from "./Zones.tsx";
 
 interface FilterDraft {
   readonly id: number;
@@ -608,11 +609,16 @@ export function TableRecordsTab({
                       </td>
                       {isState && (
                         <>
-                          <td className="wv-mono-cell num">{row.valid_from ?? "—"}</td>
+                          <td className="wv-mono-cell num">
+                            {typeof row.valid_from === "string"
+                              ? bizTime(row.valid_from, locale, table.timezone)
+                              : "—"}
+                          </td>
                           <td className="wv-mono-cell num">
                             {row.valid_to === null || row.valid_to === undefined
                               ? s.spansOngoing
-                              : (row.valid_to_inclusive ?? row.valid_to)}
+                              : (row.valid_to_inclusive ??
+                                bizTime(row.valid_to, locale, table.timezone))}
                           </td>
                         </>
                       )}
@@ -634,7 +640,11 @@ export function TableRecordsTab({
                             ? "wv-nowrap-cell"
                             : undefined;
                         return (
-                          <td key={field.name} className={cellClass}>
+                          <td
+                            key={field.name}
+                            className={cellClass}
+                            title={valueHover(rawVal, field.type, locale, table.timezone)}
+                          >
                             {formatRecordValue(rawVal, locale, {
                               fieldType: field.type,
                               ...(field.unit !== undefined ? { unit: field.unit } : {}),

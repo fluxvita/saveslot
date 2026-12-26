@@ -12,6 +12,7 @@ import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatTargetLabel } from "../record-format.ts";
 import { CursorListBody } from "./CursorListBody.tsx";
 import { RefreshIcon } from "./Icons.tsx";
+import { InstantText } from "./Zones.tsx";
 
 /** One read: who, when, by which operation, and what it reached. */
 export function ReadRow({
@@ -43,7 +44,7 @@ export function ReadRow({
           {where !== undefined && <span className="wv-mono-sub">{where}</span>}
         </div>
         <div className="wv-pending-meta num">
-          <span>{formatInstantShort(read.at, locale, { includeYear: true })}</span>
+          <InstantText at={read.at} locale={locale} />
           {read.source !== undefined && (
             <span>
               {s.readsSource}: <span className="wv-mono-text">{read.source}</span>
