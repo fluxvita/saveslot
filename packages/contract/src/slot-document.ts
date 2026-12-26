@@ -16,7 +16,7 @@ export const SLOT_DOCUMENT_DESCRIPTION =
 export const SLOT_DOCUMENT_GUIDE: string = [
   "# Writing a slot's schema document",
   "",
-  "slot_create takes a whole document for a new slot; slot_change takes the whole document slot_definition gives, changed. Both are written as here.",
+  "slot_create takes a whole document for a new slot. slot_change takes the document slot_definition gives, changed: the slot level whole (a description left out is removed), and in `tables` only the tables to add or change, each whole with its IDs (a rename is known by its ID): what a listed table leaves out is removed, but a field left out is refused (list it in `drop_fields`); tables not listed stay as they are, so adding a table takes only the new one. Both are written as here.",
   "",
   "## The slot",
   "",

@@ -450,7 +450,7 @@ export const TOOL_DESCRIPTIONS = {
     facts: [
       [
         [
-          "A never-written table can change its time type, keys and references. Every table of the slot must be in range. Any change of a written table but wording or an added optional field ends deleting its records by source: tell the user first. A waiting change is a `schema_change` item for ",
+          "A never-written table may change time type, keys, references. Needs every table of the slot in range. Any change of a written table but wording or an added optional field ends deleting its records by source: tell the user first. Waiting changes are `schema_change` items for ",
           ref("pending_resolve"),
           ".",
         ],
