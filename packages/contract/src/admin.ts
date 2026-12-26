@@ -263,8 +263,9 @@ export interface LogReconcileResult {
   }>;
   mismatches_total: number;
   /**
-   * Users and connections that events name and the log never registered (09-event-format §5.3 «The
-   * actor was registered»), by number of events, the most first; at most 100. Not given when none.
+   * Users and connections that wrote events and are still not registered at the end of the log
+   * (09-event-format §5.3 «The actor was registered»), by number of events, the most first; at
+   * most 100. Not given when none.
    */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   /** How many there are. Not given when none. */
@@ -347,8 +348,9 @@ export interface ImportResult {
   exported_at: Instant;
   not_imported: Array<"read_log" | "credentials" | "external_files">;
   /**
-   * Users and connections that events name and the log never registered (09-event-format §5.3 «The
-   * actor was registered»), by number of events, the most first; at most 100. Not given when none.
+   * Users and connections that wrote events and are still not registered at the end of the log
+   * (09-event-format §5.3 «The actor was registered»), by number of events, the most first; at
+   * most 100. Not given when none.
    */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   /** How many there are. Not given when none. */

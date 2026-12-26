@@ -6,7 +6,7 @@ import { isId, type PrincipalId } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import { LogAppendError } from "./build.ts";
 
-/** A principal events name that the log never registered. */
+/** A principal that wrote events and is still not registered at the end of the log. */
 export interface UnregisteredActor {
   readonly principal: string;
   /** The events it is the `actor` of. */

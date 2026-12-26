@@ -193,10 +193,10 @@ describe("a log release 0.6.0's kernel wrote for principals never registered", (
       .filter((l) => l !== "");
 
   /** Imports `lines` into the live store as another tenant: what the import says of its actors. */
-  const load = async (lines: string[]) => {
+  const load = async (lines: string[], user = NEW_USER) => {
     const s = await importIntoStaging({ staging: live.store, body: bodyOf(lines) });
     await appendImportEvent(live.store, {
-      user: NEW_USER as never,
+      user: user as never,
       tenant: NEW_TENANT as never,
       manifest: s.manifest,
       now: now() as never,
@@ -332,6 +332,30 @@ describe("a log release 0.6.0's kernel wrote for principals never registered", (
         unregistered_actors: WROTE.filter((x) => x.principal === OTHER_USER),
         unregistered_actors_total: 1,
       });
+    },
+    T,
+  );
+
+  it(
+    "imported by the user never registered, it takes that user's writes and reports the ID no more",
+    async () => {
+      const said = {
+        unregistered_actors: WROTE.filter((x) => x.principal === CONNECTION),
+        unregistered_actors_total: 1,
+      };
+      expect(await load(sampleLines(), OTHER_USER)).toEqual(said);
+      expect((await insert(OTHER_USER, "hill", NEW_TENANT)).status).toBe("saved");
+      expect(await reconciled()).toMatchObject(said);
+      // The users registered before it are disabled.
+      const states = await live.store.read((tx: ReadTx) =>
+        tx.query("SELECT id, state FROM principals WHERE id = ANY($1) ORDER BY id", [
+          [USER, OTHER_USER],
+        ] as never),
+      );
+      expect(states.rows).toEqual([
+        { id: USER, state: "disabled" },
+        { id: OTHER_USER, state: "active" },
+      ]);
     },
     T,
   );

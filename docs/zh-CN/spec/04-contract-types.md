@@ -2627,7 +2627,7 @@ interface LogReconcileResult {
   mismatches: Array<{ table: string; row?: string; field?: string; kind: "missing" | "extra" | "different" }>;
   /** 去重后的条数，截到 100 条之前计。它按位置计、mismatched 按行计，两者口径不同是有意的。 */
   mismatches_total: number;
-  /** 写过事件、却没有登记过的用户与连接（09-event-format §5.3「经手人要登记过」），按事件数从多到少，最多 100 个；没有时不给。 */
+  /** 写过事件、到日志末尾仍没有登记的用户与连接（09-event-format §5.3「经手人要登记过」），按事件数从多到少，最多 100 个；没有时不给。 */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   unregistered_actors_total?: number;   // 一共有多少个；没有时不给
 }
@@ -2644,7 +2644,7 @@ interface ImportResult {
   pending_deletions: { executed: number; carried: number };   // 补了墓碑的；仍待执行的，含整个 slot 的删除
   exported_at: string;
   not_imported: Array<"read_log" | "credentials" | "external_files" | "artifacts">;   // artifacts：Artifact 在应用层存储里，不在导出里（04-contract 第 17 节）
-  /** 写过事件、却没有登记过的用户与连接（09-event-format §5.3「经手人要登记过」），按事件数从多到少，最多 100 个；没有时不给。 */
+  /** 写过事件、到日志末尾仍没有登记的用户与连接（09-event-format §5.3「经手人要登记过」），按事件数从多到少，最多 100 个；没有时不给。 */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   unregistered_actors_total?: number;   // 一共有多少个；没有时不给
 }
