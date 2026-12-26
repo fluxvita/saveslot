@@ -640,6 +640,15 @@ export const TEXTS = {
       "the display name is another's of the same scope (the tables of a slot, the fields of a table) for a reader of that language",
     ),
   } as Readonly<Record<string, Static>>,
+  /** A draft's linked table naming a provider the service does not configure (`link_provider_unknown`). */
+  linkProviderUnknown: s("no provider of linked tables by this name here; this SaveSlot's:"),
+  linkProviderCopy: s(
+    "copy each table's provider and target as saveslot channel tables gives them, without the marks around them",
+  ),
+  /** A draft's linked table whose target the provider does not know (`link_target_not_found`). */
+  linkTargetNotFound: s(
+    "the table it names does not exist or is not this account's: look it up again with saveslot channel tables, and copy only the text inside the marks as the target",
+  ),
   /** A fix the service worked out (ValidationDetail `suggestion`). */
   detailSuggestion: s("suggestion:"),
   // When the tenant has as many slots as it may: an empty slot can be removed to make room.

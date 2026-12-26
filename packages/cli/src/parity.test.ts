@@ -258,7 +258,12 @@ describe("MCP and the command line say the same facts of a result (06-cli §1–
   it.each(Object.keys(CLI))("%s", (k) => {
     const s = sample(k);
     const cli = render((CLI[k] as (r: never) => Line[])(s.result as never), terminal);
-    const mcp = renderStrict(s.tool, sample(k).result as never, NOW);
+    // A credential that has every tool: the command line names `slot change` to everyone, MCP names
+    // `slot_change` only to a credential with `saveslot.schema`.
+    const mcp = renderStrict(s.tool, sample(k).result as never, NOW, {
+      scoped: false,
+      schema: true,
+    });
     expect(gapsOf(mcp, cli)).toEqual(expected(k));
   });
 
