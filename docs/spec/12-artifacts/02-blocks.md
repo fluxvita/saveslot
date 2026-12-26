@@ -256,8 +256,8 @@ The progress of each row of `goals` is as in the table below. A row that is not 
 | `down_to`, current value above the target | With a start, the part of the way that is done: (start − current) ÷ (start − target), and 0 when the current value is above the start; without one, not drawn | How much is left, such as "0.7 kg to go", without color |
 | `down_to`, current value not above the target | Full with a start; without one, not drawn | "Reached", in the color of an `up_good` goal that is met |
 
-- **With a start**: `start_column` is given, its value in this row is not `null`, and it is above the target.
-- **The amount over and the amount left** are the current value minus the target, computed as decimals and shown with the unit (§3). When the unit is `%`, they are given in percentage points, such as "Over by 5 percentage points", so that they are not read as a share of the target. When the column has no unit, only the number is written, still with the words for over and to go; the author puts the unit in the name of the row, such as "Dining (USD)".
+- **With a start**: `start_column` is given, its value in this row is not `null`, and it is above the target. The bar of a goal not yet reached is then rounded down to a whole percent, at most 99%: a full bar only means reached.
+- **The amount over and the amount left** are the current value minus the target, computed as decimals and shown with the unit (§3). When the unit is `%`, they are given in percentage points, such as "Over by 5 percentage points", so that they are not read as a share of the target. When the column has no unit, only the number is written, still with the words for over and to go; the author puts the unit in the name of the row, such as "Dining (USD)". An amount that the usual rounding would make 0 is written with all its digits, such as "0.001 kg to go".
 
 ## 6. Candidate blocks
 
