@@ -1,4 +1,5 @@
-// How a run of ci.yml gives way to the next one (.github/workflows/ci.yml, its `concurrency`).
+// How a run of ci.yml gives way to the next one (.github/workflows/ci.yml, its `concurrency`), and
+// what its shards leave out: nothing.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -61,6 +62,22 @@ describe("on a pull request, a push's run and the one before it", () => {
     for (const j of standing) {
       expect(j.when, j.name).toMatch(/^always\(\)/);
       expect(j.text, j.name).toContain('[ "$SHARDS" = success ]');
+    }
+  });
+
+  it("the shards run are all the shards there are: one left out would leave its tests out unseen", () => {
+    const sharded = jobs.filter((j) => j.matrix.includes("shard"));
+    expect(sharded.map((j) => j.name)).toEqual([
+      "check-unit-shard",
+      "check-prop-shard",
+      "test-postgres-shard",
+    ]);
+    for (const j of sharded) {
+      const shards = (/^ {8}shard: \[(.*)\]$/m.exec(j.text)?.[1] ?? "").split(", ").map(Number);
+      expect(shards, j.name).toEqual(shards.map((_, i) => i + 1));
+      const of = [...j.text.matchAll(/matrix\.shard \}\}\/(\d+)/g)].map((m) => Number(m[1]));
+      // In the job's name and in what it runs.
+      expect(of, j.name).toEqual([shards.length, shards.length]);
     }
   });
 });

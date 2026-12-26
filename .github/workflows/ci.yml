@@ -239,13 +239,15 @@ jobs:
       - run: pnpm --silent ci:resources
       - run: pnpm ${{ matrix.script }}
 
-  # test:unit in two shards, each on a runner of its own: the job takes about the sum of its files'
-  # times over the runner's workers, so two runners take it in about half the time. Vitest splits
-  # the files by the hash of their path, the same number in each, not by their times: the two are
-  # not even. On a pull request that changes documents only, just the tests that read documents run,
-  # here and in test:prop; when everything runs, the others cannot read them (scripts/doc-tests.ts).
+  # test:unit in three shards, each on a runner of its own. The whole of it takes about 68 minutes on
+  # a runner of the mean speed, and the slowest seen took 1.28 times that: two shards, even split
+  # evenly, came to 43 of the 45 minutes there. Vitest splits the files by the hash of their path, the
+  # same number in each, not by their times: of three, the longest takes about 26 minutes, 34 on the
+  # slowest runner. A shard more costs its install, about half a minute. On a pull request that changes
+  # documents only, just the tests that read documents run, here and in test:prop; when everything
+  # runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
-    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-unit-shard-${{ matrix.node }}-${{ matrix.shard }}
       cancel-in-progress: true
@@ -255,7 +257,7 @@ jobs:
       fail-fast: false
       matrix:
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -268,7 +270,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/2
+      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/3
 
   # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
   # content security policy with Trusted Types (packages/ui, decision record
@@ -297,7 +299,7 @@ jobs:
         env:
           SAVESLOT_TEST_BROWSER_REQUIRED: "1"
 
-  # test:prop in two shards, as test:unit, for the same reason: on a slower runner the whole of it
+  # test:prop in two shards, as test:unit is in three, for the same reason: on a slower runner the whole of it
   # came to its 25 minutes. Vitest's `--shard` splits the files by the hash of their path, so which
   # shard a file is in does not change from run to run; one file can still take most of a shard
   # (delete-log.prop.test.ts, the longest, takes most of its shard's time on its own). The timeout
