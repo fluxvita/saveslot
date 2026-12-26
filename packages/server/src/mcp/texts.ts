@@ -267,9 +267,7 @@ export const TOOL_TEXTS = {
         "Words to find, a substring: the user's likely words, not a question. None: a list, latest first.",
       ],
       slot: ["Only this slot."],
-      kind: [
-        "Only this kind. `api_call`: a request kept as its own source; `page_action`: a write the user made on an Artifact's page.",
-      ],
+      kind: ["Only this kind. `api_call`, `page_action`: a request kept as its own source."],
       from: [
         "Recorded from (included): when SaveSlot got it, not a date it mentions. No offset: `slot`'s zone, warned; refused without `slot`.",
       ],
