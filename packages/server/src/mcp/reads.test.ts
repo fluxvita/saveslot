@@ -436,7 +436,7 @@ describe("reads as text: what the samples do not show", () => {
   it("a draft whose switch a deletion still pending holds up: not confirmable for now, why, both ways on, and reject; not asked for", () => {
     const item = sample("pending-schema-change-open");
     const said =
-      "annot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z), and it could not be cancelled after that. Confirm this same draft after it has run. Cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.";
+      "annot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z), and it could not be cancelled after that. Confirm this same draft after it has run. Cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.";
     const blocked = {
       reason: "pending_deletion",
       deletions: ["pi_D3X7T10N0000AAAA"],
@@ -459,27 +459,46 @@ describe("reads as text: what the samples do not show", () => {
         ),
       ),
     ).toContain(`This draft c${said}`);
+    // One that would have applied as it was submitted: to be submitted again.
+    expect(
+      fixed(
+        renderError(
+          {
+            code: "invalid_argument",
+            message: "m",
+            param: "document",
+            ...blocked,
+            reason: "pending_deletion_target",
+          },
+          NOW,
+        ),
+      ),
+    ).toContain(
+      `This change c${said.replace("be confirmed", "be made").replace("Confirm this same draft", "Submit it again")}`,
+    );
     const line = text("pending_list", {
       total: 1,
       items: [{ ...item, target: undefined, blocked: true }],
       next_cursor: undefined,
       id: undefined,
     });
-    expect(line).toContain("· cannot be confirmed for now: its switch rebuilds or drops a table");
+    expect(line).toContain(
+      "· cannot be confirmed for now: its switch rebuilds, drops or first refers to a table",
+    );
     expect(line).not.toContain("decide with");
   });
 
   it("a draft that ends deleting by source of what tables hold: said in the detail and on the draft's receipt, and as done on the confirmation's", () => {
     const item = sample("pending-schema-change-open");
     const before =
-      "Once confirmed, what is recorded in runs, sleep until then can no longer be deleted by its source: tell the user before confirming; if something is to go, delete it first and wait until that deletion has run.";
+      "Once confirmed, a source that recorded something in runs, sleep until then can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records there: tell the user before confirming; if something is to go, delete it first and wait until that deletion has run.";
     const impact = {
       rows_affected: 0,
       derived_changed: [],
       source_deletion_lost: ["runs", "sleep"],
     };
     expect(text("pending_list", { ...item, impact })).toContain(`\n  ${before}`);
-    expect(text("pending_list", item)).not.toContain("deleted by its source");
+    expect(text("pending_list", item)).not.toContain("can no longer be deleted");
     const confirmed = (schema: object) =>
       text("pending_resolve", {
         id: item["id"],
@@ -490,9 +509,9 @@ describe("reads as text: what the samples do not show", () => {
         schema: { switched: true, sv: 3, ...schema },
       });
     expect(confirmed({ source_deletion_lost: ["runs"] })).toContain(
-      "What was recorded in runs until now can no longer be deleted by its source; what is recorded from now on can. Tell the user.",
+      "A source that recorded something in runs until now can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there; records added from now on can be deleted by their source. Tell the user.",
     );
-    expect(confirmed({})).not.toContain("deleted by its source");
+    expect(confirmed({})).not.toContain("can no longer be deleted");
     expect(
       text("slot_change", {
         outcome: "pending",

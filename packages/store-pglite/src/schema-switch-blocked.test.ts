@@ -123,9 +123,9 @@ async function start(kind: Kind) {
     });
   }
 }
-const said = (words: string, op: Record<string, unknown>) =>
+const said = (words: string, op: Record<string, unknown>, sv = 1) =>
   write(s.store, ctx(), {
-    sv: 1,
+    sv,
     evidence: [{ kind: "user_message", text: words }],
     idempotency_key: `k-${++n}`,
     ops: [op],
@@ -413,6 +413,48 @@ describe("what can no longer be deleted by source after the switch (`source_dele
   );
 });
 
+it.each(["state", "none"] as const)(
+  "kind %s, rebuilt: neither a later correction of an earlier row nor a source that wrote another table too is deleted by source; a row added since is",
+  async (kind) => {
+    await start(kind);
+    const from = kind === "state" ? { valid_from: "2026-01-04" } : {};
+    const both: Any = await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "both-ONE" }],
+      ops: ["plans", "trips"].map((t) => ({
+        table: t,
+        intent: "insert",
+        ...from,
+        set: { title: "both" },
+      })),
+    } as never);
+    await goesAhead((await open(CHANGES["a required field with a backfill"](kind))).id);
+    await said(
+      "plans-LATER",
+      {
+        table: "plans",
+        intent: "correct",
+        ...both.ops[0].target,
+        ver: both.ops[0].ver,
+        ...from,
+        set: { title: "later" },
+      },
+      2,
+    );
+    await said(
+      "plans-ADDED",
+      { table: "plans", intent: "insert", ...from, set: { title: "added", rank: 2 } },
+      2,
+    );
+    for (const words of ["both-ONE", "plans-LATER"])
+      await expect(remove(words)).rejects.toMatchObject({
+        detail: { reason: "not_implemented", kind: "schema_const" },
+      });
+    await remove("plans-ADDED");
+  },
+  T,
+);
+
 it.each(Object.keys(CHANGES) as (keyof typeof CHANGES)[])(
   "%s: a source that wrote the table before is no longer deleted, one of another table is",
   async (change) => {
@@ -423,3 +465,103 @@ it.each(Object.keys(CHANGES) as (keyof typeof CHANGES)[])(
   },
   T,
 );
+
+describe("the first reference to a table a pending deletion affects", () => {
+  const REF = {
+    name: "about",
+    type: "ref",
+    ref: { table: "plans", target: "row" },
+    description: "which plan",
+  };
+  /** Row three: inserted, corrected, and revoked by one who had not seen the correction. */
+  async function candidate(sv = 1): Promise<{ id: string; due: string }> {
+    const first: Any = await said(
+      "three-ONE",
+      {
+        table: "plans",
+        intent: "insert",
+        set: { title: "three" },
+      },
+      sv,
+    );
+    const at = { table: "plans", ...first.ops[0].target, ver: first.ops[0].ver };
+    await said("three-TWO", { ...at, intent: "correct", set: { title: "third" } }, sv);
+    await said("three-REVOKE", { ...at, intent: "revoke" }, sv);
+    expect(await rowsOf("SELECT type FROM pending_items WHERE state = 'open'")).toEqual([
+      { type: "conflict" },
+    ]);
+    return remove("three-TWO");
+  }
+  const plans = () => table("plans", "none");
+  const trips = (more: readonly object[] = []) => table("trips", "none", more);
+  const more = (fields: readonly object[] = []) => table("more", "none", fields);
+  const submit = (doc: never): Promise<Any> =>
+    schemaDraft(s.store, ctx(), { ...(doc as object), idempotency_key: `s-${++n}` } as never);
+  /** Refused as submitted, nothing logged. */
+  async function refused(doc: never, d: { id: string; due: string }) {
+    const at = await tail();
+    const e: Any = await submit(doc).then(
+      () => undefined,
+      (x) => x,
+    );
+    expect([e?.code, e?.detail]).toEqual([
+      "invalid_argument",
+      {
+        reason: "pending_deletion_target",
+        param: "document",
+        deletions: [d.id],
+        expires_at: d.due,
+      },
+    ]);
+    expect(await tail()).toBe(at);
+  }
+
+  it.each(["cancelled", "carried out"] as const)(
+    "in a new table, or an optional field of one never written, applied at once: refused until the deletion is %s",
+    async (end) => {
+      await start("none");
+      expect((await submit(document(1, [plans(), trips(), more()]))).outcome).toBe("applied");
+      const d = await candidate(2);
+      const inField = document(2, [plans(), trips(), more([REF])]);
+      const inTable = document(2, [plans(), trips(), more(), table("last", "none", [REF])]);
+      await refused(inField, d);
+      await refused(inTable, d);
+      if (end === "cancelled") await cancel(d.id);
+      else {
+        second += 30 * 86_400;
+        await carryOut(d.id);
+      }
+      expect((await submit(inTable)).outcome).toBe("applied");
+    },
+    T,
+  );
+
+  it(
+    "in a draft that waits: held up as one that rebuilds the table; rejected, it takes nothing away",
+    async () => {
+      await start("none");
+      const d = await candidate();
+      // It waits for the required field on `trips`, a written table no deletion affects.
+      const { id } = await open(document(1, [plans(), trips([RANK]), more([REF])]));
+      await heldUp(id, [d]);
+      await decide(id, "reject");
+      await cancel(d.id);
+    },
+    T,
+  );
+
+  it(
+    "to a table referred to already, or that no deletion affects: not held up",
+    async () => {
+      await start("none");
+      expect((await submit(document(1, [plans(), trips(), more([REF])]))).outcome).toBe("applied");
+      await remove("plans-TWO");
+      const toTrips = { ...REF, name: "trip", ref: { table: "trips", target: "row" } };
+      const last = table("last", "none", [REF, toTrips]);
+      expect((await submit(document(2, [plans(), trips(), more([REF]), last]))).outcome).toBe(
+        "applied",
+      );
+    },
+    T,
+  );
+});

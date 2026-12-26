@@ -18,20 +18,15 @@
 // A row only a cancellation touched (its restatement) and no pending deletion lists is read as
 // given too.
 
+import { referableIn } from "../apply/cut-off.ts";
+import { slotVersions } from "../apply/shapes.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { OpRecord } from "../judge/index.ts";
 import { type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { readPendingTargets } from "../pending/pending-targets.ts";
 import type { ReadTx } from "../store/ports.ts";
-import {
-  compiledVersions,
-  othersOf,
-  type PriorLog,
-  priorDeletions,
-  rowInputs,
-} from "./deletion-row.ts";
+import { othersOf, type PriorLog, priorDeletions, rowInputs } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
-import { referableIn } from "./plan.ts";
 import { everConfirmsOthers, rowEvents } from "./reads.ts";
 import type { RowContext, StoredEvent } from "./record.ts";
 
@@ -128,7 +123,10 @@ export async function rowRecords(
     }
     let referable = cache.referable.get(`${slot}\u0000${ctx.table}`);
     if (referable === undefined) {
-      referable = referableIn(await compiledVersions(tx, slot), ctx.table);
+      referable = referableIn(
+        (await slotVersions(tx, slot)).map((v) => v.compiled),
+        ctx.table,
+      );
       cache.referable.set(`${slot}\u0000${ctx.table}`, referable);
     }
     let everOthers = cache.others.get(slot);

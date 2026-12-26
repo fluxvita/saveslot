@@ -2286,14 +2286,15 @@ function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Par
 }
 
 /**
- * A draft whose switch a deletion still pending holds up (05 §6 `pending_list`): it would rebuild or
- * drop a table the deletion affects, which could then not be cancelled. The draft stays as it is.
+ * A draft whose switch a deletion still pending holds up (05 §6 `pending_list`): it would rebuild,
+ * drop or first refer to a table the deletion affects, which could then not be cancelled. A draft
+ * that waits stays as it is; one that would apply at once was `refused`, and nothing is kept of it.
  */
-function switchBlockedBy(deletions: unknown, expiresAt: unknown): Part[] {
+function switchBlockedBy(deletions: unknown, expiresAt: unknown, refused = false): Part[] {
   const ids = arr(deletions);
   const one = ids.length <= 1;
   const which = ids.length > 0 ? t` (${whichAndDue(ids, expiresAt)})` : [];
-  return t`its switch rebuilds or drops a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. Confirm this same draft after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids) : []}`;
+  return t`its switch rebuilds, drops or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. ${refused ? t`Submit it again` : t`Confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids) : []}`;
 }
 
 const whichAndDue = (ids: readonly unknown[], expiresAt: unknown): Part[] =>
@@ -2579,7 +2580,7 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
     // Blocked by a deletion still pending: no decision named, and the detail says which deletion.
     const decide =
       open && x["blocked"] === true && x["type"] === "schema_change" && mayDecide(x["type"], who)
-        ? t` · cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pending_show ${idOf(x["id"])} says which); it can be rejected`
+        ? t` · cannot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pending_show ${idOf(x["id"])} says which); it can be rejected`
         : open && x["blocked"] === true && x["type"] !== "schema_change"
           ? t` · no decision for now: a deletion still pending affects its target (pending_show ${idOf(x["id"])} says which)`
           : open && x["type"] === "deletion"
@@ -3513,8 +3514,8 @@ function sourceDeletionLost(x: unknown, pad: "" | "  ", done: boolean): Line[] {
   const names = join(tables.map(tableOf), t`, `);
   return [
     done
-      ? t`What was recorded in ${names} until now can no longer be deleted by its source; what is recorded from now on can. Tell the user.`
-      : t`${pad === "" ? [] : t`  `}Once confirmed, what is recorded in ${names} until then can no longer be deleted by its source: tell the user before confirming; if something is to go, delete it first and wait until that deletion has run.`,
+      ? t`A source that recorded something in ${names} until now can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there; records added from now on can be deleted by their source. Tell the user.`
+      : t`${pad === "" ? [] : t`  `}Once confirmed, a source that recorded something in ${names} until then can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records there: tell the user before confirming; if something is to go, delete it first and wait until that deletion has run.`,
   ];
 }
 
@@ -5673,6 +5674,10 @@ function ownNext(error: R): Part[] | undefined {
       // A draft's confirmation: no target, the decision is what is refused.
       if (error["param"] === "decision") {
         return t`This draft cannot be confirmed for now: ${switchBlockedBy(error["deletions"], error["expires_at"])}`;
+      }
+      // One that would have applied as it was submitted.
+      if (error["param"] === "document") {
+        return t`This change cannot be made for now: ${switchBlockedBy(error["deletions"], error["expires_at"], true)}`;
       }
       return blockedBy(t`The target`, error["deletions"], error["expires_at"]);
     }

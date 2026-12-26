@@ -294,7 +294,10 @@ export function describeError(
       lines.push(
         e.body["param"] === "decision"
           ? t`  ${switchBlockedBy(deletions, e.body["expires_at"])}`
-          : t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`,
+          : // One that would have applied as it was submitted.
+            e.body["param"] === "document"
+            ? t`  ${switchBlockedBy(deletions, e.body["expires_at"], true)}`
+            : t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`,
       );
     }
     // A name a frozen slot keeps (03-deletion «Deleting a whole slot», "Its name stays taken";

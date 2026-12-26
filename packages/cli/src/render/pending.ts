@@ -149,14 +149,15 @@ export function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknow
 }
 
 /**
- * A draft whose switch a deletion still pending holds up (06 §5.1): it would rebuild or drop a table
- * the deletion affects, which could then not be cancelled. The draft stays as it is.
+ * A draft whose switch a deletion still pending holds up (06 §5.1): it would rebuild,
+ * drop or first refer to a table the deletion affects, which could then not be cancelled. A draft
+ * that waits stays as it is; one that would apply at once was `refused`, and nothing is kept of it.
  */
-export function switchBlockedBy(deletions: unknown, expiresAt: unknown): Line {
+export function switchBlockedBy(deletions: unknown, expiresAt: unknown, refused = false): Line {
   const ids = arr(deletions);
   const one = ids.length <= 1;
   const all = (x: (id: unknown) => Part[]) => join(ids.map(x), t`, `);
-  return t`cannot be confirmed for now: its switch rebuilds or drops a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`} (${all((x) => [idOf(x)])}; due ${one ? [] : t`at the latest `}${time(String(expiresAt ?? ""))}), and ${one ? t`it` : t`they`} could not be cancelled after that: confirm this same draft after ${one ? t`it has run` : t`they have all run`}; cancelling ${one ? t`it` : t`them`} (${all((x) => t`saveslot deletion cancel ${idOf(x)}`)}) brings back what ${one ? t`it` : t`they`} removed`;
+  return t`cannot be ${refused ? t`made` : t`confirmed`} for now: its switch rebuilds, drops or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`} (${all((x) => [idOf(x)])}; due ${one ? [] : t`at the latest `}${time(String(expiresAt ?? ""))}), and ${one ? t`it` : t`they`} could not be cancelled after that: ${refused ? t`submit it again` : t`confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}; cancelling ${one ? t`it` : t`them`} (${all((x) => t`saveslot deletion cancel ${idOf(x)}`)}) brings back what ${one ? t`it` : t`they`} removed`;
 }
 
 /** `saveslot pending` (06 §4.5, §5.1): oldest first, each with how long it has been open. */
@@ -177,7 +178,7 @@ export function pendingList(r: PendingListResult, now: Date): Line[] {
   const out: Line[] = [t`${num(items.length)} pending items`];
   for (const x of items) {
     out.push(
-      t`${idOf(x["id"])} ${codeOf(x["type"], TYPES)} · ${itemTarget(x["target"], x["slot"])} · ${codeOf(x["reason"], REASONS)} · ${state(x)}${x["overdue"] === true ? t` · overdue: past its time, not yet deleted` : []}${x["blocked"] !== true ? [] : x["type"] === "schema_change" ? t` · cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pending show says which)` : t` · no decision for now: a deletion still pending affects its target (pending show says which)`}`,
+      t`${idOf(x["id"])} ${codeOf(x["type"], TYPES)} · ${itemTarget(x["target"], x["slot"])} · ${codeOf(x["reason"], REASONS)} · ${state(x)}${x["overdue"] === true ? t` · overdue: past its time, not yet deleted` : []}${x["blocked"] !== true ? [] : x["type"] === "schema_change" ? t` · cannot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pending show says which)` : t` · no decision for now: a deletion still pending affects its target (pending show says which)`}`,
     );
   }
   const next = str((r as unknown as R)["next_cursor"]);
@@ -339,10 +340,10 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     const lost = arr(obj(x["impact"])["source_deletion_lost"]);
     if (lost.length > 0)
       out.push(
-        t`  once confirmed, what is recorded in ${join(
+        t`  once confirmed, a source that recorded something in ${join(
           lost.map((n) => [name(String(n))]),
           t`, `,
-        )} until then can no longer be deleted by its source: if something is to go, delete it first and wait until that deletion has run`,
+        )} until then can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records there: if something is to go, delete it first and wait until that deletion has run`,
       );
     // A failed build: the first value that does not convert, as of now (04-contract-types
     // `MigrationStatus`), never the value.
@@ -516,10 +517,10 @@ export function resolveResult(r: ResolveResult): Line[] {
       const lost = arr(sc["source_deletion_lost"]);
       if (lost.length > 0)
         out.push(
-          t`  what was recorded in ${join(
+          t`  a source that recorded something in ${join(
             lost.map((n) => [name(String(n))]),
             t`, `,
-          )} until now can no longer be deleted by its source; what is recorded from now on can`,
+          )} until now can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there; records added from now on can be deleted by their source`,
         );
     } else if (obj(sc["migration"])["state"] === "failed")
       out.push(

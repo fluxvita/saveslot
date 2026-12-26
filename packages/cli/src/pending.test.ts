@@ -441,7 +441,7 @@ describe("pending (06 §5.1)", () => {
     ]);
     expect(schema({ switched: true, sv: 3 }).slice(1)).toEqual(["  switched to schema v3"]);
     expect(schema({ switched: true, sv: 3, source_deletion_lost: ["meals", "runs"] })[2]).toBe(
-      "  what was recorded in meals, runs until now can no longer be deleted by its source; what is recorded from now on can",
+      "  a source that recorded something in meals, runs until now can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there; records added from now on can be deleted by their source",
     );
     expect(schema({ switched: false }, "reject").slice(1)).toEqual([
       "  not switched: the slot stays as it is",
@@ -521,7 +521,7 @@ describe("pending (06 §5.1)", () => {
     const items = (LIST as unknown as { items: Record<string, unknown>[] }).items;
     const listed = { items: [{ ...items[0], type: "schema_change", blocked: true }] };
     expect(render(pendingList(listed as never, NOW), terminal)).toContain(
-      " · cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pending show says which)",
+      " · cannot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pending show says which)",
     );
     const detail = (deletions: string[]) =>
       render(
@@ -544,7 +544,7 @@ describe("pending (06 §5.1)", () => {
         .split("\n")
         .slice(-2);
     expect(detail(["pi_4KWKRM296X61WJ8V"])).toEqual([
-      "  cannot be confirmed for now: its switch rebuilds or drops a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: confirm this same draft after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
+      "  cannot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: confirm this same draft after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
       "  choices: reject",
     ]);
     expect(detail(["pi_4KWKRM296X61WJ8V", "pi_5KWKRM296X61WJ8V"])[0]).toContain(
@@ -559,9 +559,9 @@ describe("pending (06 §5.1)", () => {
         terminal,
       );
     const line =
-      "  once confirmed, what is recorded in meals until then can no longer be deleted by its source: if something is to go, delete it first and wait until that deletion has run";
+      "  once confirmed, a source that recorded something in meals until then can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records there: if something is to go, delete it first and wait until that deletion has run";
     expect(detail({ source_deletion_lost: ["meals"] }).split("\n")).toContain(line);
-    expect(detail({ estimated_seconds: 2 })).not.toContain("deleted by its source");
+    expect(detail({ estimated_seconds: 2 })).not.toContain("can no longer be deleted");
   });
 
   it("resolved and superseded items say how they closed; no choices left", () => {

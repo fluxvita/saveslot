@@ -301,7 +301,7 @@ async function buildAndSwitch(
   if (blocked !== undefined)
     throw new MigrationFailed(
       "build_failed",
-      `deletion(s) ${blocked.deletions.join(", ")}, confirmed since and pending, affect a table it rebuilds or drops`,
+      `deletion(s) ${blocked.deletions.join(", ")}, confirmed since and pending, affect a table it rebuilds, drops or lets be referred to`,
     );
   // A constraint tightened without a `backfill`: the confirmation counted the positions breaking it
   // (07 «Judged again at confirmation»), and the earlier version took writes after it too. Counted again, on the

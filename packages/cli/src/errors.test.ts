@@ -138,6 +138,20 @@ describe("an error's text (06 §6.3)", () => {
     expect(text(e)).toContain("the query gives 「total」 「decimal」 (「CNY」), 「day」 「date」");
   });
 
+  it("a change that would take a pending deletion's cancellation away as it is submitted: why, and to submit it again", () => {
+    const e = new ContractCallError(400, {
+      code: "invalid_argument",
+      message: "m",
+      reason: "pending_deletion_target",
+      param: "document",
+      deletions: ["pi_4KWKRM296X61WJ8V"],
+      expires_at: "2026-11-11T21:05:00.000Z",
+    });
+    expect(text(e)).toContain(
+      "cannot be made for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: submit it again after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V)",
+    );
+  });
+
   it("a parameter of a few values refused: saveslot's own codes as they are, others inside", () => {
     const e = new ContractCallError(400, {
       code: "invalid_argument",

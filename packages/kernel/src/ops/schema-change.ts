@@ -34,7 +34,7 @@ import type {
 import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
 import { filledBySwitch } from "../derive/index.ts";
 import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
-import { itemVer } from "../pending/index.ts";
+import { itemVer, SWITCH_BLOCKED, switchBlock } from "../pending/index.ts";
 import { formerVersions, ruleTextsOf, visibleSlots } from "../read/index.ts";
 import { rebuildEstimate } from "../read/migration-estimate.ts";
 import { restoreCount } from "../read/select.ts";
@@ -456,6 +456,20 @@ export async function draftChangeInTx(
         reason: "inconsistent",
       },
     );
+
+  // Applied at once, a first reference to a table a pending deletion affects would take that
+  // deletion's cancellation away: refused as the confirmation of a draft that waits is
+  // (../pending/switch-block.ts).
+  if (decided.outcome === "applied") {
+    const blocked = await switchBlock(tx, current, result.compiled);
+    if (blocked !== undefined)
+      throw new SchemaDraftError("invalid_argument", SWITCH_BLOCKED, {
+        reason: "pending_deletion_target",
+        param: "document",
+        deletions: [...blocked.deletions],
+        expires_at: blocked.expiresAt,
+      });
+  }
 
   // The slot's draft still awaiting confirmation, if any: its item.
   const open = await tx.query<{ id: string; body: string | null }>(

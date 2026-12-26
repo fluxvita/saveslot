@@ -84,13 +84,7 @@ import { rawContentOf } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { type Interval as Stretch, startOf } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
-import {
-  compiledVersions,
-  othersOf,
-  type PriorLog,
-  priorDeletions,
-  rowInputs,
-} from "../write/deletion-row.ts";
+import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
@@ -992,7 +986,7 @@ export async function planDeletionOf(
     priorsAt.set(seq, p);
     return p;
   };
-  const versions = await compiledVersions(tx, slot);
+  const versions = (await shapesOf(tx, slot)).map((v) => v.compiled);
   // A slot that never had `undo_revoke_others` at `user_confirms`: nothing for `other_writer` to
   // judge again or to list (decision record undo-of-another-writer-by-policy.md §4).
   const everOthers = await everConfirmsOthers(tx, slot);

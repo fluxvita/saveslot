@@ -816,7 +816,9 @@ describe("Viewer React rendering contracts", () => {
         locale: "en",
       }),
     );
-    expect(draftHtml).toContain("rebuilds or drops a table a pending deletion affects");
+    expect(draftHtml).toContain(
+      "rebuilds, drops or first refers to a table a pending deletion affects",
+    );
     expect(draftHtml).toContain(`href="/pending/${MOCK_PENDING_4_ID}"`);
     expect(draftHtml).not.toContain("No decisions can be submitted");
 
@@ -835,9 +837,9 @@ describe("Viewer React rendering contracts", () => {
         }),
       );
     expect(lostHtml({ ...plain.impact, source_deletion_lost: ["ledger.expenses"] })).toContain(
-      "Once confirmed, what is recorded in ledger.expenses until then can no longer be deleted by its source.",
+      "Once confirmed, a source that recorded something in ledger.expenses until then can no longer be deleted, with anything it recorded in other tables",
     );
-    expect(lostHtml(plain.impact)).not.toContain("deleted by its source");
+    expect(lostHtml(plain.impact)).not.toContain("can no longer be deleted");
 
     // Deletion in grace period shows live countdown + 50/54 truncation + Cancel button.
     const delOpenHtml = renderToStaticMarkup(
