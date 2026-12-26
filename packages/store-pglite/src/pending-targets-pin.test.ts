@@ -99,13 +99,17 @@ it(
         } as never);
         entities.push(r.ops[0].target.entity as string);
       }
-      const [first, second] = entities as [string, string];
-      const note: Any = await write(s.store, ctx(), {
-        sv: 1,
-        evidence: [{ kind: "user_message", text: "a note" }],
-        ops: [{ table: "notes", intent: "insert", set: { text: "one" } }],
-      } as never);
-      const noteRow = note.ops[0].target.row as string;
+      const [first] = entities as [string];
+      const noted = async (text: string): Promise<string> => {
+        const r: Any = await write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text }],
+          ops: [{ table: "notes", intent: "insert", set: { text: "one" } }],
+        } as never);
+        return r.ops[0].target.row;
+      };
+      const noteRow = await noted("a note");
+      const otherRow = await noted("another one");
       const sourceOf = async (text: string) =>
         (
           await s.store.read((tx) =>
@@ -138,12 +142,14 @@ it(
           return (await readPendingTargets(tx)).on(table, row)?.deletions.length ?? 0;
         });
       };
-      await del("budget 0", "dc_first");
-      expect(await pinnedOn(first)).toBe(1);
-      expect(await pinnedOn(second)).toBe(0);
-      expect(await pinnedOn(noteRow)).toBe(0);
+      // Of a row the switch leaves alone: one on a table it rebuilds holds the switch up.
+      await del("a note", "dc_first");
+      expect(await pinnedOn(noteRow)).toBe(1);
+      expect(await pinnedOn(otherRow)).toBe(0);
+      expect(await pinnedOn(first)).toBe(0);
 
-      // The build, its statements counted: one read of the pending deletions for six entities.
+      // The build, its statements counted: one read of the pending deletions for six entities
+      // (and one before it, in the confirmation's own transaction).
       let reads = 0;
       // Every other member as the transaction's own (bound to it: it keeps private state).
       const counted = (tx: Any) =>
@@ -191,13 +197,13 @@ it(
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      expect(done.schema).toEqual({ switched: true, sv: 2 });
-      expect(reads).toBe(1);
+      expect(done.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["budget"] });
+      expect(reads).toBe(2);
 
       // A deletion confirmed after the build (of a row the switch left alone: a deletion on a row
       // holding a schema constant is refused in this version): a transaction after it sees it.
-      await del("a note", "dc_note");
-      expect(await pinnedOn(noteRow)).toBe(1);
+      await del("another one", "dc_note");
+      expect(await pinnedOn(otherRow)).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

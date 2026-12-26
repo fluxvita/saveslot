@@ -353,6 +353,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "read/timeline.ts": { why: META, readers: { timelineInTx: 1 } },
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
+    "schema/source-deletion.ts": {
+      why: `${META} (a switch's \`target\`)`,
+      readers: { lostAtSwitch: 1 },
+    },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
     "write/pipeline.ts": {
       why: `${META}; and ${SCHEMA_TEXT} (definitionsAt: the earlier versions of slots visibleSlots gave); and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused; and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,
@@ -424,8 +428,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { changedBetween: 2 },
     },
     "read/pending.ts": {
-      why: `${SCHEMA_TEXT}: schemaChangeOf, for an item placeOf found among visibleSlots; the rest (ITEMS, resolvedOps, awaitingOf, changeCountsOf's item targets): metadata`,
-      readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, schemaChangeOf: 3, changeCountsOf: 1 },
+      why: `${SCHEMA_TEXT}: itemDraft, for an item placeOf found among visibleSlots; the rest (ITEMS, resolvedOps, awaitingOf, changeCountsOf's item targets): metadata`,
+      readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, itemDraft: 3, changeCountsOf: 1 },
     },
     "read/slots.ts": {
       why: `${SCHEMA_TEXT}: visibleSlots itself, its own \`frozen_by IS NULL\``,

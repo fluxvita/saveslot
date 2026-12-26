@@ -1378,7 +1378,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     if (item.user_session_only?.includes(decision) === true) {
       return error(403, "insufficient_scope", { required_scope: "user_session" });
     }
-    if (item.blocked !== undefined) {
+    if (item.blocked !== undefined && !(item.type === "schema_change" && decision === "reject")) {
       return error(400, "invalid_argument", {
         reason: "pending_deletion_target",
         deletions: item.blocked.deletions,

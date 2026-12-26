@@ -34,7 +34,7 @@ import type {
 import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
 import { filledBySwitch } from "../derive/index.ts";
 import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
-import { itemVer } from "../pending/index.ts";
+import { itemVer, SWITCH_BLOCKED, switchBlock } from "../pending/index.ts";
 import { formerVersions, ruleTextsOf, visibleSlots } from "../read/index.ts";
 import { rebuildEstimate } from "../read/migration-estimate.ts";
 import { restoreCount } from "../read/select.ts";
@@ -45,6 +45,7 @@ import {
   compiledWarnings,
   filledDocument,
   type LinkedTableResolution,
+  sourceDeletionLost,
   type TightenedCheck,
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
@@ -85,6 +86,8 @@ export interface SchemaChangeReceipt {
     readonly derived_changed: readonly { readonly table: string; readonly rows: number }[];
     /** The pause its migration would hold the tenant for (read/migration-estimate.ts); none without one. */
     readonly estimated_seconds?: number;
+    /** `pending`: the tables whose rows confirming it leaves undeletable by source (../schema/source-deletion.ts). */
+    readonly source_deletion_lost?: readonly string[];
   };
   readonly outcome: "applied" | "pending";
   /** `applied`: the version switched to. */
@@ -217,6 +220,7 @@ async function receiptOf(
       rows_affected: 0,
       derived_changed: derivedChanged,
       ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
+      ...(item !== undefined ? await sourceDeletionLost(tx, before, compiled, op) : {}),
     },
     ...(item !== undefined
       ? {
@@ -452,6 +456,20 @@ export async function draftChangeInTx(
         reason: "inconsistent",
       },
     );
+
+  // Applied at once, a first reference to a table a pending deletion affects would take that
+  // deletion's cancellation away: refused as the confirmation of a draft that waits is
+  // (../pending/switch-block.ts).
+  if (decided.outcome === "applied") {
+    const blocked = await switchBlock(tx, current, result.compiled);
+    if (blocked !== undefined)
+      throw new SchemaDraftError("invalid_argument", SWITCH_BLOCKED, {
+        reason: "pending_deletion_target",
+        param: "document",
+        deletions: [...blocked.deletions],
+        expires_at: blocked.expiresAt,
+      });
+  }
 
   // The slot's draft still awaiting confirmation, if any: its item.
   const open = await tx.query<{ id: string; body: string | null }>(

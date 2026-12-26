@@ -365,10 +365,20 @@ it(
       });
     expect(await replays()).toBe(true);
     // A table referring to rows: from now on the replay refuses the revoke whose conflict the
-    // deletion clears, on a table referred to.
-    await schemaDraft(s.store, ctx(), {
-      document: { slot: "ledger", base_version: 1, timezone: "UTC", tables: [ROWS, REFS] },
+    // deletion clears, on a table referred to. This version refuses the change meanwhile; an
+    // earlier one made it, as here with the deletion out of the pending ones' sight.
+    const refer = () =>
+      schemaDraft(s.store, ctx(), {
+        document: { slot: "ledger", base_version: 1, timezone: "UTC", tables: [ROWS, REFS] },
+      });
+    await expect(refer()).rejects.toMatchObject({
+      detail: { reason: "pending_deletion_target", param: "document", deletions: [d] },
     });
+    const state = (to: string) =>
+      s.store.write((tx) => tx.query("UPDATE deletions SET state = $1 WHERE id = $2", [to, d]));
+    await state("executed");
+    await refer();
+    await state("pending");
     expect(await replays()).toBe(false);
     const out = await w(
       [{ table: "rows", intent: "correct", row, ver: v0, set: { b: "7" } }],

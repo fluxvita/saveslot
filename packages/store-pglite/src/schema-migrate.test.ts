@@ -247,7 +247,7 @@ describe("confirmed through resolve: built and switched at once", () => {
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      expect(done.schema).toEqual({ switched: true, sv: 2 });
+      expect(done.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
       const state = async (id: string) => ((await pending(s.store, ctx(), { id })) as Any).status;
       expect(await state(onNote)).toBe("superseded");
       expect(await state(onDistance)).toBe("open");
@@ -389,9 +389,16 @@ describe("confirmed through resolve: built and switched at once", () => {
           item_ver: d.item.item_ver,
           idempotency_key: "confirm-1",
         } as never) as Promise<Any>;
-      expect((await confirm()).schema).toEqual({ switched: true, sv: 2 });
+      expect((await confirm()).schema).toEqual({
+        switched: true,
+        sv: 2,
+        source_deletion_lost: ["runs"],
+      });
       const again = await confirm();
-      expect([again.replayed, again.schema]).toEqual([true, { switched: true, sv: 2 }]);
+      expect([again.replayed, again.schema]).toEqual([
+        true,
+        { switched: true, sv: 2, source_deletion_lost: ["runs"] },
+      ]);
       await replaysTheSame();
     },
     T,
@@ -447,7 +454,10 @@ describe("confirmed through resolve: built and switched at once", () => {
       ]);
       // Sent again once more, the build goes through: switched.
       const done: Any = await confirm("run");
-      expect([done.replayed, done.schema]).toEqual([true, { switched: true, sv: 2 }]);
+      expect([done.replayed, done.schema]).toEqual([
+        true,
+        { switched: true, sv: 2, source_deletion_lost: ["runs"] },
+      ]);
       expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
         { value: "5000", unit: "m" },
       ]);
@@ -560,7 +570,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
           ],
         },
       ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
       expect((await runRows()).map((x: Any) => x.who)).toEqual(["me", "me"]);
       await replaysTheSame();
     },
@@ -571,7 +581,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
     async () => {
       await twoRuns();
       const r = await confirmed([{ ...RUNS, fields: [RUNS.fields[0]], drop_fields: ["note"] }]);
-      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
       expect(await runRows()).toEqual([
         { distance: { value: "5.123", unit: "km" } },
         { distance: { value: "10", unit: "km" } },
@@ -585,7 +595,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
     async () => {
       await twoRuns();
       const r = await confirmed([RUNS_M]);
-      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
       expect((await runRows()).map((x: Any) => x.distance)).toEqual([
         { value: "5123", unit: "m" },
         { value: "10000", unit: "m" },
@@ -601,7 +611,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
       const r = await confirmed([
         { ...RUNS, fields: [{ ...RUNS.fields[0], scale: 1 }, RUNS.fields[1]] },
       ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
       expect((await runRows()).map((x: Any) => x.distance)).toEqual([
         { value: "5.1", unit: "km" },
         { value: "10", unit: "km" },
@@ -633,7 +643,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
           fields: [{ ...BUDGET.fields[0], min: 95, backfill: { const: "95" } }, BUDGET.fields[1]],
         },
       ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2 });
+      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["budget"] });
       expect((await budget()).map((x: Any) => [x.valid_from, x.valid_to, x.values.amount])).toEqual(
         [
           ["2026-10-01", "2026-11-01", "100"],
@@ -648,7 +658,11 @@ describe("each kind of change on a written table, confirmed: the new table as wo
     "two migrations in turn, each confirmed: metres, then whole metres",
     async () => {
       await twoRuns();
-      expect((await confirmed([RUNS_M])).schema).toEqual({ switched: true, sv: 2 });
+      expect((await confirmed([RUNS_M])).schema).toEqual({
+        switched: true,
+        sv: 2,
+        source_deletion_lost: ["runs"],
+      });
       const d: Any = await schemaDraft(s.store, ctx(), {
         document: {
           slot: "home",
@@ -662,7 +676,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      expect(r.schema).toEqual({ switched: true, sv: 3 });
+      expect(r.schema).toEqual({ switched: true, sv: 3, source_deletion_lost: ["runs"] });
       expect((await runRows()).map((x: Any) => x.distance)).toEqual([
         { value: "5123", unit: "m" },
         { value: "10000", unit: "m" },
@@ -1019,7 +1033,7 @@ describe("a confirmation whose build did not run", () => {
         decision: "confirm",
         item_ver: d.item_ver,
       } as never);
-      expect(again.schema).toEqual({ switched: true, sv: 2 });
+      expect(again.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
       expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
         { value: "5000", unit: "m" },
       ]);
@@ -1586,108 +1600,106 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
 );
 
 describe("a constant backfill on an entity a deletion touched", () => {
-  for (const executed of [true, false]) {
-    it(
-      `${executed ? "carried out" : "pending"}: its deps name the item that resolves the stretch as the log last gave it, not the deleted write's`,
-      async () => {
-        // An entity from 10-01 by one statement, corroborated by another principal's; the first
-        // statement deleted (carried out, or still in its grace period): only the corroboration
-        // gives the amount and the entity's start now (03-deletion, the replay; 09-event-format
-        // §5.9 `restated/<k>`). A switch adding a required field with a constant then records the
-        // stretch it fills with the contributions giving its ends (09-event-format §5.5), read as
-        // `apply` stored the entity: the corroboration's item of the amount.
-        const OTHER = `u_${"2".repeat(26)}`;
-        const first = await w({
-          table: "budget",
-          intent: "insert",
-          valid_from: "2026-10-01",
-          set: { amount: "100.25" },
+  it(
+    "carried out: its deps name the item that resolves the stretch as the log last gave it, not the deleted write's",
+    async () => {
+      // An entity from 10-01 by one statement, corroborated by another principal's; the first
+      // statement deleted and the deletion carried out (one still pending holds the switch up,
+      // schema-switch-blocked.test.ts): only the corroboration
+      // gives the amount and the entity's start now (03-deletion, the replay; 09-event-format
+      // §5.9 `restated/<k>`). A switch adding a required field with a constant then records the
+      // stretch it fills with the contributions giving its ends (09-event-format §5.5), read as
+      // `apply` stored the entity: the corroboration's item of the amount.
+      const OTHER = `u_${"2".repeat(26)}`;
+      const first = await w({
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "100.25" },
+      });
+      const entity = first.ops[0].target.entity as string;
+      const again: Any = await write(s.store, { ...ctx(), actor: OTHER } as never, {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "the budget is 100.25 from october" }],
+        idempotency_key: "k-corroboration",
+        ops: [
+          {
+            table: "budget",
+            intent: "update",
+            entity,
+            ver: first.ops[0].ver,
+            valid_from: "2026-10-01",
+            set: { amount: "100.25" },
+            evidence_by_field: { amount: [0] },
+          },
+        ],
+      });
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-schema-migrate-anchor-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        // The first statement's source, by its operation.
+        const [src] = await one<{ source_id: string }>(
+          "SELECT s.source_id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
+          [first.seq],
+        );
+        const { binding } = (await previewDeletion(s.store, {
+          sources: [(src as { source_id: string }).source_id],
+        })) as Any;
+        const d = (await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: "dc_first",
+        })) as Any;
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: d.deletion.id,
+          now: "2026-11-12T09:00:00.000Z" as never,
         });
-        const entity = first.ops[0].target.entity as string;
-        const again: Any = await write(s.store, { ...ctx(), actor: OTHER } as never, {
-          sv: 1,
-          evidence: [{ kind: "user_message", text: "the budget is 100.25 from october" }],
-          idempotency_key: "k-corroboration",
-          ops: [
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      const r = await confirmed([
+        {
+          ...BUDGET,
+          fields: [
+            ...BUDGET.fields,
             {
-              table: "budget",
-              intent: "update",
-              entity,
-              ver: first.ops[0].ver,
-              valid_from: "2026-10-01",
-              set: { amount: "100.25" },
-              evidence_by_field: { amount: [0] },
+              name: "owner",
+              type: "text",
+              required: true,
+              description: "whose",
+              backfill: { const: "me" },
             },
           ],
-        });
-        const dir = mkdtempSync(join(tmpdir(), "saveslot-schema-migrate-anchor-"));
-        try {
-          const anchor = openFileAnchorStore(join(dir, "anchor.json"));
-          // The first statement's source, by its operation.
-          const [src] = await one<{ source_id: string }>(
-            "SELECT s.source_id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
-            [first.seq],
-          );
-          const { binding } = (await previewDeletion(s.store, {
-            sources: [(src as { source_id: string }).source_id],
-          })) as Any;
-          const d = (await confirmDeletion(s.store, anchor, ctx(), {
-            binding,
-            handle: "dc_first",
-          })) as Any;
-          if (executed)
-            await executeDeletion(s.store, anchor, {
-              tenant: TENANT as never,
-              id: d.deletion.id,
-              now: "2026-11-12T09:00:00.000Z" as never,
-            });
-        } finally {
-          rmSync(dir, { recursive: true, force: true });
-        }
-        const r = await confirmed([
-          {
-            ...BUDGET,
-            fields: [
-              ...BUDGET.fields,
-              {
-                name: "owner",
-                type: "text",
-                required: true,
-                description: "whose",
-                backfill: { const: "me" },
-              },
-            ],
-          },
-        ]);
-        expect(r.schema).toEqual({ switched: true, sv: 2 });
-        const blocks = await one<{ path: string; body: string }>(
-          `SELECT c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+        },
+      ]);
+      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["budget"] });
+      const blocks = await one<{ path: string; body: string }>(
+        `SELECT c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'schema.switched' AND c.path LIKE 'backfill/%' ORDER BY c.path`,
-        );
-        expect(blocks).toHaveLength(1);
-        const fill = JSON.parse((blocks[0] as { body: string }).body) as Any;
-        // The corroboration's `write.base`, and the amount's field ID in the version switched from.
-        const [base] = await one<{ seq: string }>(
-          "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
-          [again.seq],
-        );
-        const [compiled] = await one<{ body: string }>(
-          `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+      );
+      expect(blocks).toHaveLength(1);
+      const fill = JSON.parse((blocks[0] as { body: string }).body) as Any;
+      // The corroboration's `write.base`, and the amount's field ID in the version switched from.
+      const [base] = await one<{ seq: string }>(
+        "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+        [again.seq],
+      );
+      const [compiled] = await one<{ body: string }>(
+        `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
            WHERE v.sv = 1`,
-        );
-        const amount = (JSON.parse((compiled as { body: string }).body) as Any).tables
-          .find((t: Any) => t.name === "budget")
-          .fields.find((f: Any) => f.name === "amount").id as string;
-        expect(fill).toEqual({
-          entity,
-          valid: { from: "2026-10-01" },
-          deps: [{ event: Number((base as { seq: string }).seq), field: amount, k: 0 }],
-        });
-        await replaysTheSame();
-      },
-      T,
-    );
-  }
+      );
+      const amount = (JSON.parse((compiled as { body: string }).body) as Any).tables
+        .find((t: Any) => t.name === "budget")
+        .fields.find((f: Any) => f.name === "amount").id as string;
+      expect(fill).toEqual({
+        entity,
+        valid: { from: "2026-10-01" },
+        deps: [{ event: Number((base as { seq: string }).seq), field: amount, k: 0 }],
+      });
+      await replaysTheSame();
+    },
+    T,
+  );
 
   it.each([
     { name: "on an entity a deletion gave candidates again: the version switches", lost: false },

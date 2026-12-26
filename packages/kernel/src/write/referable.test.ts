@@ -3,7 +3,8 @@
 
 import type { CompiledSchema, TableId } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
-import { referableIn, replayShape } from "./plan.ts";
+import { referableIn } from "../apply/cut-off.ts";
+import { replayShape } from "./plan.ts";
 
 const table = (id: string, refTo?: string) => ({
   id,

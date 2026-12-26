@@ -13,6 +13,7 @@ import {
   MOCK_PENDING_2_ID,
   MOCK_PENDING_3_ID,
   MOCK_PENDING_4_ID,
+  MOCK_PENDING_5_ID,
   MOCK_PENDING_7_ID,
   MOCK_PENDING_8_ID,
   MOCK_PENDING_DETAILS,
@@ -142,6 +143,19 @@ describe("viewer decision eligibility & error payload extractors", () => {
     expect(viewerSubmittableDecisions(mustDetail(MOCK_PENDING_3_ID))).toEqual([]);
     expect(viewerSubmittableDecisions(mustDetail(MOCK_PENDING_7_ID))).toEqual([]);
     expect(viewerSubmittableDecisions(mustDetail(MOCK_PENDING_8_ID))).toEqual([]);
+
+    // A draft a pending deletion holds up can still be rejected.
+    expect(
+      viewerSubmittableDecisions({
+        ...mustDetail(MOCK_PENDING_5_ID),
+        decisions: ["reject"],
+        blocked: {
+          reason: "pending_deletion",
+          deletions: [MOCK_PENDING_4_ID],
+          expires_at: "2026-12-28T08:00:00.000Z",
+        },
+      } as PendingDetailResult),
+    ).toEqual(["reject"]);
 
     // An open deletion offering `cancel` stays cancellable even if the local clock is ahead.
     const openDeletion = mustDetail(MOCK_PENDING_4_ID) as DeletionDetail;

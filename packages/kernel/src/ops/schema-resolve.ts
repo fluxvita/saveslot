@@ -56,10 +56,11 @@ import {
   readTail,
   restoresAt,
 } from "../log/index.ts";
-import { itemVer } from "../pending/index.ts";
+import { itemVer, SWITCH_BLOCKED, switchBlock } from "../pending/index.ts";
 import { type VisibleSlot, visibleSlots, wholeSlot } from "../read/index.ts";
 import { restoreCount } from "../read/select.ts";
 import { RULESET_VERSION } from "../rules/index.ts";
+import { lostAtSwitch } from "../schema/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import {
   boundItemVer,
@@ -348,8 +349,8 @@ async function readSchemaResolution(
   replayed: boolean,
   slot: EffectSlot | undefined,
 ): Promise<ResolveReceipt> {
-  const r = await tx.query<{ type: string; body: string | null }>(
-    `SELECT e.type, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+  const r = await tx.query<{ type: string; slot: string; body: string | null }>(
+    `SELECT e.type, e.slot, c.body FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
      WHERE e.op = $1 AND e.type IN ('item.resolved', 'schema.switched', 'schema.migration_started')
      ORDER BY e.seq`,
     [op],
@@ -404,6 +405,7 @@ async function readSchemaResolution(
             switched: true,
             sv: to.to_version,
             ...(renamed !== undefined ? { slot: renamed } : {}),
+            ...(await lostAtSwitch(tx, head.slot, to.to_version)),
           }
         : migrating !== undefined
           ? { switched: false, migration: { ...migrating, item: t.item } }
@@ -510,6 +512,16 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       });
     const outdated = await outdatedOnConfirm(tx, draft, slot, actor);
     if (outdated !== undefined) throw outdated;
+    // A pending deletion that could no longer be cancelled after the switch: refused, whether the
+    // draft was opened before the deletion was confirmed or after (../pending/switch-block.ts).
+    const blocked = await switchBlock(tx, slot.compiled, draft.compiled);
+    if (blocked !== undefined)
+      throw new WriteError("invalid_argument", SWITCH_BLOCKED, {
+        reason: "pending_deletion_target",
+        param: "decision",
+        deletions: [...blocked.deletions],
+        expires_at: blocked.expiresAt,
+      });
     // A version rebuilding tables: constraints it tightens without a `backfill` are counted again,
     // since the earlier version took writes while the draft waited (07 «Judged again at confirmation»); the build
     // counts them once more (./migration-build.ts). Then the confirmation starts its migration.
