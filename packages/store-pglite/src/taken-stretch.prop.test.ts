@@ -51,21 +51,32 @@ const histories = fc
     f: fc.tuple(stretch, fc.constantFrom("1", "5"), fc.boolean()),
     // One in three is built so that B alone states the line and E crosses it: with B deleted, the
     // value taken covers what E said before it.
-    crossing: fc.oneof(
-      { weight: 2, arbitrary: fc.constant(null) },
-      {
-        weight: 1,
-        arbitrary: fc.tuple(fc.integer({ min: 1, max: 8 }), fc.integer({ min: 1, max: 8 })),
-      },
-    ),
+    // One in three so that D is a candidate on two parts that lie apart, B's and C's, and repeats
+    // A between and after them: how D is cut into items follows which of them are deleted.
+    shape: fc.constantFrom("any", "crossing", "apart"),
+    gap: fc.integer({ min: 1, max: 8 }),
+    past: fc.integer({ min: 1, max: 8 }),
   })
-  .map((x): { steps: Step[]; last: Said; crossing: boolean } => {
+  .map((x): { steps: Step[]; last: Said; shape: string } => {
     const { b, c, before, dTo, d, e, f } = x;
-    if (x.crossing !== null) {
-      const [gap, past] = x.crossing;
-      const line = 20 + gap;
+    const { shape, gap, past } = x;
+    const line = 20 + gap;
+    if (shape === "apart") {
       return {
-        crossing: true,
+        shape,
+        steps: [
+          ["A", null, "1", "01-01"],
+          ["B", "A", "2", day(10), day(10 + gap + 1)],
+          ["C", "B", "2", day(line + 5), day(line + 5 + past)],
+          ["D", "A", "1", day(11), day(line + 6 + past)],
+          { take: "D" },
+        ],
+        last: ["F", "D", f[1], day(line + 25), day(line + 27)],
+      };
+    }
+    if (shape === "crossing") {
+      return {
+        shape,
         steps: [
           ["A", null, "1", "01-01"],
           ["B", "A", "2", day(line), day(line + 20)],
@@ -97,7 +108,7 @@ const histories = fc
       ]);
     steps.push({ take: "D" });
     const last: Said = ["F", e === null ? "D" : "E", f[1], f[0][0], to(f[0][1], f[2])];
-    return { steps, last, crossing: false };
+    return { steps, last, shape };
   });
 const words = (steps: readonly Step[]) => steps.flatMap((x) => ("take" in x ? [] : [x[0]]));
 
@@ -140,11 +151,11 @@ it(
     let done = 0;
     let listed = 0;
     await fc.assert(
-      fc.asyncProperty(histories, fc.nat(), async ({ steps, last, crossing }, pick) => {
+      fc.asyncProperty(histories, fc.nat(), async ({ steps, last, shape }, pick) => {
         const all = [...steps, last];
         fc.pre(await history(all));
         const said = words(all);
-        const gone = crossing ? "B" : (said[pick % said.length] as string);
+        const gone = shape === "crossing" ? "B" : (said[pick % said.length] as string);
         const before = await amounts(true);
         const says = await tried(() => overridden(gone));
         if (says === undefined) return;
@@ -167,31 +178,48 @@ it(
 );
 
 it(
-  "two deletions give the same values and givers in either order",
+  "two deletions give the same values and givers in either order, and one cancelled leaves the other as if alone",
   async () => {
     let done = 0;
+    let alone = 0;
     await fc.assert(
-      fc.asyncProperty(histories, fc.nat(), fc.nat(), async ({ steps, last }, i, j) => {
+      fc.asyncProperty(histories, fc.nat(), fc.nat(), async ({ steps, last, shape }, i, j) => {
         const all = [...steps, last];
         const said = words(all);
-        const x = said[i % said.length] as string;
-        const rest = said.filter((w) => w !== x);
-        const y = rest[j % rest.length] as string;
-        const after = async (order: readonly string[]) => {
+        const y = shape === "apart" ? "B" : (said[j % said.length] as string);
+        const rest = said.filter((w) => w !== y);
+        const x = rest[i % rest.length] as string;
+        /** The IDs of `order`'s deletions, confirmed on the history made anew; none if refused. */
+        const made = async (order: readonly string[]) => {
           fc.pre(await history(all));
-          for (const w of order) if ((await tried(() => confirm(w))) === undefined) return;
+          const ids: string[] = [];
+          for (const w of order) {
+            const id = await tried(() => confirm(w));
+            if (id === undefined) return;
+            ids.push(id);
+          }
           expect(await sound()).toEqual([]);
-          return amounts(true);
+          return ids;
         };
-        const one = await after([x, y]);
-        const other = await after([y, x]);
-        if (one === undefined || other === undefined) return;
-        done++;
-        expect(one).toEqual(other);
+        const other = (await made([y, x])) && (await amounts(true));
+        const direct = (await made([y])) && (await amounts(true));
+        const ids = await made([x, y]);
+        if (ids === undefined) return;
+        if (other !== undefined) {
+          done++;
+          expect(await amounts(true)).toEqual(other);
+        }
+        if (direct === undefined) return;
+        if ((await tried(() => cancel(ids[0] as string))) === undefined) return;
+        alone++;
+        expect(await amounts(true)).toEqual(direct);
+        expect(await sound()).toEqual([]);
       }),
       { numRuns: RUNS },
     );
+    if (process.env["PROP_COUNTS"]) console.log(`either order ${done}, cancelled ${alone}`);
     expect(done).toBeGreaterThan(RUNS / 3);
+    expect(alone).toBeGreaterThan(RUNS / 4);
   },
   LONG,
 );

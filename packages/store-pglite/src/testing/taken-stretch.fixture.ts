@@ -144,7 +144,7 @@ export async function history(steps: readonly Step[]) {
   return true;
 }
 
-async function preview(words: string): Promise<Any> {
+export async function preview(words: string): Promise<Any> {
   const [x] = await rowsOf(
     `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
      WHERE c.path = 'text' AND c.body LIKE $1`,

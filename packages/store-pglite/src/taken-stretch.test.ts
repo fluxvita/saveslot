@@ -13,6 +13,7 @@ import {
   history,
   open,
   overridden,
+  preview,
   type Step,
   sound,
   T,
@@ -101,6 +102,33 @@ it(
     await cancel(id);
     expect(await amounts(true)).toEqual(givers);
     expect(await sound()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "after a deletion on the row was carried out, another one is refused",
+  async () => {
+    // Carried out, B's deletion clears what D's record says of the line between what it repeated and
+    // its candidate: where a further deletion should stop the value taken can no longer be told
+    // (decision record protection-unit-after-execution.md §4, item 8). Whoever lifts this refusal
+    // has to close that gap with it.
+    await history([
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "06-01", "12-01"],
+      ["D", "A", "1", "02-01", "12-01"],
+      ["E", "D", "2", "04-01", "07-01"],
+      { take: "D" },
+      ["F", "E", "9", "12-10", "12-20"],
+    ]);
+    await carryOut(await confirm("B"));
+    const left = await amounts(true);
+    for (const words of ["F", "E", "A"])
+      await expect(preview(words)).rejects.toMatchObject({
+        code: "internal",
+        detail: { reason: "not_implemented", kind: "executed_deletion_on_row" },
+      });
+    expect(await amounts(true)).toEqual(left);
   },
   T,
 );
