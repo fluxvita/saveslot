@@ -74,9 +74,16 @@ on:
 permissions:
   contents: read
 
+# On a pull request, each job has a group of its own instead (its `concurrency`: the pull request's
+# number, the job and its matrix values): a push cancels the old head's job as the new head's same job
+# starts. With one group for the whole run, no job of the new head started before the old run had
+# ended, and that run waited for runners for `check-unit` and `check-prop`, which run whatever happened
+# (`always()`), only to say that it was cancelled. So the group here is the run's own on a pull
+# request: it waits for nothing. A push to a main line still cancels the run before it, whole.
+# scripts/ci-concurrency.test.ts holds every job to this.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   # A fetch that receives nothing for 30 s is given up, and actions/checkout tries it again (three
@@ -91,6 +98,9 @@ jobs:
   # The request title is a Conventional Commit: it becomes the squash commit's subject.
   title:
     if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-title
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -103,6 +113,9 @@ jobs:
   # Every commit in a pull request is signed off by its author (DCO).
   dco:
     if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-dco
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -121,6 +134,9 @@ jobs:
   # The description goes through the environment, never the command line, as the title does.
   changesets:
     if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-changesets
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -139,6 +155,9 @@ jobs:
   # index only); code and the spec cite spec sections, not ruling numbers.
   forbidden-terms:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-forbidden-terms
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -159,6 +178,9 @@ jobs:
   # No secrets in the commits of a pull request, or anywhere in the history of a main line.
   secrets:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-secrets
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -190,6 +212,9 @@ jobs:
   # (`ci:resources`).
   check:
     name: check-${{ matrix.part }} (Node ${{ matrix.node }})
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-${{ matrix.part }}-${{ matrix.node }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -221,6 +246,9 @@ jobs:
   # here and in test:prop; when everything runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
     name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-unit-shard-${{ matrix.node }}-${{ matrix.shard }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -249,6 +277,9 @@ jobs:
   # each pull request.
   check-browser:
     name: check-browser
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-browser
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -274,6 +305,9 @@ jobs:
   # runner, its longest property cut short there, about 21 had it finished; 30 leaves about 40%.
   check-prop-shard:
     name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-prop-shard-${{ matrix.node }}-${{ matrix.shard }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -301,6 +335,9 @@ jobs:
     name: check-prop (Node ${{ matrix.node }})
     needs: check-prop-shard
     if: always()
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-prop-${{ matrix.node }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
@@ -323,6 +360,9 @@ jobs:
     name: check-unit (Node ${{ matrix.node }})
     needs: check-unit-shard
     if: always()
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-unit-${{ matrix.node }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
@@ -495,6 +535,9 @@ jobs:
   # is not there. The job passes without running the tests when the request does not touch them.
   test-postgres-connector-core:
     if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-test-postgres-connector-core
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -552,6 +595,9 @@ jobs:
   # proof, as the age repository's SIGSUM.md describes). On a pull request only when it changes the
   # code, the lockfile or this file; the job then passes without running the test.
   age-interop:
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-age-interop
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:

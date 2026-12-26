@@ -1,0 +1,66 @@
+// How a run of ci.yml gives way to the next one (.github/workflows/ci.yml, its `concurrency`).
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const text = readFileSync(join(import.meta.dirname, "../.github/workflows/ci.yml"), "utf8");
+const [head, body] = text.split(/^jobs:\n/m) as [string, string];
+
+interface Job {
+  readonly name: string;
+  readonly text: string;
+  /** Its `if`, `` when it has none. */
+  readonly when: string;
+  readonly matrix: readonly string[];
+}
+const jobs: Job[] = body.split(/^(?= {2}[a-z][a-z0-9-]*:\n)/m).flatMap((t) => {
+  const name = /^ {2}([a-z0-9-]+):\n/.exec(t)?.[1];
+  if (name === undefined) return [];
+  const matrix = /^ {6}matrix:\n((?: {8}.*\n)+)/m.exec(t)?.[1] ?? "";
+  return [
+    {
+      name,
+      text: t,
+      when: /^ {4}if: (.*)$/m.exec(t)?.[1] ?? "",
+      // `include` adds to a combination, or names its own: no value of it tells two jobs apart here.
+      matrix: [...matrix.matchAll(/^ {8}([a-z0-9_-]+):/gm)]
+        .map((m) => m[1] as string)
+        .filter((k) => k !== "include"),
+    },
+  ];
+});
+const onPullRequests = jobs.filter((j) => !j.when.includes("github.event_name != 'pull_request'"));
+
+describe("on a pull request, a push's run and the one before it", () => {
+  it("the run has no group with another: none of its jobs waits for the old run to end", () => {
+    expect(/^concurrency:\n {2}group: (.*)$/m.exec(head)?.[1]).toBe(
+      "ci-${{ github.event_name == 'push' && github.ref || github.run_id }}",
+    );
+  });
+
+  it("each job has a group of its own name and all its matrix values, and cancels the old one", () => {
+    expect(onPullRequests.map((j) => j.name)).toContain("check-unit-shard");
+    for (const j of onPullRequests) {
+      const values = j.matrix.map((k) => `-\${{ matrix.${k} }}`).join("");
+      expect(
+        /^ {4}concurrency:\n {6}group: (.*)\n {6}cancel-in-progress: (.*)$/m
+          .exec(j.text)
+          ?.slice(1, 3),
+        j.name,
+      ).toEqual([
+        `ci-\${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-${j.name}${values}`,
+        "true",
+      ]);
+    }
+  });
+
+  it("the jobs that stand for shards run whatever happened: a skipped required check counts as passed", () => {
+    const standing = jobs.filter((j) => /^ {4}needs: .*-shard$/m.test(j.text));
+    expect(standing.map((j) => j.name)).toEqual(["check-prop", "check-unit", "test-postgres"]);
+    for (const j of standing) {
+      expect(j.when, j.name).toMatch(/^always\(\)/);
+      expect(j.text, j.name).toContain('[ "$SHARDS" = success ]');
+    }
+  });
+});
