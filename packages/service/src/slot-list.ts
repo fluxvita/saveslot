@@ -4,7 +4,9 @@
 // `instructions` "is not a read operation of the contract, keeps no read record", and §10.1 rule 1
 // says `prompts/get` records no read either. So this reads the store directly, outside any
 // operation, and gives back nothing but names, counts, and whether the user created the slot: no
-// table names, descriptions, fields, rows or versions.
+// table names, descriptions, fields, rows or versions. Apart from it, `slotTableNames` gives the
+// names of one slot's tables, for the text of a write tool given a slot and no table (05 §2 «Forms
+// written without the schema in view»): looked up, not read, as the list is.
 
 import {
   slotCreators,
@@ -48,4 +50,22 @@ export async function slotList(
       byUser: creators.get(s.slot) === "user",
     }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * The tables `visibility` can see in the slot named `name` (ASCII letters folded, as the kernel
+ * compares names), each as `slot.table` with the slot's own name, by name (ascending); none when it
+ * sees no slot of that name.
+ */
+export async function slotTableNames(
+  tenant: { readonly store: TenantStore },
+  visibility: Visibility,
+  name: string,
+): Promise<string[] | undefined> {
+  const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const slots = await tenant.store.read((tx) => visibleSlots(tx, visibility));
+  const slot = slots.find((s) => fold(s.name) === fold(name));
+  return slot?.tables
+    .map((t) => `${slot.name}.${t.name}`)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }

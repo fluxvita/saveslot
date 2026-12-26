@@ -654,7 +654,7 @@ export const TEXTS = {
   // When the tenant has as many slots as it may: an empty slot can be removed to make room.
   slotsFull: s("to make room, remove an empty slot: saveslot slot remove <slot>"),
   /** A detail's key, as the contract names it (04-contract-types §9 ValidationDetail). */
-  detailKey: (k: "op" | "path" | "table" | "field" | "line") => s(k),
+  detailKey: (k: "op" | "record" | "path" | "table" | "field" | "line") => s(k),
 
   // pending resolve (06 §5.2, §5.4)
   itemVersionNow: s("the item's version now:"),

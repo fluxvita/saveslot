@@ -18,7 +18,7 @@ import {
 } from "@fluxvita/saveslot-client";
 import { TEMPLATES } from "../templates.ts";
 import { gap, type Static, TEXTS } from "../texts.ts";
-import { noticeText, warningText } from "./reminders.ts";
+import { noticeText, OP, type OpUnit, warningText } from "./reminders.ts";
 import {
   bizTime,
   code,
@@ -55,7 +55,7 @@ function field(k: string, v: unknown): Part[] {
  * Every warning, then the notices (06 §6.1): a sentence each (./reminders.ts); a code the contract
  * does not have as its fields, the code outside when it is the contract's.
  */
-export function warningsAndNotices(r: CommonResult): Line[] {
+export function warningsAndNotices(r: CommonResult, unit: OpUnit = OP): Line[] {
   const out: Line[] = [];
   const each = (
     label: Static,
@@ -80,7 +80,7 @@ export function warningsAndNotices(r: CommonResult): Line[] {
       ]);
     }
   };
-  each(TEXTS.warning, WARNINGS, r.warnings, warningText);
+  each(TEXTS.warning, WARNINGS, r.warnings, (w) => warningText(w, unit));
   each(TEXTS.notice, NOTICES, r.notices, noticeText);
   return out;
 }
