@@ -45,8 +45,8 @@ export async function serverWeb(config: ServerConfig, io: ServerRestoreIO): Prom
     // Every group's format first, as the other commands check them (02-architecture §8).
     const refused = await refuseFormats(db, tableFormats(io.tableFormats), io);
     if (refused !== undefined) return refused;
-    const { sessions, codes } = await revokeAllWebSessions(db);
-    io.out(TEXTS.server.webRevoked(sessions, codes));
+    const { sessions, codes, pending } = await revokeAllWebSessions(db);
+    io.out(TEXTS.server.webRevoked(sessions, codes, pending));
     return 0;
   } finally {
     await db.close();

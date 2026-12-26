@@ -35,15 +35,47 @@ const NOT_CHANGED = ["effective_value_rule", "rank", "high_impact"];
 /** The parameters `policy.set` takes. */
 const PARAMS = ["slot", "auto_apply", "undo_revoke_others", "user_session_only"];
 
+/** A slot's policy as `policy.set` compares it: what the operation can change. */
+export interface PolicyState {
+  readonly auto_apply: readonly string[];
+  readonly undo_revoke_others: string;
+  readonly user_session_only: readonly unknown[];
+}
+
+const policyState = (block: Readonly<Record<string, unknown>>): PolicyState => ({
+  auto_apply: block["auto_apply"] as readonly string[],
+  undo_revoke_others: (block["undo_revoke_others"] as string | undefined) ?? "apply",
+  user_session_only: (block["user_session_only"] as readonly unknown[] | undefined) ?? [],
+});
+
+const samePolicy = (a: PolicyState, b: PolicyState) =>
+  sameSet(a.auto_apply, b.auto_apply) &&
+  a.undo_revoke_others === b.undo_revoke_others &&
+  // At most the one entry (`userSessionOnlyOf`).
+  a.user_session_only.length === b.user_session_only.length;
+
 /**
- * `policy.set`: `{ slot, auto_apply?, undo_revoke_others?, user_session_only? }`, `slot` a slot
- * name, at least one of the others. The policy in effect after it.
+ * What `policySet` would refuse now of `params`, judged without changing: the slot named and its
+ * policy now, for a change recorded to be confirmed later (13-web-viewer/06-reverification
+ * «Initiating»). Given back to `policySet` as `confirmed`.
  */
-export async function policySet(
+export async function policyStateOf(
   store: TenantStore,
   ctx: OpsContext,
   params: unknown,
-): Promise<SlotPolicy> {
+): Promise<{
+  readonly slot: { readonly id: string; readonly name: string };
+  readonly policy: PolicyState;
+}> {
+  const { slot: named } = policyParams(params);
+  return store.read(async (tx) => {
+    const slot = await slotOf(tx, ctx, named);
+    return { slot, policy: policyState(await policyBlock(tx, slot.id)) };
+  });
+}
+
+/** The parameters of `policy.set`, of their form, or refused. */
+function policyParams(params: unknown) {
   const p = params as Readonly<Record<string, unknown>>;
   const bad = (reason: "malformed" | "missing", param: string, msg: string) =>
     new OpsError("invalid_argument", msg, { reason, param });
@@ -71,10 +103,35 @@ export async function policySet(
   const undo = p["undo_revoke_others"] === undefined ? undefined : undoOf(p["undo_revoke_others"]);
   const only =
     p["user_session_only"] === undefined ? undefined : userSessionOnlyOf(p["user_session_only"]);
+  return { slot: p["slot"], wanted, undo, only };
+}
+
+/**
+ * `policy.set`: `{ slot, auto_apply?, undo_revoke_others?, user_session_only? }`, `slot` a slot
+ * name, at least one of the others. The policy in effect after it.
+ *
+ * `confirmed`: the change was recorded and confirmed since (`policyStateOf`). The slot is the one
+ * of that ID, whatever `slot` is called now, `not_found` when it is gone; a policy other than the
+ * one recorded then is `confirmation_mismatch` (`changed`). Both judged in the write transaction.
+ */
+export async function policySet(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: unknown,
+  confirmed?: { readonly slot: string; readonly policy: PolicyState },
+): Promise<SlotPolicy> {
+  const { slot: named, wanted, undo, only } = policyParams(params);
   return store.write(async (tx) => {
     const actor = await begin(tx, ctx);
-    const slot = await slotOf(tx, ctx, p["slot"]);
+    const slot =
+      confirmed === undefined
+        ? await slotOf(tx, ctx, named)
+        : await slotById(tx, ctx, confirmed.slot);
     const current = await policyBlock(tx, slot.id);
+    if (confirmed !== undefined && !samePolicy(policyState(current), confirmed.policy))
+      throw new WriteError("confirmation_mismatch", "the policy changed since this was asked for", {
+        reason: "changed",
+      });
     const autoApply = wanted ?? (current["auto_apply"] as AutoApplyClass[]);
     const nowUndo = (current["undo_revoke_others"] as UndoRevokeOthers | undefined) ?? "apply";
     const nextUndo = undo ?? nowUndo;
@@ -223,6 +280,18 @@ async function slotOf(
     });
   const slots = await visibleSlots(tx, ctx.visibility);
   const s = slots.find((x) => fold(x.name) === fold(v));
+  if (s === undefined)
+    throw new OpsError("not_found", "no such slot", { reason: "slot", param: "slot" });
+  return { id: s.slot, name: s.name };
+}
+
+/** The slot of an ID, among the slots the caller sees: `not_found` (`slot`) otherwise. */
+async function slotById(
+  tx: ReadTx,
+  ctx: OpsContext,
+  id: string,
+): Promise<{ readonly id: string; readonly name: string }> {
+  const s = (await visibleSlots(tx, ctx.visibility)).find((x) => x.slot === id);
   if (s === undefined)
     throw new OpsError("not_found", "no such slot", { reason: "slot", param: "slot" });
   return { id: s.slot, name: s.name };

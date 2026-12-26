@@ -85,6 +85,7 @@ import {
   LOCAL_ACTIVITY_WAIT_LIMITS,
   LocalBackupError,
   type LocalBackupOptions,
+  LocalPendingOperations,
   type LocalTenant,
   LocalTenantGate,
   LocalWebSessions,
@@ -549,6 +550,11 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   let viewer: Promise<LocalViewerListener> | undefined;
   let viewerClosed = false;
   const webSessions = new LocalWebSessions();
+  // What the viewer asked for that waits for `saveslot approve` (13-web-viewer/06-reverification).
+  const pendingOperations = new LocalPendingOperations({
+    now,
+    live: (session, at) => webSessions.live(session, at),
+  });
   let lock: DirLockHandle | undefined;
   let probe: NodeJS.Timeout | undefined;
   // The socket and pid files this process made, by device and inode. At its stop it removes them
@@ -776,6 +782,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
               }
             : {}),
           onToolResult,
+          pending: pendingOperations,
           ...(o.exportStallMs !== undefined ? { exportStallMs: o.exportStallMs } : {}),
           warn: (event, fields) => say(event, fields),
         }

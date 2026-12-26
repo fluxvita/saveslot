@@ -9,6 +9,7 @@ export const HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   invalid_argument: 400,
   unauthenticated: 401,
   insufficient_scope: 403,
+  reverification_required: 403,
   unknown_table: 404,
   unknown_field: 404,
   not_found: 404,

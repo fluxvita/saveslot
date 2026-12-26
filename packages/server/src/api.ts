@@ -44,8 +44,11 @@ import {
   type Operation,
   operationAllowed,
   outsideWebSet,
+  type PendingOperations,
   type Principal,
+  type RecordedParams,
   type ResolvedCaller,
+  recordedExport,
   releaseWithResponse,
   requestIdFor,
   resolveScopeNeeded,
@@ -53,10 +56,22 @@ import {
   runOperation,
   type ServedTenant,
   type TenantRateLimiter,
+  type UserId,
   WEB_OPERATIONS,
   waiterOf,
 } from "@fluxvita/saveslot-service";
 import { activityParams, longPoll, waitMsOf } from "./activity-http.ts";
+import {
+  approve,
+  askInWeb,
+  confirmationOf,
+  isPendingKind,
+  rejectAll,
+  rejectOne,
+  SessionEnded,
+  statusOut,
+  waitingOut,
+} from "./confirmations.ts";
 import { header, isJson, readBody, readBodyText, readBytes, send } from "./http-io.ts";
 import { requestUrl } from "./request-host.ts";
 import { memberText } from "./spec-text.ts";
@@ -175,6 +190,12 @@ export interface ApiContext {
    * user in person»). Absent (the local mode): none.
    */
   readonly confirmUrl?: ConfirmUrlOf;
+  /**
+   * The operations web sessions asked for that wait for a person's confirmation
+   * (13-web-viewer/06-reverification): `/v1/confirmations…`, and what `/web` may start. Absent:
+   * neither.
+   */
+  readonly pending?: PendingOperations;
 }
 
 /** One MCP tool call, as the service saw it end. */
@@ -305,6 +326,10 @@ interface Route {
   readonly params?: (parts: readonly string[], query: Obj, body: Obj) => Obj;
   /** `pending`'s detail of this type of item only: another is not found, and not read. */
   readonly onlyType?: string;
+  /** Of `/web` only: `/v1` has no such route. */
+  readonly webOnly?: true;
+  /** The operations waiting for confirmation (./confirmations.ts); a web session has `status`. */
+  readonly confirmations?: "list" | "status" | "approve" | "reject" | "reject_all";
 }
 
 const SEG = "([^/]+)";
@@ -495,6 +520,19 @@ const ROUTES: readonly Route[] = [
     params: ([id], q) => ({ ...q, id }),
   }),
   route("GET", "/v1/export", "export", { operation: "export" }),
+  // A web session asks for an export by POST only (13-web-viewer/06-reverification «Initiating»):
+  // a GET is one another page of the site, or a prefetch, could make with its cookie.
+  route("POST", "/v1/export", "export", { operation: "export", body: true, webOnly: true }),
+  // The operations waiting for a person's confirmation (13-web-viewer/06-reverification).
+  route("GET", "/v1/confirmations", "confirmations", { confirmations: "list" }),
+  route("POST", "/v1/confirmations/reject", "confirmations_reject", {
+    confirmations: "reject_all",
+  }),
+  route("GET", "/v1/confirmations/{}", "confirmation", { confirmations: "status" }),
+  route("POST", "/v1/confirmations/{}/approve", "confirmation_approve", {
+    confirmations: "approve",
+  }),
+  route("POST", "/v1/confirmations/{}/reject", "confirmation_reject", { confirmations: "reject" }),
   // Served when the context has `import` (the local mode, the server mode); not an operation.
   route("POST", "/v1/import", "import"),
   // Artifacts (05-surfaces §14). The catalog before the routes of one Artifact, whose ID part it
@@ -1040,7 +1078,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       const who = caller.principal;
       // A path no route has gets no ID and no record: an ID with no record behind it only wastes
       // a search.
-      const matched = ROUTES.find((x) => x.method === req.method && x.pattern.test(path));
+      const matched = ROUTES.find(
+        (x) => x.method === req.method && (web || x.webOnly !== true) && x.pattern.test(path),
+      );
       if (matched !== undefined) {
         // The `/web` route's own name (13-web-viewer/02-sessions §3 «Call records»).
         recordFor(
@@ -1087,7 +1127,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       }
       let parts: string[] = [];
       const r = ROUTES.find((x) => {
-        if (x.method !== req.method) return false;
+        if (x.method !== req.method || (x.webOnly === true && !web)) return false;
         const m = x.pattern.exec(path);
         if (m === null) return false;
         parts = m.slice(1).map((p) => {
@@ -1111,8 +1151,90 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       // A web session: only the operations of its set, refused before anything else is done for
       // the request, its idempotency record looked up included (02-sessions §3).
       const allowed = viewer?.operations ?? WEB_OPERATIONS;
-      if (web && (r.operation === undefined || !allowed.has(r.operation))) {
+      const pending = ctx.pending;
+      // What a web session may start, to be confirmed elsewhere, or run where that is not needed.
+      const asks =
+        web && pending !== undefined && r.operation !== undefined && isPendingKind(r.operation);
+      if (asks && r.name === "export" && req.method === "GET") {
+        res.setHeader("allow", "POST");
+        finish(sendWebError(req, res, 405, "method_not_allowed", "an export is asked for by POST"));
+        return;
+      }
+      if (
+        web &&
+        !asks &&
+        !(r.confirmations === "status" && pending !== undefined) &&
+        (r.operation === undefined || !allowed.has(r.operation))
+      ) {
         throw outsideWebSet();
+      }
+      if (r.confirmations !== undefined && pending !== undefined) {
+        if (who.kind !== "user") {
+          throw new ContractError("insufficient_scope", "only the user session does this", {
+            required_scope: "user_session",
+          });
+        }
+        if (url.search !== "" || (await readBytes(req)).length > 0) {
+          throw new ContractError("invalid_argument", "it takes no parameters", {
+            reason: "malformed",
+            param: "",
+          });
+        }
+        const user = who.actor;
+        const id = parts[0] ?? "";
+        let effect: CallEffect | undefined;
+        const answer = async () => {
+          switch (r.confirmations) {
+            case "list":
+              return { confirmations: (await pending.waiting(user)).map(waitingOut) };
+            case "status":
+              return statusOut(await confirmationOf(pending, user, id));
+            case "reject":
+              return rejectOne({ pending, warn: ctx.warn, user }, id);
+            case "reject_all":
+              return rejectAll({ pending, warn: ctx.warn, user });
+            default:
+              return approve(
+                { pending, warn: ctx.warn, user, tenant: caller.tenant, use: caller.use },
+                id,
+                async (p, tenant, done) => {
+                  const call = kernelCall({
+                    principal: who,
+                    tenant,
+                    operation: p.kind,
+                    body:
+                      p.kind === "export"
+                        ? recordedExport(p.params as unknown as RecordedParams["export"])
+                        : {},
+                    now: ctx.now(),
+                    windows: ctx.windows,
+                    cursors: ctx.cursors,
+                  });
+                  if (p.kind === "export") {
+                    await streamExport(api, req, res, { ctx, tenant, call, finish, record, done });
+                    return STREAMED;
+                  }
+                  return runOperation({
+                    tenant,
+                    cursors: ctx.cursors,
+                    operation: p.kind,
+                    call,
+                    warn: ctx.warn,
+                    recorded: p.params,
+                    onEffect: (e) => {
+                      effect = e;
+                    },
+                  });
+                },
+              );
+          }
+        };
+        const result = await answer();
+        if (result === STREAMED) return;
+        send(req, res, 200, result);
+        record?.({ ok: true, ...(effect !== undefined ? { effect } : {}) });
+        finish(200);
+        return;
       }
       if (r.name === "import" && ctx.import !== undefined) {
         // Not inside `caller.use`: the import holds the tenant, and waits for every use to end.
@@ -1230,32 +1352,54 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             operation,
             body: params,
             ...(task !== undefined ? { task } : {}),
-            ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+            // Of what a web session asks for it is the recording's (./confirmations.ts).
+            ...(idempotencyKey !== undefined && !asks ? { idempotencyKey } : {}),
             now,
             windows: ctx.windows,
             cursors: ctx.cursors,
           });
-          // The export is written while the tenant is lent: its read runs on the tenant's store.
-          if (operation === "export") {
-            await streamExport(api, req, res, { ctx, tenant, call, finish, record });
-            return STREAMED;
+          for (let again = 2; ; again--) {
+            // Recorded and refused, unless it may be run now (13-web-viewer/06-reverification).
+            const asked = asks && pending !== undefined && isPendingKind(operation);
+            if (asked) {
+              await askInWeb({
+                pending,
+                tenant,
+                operation,
+                call,
+                user: who.actor as UserId,
+                token: webToken as string,
+                key: idempotencyKey,
+              });
+            }
+            try {
+              // The export is written while the tenant is lent: its read runs on the tenant's store.
+              if (operation === "export") {
+                await streamExport(api, req, res, { ctx, tenant, call, finish, record });
+                return STREAMED;
+              }
+              return await runOperation({
+                tenant,
+                cursors: ctx.cursors,
+                operation,
+                call,
+                warn: ctx.warn,
+                ...(extras !== undefined ? { extras } : {}),
+                onEffect: (e) => {
+                  effect = e;
+                },
+                // The web viewer's session, by the credential resolved, not the path (decision record
+                // web-session-reads): its reads are not recorded.
+                ...(webCaller !== undefined ? { web: true as const } : {}),
+                ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+                ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
+              });
+            } catch (e) {
+              // A range that was no wider when judged is by the time it is written: asked again.
+              const wider = e instanceof ContractError && e.code === "insufficient_scope";
+              if (!asked || !wider || again === 0) throw e;
+            }
           }
-          return runOperation({
-            tenant,
-            cursors: ctx.cursors,
-            operation,
-            call,
-            warn: ctx.warn,
-            ...(extras !== undefined ? { extras } : {}),
-            onEffect: (e) => {
-              effect = e;
-            },
-            // The web viewer's session, by the credential resolved, not the path (decision record
-            // web-session-reads): its reads are not recorded.
-            ...(webCaller !== undefined ? { web: true as const } : {}),
-            ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
-            ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
-          });
         });
       };
       const waits = ctx.activityWaits;
@@ -1312,22 +1456,28 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       finish(ok);
     } catch (e) {
       // A long poll's credential no longer good: its 401 as any request's (05-surfaces section 14).
-      if (e instanceof Reauthentication) {
+      const failure =
+        e instanceof Reauthentication
+          ? e.failure
+          : e instanceof SessionEnded
+            ? ({ code: "unauthenticated", reason: "expired" } as const)
+            : undefined;
+      if (failure !== undefined) {
         finish(
           web
             ? sendWebUnauthenticated(
                 req,
                 res,
-                e.failure,
+                failure,
                 ctx.web?.mode === "local" ? undefined : ctx.web,
               )
-            : sendUnauthenticated(req, res, e.failure, ctx.resourceMetadata, ctx.setupUrl),
+            : sendUnauthenticated(req, res, failure, ctx.resourceMetadata, ctx.setupUrl),
         );
         record?.({
           ok: false,
           error: contractError(
             new ContractError("unauthenticated", "the credential is not valid", {
-              reason: e.failure.reason,
+              reason: failure.reason,
             }),
             ctx.warn,
           ),
@@ -1365,10 +1515,13 @@ async function streamExport(
     readonly finish: (status: number) => void;
     /** Its call record: written when the stream ends, whole (`complete`) or cut off. */
     readonly record: ((end: CallEnd) => void) | undefined;
+    /** Told once the answer has begun: an export approved is done from then on. */
+    readonly done?: () => Promise<void>;
   },
 ): Promise<void> {
   let started = false;
-  const gone = () => res.destroyed || res.writableEnded || req.destroyed;
+  // The connection, not the request: a request whose body was read is itself `destroyed`.
+  const gone = () => res.destroyed || res.writableEnded || req.socket.destroyed;
   try {
     await runExport({
       tenant: o.tenant,
@@ -1382,6 +1535,7 @@ async function streamExport(
             "content-type": "application/x-ndjson",
             "cache-control": "no-store",
           });
+          await o.done?.();
         }
         // Written as bytes, never as a string: the response counts what it holds in bytes, but
         // the socket counts a string in characters. With text outside ASCII the response can

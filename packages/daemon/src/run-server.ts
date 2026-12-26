@@ -82,6 +82,7 @@ import {
   ConfigFingerprintNotRecorded,
   Confirmations,
   ContractError,
+  ControlPendingOperations,
   type ControlUpgradeEvent,
   CursorKeys,
   checkAudience,
@@ -1103,6 +1104,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     const ctx: ApiContext = {
       activityWaits,
+      pending: new ControlPendingOperations(db),
       callers: serverCallers({
         control,
         pool,

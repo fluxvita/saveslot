@@ -203,7 +203,11 @@ describe("saveslot server web revoke-all", () => {
       const keyFile = join(keyDir(), "handle-key");
       expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
       const none = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
-      expect(none).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(0, 0)}\n` });
+      expect(none).toMatchObject({
+        code: 0,
+        err: "",
+        out: `${TEXTS.server.webRevoked(0, 0, 0)}\n`,
+      });
       await initWebTables(db.store);
       const user = `u_${"1".repeat(26)}`;
       await db.store.write((tx) =>
@@ -215,7 +219,7 @@ describe("saveslot server web revoke-all", () => {
               ('t2', '${user}', 'l2', 'robin', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
       );
       const r = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
-      expect(r).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(2, 1)}\n` });
+      expect(r).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(2, 1, 0)}\n` });
       const left = await db.store.read(async (tx) => [
         (await tx.query("SELECT count(*)::int AS n FROM web_sessions")).rows[0]?.["n"],
         (await tx.query("SELECT count(*)::int AS n FROM web_codes")).rows[0]?.["n"],

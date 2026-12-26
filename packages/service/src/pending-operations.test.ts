@@ -1,0 +1,342 @@
+// Operations waiting to be confirmed (13-web-viewer/06-reverification «Pending operations»): the
+// same cases on the control database, on either backend, and in the local mode's memory; then what
+// only the control database has: a sign-out, revoke-all and the sweep. Fictional IDs.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TenantStore } from "@fluxvita/saveslot-kernel";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import {
+  initOAuthTables,
+  type OAuthStore,
+  openOAuthStore,
+  voidLoginGrants,
+} from "./oauth-store.ts";
+import {
+  ControlPendingOperations,
+  EXECUTING_SECONDS,
+  LocalPendingOperations,
+  type NewPending,
+  PENDING_ID,
+  PENDING_KEPT_SECONDS,
+  PENDING_LIMIT,
+  PENDING_SECONDS,
+  type PendingOperations,
+} from "./pending-operations.ts";
+import { initControlPlane } from "./server-control-plane.ts";
+import { initWebTables, revokeAllWebSessions } from "./web-sessions.ts";
+
+const T = 120_000;
+const root = mkdtempSync(join(tmpdir(), "saveslot-pending-operations-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const TENANT = `tn_${"6".repeat(26)}` as const;
+const USER = `u_${"7".repeat(26)}` as const;
+const OTHER = `u_${"8".repeat(26)}` as const;
+const FAR = "2099-01-01T00:00:00.000Z";
+
+const asked = (o: Partial<NewPending> = {}): NewPending => ({
+  user: USER,
+  tenant: TENANT,
+  session: "s1",
+  kind: "connections.issue",
+  params: { v: 1, name: "phone", scopes: ["saveslot.read"] },
+  ...o,
+});
+const refused = (why: string) => expect.objectContaining({ name: "PendingRefused", why });
+
+interface Bench {
+  readonly ops: PendingOperations;
+  /** Moves every recorded instant back, as if this many seconds had passed. */
+  readonly pass: (seconds: number) => Promise<void>;
+  /** Ends the web session. */
+  readonly end: (session: string) => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
+let n = 0;
+let db: TenantStore;
+let oauth: OAuthStore;
+async function control(): Promise<Bench> {
+  db = await testBackend().open({ kind: "pglite", dir: join(root, String(n++)) }, { create: true });
+  await initControlPlane(db);
+  await initOAuthTables(db);
+  await initWebTables(db);
+  oauth = await openOAuthStore(db);
+  await db.write(async (tx) => {
+    await tx.query(
+      "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'c1', 'd1', 'active')",
+      [TENANT, USER],
+    );
+    for (const [s, user, login, sid] of [
+      ["s1", USER, "l1", "p1"],
+      ["s2", USER, "l2", "p2"],
+      ["s3", OTHER, "l3", "p3"],
+    ] as const)
+      await tx.query(
+        `INSERT INTO web_sessions (token_hash, user_id, login, login_sid, name, code_hash,
+             established_at, expires_at) VALUES ($1, $2, $3, $4, 'someone', $1, $5, $6)`,
+        [s, user, login, sid, "2026-11-21T08:00:00.000Z", FAR],
+      );
+  });
+  return {
+    ops: new ControlPendingOperations(db),
+    pass: async (seconds) => {
+      await db.write(async (tx) => {
+        const r = await tx.query<{ id: string } & Record<string, string | null>>(
+          "SELECT id, created_at, expires_at, started_at, ended_at FROM pending_operations",
+        );
+        for (const { id, ...at } of r.rows)
+          for (const [column, v] of Object.entries(at))
+            if (v !== null)
+              await tx.query(`UPDATE pending_operations SET ${column} = $1 WHERE id = $2`, [
+                new Date(Date.parse(v as string) - seconds * 1000).toISOString(),
+                id,
+              ]);
+      });
+    },
+    end: async (session) => {
+      const login = session.replace("s", "l");
+      await db.write((tx) => voidLoginGrants(tx, USER, { login }, new Date().toISOString()));
+    },
+    close: () => db.close(),
+  };
+}
+
+async function local(): Promise<Bench> {
+  let now = Date.parse("2026-11-21T08:00:00.000Z");
+  const ended = new Set<string>();
+  return {
+    ops: new LocalPendingOperations({
+      now: () => new Date(now).toISOString(),
+      live: (s) => !ended.has(s) && ["s1", "s2", "s3"].includes(s),
+    }),
+    pass: async (seconds) => {
+      now += seconds * 1000;
+    },
+    end: async (s) => {
+      ended.add(s);
+    },
+    close: async () => {},
+  };
+}
+
+describe.each([
+  ["the control database", control],
+  ["memory", local],
+])("operations waiting to be confirmed, in %s", (_, make) => {
+  let b: Bench;
+  beforeEach(async () => {
+    b = await make();
+  }, T);
+  afterEach(() => b.close());
+
+  it("records what was asked, for ten minutes, and gives it to its user only", async () => {
+    const p = await b.ops.begin(asked());
+    expect(p.id).toMatch(PENDING_ID);
+    expect(p).toMatchObject({
+      user: USER,
+      tenant: TENANT,
+      kind: "connections.issue",
+      params: { v: 1, name: "phone", scopes: ["saveslot.read"] },
+      status: "waiting",
+    });
+    expect(Date.parse(p.expiresAt) - Date.parse(p.createdAt)).toBe(PENDING_SECONDS * 1000);
+    expect(await b.ops.get(USER, p.id)).toEqual(p);
+    expect(await b.ops.waiting(USER)).toEqual([p]);
+    expect(await b.ops.get(OTHER, p.id)).toBeUndefined();
+    expect(await b.ops.waiting(OTHER)).toEqual([]);
+    expect(await b.ops.claim(OTHER, p.id)).toBeUndefined();
+    expect(await b.ops.reject(OTHER, p.id)).toBeUndefined();
+    expect(await b.ops.rejectAll(OTHER)).toEqual([]);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("waiting");
+  });
+
+  it("the hash is of the parameters, whatever order they came in", async () => {
+    const one = await b.ops.begin(asked({ params: { v: 1, a: 1, b: { c: 2, d: 3 } } }));
+    const two = await b.ops.begin(asked({ params: { b: { d: 3, c: 2 }, a: 1, v: 1 } }));
+    const three = await b.ops.begin(asked({ params: { v: 1, a: 1, b: { c: 2, d: 4 } } }));
+    expect(two.paramsHash).toBe(one.paramsHash);
+    expect(three.paramsHash).not.toBe(one.paramsHash);
+  });
+
+  it("is executed by one of two that confirm it at once, and by nobody after", async () => {
+    const p = await b.ops.begin(asked());
+    const got = await Promise.all([b.ops.claim(USER, p.id), b.ops.claim(USER, p.id)]);
+    expect(got.filter((x) => x !== undefined)).toHaveLength(1);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("executing");
+    expect(await b.ops.reject(USER, p.id)).toBeUndefined();
+    expect(await b.ops.settle(p.id, "executed")).toBe(true);
+    expect(await b.ops.settle(p.id, "failed")).toBe(false);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("executed");
+    expect(await b.ops.claim(USER, p.id)).toBeUndefined();
+  });
+
+  it("one released waits again; what is not executing is neither settled nor released", async () => {
+    const p = await b.ops.begin(asked());
+    expect(await b.ops.settle(p.id, "executed")).toBe(false);
+    expect(await b.ops.release(p.id)).toBe(false);
+    await b.ops.claim(USER, p.id);
+    expect(await b.ops.release(p.id)).toBe(true);
+    expect((await b.ops.claim(USER, p.id))?.status).toBe("executing");
+  });
+
+  it("expires after ten minutes, then can be neither executed nor rejected", async () => {
+    const p = await b.ops.begin(asked());
+    await b.pass(PENDING_SECONDS);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("expired");
+    expect(await b.ops.waiting(USER)).toEqual([]);
+    expect(await b.ops.claim(USER, p.id)).toBeUndefined();
+    expect(await b.ops.reject(USER, p.id)).toBeUndefined();
+  });
+
+  it("one left executing counts as failed after five minutes", async () => {
+    const p = await b.ops.begin(asked());
+    await b.ops.claim(USER, p.id);
+    await b.pass(EXECUTING_SECONDS - 5);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("executing");
+    await b.pass(5);
+    expect((await b.ops.get(USER, p.id))?.status).toBe("failed");
+  });
+
+  it("rejects one, or every one waiting", async () => {
+    const [p, q, r] = [
+      await b.ops.begin(asked()),
+      await b.ops.begin(asked({ session: "s2" })),
+      await b.ops.begin(asked()),
+    ];
+    expect((await b.ops.reject(USER, p.id))?.status).toBe("rejected");
+    expect((await b.ops.rejectAll(USER)).map((x) => x.id).sort()).toEqual([q.id, r.id].sort());
+    expect(await b.ops.waiting(USER)).toEqual([]);
+  });
+
+  it(`takes ${PENDING_LIMIT} waiting a user, from every session, and says when the next will do`, async () => {
+    const first = await b.ops.begin(asked());
+    await b.pass(60);
+    for (let i = 1; i < PENDING_LIMIT; i++)
+      await b.ops.begin(asked({ session: i % 2 === 0 ? "s1" : "s2" }));
+    const e = await b.ops.begin(asked()).catch((x: unknown) => x);
+    expect(e).toEqual(refused("limit"));
+    const after = (e as { retryAfter: number }).retryAfter;
+    expect(after).toBeGreaterThan(PENDING_SECONDS - 60 - 30);
+    expect(after).toBeLessThanOrEqual(PENDING_SECONDS - 60);
+    // Another user's own are not counted, and one ended makes room.
+    await b.ops.begin(asked({ user: OTHER, session: "s3" }));
+    await b.ops.reject(USER, first.id);
+    await b.ops.begin(asked());
+  });
+
+  it("the same key while it waits gives the same one; used for something else it is refused", async () => {
+    const key = { key: "k-1", fingerprint: "f-1" };
+    const p = await b.ops.begin(asked({ key }));
+    expect(await b.ops.begin(asked({ key }))).toEqual(p);
+    await expect(b.ops.begin(asked({ key: { key: "k-1", fingerprint: "f-2" } }))).rejects.toEqual(
+      refused("key_reuse"),
+    );
+    // The key is the session's: another's makes its own; no key, one each time.
+    expect((await b.ops.begin(asked({ key, session: "s2" }))).id).not.toBe(p.id);
+    expect((await b.ops.begin(asked())).id).not.toBe((await b.ops.begin(asked())).id);
+    // It has ended: the key makes another, whatever it is for.
+    await b.ops.reject(USER, p.id);
+    const again = await b.ops.begin(asked({ key: { key: "k-1", fingerprint: "f-2" } }));
+    expect(again.id).not.toBe(p.id);
+  });
+
+  it("the key of one that expired makes another", async () => {
+    const key = { key: "k-1", fingerprint: "f-1" };
+    const p = await b.ops.begin(asked({ key }));
+    await b.pass(PENDING_SECONDS);
+    expect((await b.ops.begin(asked({ key }))).id).not.toBe(p.id);
+  });
+
+  it("a session that ends takes what it asked for and still waits, and nothing else", async () => {
+    const mine = await b.ops.begin(asked());
+    const running = await b.ops.begin(asked());
+    await b.ops.claim(USER, running.id);
+    const others = await b.ops.begin(asked({ session: "s2" }));
+    await b.end("s1");
+    expect((await b.ops.get(USER, mine.id))?.status).toBe("voided");
+    expect((await b.ops.get(USER, running.id))?.status).toBe("executing");
+    expect((await b.ops.waiting(USER)).map((x) => x.id)).toEqual([others.id]);
+    expect(await b.ops.claim(USER, mine.id)).toBeUndefined();
+    await expect(b.ops.begin(asked())).rejects.toEqual(refused("session_ended"));
+  });
+});
+
+describe("in the control database only", () => {
+  let b: Bench;
+  beforeEach(async () => {
+    b = await control();
+  }, T);
+  afterEach(() => b.close());
+
+  it("a session of another user, or expired, records nothing", async () => {
+    await expect(b.ops.begin(asked({ session: "s3" }))).rejects.toEqual(refused("session_ended"));
+    await db.write((tx) =>
+      tx.query("UPDATE web_sessions SET expires_at = $1", ["2026-11-21T08:00:00.000Z"]),
+    );
+    await expect(b.ops.begin(asked())).rejects.toEqual(refused("session_ended"));
+  });
+
+  it.each([
+    ["by the platform's session", { sid: "p1" }, ["voided", "waiting"]],
+    ["of every login", { all: true }, ["voided", "voided"]],
+  ] as const)("a sign-out %s voids what it covers", async (_, ended, want) => {
+    const ids = [await b.ops.begin(asked()), await b.ops.begin(asked({ session: "s2" }))];
+    await db.write((tx) => voidLoginGrants(tx, USER, ended, new Date().toISOString()));
+    const now = await Promise.all(ids.map((p) => b.ops.get(USER, p.id)));
+    expect(now.map((p) => p?.status)).toEqual(want);
+  });
+
+  it("a sign-out and a request at once leave nothing waiting", async () => {
+    for (let i = 0; i < 5; i++) {
+      await db.write((tx) =>
+        tx.query(
+          `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at,
+               expires_at) VALUES ($1, $2, $1, 'someone', $1, $3, $4)`,
+          [`r${i}`, USER, "2026-11-21T08:00:00.000Z", FAR],
+        ),
+      );
+      const [made] = await Promise.allSettled([
+        b.ops.begin(asked({ session: `r${i}` })),
+        db.write((tx) => voidLoginGrants(tx, USER, { login: `r${i}` }, new Date().toISOString())),
+      ]);
+      if (made?.status === "rejected") expect(made.reason).toEqual(refused("session_ended"));
+      expect(await b.ops.waiting(USER)).toEqual([]);
+    }
+  });
+
+  it("revoke-all voids every one waiting, with the web tables or without them", async () => {
+    await b.ops.begin(asked());
+    await b.ops.begin(asked({ user: OTHER, session: "s3" }));
+    expect(await revokeAllWebSessions(db)).toEqual({ sessions: 3, codes: 0, pending: 2 });
+    await db.write(async (tx) => {
+      await tx.query("UPDATE pending_operations SET state = 'waiting', ended_at = NULL");
+      await tx.query("DROP TABLE web_sessions");
+      await tx.query("DROP TABLE web_codes");
+      await tx.query("DELETE FROM control_meta WHERE key LIKE 'web\\_%'");
+    });
+    expect(await revokeAllWebSessions(db)).toEqual({ sessions: 0, codes: 0, pending: 2 });
+  });
+
+  it("the sweep keeps one for a day after it ended, or expired", async () => {
+    const [ended, expired] = [await b.ops.begin(asked()), await b.ops.begin(asked())];
+    await b.ops.reject(USER, ended.id);
+    const sweep = () => oauth.sweep(new Date().toISOString());
+    const left = async () =>
+      (await db.read((tx) => tx.query<{ id: string }>("SELECT id FROM pending_operations"))).rows
+        .map((r) => r.id)
+        .sort();
+    await b.pass(PENDING_KEPT_SECONDS - 30);
+    await sweep();
+    expect(await left()).toEqual([ended.id, expired.id].sort());
+    await b.pass(60);
+    await sweep();
+    expect(await left()).toEqual([expired.id]);
+    await b.pass(PENDING_SECONDS);
+    await sweep();
+    expect(await left()).toEqual([]);
+  });
+});

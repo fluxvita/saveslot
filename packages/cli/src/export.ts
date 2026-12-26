@@ -45,7 +45,7 @@ export interface ExportIO {
 /** Runs the export; resolves with the lines for stderr. */
 export async function exportCommand(
   a: ExportRequest,
-  client: () => Promise<Client>,
+  client: () => Promise<Pick<Client, "export">>,
   io: ExportIO,
 ): Promise<Line[]> {
   let afterSeq: number | undefined;

@@ -71,6 +71,9 @@ export const OUTER_ERROR_REASONS = {
   ],
   // Artifact operations (section 10): base_rev is not the current revision's token.
   artifact_outdated: [],
+  // A web session asked for an operation a person confirms outside its front end
+  // (13-web-viewer/06-reverification): recorded, not done.
+  reverification_required: [],
 } as const satisfies Record<string, readonly string[]>;
 
 /** 04-contract-types §9: every error code this version gives, with its reasons. */
@@ -189,7 +192,10 @@ export interface ErrorDetails {
   fields?: Array<{ table: TableName; id: string; name: FieldName }>;
 
   // confirmation_mismatch
-  /** The item's current detail, with the new `item_ver`. */
+  /**
+   * The item's current detail, with the new `item_ver`. Not given where no item is concerned: an
+   * operation confirmed against a policy or a range that has changed since it was asked for.
+   */
   current?: ItemDetail;
 
   // item_closed
@@ -197,7 +203,8 @@ export interface ErrorDetails {
   superseded?: ItemBase["superseded"];
   /**
    * `item_closed` (`expired`), not yet executed; `invalid_argument` (`name_pending_deletion`): when
-   * the grace period of the deletion holding the name ends.
+   * the grace period of the deletion holding the name ends; `reverification_required`: until when
+   * the operation waits to be confirmed.
    */
   expires_at?: Instant;
 
@@ -209,7 +216,10 @@ export interface ErrorDetails {
   preview?:
     | Omit<DeletionPreviewResult, "confirm" | "confirm_expires_at">
     | Omit<SlotDeletionPreviewResult, "confirm" | "confirm_expires_at">;
-  /** The new preview's handle; given exactly when `preview` is. */
+  /**
+   * The new preview's handle; given exactly when `preview` is. `reverification_required`: the
+   * address of the operation's confirmation page, where the deployment has one.
+   */
   confirm?: DeleteConfirm;
   confirm_expires_at?: Instant;
   /** Instead of the three: the error the deletion would be refused with now; no new preview. */
@@ -247,6 +257,10 @@ export interface ErrorDetails {
   // artifact_outdated (section 10)
   current_rev?: number;
   current_rev_token?: string;
+
+  // reverification_required
+  /** The operation recorded, waiting to be confirmed: `cf_…`. */
+  pending?: string;
 
   // import_rejected
   seq?: number;

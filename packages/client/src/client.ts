@@ -58,6 +58,7 @@ import type {
   CatalogTables,
   ChangesParams,
   ChangesResult,
+  ConfirmationStatus,
   ConnectionsIssueParams,
   ConnectionsIssueResult,
   ConnectionsListParams,
@@ -110,6 +111,7 @@ import type {
   SqlResult,
   TimelineParams,
   TimelineResult,
+  WaitingConfirmation,
   WriteResult,
 } from "@fluxvita/saveslot-contract";
 import { CredentialError } from "./credentials.ts";
@@ -359,6 +361,19 @@ export interface Client {
    * cut off is never taken for a whole one.
    */
   export(p?: ExportParams): Promise<ExportStream>;
+  /**
+   * The operations the web viewer asked for that wait for the user (13-web-viewer/06-reverification
+   * «Endpoints»): the user session's only. `approve` answers as the operation itself does; an
+   * export is `approveExport`'s, `after` the position it was asked to start after.
+   */
+  readonly confirmations: {
+    list(): Promise<{ confirmations: WaitingConfirmation[] }>;
+    status(id: string): Promise<ConfirmationStatus>;
+    approve(id: string): Promise<unknown>;
+    approveExport(id: string, after?: number): Promise<ExportStream>;
+    reject(id: string): Promise<ConfirmationStatus>;
+    rejectAll(): Promise<{ rejected: number }>;
+  };
   /**
    * Loads an export into the empty tenant (04-contract «Administrative operations» `import`): `body` is the export's
    * plain bytes, its continuations one after another; streamed as it comes. A `body` that fails on
@@ -709,6 +724,34 @@ export function createClient(o: ClientOptions): Client {
         ),
         typeof rest["after_seq"] === "number" ? rest["after_seq"] : undefined,
       );
+    },
+    confirmations: {
+      list: async () =>
+        get("/v1/confirmations") as Promise<{ confirmations: WaitingConfirmation[] }>,
+      status: async (id) => get(`/v1/confirmations/${seg(id)}`) as Promise<ConfirmationStatus>,
+      approve: async (id) => send({ method: "POST", path: `/v1/confirmations/${seg(id)}/approve` }),
+      approveExport: async (id, after) =>
+        exportStream(
+          await paced(() =>
+            requestStream({
+              ...destination,
+              token,
+              ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
+              method: "POST",
+              path: `/v1/confirmations/${seg(id)}/approve`,
+            }),
+          ),
+          after,
+        ),
+      reject: async (id) =>
+        send({
+          method: "POST",
+          path: `/v1/confirmations/${seg(id)}/reject`,
+        }) as Promise<ConfirmationStatus>,
+      rejectAll: async () =>
+        send({ method: "POST", path: "/v1/confirmations/reject" }) as Promise<{
+          rejected: number;
+        }>,
     },
     import: async (body, p = {}) =>
       requestUpload({

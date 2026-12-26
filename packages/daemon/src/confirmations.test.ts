@@ -1,0 +1,507 @@
+// The operations a web session asks for and a person confirms on the command line, end to end over
+// HTTP in both modes (13-web-viewer/06-reverification): recorded and refused, `/v1/confirmations`,
+// the result given to the approver only. The clock is the real one, as the control database's is.
+// Fictional names.
+
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import {
+  addLocalUser,
+  CursorKeys,
+  initControlPlane,
+  initLocalAccounts,
+  initLocalHome,
+  initOAuthTables,
+  initWebTables,
+  sessionFile,
+  writeUserSession,
+} from "@fluxvita/saveslot-service";
+import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
+import { osFileLock } from "@fluxvita/saveslot-store-pglite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { httpRequest } from "./http-driver.fixture.ts";
+import { runServer } from "./run-server.ts";
+import { runService } from "./service.ts";
+import { testRoot } from "./test-root.fixture.ts";
+
+const T = 120_000;
+const tmp = testRoot("saveslot-confirmations-", T);
+const files = join(tmp.root, "viewer");
+mkdirSync(files, { recursive: true });
+writeFileSync(join(files, "index.html"), "<!doctype html><title>viewer</title>");
+
+// biome-ignore lint/suspicious/noExplicitAny: answers read as JSON
+type Any = any;
+interface Answer {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, unknown>>;
+  readonly text: string;
+  readonly json: Any;
+}
+interface Sent {
+  readonly body?: unknown;
+  readonly key?: string;
+  /** Another credential than the user session's (`/v1`). */
+  readonly token?: string;
+}
+type Call = (method: string, path: string, o?: Sent) => Promise<Answer>;
+interface Deployment {
+  /** A new web session; its calls, and its sign-out. */
+  signIn(): Promise<{ web: Call; signOut(): Promise<void> }>;
+  readonly v1: Call;
+  readonly log: string[];
+}
+
+/** The names of a connection's slots. */
+const namesOf = (c: Any): string[] => c.slots.map((s: Any) => s.slot).sort();
+
+const answer = (r: { status: number; headers: Any; body: string }): Answer => ({
+  status: r.status,
+  headers: r.headers,
+  text: r.body,
+  get json() {
+    return JSON.parse(r.body);
+  },
+});
+const sent = (o: Sent, headers: Record<string, string>) => ({
+  headers: {
+    ...headers,
+    ...(o.body !== undefined ? { "content-type": "application/json" } : {}),
+    ...(o.key !== undefined ? { "idempotency-key": o.key } : {}),
+  },
+  ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
+});
+
+async function local(): Promise<Deployment> {
+  const home = join(tmp.root, "home");
+  const log: string[] = [];
+  await initLocalHome({
+    home,
+    backend: testBackend(),
+    lock: osFileLock,
+    now: new Date().toISOString(),
+  });
+  const session = readFileSync(sessionFile(home), "utf8").trim();
+  const service = await runService({
+    home,
+    version: "t",
+    signals: false,
+    webFiles: files,
+    log: (l) => log.push(l),
+  });
+  tmp.track("the service", { close: () => service.stop() } as never);
+  const v1: Call = async (method, path, o = {}) =>
+    answer(
+      await httpRequest(home, {
+        method,
+        path,
+        ...sent(o, { authorization: `Bearer ${o.token ?? session}` }),
+      }),
+    );
+  return {
+    v1,
+    log,
+    signIn: async () => {
+      const url = new URL((await v1("POST", "/v1/web/open", { body: {} })).json.url);
+      const at = (method: string, path: string, o: Sent, headers: Record<string, string>) =>
+        httpRequest(
+          { host: "127.0.0.1", port: Number(url.port) },
+          { method, path, ...sent(o, { host: url.host, origin: url.origin, ...headers }) },
+        );
+      const code = new URLSearchParams(url.hash.slice(1)).get("code");
+      const { token } = JSON.parse(
+        (await at("POST", "/web/session", { body: { code } }, {})).body,
+      ) as { token: string };
+      const web: Call = async (method, path, o = {}) =>
+        answer(await at(method, path, o, { "x-web-session": token }));
+      return { web, signOut: async () => void (await web("POST", "/web/logout")) };
+    },
+  };
+}
+
+async function server(): Promise<Deployment> {
+  const PUBLIC = "http://127.0.0.1:8080";
+  const VIEWER = "https://view.saveslot.example";
+  const log: string[] = [];
+  const store = tmp.track(
+    "the control database",
+    await testBackend().open({ kind: "pglite", dir: join(tmp.root, "control") }, { create: true }),
+  );
+  const control = await initControlPlane(store);
+  await initOAuthTables(store);
+  const accounts = await initLocalAccounts(store);
+  await initWebTables(store);
+  const backend = {
+    open: async (ref: { cell?: string; database?: string }, opts: unknown) =>
+      tmp.track(
+        `the tenant database ${ref.database}`,
+        await testBackend().open(
+          {
+            kind: "pglite",
+            dir: join(tmp.root, "tenants", ref.cell as string, ref.database as string),
+          },
+          opts as never,
+        ),
+      ),
+  } as never;
+  const { user } = await addLocalUser(accounts, {
+    control,
+    backend,
+    name: "robin",
+    password: "correct horse battery",
+    cell: "main",
+    cells: new Set(["main"]),
+    now: new Date().toISOString(),
+  });
+  const session = await store.write((tx) =>
+    writeUserSession(tx, user, { expiresAt: "2099-01-01T00:00:00.000Z" }),
+  );
+  const keys = join(tmp.root, "keys");
+  mkdirSync(keys, { mode: 0o700 });
+  const handleKeyFile = join(keys, "handle-key");
+  await CursorKeys.createFile(handleKeyFile);
+  const s = tmp.track(
+    "the server",
+    await runServer({
+      config: {
+        control: { cell: { host: "unused", user: "unused" }, database: "unused" },
+        cell: { host: "unused", user: "unused" },
+        cellName: "main",
+        publicUrl: PUBLIC,
+        handleKeyFile,
+        listen: { host: "127.0.0.1", port: 0 },
+        trustedProxies: ["127.0.0.1"],
+        allowedOrigins: [],
+        shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
+        tenants: { maxOpen: 50, idleSeconds: 300 },
+        web: { origin: VIEWER },
+      },
+      version: "0.0.0-test",
+      openControl: async () => ({
+        read: store.read.bind(store),
+        write: store.write.bind(store),
+        close: async () => {},
+        onLost: () => {},
+      }),
+      backend,
+      webFiles: files,
+      log: (l) => log.push(JSON.stringify(l)),
+      warn: (event, fields) => log.push(JSON.stringify({ event, ...fields })),
+    }),
+  );
+  const at = (
+    method: string,
+    path: string,
+    o: Sent,
+    headers: Record<string, string>,
+  ): Promise<{ status: number; headers: Any; body: string }> =>
+    new Promise((resolve, reject) => {
+      const m = sent(o, headers);
+      const req = request({ ...s.address, method, path, headers: m.headers }, (res) => {
+        let body = "";
+        res.setEncoding("utf8").on("data", (c: string) => {
+          body += c;
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      });
+      req.on("error", reject);
+      req.end(m.body);
+    });
+  const host = new URL(VIEWER).host;
+  return {
+    log,
+    v1: async (method, path, o = {}) =>
+      answer(
+        await at(method, path, o, {
+          host: new URL(PUBLIC).host,
+          authorization: `Bearer ${o.token ?? session}`,
+        }),
+      ),
+    signIn: async () => {
+      const cookie = randomBytes(24).toString("base64url");
+      const hash = createHash("sha256").update(cookie).digest("hex");
+      await store.write((tx) =>
+        tx.query(
+          "INSERT INTO web_logins (id, cookie_hash, user_id, expires_at) VALUES ($1, $2, $3, $4)",
+          [`wl_${hash.slice(0, 16)}`, hash, user, "2099-01-01T00:00:00.000Z"],
+        ),
+      );
+      const verifier = randomBytes(32).toString("base64url");
+      const challenge = createHash("sha256").update(verifier).digest("base64url");
+      const sentOn = await at(
+        "GET",
+        `/oauth/web?code_challenge=${challenge}`,
+        {},
+        {
+          host: new URL(PUBLIC).host,
+          cookie: `saveslot_login=${cookie}`,
+        },
+      );
+      const code = decodeURIComponent(new URL(sentOn.headers.location).hash.slice("#code=".length));
+      const r = await at(
+        "POST",
+        "/web/session",
+        { body: { code, code_verifier: verifier } },
+        { host, origin: VIEWER },
+      );
+      const held = {
+        host,
+        origin: VIEWER,
+        cookie: String(r.headers["set-cookie"][0]).split(";")[0] as string,
+        "x-csrf-token": JSON.parse(r.body).session.csrf as string,
+      };
+      const web: Call = async (method, path, o = {}) => answer(await at(method, path, o, held));
+      return { web, signOut: async () => void (await web("POST", "/web/logout")) };
+    },
+  };
+}
+
+beforeAll(() => useScryptForTests({ N: 2 ** 10, r: 8, p: 1 }));
+afterAll(() => useScryptForTests(undefined));
+
+describe.each([
+  ["local mode", local],
+  ["server mode", server],
+])("what a web session asks for and a person confirms, %s", (_, deploy) => {
+  let d: Deployment;
+  let web: Call;
+  let n = 0;
+  const slots: Record<string, string> = {};
+  /** An answer that recorded one: its ID. */
+  const asked = (r: Answer): string => {
+    expect([r.status, r.json.error?.code], r.text).toEqual([403, "reverification_required"]);
+    expect(r.headers["www-authenticate"]).toBeUndefined();
+    expect(Object.keys(r.json.error).sort()).toEqual(["code", "expires_at", "message", "pending"]);
+    return r.json.error.pending;
+  };
+  const refused = (r: Answer) => [r.status, r.json.error?.code, r.json.error?.reason];
+  const approve = (id: string, o?: Sent) => d.v1("POST", `/v1/confirmations/${id}/approve`, o);
+  const status = async (id: string) =>
+    (await web("GET", `/web/confirmations/${id}`)).json.status as string;
+  const waiting = async (): Promise<Any[]> =>
+    (await d.v1("GET", "/v1/confirmations")).json.confirmations;
+  const connection = async (name: string): Promise<Any> =>
+    (await d.v1("GET", "/v1/connections")).json.connections.find((c: Any) => c.name === name);
+  const issued = async (body: Any): Promise<Any> =>
+    (await d.v1("POST", "/v1/connections", { body: { name: `agent ${++n}`, ...body } })).json;
+
+  beforeAll(async () => {
+    d = await deploy();
+    ({ web } = await d.signIn());
+    for (const slot of ["ledger", "health"]) {
+      const r = await d.v1("POST", "/v1/drafts", {
+        body: {
+          document: {
+            slot,
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              {
+                name: "notes",
+                kind: "base",
+                description: "notes",
+                time: { type: "none" },
+                fields: [{ name: "b", type: "text", required: true, description: "the note" }],
+              },
+            ],
+          },
+        },
+      });
+      slots[slot] = r.json.slot_id;
+    }
+  }, T);
+
+  it(
+    "a connection: recorded, not issued; its token given to the approver only, once",
+    async () => {
+      const id = asked(
+        await web("POST", "/web/connections", { body: { name: "phone", slots: ["LEDGER"] } }),
+      );
+      expect(await connection("phone")).toBeUndefined();
+      expect(await waiting()).toEqual([
+        {
+          id,
+          kind: "connections.issue",
+          status: "waiting",
+          created_at: expect.any(String),
+          expires_at: expect.any(String),
+          params: {
+            name: "phone",
+            scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+            slots: [{ id: slots["ledger"], name: "ledger" }],
+          },
+        },
+      ]);
+      const r = await approve(id);
+      expect([r.status, r.json.name, r.json.token.length > 20], r.text).toEqual([
+        200,
+        "phone",
+        true,
+      ]);
+      expect(namesOf(await connection("phone"))).toEqual(["ledger"]);
+      const told = await web("GET", `/web/confirmations/${id}`);
+      expect(told.json).toEqual({
+        id,
+        kind: "connections.issue",
+        status: "executed",
+        expires_at: expect.any(String),
+      });
+      expect(refused(await approve(id))).toEqual([409, "item_closed", "resolved"]);
+      expect(await waiting()).toEqual([]);
+      const lines = d.log.filter((l) => l.includes("confirmation_resolved") && l.includes(id));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/result\W+executed/);
+      expect(d.log.join("\n")).not.toContain(r.json.token);
+      expect(lines[0]).not.toContain("phone");
+    },
+    T,
+  );
+
+  it(
+    "what the operation would refuse is refused at once, nothing recorded",
+    async () => {
+      const c = await issued({ slots: ["ledger"] });
+      expect([
+        refused(await web("POST", "/web/connections", { body: { name: "x", slots: ["nowhere"] } })),
+        refused(await web("POST", "/web/connections", { body: { name: c.name } })),
+        refused(await web("PATCH", `/web/connections/${c.id}`, { body: { slots: ["nowhere"] } })),
+        refused(await web("PUT", "/web/slots/nowhere/policy", { body: { auto_apply: [] } })),
+        refused(await web("POST", "/web/export", { body: { after_seq: -1 } })),
+      ]).toEqual([
+        [404, "not_found", "slot"],
+        [400, "invalid_argument", "duplicate_name"],
+        [404, "not_found", "slot"],
+        [404, "not_found", "slot"],
+        [400, "invalid_argument", "malformed"],
+      ]);
+      expect(await waiting()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a connection's range: narrower and a rename run at once; wider waits, and not once the range changed",
+    async () => {
+      const c = await issued({ slots: ["ledger", "health"] });
+      const patch = (body: Any) => web("PATCH", `/web/connections/${c.id}`, { body });
+      expect((await patch({ name: `renamed ${n}` })).json.name).toBe(`renamed ${n}`);
+      expect(namesOf((await patch({ slots: ["ledger"] })).json)).toEqual(["ledger"]);
+      const wider = asked(await patch({ slots: ["ledger", "health"] }));
+      const all = asked(await patch({ slots: "all" }));
+      expect((await waiting()).map((p) => p.params.from)).toEqual([
+        [{ id: slots["ledger"], name: "ledger" }],
+        [{ id: slots["ledger"], name: "ledger" }],
+      ]);
+      expect(namesOf((await approve(wider)).json)).toEqual(["health", "ledger"]);
+      expect(refused(await approve(all))).toEqual([409, "confirmation_mismatch", "changed"]);
+      expect(await status(all)).toBe("failed");
+      expect(namesOf(await connection(`renamed ${n}`))).toEqual(["health", "ledger"]);
+    },
+    T,
+  );
+
+  it(
+    "a slot's policy: changed as recorded, and not once it is another",
+    async () => {
+      const put = (body: Any) => web("PUT", "/web/slots/ledger/policy", { body });
+      const policy = async () => {
+        const p = (await d.v1("GET", "/v1/slots/ledger/policy")).json;
+        return { auto_apply: p.auto_apply, undo_revoke_others: p.undo_revoke_others };
+      };
+      const before = await policy();
+      const first = asked(await put({ undo_revoke_others: "user_confirms" }));
+      const second = asked(await put({ auto_apply: [] }));
+      expect(await policy()).toEqual(before);
+      expect((await approve(first)).json.undo_revoke_others).toBe("user_confirms");
+      expect(refused(await approve(second))).toEqual([409, "confirmation_mismatch", "changed"]);
+      expect(await policy()).toEqual({ ...before, undo_revoke_others: "user_confirms" });
+    },
+    T,
+  );
+
+  it(
+    "an export: asked for by POST only; the log goes to the approver",
+    async () => {
+      const got = await web("GET", "/web/export");
+      expect([got.status, got.headers["allow"]]).toEqual([405, "POST"]);
+      expect((await d.v1("POST", "/v1/export", { body: {} })).status).toBe(404);
+      const id = asked(await web("POST", "/web/export", { body: {} }));
+      const r = await approve(id);
+      const direct = await d.v1("GET", "/v1/export");
+      expect([r.status, r.headers["content-type"]]).toEqual([200, "application/x-ndjson"]);
+      // All but the manifest, which says when it was made.
+      expect(r.text.split("\n").slice(1)).toEqual(direct.text.split("\n").slice(1));
+      expect(r.text.split("\n").length).toBeGreaterThan(3);
+      expect(await status(id)).toBe("executed");
+    },
+    T,
+  );
+
+  it(
+    "rejected, one or all; a web session rejects and approves nothing, nor does a connection",
+    async () => {
+      const ids: string[] = [];
+      for (const _ of [1, 2, 3]) ids.push(asked(await web("POST", "/web/export", { body: {} })));
+      const [a] = ids as [string];
+      const c = await issued({});
+      for (const path of [`/${a}/approve`, `/${a}/reject`, "/reject"]) {
+        expect(refused(await web("POST", `/web/confirmations${path}`)).slice(0, 2)).toEqual([
+          403,
+          "insufficient_scope",
+        ]);
+        expect(
+          refused(await d.v1("POST", `/v1/confirmations${path}`, { token: c.token })).slice(0, 2),
+        ).toEqual([403, "insufficient_scope"]);
+      }
+      expect((await web("GET", "/web/confirmations")).status).toBe(403);
+      expect((await d.v1("POST", `/v1/confirmations/${a}/reject`)).json.status).toBe("rejected");
+      expect(refused(await approve(a))).toEqual([409, "item_closed", "resolved"]);
+      expect((await d.v1("POST", "/v1/confirmations/reject")).json).toEqual({ rejected: 2 });
+      expect(await waiting()).toEqual([]);
+      for (const id of [`cf_${"0".repeat(16)}`, "nothing"]) {
+        expect(refused(await approve(id))).toEqual([404, "not_found", "item"]);
+      }
+    },
+    T,
+  );
+
+  it(
+    "the same key while it waits gives the same one; another request under it is refused; the tenth is the last",
+    async () => {
+      const ask = (name: string, key?: string) =>
+        web("POST", "/web/connections", {
+          body: { name },
+          ...(key !== undefined ? { key } : {}),
+        });
+      const a = asked(await ask("tablet", "k1"));
+      expect(asked(await ask("tablet", "k1"))).toBe(a);
+      expect(refused(await ask("watch", "k1"))).toEqual([
+        400,
+        "invalid_argument",
+        "idempotency_key_reuse",
+      ]);
+      for (let i = 0; i < 9; i++) asked(await ask("tablet"));
+      const over = await ask("tablet");
+      expect(refused(over)).toEqual([429, "rate_limited", "quota"]);
+      expect(Number(over.headers["retry-after"])).toBeGreaterThan(0);
+      expect((await d.v1("POST", "/v1/confirmations/reject")).json).toEqual({ rejected: 10 });
+    },
+    T,
+  );
+
+  it(
+    "the web session signed out: what it asked for is no longer to be approved",
+    async () => {
+      const other = await d.signIn();
+      const id = asked(await other.web("POST", "/web/export", { body: {} }));
+      await other.signOut();
+      expect(await waiting()).toEqual([]);
+      expect(refused(await approve(id))).toEqual([409, "item_closed", "expired"]);
+      expect(await status(id)).toBe("voided");
+    },
+    T,
+  );
+});

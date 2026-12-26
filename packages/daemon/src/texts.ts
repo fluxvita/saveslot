@@ -611,8 +611,8 @@ export const TEXTS = {
     usage:
       "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete",
     webUsage: "usage: saveslot server web revoke-all",
-    webRevoked: (sessions: number, codes: number) =>
-      `Voided ${sessions} web ${sessions === 1 ? "session" : "sessions"} and ${codes} one-time ${codes === 1 ? "code" : "codes"} of the web viewer`,
+    webRevoked: (sessions: number, codes: number, pending: number) =>
+      `Voided ${sessions} web ${sessions === 1 ? "session" : "sessions"} and ${codes} one-time ${codes === 1 ? "code" : "codes"} of the web viewer, and ${pending} ${pending === 1 ? "operation" : "operations"} waiting for confirmation`,
     userUsage:
       "usage: saveslot server user add <name> [--password-file <path>] | list | disable <name> | enable <name> | passwd <name> [--password-file <path>]; with the external login: disable|enable --subject <account ID> [--issuer <issuer>]",
     userTakesName: (sub: string) => `saveslot server user ${sub} takes one account name`,

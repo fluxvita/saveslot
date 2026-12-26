@@ -1487,6 +1487,9 @@ export class TenantDeletions {
     if (await this.#has(tx, "confirmations")) {
       await tx.query("DELETE FROM confirmations WHERE tenant = $1", [e.id]);
     }
+    if (await this.#has(tx, "pending_operations")) {
+      await tx.query("DELETE FROM pending_operations WHERE tenant = $1", [e.id]);
+    }
   }
 
   /** ④: the directory row, its anchor and the account gone; the deletion's record completed. */

@@ -51,6 +51,7 @@ import {
   type WriteToolName,
   writeToolCall,
 } from "@fluxvita/saveslot-client";
+import { approve } from "./approve.ts";
 import { openWithPlatform } from "./browser.ts";
 import {
   APPLIES,
@@ -228,6 +229,8 @@ const OWN_OPTIONS = {
   "after-seq": { type: "string" },
   "include-pending-deletion": { type: "boolean" },
   encrypt: { type: "boolean" },
+  reject: { type: "boolean" },
+  "reject-all": { type: "boolean" },
   "passphrase-file": { type: "string" },
   force: { type: "boolean" },
   server: { type: "string" },
@@ -1773,6 +1776,32 @@ async function openCommand(
       { json: { opened: false }, lines: [], errLines: [[words(TEXTS.openNotOpened)]], exit: 1 };
 }
 
+/** `saveslot approve [<cf_…>]` (06 §4.4, 13-web-viewer/06-reverification): ./approve.ts. */
+async function approveCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  return approve(
+    {
+      args: o.args,
+      reject: ownFlag(o, "reject"),
+      rejectAll: ownFlag(o, "reject-all"),
+      yes: ownFlag(o, "yes"),
+      out: ownString(o, "output"),
+      encrypt: ownFlag(o, "encrypt"),
+      passphraseFile: ownString(o, "passphrase-file"),
+      force: ownFlag(o, "force"),
+    },
+    client,
+    {
+      ...io,
+      show: (lines) => render(lines, boundaryFor(io.stderrIsTTY, o.tags, env)),
+    },
+  );
+}
+
 /** `saveslot logout` (06 §2, §4.2): ./logout.ts. */
 async function logoutCommand(o: Options): Promise<Output> {
   if (o.args.length > 0) throw new UsageError(TEXTS.logoutArgs);
@@ -2999,6 +3028,17 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     ),
   ],
   [
+    "approve",
+    userOnly(
+      command(
+        ["reject", "reject-all", "yes", "output", "encrypt", "passphrase-file", "force"],
+        approveCommand,
+        undefined,
+        TEXTS.approveBroken,
+      ),
+    ),
+  ],
+  [
     "import",
     userOnly(
       command(["passphrase-file", "yes"], async (o, client, io, env) => {
@@ -3391,6 +3431,8 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "verify",
   "export",
   "import",
+  // What the web viewer asked for, confirmed by the user (13-web-viewer/06-reverification).
+  "approve",
   // The web viewer in the browser, with the user session (13-web-viewer/03-local-access).
   "open",
   "slot templates",
@@ -3423,6 +3465,7 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "deletion cancel",
   "export",
   "import",
+  "approve",
   "artifact delete",
   "snippet",
   "skill install",

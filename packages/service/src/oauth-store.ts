@@ -15,6 +15,7 @@ import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
+import { PENDING_KEPT_SECONDS, PENDING_TABLES } from "./pending-operations.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
 
@@ -40,7 +41,8 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
  * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «Identity provider»). 5 adds
  * `confirmations`, the tokens of the confirmation page for the user in person (02-architecture
  * `confirmations`; 05-surfaces «Confirmation page for the user in person»). 6 records in a console
- * session's grant when the person last signed in (`oauth_grants.auth_time`).
+ * session's grant when the person last signed in (`oauth_grants.auth_time`), and adds
+ * `pending_operations`, the operations waiting to be confirmed (./pending-operations.ts).
  *
  * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
  * database a build of `main` made in between has to be made again.
@@ -99,7 +101,7 @@ const CONFIRMATIONS = [
 ];
 
 /** What format 6 adds, the same where the tables are made and where they upgrade. */
-const LOGIN_INSTANT = "ALTER TABLE oauth_grants ADD COLUMN auth_time text";
+const FORMAT_6 = ["ALTER TABLE oauth_grants ADD COLUMN auth_time text", ...PENDING_TABLES];
 
 const DDL = `
 CREATE TABLE oauth_clients (
@@ -161,7 +163,7 @@ CREATE TABLE web_forms (
   bound_to text NOT NULL,
   expires_at text NOT NULL
 );
-${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, ...CONFIRMATIONS, LOGIN_INSTANT].join(";\n")};`;
+${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, ...CONFIRMATIONS, ...FORMAT_6].join(";\n")};`;
 
 /**
  * The advisory lock taken while the OAuth tables are made or checked: two processes starting at
@@ -184,8 +186,8 @@ const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
  * 4 → 5, one transaction: `confirmations` is made, empty. Nothing else changes, and no row is
  * deleted.
  *
- * 5 → 6, one transaction: `oauth_grants.auth_time`, empty for the grants already there. No row is
- * deleted, and nobody signs in again.
+ * 5 → 6, one transaction: `oauth_grants.auth_time`, empty for the grants already there, and
+ * `pending_operations`, empty. No row is deleted, and nobody signs in again.
  */
 export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -223,7 +225,12 @@ export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
       for (const sql of CONFIRMATIONS) await tx.query(sql);
     },
   },
-  { from: 5, run: LOGIN_INSTANT },
+  {
+    from: 5,
+    run: async (tx) => {
+      for (const sql of FORMAT_6) await tx.query(sql);
+    },
+  },
 ];
 
 /** The OAuth tables as a group of the control database (02-architecture §8). */
@@ -1347,6 +1354,14 @@ export class OAuthStore {
         [credentialsBefore],
       );
       n += Number(r.rows[0]?.n ?? 0);
+      // An operation to be confirmed, a day after it ended (its expiry, when nothing ended it).
+      const p = await tx.query<{ n: number }>(
+        `WITH gone AS (DELETE FROM pending_operations
+             WHERE COALESCE(ended_at, expires_at) <= $1 RETURNING 1)
+           SELECT count(*)::int AS n FROM gone`,
+        [new Date(Date.parse(now) - PENDING_KEPT_SECONDS * 1000).toISOString()],
+      );
+      n += Number(p.rows[0]?.n ?? 0);
       // Nothing is issued from such a grant again: a refresh needs its refresh token, and a code or
       // an assertion makes a grant of its own.
       const g = await tx.query<{ n: number }>(

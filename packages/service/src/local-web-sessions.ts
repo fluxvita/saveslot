@@ -79,6 +79,12 @@ export class LocalWebSessions {
     this.#tokens.delete(hash(token));
   }
 
+  /** Whether the token of this hash is still good (what waits for confirmation keeps the hash). */
+  live(tokenHash: string, now: string): boolean {
+    const t = this.#tokens.get(tokenHash);
+    return t !== undefined && t.expiresAt > now;
+  }
+
   /** The token's session: current, `expired`, or undefined when there is none. */
   tokenState(token: string, now: string): LocalWebToken | "expired" | undefined {
     const t = this.#tokens.get(hash(token));
