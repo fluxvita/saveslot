@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROP_TIME } from "./doc-tests.ts";
@@ -73,6 +76,49 @@ describe("a property's time limit in CI", () => {
   it("no deadline, or one that is no time: none", () => {
     for (const none of [undefined, "", "soon", "12"]) expect(deadlineOf(none)).toBeUndefined();
     expect(deadlineOf("1766700000000")).toBe(1_766_700_000_000);
+  });
+
+  // Vitest itself prints an error once the whole run has ended, which a job stopped at its timeout
+  // never reaches: the cases that are no property go on after the deadline.
+  it("the seed is out as soon as the property fails, with cases still to run", async () => {
+    vi.restoreAllMocks();
+    const root = join(import.meta.dirname, "..");
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-prop-deadline-"));
+    try {
+      symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
+      const setup = JSON.stringify(join(import.meta.dirname, "prop-deadline.ts"));
+      writeFileSync(
+        join(dir, "vitest.config.mjs"),
+        `export default { test: { include: ["*.test.ts"], setupFiles: [${setup}] } };\n`,
+      );
+      writeFileSync(
+        join(dir, "a.test.ts"),
+        `import fc from "fast-check";
+import { it } from "vitest";
+it("holds", () => fc.assert(fc.property(fc.nat(), () => true), { seed: 42 }));
+it("takes a while", async () => {
+  await new Promise((r) => setTimeout(r, 300));
+  console.log("the next case has run");
+});
+`,
+      );
+      const { status, out } = await new Promise<{ status: unknown; out: string }>((done) => {
+        execFile(
+          join(root, "node_modules/.bin/vitest"),
+          ["run", "--root", dir, "--reporter=default", "--silent=false"],
+          { cwd: dir, env: { ...process.env, PROP_DEADLINE: String(Date.now()) } },
+          (e, stdout) => done({ status: e?.code ?? 0, out: stdout }),
+        );
+      });
+      expect(status).toBe(1);
+      const next = out.indexOf("the next case has run");
+      expect(next).toBeGreaterThan(-1);
+      expect(out.slice(0, next)).toMatch(
+        /holds: Property interrupted after 0 tests\n\{ seed: 42 \}/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("comes at least 5 minutes before the job's own timeout", () => {

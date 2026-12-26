@@ -49,7 +49,12 @@ const deadline = deadlineOf(process.env["PROP_DEADLINE"]);
 if (deadline !== undefined) {
   const { default: check } = await import("fast-check");
   // After the file set its own limit; put back after each test, not to be held twice.
-  beforeEach(() => {
+  beforeEach(({ onTestFailed }) => {
+    // Printed as it fails: Vitest prints it when the whole run has ended, which a job stopped at its
+    // timeout meanwhile never reaches.
+    onTestFailed(({ task }) => {
+      for (const e of task.result?.errors ?? []) console.log(`${task.name}: ${e.message}`);
+    });
     const before = check.readConfigureGlobal();
     holdTo(check, deadline);
     return () => check.configureGlobal(before);

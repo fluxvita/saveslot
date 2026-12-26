@@ -75,7 +75,8 @@ export function scriptArgs(script: string): string[] {
  * How long after this script starts the properties of test:prop are to have stopped (ms), so that one
  * that takes too long prints its seed (scripts/prop-deadline.ts). The job has 30 minutes
  * (`check-prop-shard` in ci.yml); of them 6 are left for what comes before (the checkout and the
- * install, usually under 30 s) and after (the tests that are no property, Vitest's end).
+ * install, usually under 30 s) and after. The cases that are no property are not stopped: they go on
+ * after the deadline and can still meet the job's timeout, so a seed is printed as its property fails.
  *
  * The slower shard usually takes 9 to 18 minutes. When it goes past 20, look at how the files are
  * divided and at the longest ones again, before properties are stopped.
