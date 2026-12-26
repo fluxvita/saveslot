@@ -1,4 +1,4 @@
-# saveslot · Web Viewer Visual Specification
+# SaveSlot · Web Viewer Visual Specification
 
 > **Look only.** This document specifies the visual design, typography, tokens, layout, and six-state presentation implemented by `@fluxvita/saveslot-web`. It is not part of the Agent or server contract. Block fields, binding shapes, validation rules, shared data semantics, and Agent writing guidance live in [`docs/spec/12-artifacts/02-blocks.md`](../../docs/spec/12-artifacts/02-blocks.md) and [`docs/spec/12-artifacts/03-evaluation.md`](../../docs/spec/12-artifacts/03-evaluation.md). Security headers and CSP live in [`docs/spec/13-web-viewer/01-origins.md`](../../docs/spec/13-web-viewer/01-origins.md). For the chart library selection and trade-offs, see [`artifact-chart-library.md`](../../docs/zh-CN/process/decisions/artifact-chart-library.md) (Chinese).
 

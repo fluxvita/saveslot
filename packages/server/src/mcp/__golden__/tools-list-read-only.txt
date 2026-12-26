@@ -385,7 +385,7 @@
         },
         "from": {
           "type": "string",
-          "description": "Recorded from (included): when saveslot got it, not a date it mentions. No offset: `slot`'s zone, warned; refused without `slot`."
+          "description": "Recorded from (included): when SaveSlot got it, not a date it mentions. No offset: `slot`'s zone, warned; refused without `slot`."
         },
         "to": {
           "type": "string",

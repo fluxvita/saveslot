@@ -1,4 +1,4 @@
-# saveslot · Web viewer · 01 Origins and packaging
+# SaveSlot · Web viewer · 01 Origins and packaging
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/01-origins.md)
 

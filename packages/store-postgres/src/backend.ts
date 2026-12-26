@@ -417,7 +417,7 @@ export class PostgresBackend implements StorageBackend {
         if (!(await isEmpty(conn))) {
           throw new PostgresStoreError(
             "not_a_store",
-            `the ${where} holds no saveslot storage (no meta table)`,
+            `the ${where} holds no SaveSlot storage (no meta table)`,
           );
         }
         if (opts.create !== true) {
@@ -691,7 +691,7 @@ async function checkFormat(conn: Connection, format: number): Promise<number> {
   if (formatVersion > format) {
     throw new PostgresStoreError(
       "format_too_new",
-      `storage format ${formatVersion} is newer than the supported format ${format}; upgrade saveslot`,
+      `storage format ${formatVersion} is newer than the supported format ${format}; upgrade SaveSlot`,
     );
   }
   return formatVersion;

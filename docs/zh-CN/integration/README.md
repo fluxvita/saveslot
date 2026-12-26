@@ -2,16 +2,16 @@
 
 [English](../../integration/README.md) · 简体中文
 
-saveslot 有两种接入方式，按你要接的东西选：
+SaveSlot 有两种接入方式，按你要接的东西选：
 
 | 你要接的是 | 用哪种 | 看哪一节 |
 |---|---|---|
 | 一个 Agent（Claude Code、Codex 这类支持 MCP 的宿主） | MCP | [一、MCP 接入](#一mcp-接入) |
 | 一个脚本、程序或连接器（定时把外部系统的数据搬进来的程序） | HTTP | [二、程序和连接器接入](#二程序和连接器接入) |
 
-两种方式连的是同一个 saveslot 服务、同一份数据。两种都要用到的内容在后三节：[凭证与权限](#三凭证与权限)、[结果与错误](#四结果与错误)、[数据与升级](#五数据与升级)。
+两种方式连的是同一个 SaveSlot 服务、同一份数据。两种都要用到的内容在后三节：[凭证与权限](#三凭证与权限)、[结果与错误](#四结果与错误)、[数据与升级](#五数据与升级)。
 
-如果是用户请 Coding Agent 协助安装或接入 saveslot，按 [Agent 配置手册](agent-setup.md) 执行。
+如果是用户请 Coding Agent 协助安装或接入 SaveSlot，按 [Agent 配置手册](agent-setup.md) 执行。
 
 ## 这一版有什么、还没有什么
 
@@ -19,7 +19,7 @@ saveslot 有两种接入方式，按你要接的东西选：
 
 **有的**：
 
-- 本机模式：安装、启动、停止；本机上的 MCP（saveslot 的一组工具，见[规格 `05-surfaces.md` 第 1 节](../spec/05-surfaces.md#1-工具与操作的对应)）和 HTTP。
+- 本机模式：安装、启动、停止；本机上的 MCP（SaveSlot 的一组工具，见[规格 `05-surfaces.md` 第 1 节](../spec/05-surfaces.md#1-工具与操作的对应)）和 HTTP。
 - 服务器模式：账户与登录、OAuth 授权、远程 MCP、经网络的 HTTP、自部署。
 - 凭证：每个 Agent、每个程序一个，按权限和 slot 范围签发，可以吊销；签发之后可以改它的 slot 范围。
 - 写入（包括连接器用的按来源键写入）、读取、历史、待处理事项的查看与解决。
@@ -60,7 +60,7 @@ npm install -g @fluxvita/saveslot
 saveslot setup
 ```
 
-按提示选一个模板建第一个 slot，选要接入的宿主，确认一次。完成后宿主的工具列表里会出现 saveslot 的一组工具（`slot_list`、`record_read`、`record_write` 等）。
+按提示选一个模板建第一个 slot，选要接入的宿主，确认一次。完成后宿主的工具列表里会出现 SaveSlot 的一组工具（`slot_list`、`record_read`、`record_write` 等）。
 
 ### 3. 或者分步接入
 
@@ -71,7 +71,7 @@ saveslot slot create ledger --template spending --timezone Asia/Shanghai
 saveslot connect claude-code --name "MacBook · Claude Code"
 ```
 
-`saveslot slot create` 用自带的模板建一个 slot 和它的表；这里的 `spending` 模板建出 `ledger.expenses`（每笔支出一行）。`saveslot connect` 会打印一条宿主自己的添加命令，把它贴进终端执行；或者加 `--apply`，由 saveslot 代为执行。
+`saveslot slot create` 用自带的模板建一个 slot 和它的表；这里的 `spending` 模板建出 `ledger.expenses`（每笔支出一行）。`saveslot connect` 会打印一条宿主自己的添加命令，把它贴进终端执行；或者加 `--apply`，由 SaveSlot 代为执行。
 
 再接一个 Agent，就换个名字再执行一次：
 
@@ -83,7 +83,7 @@ saveslot connect codex --name "MacBook · Codex"
 
 #### 收尾：把提醒文案存入宿主的长期记忆或规则文件
 
-接入不只到配好 MCP 为止：在宿主自己的长期记忆或规则文件里存一段短文案，让 Agent 在每次对话里先调 `slot_list` 看 saveslot，而不依赖宿主是否把服务端的 `instructions` 交给模型。
+接入不只到配好 MCP 为止：在宿主自己的长期记忆或规则文件里存一段短文案，让 Agent 在每次对话里先调 `slot_list` 看 SaveSlot，而不依赖宿主是否把服务端的 `instructions` 交给模型。
 
 `saveslot connect <宿主>`（本机与服务器模式都有）在末尾直接打印发给该宿主 Agent 的接入收尾话术和 `## saveslot` 文案；也可以随时用 `saveslot snippet <宿主> [--lang en|zh-CN]` 单独打印。把它发给宿主里的 Agent：
 
@@ -136,7 +136,7 @@ saveslot connection revoke "MacBook · Claude Code"
 saveslot stop
 ```
 
-再用宿主自己的移除命令去掉 saveslot 的条目（如 `claude mcp remove saveslot --scope user`）。不移除的话，宿主下次启动会重新拉起 saveslot 服务。
+再用宿主自己的移除命令去掉 SaveSlot 的条目（如 `claude mcp remove saveslot --scope user`）。不移除的话，宿主下次启动会重新拉起 SaveSlot 服务。
 
 ### 7. 连服务器模式
 
@@ -282,7 +282,7 @@ saveslot connect claude-code --name "iMac · Claude Code" --scope -schema
 
 **保管令牌**：
 
-- 令牌只显示一次，saveslot 只存它的哈希。丢了就吊销，换一个名字重签。
+- 令牌只显示一次，SaveSlot 只存它的哈希。丢了就吊销，换一个名字重签。
 - 贴进终端的命令会进 shell 历史；宿主的添加命令执行期间，令牌在进程参数里；最后它存在宿主的配置文件里。`saveslot setup` 不在终端上显示令牌。
 - 不要把令牌写进代码、提交记录或日志。本页的例子只用占位符 `<令牌>`。
 
@@ -295,7 +295,7 @@ saveslot connection revoke "账单同步脚本"
 
 吊销立即生效。它只让这个凭证之后的请求被拒，不删除任何数据。
 
-**日志里留下什么**：saveslot 记录每个凭证读过哪些行的哪个版本，不记读到的值；用 `saveslot reads` 查看，只有人的会话能看。
+**日志里留下什么**：SaveSlot 记录每个凭证读过哪些行的哪个版本，不记读到的值；用 `saveslot reads` 查看，只有人的会话能看。
 
 规则：[规格 `04-contract.md` §12](../spec/04-contract.md#12-调用方凭证与-scope)；[讲解第 11 章第 4 节](../guide/11-deployment.md#4-凭证连接实例与权限)。
 
@@ -337,7 +337,7 @@ saveslot connection revoke "账单同步脚本"
 
 **数据在哪**：本机模式的数据都在 `~/.saveslot/` 下。`saveslot init --data-dir <路径>` 可以把数据目录另放。不要放在 iCloud Drive、Dropbox 这类同步盘里。
 
-**导出**：导出的是整条日志，每行一个 JSON 对象，不依赖 saveslot 也能读。
+**导出**：导出的是整条日志，每行一个 JSON 对象，不依赖 SaveSlot 也能读。
 
 ```sh
 saveslot export -o saveslot-export.ndjson
@@ -346,13 +346,13 @@ saveslot export --encrypt -o saveslot-export.ndjson.age
 
 只有人的会话能导出；连接实例的令牌不能。HTTP 的端点是 `GET /v1/export`。
 
-**备份与恢复**：本机模式下 saveslot 自己不做备份，数据目录由系统级备份带上。把存储从备份换回来之后，要先走恢复流程再对外服务。服务器模式有（`saveslot server restore --tenant <id>`）：它把备份之后的吊销与范围变化补回来，把备份之后删掉的内容再删一遍，所以恢复备份不会让删掉的内容重新出现。本机模式还没有（`saveslot start --restored` 不在这一版里）。
+**备份与恢复**：本机模式下 SaveSlot 自己不做备份，数据目录由系统级备份带上。把存储从备份换回来之后，要先走恢复流程再对外服务。服务器模式有（`saveslot server restore --tenant <id>`）：它把备份之后的吊销与范围变化补回来，把备份之后删掉的内容再删一遍，所以恢复备份不会让删掉的内容重新出现。本机模式还没有（`saveslot start --restored` 不在这一版里）。
 
-这一版自己能发现的，是存储被换回了较旧的一份：日志末尾的操作号低于 saveslot 在日志之外记下的最高操作号，或者删除登记里有日志不可能到达的删除。这时本机模式的 `saveslot start` 启动失败（日志落后时原因是 `log_behind_high_water`），这一版没有命令能越过它；服务器模式不再服务这个租户，直到执行 `saveslot server restore --tenant <id>`。那份记录和数据一起被换回去时它发现不了：本机模式的默认布局里两者都在 `~/.saveslot/` 下，整个目录恢复之后服务照常启动，恢复之前读到的 `ver` 和 `cursor` 也不会被认出已经过时。恢复流程的设计见[讲解第 11 章第 6 节](../guide/11-deployment.md#6-导出备份与恢复)；那里说本机模式会自动走恢复流程，这一版还做不到。
+这一版自己能发现的，是存储被换回了较旧的一份：日志末尾的操作号低于 SaveSlot 在日志之外记下的最高操作号，或者删除登记里有日志不可能到达的删除。这时本机模式的 `saveslot start` 启动失败（日志落后时原因是 `log_behind_high_water`），这一版没有命令能越过它；服务器模式不再服务这个租户，直到执行 `saveslot server restore --tenant <id>`。那份记录和数据一起被换回去时它发现不了：本机模式的默认布局里两者都在 `~/.saveslot/` 下，整个目录恢复之后服务照常启动，恢复之前读到的 `ver` 和 `cursor` 也不会被认出已经过时。恢复流程的设计见[讲解第 11 章第 6 节](../guide/11-deployment.md#6-导出备份与恢复)；那里说本机模式会自动走恢复流程，这一版还做不到。
 
 **升级**：新版本能读旧版本的数据。用新版本写过之后换回旧版本，旧版本会拒绝打开。0.1.0 之前开发期的数据不在这个承诺之内，需要重新初始化。
 
-出处：[讲解第 11 章第 6 节](../guide/11-deployment.md#6-导出备份与恢复)；[规格 `06-cli.md` §4](../spec/06-cli.md#4-命令清单)。saveslot 保证什么、不保证什么，见[讲解第 10 章](../guide/10-guarantees.md)。
+出处：[讲解第 11 章第 6 节](../guide/11-deployment.md#6-导出备份与恢复)；[规格 `06-cli.md` §4](../spec/06-cli.md#4-命令清单)。SaveSlot 保证什么、不保证什么，见[讲解第 10 章](../guide/10-guarantees.md)。
 
 ## 人怎么操作
 

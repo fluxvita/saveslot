@@ -10,7 +10,7 @@
 
 ## 支持的版本
 
-saveslot 处在 1.0 之前，安全修复只以最新小版本的新发布给出，升级才能拿到。
+SaveSlot 处在 1.0 之前，安全修复只以最新小版本的新发布给出，升级才能拿到。
 
 | 版本 | 安全修复 |
 | --- | --- |
@@ -22,4 +22,4 @@ saveslot 处在 1.0 之前，安全修复只以最新小版本的新发布给出
 
 ## 范围
 
-saveslot 防什么、不防什么，见 [`docs/zh-CN/spec/02-architecture.md`](../docs/zh-CN/spec/02-architecture.md) 第 10 节的信任边界。例如本机模式下能直接读写数据目录的程序在边界之外，这是写明的行为，不算漏洞。
+SaveSlot 防什么、不防什么，见 [`docs/zh-CN/spec/02-architecture.md`](../docs/zh-CN/spec/02-architecture.md) 第 10 节的信任边界。例如本机模式下能直接读写数据目录的程序在边界之外，这是写明的行为，不算漏洞。

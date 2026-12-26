@@ -1,4 +1,4 @@
-# saveslot · Type definitions of the operation contract
+# SaveSlot · Type definitions of the operation contract
 
 English · [简体中文](../zh-CN/spec/04-contract-types.md)
 

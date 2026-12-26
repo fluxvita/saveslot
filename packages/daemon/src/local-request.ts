@@ -54,8 +54,8 @@ export function localRequest(o: {
       settled = true;
       reject(
         tooLarge
-          ? new LocalAnswerTooLarge("the saveslot service's answer is too large", true)
-          : new LocalUnreachable("the saveslot service could not be reached", connected),
+          ? new LocalAnswerTooLarge("the SaveSlot service's answer is too large", true)
+          : new LocalUnreachable("the SaveSlot service could not be reached", connected),
       );
     };
     const req = request(

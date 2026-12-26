@@ -320,7 +320,7 @@ describe("the configuration of a home", () => {
       [["read_log.flush_seconds", "5s"], "read_log.flush_seconds: must be a whole number"],
       [["read_log.flush_seconds", "05"], "must be a whole number"],
       [["mcp.autostart", "yes"], "mcp.autostart: must be true or false"],
-      [["nope", "1"], "nope is not a key saveslot knows"],
+      [["nope", "1"], "nope is not a key SaveSlot knows"],
       [["mcp.autostart"], "saveslot config set <key> <value>"],
       [["mcp.autostart", "true", "x"], "saveslot config set <key> <value>"],
     ] as const) {

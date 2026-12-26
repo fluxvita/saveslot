@@ -1294,7 +1294,7 @@ function viewOf(table: TableDocument, chosen: readonly string[] | undefined): Vi
       reason:
         unitless.unit === undefined
           ? `the quantity field ${unitless.name} of the table ${table.name} declares no unit`
-          : `the quantity field ${unitless.name} of the table ${table.name} is in ${unitless.unit}, which is not in saveslot's unit vocabulary`,
+          : `the quantity field ${unitless.name} of the table ${table.name} is in ${unitless.unit}, which is not in SaveSlot's unit vocabulary`,
     };
   }
   return { ok: true, fields, time };

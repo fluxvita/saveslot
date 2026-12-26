@@ -68,7 +68,7 @@ describe("saveslot", () => {
   it("status is the daemon's", async () => {
     const r = await saveslot("status");
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^saveslot service: ready/);
+    expect(r.out).toMatch(/^SaveSlot service: ready/);
   });
 
   it("slot list is the CLI's, as the user session: the slot and its table", async () => {

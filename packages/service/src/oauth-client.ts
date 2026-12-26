@@ -48,7 +48,7 @@ export interface OAuthClient {
 /** The built-in client of saveslot's CLI. */
 export const CLI_CLIENT: OAuthClient = {
   id: CLI_CLIENT_ID,
-  name: "saveslot CLI",
+  name: "SaveSlot CLI",
   redirectUris: [],
   builtIn: true,
 };

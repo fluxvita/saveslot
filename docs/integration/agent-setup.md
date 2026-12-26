@@ -1,8 +1,8 @@
-# Setting up saveslot with a coding agent
+# Setting up SaveSlot with a coding agent
 
 English · [简体中文](../zh-CN/integration/agent-setup.md)
 
-This runbook is for coding agents asked by a user to install or connect saveslot. It covers both **SaveSlot Cloud** (hosted server mode) and **Local mode** (embedded PGlite on the user's machine).
+This runbook is for coding agents asked by a user to install or connect SaveSlot. It covers both **SaveSlot Cloud** (hosted server mode) and **Local mode** (embedded PGlite on the user's machine).
 
 Specification: [`../spec/06-cli.md`](../spec/06-cli.md) §2 ("What it does not do"), §3 ("The getting-started flow"), §4 ("The command list"), and §8 ("Security"); deployment overview in [`../guide/11-deployment.md`](../guide/11-deployment.md).
 

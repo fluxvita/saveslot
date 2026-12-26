@@ -209,7 +209,7 @@ export async function withProfileLock<T>(
     if (Date.now() >= until) {
       throw new CredentialError(
         "busy",
-        `another saveslot command is signing in to profile ${profile}; try again`,
+        `another SaveSlot command is signing in to profile ${profile}; try again`,
         lock,
       );
     }

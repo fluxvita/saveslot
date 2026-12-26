@@ -4,9 +4,9 @@ English · [简体中文](../zh-CN/guide/07-time.md)
 
 Chapter 3 introduced two basic ideas: two timelines and three kinds of table. This chapter goes into them, with the focus on state tables: how the value of a thing over a period of time is written and read, and what happens by default to existing records when you write.
 
-**This chapter describes a general mechanism, not an analysis of the budget case.** Anything that "changes over time and for which you need to ask what it was on a given day" falls under the same rules: a budget, a price, a subscription plan, the owner of a project, an address, a weight goal, a medication dose. saveslot does not know, and does not need to know, whether a table holds budgets or addresses. The rules look only at two things declared in the schema: which of the three time types the table is, and which fields it has. The person who writes the schema declares which table uses which type (chapter 9). Once that is declared, how far a write extends by default, what counts as high-impact, and how two simultaneous writers are judged are the same for every state table. The budget is only the example that runs through the chapter. Replace it with "from which day the project owner became someone else" and every rule holds unchanged.
+**This chapter describes a general mechanism, not an analysis of the budget case.** Anything that "changes over time and for which you need to ask what it was on a given day" falls under the same rules: a budget, a price, a subscription plan, the owner of a project, an address, a weight goal, a medication dose. SaveSlot does not know, and does not need to know, whether a table holds budgets or addresses. The rules look only at two things declared in the schema: which of the three time types the table is, and which fields it has. The person who writes the schema declares which table uses which type (chapter 9). Once that is declared, how far a write extends by default, what counts as high-impact, and how two simultaneous writers are judged are the same for every state table. The budget is only the example that runs through the chapter. Replace it with "from which day the project owner became someone else" and every rule holds unchanged.
 
-This design is also not something saveslot invented. Keeping recorded time and valid time apart is a well-established practice in the database field (the bitemporal model, which has a corresponding definition in the SQL:2011 standard). What saveslot adds on top of it is what the agent scenario needs: how far a write extends by default when no end is given, what to do when several agents write at the same time, and how the timeline is recomputed after a deletion. The research and the trade-offs are recorded in [`../research/09-bitemporal.md`](../zh-CN/research/09-bitemporal.md) (Chinese).
+This design is also not something SaveSlot invented. Keeping recorded time and valid time apart is a well-established practice in the database field (the bitemporal model, which has a corresponding definition in the SQL:2011 standard). What SaveSlot adds on top of it is what the agent scenario needs: how far a write extends by default when no end is given, what to do when several agents write at the same time, and how the timeline is recomputed after a deletion. The research and the trade-offs are recorded in [`../research/09-bitemporal.md`](../zh-CN/research/09-bitemporal.md) (Chinese).
 
 This chapter has quite a few new concepts, and they come from shallow to deep. First the simple case of one field and one writer (sections 3 to 5), then several fields (section 6), periods without a value (section 7), correction and restating (sections 8 and 9), and finally two agents writing at the same time (section 13). After the first five sections you can understand most everyday cases. Sections 10 to 12 (revoke and keys, the effect on reads, reading by time) and section 14 ("today" in derivation rules) are each independent; read them when you need them.
 
@@ -16,7 +16,7 @@ The example adds a budget table to that ledger; the rules themselves have nothin
 
 ## 1. Two timelines
 
-- **Recorded time**: when saveslot recorded the fact. Externally it is expressed as the operation number (chapter 3). saveslot maintains it; the agent cannot change it.
+- **Recorded time**: when SaveSlot recorded the fact. Externally it is expressed as the operation number (chapter 3). SaveSlot maintains it; the agent cannot change it.
 - **Valid time**: when the fact happened or took effect in the real world. The agent supplies it when writing.
 
 Most of the time the two are the same moment. They are separate because users add things after the fact: on November 12 the user tells the agent "actually, from November 2 the dining budget dropped to 3000". The recorded time of that sentence is 11-12, and its valid time is 11-02.
@@ -28,7 +28,7 @@ With both, both questions can be answered:
 | Question | Which timeline it uses |
 |---|---|
 | What was the budget on November 5? | Valid time |
-| When the task ran last week, what did saveslot think the budget on November 5 was? | Both |
+| When the task ran last week, what did SaveSlot think the budget on November 5 was? | Both |
 
 ## 2. Three kinds of table
 
@@ -44,7 +44,7 @@ The schema declares a time type for each table.
 
 **State tables are the main subject of this chapter.** Their characteristic is that the same thing has different values at different times, and these values follow one another in sequence.
 
-For every base table, whatever its type, saveslot also maintains the history versions of each row separately, recording from which operation to which operation each version is valid. This is the recorded-time line, and all three kinds of table have it.
+For every base table, whatever its type, SaveSlot also maintains the history versions of each row separately, recording from which operation to which operation each version is valid. This is the recorded-time line, and all three kinds of table have it.
 
 > Changing the time type of a table (for example, turning a timeless table into a state table) is not supported.
 
@@ -72,7 +72,7 @@ The declaration in the schema is:
 
 Three new concepts:
 
-**Entity.** The thing being tracked in a state table. "The dining budget" is one entity, "the transport budget" is another. Each entity has an entity ID generated by saveslot. The unit the agent reads and writes is the entity, not the row.
+**Entity.** The thing being tracked in a state table. "The dining budget" is one entity, "the transport budget" is another. Each entity has an entity ID generated by SaveSlot. The unit the agent reads and writes is the entity, not the row.
 
 **Valid interval.** The span of valid time in which each value is in effect. "The dining budget is 5000 from October 1 and 4000 from November 10" is two segments of the same entity:
 
@@ -81,7 +81,7 @@ Three new concepts:
   |------- 5000 -----------|------- 4000 ------->
 ```
 
-How the intervals are cut, and how each resulting segment is stored, is managed by saveslot and is not exposed. The valid interval is not a field; it is given in separate parameters when writing.
+How the intervals are cut, and how each resulting segment is stored, is managed by SaveSlot and is not exposed. The valid interval is not a field; it is given in separate parameters when writing.
 
 **Natural key `entity_key`.** The schema can declare which fields identify an entity; here it is `category`. This way the agent does not need to know the entity ID. It can say "the budget whose category is dining" and that locates it.
 
@@ -139,7 +139,7 @@ The result of the first row (write number 55), drawn out, is:
 
 ### Why the default is "in effect until the next change"
 
-When the user says "from November 2 the budget is 3000", they have not said until when. saveslot has to pick a default. There are two choices, and the consequences of guessing wrong differ:
+When the user says "from November 2 the budget is 3000", they have not said until when. SaveSlot has to pick a default. There are two choices, and the consequences of guessing wrong differ:
 
 - **Default to the next change**: a wrong guess means "changed too little". The receipt reminds you that nothing was changed from 11-10, and the agent can ask the user.
 - **Default to going on indefinitely**: a wrong guess means "changed too much". The 4000 from 11-10 is quietly covered over, and that is a fact that was already recorded.
@@ -148,7 +148,7 @@ An error of the first kind can be made up for; an error of the second kind is ha
 
 ### What the event records
 
-The user did not give an end; saveslot resolved it to 11-10. These two things are recorded separately in the log:
+The user did not give an end; SaveSlot resolved it to 11-10. These two things are recorded separately in the log:
 
 - **The write header** records the caller's original wording: the start is the given 11-02, and the end is "the next change".
 - **The base writes** record the resolved result: `amount` is 3000 over `[11-02, 11-10)`.
@@ -243,7 +243,7 @@ The specification calls the valid-time moment at which a write with a default en
 
 Stop points are computed per field: the owner changing on 11-10 is a stop point of `owner`, not of `amount`. High-impact is also judged per field.
 
-There is one more related principle: when saveslot makes these judgements, it looks at "the value of each field at each moment", and does not look at how many segments the data is stored as internally. If the same stretch of 5000 is cut into two segments internally, no conclusion of any judgement changes.
+There is one more related principle: when SaveSlot makes these judgements, it looks at "the value of each field at each moment", and does not look at how many segments the data is stored as internally. If the same stretch of 5000 is cut into two segments internally, no conclusion of any judgement changes.
 
 ## 7. Periods without a value
 
@@ -350,7 +350,7 @@ After a whole entity is revoked, the entity and its key are still there. Writing
 
 When a table declares `entity_key`, writing by key means: if the entity exists, it is an ordinary change; if it does not exist, it is created. So the intent is always `update`; using `insert` on such a table reports an error that suggests using `update`.
 
-This has a side effect: one wrongly typed character in a key creates a new entity. If "Q4推广" is written as "q4 推广", saveslot will not decide for you that it is a typo. The remedy is that the receipt of a first creation, besides saying "this is a new entity", gives two hints so that the caller can see at a glance whether it was a mistake:
+This has a side effect: one wrongly typed character in a key creates a new entity. If "Q4推广" is written as "q4 推广", SaveSlot will not decide for you that it is a typo. The remedy is that the receipt of a first creation, besides saying "this is a new entity", gives two hints so that the caller can see at a glance whether it was a mistake:
 
 - **Similarly written keys** (at most 5), each with a reason: the same after folding (differences in case, full-width and half-width, or whitespace), one is the beginning or the end of the other ("Q4推广预算" and "Q4推广"), or they differ by only one or two characters ("marketting" and "marketing"). Revoked entities also take part in the comparison and are marked "revoked": writing by their key fills a value into their blank stretch.
 - **The keys this table already has** (at most 10), with the similar ones first.
@@ -367,7 +367,7 @@ What if a key really was written wrongly: revoke the wrongly written entity, the
 
 ## 11. After a change, are earlier reads affected
 
-Chapters 5 and 6 said that on event tables only a correction and a revoke affect earlier reads. On state tables, saveslot can judge more precisely by itself:
+Chapters 5 and 6 said that on event tables only a correction and a revoke affect earlier reads. On state tables, SaveSlot can judge more precisely by itself:
 
 > **For any write that makes a value change, check: has the stretch of valid time over which the value actually changed been read?** If it was read, and what was read was the version from before the change, it is affected.
 
@@ -381,7 +381,7 @@ Example: after 11-02 to 11-09 is changed to 3000, a read that asked "what is the
 
 The third row is easy to miss. Take a different premise: suppose only write #49 exists (5000 from 10-01 on), and on the evening of November 11 a task read "the budget on December 5" and got 5000; then write #52 changes it to 4000 from 11-10. That read was of a future arrangement, the arrangement changed, and it is affected too.
 
-A retroactive change has two possibilities: it changed long ago and is only known now, or it was decided today and takes effect backwards. saveslot cannot tell the two apart and does not need to: in both cases the value read earlier no longer holds, so the wording is neutral. Only when the agent explicitly marks `correct` does it say "corrected".
+A retroactive change has two possibilities: it changed long ago and is only known now, or it was decided today and takes effect backwards. SaveSlot cannot tell the two apart and does not need to: in both cases the value read earlier no longer holds, so the wording is neutral. Only when the agent explicitly marks `correct` does it say "corrected".
 
 ## 12. Reading by time
 
@@ -390,11 +390,11 @@ A retroactive change has two possibilities: it changed long ago and is only know
 | What is known now and in effect now | Pass nothing. This is the default |
 | The value at one instant of valid time | `valid_at` |
 | Every stretch within a span of valid time | `valid_during` |
-| What saveslot knew at some recorded moment | `as_of` of `history` |
-| What saveslot believed some valid instant was, at some recorded moment | `as_of` of `history` plus `valid_at` |
+| What SaveSlot knew at some recorded moment | `as_of` of `history` |
+| What SaveSlot believed some valid instant was, at some recorded moment | `as_of` of `history` plus `valid_at` |
 | What changed between two recorded moments | `changes` of `history` |
 
-The last three rows are the second of the two opening questions: reproducing "the November 5 budget that the task saw at the time". `as_of` can also be given the ID of a read directly, and saveslot restores the state from that read's recorded moment and the valid time it asked about.
+The last three rows are the second of the two opening questions: reproducing "the November 5 budget that the task saw at the time". `as_of` can also be given the ID of a read directly, and SaveSlot restores the state from that read's recorded moment and the valid time it asked about.
 
 After the main thread has reached write #55, A queries every stretch of the dining budget from October to the end of the year (`valid_during`), and the text it receives is roughly the following. In this version the agent receives English text (the Chinese edition writes it in Chinese):
 
@@ -411,10 +411,10 @@ The stretches of one entity are listed together, and the entity ID and `ver` are
 
 A few notes:
 
-- **When `as_of` is given an operation number S**, what is seen is the state after all operations with a number not greater than S have fully taken effect. A write is several events in the log, but from outside it is a single moment, and a half-written state is never read. A moment can also be given, and saveslot converts it to an operation number.
+- **When `as_of` is given an operation number S**, what is seen is the state after all operations with a number not greater than S have fully taken effect. A write is several events in the log, but from outside it is a single moment, and a half-written state is never read. A moment can also be given, and SaveSlot converts it to an operation number.
 - **The default read also tells you the day the value lasts until.** When only the current stretch is read, the result carries its start and end, and the caller can see that "this value lasts until 11-09".
 - **What `valid_during` returns**: by default, adjacent stretches with the same value are merged into one (internally the stretches may be cut finer to record sources, and without merging, calculations by count or by duration would come out wrong); by default the endpoints of a stretch are not clipped to the queried range. Both defaults can be turned off with parameters. For a stretch that continues indefinitely, the end is empty.
-- **Valid-time queries work everywhere**: `query`, restricted SQL (written as `FOR VALID_TIME AS OF …`, rewritten by saveslot), and `history`. When restricted SQL has no time qualifier, it reads the current stretch.
+- **Valid-time queries work everywhere**: `query`, restricted SQL (written as `FOR VALID_TIME AS OF …`, rewritten by SaveSlot), and `history`. When restricted SQL has no time qualifier, it reads the current stretch.
 - **Recorded-time queries exist only in `history`.** They are for audit and restoration, not for everyday queries. They are not open in restricted SQL.
 - **Event tables have no valid interval.** Passing `valid_at` to one reports an error and suggests filtering by the occurrence-time field instead.
 - **Do not mix dates and instants.** When a table by day receives an instant, it takes the day that contains it in the slot's time zone and says so in the receipt; when a table by instant receives a date, it reports an error and gives the start and end instants of that day. When an event table is filtered by date on a time-zone-aware instant field, "which day" is computed in the slot's time zone.
@@ -422,7 +422,7 @@ A few notes:
 
 ### What a derived value was at some moment in the past
 
-A derived table does not store history separately. Asked "what was the monthly total last Wednesday", saveslot recomputes it with the rule version of that time, on the base data of that time.
+A derived table does not store history separately. Asked "what was the monthly total last Wednesday", SaveSlot recomputes it with the rule version of that time, on the base data of that time.
 
 There is one boundary: if some of the base data of that time was later privacy-deleted, the recomputed value may differ from what was read then. In that case the result carries a mark "the input of that time has been partly deleted" (`partially_deleted`).
 
@@ -471,7 +471,7 @@ If the conflict later disappears because of a privacy deletion (the sentence it 
 
 Rules such as "budget remaining this month" and "average over the last 7 days" depend on "which day today is". They cannot be computed and stored like a monthly total, because the result changes after a day passes.
 
-What saveslot does: functions like `NOW()` are disabled in restricted SQL, and "today" is taken once by the calling entry point and passed in as an explicit parameter. This way "today" has only one value within one call, and replay uses the moment that was recorded.
+What SaveSlot does: functions like `NOW()` are disabled in restricted SQL, and "today" is taken once by the calling entry point and passed in as an explicit parameter. This way "today" has only one value within one call, and replay uses the moment that was recorded.
 
 The same reasoning applies to rules that read the "current value" of a state table (for example "compute the remaining allowance by the current budget"): which stretch counts as "current" changes as time passes, yet no write triggers a recomputation. These rules are also computed at read time and not cached.
 

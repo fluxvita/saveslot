@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository. The human-facing vers
 
 ## What the project is
 
-saveslot is a shared data layer for all of a person's agents: it records things that change over time and keeps the full history from the original evidence to the current state. For more, see [`docs/guide/01-what-is-saveslot.md`](docs/guide/01-what-is-saveslot.md).
+SaveSlot is a shared data layer for all of a person's agents: it records things that change over time and keeps the full history from the original evidence to the current state. For more, see [`docs/guide/01-what-is-saveslot.md`](docs/guide/01-what-is-saveslot.md).
 
 ## Language
 

@@ -2,11 +2,11 @@
 
 [中文](README.zh-CN.md)
 
-The TypeScript SDK for writing saveslot **connectors**.
+The TypeScript SDK for writing SaveSlot **connectors**.
 
-A connector is a program that writes into the user's saveslot as a connection, on their behalf: typically it collects one kind of record from an external system (a mailbox, a fitness service, a bank export) and stores it in a **slot**, where every agent the user works with can read it, with its full history.
+A connector is a program that writes into the user's SaveSlot as a connection, on their behalf: typically it collects one kind of record from an external system (a mailbox, a fitness service, a bank export) and stores it in a **slot**, where every agent the user works with can read it, with its full history.
 
-With this SDK you write only the business side: how to reach the external system, and how one of its records maps to a row. The SDK does everything that touches saveslot: it creates the slot you declare, checks its tables and fields are there, writes your records in batches with idempotency keys, retries when the service is busy, and sets the request headers.
+With this SDK you write only the business side: how to reach the external system, and how one of its records maps to a row. The SDK does everything that touches SaveSlot: it creates the slot you declare, checks its tables and fields are there, writes your records in batches with idempotency keys, retries when the service is busy, and sets the request headers.
 
 This is the TypeScript side only. SDKs for other platforms and languages are developed in a separate repository; they talk to the same service in the same way.
 
@@ -16,7 +16,7 @@ This is the TypeScript side only. SDKs for other platforms and languages are dev
 npm install @fluxvita/saveslot-connector-ts
 ```
 
-It is released on a version line of its own, from 0.1.0, apart from the saveslot packages (the service and the command line). Before 1.0 a minor version may change its interface; a patch version does not. Node.js 24.22.1 or later on the 24 line, or 26.12.1 or later; it uses only the runtime's `fetch`.
+It is released on a version line of its own, from 0.1.0, apart from the SaveSlot packages (the service and the command line). Before 1.0 a minor version may change its interface; a patch version does not. Node.js 24.22.1 or later on the 24 line, or 26.12.1 or later; it uses only the runtime's `fetch`.
 
 **Which connector-core.** 0.2.x works with [`@fluxvita/saveslot-connector-core`](../connector-core/README.md) 0.3.x, which takes `revoke`, keeps `labels`, and adds tables and optional fields to a layout already made. Against the service itself, `revoke` is refused and `labels` are left out (see [`init()`](#init)). Against connector-core 0.1.x or 0.2.x, everything works but adding to a layout already made, which it refuses (`not_in_this_version`). 0.0.1, from before `revoke`, has none of these.
 
@@ -302,7 +302,7 @@ Records of that table are written by their key, and every sync can send the whol
 - The first time a key is written, it adds a row (`created`).
 - Sent again as it was last delivered, it records nothing (`unchanged`): no event, nothing in the slot's history.
 - Sent with a field changed in the source, it updates that field (`updated`).
-- A field the user changed in saveslot since the last delivery is not overwritten: the source's change to it becomes a candidate, an item for the user to decide (counted in `pending`); fields the source did not change are left as the user set them. The record is `updated` when another of its fields took effect, and `awaiting` when none did.
+- A field the user changed in SaveSlot since the last delivery is not overwritten: the source's change to it becomes a candidate, an item for the user to decide (counted in `pending`); fields the source did not change are left as the user set them. The record is `updated` when another of its fields took effect, and `awaiting` when none did.
 - A row the user revoked is not written back (`skipped`), nor a key held by a deletion that can still be undone.
 
 Each record must have a value for every key field and at least one other field, and one call must not hold two records with the same key in one table; `write` checks these before sending anything. Put a field naming the source system in the key (`origin` here) when more than one system writes the table: their IDs can be the same. A record whose key values are not those of any row adds a row: when the source gives a record a new ID, the row of the old one stays.

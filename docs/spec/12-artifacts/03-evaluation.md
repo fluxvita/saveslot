@@ -1,4 +1,4 @@
-# saveslot · Artifacts · 03 Evaluation
+# SaveSlot · Artifacts · 03 Evaluation
 
 English · [简体中文](../../zh-CN/spec/12-artifacts/03-evaluation.md)
 

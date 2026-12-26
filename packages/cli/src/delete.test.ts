@@ -359,7 +359,7 @@ describe("the receipt's states (05 §6 deletion_apply)", () => {
     expect(at).toBeGreaterThan(0);
     expect(lines[at + 1]).toContain("store: logically_deleted since ");
     expect(lines[at + 2]).toContain("backups: retained since ");
-    expect(lines[at + 2]).toContain("not managed by saveslot");
+    expect(lines[at + 2]).toContain("not managed by SaveSlot");
   });
 });
 
@@ -387,7 +387,7 @@ describe("the receipt's text (06 §5.3)", () => {
     ]);
     expect(lines).toContain("These writes were not in effect and took effect:");
     expect(lines).toContain(
-      "Local service: if saveslot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by saveslot",
+      "Local service: if SaveSlot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by SaveSlot",
     );
     expect(lines.at(-1)).toBe(
       "Kept after the deletion: each operation's header (when, which operation); which rows existed; who did what with which intent",
@@ -899,7 +899,7 @@ describe("saveslot delete --source", () => {
     const lines = r.out.split("\n");
     expect(lines.filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual([
       "    store: logically_deleted since 2026-11-10T08:00:00.000Z · next state due 2026-11-11T08:00:00.000Z · at the next start",
-      "    backups: retained since 2026-11-10T08:00:00.000Z · not managed by saveslot",
+      "    backups: retained since 2026-11-10T08:00:00.000Z · not managed by SaveSlot",
       "    residue: retained since 2026-11-10T08:00:00.000Z · missing pg_maintain, wal_recycle",
     ]);
     answers = [[200, detail]];

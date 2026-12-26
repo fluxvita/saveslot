@@ -1,4 +1,4 @@
-# saveslot · Web viewer · 03 Local access
+# SaveSlot · Web viewer · 03 Local access
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/03-local-access.md)
 

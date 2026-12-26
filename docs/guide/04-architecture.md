@@ -2,13 +2,13 @@
 
 English · [简体中文](../zh-CN/guide/04-architecture.md)
 
-The first three chapters covered the data inside saveslot: the log, tables, provenance, items. This chapter covers what the program that holds this data looks like: how many layers it has, what each layer is responsible for, how a call travels from an agent to the log, what an event looks like in storage, and how the process runs.
+The first three chapters covered the data inside SaveSlot: the log, tables, provenance, items. This chapter covers what the program that holds this data looks like: how many layers it has, what each layer is responsible for, how a call travels from an agent to the log, what an event looks like in storage, and how the process runs.
 
 The examples continue with the ledger from chapter 2.
 
 ## 1. Four parts
 
-saveslot is made of four parts, from the inside out:
+SaveSlot is made of four parts, from the inside out:
 
 ```
 Surfaces       HTTP · MCP · command line (CLI)           Later: App, developer SDK
@@ -32,13 +32,13 @@ The terms in the diagram (idempotent waiting, handles, control-plane storage, `o
 | **Operation contract** | A definition independent of the transport: which operations exist, what parameters each takes, what result it returns, what errors it reports | The shape of the parameters and the receipt of the `write` operation |
 | **Surface** | Carries the contract onto some concrete way of connecting | An agent calls `record_write` through MCP; an agent with a shell runs `saveslot record read` in a terminal |
 
-**The core is the first three: kernel + service layer + operation contract.** Surfaces can be added or removed: HTTP, MCP and CLI all implement the same contract and have equal standing, and adding an App or a developer SDK later is just one more surface. The correctness of saveslot does not depend on any one surface existing; all checks are in the kernel and the service layer.
+**The core is the first three: kernel + service layer + operation contract.** Surfaces can be added or removed: HTTP, MCP and CLI all implement the same contract and have equal standing, and adding an App or a developer SDK later is just one more surface. The correctness of SaveSlot does not depend on any one surface existing; all checks are in the kernel and the service layer.
 
 ## 2. Where the line between the kernel and the service layer falls
 
 Whether something belongs in the kernel or in the service layer is decided by a single criterion:
 
-> **If you turned it off, would saveslot's data still be "traceable, explainable and recomputable"? Would the accountability guarantees saveslot states publicly (who did it, who read it, what was confirmed) stop holding?**
+> **If you turned it off, would SaveSlot's data still be "traceable, explainable and recomputable"? Would the accountability guarantees SaveSlot states publicly (who did it, who read it, what was confirmed) stop holding?**
 
 - What would stop holding goes into the kernel and cannot be turned off under any usage.
 - What concerns only "who can do what, how to interact, call experience" is a **policy** of the service layer and can be replaced.
@@ -48,7 +48,7 @@ Two examples:
 - If "every write leaves source data" is turned off, a value can no longer say what it rests on. It is in the kernel.
 - If "how the caller's identity is verified" is done another way (a local token replaced by OAuth), the traceability of the data is not affected. It is in the service layer. The kernel only requires that "every event has a registered principal"; how that principal was authenticated is not the kernel's concern.
 
-This line is drawn for the future developer SDK. When the SDK is embedded in someone else's agent, identity, permissions and the way confirmation is interacted with are all decided by the host application, and the whole service-layer set can be replaced; but not one rule of the kernel may be missing, or it is no longer saveslot.
+This line is drawn for the future developer SDK. When the SDK is embedded in someone else's agent, identity, permissions and the way confirmation is interacted with are all decided by the host application, and the whole service-layer set can be replaced; but not one rule of the kernel may be missing, or it is no longer SaveSlot.
 
 The service layer's policies are: identity authentication, permissions (the first version goes by scope and slot range), the way confirmation is interacted with, the length of the idempotency window, handle signing, rate limiting and quotas, the numeric values of various thresholds, and how results are rendered as text. The full table is in [`../spec/02-architecture.md`](../spec/02-architecture.md) §3 "Service-layer policy".
 
@@ -169,7 +169,7 @@ So a background task is split into three parts:
 |---|---|---|
 | Plan | `maintenance` in the kernel | Given "now", computes which tasks are due |
 | Task body | An **internal operation** in `ops` | The same kind of entry point as an ordinary operation: receives the calling context, opens the transaction, composes the lower-layer modules. The only difference is that the actor is `system`, with a `trigger` saying which background task it is |
-| Scheduler | **Outside the kernel** (in the saveslot service it is in the startup program) | Holds the timer and reads the clock, and calls the internal operation when the time comes |
+| Scheduler | **Outside the kernel** (in the SaveSlot service it is in the startup program) | Holds the timer and reads the clock, and calls the internal operation when the time comes |
 
 The small piece of code that reads the clock is therefore outside the kernel, so that during replay and testing time can be fully controlled.
 
@@ -232,7 +232,7 @@ The "control plane" in step ① is a small store kept separate from tenant data.
 - the contents of registry storage (see section 8): the deletion register, the highest sequence number, the restore count, and the markers "restore in progress" and "import in progress";
 - the signing keys of handles.
 
-In local mode it is a few files in saveslot's configuration directory; in server mode it is a separate PostgreSQL database. The control plane does not enter the tenant's log and is not exported with the tenant.
+In local mode it is a few files in SaveSlot's configuration directory; in server mode it is a separate PostgreSQL database. The control plane does not enter the tenant's log and is not exported with the tenant.
 
 ### The calling context: the real boundary between the kernel and the outside
 
@@ -250,7 +250,7 @@ When the service layer calls `ops`, besides the parameters of the operation itse
 | `now` | The current instant. Taken once by the service layer at the entry point; the kernel itself does not read the clock |
 | `confirmation` | The confirmation record when resolving an item |
 
-This context is read-only and can be serialized as a whole into one piece of data. This design has two purposes: the kernel depends on no "environment", so the same events with the same context always give the same result; and when a host written in another language wants to use saveslot in the future, it can pass the context unchanged across the process boundary to the kernel.
+This context is read-only and can be serialized as a whole into one piece of data. This design has two purposes: the kernel depends on no "environment", so the same events with the same context always give the same result; and when a host written in another language wants to use SaveSlot in the future, it can pass the context unchanged across the process boundary to the kernel.
 
 Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §4 "The calling context of `ops`", §5.
 
@@ -339,7 +339,7 @@ A few notes:
 - **The value as passed and the value as applied are each recorded once, in two different events.** The write head records what the agent said (the original number and unit); the base write records the value as applied after the kernel's conversion and rounding. In this example the two are the same; if the agent had passed another unit of the same kind, they would differ. The literal match compares the original value, because the evidence is written in the original form.
 - **The contribution of a field is recorded by segment; the `0` at the end of the path is the segment index.** On a table like `expenses` a field has only one segment, and the index is always 0. On state tables (chapter 7), a field can get different results by time segment within one write: an earlier segment is only a corroboration and a later segment becomes a candidate; when a write is undone, a field may also have to be restored to several different old values. Each segment has its own status, value and valid interval, so they can be deleted separately. On state tables, the valid interval of a segment is kept in a separate block `span/<field>/<index>`: the endpoints of the interval are often not what this request said itself, but computed by the kernel from other writes (for example "until the next change" stopped at the start of another write). This block records which other writes it used; when those writes are privacy-deleted, this block is cleared with them, otherwise the deleted dates would remain in other people's events (chapter 8).
 - **`status` is the status in effect of this segment.** There are four: `applied` (in effect), `candidate` (a conflict candidate), `awaiting` (high-impact, awaiting confirmation), `corroborated` (the value did not change, only a source was appended). The write in chapter 2 where A became a candidate has `"status": "candidate"` in #39.
-- **A no-op field has no block in the base write.** A field whose value did not change and which points to no evidence does not count as a change of this write (chapter 5): it leaves only its field ID in `ops/0/noop` of the write head, and its value is left nowhere in the log. The reason is in chapter 8: this value was read back from saveslot by the agent and carried along unchanged, so keeping a copy would amount to leaving a copy of deleted content.
+- **A no-op field has no block in the base write.** A field whose value did not change and which points to no evidence does not count as a change of this write (chapter 5): it leaves only its field ID in `ops/0/noop` of the write head, and its value is left nowhere in the log. The reason is in chapter 8: this value was read back from SaveSlot by the agent and carried along unchanged, so keeping a copy would amount to leaving a copy of deleted content.
 - **It does not record "what it was before the change", nor the whole row after the change.** Chapter 2 explained why.
 - **The request key is a data block, not in the event header.** It is computed from the request content, so it counts as content (chapter 3, section 4).
 - **Premises are also recorded in the write head.** This write declares no premises; if it did, each declaration would add a block `ops/<i>/premises/<j>` in the write head, holding only the internal ID of the target row, the field ID and the version seen; it is a metadata block and does not record the value of the premise.
@@ -381,11 +381,11 @@ Specification: [`../spec/09-event-format.md`](../spec/09-event-format.md) (secti
 
 ### One service process
 
-The saveslot service is **one process**; HTTP, MCP and the scheduler of background tasks are all inside it.
+The SaveSlot service is **one process**; HTTP, MCP and the scheduler of background tasks are all inside it.
 
-The kernel is written in TypeScript. TypeScript is JavaScript with type checking; running it needs a JavaScript runtime, and saveslot uses Node (it could also be Bun; the two are the same kind of thing, like the JVM that a Java program needs).
+The kernel is written in TypeScript. TypeScript is JavaScript with type checking; running it needs a JavaScript runtime, and SaveSlot uses Node (it could also be Bun; the two are the same kind of thing, like the JVM that a Java program needs).
 
-Why this technology stack: PGlite, the database used in local mode, can run only inside a JavaScript runtime (see below). This is an implementation choice inside saveslot and has no effect on agents; an agent only connects to this process through MCP or HTTP.
+Why this technology stack: PGlite, the database used in local mode, can run only inside a JavaScript runtime (see below). This is an implementation choice inside SaveSlot and has no effect on agents; an agent only connects to this process through MCP or HTTP.
 
 ### The single writer
 
@@ -398,7 +398,7 @@ In local mode, a tenant's storage is open in only one process at a time, with tw
 
 In server mode, several processes may have one tenant open at once; no ownership is taken and there is no ownership number. Each write transaction first takes the tenant's lock in the database, so writes go one after another whichever process they land on. Each read and write transaction also first checks the storage format: when another version has upgraded it to a format this version does not know, the call is not done, and the caller tries again later.
 
-This is also why, in local mode, all agents must access data through the same saveslot service process: the command line tool and the MCP forwarding program never open the data directory directly, and always connect to that process.
+This is also why, in local mode, all agents must access data through the same SaveSlot service process: the command line tool and the MCP forwarding program never open the data directory directly, and always connect to that process.
 
 This way of taking the lock was settled by the results of the single-writer lock experiment (experiment 8 in chapter 12).
 
@@ -406,21 +406,21 @@ This way of taking the lock was settled by the results of the single-writer lock
 
 The writes of one tenant are lined up in a queue, and one finishes before the next starts. The event sequence number `seq` is assigned inside the transaction, so the order of sequence numbers is the order of commits.
 
-Serial execution sounds slow, but it suits saveslot: a tenant is one person's data, and the write rate is "the speed of a person talking"; and what serial execution buys is that conflict judgement, derived refresh and the `ver` check do not need to handle concurrency, so the rules are simple and the results are deterministic. Different tenants do not affect each other.
+Serial execution sounds slow, but it suits SaveSlot: a tenant is one person's data, and the write rate is "the speed of a person talking"; and what serial execution buys is that conflict judgement, derived refresh and the `ver` check do not need to handle concurrency, so the rules are simple and the results are deterministic. Different tenants do not affect each other.
 
 When a background task needs to write data, it goes through the same queue as foreground writes.
 
 ### The recorded time never goes backward
 
-The event header of each event has a recorded time. It takes the later of "the current time the service layer took at the entry point" and "the recorded time of the previous event". So even if the computer's clock is set back, the time of a new event is never earlier than that of an old event; the order of events is always decided by the sequence number. When the clock is clearly earlier than the end of the log, saveslot gives a warning but does not refuse the write, because it has no way to know which clock is right.
+The event header of each event has a recorded time. It takes the later of "the current time the service layer took at the entry point" and "the recorded time of the previous event". So even if the computer's clock is set back, the time of a new event is never earlier than that of an old event; the order of events is always decided by the sequence number. When the clock is clearly earlier than the end of the log, SaveSlot gives a warning but does not refuse the write, because it has no way to know which clock is right.
 
 ### PGlite lives in a dedicated worker
 
-**PGlite** is PostgreSQL compiled into a form that can be embedded in a JavaScript program: it is not a separate database service, but a library inside the saveslot process, with the data stored in a directory on the local machine. Local mode uses it, so users do not need to install a database themselves.
+**PGlite** is PostgreSQL compiled into a form that can be embedded in a JavaScript program: it is not a separate database service, but a library inside the SaveSlot process, with the data stored in a directory on the local machine. Local mode uses it, so users do not need to install a database themselves.
 
-PGlite has one trait: there is only one connection at a time, and it can do only one thing at a time. So saveslot puts it entirely in a dedicated **worker** (a worker is an independent thread inside the process, with its own memory, communicating with the main thread by messages), and all reads and writes queue through it.
+PGlite has one trait: there is only one connection at a time, and it can do only one thing at a time. So SaveSlot puts it entirely in a dedicated **worker** (a worker is an independent thread inside the process, with its own memory, communicating with the main thread by messages), and all reads and writes queue through it.
 
-This brings a cost to be aware of: **one very slow query blocks the writes of this tenant**, for as long as the query timeout at most. And the timeout can be implemented only by terminating the whole worker, which amounts to crashing and restarting the database once. So saveslot's main line of defense is placed beforehand: the cost is estimated before a write and a write that is too large is rejected directly; derivation rules and read-only SQL reject costly forms at compile time. Termination on timeout is only the last resort, and whether to enable it depends on the experiment results.
+This brings a cost to be aware of: **one very slow query blocks the writes of this tenant**, for as long as the query timeout at most. And the timeout can be implemented only by terminating the whole worker, which amounts to crashing and restarting the database once. So SaveSlot's main line of defense is placed beforehand: the cost is estimated before a write and a write that is too large is rejected directly; derivation rules and read-only SQL reject costly forms at compile time. Termination on timeout is only the last resort, and whether to enable it depends on the experiment results.
 
 Server mode uses native PostgreSQL and does not have this limit, but the first version likewise lets read-only SQL and writes share one connection and run serially.
 
@@ -442,16 +442,16 @@ So in local mode they are lost only when the process really crashes, and only th
 
 > Physical erasure at expiry is provided; the parts of it that are still the design in this version are listed in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. Re-applying deletions after a backup restore is provided in server mode (`saveslot server restore`), a deletion that had been carried out before the restore and that the restored data has not carried out included (its execution is made up, or it is worked out again and carried out). When a confirmation, a withdrawal or an execution to make again falls in a case this version refuses (for instance an item handled after the backup is still open in it, and the deletion would touch it), the restore likewise stops before changing anything ([chapter 13, section 5](13-self-hosting.md#5-backup-and-restore)).
 
-Some things must be done when their time comes, the most typical being the physical erasure 24 hours after a deletion is confirmed. saveslot does not assume the process is always running: **each time storage is opened, the tasks that have already come due are done first**, and only then does it serve requests.
+Some things must be done when their time comes, the most typical being the physical erasure 24 hours after a deletion is confirmed. SaveSlot does not assume the process is always running: **each time storage is opened, the tasks that have already come due are done first**, and only then does it serve requests.
 
 - Server mode: the scheduler actively opens the tenant at the due time in the deletion register and runs the task, without waiting for the user's next visit.
 - Local mode: if the service is running, the task runs on time; if not, it runs first at the next start. The deletion receipt says this honestly.
 
-If a due physical erasure fails (the disk is full, say), saveslot keeps serving as usual and keeps retrying: that content could no longer be read once the deletion was confirmed, and what is postponed is only the step of wiping it from the disk. There is only one case in which it refuses to serve: an old backup was restored and the deletions that must be re-applied are not yet finished. At that point the deleted content can be read.
+If a due physical erasure fails (the disk is full, say), SaveSlot keeps serving as usual and keeps retrying: that content could no longer be read once the deletion was confirmed, and what is postponed is only the step of wiping it from the disk. There is only one case in which it refuses to serve: an old backup was restored and the deletions that must be re-applied are not yet finished. At that point the deleted content can be read.
 
 ### A confirmed write must not be lost
 
-A write for which the receipt says "saved" must still be there after a process crash or a power failure. On Node, PGlite by default does not flush data to disk. saveslot's approach: it turns off PGlite's no-flush option and has its flush requests really carried out by the operating system. Each time the storage is opened it also checks itself: it reads these settings back and confirms that the commit made while opening was flushed through the operating system, and refuses to open otherwise. Whether this meets the bar is confirmed by the durability experiment (experiment 1 in chapter 12); if it does not, the backend of local mode will be replaced by native PostgreSQL packaged together with saveslot.
+A write for which the receipt says "saved" must still be there after a process crash or a power failure. On Node, PGlite by default does not flush data to disk. SaveSlot's approach: it turns off PGlite's no-flush option and has its flush requests really carried out by the operating system. Each time the storage is opened it also checks itself: it reads these settings back and confirms that the commit made while opening was flushed through the operating system, and refuses to open otherwise. Whether this meets the bar is confirmed by the durability experiment (experiment 1 in chapter 12); if it does not, the backend of local mode will be replaced by native PostgreSQL packaged together with SaveSlot.
 
 Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §7.
 
@@ -470,7 +470,7 @@ What you get after opening is only a few actions:
 | Write transaction | Runs serially; local mode checks the token in the owner file at the start and before commit, server mode first takes the tenant's lock and checks the storage format |
 | Read transaction | Read-only |
 | Clean up leftovers | After a physical erasure, clears the places inside the database that may still hold plaintext |
-| Format version | The version number of saveslot's own internal tables |
+| Format version | The version number of SaveSlot's own internal tables |
 | Close | Flushes the read records to disk first |
 
 Two backends meet this requirement:
@@ -496,7 +496,7 @@ Why it is needed: suppose a user deleted a sentence, and later the database brok
 - **The restore count**: how many times this tenant has been restored from a backup.
 - **The "restore in progress" and "import in progress" marks.**
 
-This interface is implemented from outside: the saveslot service implements it with the control plane (in local mode a file in the configuration directory, in server mode a table in the control database); the kernel's own tests implement it with a file. It must be stored separately from the tenant storage and backed up separately. If the two are restored together, the register and the connection state also go back to the past, and the kernel can neither make up for it nor detect it; this is a boundary that is stated explicitly.
+This interface is implemented from outside: the SaveSlot service implements it with the control plane (in local mode a file in the configuration directory, in server mode a table in the control database); the kernel's own tests implement it with a file. It must be stored separately from the tenant storage and backed up separately. If the two are restored together, the register and the connection state also go back to the past, and the kernel can neither make up for it nor detect it; this is a boundary that is stated explicitly.
 
 How it is used to guarantee that "what was deleted does not come back" is in chapter 8.
 
@@ -512,7 +512,7 @@ Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8.
 
 ## Summary
 
-- The core of saveslot is the kernel, the service layer and the operation contract; the surfaces are generated from the contract and can be added or removed.
+- The core of SaveSlot is the kernel, the service layer and the operation contract; the surfaces are generated from the contract and can be added or removed.
 - Whether something goes into the kernel or the service layer depends on "if it is switched off, is the data still traceable, explainable and recomputable".
 - The kernel invariants K1–K14 are rules that cannot be switched off under any usage; judgement rules carry a version, which is recorded in the events.
 - The kernel modules are arranged in layers and depend only on lower layers; the module that generates events does not change tables; there is only one implementation of judgement; the transaction is opened by `ops`; the outside can come in only through `ops`, and background tasks are no exception.

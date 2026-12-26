@@ -370,8 +370,8 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const lines = instructionsFor(listed, TWO, { scoped }).split("\n");
         const at = `${label} scoped=${String(scoped)}`;
         // What the line is, not only where it sits, so an inserted or reordered line fails.
-        expect(lines[0], at).toMatch(/^saveslot is this user's long-term record, shared by all/);
-        expect(lines[0], at).toContain("check saveslot first");
+        expect(lines[0], at).toMatch(/^SaveSlot is this user's long-term record, shared by all/);
+        expect(lines[0], at).toContain("check SaveSlot first");
         expect(lines[1], at).toMatch(/^Terms: /);
         expect(Array.from(lines[0] ?? "").length, at).toBeLessThanOrEqual(512);
         expect((lines[0] ?? "").length, at).toBeLessThanOrEqual(512);
@@ -379,10 +379,10 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     }
   });
 
-  it("every credential is told to use saveslot in a shared conversation only when asked, and one that can write to say what it recorded (05 §9)", () => {
+  it("every credential is told to use SaveSlot in a shared conversation only when asked, and one that can write to say what it recorded (05 §9)", () => {
     // Only the host knows who can read the replies, so the rule goes to every credential.
     const shared =
-      "R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use saveslot only when the user asks there";
+      "R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use SaveSlot only when the user asks there";
     const said = "End the reply with what you recorded, so they can change or undo it.";
     for (const { label, listed } of scopeCombinations()) {
       if (!listed.has("slot_list")) continue;

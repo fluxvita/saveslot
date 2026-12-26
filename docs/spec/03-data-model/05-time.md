@@ -1,4 +1,4 @@
-# saveslot · Data-layer mechanisms · 05 Time
+# SaveSlot · Data-layer mechanisms · 05 Time
 
 English · [简体中文](../../zh-CN/spec/03-data-model/05-time.md)
 
@@ -6,7 +6,7 @@ English · [简体中文](../../zh-CN/spec/03-data-model/05-time.md)
 
 ## Time: recorded time and valid time
 
-**Two timelines**: recorded time (when saveslot wrote it down; maintained by the system, with no business meaning; reading as of a moment uses it) and valid time (when it happened or took effect in reality).
+**Two timelines**: recorded time (when SaveSlot wrote it down; maintained by the system, with no business meaning; reading as of a moment uses it) and valid time (when it happened or took effect in reality).
 In most cases the two are the same moment; they diverge only when the user fills something in afterward.
 
 Externally, recorded time is expressed as the **operation number** (see "Numbering"): a write, a resolution and a deletion confirmation each take one operation number, and all the events within one operation are, externally, the same recorded moment.
@@ -21,7 +21,7 @@ The schema declares a time type for each table. Every base table is paired with 
 | Event | Runs, expenses, meetings | The moment of occurrence is an ordinary column (with a time zone, so that "which day" can be recomputed); a backdated change is an ordinary update |
 | State | Budgets, goals, project status | One row = the value of one entity over one valid interval (`tstzrange` / `daterange`); `PRIMARY KEY (entity_id, valid WITHOUT OVERLAPS)` (PostgreSQL 18) |
 
-- PostgreSQL 18 has the `WITHOUT OVERLAPS` constraint, but the syntax for "rewriting one stretch of time" (`FOR PORTION OF`) was withdrawn in 19 Beta: **the row-splitting logic is implemented by saveslot**.
+- PostgreSQL 18 has the `WITHOUT OVERLAPS` constraint, but the syntax for "rewriting one stretch of time" (`FOR PORTION OF`) was withdrawn in 19 Beta: **the row-splitting logic is implemented by SaveSlot**.
 - The storage layer does not automatically merge adjacent segments with the same value (to keep each segment's provenance); the query layer merges them by default (see "Queries").
 - **Intervals are always closed on the left and open on the right, `[start, end)`**: the end day (or end moment) is not included. A receipt writes the range in plain language with its endpoint included ("11-02 to 11-19 (inclusive)").
 - The granularity `granularity` of a state table is `date` (a calendar day in the slot's time zone) or `instant` (a moment).
@@ -58,7 +58,7 @@ A physical boundary between adjacent segments with the same value is not a stop 
 - **Both the original arguments and the resolution result are recorded, separately**:
   - **The original arguments are recorded in the logical write header**, as the caller wrote them: the start is "the given value" or "now", and the end is "the given value", `open` or `next_change`; the default interval of a correction is recorded as `corrected_span` for both start and end.
   - **The resolution result is recorded in the base write**, per field and per item: `[start, end)`, all concrete values, with no "not passed". The interval is part of this contribution and is deleted together with this item's value. It is stored apart from the value, and records the other contributions that were used in resolving it: when those contributions are privacy-deleted or restated, the interval is cleared on its own and given again by the deletion event (see "Deletion · Content derived from other contributions").
-  - Replay follows the resolution result and does not resolve again; in a deletion replay, `next_change` and `corrected_span` are always resolved again from the original arguments (saveslot's mechanical judgements are recomputed on the state after deletion, see "Deletion · Replay rules"). The interval re-resolved is recorded in that deletion event; **the interval of a contribution is the one in the latest event in the log that gave it**, and the later `undo` and the conflict criteria all go by it.
+  - Replay follows the resolution result and does not resolve again; in a deletion replay, `next_change` and `corrected_span` are always resolved again from the original arguments (SaveSlot's mechanical judgements are recomputed on the state after deletion, see "Deletion · Replay rules"). The interval re-resolved is recorded in that deletion event; **the interval of a contribution is the one in the latest event in the log that gave it**, and the later `undo` and the conflict criteria all go by it.
 - **The logical write header also records the moments used for judgement**: `now` taken at the entry point, and `today` derived from it in the slot's time zone at that time. "Whether it is retroactive" (the start is earlier than now) is derived by comparing them with the resolution result. Replay and deletion replay both use the recorded values and read neither the clock nor the current time zone.
 
 **Principle: by default, do not break any known fact; overwriting an existing fact requires explicit arguments; every write states its effect in the receipt.**
@@ -209,7 +209,7 @@ The final state of each row is the same under both orders: the first row is 5000
 
 - The "add" intent is used only for tables with no `entity_key` (on a state table each add creates one entity); used on a table that declares `entity_key` it reports `invalid_argument`, with a hint to use the change intent and write by key. Writing by `entity_id` when the entity does not exist reports not found.
 - **A key field cannot be changed**: the key does not change with valid time, and key uniqueness is uniqueness over all time. When a key field appears in a write with a value different from the entity's key, it reports `invalid_argument` (`key_field_changed`), regardless of intent and regardless of whether an interval is carried. When locating by key, key values are compared by the same-value criteria (see "Field types, same value and units").
-- **A key several entities hold** comes only from cancelling a deletion, by the user or put back by a restore, after the key it had taken away was written again in the grace period ("Deletion · Cancelling a deletion and the grace period"). The key then locates the only one of them with a value (at any point in time); when none has one, the one with the latest version (a cancellation gives the entities it brings back one too, so this need not be the one written last); when two or more have one, none: the request is refused with `invalid_argument` (`entity_key_shared`, with those entities), and the caller names one by its ID. saveslot neither merges them nor chooses: which value is right is the user's to say, and revoking the others by their IDs makes the key locate again. A write, a revoke, an `undo`, a premise and `history` by the key follow this one rule; in a request, whether an entity has a value counts what the earlier ops did.
+- **A key several entities hold** comes only from cancelling a deletion, by the user or put back by a restore, after the key it had taken away was written again in the grace period ("Deletion · Cancelling a deletion and the grace period"). The key then locates the only one of them with a value (at any point in time); when none has one, the one with the latest version (a cancellation gives the entities it brings back one too, so this need not be the one written last); when two or more have one, none: the request is refused with `invalid_argument` (`entity_key_shared`, with those entities), and the caller names one by its ID. SaveSlot neither merges them nor chooses: which value is right is the user's to say, and revoking the others by their IDs makes the key locate again. A write, a revoke, an `undo`, a premise and `history` by the key follow this one rule; in a request, whether an entity has a value counts what the earlier ops did.
 - **Writing one character wrong creates a new entity** ("q4 promo" vs "Q4 promo budget"): in addition to "new entity", the receipt of a first creation gives two hints, so the caller can see at a glance whether the key was mistyped:
   - `similar_keys`: existing keys in this table whose spelling is close to the new key, at most 5, each with the reason for being close (`fold`: the same after folding; `affix`: one is the beginning or end of the other; `edit`: the edit distance is within the threshold). For the criteria, the comparison scope and the ordering, see "Similar keys". The comparison scope includes revoked entities (after a revoke the entity and its key are still there), and such a key is marked `revoked`: writing by that key fills its interval without a value (see "Revoking on state tables" above) and does not change an entity that is still in effect.
   - `existing_keys`: the entity keys that already exist in this table, at most 10; close keys come first, and the rest are ordered by most recent write.
@@ -227,8 +227,8 @@ On state tables, **any write that makes a value change** runs the impact query. 
 | Case | Who judges | Reason code | Wording for the reader |
 |---|---|---|---|
 | The intent is a correction | **The agent marks it explicitly** | `correct` | The value you read has been corrected |
-| The part of the change interval earlier than "now" (changed long ago but known late, or decided today and taking effect backward) | saveslot, by the recorded `now` | `retroactive` | The value you read at that valid time was later changed retroactively |
-| The part of the change interval not earlier than "now" | saveslot, by the recorded `now` | `plan_changed` | A future plan you read has changed |
+| The part of the change interval earlier than "now" (changed long ago but known late, or decided today and taking effect backward) | SaveSlot, by the recorded `now` | `retroactive` | The value you read at that valid time was later changed retroactively |
+| The part of the change interval not earlier than "now" | SaveSlot, by the recorded `now` | `plan_changed` | A future plan you read has changed |
 
 - A read that passes no time is recorded as the entry instant (for `date` granularity, as that day), so "read today's value earlier today" naturally hits.
 - Event tables have no valid interval: only a correction and a revoke trigger it.
@@ -240,11 +240,11 @@ On state tables, **any write that makes a value change** runs the impact query. 
 | What is known now, what is in effect now (default) | Not passed |
 | What it was at valid time T | `valid_at: T` (state: the interval contains T; for event tables use a time window instead) |
 | History over a stretch of valid time | `valid_during: [a, b)` |
-| What saveslot knew at that time | `as_of: operation number or moment` of `history` (reads the version table); only in `history`, the query interface does not provide it |
+| What SaveSlot knew at that time | `as_of: operation number or moment` of `history` (reads the version table); only in `history`, the query interface does not provide it |
 | Both axes given | `as_of` of `history` + `valid_at`: reproduces "the 11-05 budget that task saw at the time" |
 | What changed between two recorded moments | `changes` of `history` (`since` excluded, `until` included) |
 
-In restricted SQL, valid time can use `FOR VALID_TIME AS OF / FROM … TO …`, getting "today" uses `saveslot_today()` and getting the entry instant uses `saveslot_now()` (see L1 of "Derivation rules") (saveslot's own syntax, resembling the `FOR SYSTEM_TIME` of system-versioned tables in the SQL standard), and saveslot rewrites it into predicates without depending on native PostgreSQL support. Recorded time is not opened in SQL: a `FOR SYSTEM_TIME` that appears reports `sql_rejected`; use `history` instead (the contract, "Time parameters").
+In restricted SQL, valid time can use `FOR VALID_TIME AS OF / FROM … TO …`, getting "today" uses `saveslot_today()` and getting the entry instant uses `saveslot_now()` (see L1 of "Derivation rules") (SaveSlot's own syntax, resembling the `FOR SYSTEM_TIME` of system-versioned tables in the SQL standard), and SaveSlot rewrites it into predicates without depending on native PostgreSQL support. Recorded time is not opened in SQL: a `FOR SYSTEM_TIME` that appears reports `sql_rejected`; use `history` instead (the contract, "Time parameters").
 
 **The recorded-time side**
 

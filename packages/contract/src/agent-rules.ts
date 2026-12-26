@@ -406,13 +406,13 @@ export const AGENT_RULES = {
     {
       id: "R1",
       model: [
-        "R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use saveslot only when the user asks there, and give only what they asked; do not look up their records for others, bring them up, or record what they mention in passing.",
+        "R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use SaveSlot only when the user asks there, and give only what they asked; do not look up their records for others, bring them up, or record what they mention in passing.",
       ],
       user: [
-        "R1. Where others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use saveslot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
+        "R1. Where others can read your replies too (a group chat, a channel, a meeting, a shared document or screen), use SaveSlot only when I ask for it there, and give only what I asked; do not look up my records for anyone else, bring them up, or record what I mention in passing.",
       ],
       userZh: [
-        "R1. 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 saveslot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
+        "R1. 除了我还有别人能看到你的回复时（群聊、频道、会议、共享的文档或屏幕），只在我当场要求时才用 SaveSlot，只给我问到的；别人问起我的记录不去查，不主动提起，也不记下我顺口说的事。",
       ],
     },
     {
@@ -482,7 +482,7 @@ export const AGENT_RULES = {
         {
           text: [
             "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask); plan it from a fitting guide (",
-            ref("skill_read", "saveslot's guides to starting a new kind of record"),
+            ref("skill_read", "SaveSlot's guides to starting a new kind of record"),
             "), then say its tables, fields, units; prefer a fitting slot.",
           ],
           needs: "slot_create",
@@ -512,7 +512,7 @@ export const AGENT_RULES = {
         {
           text: [
             "Create a slot when I ask for one, or to keep records of something no slot of mine fits, not when I only mention it, ask about it or suppose it (when unsure, ask me); before you draft one, even to show me a plan, look for a fitting one among ",
-            ref("skill_read", "saveslot's guides to starting a new kind of record"),
+            ref("skill_read", "SaveSlot's guides to starting a new kind of record"),
             " and follow it; then tell me its tables, fields and units, so I can ask for changes; use a slot I have when one fits.",
           ],
           needs: "slot_create",

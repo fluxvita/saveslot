@@ -1,4 +1,4 @@
-# saveslot · Data-layer mechanisms · 10 Field types, same value and units
+# SaveSlot · Data-layer mechanisms · 10 Field types, same value and units
 
 English · [简体中文](../../zh-CN/spec/03-data-model/10-types-and-units.md)
 
@@ -158,7 +158,7 @@ Each `quantity` and `decimal` field has a precision, written into the compiled d
 - **The UCUM spelling of the imperial codes**: `in` = `[in_i]`, `ft` = `[ft_i]`, `yd` = `[yd_i]`, `mi` = `[mi_i]`, `oz` = `[oz_av]`, `lb` = `[lb_av]`, `floz` = `[foz_us]`, `degF` = `[degF]`, `mi/h` = `[mi_i]/h`. `ug` is the same as the ASCII spelling of UCUM (the prefix "micro" is written `u`). Codes contain no whitespace: `floz` is `fl oz` with the space removed.
 - **The origin of the factors**: the international yard = 0.9144 m and the international pound = 0.45359237 kg are the values agreed internationally in 1959; the foot, inch, mile and ounce are derived from them by integer ratios (1 mi = 5280 ft, 1 lb = 16 oz); `cal` takes the thermochemical calorie, exactly 4.184 J. The US gallon is defined as 231 cubic inches, so 1 gallon = 3.785411784 L; the fluid ounce is 1/128 of a gallon, exactly 29.5735295625 mL.
 - **Units outside the vocabulary**: a draft that uses one reports `validation_failed` (`unit_unknown`), and `allowed_units` gives candidates, possibly none: a Latin-letter unit that equals a code regardless of case, or is its spelling in the "Unit synonym table", or is its full English spelling (`kilometer` → `km`; this is used only to give candidates, does not enter the synonym table and does not affect literal match); when there is none, strip a trailing plural `s` / `es` and look again (`kcals` → `kcal`), and this pass does not recognize currency codes. No guessing by edit distance: unit codes are short, and those that differ by one or two letters are often another unit (`ml` and `mg`). At most 3; at write time a unit that is not in the vocabulary reports `unit_unknown`, and a dimension that differs from the field's reports `unit_dimension`. For a quantity that truly has no suitable unit, use a `decimal` or `integer` field and state the unit in the description.
-- **Only units that can be defined exactly and mean the same everywhere are accepted**, and every row of the vocabulary is a promise that "saveslot guarantees the conversion is correct":
+- **Only units that can be defined exactly and mean the same everywhere are accepted**, and every row of the vocabulary is a promise that "SaveSlot guarantees the conversion is correct":
 
   | Not accepted | Why | Alternative |
   |---|---|---|

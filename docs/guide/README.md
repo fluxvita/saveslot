@@ -1,9 +1,9 @@
-# saveslot · Guide
+# SaveSlot · Guide
 
 English · [简体中文](../zh-CN/guide/README.md)
 
-> For people meeting saveslot for the first time: users, developers on the integrator side, and people who want to contribute.
-> Reading straight through, you should be able to say what problem saveslot solves, how data flows inside it, and why each mechanism is designed the way it is.
+> For people meeting SaveSlot for the first time: users, developers on the integrator side, and people who want to contribute.
+> Reading straight through, you should be able to say what problem SaveSlot solves, how data flows inside it, and why each mechanism is designed the way it is.
 
 > Every chapter has a Chinese edition ([`docs/zh-CN/guide/`](../zh-CN/guide/README.md)), aligned in meaning with this one; a difference between them is a defect, to be reported as an issue.
 
@@ -11,13 +11,13 @@ English · [简体中文](../zh-CN/guide/README.md)
 
 ## How the guide and the specification divide the work
 
-saveslot's documents come in two sets, written differently and used for different purposes.
+SaveSlot's documents come in two sets, written differently and used for different purposes.
 
 | | The guide (this directory) | The specification ([`../spec/`](../spec/README.md)) |
 |---|---|---|
 | What it answers | Why it is designed this way, and what the simplest case looks like | The complete definition of every rule, including all the edge cases |
 | How to read it | Straight through from the beginning | Look things up as needed |
-| Who uses it | People learning about saveslot for the first time | People implementing the kernel, writing integrators, and reviewing the design |
+| Who uses it | People learning about SaveSlot for the first time | People implementing the kernel, writing integrators, and reviewing the design |
 
 The guide explains each mechanism only to the point where you can understand it, and points edge cases to specific sections of the specification. **Where the two differ, the specification holds.**
 
@@ -25,7 +25,7 @@ The guide explains each mechanism only to the point where you can understand it,
 
 | Chapter | Contents |
 |---|---|
-| [01 What saveslot is](01-what-is-saveslot.md) | The problem it solves, the situations it fits, how it differs from a database and from memory, why not use what already exists, the division of work between the agent and saveslot, where it runs |
+| [01 What SaveSlot is](01-what-is-saveslot.md) | The problem it solves, the situations it fits, how it differs from a database and from memory, why not use what already exists, the division of work between the agent and SaveSlot, where it runs |
 | [02 One example from start to finish](02-walkthrough.md) | A ledger: record an expense, a correction, a conflict between two agents, deletion. At each step, the calls, the log, the tables, and the receipt the agent actually receives |
 | [03 Core concepts](03-concepts.md) | Tenants, slots, tables; two layers of data; the log, operation numbers and `apply`; event headers and content blocks; provenance; time; pending items |
 | [04 Architecture](04-architecture.md) | How the kernel, the service layer, the operation contract and the surface are divided; the kernel invariants K1–K14; modules and dependencies, the two ways of using the judgement module, how background jobs come in; how one write and one read each go; the real shape of an event; how the process runs; the two interfaces, tenant storage and registry storage |
@@ -35,10 +35,10 @@ The guide explains each mechanism only to the point where you can understand it,
 | [08 Deletion](08-deletion.md) | Three kinds of deletion request; the definition of privacy deletion, two deviations and two principles; from preview to physical erasure (including rows that take a deleted value as a premise, and source data that no longer supports any data); what remains after a deletion, and what cannot be reached; how the deletion register stays consistent with the log, and what to do on import; how to check that it is right |
 | [09 Schema evolution](09-schema.md) | The schema document, units and precision, naming rules, aliases, field groups; commit and compile, and which changes take effect automatically; versions are immutable; three kinds of change, and when a table has never been written; the migration process; extraction jobs (the key points); derivation rules and override columns; the official schema |
 | [10 Guarantees and boundaries](10-guarantees.md) | Self-consistency does not depend on the agent, truthfulness does; three consequences of "confirmation"; the trust boundary; the goal of integrity; what is explicitly not guaranteed (including what import cannot carry over, data volume and log size, and who can see the data); prompt injection |
-| [11 Deployment and integration](11-deployment.md) | Local mode and server mode; the agent via MCP (and how it knows when to use saveslot), programs and connectors via HTTP, people via the command line; credentials, permissions and slot scope; getting started with one command and step by step; export and passphrase encryption, import into an empty account, backup and the restore procedure, upgrading |
+| [11 Deployment and integration](11-deployment.md) | Local mode and server mode; the agent via MCP (and how it knows when to use SaveSlot), programs and connectors via HTTP, people via the command line; credentials, permissions and slot scope; getting started with one command and step by step; export and passphrase encryption, import into an empty account, backup and the restore procedure, upgrading |
 | [12 Contributing](12-contributing.md) | Where things stand now, and what to do first; how the code is split into packages, and the direction of dependencies; what each kind of test guards against, and what the evals are; what the implementation rests on, the implementation order and experiments; how to read the specification, and what to update together when changing the design (including the checks when changing tool descriptions and `instructions`); undecided items |
 | [13 Self-hosting](13-self-hosting.md) | Running server mode on your own server: PostgreSQL and the privileges of the database role, configuration, initialization and local accounts, how agents connect, backup and restore |
-| [14 Building an app on saveslot](14-building-an-app.md) | For an app that shows a person their data: summaries instead of raw tables, refreshing only on change, pages and fields, requests refused for an unknown name, `Retry-After`; a tool that counts an app's requests per flow |
+| [14 Building an app on SaveSlot](14-building-an-app.md) | For an app that shows a person their data: summaries instead of raw tables, refreshing only on change, pages and fields, requests refused for an unknown name, `Retry-After`; a tool that counts an app's requests per flow |
 
 ## Suggested reading order
 

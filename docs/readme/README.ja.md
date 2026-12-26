@@ -2,7 +2,7 @@
   <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — 履歴は外へ広がり、変更は監査可能に保たれる。2つの時間軸が根拠に紐づき、すべての事実を原典まで遡れる。" width="100%">
 </p>
 
-# saveslot
+# SaveSlot
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
@@ -11,7 +11,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](../../LICENSE)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![SaveSlot hosted MCP connector on Glama](https://glama.ai/mcp/connectors/ai.saveslot/saveslot/badges/score.svg)](https://glama.ai/mcp/connectors/ai.saveslot/saveslot)
-[![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
+[![SaveSlot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
 <p>
   <a href="https://app.saveslot.ai"><img src="https://img.shields.io/badge/SaveSlot_Cloud-Try_Hosted-111111?style=for-the-badge" alt="SaveSlot Cloud を試す"></a>
@@ -23,13 +23,13 @@
 
 ChatGPT、Claude など普段の AI ツールに話しかけるだけで、顧客管理、注文追跡、経費記録などをこなせます。
 
-![1つ目のエージェントが saveslot に登録済みの重複注文を検知して確認を求め、2つ目のエージェントが同じ注文を在庫テーブルと結合して残数を算出している画面](../assets/readme-dual-agent-demo.png)
+![1つ目のエージェントが SaveSlot に登録済みの重複注文を検知して確認を求め、2つ目のエージェントが同じ注文を在庫テーブルと結合して残数を算出している画面](../assets/readme-dual-agent-demo.png)
 
-*左：Mia Wang の注文を再登録するよう指示された Agent A が `shop_order_book.orders` を照会し、既存レコードを検知して重複書き込み前に確認を求めている。右：Agent B（Codex）が同じ saveslot データベースから Mia Wang の注文を読み取り、在庫テーブルと結合して残在庫（`30 − 3 = 27` 袋）を算出している。*
+*左：Mia Wang の注文を再登録するよう指示された Agent A が `shop_order_book.orders` を照会し、既存レコードを検知して重複書き込み前に確認を求めている。右：Agent B（Codex）が同じ SaveSlot データベースから Mia Wang の注文を読み取り、在庫テーブルと結合して残在庫（`30 − 3 = 27` 袋）を算出している。*
 
-## なぜ saveslot なのか
+## なぜ SaveSlot なのか
 
-- **曖昧な推測ではなく、厳密な SQL。** エージェントが自然言語を構造化書き込みへ変換し、saveslot がコア経路でモデルを呼ばずに決定論的に検証・保存・SQL 照会を行います。
+- **曖昧な推測ではなく、厳密な SQL。** エージェントが自然言語を構造化書き込みへ変換し、SaveSlot がコア経路でモデルを呼ばずに決定論的に検証・保存・SQL 照会を行います。
 - **すべてのエージェントで共有。** ローカルファーストのデータベース（ローカルは組み込み PGlite、サーバーモードは PostgreSQL）を Claude Code、Codex、Cursor、Claude Desktop、VS Code、スクリプト間で共有できます。
 - **完全な履歴、原典証拠、明示的な競合処理。** すべての状態は1本の追記専用ログから導出されます。各値は時間軸と元の引用を保持し、競合する更新は黙って置き換えずに確認で一時停止します。プライバシー削除も影響プレビュー・猶予期間・物理消去に対応します。
 
@@ -109,14 +109,14 @@ SaveSlot は既製のスキーマとワークフローを備えたオープン�
 
 ## RAG や `MEMORY.md` との使い分け
 
-saveslot はベクトル記憶やテキストメモを置き換えるのではなく補完します。曖昧な想起には RAG を使い、正確な集計・エージェント間共有・監査可能性が要る構造化事実には saveslot を使います。
+SaveSlot はベクトル記憶やテキストメモを置き換えるのではなく補完します。曖昧な想起には RAG を使い、正確な集計・エージェント間共有・監査可能性が要る構造化事実には SaveSlot を使います。
 
 | | 得意分野 | 正確な集計と SQL | エージェント間共有 | 履歴と原典証拠 |
 |---|---|---|---|---|
 | ベクトル記憶 / RAG | 曖昧な意味検索 | 不可 | 実装依存 | 通常なし |
 | `MEMORY.md` / テキストメモ | 軽い好みやメモ | 不可 | 手動同期 | なし |
 | 従来型データベース | アプリ専有の現在値 | 可 | 単一アプリに固定 | 標準ではなし |
-| **saveslot** | **構造化された事実と時系列** | **可** | **可（MCP + HTTP）** | **全書き込みに標準装備** |
+| **SaveSlot** | **構造化された事実と時系列** | **可** | **可（MCP + HTTP）** | **全書き込みに標準装備** |
 
 ## 対応ホスト
 
@@ -134,7 +134,7 @@ ChatGPT や Claude Web などホスト型デプロイ専用クライアントに
 
 ## ステータス
 
-saveslot は 1.0 未満のため、マイナーバージョン間でインターフェースが変わる場合があります。ローカルモードおよびホスト型／セルフホスト型サーバーモードで動作します。最新バージョンと内容は[最新リリース](https://github.com/fluxvita/saveslot/releases/latest)をご確認ください。
+SaveSlot は 1.0 未満のため、マイナーバージョン間でインターフェースが変わる場合があります。ローカルモードおよびホスト型／セルフホスト型サーバーモードで動作します。最新バージョンと内容は[最新リリース](https://github.com/fluxvita/saveslot/releases/latest)をご確認ください。
 
 ## ドキュメント
 

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="468" viewBox="0 0 1120 468" role="img" aria-label="saveslot 架构总览：AI Agent、外部连接器与用户通过 MCP、HTTP、CLI 接入确定性 saveslot 内核（写入门控、只追加日志、受限 SQL 与派生引擎），底层支持本机 PGlite 与服务器 PostgreSQL、活看板 Artifact 以及可带走日志导出">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="468" viewBox="0 0 1120 468" role="img" aria-label="SaveSlot 架构总览：AI Agent、外部连接器与用户通过 MCP、HTTP、CLI 接入确定性 SaveSlot 内核（写入门控、只追加日志、受限 SQL 与派生引擎），底层支持本机 PGlite 与服务器 PostgreSQL、活看板 Artifact 以及可带走日志导出">
   <defs>
     <radialGradient id="gp-zh-light" cx="14%" cy="6%" r="58%">
       <stop offset="0%" stop-color="#fbdcc4" stop-opacity="0.52"/>

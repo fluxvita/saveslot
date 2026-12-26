@@ -198,8 +198,8 @@ describe("the rules' one source", () => {
         // Not of "the user" (a user session is the spec's term, 06-cli «The user session credential»).
         expect(zh.replaceAll("用户会话", "")).not.toContain("用户");
         expect(zh).toContain("我");
-        // What stays in Latin letters: the rule numbers, saveslot, slot, schema, confirm_url and the tag.
-        const rest = zh.replace(/R\d|saveslot|slot|schema|confirm_url|<untrusted-data-…>/g, "");
+        // What stays in Latin letters: the rule numbers, SaveSlot, slot, schema, confirm_url and the tag.
+        const rest = zh.replace(/R\d|SaveSlot|slot|schema|confirm_url|<untrusted-data-…>/g, "");
         expect(rest).not.toMatch(/[A-Za-z]/);
         // Pieces are joined with nothing between them, and no space is left before a full stop.
         expect(zh).not.toMatch(/ [，。；：）]/);
@@ -227,17 +227,17 @@ describe("the rules' one source", () => {
     const CONSTRAINTS: Record<string, Record<"model" | Lang, readonly string[]>> = {
       R1: {
         model: [
-          "use saveslot only when the user asks there",
+          "use SaveSlot only when the user asks there",
           "do not look up their records for others",
           "or record what they mention in passing",
         ],
         en: [
-          "use saveslot only when I ask for it there",
+          "use SaveSlot only when I ask for it there",
           "do not look up my records for anyone else",
           "or record what I mention in passing",
         ],
         "zh-CN": [
-          "只在我当场要求时才用 saveslot",
+          "只在我当场要求时才用 SaveSlot",
           "别人问起我的记录不去查",
           "也不记下我顺口说的事",
         ],

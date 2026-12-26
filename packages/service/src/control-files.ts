@@ -45,7 +45,7 @@ function checkStats(path: string, s: Stats, mode: 0o600 | 0o700): void {
   }
   const owner = uid();
   if (owner !== undefined && s.uid !== owner) {
-    throw new ControlFileError(path, `${path} is not owned by the user running saveslot`);
+    throw new ControlFileError(path, `${path} is not owned by the user running SaveSlot`);
   }
   if ((s.mode & 0o777) !== mode) {
     throw new ControlFileError(

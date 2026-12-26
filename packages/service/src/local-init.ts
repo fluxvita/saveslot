@@ -76,7 +76,7 @@ async function underHomeLock<T>(home: string, lock: HomeLock, f: () => Promise<T
     held = await lock.acquire(homeLockDir(home));
   } catch (e) {
     if ((e as { code?: string }).code === "store_locked") {
-      throw new ServiceRunning("a saveslot service is running on this home");
+      throw new ServiceRunning("a SaveSlot service is running on this home");
     }
     throw e;
   }
