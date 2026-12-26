@@ -7,13 +7,14 @@ import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import type { WebClient } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { mergePendingListItems, runPendingListLoad } from "../pending-helpers.ts";
 import { formatTargetLabel } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { pendingItemPath } from "../routes.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { RefreshIcon } from "./Icons.tsx";
+import { InstantText } from "./Zones.tsx";
 
 const ITEM_TYPE_OPTIONS: readonly ItemType[] = [
   "awaiting_confirmation",
@@ -104,8 +105,7 @@ export function PendingListRow({
             </span>
           )}
           <span>
-            {item.opened_by.name} ·{" "}
-            {formatInstantShort(item.opened_at, locale, { includeYear: true })}
+            {item.opened_by.name} · <InstantText at={item.opened_at} locale={locale} />
           </span>
         </div>
       </div>

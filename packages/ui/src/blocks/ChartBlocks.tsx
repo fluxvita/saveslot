@@ -11,7 +11,9 @@ import {
   formatValue,
   getStrings,
   hasCrossYearDates,
+  instantDate,
   makeValueAxisFormatter,
+  type ShownColumn,
   type ViewerLocale,
 } from "../i18n.ts";
 import {
@@ -51,7 +53,7 @@ function parseTimeMs(raw: CellValue | undefined, colType?: ArtifactColumn["type"
     const dt = new Date(`${trimmed.slice(0, 10)}T00:00:00`);
     return dt.getTime();
   }
-  return Date.parse(trimmed);
+  return instantDate(trimmed).getTime();
 }
 
 function hasInlineUnit(col: ArtifactColumn | undefined): boolean {
@@ -68,7 +70,7 @@ function DonutBlockView({
 }: {
   readonly block: ChartBlockType;
   readonly rows: readonly QueryRow[];
-  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
+  readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly truncated: boolean;
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
@@ -213,7 +215,7 @@ function CartesianChartBox({
 }: {
   readonly block: ChartBlockType;
   readonly rows: readonly QueryRow[];
-  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
+  readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
 }) {
@@ -331,6 +333,7 @@ function CartesianChartBox({
         hasCrossYearDates(
           rows.map((r) => r[block.x]),
           xMeta?.type,
+          xMeta?.timeZone,
         );
 
       const allYNums: number[] = [...resolvedBand.rangeNums];
@@ -492,7 +495,14 @@ function CartesianChartBox({
                 margin: 10,
                 formatter: (v: number) =>
                   escapeRichText(
-                    formatAxisTimestamp(v, xMeta?.type ?? "date", locale, includeYear),
+                    formatAxisTimestamp(
+                      v,
+                      xMeta?.type ?? "date",
+                      locale,
+                      includeYear,
+                      // A date's place on the axis is the device's midnight: read back as that.
+                      xMeta?.type === "zoned_datetime" ? xMeta.timeZone : undefined,
+                    ),
                   ),
               },
             }
@@ -530,12 +540,13 @@ function CartesianChartBox({
         hasCrossYearDates(
           rows.map((r) => r[block.x]),
           xMeta?.type,
+          xMeta?.timeZone,
         );
 
       const xLabels = rows.map((r) => {
         const raw = r[block.x];
         if (isTimeX) {
-          return formatAxisDate(raw, xMeta?.type, locale, includeYear);
+          return formatAxisDate(raw, xMeta?.type, locale, includeYear, xMeta?.timeZone);
         }
         return formatValue(raw, xMeta, { compact: true, locale, includeYear });
       });
@@ -815,7 +826,7 @@ export default function EChartsBlockView({
 }: {
   readonly block: ChartBlockType;
   readonly rows: readonly QueryRow[];
-  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
+  readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly truncated: boolean;
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;

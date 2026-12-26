@@ -3,7 +3,7 @@
 import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -213,7 +213,7 @@ export function ArtifactListPage({
                     )}
                   </div>
                   <div className="wv-artifact-card-meta">
-                    <span>
+                    <span title={formatInstantFull(a.updated_at, locale)}>
                       {s.updatedByAt(a.updated_by.name, formatInstantShort(a.updated_at, locale))}
                     </span>
                     <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>

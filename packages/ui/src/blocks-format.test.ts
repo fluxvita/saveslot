@@ -18,12 +18,15 @@ import {
   sortTimelineRows,
 } from "./blocks/outcome.ts";
 import {
+  deviceTimeZone,
   formatAxisDate,
   formatValue,
   formatValueParts,
   hasCrossYearDates,
   hoverText,
+  knownTimeZone,
   normalizeMarks,
+  otherTimeZone,
   toLocalDateKey,
 } from "./i18n.ts";
 
@@ -101,13 +104,13 @@ describe("formatValue & formatValueParts", () => {
 describe("an instant in a column of type unknown (03-data-model/11-restricted-sql «The type of a result column»)", () => {
   const at = "2026-12-18T06:59:04.000Z";
   const col = { name: "event_time", type: "unknown" } as const;
-  const zone = { timeZone: "Asia/Singapore" };
+  const there = { ...col, timeZone: "Asia/Singapore" };
 
-  it("is shown as a time in the reader's zone, with its year, not as its UTC text", () => {
-    expect(formatValue(at, col, { locale: "en", ...zone })).toBe("Dec 18, 2026, 14:59");
-    expect(formatValue(at, col, { locale: "zh-CN", ...zone })).toBe("2026年12月18日 14:59");
-    // The day is the reader's; midnight is 00:00.
-    expect(formatValue("2026-12-18T16:00:00Z", col, { locale: "en", ...zone })).toBe(
+  it("is shown as a time in the slot's zone, with its year, not as its UTC text", () => {
+    expect(formatValue(at, there, { locale: "en" })).toBe("Dec 18, 2026, 14:59");
+    expect(formatValue(at, there, { locale: "zh-CN" })).toBe("2026年12月18日 14:59");
+    // The day is the slot's; midnight is 00:00.
+    expect(formatValue("2026-12-18T16:00:00Z", there, { locale: "en" })).toBe(
       "Dec 19, 2026, 00:00",
     );
   });
@@ -118,8 +121,8 @@ describe("an instant in a column of type unknown (03-data-model/11-restricted-sq
     const day = "2026-12-19";
     const date = { name: "day", type: "date" } as const;
     const shown = (timeZone: string) => [
-      formatValue(instant, col, { locale: "en", timeZone }),
-      formatValue(day, date, { locale: "en", includeYear: true, timeZone }),
+      formatValue(instant, { ...col, timeZone }, { locale: "en" }),
+      formatValue(day, { ...date, timeZone }, { locale: "en", includeYear: true }),
       toLocalDateKey(day, "date", timeZone),
       formatAxisDate(day, "date", "en", true, timeZone),
     ];
@@ -130,19 +133,69 @@ describe("an instant in a column of type unknown (03-data-model/11-restricted-sq
   });
 
   it("its hover text is the whole instant with its zone; any other value's is what is shown", () => {
-    expect(hoverText(at, col, "x", "en", "Asia/Singapore")).toBe("Dec 18, 2026, 14:59:04 GMT+8");
-    expect(hoverText(at, col, "x", "zh-CN", "Asia/Singapore")).toMatch(
-      /14:59:04.*GMT\+8|GMT\+8.*14:59:04/,
-    );
+    expect(hoverText(at, there, "x", "en")).toBe("Dec 18, 2026, 14:59:04 GMT+8");
+    expect(hoverText(at, there, "x", "zh-CN")).toMatch(/14:59:04.*GMT\+8|GMT\+8.*14:59:04/);
     expect(hoverText("2026-12-18", { name: "day", type: "date" }, "Dec 18", "en")).toBe("Dec 18");
     expect(hoverText("tea", col, "tea", "en")).toBe("tea");
   });
 
   it("anything else in such a column, and an instant in a text column, stays as it is", () => {
     for (const text of ["2026-12-18", "2026-12-18T06:59", "at 2026-12-18T06:59:04Z", "tea", ""])
-      expect(formatValue(text, col, { locale: "en", ...zone })).toBe(text);
+      expect(formatValue(text, there, { locale: "en" })).toBe(text);
     expect(formatValue(null, col, { locale: "en" })).toBe("No record yet");
-    expect(formatValue(at, { name: "note", type: "text" }, { locale: "en", ...zone })).toBe(at);
+    expect(formatValue(at, { ...there, type: "text" }, { locale: "en" })).toBe(at);
+  });
+});
+
+describe("the zone of an evaluation (12-artifacts/02-blocks «Shared data semantics»)", () => {
+  const outcome = {
+    status: "ok",
+    columns: [{ name: "at", type: "zoned_datetime" }],
+    rows: [],
+  } as const;
+  const col = (timeZone?: string) =>
+    outcomeToObjects(outcome as never, "", timeZone).colMap.get("at");
+  const show = (text: string, timeZone?: string) =>
+    formatValue(text, col(timeZone), { locale: "en" });
+
+  it("is its columns'; a value written in another zone is shown in it", () => {
+    expect(show("2026-12-12T11:10:00+01:00[Europe/Paris]", "Asia/Shanghai")).toBe("Dec 12, 18:10");
+    expect(show("2026-12-12T10:10:00Z", "Asia/Shanghai")).toBe("Dec 12, 18:10");
+    expect(
+      toLocalDateKey("2026-12-12T18:10:00+01:00[Europe/Paris]", "zoned_datetime", "Asia/Shanghai"),
+    ).toBe("2026-12-13");
+  });
+
+  it("without one, or with one this place does not have, the device's", () => {
+    expect(col()).toEqual({ name: "at", type: "zoned_datetime" });
+    expect(col("Mars/Olympus")).toEqual({ name: "at", type: "zoned_datetime" });
+    const text = "2026-12-12T10:10:00Z";
+    expect(show(text, "Mars/Olympus")).toBe(show(text, deviceTimeZone()));
+  });
+
+  it("the offset is the one at the instant, on both sides of a change of the clocks", () => {
+    // Paris leaves summer time at 01:00 UTC on 25 October 2026: 02:30 comes twice.
+    const at = (text: string) => [
+      show(text, "Europe/Paris"),
+      hoverText(text, col("Europe/Paris"), "", "en"),
+    ];
+    expect(at("2026-10-25T00:30:00Z")).toEqual(["Oct 25, 02:30", "Oct 25, 2026, 02:30:00 GMT+2"]);
+    expect(at("2026-10-25T01:30:00Z")).toEqual(["Oct 25, 02:30", "Oct 25, 2026, 02:30:00 GMT+1"]);
+    expect(at("2026-07-01T10:00:00Z")).toEqual(["Jul 1, 12:00", "Jul 1, 2026, 12:00:00 GMT+2"]);
+    // The day before it 22:30 UTC is already the 25th, after it 23:30 UTC still the 25th.
+    const day = (text: string) => toLocalDateKey(text, "zoned_datetime", "Europe/Paris");
+    expect(day("2026-10-24T22:30:00Z")).toBe("2026-10-25");
+    expect(day("2026-10-25T22:30:00Z")).toBe("2026-10-25");
+    expect(day("2026-10-25T23:30:00Z")).toBe("2026-10-26");
+  });
+
+  it("is named only when it is another than the device's, however either is spelled", () => {
+    const device = deviceTimeZone();
+    expect(otherTimeZone(device)).toBeUndefined();
+    expect(otherTimeZone(undefined)).toBeUndefined();
+    expect(otherTimeZone("Mars/Olympus")).toBeUndefined();
+    expect(otherTimeZone(device === "Pacific/Apia" ? "Asia/Tokyo" : "Pacific/Apia")).toBeDefined();
+    expect(knownTimeZone("Asia/Calcutta")).toBe(knownTimeZone("Asia/Kolkata"));
   });
 });
 

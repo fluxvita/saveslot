@@ -578,6 +578,11 @@
   background: var(--ssui-lamp-bad);
   box-shadow: 0 0 0 3px rgba(207, 76, 66, 0.16);
 }
+.ss-zone-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ssui-ink-3);
+}
 .ss-marks-row {
   margin-top: 10px;
   display: flex;

@@ -16,11 +16,16 @@ import {
   useState,
 } from "react";
 import {
+  deviceTimeZone,
+  formatInstantFull,
   formatInstantShort,
   formatValue,
   formatValueParts,
   getStrings,
+  hoverText,
+  knownTimeZone,
   normalizeLocale,
+  otherTimeZone,
   type ViewerLocale,
 } from "../i18n.ts";
 import type { ThemeMode } from "./chart-theme.ts";
@@ -98,6 +103,7 @@ function LinkedCoverage({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
+  const zone = knownTimeZone(evaluation.timezone);
   const labels = new Set<string>();
   for (const name of queries) {
     const outcome = evaluation.queries[name];
@@ -114,7 +120,10 @@ function LinkedCoverage({
               ? `${s.linkedDefault} ${s.daysDuration(hours / 24)}`
               : s.linkedDefault,
         );
-        const compact = (value: string) => value.replace("T", " ").replace(/(:00)?\.000Z$/, "Z");
+        const compact = (value: string) =>
+          zone !== undefined
+            ? formatInstantShort(value, locale, { includeYear: true, timeZone: zone })
+            : value.replace("T", " ").replace(/(:00)?\.000Z$/, "Z");
         parts.push(to === undefined ? compact(from) : `${compact(from)} → ${compact(to)}`);
       }
       if (read.filtered?.length) parts.push(`${s.linkedFiltered} ${read.filtered.length}`);
@@ -216,7 +225,9 @@ function InsightBlockCard({
         <div className="ss-insight-head-right">
           {stale && <span className="ss-insight-stale">{s.staleShort}</span>}
           <span className="ss-insight-meta num">
-            <span>
+            <span
+              title={writtenAt !== undefined ? formatInstantFull(writtenAt, locale) : undefined}
+            >
               {writtenAt !== undefined
                 ? s.writtenAt(formatInstantShort(writtenAt, locale))
                 : s.agentInsight}
@@ -280,8 +291,13 @@ export function ArtifactBlocks({
     return <div className="ss-empty-compact">{s.updateRequired}</div>;
   const blocks = parseRenderableBlocks(rawBlocks).filter((entry) => entry.block.hidden !== true);
 
+  const zone = otherTimeZone(evaluation.timezone);
+
   return (
     <div className="ss-bento">
+      {zone !== undefined && blocks.length > 0 && (
+        <p className="ss-zone-note c-12">{s.timesInZones(zone, deviceTimeZone())}</p>
+      )}
       {blocks.map((entry) => {
         if (!entry.known) {
           const ub = entry.block;
@@ -322,7 +338,11 @@ export function ArtifactBlocks({
         if (b.type === "hero") {
           const res =
             b.query !== undefined
-              ? outcomeToObjects(evaluation.queries[b.query], s.valueNeedsUpdate)
+              ? outcomeToObjects(
+                  evaluation.queries[b.query],
+                  s.valueNeedsUpdate,
+                  evaluation.timezone,
+                )
               : undefined;
           const row0 = res?.rows[0];
           const valCol = b.value?.column;
@@ -472,6 +492,7 @@ export function ArtifactBlocks({
         const res = outcomeToObjects(
           b.query !== undefined ? evaluation.queries[b.query] : undefined,
           s.valueNeedsUpdate,
+          evaluation.timezone,
         );
 
         if (b.type === "stats") {
@@ -573,7 +594,7 @@ export function ArtifactBlocks({
                             main={parts.main}
                             unit={parts.unit}
                             isNull={isNull}
-                            title={formatValue(raw, col, { locale })}
+                            title={hoverText(raw, col, formatValue(raw, col, { locale }), locale)}
                           />
                         </>
                       );
@@ -713,7 +734,9 @@ export function ArtifactBlocks({
             <SpansBlockView
               block={b}
               rows={res.rows}
+              colMap={res.colMap}
               evaluationAt={evaluation.at}
+              {...(evaluation.timezone !== undefined ? { timeZone: evaluation.timezone } : {})}
               mode={mode}
               locale={locale}
             />

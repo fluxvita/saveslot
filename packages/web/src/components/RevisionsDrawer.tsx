@@ -5,7 +5,7 @@
 import type { ArtifactRevisionEntry } from "@fluxvita/saveslot-contract";
 import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { Overlay } from "./Overlay.tsx";
 
 export function RevisionsDrawer({
@@ -141,7 +141,7 @@ export function RevisionsDrawer({
                     )}
                   </div>
 
-                  <div className="wv-rev-meta">
+                  <div className="wv-rev-meta" title={formatInstantFull(r.at, locale)}>
                     {s.updatedByAt(r.actor.name, formatInstantShort(r.at, locale))}
                   </div>
 

@@ -850,7 +850,7 @@ const WORKOUT_ROWS: readonly Row[] = [
     row: padId("r", 201) as RowId,
     ver: "v34.0",
     values: {
-      performed_at: "2026-12-14T07:30:00+08:00",
+      performed_at: "2026-12-14T07:30:00+08:00[Asia/Shanghai]",
       activity: "Run",
       duration_min: "42",
       distance_km: { value: "8.1", unit: "km" },
@@ -861,7 +861,8 @@ const WORKOUT_ROWS: readonly Row[] = [
     row: padId("r", 202) as RowId,
     ver: "v32.0",
     values: {
-      performed_at: "2026-12-12T18:10:00+08:00",
+      // Written in another zone than the slot's: 18:10 there.
+      performed_at: "2026-12-12T11:10:00+01:00[Europe/Paris]",
       activity: "Strength",
       duration_min: "55",
       distance_km: null,

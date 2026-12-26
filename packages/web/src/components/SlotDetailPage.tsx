@@ -12,13 +12,14 @@ import {
   runSlotDetailLoad,
 } from "../detail-loaders.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { ZoneNote } from "./Zones.tsx";
 
 function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -251,6 +252,8 @@ export function SlotDetailPage({
         onRefresh={handleManualRefresh}
       />
 
+      <ZoneNote timeZone={slot.timezone} locale={locale} />
+
       <div className="wv-slot-meta-row wv-slot-meta-bar">
         <span className="wv-meta-chip num">{s.slotTablesCount(slot.tables.length)}</span>
         {slot.counts !== undefined && (
@@ -380,7 +383,7 @@ export function SlotDetailPage({
                       )}
                     </div>
                     <div className="wv-artifact-card-meta">
-                      <span>
+                      <span title={formatInstantFull(a.updated_at, locale)}>
                         {s.updatedByAt(a.updated_by.name, formatInstantShort(a.updated_at, locale))}
                       </span>
                       <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>

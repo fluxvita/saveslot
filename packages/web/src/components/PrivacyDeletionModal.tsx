@@ -17,7 +17,7 @@ import type {
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type WebClient, WebError } from "../client.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { getStrings, type ViewerLocale } from "../i18n.ts";
 import {
   computeGraceCountdown,
   type DeletionUnsupportedInfo,
@@ -35,6 +35,7 @@ import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { Overlay } from "./Overlay.tsx";
+import { deadlineText } from "./Zones.tsx";
 
 const INITIAL_VISIBLE_ROWS = 50;
 
@@ -59,6 +60,7 @@ export function PrivacyDeletionPreviewBody({
   sources,
   preview,
   locale,
+  timeZone,
   nowMs,
   visibleRowLimit = INITIAL_VISIBLE_ROWS,
   onShowMoreRows,
@@ -67,6 +69,7 @@ export function PrivacyDeletionPreviewBody({
   readonly sources: readonly SourceId[];
   readonly preview: DeletionPreviewResult;
   readonly locale: ViewerLocale;
+  readonly timeZone?: string | undefined;
   readonly nowMs: number;
   readonly visibleRowLimit?: number;
   readonly onShowMoreRows?: (() => void) | undefined;
@@ -74,12 +77,10 @@ export function PrivacyDeletionPreviewBody({
 }) {
   const s = getStrings(locale);
   const countdown = computeGraceCountdown(preview.grace_until, nowMs);
-  const formattedGraceUntil = formatInstantShort(preview.grace_until, locale, {
-    includeYear: true,
-  });
+  const formattedGraceUntil = deadlineText(preview.grace_until, locale, timeZone);
   const formattedPreviewExpires =
     preview.confirm_expires_at !== ""
-      ? formatInstantShort(preview.confirm_expires_at, locale, { includeYear: true })
+      ? deadlineText(preview.confirm_expires_at, locale, timeZone)
       : undefined;
 
   const shownRows = preview.rows.slice(0, visibleRowLimit);
@@ -411,6 +412,7 @@ export function PrivacyDeletionModal({
   client,
   sources,
   locale,
+  timeZone,
   onClose,
   onOpenPendingItem,
   onDeletionChanged,
@@ -419,6 +421,8 @@ export function PrivacyDeletionModal({
   readonly client: WebClient;
   readonly sources: readonly SourceId[];
   readonly locale: ViewerLocale;
+  /** The time zone of the slot it was opened from. */
+  readonly timeZone: string | undefined;
   readonly onClose: () => void;
   readonly onOpenPendingItem: (itemId: string) => void;
   readonly onDeletionChanged?: (() => void) | undefined;
@@ -761,6 +765,7 @@ export function PrivacyDeletionModal({
                   text={s.deletionStillPending}
                   deletions={left}
                   locale={locale}
+                  timeZone={timeZone}
                   onOpenPendingItem={handleOpenPendingById}
                 />
               </div>
@@ -774,7 +779,7 @@ export function PrivacyDeletionModal({
                 </div>
                 <div className="wv-grace-deadline num">
                   {s.pendingDeletionAbsoluteDeadline(
-                    formatInstantShort(receipt.deletion.expires_at, locale, { includeYear: true }),
+                    deadlineText(receipt.deletion.expires_at, locale, timeZone),
                   )}
                 </div>
                 {receiptLocalClockPast && !cancelClosed && (
@@ -817,6 +822,7 @@ export function PrivacyDeletionModal({
               sources={sources}
               preview={preview}
               locale={locale}
+              timeZone={timeZone}
               nowMs={nowMs}
               visibleRowLimit={visibleRowLimit}
               onShowMoreRows={() => setVisibleRowLimit((n) => n + INITIAL_VISIBLE_ROWS)}

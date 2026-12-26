@@ -1,7 +1,15 @@
 // Pure query outcome normalization, marks aggregation, timeline sorting, and plain-text template interpolation (no JSX / DOM globals).
 
 import type { ArtifactColumn, ArtifactEvaluation, QueryOutcome } from "@fluxvita/saveslot-contract";
-import { formatValue, getStrings, type MarksSummaryInput, type ViewerLocale } from "../i18n.ts";
+import {
+  formatValue,
+  getStrings,
+  instantDate,
+  knownTimeZone,
+  type MarksSummaryInput,
+  type ShownColumn,
+  type ViewerLocale,
+} from "../i18n.ts";
 
 export type CellValue = string | number | boolean | null;
 export type QueryRow = Record<string, CellValue>;
@@ -10,7 +18,7 @@ export interface ParsedOutcome {
   /** `unknown`: a state a newer version returns (12-artifacts/01-spec-format §7). */
   readonly status: QueryOutcome["status"] | "missing" | "unknown";
   readonly columns: readonly ArtifactColumn[];
-  readonly colMap: ReadonlyMap<string, ArtifactColumn>;
+  readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly rows: readonly QueryRow[];
   readonly truncated: boolean;
   readonly truncatedBy: "response_size" | undefined;
@@ -39,11 +47,14 @@ const KNOWN_STATUSES: ReadonlySet<string> = new Set(["ok", "failed", "skipped", 
  * A query's outcome as rows of objects. A state these components do not know is `unknown`; a cell
  * whose encoding they do not know (not a string, number, boolean or null) becomes `unknownCell`,
  * the localized "This value needs an update to be shown", so it shows as that text
- * (12-artifacts/01-spec-format §7).
+ * (12-artifacts/01-spec-format §7). Its columns carry `timeZone`, the evaluation's `timezone`: the
+ * zone their instants are shown in (12-artifacts/02-blocks «Shared data semantics»). Without it, or
+ * with one this browser does not have, that is the reader's device's.
  */
 export function outcomeToObjects(
   outcome: QueryOutcome | undefined,
   unknownCell = "",
+  timeZone?: string,
 ): ParsedOutcome {
   if (outcome === undefined) {
     return {
@@ -81,7 +92,10 @@ export function outcomeToObjects(
       error: outcome.status === "failed" ? outcome.error : undefined,
     };
   }
-  const colMap = new Map<string, ArtifactColumn>(outcome.columns.map((c) => [c.name, c]));
+  const zone = knownTimeZone(timeZone);
+  const colMap = new Map<string, ShownColumn>(
+    outcome.columns.map((c) => [c.name, zone === undefined ? c : { ...c, timeZone: zone }]),
+  );
   const rows: QueryRow[] = outcome.rows.map((arr, idx) => {
     const obj: QueryRow = {};
     for (let i = 0; i < outcome.columns.length; i++) {
@@ -206,7 +220,7 @@ function parseTimeSortValue(raw: CellValue | undefined): number {
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
       return Date.parse(`${trimmed}T00:00:00Z`);
     }
-    return Date.parse(trimmed);
+    return instantDate(trimmed).getTime();
   }
   return Number.NaN;
 }
@@ -271,6 +285,7 @@ export function interpolateText(
         const res = outcomeToObjects(
           evaluation.queries[qName],
           getStrings(locale).valueNeedsUpdate,
+          evaluation.timezone,
         );
         if (res.status === "ok") {
           const row0 = res.rows[0];

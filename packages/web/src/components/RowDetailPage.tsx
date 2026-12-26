@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type OfOneTable, type WebClient, WebError } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
-import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { dispatchRecordTarget, formatRecordValue } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
@@ -27,6 +27,7 @@ import { RefreshIcon } from "./Icons.tsx";
 import { MarksBadges } from "./MarksBadges.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { SourceDrawer } from "./SourceDrawer.tsx";
+import { InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
 
 function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -122,10 +123,7 @@ export function TimelineEntryCard({
         <div className="wv-timeline-actions">
           <span className="wv-rev-meta num">
             {entry.actor.name} ·{" "}
-            {formatInstantShort(entry.recorded_at, locale, {
-              includeYear: true,
-              timeZone,
-            })}
+            <InstantText at={entry.recorded_at} timeZone={timeZone} locale={locale} />
           </span>
           <button
             type="button"
@@ -138,14 +136,7 @@ export function TimelineEntryCard({
       </div>
 
       {entry.valid !== undefined && (
-        <div className="wv-rev-meta num">
-          {s.rowSegmentHeading(
-            entry.valid.valid_from ?? "—",
-            entry.valid.valid_to === null
-              ? s.spansOngoing
-              : (entry.valid.valid_to_inclusive ?? entry.valid.valid_to),
-          )}
-        </div>
+        <div className="wv-rev-meta num">{segmentText(entry.valid, locale, timeZone)}</div>
       )}
 
       {entry.dropped_fields === true && (
@@ -556,14 +547,7 @@ export function RowDetailPage({
       <div className="wv-record-card-head">
         <div className="wv-detail-title-row">
           {isState && (
-            <h2 className="wv-record-seg-title num">
-              {s.rowSegmentHeading(
-                row.valid_from ?? "—",
-                row.valid_to === null || row.valid_to === undefined
-                  ? s.spansOngoing
-                  : (row.valid_to_inclusive ?? row.valid_to),
-              )}
-            </h2>
+            <h2 className="wv-record-seg-title num">{segmentText(row, locale, table.timezone)}</h2>
           )}
           {historical && <span className="wv-meta-chip">{s.rowHistoricalBadge}</span>}
           {row.ver !== undefined && (
@@ -608,6 +592,7 @@ export function RowDetailPage({
                         ? "num"
                         : undefined
                     }
+                    title={valueHover(row.values[field.name], field.type, locale, table.timezone)}
                   >
                     {formatRecordValue(row.values[field.name], locale, {
                       fieldType: field.type,
@@ -731,6 +716,9 @@ export function RowDetailPage({
         refreshing={loading}
         onRefresh={handleManualRefresh}
       />
+
+      {/* A source's details, opened over the page, have instants of the device's time zone. */}
+      <ZoneNote timeZone={table.timezone} locale={locale} />
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
@@ -857,10 +845,7 @@ export function RowDetailPage({
                         {timeline.reads.map((r) => (
                           <div key={r.read} className="wv-rev-meta num">
                             {r.actor.name} · #{r.seq} ·{" "}
-                            {formatInstantShort(r.at, locale, {
-                              includeYear: true,
-                              timeZone: timeline.timezone,
-                            })}
+                            <InstantText at={r.at} timeZone={timeline.timezone} locale={locale} />
                             {r.task !== undefined ? ` · ${r.task}` : ""}
                           </div>
                         ))}
@@ -920,7 +905,18 @@ export function RowDetailPage({
 
               {asOfResult !== null && (
                 <div className="wv-records-stack">
-                  <div className="wv-meta-chip num">
+                  <div
+                    className="wv-meta-chip num"
+                    title={
+                      asOfResult.as_of.recorded_at !== undefined
+                        ? formatInstantFull(
+                            asOfResult.as_of.recorded_at,
+                            locale,
+                            asOfResult.timezone,
+                          )
+                        : undefined
+                    }
+                  >
                     {s.rowHistoryAsOfMeta(
                       asOfResult.as_of.seq,
                       asOfResult.as_of.recorded_at !== undefined
@@ -953,6 +949,7 @@ export function RowDetailPage({
           client={client}
           sourceId={openSourceId}
           locale={locale}
+          timeZone={table.timezone}
           onClose={() => setOpenSourceId(null)}
           onOpenPendingItem={onOpenPendingItem}
           onPendingMutated={onPendingMutated}
