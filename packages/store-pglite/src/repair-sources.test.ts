@@ -17,13 +17,18 @@ import { gunzipSync } from "node:zlib";
 import {
   type AnchorStore,
   applyEvents,
+  cancelDeletion,
+  confirmDeletion,
   createOpsContext,
+  createTenant,
   executeDeletion,
+  previewDeletion,
   query,
   readEvents,
   readTail,
   reconcileLog,
   repairSources,
+  schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
@@ -276,6 +281,88 @@ describe("one of them", () => {
         failed: [{ id: await entity() }],
       });
       expect(await all()).toEqual(left);
+    },
+    T,
+  );
+
+  // The cells stay where they are and none has to be opened: only comparing the values finds it.
+  it(
+    "a field written after the leftover, another would get its value back: left as it is and reported",
+    async () => {
+      await s.reset();
+      anchor = openFileAnchorStore(join(dir, "anchor.json"));
+      await createTenant(s.store, ctx());
+      const text = (name: string) => ({ name, type: "text", description: name });
+      const plan = {
+        name: "plan",
+        kind: "base",
+        description: "a plan",
+        time: { type: "state", granularity: "date" },
+        fields: [text("x"), text("y")],
+      };
+      await schemaDraft(s.store, ctx(), {
+        document: { slot: "home", base_version: null, timezone: "UTC", tables: [plan] },
+      } as never);
+      let id: string | undefined;
+      const said = async (words: string, op: Any) => {
+        const q: Any = await write(s.store, ctx(), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: words }],
+          idempotency_key: words,
+          ops: [
+            { table: "plan", ...(id ? { entity: id, acknowledge: ["overwrite"] } : {}), ...op },
+          ],
+        } as never);
+        id ??= q.ops[0].target.entity;
+        const found = await rowsOf(
+          `SELECT so.source_id AS id FROM sources so
+             JOIN log_content c ON c.seq = so.seq AND c.path = 'text' WHERE c.body LIKE $1`,
+          [`%${words}%`],
+        );
+        return found[0].id as string;
+      };
+      const remove = async (source: string) => {
+        const { binding } = await previewDeletion(s.store, { sources: [source] } as never);
+        const q = await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: `dc_${second}`,
+        } as never);
+        return (q as Any).deletion.id as string;
+      };
+      const from = { valid_from: "2025-01-04" };
+      await said("both fields", { intent: "insert", ...from, set: { x: "a", y: "b" } });
+      const revoke = await said("taken back", { intent: "revoke", ...from });
+      const one = await said("one field again", { intent: "update", ...from, set: { x: "c" } });
+      const cancelled = await remove(one);
+      await cancelDeletion(s.store, anchor, ctx(), {
+        id: cancelled,
+        request: { content: JSON.stringify({ id: cancelled, decision: "cancel" }) },
+      } as never);
+      const tables = (
+        await rowsOf(`SELECT tablename AS t FROM pg_tables
+          WHERE schemaname = 'public' AND (tablename = 'base_sources' OR tablename ~ '^t_')`)
+      ).map((r) => r.t as string);
+      const all = async () => {
+        const out: Record<string, Any[]> = {};
+        for (const t of tables)
+          out[t] = (await rowsOf(`SELECT to_jsonb(q) AS r FROM ${t} q ORDER BY 1`)).map((q) => q.r);
+        return out;
+      };
+      const values = async () => (await read("plan")).map((q: Any) => q.values);
+      const had = await all();
+      expect(await values()).toEqual([{ x: "c", y: null }]);
+      await remove(revoke);
+      expect(await values()).toEqual([{ x: "c", y: "b" }]);
+      // The tables as if that deletion had left the revoke in them.
+      await s.store.write(async (tx) => {
+        for (const [t, rows] of Object.entries(had)) {
+          await tx.query(`DELETE FROM ${t}`);
+          await insertRows(tx, t, rows);
+        }
+      });
+      expect(await repairSources(s.store)).toEqual({ repaired: [], failed: [{ id }] });
+      expect(await all()).toEqual(had);
+      expect(await values()).toEqual([{ x: "c", y: null }]);
     },
     T,
   );
