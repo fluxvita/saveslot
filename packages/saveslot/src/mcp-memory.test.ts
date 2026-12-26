@@ -91,6 +91,16 @@ const LEAVES = [
   "store-postgres/src/internal/locale.ts",
 ];
 
+/** The npm packages taking a home's lock loads: the addon, and what finds its binary. */
+const LOCK_ADDON = [
+  "bare-addon-resolve",
+  "bare-module-resolve",
+  "bare-semver",
+  "fs-native-extensions",
+  "require-addon",
+  "which-runtime",
+];
+
 describe("saveslot mcp", () => {
   it.each([
     ["forwarding to a service that runs", false],
@@ -109,12 +119,7 @@ describe("saveslot mcp", () => {
         expect(files).not.toContain(`daemon/src/${heavy}.ts`);
       // The configuration's parser, and the lock's addon with what finds its binary.
       const npm = r.loaded.filter((f) => !f.endsWith(".ts"));
-      expect(npm).toContain("smol-toml");
-      expect(npm.filter((p) => /pglite|zod|modelcontextprotocol|^pg|noble|age-/.test(p))).toEqual(
-        [],
-      );
-      expect(r.loaded.length).toBeLessThan(40);
-      if (starts) expect(npm).toContain("fs-native-extensions");
+      expect(npm).toEqual(starts ? [...LOCK_ADDON, "smol-toml"].sort() : ["smol-toml"]);
     },
     T,
   );
