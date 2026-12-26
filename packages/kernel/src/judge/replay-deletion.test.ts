@@ -1556,6 +1556,58 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     },
   );
 
+  it.each([
+    ["with nothing after it", []],
+    [
+      "with a later write that touches none of it",
+      [refWrite(90, 80, "10-20", "10-22", "8", { ack: true })],
+    ],
+  ] as [string, Op[]][])(
+    "take_previous over a write that repeated the value past a line only a deleted write states, %s",
+    (_, later) => {
+      // Found by the comparison (seed -1087381874). #60, a candidate on [11-01, 11-05), repeats 9 from
+      // there on: 11-05 is #40's alone. With S40 deleted nobody states it any more: the decision runs
+      // on to the other end of what #60 repeated, over #80's 1. 11-03 is no line of #60's.
+      const ops: Op[] = [
+        refWrite(10, 0, "10-01", null, "9"),
+        refWrite(40, 10, "11-01", "11-05", "1", { ack: true }),
+        refWrite(50, 10, "11-01", "11-03", "1", { ack: true, explicit: true }),
+        refWrite(60, 10, "11-01", null, "9", { explicit: true }),
+        {
+          kind: "write",
+          op: 80,
+          event: 81,
+          seen: 60,
+          valid: { from: { mode: "given", value: d("11-03") }, to: { mode: "next_change" } },
+          fields: { f2: { value: "1", sources: ["S80"], explicit: true } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "resolve",
+          op: 83,
+          event: 84,
+          decision: "take_previous",
+          candidates: [61],
+          unit: "f2",
+        },
+        ...later,
+      ];
+      const gone = new Set([contributionKey(41, "f2")]);
+      const b = sideBySide(ops, ["S40"], [...gone]);
+      const open = [[{ from: d("11-01"), to: null }]];
+      const at84 = (items: readonly { event: number; status: string; valid: unknown }[]) =>
+        items.filter((x) => x.event === 84 && x.status === "applied").map((x) => x.valid);
+      expect(at84(b.after.state.items)).toEqual(open);
+      expect(at84(b.refFinal.items)).toEqual(open);
+      expect(b.ref).toEqual(b.kernel);
+      // Replayed again on the blocks that replay gave: the same.
+      const { table } = judged(STATE_SCHEMA, ops, []);
+      const given = overlay(givenByRecords(b.records), b.after.restated, gone, b.records);
+      const again = replayDeletion(table, b.records, gone, [], given);
+      expect(again.state.items).toEqual(b.after.state.items);
+    },
+  );
+
   // #20 writes 2; #30 and #35, both seen only #10, write 3: candidates in one item. #40 takes #30.
   const twoSame: Op[] = [
     refWrite(10, 0, "10-01", null, "1", { ack: true }),
