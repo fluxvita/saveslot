@@ -770,8 +770,9 @@ describe("the activity hub in a browser", () => {
       });
       let held = 0;
       await page.route(readings, async (route) => {
-        held += 1;
         const response = await route.fetch();
+        // Held from here on: before it, what the test changes next could still be in the answer.
+        held += 1;
         await gate;
         await route.fulfill({ response });
       });
@@ -1127,8 +1128,9 @@ describe("the activity hub in a browser", () => {
       });
       let held = 0;
       await page.route(readings, async (route) => {
-        held += 1;
         const response = await route.fetch();
+        // Held from here on: before it, what the test changes next could still be in the answer.
+        held += 1;
         await gate;
         await route.fulfill({ response });
       });
@@ -1182,8 +1184,9 @@ describe("the activity hub in a browser", () => {
       });
       let held = 0;
       await page.route(readings, async (route) => {
-        held += 1;
         const response = await route.fetch();
+        // Held from here on: before it, what the test changes next could still be in the answer.
+        held += 1;
         await gate;
         await route.fulfill({ response });
       });
