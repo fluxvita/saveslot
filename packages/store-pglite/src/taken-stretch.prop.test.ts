@@ -9,6 +9,7 @@ import {
   cancel,
   close,
   confirm,
+  coveredBetween,
   history,
   open,
   overridden,
@@ -48,8 +49,34 @@ const histories = fc
       freq: 4,
     }),
     f: fc.tuple(stretch, fc.constantFrom("1", "5"), fc.boolean()),
+    // One in three is built so that B alone states the line and E crosses it: with B deleted, the
+    // value taken covers what E said before it.
+    crossing: fc.oneof(
+      { weight: 2, arbitrary: fc.constant(null) },
+      {
+        weight: 1,
+        arbitrary: fc.tuple(fc.integer({ min: 1, max: 8 }), fc.integer({ min: 1, max: 8 })),
+      },
+    ),
   })
-  .map(({ b, c, before, dTo, d, e, f }): { steps: Step[]; last: Said } => {
+  .map((x): { steps: Step[]; last: Said; crossing: boolean } => {
+    const { b, c, before, dTo, d, e, f } = x;
+    if (x.crossing !== null) {
+      const [gap, past] = x.crossing;
+      const line = 20 + gap;
+      return {
+        crossing: true,
+        steps: [
+          ["A", null, "1", "01-01"],
+          ["B", "A", "2", day(line), day(line + 20)],
+          ["D", "A", "1", day(line - 12), day(line + 20)],
+          ["E", "D", "2", day(line - gap), day(line + past)],
+          { take: "D" },
+        ],
+        // Beyond them all: it states none of their days.
+        last: ["F", "E", f[1], day(line + 25), day(line + 27)],
+      };
+    }
     const index = (x: string) =>
       (Date.parse(`2026-${x}T00:00:00Z`) - Date.UTC(2026, 0, 1)) / 86_400_000 / 5;
     const from = Math.max(1, index(b[0]) - before);
@@ -70,7 +97,7 @@ const histories = fc
       ]);
     steps.push({ take: "D" });
     const last: Said = ["F", e === null ? "D" : "E", f[1], f[0][0], to(f[0][1], f[2])];
-    return { steps, last };
+    return { steps, last, crossing: false };
   });
 const words = (steps: readonly Step[]) => steps.flatMap((x) => ("take" in x ? [] : [x[0]]));
 
@@ -113,11 +140,11 @@ it(
     let done = 0;
     let listed = 0;
     await fc.assert(
-      fc.asyncProperty(histories, fc.nat(), async ({ steps, last }, pick) => {
+      fc.asyncProperty(histories, fc.nat(), async ({ steps, last, crossing }, pick) => {
         const all = [...steps, last];
         fc.pre(await history(all));
         const said = words(all);
-        const gone = said[pick % said.length] as string;
+        const gone = crossing ? "B" : (said[pick % said.length] as string);
         const before = await amounts(true);
         const says = await tried(() => overridden(gone));
         if (says === undefined) return;
@@ -125,6 +152,7 @@ it(
         if (id === undefined) return;
         done++;
         if (says.length > 0) listed++;
+        expect(says).toEqual(await coveredBetween(before, await amounts(true), gone));
         await cancel(id);
         expect(await amounts(true)).toEqual(before);
         expect(await sound()).toEqual([]);
@@ -132,6 +160,7 @@ it(
       { numRuns: RUNS },
     );
     expect(done).toBeGreaterThan(RUNS / 2);
+    expect(listed).toBeGreaterThan(0);
     if (process.env["PROP_COUNTS"]) console.log(`cancelled ${done}, with a list ${listed}`);
   },
   LONG,

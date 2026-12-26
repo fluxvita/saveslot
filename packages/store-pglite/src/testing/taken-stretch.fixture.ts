@@ -184,13 +184,50 @@ export async function amounts(givers = false): Promise<string[]> {
   return out;
 }
 
+/** The words of the write an event is of: an entry names the event that wrote the values. */
+const wordsOf = (event: number): string =>
+  [...vers].filter(([, v]) => Number(v.split(".").at(-1)) <= event).at(-1)?.[0] as string;
+const until = (d: string | null) => (d === null ? "" : d.slice(-5));
+
 /** What the preview of deleting `words` says a choice covers only after it. */
 export async function overridden(words: string): Promise<string[]> {
   const p = (await preview(words)).preview as Any;
-  // An entry names the event that wrote the values: the write's own is the last request before it.
-  const said = [...vers].map(([w, v]) => [Number(v.split(".").at(-1)), w] as const);
   return (p.now_overridden ?? []).map(
     (x: Any) =>
-      `${said.filter(([seq]) => seq <= x.seq).at(-1)?.[1]} ${x.field} ${x.valid.valid_from.slice(5)}..${x.valid.valid_to.slice(5)}: ${x.before} -> ${x.after} (${x.decision})`,
+      `${wordsOf(x.seq)} ${x.field} ${until(x.valid.valid_from)}..${until(x.valid.valid_to)}: ${x.before} -> ${x.after} (${x.decision})`,
   );
+}
+
+/**
+ * The same list worked out from what the store held before and after deleting `words` (`amounts`
+ * with givers), day by day: where a write that is not deleted gave the value and a resolution gives
+ * another one now.
+ */
+export async function coveredBetween(
+  before: readonly string[],
+  after: readonly string[],
+  words: string,
+): Promise<string[]> {
+  const taken = new Set(
+    (await rowsOf("SELECT seq FROM log_content WHERE path = 'take'")).map((x) => Number(x.seq)),
+  );
+  const cells = (xs: readonly string[]) =>
+    xs.map((x) => {
+      const [, from, value, by] = /^(.*): (.*) by (.*)$/.exec(x) as unknown as string[];
+      return { from: from as string, value: value as string, by: Number(by) };
+    });
+  const [was, now] = [cells(before), cells(after)];
+  const days = [...new Set([...was, ...now].map((c) => c.from))].sort();
+  const at = (xs: typeof was, d: string) => xs.filter((c) => c.from <= d).at(-1);
+  const out: { by: number; seq: number; from: string; to: string; says: string }[] = [];
+  days.forEach((d, i) => {
+    const [a, b] = [at(was, d), at(now, d)];
+    if (a === undefined || b === undefined || a.value === "null" || a.value === b.value) return;
+    if (a.by === b.by || !taken.has(b.by) || taken.has(a.by) || wordsOf(a.by) === words) return;
+    const to = days[i + 1] ?? "";
+    const last = out.at(-1);
+    if (last !== undefined && last.to === d && last.by === b.by && last.seq === a.by) last.to = to;
+    else out.push({ by: b.by, seq: a.by, from: d, to, says: `${a.value} -> ${b.value}` });
+  });
+  return out.map((x) => `${wordsOf(x.seq)} amount ${x.from}..${x.to}: ${x.says} (take_candidate)`);
 }
