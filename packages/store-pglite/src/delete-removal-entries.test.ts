@@ -24,7 +24,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
+import { registerActors, removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -136,6 +136,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "saveslot-removal-entries-anchor-"));
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [A, B, C]);
   await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: null, timezone: "UTC", tables: [PLANS] },
   });

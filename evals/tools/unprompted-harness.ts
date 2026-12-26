@@ -23,6 +23,7 @@ import {
   type ServedTenant,
 } from "@fluxvita/saveslot-service";
 import { osFileLock, PgliteBackend } from "@fluxvita/saveslot-store-pglite";
+import { registerActors } from "../../packages/kernel/src/ops/register-actors.fixture.ts";
 import type { ApiContext, ToolResultSeen } from "../../packages/server/src/api.ts";
 import { type LocalListener, listenLocal } from "../../packages/server/src/local.ts";
 import type { RecordedToolCall } from "./unprompted-metrics.ts";
@@ -30,6 +31,8 @@ import type { McpToolDef } from "./unprompted-presentations.ts";
 import { slotDocumentOf, type UnpromptedProfile } from "./unprompted-schema.ts";
 
 const MCP_PROTOCOL_VERSION = "2025-11-25";
+/** The connection the evaluated agent calls as, registered in every template tenant. */
+const AGENT = `ci_${"0".repeat(26)}` as const;
 
 /** Fast in-eval PGlite backend: eval temp homes are discarded after each run, no host fsync needed. */
 const evalBackend = () => new PgliteBackend({ durability: "pglite-default" });
@@ -118,7 +121,7 @@ class LiveInstance implements ToolExecutor {
 
     const agentPrincipal: Principal = {
       kind: "connection",
-      actor: `ci_${"0".repeat(26)}`,
+      actor: AGENT,
       scopes: ["saveslot.read", "saveslot.write"],
       visibility: { kind: "all" },
     };
@@ -364,6 +367,7 @@ export class ProfileHarness {
     const windows = { requestKey: 600_000, idempotencyKey: 86_400_000 };
 
     try {
+      await registerActors(tenant.store, [AGENT]);
       const svBySlot = new Map<string, number>();
       for (const s of profile.slots) {
         const doc = slotDocumentOf(s, profile.timezone);

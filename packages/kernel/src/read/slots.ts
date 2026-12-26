@@ -6,6 +6,7 @@
 // «How long an old name is still recognized»): the read says so with `renamed`.
 
 import type { CompiledSchema, CompiledTable, SlotId } from "@fluxvita/saveslot-contract-core";
+import { kindOfId } from "../pending/actors.ts";
 import {
   FieldVisibilityNotImplemented,
   fold,
@@ -146,12 +147,13 @@ export async function slotCreators(
 ): Promise<Map<SlotId, string>> {
   const out = new Map<SlotId, string>();
   if (slots.length === 0) return out;
-  const r = await tx.query<{ slot: string; kind: string }>(
-    `SELECT e.slot, p.kind FROM log_events e JOIN principals p ON p.id = e.actor
+  // One never registered by the form of its ID (09 §5.3 «The actor was registered»).
+  const r = await tx.query<{ slot: string; actor: string; kind: string | null }>(
+    `SELECT e.slot, e.actor, p.kind FROM log_events e LEFT JOIN principals p ON p.id = e.actor
      WHERE e.seq IN (SELECT MIN(seq) FROM log_events WHERE slot = ANY($1) GROUP BY slot)`,
     [[...slots]] as never,
   );
-  for (const x of r.rows) out.set(x.slot as SlotId, x.kind);
+  for (const x of r.rows) out.set(x.slot as SlotId, x.kind ?? kindOfId(x.actor));
   return out;
 }
 

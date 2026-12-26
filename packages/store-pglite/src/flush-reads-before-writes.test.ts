@@ -31,6 +31,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -409,7 +410,7 @@ describe("a kept read the database refuses for itself: dropped, not held against
 });
 
 describe("the scheduler's flush, in the store's own turn of its queue", () => {
-  const OTHER = `u_${"2".repeat(26)}`;
+  const OTHER = `ci_${"2".repeat(26)}`;
   const system = () => createOpsContext({ ...ctx(), actor: "system", trigger: "flushReads" });
   /** One read the database can never store (its operation outside read_log's CHECK), kept. */
   const keepBad = (like: ReturnType<ReturnType<typeof readBufferOf>["entries"]>[number]) => {
@@ -497,6 +498,7 @@ describe("the scheduler's flush, in the store's own turn of its queue", () => {
         }
         await flushReads(s.store, system());
         // A principal that never wrote reads the table: its read only says which version it saw.
+        await registerActors(s.store, [OTHER]);
         const as = () => ({ ...ctx(), actor: OTHER as never });
         await query(s.store, as(), { table: "diary.notes" });
         const [good] = readBufferOf(s.store).entries();

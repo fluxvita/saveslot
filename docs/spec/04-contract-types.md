@@ -2627,6 +2627,9 @@ interface LogReconcileResult {
   mismatches: Array<{ table: string; row?: string; field?: string; kind: "missing" | "extra" | "different" }>;
   /** The number of entries after deduplication, counted before truncating to 100. It counts by position while mismatched counts by row; the two differ in basis on purpose. */
   mismatches_total: number;
+  /** The users and connections that wrote events and are still not registered at the end of the log (09-event-format §5.3 "The actor was registered"), by number of events, the most first, at most 100; not given when there are none. */
+  unregistered_actors?: Array<{ principal: string; events: number }>;
+  unregistered_actors_total?: number;   // how many there are; not given when there are none
 }
 
 /** Import into an empty tenant. Given only to user sessions. The input is the byte stream of the export file (one file, or several segments cut by resuming with after, joined in order); there are no other parameters. */
@@ -2641,6 +2644,9 @@ interface ImportResult {
   pending_deletions: { executed: number; carried: number };   // those for which a tombstone was added; those still waiting to be executed, whole-slot deletions included
   exported_at: string;
   not_imported: Array<"read_log" | "credentials" | "external_files" | "artifacts">;   // artifacts: Artifacts are in application-layer storage, not in the export (04-contract section 17)
+  /** The users and connections that wrote events and are still not registered at the end of the log (09-event-format §5.3 "The actor was registered"), by number of events, the most first, at most 100; not given when there are none. */
+  unregistered_actors?: Array<{ principal: string; events: number }>;
+  unregistered_actors_total?: number;   // how many there are; not given when there are none
 }
 
 interface ExportParams {

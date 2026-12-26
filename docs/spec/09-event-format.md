@@ -535,6 +535,14 @@ It is not a judgement and **has no `ctx`**, and no `task` or `request_key` eithe
 
 All four are head events and carry the `ctx` of §5.1 (there is no slot, so it has only `now` and `ruleset_version`). The `actor` of `principal.registered` and `principal.renamed` is the user principal that started them; for the `actor` of `principal.scope_changed` and `principal.revoked`, see the note under each type; the `ctx` has the same shape for every kind of initiator. **In the first version they carry no `task`, `request_key` or `idempotency`**: the contract's `connections.*` has no task identifier or idempotency key parameter, and principal management does no idempotent de-duplication.
 
+**The actor was registered**: each check looks only at whether the principal is in `principals`, not at whether it is still valid (authentication and each operation check that). `system` needs no registration; the user principal that a genesis or an import registers counts as registered in the event that registers it.
+
+- **When a new operation is appended**: `actor` is checked in the same write transaction. When it was not registered, the operation is refused and nothing is written. This holds for every principal and every event type.
+- **`apply`**: an event whose `actor` is a user principal or a connection that was not registered is applied as usual, the same for a new write and in a replay: a program that calls the kernel package directly, without the service, may have written such a log, and the tenant must still open.
+- **The principal in the `principal` block**: for `principal.renamed`, `principal.scope_changed` and `principal.revoked`, `apply` stops when the principal in the block was not registered before the event.
+
+When the log has user principals or connections that are still not registered at its end, the results of an import and of `log.reconcile` give their IDs and the number of events of each: at most 100 of them, and the total. An upgrade and a restore do not replay the log from the start and do not give them. They are not registered automatically, and they cannot authenticate; where they are read, the form of the ID tells whether it is a user or a connection, and the name given is the ID. To write again with the ID of such a connection, a valid user principal first registers it with that ID; a user principal that was not registered cannot be registered afterwards in the same tenant; only when that user imports the export into an empty tenant does `tenant.imported` register it (§5.2).
+
 #### `principal.registered`
 
 | path | kind | content |

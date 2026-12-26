@@ -8,7 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendOperation,
+  applyEvents,
   type DeletionEntry,
+  eventsOf,
   type NewOperation,
   RestoreError,
   readEvents,
@@ -21,7 +23,6 @@ import type { PgliteTenantStore } from "./backend.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const USER = `u_${"1".repeat(26)}` as const;
-const CONN = `ci_${"2".repeat(26)}` as const;
 const SLOT = `sl_${"3".repeat(16)}` as const;
 const ROW = `r_${"6".repeat(26)}` as const;
 const TENANT = `tn_${"8".repeat(26)}` as const;
@@ -45,7 +46,7 @@ const genesis: NewOperation = {
 };
 
 const write = (value: string): NewOperation => ({
-  actor: CONN,
+  actor: USER,
   now: "2026-11-10T04:10:00.000Z" as NewOperation["now"],
   events: [
     {
@@ -97,7 +98,7 @@ beforeEach(async () => {
   roots.push(root);
   store = await testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
   anchor = openFileAnchorStore(join(root, "anchor.json"));
-  await store.write((tx) => appendOperation(tx, genesis));
+  await store.write(async (tx) => applyEvents(tx, eventsOf(await appendOperation(tx, genesis))));
   await store.write((tx) => appendOperation(tx, write("45")));
   await store.write((tx) => appendOperation(tx, write("50")));
 }, T);

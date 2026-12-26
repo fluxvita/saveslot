@@ -40,7 +40,14 @@
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";
 import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
-import { readEvents, readTail, wholeSlotTombstones } from "../log/index.ts";
+import {
+  readEvents,
+  readTail,
+  tallyActors,
+  type UnregisteredActors,
+  unregisteredOf,
+  wholeSlotTombstones,
+} from "../log/index.ts";
 import { loadRsql } from "../rules/index.ts";
 import { KERNEL_TABLES } from "../store/format-v1.ts";
 import type { ReadTx, SqlValue, TenantStore } from "../store/ports.ts";
@@ -55,7 +62,7 @@ export interface ReconcileMismatch {
 }
 
 /** 04-contract-types §8.4 `LogReconcileResult`. */
-export interface ReconcileResult {
+export interface ReconcileResult extends UnregisteredActors {
   readonly compared_to: Seq;
   readonly tables: readonly {
     readonly name: string;
@@ -125,6 +132,7 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
       cleared = { tombstone, stretches: await clearedStretches(tx) };
     return cleared.stretches;
   };
+  const actors = new Map<string, number>();
   let done = 0;
   o.onPhase?.("replay", done);
   for (;;) {
@@ -139,7 +147,7 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         await same(tx);
         return { ...(await batchOf(tx, done, end, batch)), cleared: await stretches(tx) };
       });
-      done = await copy(o.scratch, rows, deleted, rows.cleared);
+      done = await copy(o.scratch, rows, deleted, rows.cleared, actors);
     }
   }
   return o.live.read(async (live) => {
@@ -152,9 +160,13 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         await batchOf(live, done, end, batch),
         deleted,
         await stretches(live),
+        actors,
       );
     o.onPhase?.("compare", end);
-    return o.scratch.read((scratch) => compare(live, scratch, end, o.page ?? 1000));
+    return o.scratch.read(async (scratch) => ({
+      ...(await compare(live, scratch, end, o.page ?? 1000)),
+      ...(await unregisteredOf(scratch, actors)),
+    }));
   });
 }
 
@@ -210,6 +222,7 @@ async function copy(
   b: Batch,
   deleted: ReadonlySet<string>,
   cleared: ClearedStretches,
+  actors: Map<string, number>,
 ): Promise<Seq> {
   await scratch.write(async (tx) => {
     for (const [table, rows] of [
@@ -233,6 +246,10 @@ async function copy(
         clearedStretches: cleared,
       });
   });
+  tallyActors(
+    actors,
+    b.events.map((e) => e["actor"]),
+  );
   return b.to;
 }
 

@@ -24,6 +24,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -451,7 +452,8 @@ describe("a deletion item's detail: its own deletion only, who closed it, and wh
     async () => {
       const { binding } = await previewed();
       const receipt = await confirm(binding);
-      const OTHER = `u_${"2".repeat(26)}`;
+      const OTHER = `ci_${"2".repeat(26)}`;
+      await registerActors(s.store, [OTHER]);
       await resolve(
         s.store,
         { ...ctx(), actor: OTHER as never },

@@ -26,6 +26,7 @@ import {
   actorsNow,
   COMPILED_V1,
   createSlotEvents,
+  registerActors,
   resolveInTx,
   SLOT,
   scratchAnchorStore,
@@ -42,7 +43,11 @@ const OTHER = `ci_${"2".repeat(26)}`;
  * A principal as a receipt names it (04-contract-types §1.6): the tenant's user and a connection
  * these cases never register have no name in the log, so their ID stands in, as the reads give it.
  */
-const asActor = (id: string) => ({ kind: "user", id, name: id });
+const asActor = (id: string) => ({
+  kind: id.startsWith("ci_") ? "connection" : "user",
+  id,
+  name: id,
+});
 const fields = [
   { id: "f2", name: "b", type: "text", required: true, description: "b" },
   { id: "f3", name: "c", type: "text", description: "c" },
@@ -172,6 +177,7 @@ beforeEach(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(s.store, [OTHER]);
   await s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,
@@ -2000,27 +2006,17 @@ describe("a receipt names principals as of its own operation (04-contract-types 
   );
 
   it(
-    "a principal the log had not registered by the write, and system: named as the reads named them then; registered later, the replay is unchanged",
+    "system, which no caller writes as: named as the reads name it (a writer never registered: registered-actor.test.ts)",
     async () => {
-      const late = `ci_${"5".repeat(26)}`;
-      const byLate = await stale(late);
-      const params = { ...byLate.mine("m"), idempotency_key: "k-6" };
-      const reads = await s.store.read((tx) => actorsNow(tx, [late, "system"]));
-      const first = await send(params);
-      expect(byOf(first)).toEqual({
-        seq: byLate.theirs.seq,
-        actor: { kind: "user", id: late, name: late },
+      const first = await send({
+        sv: 1,
+        ops: [{ intent: "insert", table: "rows", set: { b: "x" } }],
       });
-      expect((byOf(first) as { actor: unknown }).actor).toEqual(reads.get(late));
-      // A caller cannot write as system, so no receipt here names it: the function, at this write.
+      const system = { kind: "system", id: "system", name: "system" };
       const asOf = await s.store.read((tx) => actorsAsOf(tx, ["system"], first.seq as number));
-      expect(asOf.get("system")).toEqual({ kind: "system", id: "system", name: "system" });
-      expect(asOf.get("system")).toEqual(reads.get("system"));
-      await register(DESK, late);
-      expect((await s.store.read((tx) => actorsNow(tx, [late]))).get(late)).toEqual(
-        connection(late, DESK),
-      );
-      sameAsFirst(first, await send(params));
+      expect(asOf.get("system")).toEqual(system);
+      const reads = await s.store.read((tx) => actorsNow(tx, ["system"]));
+      expect(reads.get("system")).toEqual(system);
     },
     T,
   );

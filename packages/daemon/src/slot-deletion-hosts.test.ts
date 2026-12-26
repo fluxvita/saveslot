@@ -591,16 +591,19 @@ describe("a whole slot's deletion on the server, its tenant's database put back 
     await host.down();
     // As a process ended between the change's confirmation and its build leaves it.
     const store = await open(await host.storageOf(d));
-    await store.write((tx) =>
-      startMigrationForTests(tx, {
+    await store.write(async (tx) => {
+      const user = await tx.query<{ id: string }>(
+        "SELECT id FROM principals WHERE kind = 'user' AND state = 'active'",
+      );
+      await startMigrationForTests(tx, {
         slot: d.diary,
         from: 1,
         to: 2,
         id: `m_${"1".repeat(16)}`,
-        actor: `u_${"2".repeat(26)}`,
+        actor: user.rows[0]?.id as string,
         now: new Date(host.clock.ms).toISOString(),
-      }),
-    );
+      });
+    });
     await store.close();
     const backups = join(root, `backups${n++}`);
     const all = [a, b, c, d, e];

@@ -38,6 +38,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
 import {
   readsRecorded,
+  registerActors,
   rowsSlot,
   userConfirms,
 } from "../../../service/src/testing/confirm-item.fixture.ts";
@@ -195,6 +196,7 @@ beforeAll(async () => {
       throw new Error("no client document is fetched here");
     },
   });
+  await registerActors(bed.tenant, [A, B]);
   const keyFile = join(root, "handle-key");
   await CursorKeys.createFile(keyFile);
   cursors = await CursorKeys.fromFile(keyFile);

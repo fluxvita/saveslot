@@ -30,6 +30,7 @@ import {
   COMPILED_V1,
   createSlotEvents,
   failPremiseDetectionForTests,
+  registerActors,
   resolveInTx,
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
@@ -214,6 +215,7 @@ beforeEach(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(s.store, [OTHER]);
   await s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,

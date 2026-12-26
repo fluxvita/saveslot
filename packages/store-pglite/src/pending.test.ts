@@ -22,6 +22,7 @@ import {
   createSlotEvents,
   DRAFT,
   itemEntries,
+  registerActors,
   SLOT,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -145,6 +146,7 @@ beforeEach(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(s.store, [OTHER]);
   await s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,

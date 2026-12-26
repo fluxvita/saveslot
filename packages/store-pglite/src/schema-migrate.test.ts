@@ -25,7 +25,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
+import { registerActors, startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -1610,7 +1610,8 @@ describe("a constant backfill on an entity a deletion touched", () => {
       // §5.9 `restated/<k>`). A switch adding a required field with a constant then records the
       // stretch it fills with the contributions giving its ends (09-event-format §5.5), read as
       // `apply` stored the entity: the corroboration's item of the amount.
-      const OTHER = `u_${"2".repeat(26)}`;
+      const OTHER = `ci_${"2".repeat(26)}`;
+      await registerActors(s.store, [OTHER]);
       const first = await w({
         table: "budget",
         intent: "insert",

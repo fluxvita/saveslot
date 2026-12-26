@@ -8,8 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendOperation,
+  applyEvents,
   clearBlocks,
   continueOperation,
+  eventsOf,
   LogAppendError,
   type NewOperation,
   readEvents,
@@ -21,7 +23,6 @@ import type { PgliteTenantStore } from "./backend.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const USER = `u_${"1".repeat(26)}` as const;
-const CONN = `ci_${"2".repeat(26)}` as const;
 const SLOT = `sl_${"3".repeat(16)}` as const;
 const ROW = `r_${"6".repeat(26)}` as const;
 type Instant = NewOperation["now"];
@@ -44,7 +45,7 @@ const genesis: NewOperation = {
 };
 
 const write = (now: Instant, value: string): NewOperation => ({
-  actor: CONN,
+  actor: USER,
   now,
   events: [
     {
@@ -87,7 +88,7 @@ beforeAll(async () => {
   const root = mkdtempSync(join(tmpdir(), "saveslot-log-"));
   roots.push(root);
   store = await testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
-  await store.write((tx) => appendOperation(tx, genesis));
+  await store.write(async (tx) => applyEvents(tx, eventsOf(await appendOperation(tx, genesis))));
   await store.write((tx) => appendOperation(tx, write(t("04:10"), "45")));
   await store.write((tx) => appendOperation(tx, write(t("04:05"), "50")));
 }, T);
@@ -173,8 +174,8 @@ describe("the log on PGlite", () => {
       // actor column, still the old actor, no longer matches the header either.
       await store.write((tx) =>
         tx.query("UPDATE log_events SET header = replace(header, $1, $2) WHERE seq = 5", [
-          CONN,
-          `ci_${"9".repeat(26)}`,
+          USER,
+          `u_${"9".repeat(26)}`,
         ]),
       );
       res = await store.read((tx) => verifyLog(tx, 2));
@@ -188,7 +189,7 @@ describe("the log on PGlite", () => {
         const header = r.rows[0]?.header ?? "";
         await tx.query(
           "UPDATE log_events SET header_hash = decode($1, 'hex'), actor = $2 WHERE seq = 5",
-          [createHash("sha256").update(header, "utf8").digest("hex"), `ci_${"9".repeat(26)}`],
+          [createHash("sha256").update(header, "utf8").digest("hex"), `u_${"9".repeat(26)}`],
         );
       });
       res = await store.read((tx) => verifyLog(tx, 2));
@@ -222,7 +223,7 @@ describe("continuing an operation on PGlite", () => {
       { kind: "pglite", dir: join(root, "tenant") },
       { create: true },
     );
-    await fresh.write((tx) => appendOperation(tx, genesis));
+    await fresh.write(async (tx) => applyEvents(tx, eventsOf(await appendOperation(tx, genesis))));
   }, T);
   afterAll(async () => {
     await fresh?.close();
@@ -242,7 +243,7 @@ describe("continuing an operation on PGlite", () => {
       });
       expect([c.op, c.at, c.events.map((e) => e.seq)]).toEqual([2, t("04:10"), [5]]);
       const [e] = await fresh.read((tx) => readEvents(tx, 5, 5));
-      expect([e?.header["op"], e?.header["at"], e?.header["actor"]]).toEqual([2, t("04:10"), CONN]);
+      expect([e?.header["op"], e?.header["at"], e?.header["actor"]]).toEqual([2, t("04:10"), USER]);
       expect(await fresh.read((tx) => verifyLog(tx))).toMatchObject({
         events: 5,
         chain: { intact: true },

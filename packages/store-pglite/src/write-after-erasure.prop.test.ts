@@ -51,6 +51,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -63,7 +64,7 @@ const T = 600_000;
 // the file's limit leaves that spread room without hiding a real slowdown of several times.
 const T_PROPERTY = 1_200_000;
 const TENANT = `tn_${"7".repeat(26)}`;
-const ACTORS = [`u_${"1".repeat(26)}`, `u_${"2".repeat(26)}`] as const;
+const ACTORS = [`u_${"1".repeat(26)}`, `ci_${"2".repeat(26)}`] as const;
 const U = ACTORS[0];
 
 type Kind = "timeless" | "event" | "state";
@@ -160,8 +161,14 @@ const execute = async (id: string) => {
   return r;
 };
 
-/** An empty storage with the slot. */
-async function fresh() {
+/** The connections the property's steps and reads write as. */
+const CONNECTIONS = [`ci_${"2".repeat(26)}`, `ci_${"3".repeat(26)}`];
+
+/**
+ * An empty storage with the slot, `connections` registered first: each takes an event, so a case
+ * written on the events' numbers registers only what it writes as.
+ */
+async function fresh(connections: readonly string[] = CONNECTIONS) {
   await s.reset();
   cur = s.store;
   minute = 0;
@@ -170,6 +177,7 @@ async function fresh() {
   dir = mkdtempSync(join(tmpdir(), "saveslot-write-after-erasure-prop-anchor-"));
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(cur, ctx());
+  await registerActors(cur, connections);
   await schemaDraft(cur, ctx(), {
     document: {
       slot: "home",
@@ -538,7 +546,7 @@ const probeAll = async (b: Built, vers: readonly string[]): Promise<Answers> => 
 // ---- reads and the fallback ----
 
 /** Reads the row's `ver` as it was given before (a separate connection does the reading). */
-const READER = `u_${"3".repeat(26)}`;
+const READER = `ci_${"3".repeat(26)}`;
 const flush = () =>
   flushReads(
     cur,
@@ -1303,7 +1311,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "update", field: 0, stale: 0, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         const d = await deleteSaid((a.done[0] as Done).text);
         if (carry) await execute(d.deletion.id);
@@ -1392,7 +1400,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "update", field: 1, stale: null, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("state", steps);
         expect(a.done.map((d) => d.text.startsWith("step"))).toEqual([true, true, true]);
         const x = await wr({
@@ -1475,7 +1483,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "update", field: 1, stale: 1, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("state", steps);
         expect(a.done.map((d) => d.seq)).toEqual([10, 13]);
         const d = await deleteSaid((a.done[0] as Done).text);
@@ -1505,7 +1513,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "corroborate", field: 0, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         const d = await deleteSaid((a.done[0] as Done).text);
         if (carry) await execute(d.deletion.id);
@@ -1526,7 +1534,7 @@ describe("a counterexample, as a fixed case", () => {
       // again): the stretch is [13, 16). A premise on #10's ver, which is outside it.
       const steps: Step[] = [{ k: "update", field: 0, stale: null, by: 0 }];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         expect(a.done.map((d) => d.seq)).toEqual([10, 13]);
         const d = await deleteSaid((a.done[1] as Done).text);
@@ -1553,7 +1561,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "revoke", by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16]);
         const d = await deleteSaid((a.done[0] as Done).text);
@@ -1584,7 +1592,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "revoke", by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16, 19, 22]);
         const d = await deleteSaid((a.done[0] as Done).text);
@@ -1592,7 +1600,7 @@ describe("a counterexample, as a fixed case", () => {
         return { premise: await premiseOn(a, a.done[2]?.ver as string), c: d.seq as number };
       };
       const none = async () => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         return premiseOn(a, a.done[2]?.ver as string);
       };
@@ -1616,6 +1624,7 @@ describe("a counterexample, as a fixed case", () => {
   it(
     "a premise seen before a stretch, the row changed inside it: changed before the execution, changed from c after it",
     async () => {
+      // (The numbers leave out the two events that register the connections.)
       // An event table. #10 a lunch (S0); #13 the amount v1, from #10; #16 the place corroborated
       // (S2); #19 the place v3. S2 deleted (c = 22): the stretch is [16, 22), #19 in it. A premise
       // on #13's ver, before the stretch: #19 changed the place after it.
@@ -1627,10 +1636,12 @@ describe("a counterexample, as a fixed case", () => {
       const run = async (carry: boolean) => {
         await fresh();
         const a = await history("event", steps);
-        expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16, 19]);
+        const n = CONNECTIONS.length;
+        expect(a.done.map((d) => d.seq - n)).toEqual([10, 13, 16, 19]);
         const d = await deleteSaid((a.done[2] as Done).text);
         if (carry) await execute(d.deletion.id);
-        return { premise: await premiseOn(a, a.done[1]?.ver as string), c: d.seq as number };
+        const premise = await premiseOn(a, a.done[1]?.ver as string);
+        return { premise: { ...premise, since: Number(premise.since) - n }, c: d.seq - n };
       };
       const before = await run(false);
       const after = await run(true);
@@ -1663,7 +1674,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "undo", by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("state", steps);
         expect(a.done.map((d) => [d.seq, d.ver])).toEqual([
           [10, "v10.0"],
@@ -1720,7 +1731,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "update", field: 0, stale: 0, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16]);
         const d = await deleteSaid((a.done[0] as Done).text);
@@ -1748,7 +1759,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "update", field: 0, stale: 0, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         // The last update, its version the deleted add's, is refused on the revoked row (`a.failed`).
         expect([a.done.map((d) => d.seq), a.failed]).toEqual([[10, 13, 16], 1]);
@@ -1779,7 +1790,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "corroborate", field: 1, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("state", steps);
         expect(a.done.map((d) => d.seq)).toEqual([10, 13, 16]);
         const d = await deleteSaid((a.done[0] as Done).text);
@@ -1809,7 +1820,7 @@ describe("a counterexample, as a fixed case", () => {
         { k: "corroborate", field: 0, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("state", steps);
         const ds = [
           await deleteSaid((a.done[0] as Done).text),
@@ -1841,7 +1852,7 @@ describe("two deletions on a row, the first only swapping a giver, inside the se
           { k: "corroborate", field: 0, by: 0 },
         ];
         const run = async (carry: boolean) => {
-          await fresh();
+          await fresh([]);
           const a = await history(kind, steps);
           expect(a.done).toHaveLength(3);
           const ds = [
@@ -1935,7 +1946,7 @@ describe("exception one, a deletion: listing the row as sources_changed with no 
         { k: "update", field: 0, stale: null, by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         const ds = [
           await deleteSaid((a.done[0] as Done).text),
@@ -1981,7 +1992,7 @@ describe("a deletion that touched a revoked row without listing it, inside a lat
         { k: "revoke", by: 0 },
       ];
       const run = async (carry: boolean) => {
-        await fresh();
+        await fresh([]);
         const a = await history("timeless", steps);
         const ds = [
           await deleteSaid((a.done[1] as Done).text),

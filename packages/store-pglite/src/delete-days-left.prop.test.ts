@@ -28,6 +28,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -201,10 +202,12 @@ let scratch: ReusableStore;
 let root: string;
 let second = 0;
 let n = 0;
+/** The second writer: a connection, registered before the slot is created. */
+const OTHER = `ci_${"2".repeat(26)}`;
 const ctx = (other = false) =>
   createOpsContext({
     tenant: TENANT,
-    actor: `u_${(other ? "2" : "1").repeat(26)}`,
+    actor: other ? OTHER : `u_${"1".repeat(26)}`,
     trigger: null,
     task: "w",
     visibility: { kind: "all" },
@@ -427,6 +430,7 @@ async function run(name: string, { writes, steps }: Sample): Promise<number> {
   await s.reset();
   const anchor: AnchorStore = openFileAnchorStore(join(root, `${++n}.json`));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [OTHER]);
   await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: null, timezone: "UTC", tables: TABLES },
   });

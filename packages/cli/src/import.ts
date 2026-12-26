@@ -282,6 +282,8 @@ function resultLines(r: ImportResult): Line[] {
     t`${words(TEXTS.importDisabled)} ${num(r.principals_disabled)}`,
     t`${words(TEXTS.importTombstones)} ${num(r.pending_deletions.executed)} · ${words(TEXTS.importCarried)} ${num(r.pending_deletions.carried)}`,
   ];
+  if (r.unregistered_actors_total !== undefined)
+    out.push(t`${words(TEXTS.importUnregistered)} ${num(r.unregistered_actors_total)}`);
   if (r.not_imported.length > 0) {
     out.push([
       ...t`${words(TEXTS.importNotImported)} `,

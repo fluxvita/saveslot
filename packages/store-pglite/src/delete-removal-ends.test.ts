@@ -23,6 +23,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import {
+  registerActors,
   removalOwnDepsOnlyForTests,
   writeBackRegistrarsOffForTests,
 } from "@fluxvita/saveslot-kernel/testing";
@@ -107,6 +108,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "saveslot-zz-h-anchor-"));
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [A, B, C, D]);
 }, T);
 afterEach(() => {
   removalOwnDepsOnlyForTests(false);

@@ -12,6 +12,7 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -56,6 +57,7 @@ const slot = (name: string, tables: unknown[]) =>
 async function tenant(slots: Record<string, unknown[]>) {
   await s.reset();
   await createTenant(s.store, ctxOf(USER, ALL));
+  await registerActors(s.store, [CONN, OTHER]);
   for (const [name, tables] of Object.entries(slots)) await slot(name, tables);
   const c = (await catalog(s.store, ctxOf(USER, ALL), {})) as unknown as {
     slots: { slot: string; slot_id: string }[];

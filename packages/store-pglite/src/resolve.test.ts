@@ -26,6 +26,7 @@ import {
 import {
   COMPILED_V1,
   createSlotEvents,
+  registerActors,
   resolveInTx,
   scratchAnchorStore,
   writeInTx,
@@ -198,6 +199,7 @@ beforeEach(async () => {
       confirmation: null,
     }),
   );
+  await registerActors(s.store, [OTHER]);
   await s.store.write(async (tx) => {
     const op = await appendOperation(tx, {
       actor: USER as never,
@@ -604,7 +606,7 @@ describe("the order of the checks (04-contract `resolve`)", () => {
         reason: "candidate_required",
         candidate_choices: [
           { index: 0, seq: c.seq, actor: { kind: "user", id: USER, name: USER } },
-          { index: 1, seq: d.seq, actor: { kind: "user", id: OTHER, name: OTHER } },
+          { index: 1, seq: d.seq, actor: { kind: "connection", id: OTHER, name: OTHER } },
         ],
       });
       expect(

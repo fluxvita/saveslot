@@ -32,6 +32,7 @@ import {
   existingKeys,
   existingKeysWhole,
   matchKey,
+  registerActors,
   tableKeys,
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
@@ -404,6 +405,7 @@ describe.each(TABLES)("writing by entity_key: $table", (t: Keyed) => {
             confirmation: null,
           }),
         );
+        await registerActors(store, [OTHER]);
         await store.write(async (tx) => {
           const op = await appendOperation(tx, {
             actor: USER as never,

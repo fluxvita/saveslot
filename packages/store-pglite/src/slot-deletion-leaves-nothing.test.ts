@@ -126,7 +126,8 @@ const PLANS = `${m("slot")}.${m("plans")}`;
 const TRIPS = `${m("slot")}.${m("trips")}`;
 const CARDS = `${m("slot")}.${m("cards")}`;
 
-const as = (task: string | null, actor = `u_${"1".repeat(26)}`) =>
+/** By default as the tenant's user (testing/deletion-history.fixture.ts). */
+const as = (task: string | null, actor = `u_${"2".repeat(26)}`) =>
   createOpsContext({
     tenant: TENANT,
     actor,

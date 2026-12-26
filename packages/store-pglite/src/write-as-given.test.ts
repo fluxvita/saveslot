@@ -18,6 +18,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { expectAsGiven } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -25,7 +26,7 @@ import { openReusable, type ReusableStore } from "./testing/reusable-store.fixtu
 const T = 240_000;
 const TENANT = `tn_${"7".repeat(26)}`;
 const U1 = `u_${"1".repeat(26)}`;
-const U2 = `u_${"2".repeat(26)}`;
+const U2 = `ci_${"2".repeat(26)}`;
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 let s: ReusableStore;
@@ -88,6 +89,7 @@ async function setup() {
   // confirmation is refused when the register has a deletion the log has not.
   const anchor = openFileAnchorStore(join(mkdtempSync(join(dir, "h-")), "anchor.json"));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [U2]);
   await schemaDraft(s.store, ctx(), {
     document: { slot: "ledger", base_version: null, timezone: "UTC", tables: [TABLE] },
   });
