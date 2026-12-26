@@ -815,7 +815,7 @@ interface SourceRef {
   correction?: true;             // used as a value source by a correction write
   level?: SourceLevel; literal?: "hit" | "miss" | "na";
   text?: UntrustedText;          // when expand_sources: true; not given for a deleted one
-  removed?: true;
+  removed?: true;                // physically deleted (a tombstone); one pending deletion is not marked, and gives no text either
 }
 
 interface AsOfResult extends CommonResult, PageResult {

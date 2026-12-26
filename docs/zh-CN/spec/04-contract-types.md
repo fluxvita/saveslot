@@ -816,7 +816,7 @@ interface SourceRef {
   correction?: true;             // 被一次纠错写入用作值来源
   level?: SourceLevel; literal?: "hit" | "miss" | "na";
   text?: UntrustedText;          // expand_sources: true 时；已删除的不给
-  removed?: true;
+  removed?: true;                // 已物理删除（有墓碑）；宽限期内待删除的不标，同样不给原文
 }
 
 interface AsOfResult extends CommonResult, PageResult {
