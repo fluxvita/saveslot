@@ -70,6 +70,8 @@ interface Host {
   signIn(sid?: string): Promise<{ call: Call; end(): Promise<void> }>;
   /** The platform's logout notice: of `sid`, or of every session of the user. */
   signOut(sid?: string): Promise<void>;
+  /** Runs `f` before the next transaction that writes to a tenant's database. */
+  beforeWrite(f: () => Promise<void>): void;
   /** What waits, as if this much time had passed. */
   pass(ms: number): Promise<void>;
 }
@@ -170,9 +172,10 @@ async function server(at_ = "server"): Promise<Deployment> {
   await initOAuthTables(store);
   const accounts = await initLocalAccounts(store);
   await initWebTables(store);
+  let beforeWrite: (() => Promise<void>) | undefined;
   const backend = {
-    open: async (ref: { cell?: string; database?: string }, opts: unknown) =>
-      tmp.track(
+    open: async (ref: { cell?: string; database?: string }, opts: unknown) => {
+      const s = tmp.track(
         `the tenant database ${ref.database}`,
         await testBackend().open(
           {
@@ -181,7 +184,16 @@ async function server(at_ = "server"): Promise<Deployment> {
           },
           opts as never,
         ),
-      ),
+      );
+      const write = s.write.bind(s);
+      s.write = async (...a: Parameters<typeof write>) => {
+        const f = beforeWrite;
+        beforeWrite = undefined;
+        await f?.();
+        return write(...a) as never;
+      };
+      return s;
+    },
   } as never;
   const { user } = await addLocalUser(accounts, {
     control,
@@ -347,6 +359,9 @@ async function server(at_ = "server"): Promise<Deployment> {
           new Date().toISOString(),
         ),
       );
+    },
+    beforeWrite: (f) => {
+      beforeWrite = f;
     },
     pass: async (ms) => {
       await store.write(async (tx) => {
@@ -1037,6 +1052,20 @@ describe("what the deployer's front end asks for, server mode", () => {
     held(await call("PATCH", at, { body: { slots: ["ledger", "diary"] } }));
   });
 
+  it("a narrower range that is wider by the time it is written is held, not written", async () => {
+    const { call } = await host.signIn();
+    const made = (await d.v1("POST", "/v1/connections", { body: { name: "raced" } })).json;
+    const at = `/v1/connections/${made.id}`;
+    let raced = false;
+    host.beforeWrite(async () => {
+      raced = true;
+      expect((await d.v1("PATCH", at, { body: { slots: ["ledger"] } })).status).toBe(200);
+    });
+    held(await call("PATCH", at, { body: { slots: ["ledger", "diary"] } }));
+    expect(raced).toBe(true);
+    expect(namesOf((await connections()).find((c) => c.id === made.id))).toEqual(["ledger"]);
+  });
+
   it("a session signed in from the command line does them at once, and approves what it asked for", async () => {
     const { call } = await host.signIn();
     expect((await issue(d.v1)).status).toBe(200);
@@ -1129,12 +1158,26 @@ describe("what the deployer's front end asks for, server mode", () => {
     }
   });
 
-  it("the log says which front end asked, and nothing of the platform's session", async () => {
+  it("the log says which front end asked and who refused it, and nothing of the platform's session", async () => {
     const { call } = await host.signIn("ps_logged");
-    const id = held(await issue(call));
-    await d.v1("POST", `/v1/confirmations/${id}/reject`);
-    const line = d.log.find((l) => l.includes("confirmation_resolved") && l.includes(id));
-    expect(JSON.parse(line as string)).toMatchObject({ from: "console" });
+    const by = async (reject: (id: string) => Promise<unknown>) => {
+      const id = held(await issue(call));
+      await reject(id);
+      const line = d.log.find((l) => l.includes("confirmation_resolved") && l.includes(id));
+      const o = JSON.parse(line as string);
+      return [o.from, o.by, o.result];
+    };
+    expect(await by((id) => d.v1("POST", `/v1/confirmations/${id}/reject`))).toEqual([
+      "console",
+      "command_line",
+      "rejected",
+    ]);
+    for (const path of [(id: string) => `/${id}/reject`, () => "/reject"])
+      expect(await by((id) => call("POST", `/v1/confirmations${path(id)}`))).toEqual([
+        "console",
+        "console",
+        "rejected",
+      ]);
     expect(d.log.join("\n")).not.toContain("ps_logged");
   });
 });

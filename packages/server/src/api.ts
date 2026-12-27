@@ -833,6 +833,10 @@ export function sendUnauthenticated(
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+/** Whether it ends what waits: by whom is told apart, and a console session does not approve. */
+const settles = (c: Route["confirmations"]) =>
+  c === "approve" || c === "reject" || c === "reject_all";
+
 /**
  * The console session `grant` is, if it is one. A service that could not tell, or not hold what one
  * asks for, answers an internal error: never as the command line's session, which runs it.
@@ -1187,7 +1191,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       // needed: a web session, and a console session, asked of its grant only where it matters.
       const kind = r.operation !== undefined && isPendingKind(r.operation);
       const viaGrant =
-        !web && (kind || r.confirmations === "approve") && caller.grant !== undefined
+        !web && (kind || settles(r.confirmations)) && caller.grant !== undefined
           ? await consoleOf(ctx, caller.grant)
           : undefined;
       if (viaGrant === "ended") throw new SessionEnded();
@@ -1229,6 +1233,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         }
         const user = who.actor;
         const id = parts[0] ?? "";
+        const by = asker === undefined ? "command_line" : "console";
         let effect: CallEffect | undefined;
         const answer = async () => {
           switch (r.confirmations) {
@@ -1237,9 +1242,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             case "status":
               return statusOut(await confirmationOf(pending, user, id));
             case "reject":
-              return rejectOne({ pending, warn: ctx.warn, user, by: "command_line" }, id);
+              return rejectOne({ pending, warn: ctx.warn, user, by }, id);
             case "reject_all":
-              return rejectAll({ pending, warn: ctx.warn, user });
+              return rejectAll({ pending, warn: ctx.warn, user, by });
             default:
               return approve(
                 { pending, warn: ctx.warn, user, tenant: caller.tenant, use: caller.use },

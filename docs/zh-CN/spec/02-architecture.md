@@ -1323,7 +1323,7 @@ interface AnchorStore {
   | `migration_deferred` | 打开租户时接手的一次迁移被推迟（带 SQLSTATE） |
   | `migration_failed` | 打开租户时接手的一次迁移构建失败（迁移 ID 与失败的种类） |
   | `confirm_url_failed` | 本人确认页的地址签不出来；详情、回执或给网页会话的回答照常给出、不带它（surfaces §15） |
-  | `confirmation_resolved` | 一项待确认的操作已执行、失败或被拒绝（`confirmation`：它的 ID，`operation`，`tenant`，`from`：`viewer` 或 `console`，`session`：发起它的网页会话的哈希，或工作台会话的授权 ID，`by`：`command_line` 或 `page`，`result`：`executed`、`failed` 或 `rejected`）；不带参数（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.3） |
+  | `confirmation_resolved` | 一项待确认的操作已执行、失败或被拒绝（`confirmation`：它的 ID，`operation`，`tenant`，`from`：`viewer` 或 `console`，`session`：发起它的网页会话的哈希，或工作台会话的授权 ID，`by`：`command_line`、`page`，或 `console`（工作台会话，它只能拒绝），`result`：`executed`、`failed` 或 `rejected`）；不带参数（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.3） |
   | `confirmation_not_settled` | 一项待确认的操作已经执行或失败，但它的状态没有写成；过了 5 分钟算失败（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.3） |
   | `confirmation_released` | 在确认页上确认的一项操作没有开始（租户取不到），回到等待（`confirmation`：它的 ID）（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §8） |
   | `confirmation_unsure` | 在确认页上确认的一项操作以内部错误结束，不能确定是否执行过（`confirmation`：它的 ID，`error`：错误的种类）（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §8） |

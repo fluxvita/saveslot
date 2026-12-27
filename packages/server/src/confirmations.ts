@@ -134,7 +134,7 @@ async function closed(
 }
 
 /** Where the person confirmed or refused it. */
-export type ResolvedBy = "command_line" | "page";
+export type ResolvedBy = "command_line" | "page" | "console";
 
 /** How one ended, for the service log: what traces it once its record is deleted. No parameters. */
 function resolved(
@@ -172,10 +172,11 @@ export async function rejectOne(
 export async function rejectAll(o: {
   readonly pending: PendingOperations;
   readonly warn: Warn;
+  readonly by: ResolvedBy;
   readonly user: UserId;
 }) {
   const all = await o.pending.rejectAll(o.user);
-  for (const p of all) resolved(o.warn, "command_line", p, "rejected");
+  for (const p of all) resolved(o.warn, o.by, p, "rejected");
   return { rejected: all.length };
 }
 
