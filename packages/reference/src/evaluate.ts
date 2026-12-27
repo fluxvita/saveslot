@@ -2659,6 +2659,26 @@ class Replay {
     );
   }
 
+  /** Whether the row or entity would exist with no revoke counted, nor a "no value" given back. */
+  existsWithRevokesAside(): boolean {
+    const values = this.items.filter((x) => x.target !== "existence" && x.content.kind === "value");
+    if (!this.isState) {
+      const given = values.filter((x) => effective(x.status));
+      return (
+        this.schema.required.every((f) => given.some((x) => x.target === f)) &&
+        given.some((x) => x.content.kind === "value" && x.content.value !== null)
+      );
+    }
+    return this.segments().some((seg) => {
+      const given = values.filter(
+        (x) => x.status === "applied" && covers(x.valid, seg) && !this.registeredOn(x, seg, INF),
+      );
+      return (
+        given.length > 0 && this.schema.required.every((f) => given.some((x) => x.target === f))
+      );
+    });
+  }
+
   rowExists(): boolean {
     if (this.revokedRow()) return false;
     const contributes = (f: FieldId, nonNull: boolean) =>
@@ -3703,20 +3723,36 @@ export function evaluateLog(
     }
     // Removed whole by pending deletions (03-deletion «Cancelling a deletion and the grace period»), judged on the sets only: the
     // row or entity does not exist with the current deleted set and exists without the pending
-    // deletions (here, every confirmed deletion is pending). Any other case follows the ordinary
-    // rules. `not_found` lists every pending deletion touching its contributions there.
+    // deletions. `not_found` lists every pending deletion touching its contributions there.
     if (
       (e.kind === "write" || e.kind === "revoke" || e.kind === "undo") &&
       pending.size > 0 &&
       !prevState.exists
     ) {
-      const without = replay(new Set());
+      const without = replay(new Set([...executed.values()].flat()));
       if (without.result().exists) {
         const notFound = [...pending.entries()]
           .filter(([, d]) => touches(schema, ops, rec, without, d.sources))
           .sort(([, a], [, b]) => a.op - b.op)
           .map(([id]) => id);
         steps.push({ entry: e, refused: true, state: prevState, notFound });
+        continue;
+      }
+    }
+    // Removed whole, a deletion that touched it carried out (03-deletion «Writes after the
+    // deletion is carried out»): with the revokes in effect set aside it is still absent with the
+    // current deleted set, and there without any deletion. `not_found`, naming none.
+    if (
+      (e.kind === "write" || e.kind === "revoke" || e.kind === "undo") &&
+      executed.size > 0 &&
+      !prev.existsWithRevokesAside()
+    ) {
+      const without = replay(new Set());
+      if (
+        without.existsWithRevokesAside() &&
+        [...executed.values()].some((x) => touches(schema, ops, rec, without, x))
+      ) {
+        steps.push({ entry: e, refused: true, state: prevState, notFound: [] });
         continue;
       }
     }

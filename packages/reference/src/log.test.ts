@@ -4721,6 +4721,67 @@ describe("a deletion carried out at expiry (03-deletion «Physical erasure at ex
     expect(run.final).toEqual(before.final);
   });
 
+  describe("a row or entity it took away whole stays away (03-deletion «Writes after the deletion is carried out»)", () => {
+    const EVENT: TableSchema = { kind: "event", required: ["f2"] };
+    const both: LogEntry = {
+      kind: "write",
+      op: 10,
+      event: 11,
+      fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "x", sources: ["S2"] } },
+    };
+    const again = (op: number): LogEntry => ({
+      kind: "write",
+      op,
+      event: op + 1,
+      seen: op - 1,
+      fields: { f2: { value: "2", sources: ["S9"] } },
+    });
+    const revoke = (op: number): LogEntry => ({ kind: "revoke", op, event: op + 1, seen: op - 1 });
+    const last = (log: LogEntry[]) => evaluateLog(EVENT, log).steps.at(-1);
+
+    it("a write, a revoke and an undo are refused, naming no deletion", () => {
+      const f3: LogEntry = {
+        kind: "write",
+        op: 15,
+        event: 16,
+        seen: 10,
+        fields: { f3: { value: "y", sources: ["S3"] } },
+      };
+      const gone = [both, f3, del(20, "pi_1", ["S1"]), exec(30, "pi_1")];
+      for (const e of [
+        again(40),
+        revoke(40),
+        { kind: "undo", op: 40, event: 41, target: 15, seen: 39 } as LogEntry,
+      ])
+        expect(last([...gone, e])).toMatchObject({ refused: true, notFound: [] });
+    });
+
+    it("one carried out and one pending: refused, the pending one not named", () => {
+      const run = evaluateLog(EVENT, [
+        both,
+        del(20, "pi_1", ["S1"]),
+        del(21, "pi_2", ["S2"]),
+        exec(30, "pi_1"),
+        again(40),
+      ]);
+      expect(run.steps.at(-1)).toMatchObject({ refused: true, notFound: [] });
+    });
+
+    it("absent because it was revoked: its undo brings it back, unless its content is gone since", () => {
+      const undo: LogEntry = { kind: "undo", op: 40, event: 41, target: 15, seen: 39 };
+      const kept = evaluateLog(EVENT, [
+        both,
+        revoke(15),
+        del(20, "pi_1", ["S2"]),
+        exec(30, "pi_1"),
+        undo,
+      ]);
+      expect([kept.steps.at(-1)?.refused, kept.final.exists]).toEqual([false, true]);
+      const taken = [both, revoke(15), del(20, "pi_1", ["S1"]), exec(30, "pi_1")];
+      expect(last([...taken, undo])).toMatchObject({ refused: true, notFound: [] });
+    });
+  });
+
   it("a later deletion after one carried out: the same values; indices follow the blocks left readable", () => {
     // Deleting S5 restates #51's k1 as [11-05, ∞); carried out, the write-time block of k1
     // ([11-07, ∞), its start given by #41, which S5 deletes) is removed, and k1 lands by the block
