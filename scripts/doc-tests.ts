@@ -78,7 +78,7 @@ export function scriptArgs(script: string): string[] {
  * install, usually under 30 s) and after. The cases that are no property are not stopped: they go on
  * after the deadline and can still meet the job's timeout, so a seed is printed as its property fails.
  *
- * The slower shard usually takes 9 to 18 minutes. When it goes past 20, look at how the files are
+ * When the slowest of the three shards goes past 20 minutes, look at how the files are
  * divided and at the longest ones again, before properties are stopped.
  */
 export const PROP_TIME = 24 * 60_000;

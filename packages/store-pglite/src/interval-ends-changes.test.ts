@@ -534,7 +534,7 @@ const fieldIds = (name: string): Promise<string[]> =>
   });
 
 /**
- * As delete-log.prop.test.ts `giverStates`: whether a cell that gave the end `day` of an entry of
+ * As delete-log-check.fixture.ts `giverStates`: whether a cell that gave the end `day` of an entry of
  * operation `op` on `entity` states that day itself in a block still kept (the side after and the
  * side before; a revoke cell whose block does not state it, by the cells just before it).
  */
@@ -756,7 +756,7 @@ const giverStates = (
 /**
  * Every day a `changes` entry of `entity` in `r` gives is one `as_of` gives at the entry's
  * operation or just before it: a day `as_of` leaves out would be removed content's. Accepted, as
- * in delete-log.prop.test.ts:
+ * in delete-log-check.fixture.ts:
  * - `valid_to_inclusive`, not checked: it is `valid_to` less a day, and `valid_to` is;
  * - a day a cell that gave that end states itself in a block still kept (`giverStates`).
  */
