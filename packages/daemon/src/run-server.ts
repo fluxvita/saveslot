@@ -140,6 +140,7 @@ import {
   type UserId,
   upgradeTables,
   WEB_CSRF_PURPOSE,
+  WEB_ISSUER,
   type WebSessions,
 } from "@fluxvita/saveslot-service";
 import {
@@ -1119,9 +1120,22 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       keys: cursors.derive(CONFIRM_KEY_PURPOSE),
       external: config.publicUrl,
     });
+    const pending = new ControlPendingOperations(db);
     const ctx: ApiContext = {
       activityWaits,
-      pending: new ControlPendingOperations(db),
+      pending,
+      pendingPage: (p) =>
+        confirmations.issue(
+          {
+            tenant: p.tenant,
+            account: p.user,
+            kind: "operation",
+            object: p.id,
+            version: p.paramsHash,
+            issuer: WEB_ISSUER,
+          },
+          now(),
+        ),
       callers: serverCallers({
         control,
         pool,
@@ -1491,6 +1505,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             ? { web: { origin: config.web.origin, sessions: web } }
             : {}),
           confirmations,
+          pending,
           userCaller: (tenant: TenantId, user: UserId) =>
             serverUserCaller({
               control,

@@ -56,6 +56,16 @@ interface Deployment {
   readonly log: string[];
   /** The rows of the control database a web session's request could touch (server mode). */
   rows(): Promise<unknown>;
+  /** The browser at the service's own origin (server mode). */
+  readonly browser?: Browser;
+}
+interface Browser {
+  /** A sign-in made now, or `ago` ms ago, or at a time not recorded: its cookie. */
+  login(o?: { ago?: number; undated?: true; user?: "other" }): Promise<string>;
+  get(path: string, cookie?: string): Promise<Answer>;
+  post(path: string, cookie: string, fields: Record<string, string>): Promise<Answer>;
+  /** The page of the link shown long enough ago to be answered. */
+  read(): Promise<void>;
 }
 
 /** The names of a connection's slots. */
@@ -127,13 +137,15 @@ async function local(): Promise<Deployment> {
   };
 }
 
-async function server(): Promise<Deployment> {
+async function server(at_ = "server"): Promise<Deployment> {
+  const root = join(tmp.root, at_);
+  mkdirSync(root);
   const PUBLIC = "http://127.0.0.1:8080";
   const VIEWER = "https://view.saveslot.example";
   const log: string[] = [];
   const store = tmp.track(
     "the control database",
-    await testBackend().open({ kind: "pglite", dir: join(tmp.root, "control") }, { create: true }),
+    await testBackend().open({ kind: "pglite", dir: join(root, "control") }, { create: true }),
   );
   const control = await initControlPlane(store);
   await initOAuthTables(store);
@@ -146,7 +158,7 @@ async function server(): Promise<Deployment> {
         await testBackend().open(
           {
             kind: "pglite",
-            dir: join(tmp.root, "tenants", ref.cell as string, ref.database as string),
+            dir: join(root, "tenants", ref.cell as string, ref.database as string),
           },
           opts as never,
         ),
@@ -164,7 +176,7 @@ async function server(): Promise<Deployment> {
   const session = await store.write((tx) =>
     writeUserSession(tx, user, { expiresAt: "2099-01-01T00:00:00.000Z" }),
   );
-  const keys = join(tmp.root, "keys");
+  const keys = join(root, "keys");
   mkdirSync(keys, { mode: 0o700 });
   const handleKeyFile = join(keys, "handle-key");
   await CursorKeys.createFile(handleKeyFile);
@@ -217,8 +229,75 @@ async function server(): Promise<Deployment> {
       req.end(m.body);
     });
   const host = new URL(VIEWER).host;
+  const own = new URL(PUBLIC).host;
+  const { user: other } = await addLocalUser(accounts, {
+    control,
+    backend,
+    name: "sam",
+    password: "correct horse battery",
+    cell: "main",
+    cells: new Set(["main"]),
+    now: new Date().toISOString(),
+  });
+  const browser: Browser = {
+    login: async (o = {}) => {
+      const cookie = randomBytes(24).toString("base64url");
+      const hash = createHash("sha256").update(cookie).digest("hex");
+      await store.write((tx) =>
+        tx.query(
+          `INSERT INTO web_logins (id, cookie_hash, user_id, expires_at, created_at)
+             VALUES ($1, $2, $3, $4, $5)`,
+          [
+            `wl_${hash.slice(0, 16)}`,
+            hash,
+            o.user === "other" ? other : user,
+            "2099-01-01T00:00:00.000Z",
+            o.undated ? null : new Date(Date.now() - (o.ago ?? 0)).toISOString(),
+          ],
+        ),
+      );
+      return `saveslot_login=${cookie}`;
+    },
+    get: async (path, cookie) =>
+      answer(await at("GET", path, {}, { host: own, ...(cookie !== undefined ? { cookie } : {}) })),
+    post: (path, cookie, fields) =>
+      new Promise((resolve, reject) => {
+        const req = request(
+          {
+            ...s.address,
+            method: "POST",
+            path,
+            headers: {
+              host: own,
+              origin: PUBLIC,
+              cookie,
+              "content-type": "application/x-www-form-urlencoded",
+            },
+          },
+          (res) => {
+            let body = "";
+            res.setEncoding("utf8").on("data", (c: string) => {
+              body += c;
+            });
+            res.on("end", () =>
+              resolve(answer({ status: res.statusCode ?? 0, headers: res.headers, body })),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end(new URLSearchParams(fields).toString());
+      }),
+    read: async () => {
+      await store.write((tx) =>
+        tx.query("UPDATE confirmations SET shown_at = $1 WHERE shown_at IS NOT NULL", [
+          new Date(Date.now() - 5000).toISOString(),
+        ]),
+      );
+    },
+  };
   return {
     log,
+    browser,
     rows: () =>
       store.read(async (tx) => {
         const of = async (table: string) =>
@@ -278,12 +357,35 @@ async function server(): Promise<Deployment> {
   };
 }
 
+/** Creates a slot; its ID. */
+async function makeSlot(v1: Call, slot: string): Promise<string> {
+  const r = await v1("POST", "/v1/drafts", {
+    body: {
+      document: {
+        slot,
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "notes",
+            kind: "base",
+            description: "notes",
+            time: { type: "none" },
+            fields: [{ name: "b", type: "text", required: true, description: "the note" }],
+          },
+        ],
+      },
+    },
+  });
+  return r.json.slot_id;
+}
+
 beforeAll(() => useScryptForTests({ N: 2 ** 10, r: 8, p: 1 }));
 afterAll(() => useScryptForTests(undefined));
 
 describe.each([
   ["local mode", local],
-  ["server mode", server],
+  ["server mode", () => server()],
 ])("what a web session asks for and a person confirms, %s", (_, deploy) => {
   let d: Deployment;
   let web: Call;
@@ -293,7 +395,14 @@ describe.each([
   const asked = (r: Answer): string => {
     expect([r.status, r.json.error?.code], r.text).toEqual([403, "reverification_required"]);
     expect(r.headers["www-authenticate"]).toBeUndefined();
-    expect(Object.keys(r.json.error).sort()).toEqual(["code", "expires_at", "message", "pending"]);
+    // Its page too, where there is one: the server mode's.
+    expect(Object.keys(r.json.error).sort()).toEqual([
+      "code",
+      ...(d.browser !== undefined ? ["confirm_url"] : []),
+      "expires_at",
+      "message",
+      "pending",
+    ]);
     return r.json.error.pending;
   };
   const refused = (r: Answer) => [r.status, r.json.error?.code, r.json.error?.reason];
@@ -310,27 +419,7 @@ describe.each([
   beforeAll(async () => {
     d = await deploy();
     ({ web } = await d.signIn());
-    for (const slot of ["ledger", "health"]) {
-      const r = await d.v1("POST", "/v1/drafts", {
-        body: {
-          document: {
-            slot,
-            base_version: null,
-            timezone: "UTC",
-            tables: [
-              {
-                name: "notes",
-                kind: "base",
-                description: "notes",
-                time: { type: "none" },
-                fields: [{ name: "b", type: "text", required: true, description: "the note" }],
-              },
-            ],
-          },
-        },
-      });
-      slots[slot] = r.json.slot_id;
-    }
+    for (const slot of ["ledger", "health"]) slots[slot] = await makeSlot(d.v1, slot);
   }, T);
 
   it(
@@ -607,4 +696,198 @@ describe.each([
     },
     T,
   );
+});
+
+describe("the page that confirms it, server mode", () => {
+  let d: Deployment;
+  let b: Browser;
+  let web: Call;
+  let n = 0;
+  beforeAll(async () => {
+    d = await server("page");
+    b = d.browser as Browser;
+    ({ web } = await d.signIn());
+    await makeSlot(d.v1, "ledger");
+  }, T);
+
+  const path = (url: string) => new URL(url).pathname;
+  /** One asked for: its ID and its page. */
+  const ask = async (name = `phone ${++n}`) => {
+    const r = await web("POST", "/web/connections", { body: { name } });
+    expect(r.json.error?.code, r.text).toBe("reverification_required");
+    return {
+      id: r.json.error.pending as string,
+      page: path(r.json.error.confirm_url),
+      name,
+    };
+  };
+  /** The page's form as a browser posts it, once the page has been there long enough. */
+  const fields = async (page: Answer, choice: string) => {
+    const field = (name: string) =>
+      new RegExp(`name="${name}" value="([^"]*)"`).exec(page.text)?.[1] ?? "";
+    await b.read();
+    return { form_token: field("form_token"), offered: field("offered"), choice };
+  };
+  const press = async (page: string, cookie: string, choice: string) =>
+    b.post(page, cookie, await fields(await b.get(page, cookie), choice));
+  const statusOf = async (id: string) =>
+    (await web("GET", `/web/confirmations/${id}`)).json.status as string;
+  const named = async (name: string) =>
+    (await d.v1("GET", "/v1/connections")).json.connections.filter((c: Any) => c.name === name)
+      .length;
+  const ISSUE = ">Issue</button>";
+  const AGAIN = ">Sign in again to continue</a>";
+
+  it("a newer sign-in: shown, carried out once, the token on that page only", async () => {
+    const { id, page, name } = await ask();
+    const cookie = await b.login();
+    const shown = await b.get(page, cookie);
+    expect(shown.status).toBe(200);
+    for (const x of [
+      "Issue a new connection",
+      name,
+      "Signed in as robin.",
+      ISSUE,
+      ">Refuse</button>",
+    ])
+      expect(shown.text).toContain(x);
+    expect(shown.headers["cache-control"]).toBe("no-store");
+    const form = await fields(shown, "do");
+    const r = await b.post(page, cookie, form);
+    expect(r.status, r.text).toBe(200);
+    const token = /<code>([^<]+)<\/code>/.exec(r.text)?.[1] as string;
+    expect((await d.v1("GET", "/v1/slots", { token })).status).toBe(200);
+    expect(await statusOf(id)).toBe("executed");
+    // Sent again, or opened again: nothing more, and no token.
+    for (const again of [await b.post(page, cookie, form), await b.get(page, cookie)]) {
+      expect(again.status).toBe(410);
+      expect(again.text).not.toContain(token);
+    }
+    expect(await named(name)).toBe(1);
+    expect(d.log.join("\n")).not.toContain(token);
+    expect(d.log.join("\n")).not.toContain(page);
+    expect(d.log.some((l) => l.includes(id) && l.includes('"by":"page"'))).toBe(true);
+  });
+
+  it.each([
+    ["from before it was asked for", { ago: 60_000 }],
+    ["of a time not recorded", { undated: true }],
+  ] as const)("a sign-in %s: shown and may refuse, but not carry it out", async (_, o) => {
+    const { id, page } = await ask();
+    const cookie = await b.login(o);
+    const shown = await b.get(page, cookie);
+    expect(shown.text).toContain(AGAIN);
+    expect(shown.text).not.toContain(ISSUE);
+    // Nor by a form changed to offer it, nor by one that chooses what was not offered.
+    const form = await fields(shown, "do");
+    expect((await b.post(page, cookie, form)).status).toBe(400);
+    expect((await b.post(page, cookie, { ...form, offered: "do decline" })).status).toBe(403);
+    expect(await statusOf(id)).toBe("waiting");
+    const r = await press(page, cookie, "decline");
+    expect([r.status, r.text.includes("Refused. This request is closed")]).toEqual([200, true]);
+    expect(await statusOf(id)).toBe("rejected");
+  });
+
+  it("signing in again: by the login page, back to the page, and then it can", async () => {
+    const { id, page } = await ask();
+    const old = await b.login({ ago: 60_000 });
+    const link = /<a href="([^"]+)">/.exec((await b.get(page, old)).text)?.[1] as string;
+    const login = await b.get(link, old);
+    expect(login.status).toBe(302);
+    const back = new URL(login.headers["location"] as string, "http://x").searchParams.get(
+      "return_to",
+    ) as string;
+    expect(back).toMatch(/^\/oauth\/confirm\/[\w-]{22}\?again=[\w-]{22}$/);
+    expect(back).not.toContain(page.split("/").at(-1));
+    const fresh = await b.login();
+    expect((await b.get(back, fresh)).headers["location"]).toBe(page);
+    expect((await press(page, fresh, "do")).status).toBe(200);
+    expect(await statusOf(id)).toBe("executed");
+  });
+
+  it("signing in again that came back no newer: the command line instead, and it may still refuse", async () => {
+    const { id, page } = await ask();
+    const old = await b.login({ ago: 60_000 });
+    const link = /<a href="([^"]+)">/.exec((await b.get(page, old)).text)?.[1] as string;
+    const back = new URL(
+      (await b.get(link, old)).headers["location"] as string,
+      "http://x",
+    ).searchParams.get("return_to") as string;
+    // A mark made up says nothing.
+    await b.get(back.replace(/again=.*/, `again=${"A".repeat(22)}`), old);
+    expect((await b.get(page, old)).text).toContain(AGAIN);
+    await b.get(back, old);
+    const shown = await b.get(page, old);
+    expect(shown.text).not.toContain(AGAIN);
+    expect(shown.text).toContain(`saveslot approve ${id}`);
+    expect((await press(page, old, "decline")).status).toBe(200);
+  });
+
+  it("one sign-in, one operation: two tabs at once carry out one, the other asks to sign in again", async () => {
+    const [x, y] = [await ask(), await ask()];
+    const cookie = await b.login();
+    const forms = [
+      await fields(await b.get(x.page, cookie), "do"),
+      await fields(await b.get(y.page, cookie), "do"),
+    ];
+    const both = await Promise.all([
+      b.post(x.page, cookie, forms[0] as never),
+      b.post(y.page, cookie, forms[1] as never),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 403]);
+    const lost = both[0]?.status === 403 ? x : y;
+    expect(both.find((r) => r.status === 403)?.text).toContain(AGAIN);
+    expect(await statusOf(lost.id)).toBe("waiting");
+    expect((await press(lost.page, await b.login(), "do")).status).toBe(200);
+  });
+
+  it("another account, or no sign-in: nothing of it is shown", async () => {
+    const { page, name } = await ask();
+    const r = await b.get(page, await b.login({ user: "other" }));
+    expect([r.status, r.text.includes(name)]).toEqual([403, false]);
+    const none = await b.get(page);
+    expect(none.status).toBe(302);
+    expect(none.headers["location"]).not.toContain(page.split("/").at(-1));
+  });
+
+  it("pressed too soon: nothing is done, and the page is there again", async () => {
+    const { id, page } = await ask();
+    const cookie = await b.login();
+    const form = await fields(await b.get(page, cookie), "do");
+    await b.get(page, cookie);
+    const r = await b.post(page, cookie, form);
+    expect([r.status, r.text.includes(ISSUE)]).toEqual([400, true]);
+    expect(await statusOf(id)).toBe("waiting");
+  });
+
+  it("the web session signed out: its page says it no longer waits", async () => {
+    const other = await d.signIn();
+    const r = await other.web("POST", "/web/connections", { body: { name: "watch" } });
+    const page = path(r.json.error.confirm_url);
+    await other.signOut();
+    expect((await b.get(page, await b.login())).status).toBe(410);
+    expect(await named("watch")).toBe(0);
+  });
+
+  it("changed since it was asked for: says so, and nothing is done", async () => {
+    const made = (
+      await d.v1("POST", "/v1/connections", { body: { name: "tablet", slots: ["ledger"] } })
+    ).json;
+    const wider = await web("PATCH", `/web/connections/${made.id}`, { body: { slots: "all" } });
+    expect(wider.json.error?.code, wider.text).toBe("reverification_required");
+    await d.v1("PATCH", `/v1/connections/${made.id}`, { body: { slots: "all" } });
+    const r = await press(path(wider.json.error.confirm_url), await b.login(), "do");
+    expect([r.status, r.text.includes("This changed after you started")]).toEqual([409, true]);
+    expect(await statusOf(wider.json.error.pending)).toBe("failed");
+  });
+
+  it("an export: refused there, carried out on the command line only", async () => {
+    const r = await web("POST", "/web/export", { body: {} });
+    const page = path(r.json.error.confirm_url);
+    const cookie = await b.login();
+    const shown = await b.get(page, cookie);
+    expect(shown.text).toContain(`saveslot approve ${r.json.error.pending}`);
+    expect(shown.text).not.toContain('value="do"');
+    expect((await press(page, cookie, "decline")).status).toBe(200);
+  });
 });

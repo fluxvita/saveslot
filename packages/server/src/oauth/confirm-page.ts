@@ -30,14 +30,13 @@ import {
   type ConfirmationEntry,
   type Confirmations,
   ContractError,
+  type ControlPendingOperations,
   type CursorKeys,
   confirmationLive,
   escapeHtml,
   type IdentityRequest,
   kernelCall,
   type Operation,
-  PAGE_HEADERS,
-  PAGE_ICON,
   type Principal,
   runOperation,
   type ServedTenant,
@@ -46,6 +45,7 @@ import {
   type UserId,
 } from "@fluxvita/saveslot-service";
 import { requestUrl } from "../request-host.ts";
+import { DECLINE, formBinding, page, say, send } from "./confirm-html.ts";
 import type { ConfirmationKindHandler, KindCall, KindOutcome } from "./confirm-kinds.ts";
 import { type ConfirmTexts, confirmTexts } from "./confirm-texts.ts";
 import {
@@ -58,6 +58,7 @@ import {
   readForm,
   redirect,
 } from "./consent.ts";
+import { operationPage } from "./operation-page.ts";
 import { originGuard } from "./origin.ts";
 import { PENDING_ITEM } from "./pending-item-kind.ts";
 import { langOf, oauthTexts } from "./texts.ts";
@@ -74,44 +75,12 @@ export interface ConfirmPageContext extends ConsentContext {
   /** What the kinds read and execute run with the signed-in user's session. */
   readonly userCaller?: UserCallerOf;
   readonly cursors?: CursorKeys;
+  /** What web sessions asked for (`operation`); absent, there is no such page. */
+  readonly pending?: ControlPendingOperations;
   readonly windows?: { readonly requestKey: number; readonly idempotencyKey: number };
   /** Tests only: the kinds, in place of this version's. */
   readonly kinds?: ReadonlyMap<string, ConfirmationKindHandler>;
 }
-
-/** The Decline button's value: it executes nothing. */
-const DECLINE = "decline";
-
-/** The page's headers: the login page's, with the opener policy; never cached. */
-function send(res: ServerResponse, status: number, html: string): number {
-  res.writeHead(status, {
-    ...Object.fromEntries(PAGE_HEADERS),
-    "content-type": "text/html; charset=utf-8",
-    "cross-origin-opener-policy": "same-origin",
-    "content-length": Buffer.byteLength(html),
-  });
-  res.end(html);
-  return status;
-}
-
-function page(t: ConfirmTexts, body: string): string {
-  return `<!doctype html>
-<html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}<title>${escapeHtml(t.title)}</title></head>
-<body><main><h1>${escapeHtml(t.title)}</h1>
-${body}
-</main></body></html>
-`;
-}
-
-const say = (t: ConfirmTexts, res: ServerResponse, status: number, message: string) =>
-  send(res, status, page(t, `<p role="alert">${escapeHtml(message)}</p>`));
-
-/**
- * What a page's one-time form token is bound to: the sign-in, this token's record, and the choices
- * the page offered (`offered`, the values in its order), so that the form's list cannot be changed.
- */
-const formBinding = (session: string, e: ConfirmationEntry, offered: string) =>
-  `${session} confirm ${e.hash} ${offered}`;
 
 /** The kinds this version has, by name. */
 export const CONFIRMATION_KIND_HANDLERS: ReadonlyMap<string, ConfirmationKindHandler> = new Map([
@@ -187,6 +156,24 @@ export async function handleConfirm(
     return say(t, res, 403, t.tenant);
   }
   if (!confirmationLive(entry, now)) return say(t, res, 410, stateOf(t, entry));
+  if (entry.kind === "operation" && ctx.pending !== undefined) {
+    return operationPage({
+      ...{
+        res,
+        ctx,
+        confirmations,
+        pending: ctx.pending,
+        entry,
+        who,
+        ident,
+        form,
+        isReturn,
+        t,
+        now,
+      },
+      lang: langOf(req.headers["accept-language"]),
+    });
+  }
   if (isReturn) {
     const token = confirmations.tokenOf(entry);
     if (token === undefined) return say(t, res, 410, t.expired);

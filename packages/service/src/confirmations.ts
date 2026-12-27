@@ -44,7 +44,7 @@ export const CONFIRM_CLICK_DELAY_MS = 1000;
 const SHAPE = /^[A-Za-z0-9_-]{22}$/;
 
 /** The kinds this version has (05-surfaces «Confirmation page for the user in person»). */
-export const CONFIRMATION_KINDS = ["pending_item"] as const;
+export const CONFIRMATION_KINDS = ["pending_item", "operation"] as const;
 export type ConfirmationKind = (typeof CONFIRMATION_KINDS)[number];
 
 /** What a confirmation is issued for. */
@@ -90,7 +90,10 @@ export class Confirmations {
     this.#external = o.external.replace(/\/+$/, "");
   }
 
-  #mac(what: "token" | "return", e: Pick<ConfirmationEntry, "id" | "keyId">): string | undefined {
+  #mac(
+    what: "token" | "return" | "again",
+    e: Pick<ConfirmationEntry, "id" | "keyId">,
+  ): string | undefined {
     const key = this.#keys.byId.get(e.keyId);
     if (key === undefined) return undefined;
     return createHmac("sha256", key)
@@ -108,6 +111,11 @@ export class Confirmations {
   /** The way back after a login to a row's page, while the key file holds its key. */
   returnOf(e: Pick<ConfirmationEntry, "id" | "keyId">): string | undefined {
     return this.#mac("return", e);
+  }
+
+  /** The mark of a way back from signing in again for a row's page, which only this service makes. */
+  againOf(e: Pick<ConfirmationEntry, "id" | "keyId">): string | undefined {
+    return this.#mac("again", e);
   }
 
   /** The page's address for a token. */

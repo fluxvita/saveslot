@@ -262,6 +262,8 @@ export interface ErrorDetails {
   // reverification_required
   /** The operation recorded, waiting to be confirmed: `cf_…`. */
   pending?: string;
+  /** The page that confirms it (server mode); valid as long as it waits, once. */
+  confirm_url?: string;
 
   // import_rejected
   seq?: number;

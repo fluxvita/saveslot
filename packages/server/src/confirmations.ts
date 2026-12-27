@@ -42,6 +42,9 @@ export async function askInWeb(o: {
   /** The web session's token. */
   readonly token: string;
   readonly key: string | undefined;
+  /** The address of its confirmation page (server mode); one not to be had is told by `warn`. */
+  readonly pageOf?: (p: PendingOperation) => Promise<string>;
+  readonly warn: Warn;
 }): Promise<void> {
   const asked = await askedOperation(o.tenant, o.operation, o.call);
   if (asked.run) return;
@@ -75,10 +78,15 @@ export async function askInWeb(o: {
         retry_after: e.retryAfter ?? 1,
       });
     });
+  // Recorded whether or not its page can be given: the command line confirms it as well.
+  const url = await o.pageOf?.(p).catch((e: unknown) => {
+    o.warn("confirm_url_failed", { error: e instanceof Error ? e.name : "unknown" });
+    return undefined;
+  });
   throw new ContractError(
     "reverification_required",
     "this operation needs confirmation outside this page",
-    { pending: p.id, expires_at: p.expiresAt },
+    { pending: p.id, expires_at: p.expiresAt, ...(url !== undefined ? { confirm_url: url } : {}) },
   );
 }
 
@@ -125,26 +133,39 @@ async function closed(
   });
 }
 
+/** Where the person confirmed or refused it. */
+export type ResolvedBy = "command_line" | "page";
+
 /** How one ended, for the service log: what traces it once its record is deleted. No parameters. */
-function resolved(warn: Warn, p: PendingOperation, result: "executed" | "failed" | "rejected") {
+function resolved(
+  warn: Warn,
+  by: ResolvedBy,
+  p: PendingOperation,
+  result: "executed" | "failed" | "rejected",
+) {
   warn("confirmation_resolved", {
     confirmation: p.id,
     operation: p.kind,
     tenant: p.tenant,
     from: "viewer",
     session: p.session,
-    by: "command_line",
+    by,
     result,
   });
 }
 
 export async function rejectOne(
-  o: { readonly pending: PendingOperations; readonly warn: Warn; readonly user: UserId },
+  o: {
+    readonly pending: PendingOperations;
+    readonly warn: Warn;
+    readonly user: UserId;
+    readonly by: ResolvedBy;
+  },
   id: string,
 ) {
   const p = PENDING_ID.test(id) ? await o.pending.reject(o.user, id) : undefined;
   if (p === undefined) throw await closed(o.pending, o.user, id);
-  resolved(o.warn, p, "rejected");
+  resolved(o.warn, o.by, p, "rejected");
   return statusOut(p);
 }
 
@@ -154,15 +175,11 @@ export async function rejectAll(o: {
   readonly user: UserId;
 }) {
   const all = await o.pending.rejectAll(o.user);
-  for (const p of all) resolved(o.warn, p, "rejected");
+  for (const p of all) resolved(o.warn, "command_line", p, "rejected");
   return { rejected: all.length };
 }
 
-/**
- * Runs an approved one: `run` is given it with the tenant lent, and says when it is done if that is
- * before it returns (an export, once its answer has begun). A tenant not to be had leaves it
- * waiting, to be approved again; any other failure ends it.
- */
+/** Runs an approved one on the command line: claimed, then carried out (`carryOut`). */
 export async function approve<T>(
   o: {
     readonly pending: PendingOperations;
@@ -179,12 +196,39 @@ export async function approve<T>(
   if ((await confirmationOf(o.pending, o.user, id)).tenant !== o.tenant) throw noSuch();
   const p = await o.pending.claim(o.user, id);
   if (p === undefined) throw await closed(o.pending, o.user, id);
+  return carryOut(
+    { ...o, by: "command_line", use: (fn) => o.use((t) => fn(t, undefined)) },
+    p,
+    (claimed, t, _, done) => run(claimed, t, done),
+  );
+}
+
+/**
+ * Carries out one claimed: `run` is given it with the tenant lent (and what `use` gives with it),
+ * and says when it is done if that is before it returns (an export, once its answer has begun). A
+ * tenant not to be had leaves it waiting, to be confirmed again; any other failure ends it.
+ */
+export async function carryOut<T, P>(
+  o: {
+    readonly pending: PendingOperations;
+    readonly warn: Warn;
+    readonly by: ResolvedBy;
+    readonly use: <R>(fn: (t: ServedTenant, principal: P) => Promise<R>) => Promise<R>;
+  },
+  p: PendingOperation,
+  run: (
+    p: PendingOperation,
+    t: ServedTenant,
+    principal: P,
+    done: () => Promise<void>,
+  ) => Promise<T>,
+): Promise<T> {
   let lent = false;
   let ended = false;
   const end = async (to: "executed" | "failed") => {
     if (ended) return;
     ended = true;
-    resolved(o.warn, p, to);
+    resolved(o.warn, o.by, p, to);
     // What was done is done: a status not stored turns to `failed` with time, which says no more
     // than that it is not known to have succeeded.
     await o.pending.settle(p.id, to).catch((e: unknown) => {
@@ -192,9 +236,9 @@ export async function approve<T>(
     });
   };
   try {
-    const r = await o.use(async (t) => {
+    const r = await o.use(async (t, principal) => {
       lent = true;
-      return run(p, t, () => end("executed"));
+      return run(p, t, principal, () => end("executed"));
     });
     await end("executed");
     return r;

@@ -24,6 +24,8 @@ export interface OperationTexts {
   readonly unsure: string;
   readonly changed: string;
   readonly closed: string;
+  readonly notNow: string;
+  readonly exportTitle: string;
   readonly name: string;
   readonly shortened: (all: number) => string;
   readonly permissions: string;
@@ -61,6 +63,8 @@ const EN: OperationTexts = {
   changed:
     "This changed after you started, so nothing was done. Look at it in the viewer, then start again.",
   closed: "This request is no longer waiting. Nothing more was done.",
+  notNow: "Your SaveSlot could not be reached just now, so nothing was done. You can try again.",
+  exportTitle: "Export all of your data",
   name: "Name (typed when this was started, not written by SaveSlot)",
   shortened: (all) => `Shortened: it has ${all} characters.`,
   permissions: "Permissions",
@@ -112,6 +116,8 @@ const ZH: OperationTexts = {
   unsure: "没有收到结果，可能已经执行了。先回查看界面看列表，再决定要不要重新发起。",
   changed: "发起之后这里变了，所以什么也没做。请回查看界面看现在的样子，再重新发起。",
   closed: "这一项已经不在等待。没有再做什么。",
+  notNow: "刚才没能打开你的 SaveSlot，所以什么也没做。可以再试一次。",
+  exportTitle: "导出你的全部数据",
   name: "名字（发起时填的，不是 SaveSlot 写的）",
   shortened: (all) => `已截短：全文 ${all} 个字符。`,
   permissions: "权限",
