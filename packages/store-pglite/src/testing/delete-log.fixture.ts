@@ -65,6 +65,16 @@ export const COMPILED = {
     },
   ],
 };
+/** `COMPILED` with the fields of `schema` required, on both tables. */
+const compiledOf = (schema: TableSchema) => ({
+  ...COMPILED,
+  tables: COMPILED.tables.map((t) => ({
+    ...t,
+    fields: t.fields.map(({ required: _, ...f }) =>
+      schema.required.includes(f.id as never) ? { ...f, required: true } : f,
+    ),
+  })),
+});
 export const CHANGES = [
   { target: { slot: true }, change: "create_slot" },
   { target: { table: "t1" }, change: "add_table" },
@@ -222,6 +232,17 @@ export async function cellsTable(tx: ReadTx, isState: boolean): Promise<string> 
   return r.rows[0]?.t as string;
 }
 
+/** Whether table `id` has a required field, as the slot's first version compiled it. */
+async function requires(tx: ReadTx, id: string): Promise<boolean> {
+  const r = await tx.query<{ body: string }>(
+    "SELECT body FROM log_content WHERE path = 'compiled' ORDER BY seq LIMIT 1",
+  );
+  const { tables } = JSON.parse(r.rows[0]?.body as string) as {
+    tables: { id: string; fields: { required?: boolean }[] }[];
+  };
+  return tables.some((t) => t.id === id && t.fields.some((f) => f.required === true));
+}
+
 /** The row or entity as the version table holds it as of operation `at` (open cells if none). */
 export async function fromCells(
   tx: ReadTx,
@@ -268,10 +289,30 @@ export async function fromCells(
   };
   const fieldCells = cells.filter((c) => c.field_id !== "existence");
   if (isState) {
-    // The entity has a value where the required f2 has one; elsewhere cells only say why not.
-    const valued = fieldCells.filter((c) => c.field_id !== "f2" || c.f_f2 !== null);
-    const has = joined(
-      valued.filter((c) => c.field_id === "f2").map((c) => ({ from: c.vf, to: c.vt })),
+    // The entity exists where the required f2 has a value, or, with no field required, where any
+    // has; elsewhere cells only say why not.
+    const loose = !(await requires(tx, "t2"));
+    const makes = fieldCells.filter((c) =>
+      loose ? (c.f_f2 ?? c.f_f3) !== null : c.field_id === "f2" && c.f_f2 !== null,
+    );
+    // Two fields' stretches may overlap: their union.
+    const has: { from: string | null; to: string | null }[] = [];
+    for (const { vf: from, vt: to } of [...makes].sort((x, y) =>
+      (x.vf ?? "") < (y.vf ?? "") ? -1 : 1,
+    )) {
+      const last = has.at(-1);
+      if (last === undefined || (last.to !== null && from !== null && last.to < from))
+        has.push({ from, to });
+      else if (last.to !== null && (to === null || last.to < to)) last.to = to;
+    }
+    const within = (c: (typeof cells)[number]) =>
+      has.some(
+        (x) =>
+          (x.to === null || c.vf === null || c.vf < x.to) &&
+          (c.vt === null || x.from === null || x.from < c.vt),
+      );
+    const valued = fieldCells.filter((c) =>
+      loose ? within(c) : c.field_id !== "f2" || c.f_f2 !== null,
     );
     const byField = (f: string) => merged(valued.filter((c) => c.field_id === f).map(stretch));
     return {
@@ -526,7 +567,10 @@ export async function writeHistory(
       confirmation: null,
     }),
   );
-  await run(store, createSlotEvents({ compiled: COMPILED as never, changes: CHANGES as never }));
+  await run(
+    store,
+    createSlotEvents({ compiled: compiledOf(schema) as never, changes: CHANGES as never }),
+  );
   await run(store, decoy(isState));
   for (const evs of perStep) {
     const head = evs[0]?.seq as number;
