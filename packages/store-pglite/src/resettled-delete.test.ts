@@ -231,7 +231,7 @@ it.each(KINDS)("on a table of kind %s: listed, hidden, given back, and cleared",
   const last = await remove("one");
   await carryOut(mid);
   await carryOut(last);
-  // But for a known defect that has nothing to do with the event: on an event or timeless table, a
+  // But for #1817, a defect that has nothing to do with the event: on an event or timeless table, a
   // cancellation's own `results/<k>/fields/*` names the write-back as its source and not what that
   // took its value from, and is left. State tables, whose results have `deps`, are held in full.
   const left = (await holds()).filter(
