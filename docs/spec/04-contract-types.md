@@ -826,7 +826,7 @@ interface AsOfResult extends CommonResult, PageResult {
   sv: Sv;                        // the schema version at that time, by which values are interpreted
   timezone: string;              // the slot's current time zone (same as timezone in catalog): instants in the result are shown in it
   rows: Row[];                   // ver is a HistoricalVer, historical: true; empty if the target did not exist at that time
-  /** Something was not given for a deletion: a row carries partially_deleted, or a stretch is not listed (no value and no start given; or, with valid_at, only the end not given could decide whether it hits), these for a deletion still pending; or a row or entity lies at this moment in a stretch an executed deletion erased, and is not listed.
+  /** Something was not given for a deletion: a row carries partially_deleted, or a stretch is not listed (a value withheld and no field with a value to give; or, with valid_at, only the end not given could decide whether it hits), these for a deletion still pending; or a row or entity lies at this moment in a stretch an executed deletion erased, and is not listed.
    *  Given when the result is empty too: that is not the target missing then. */
   partially_deleted?: true;
   other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // with as_of: {task}: the other reads of this target by the same task, latest first

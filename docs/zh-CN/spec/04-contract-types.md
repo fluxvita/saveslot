@@ -827,7 +827,7 @@ interface AsOfResult extends CommonResult, PageResult {
   sv: Sv;                        // 当时的 schema 版本，值按它解释
   timezone: string;              // slot 现在的时区（同 catalog 的 timezone）：结果里的时刻按它显示
   rows: Row[];                   // ver 是 HistoricalVer，historical: true；目标当时不存在则为空
-  /** 有内容因删除没有给出：有行带 partially_deleted，或有一段没列出（值与起点都不给；或带 valid_at 时只有不给的那一端才定得了它命中没有），这几样出自仍待执行的删除；或有行或实体在这个时刻落在已执行的删除抹掉的一段里，不列出。
+  /** 有内容因删除没有给出：有行带 partially_deleted，或有一段没列出（有值不给、又没有一个字段给得出值；或带 valid_at 时只有不给的那一端才定得了它命中没有），这几样出自仍待执行的删除；或有行或实体在这个时刻落在已执行的删除抹掉的一段里，不列出。
    *  结果为空时也给：那不等于目标当时不存在。 */
   partially_deleted?: true;
   other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // as_of: {task} 时：同一任务对这个目标的其余读取，从新到旧
