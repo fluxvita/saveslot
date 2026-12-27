@@ -151,7 +151,7 @@ export interface RowPlan {
   readonly removes: ReadonlySet<number>;
   /** What a connection did that removes another principal's stretches only after the deletion. */
   readonly removesOthersNow: readonly RemovesOthersNow[];
-  /** The standing values a person's choice covers only after the deletion. */
+  /** What stands and a person's choice covers only after the deletion. */
   readonly overridden: readonly NowOverridden[];
 }
 

@@ -996,7 +996,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   now_removes_others_total?: number;
   /** Values that stand (before, given by the write seq) and that a choice made in a conflict (by: the resolve) covers only after the deletion: one entry for each stretch of a field, with the value it gets (after; null: no value).
    *  Computed, not in the deletion event. Not given when there are none; no cap, so there is no total. */
-  now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value; after: Value | null }>;
+  now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value | null; after: Value | null }>;
   /** Items that will be superseded because of the deletion. */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;

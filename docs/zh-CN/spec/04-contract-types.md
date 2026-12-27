@@ -998,7 +998,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   now_removes_others_total?: number;
   /** 本身没被删的值（before，由写入 seq 给出），删除之后才被某次冲突处理（by：那次 resolve）选定的值盖住：每个字段的每一段一条，after 是删后的值（null：无值）。
    *  现算，不进删除事件。没有时不给；没有上限，所以不另给总数。 */
-  now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value; after: Value | null }>;
+  now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value | null; after: Value | null }>;
   /** 将因删除被取代的事项。 */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;

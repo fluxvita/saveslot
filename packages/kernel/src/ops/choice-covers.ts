@@ -1,4 +1,5 @@
-// The values that stand and that a choice a person made in a conflict covers only after a deletion
+// What stands and a choice a person made in a conflict covers only after a deletion: values, and
+// stretches somebody took the value away from
 // (04-contract-types `DeletionPreviewResult.now_overridden`; 03-data-model/03-deletion.md «What the
 // preview and the receipt must state»). A value taken lands again when a deletion is replayed. Where
 // nobody who stands states any more the day it stopped at, it runs on to the next day stated
@@ -14,11 +15,12 @@ export interface NowOverridden {
   /** The resolution: `take_candidate` or `take_previous`. */
   readonly by: Seq;
   readonly decision: "take_candidate" | "take_previous";
-  /** The write whose value stands, and is covered. */
+  /** The write covered: the one whose value stands, or that left the stretch without one. */
   readonly seq: Seq;
   readonly field: FieldId;
   readonly valid: Interval;
-  readonly before: FieldValue;
+  /** Null where that write, a revoke for one, left no value. */
+  readonly before: FieldValue | null;
   /** Null where the choice leaves no value. */
   readonly after: FieldValue | null;
 }
@@ -48,16 +50,19 @@ export function nowOverridden(
       if (by === undefined || decision === undefined) continue;
       for (const valid of before.piecesIn([wide])) {
         const was = before.fieldState(f, valid, EVERYTHING);
-        if (was.kind !== "value" || was.by.event === by.event) continue;
-        if (deleted.has(contributionKey(was.by.event, f))) continue;
+        const over = was.kind === "none" ? before.noValueBy(f, valid, EVERYTHING) : was.by;
+        // Nobody ever said anything there: nothing is covered.
+        if (over === undefined || over.event === by.event) continue;
+        if (deleted.has(contributionKey(over.event, over.target))) continue;
+        if (was.kind !== "value" && now.kind !== "value") continue;
         if (before.token(f, valid, EVERYTHING) === after.token(f, wide, EVERYTHING)) continue;
         const last = out.at(-1);
         const one = {
           by: by.event as Seq,
           decision,
-          seq: was.by.event as Seq,
+          seq: over.event as Seq,
           field: f,
-          before: was.value,
+          before: was.kind === "value" ? was.value : null,
           after: now.kind === "value" ? now.value : null,
         };
         if (

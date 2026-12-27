@@ -3111,12 +3111,12 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
   it("now_overridden: each stretch of a standing value, before and after, before confirming", () => {
     const text = renderStrict("source_find", preview);
     expect(text).toContain(
-      "After the deletion, a choice made in a conflict will cover these values, which stand; tell the user before they confirm:",
+      "After the deletion, a choice made in a conflict will cover what stands here now; tell the user before they confirm:",
     );
     const line = text.split("\n").find((l) => l.startsWith(`  #29 budgets ${ENT}: `)) ?? "";
     expect(line).toMatch(/2500.*→.*1000.*2026-04-01.*2026-06-01.*#30 take_candidate$/);
     expect(renderStrict("deletion_apply", DEL.receipt)).toContain(
-      "With the deletion, a choice made in a conflict now covers these values, which stand:",
+      "With the deletion, a choice made in a conflict now covers what stood here:",
     );
   });
 

@@ -67,6 +67,38 @@ const CASES: readonly {
     after: ["01-01: 1", "02-10: 3", "06-20: 1", "09-23: 2", "11-02: null"],
   },
   {
+    // C stands and says 09-08. Without B no value changes there, so E, given with no end, runs on
+    // over C's days: nobody ever said 4 on them, and the person who took D saw 1.
+    name: "a write that only the deletion makes run on does not take a day from the choice",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "01-11"],
+      ["C", "B", "1", "09-08", "10-23"],
+      ["D", "A", "1", "01-05", "open"],
+      ["E", "D", "4", "07-05", null, "other"],
+      { take: "D" },
+    ],
+    before: ["01-01: 1"],
+    gone: "B",
+    after: ["01-01: 1"],
+  },
+  {
+    // R, by someone else, took the value away. B alone says 07-10, where what D repeated ends:
+    // without B the choice runs on over what R said, and the value comes back there.
+    name: "a choice that fills days somebody revoked is listed, with no value before",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "3", "07-10", "07-30"],
+      ["D", "A", "1", "05-01", "08-14"],
+      ["R", "B", null, "04-26", "07-30", "other"],
+      { take: "D" },
+    ],
+    before: ["01-01: 1", "04-26: null", "07-10: 1"],
+    gone: "B",
+    after: ["01-01: 1", "04-26: null", "05-01: 1"],
+    overridden: ["R amount 05-01..07-10: null -> 1 (take_candidate)"],
+  },
+  {
     // B alone said 06-01, where what D repeated ends and its candidate begins. With B deleted
     // nobody does, and D's value lands on all of it, over what E said there after D: E met the
     // conflict from 06-01, and the choice was made against it.

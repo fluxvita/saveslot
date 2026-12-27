@@ -45,9 +45,11 @@ const histories = fc
     before: fc.integer({ min: 0, max: 20 }),
     dTo: fc.integer({ min: 1, max: 72 }),
     d: fc.constantFrom("1", "1", "1", "3"),
-    e: fc.option(fc.tuple(stretch, fc.constantFrom("2", "3", "4"), fc.boolean(), fc.boolean()), {
-      freq: 4,
-    }),
+    // Null: a revoke of those days.
+    e: fc.option(
+      fc.tuple(stretch, fc.constantFrom("2", "3", "4", null), fc.boolean(), fc.boolean()),
+      { freq: 4 },
+    ),
     f: fc.tuple(stretch, fc.constantFrom("1", "5"), fc.boolean()),
     // One in three is built so that B alone states the line and E crosses it: with B deleted, the
     // value taken covers what E said before it.
@@ -100,7 +102,7 @@ const histories = fc
     if (e !== null) {
       const [[start, end], value, open, read] = e;
       const saw = read ? "D" : c === null ? "B" : "C";
-      const said = ["E", saw, value, start, to(end, open)] as const;
+      const said = ["E", saw, value, start, to(end, open && value !== null)] as const;
       steps.push(read ? said : [...said, "other"]);
     }
     steps.push({ take: "D" });

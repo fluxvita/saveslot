@@ -349,16 +349,16 @@ describe("now_overridden (05 §6, 06 §5.3)", () => {
   };
   it("the preview and the receipt list each stretch, its value before and after", () => {
     const text = render(deletionPreview(preview(1, covers) as never, { handle: false }), terminal);
-    expect(text).toContain("These values stand, and a choice made in a conflict will cover them:");
+    expect(text).toContain("A choice made in a conflict will cover what stands here now:");
     const line = text.split("\n").find((l) => l.startsWith(`  #29 health.weight ${ENTITY}: `));
     expect(line).toMatch(/72.*→.*70.*2026-04-01.*2026-06-01.*#30 take_candidate$/);
     expect(render(deleteReceipt(receipt(covers) as never), terminal)).toContain(
-      "These values stand, and a choice made in a conflict now covers them:",
+      "A choice made in a conflict now covers what stood here:",
     );
   });
   it("the confirmation prompt repeats their count", () => {
     expect(render([deletionScale(preview(1, covers) as never, 3)], terminal)).toBe(
-      "1 stretch of a standing value will be covered by a choice made in a conflict",
+      "1 stretch of what stands will be covered by a choice made in a conflict",
     );
   });
 });

@@ -4392,8 +4392,8 @@ function removesOthersLines(r: R, receipt: boolean): Line[] {
 }
 
 /**
- * The values that stand and that a choice a person made in a conflict covers only after the
- * deletion (05 §6; 04-contract-types `now_overridden`): each stretch with its value before and
+ * What stands (a value, or none where somebody took it away) and a choice a person made in a
+ * conflict covers only after the deletion (05 §6; 04-contract-types `now_overridden`): each stretch with its value before and
  * after, the write it is of and the resolution. All of them, so that whoever confirms sees them.
  */
 function overriddenLines(r: R, receipt: boolean): Line[] {
@@ -4401,8 +4401,8 @@ function overriddenLines(r: R, receipt: boolean): Line[] {
   if (list.length === 0) return [];
   const out: Line[] = [
     receipt
-      ? t`With the deletion, a choice made in a conflict now covers these values, which stand:`
-      : t`After the deletion, a choice made in a conflict will cover these values, which stand; tell the user before they confirm:`,
+      ? t`With the deletion, a choice made in a conflict now covers what stood here:`
+      : t`After the deletion, a choice made in a conflict will cover what stands here now; tell the user before they confirm:`,
   ];
   for (const x of list) {
     const field = String(x["field"] ?? "");

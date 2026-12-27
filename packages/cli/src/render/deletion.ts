@@ -283,14 +283,15 @@ function sections(r: R, receipt: boolean): Line[] {
       );
     }
   }
-  // Values that stand, covered only after the deletion by a choice made in a conflict
+  // Values, and stretches without one, that stand and that a choice made in a conflict covers only
+  // after the deletion
   // (04-contract-types `now_overridden`): each stretch with its value before and after.
   const overridden = arr(r["now_overridden"]);
   if (overridden.length > 0) {
     out.push(
       receipt
-        ? t`These values stand, and a choice made in a conflict now covers them:`
-        : t`These values stand, and a choice made in a conflict will cover them:`,
+        ? t`A choice made in a conflict now covers what stood here:`
+        : t`A choice made in a conflict will cover what stands here now:`,
     );
     for (const e of overridden) {
       const x = obj(e);
@@ -415,7 +416,7 @@ const LONG = 20;
  * What the confirmation prompt repeats of a preview (06 §5.3): the totals when the preview is
  * long, and the counts of the writes that will take effect, that will become awaiting
  * confirmation, of the undos, revokes and resolutions that will remove other writers' values, and
- * of the stretches of standing values a choice will cover, when there are any. Empty when it repeats nothing.
+ * of the stretches a choice will cover, when there are any. Empty when it repeats nothing.
  */
 export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   const r = p as unknown as R;
@@ -438,7 +439,7 @@ export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   const overridden = arr(r["now_overridden"]).length;
   if (overridden > 0) {
     parts.push(
-      t`${num(overridden)} ${overridden === 1 ? t`stretch of a standing value` : t`stretches of standing values`} will be covered by a choice made in a conflict`,
+      t`${num(overridden)} ${overridden === 1 ? t`stretch of what stands` : t`stretches of what stands`} will be covered by a choice made in a conflict`,
     );
   }
   return join(parts, t`; `);

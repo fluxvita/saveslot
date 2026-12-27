@@ -1098,9 +1098,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteRemovesOthersNote:
       "删除这些源数据后，之前受限的撤回、撤销或裁决会随之生效，进而移除其他写者写入的数据。",
     privacyDeleteRemovesOthersWriters: (writers) => `受影响写者：${writers.join("、")}`,
-    privacyDeleteOverriddenHeading: "将被之前的冲突处理结果盖住的值",
+    privacyDeleteOverriddenHeading: "将被之前的冲突处理结果盖住的时段",
     privacyDeleteOverriddenNote:
-      "这些值本身没有被删除。删除这些源数据后，之前处理冲突时选定的值会延伸到这些时段，盖住它们。",
+      "这些时段现在的内容本身没有被删除：可能是一个值，也可能是有人撤销后没有值。删除这些源数据后，之前处理冲突时选定的值会延伸到这里，盖住它们。",
     privacyDeleteOverriddenBy: (decision) => `来自冲突处理：${decision}`,
     privacyDeleteNowEffectiveHeading: "将随之生效的待确认写入",
     privacyDeleteItemBecomes: (becomes) =>
@@ -1764,9 +1764,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteRemovesOthersNote:
       "Deleting these sources lets an earlier undo, revoke, or decision take effect and remove data written by another writer.",
     privacyDeleteRemovesOthersWriters: (writers) => `Writers affected: ${writers.join(", ")}`,
-    privacyDeleteOverriddenHeading: "Values an earlier conflict decision will cover",
+    privacyDeleteOverriddenHeading: "Periods an earlier conflict decision will cover",
     privacyDeleteOverriddenNote:
-      "These values are not deleted themselves. After these sources are deleted, the value chosen in an earlier conflict extends over these periods and covers them.",
+      "What stands in these periods is not deleted itself: a value, or none where somebody revoked it. After these sources are deleted, the value chosen in an earlier conflict extends over them.",
     privacyDeleteOverriddenBy: (decision) => `From the conflict decision: ${decision}`,
     privacyDeleteNowEffectiveHeading: "Pending writes that will now take effect",
     privacyDeleteItemBecomes: (becomes) =>

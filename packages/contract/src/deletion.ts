@@ -126,8 +126,8 @@ export interface NowRemovesOthers {
 }
 
 /**
- * 04-contract-types §4.7 one entry of `now_overridden`: a stretch of one field where a value that
- * stands (`before`, given by the write `seq`) is covered only after the deletion by a choice a
+ * 04-contract-types §4.7 one entry of `now_overridden`: a stretch of one field where what stands
+ * (`before`, by the write `seq`; null: that write took the value away) is covered only after the deletion by a choice a
  * person made in a conflict (`by`, its resolution), and the value it gets (`after`; null: none).
  */
 export interface NowOverridden {
@@ -137,7 +137,7 @@ export interface NowOverridden {
   target: TargetRef;
   field: FieldName;
   valid?: Interval;
-  before: Value;
+  before: Value | null;
   after: Value | null;
 }
 

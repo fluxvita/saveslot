@@ -962,7 +962,7 @@ describe("Viewer React rendering contracts", () => {
     // Plain-language impact sections (`now_removes_others`, `now_effective`, `now_awaiting`, `group_keys_cleared`).
     expect(enHtml).toContain("Removes data written by other writers");
     expect(enHtml).toContain("Health sync connector");
-    expect(enHtml).toContain("Values an earlier conflict decision will cover");
+    expect(enHtml).toContain("Periods an earlier conflict decision will cover");
     expect(enHtml).toContain("amount: 2500 → 1000");
     expect(enHtml).toContain("Pending writes that will now take effect");
     expect(enHtml).toContain("Writes needing confirmation after deletion");

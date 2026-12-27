@@ -37,6 +37,8 @@ let entity: string | undefined;
 let vers: Map<string, string>;
 /** The last event of the log once each write was made, by its words. */
 let events: Map<string, number>;
+/** The revokes made, in order: their words and days. */
+let revokes: { words: string; from: string; to: string }[];
 const ctx = (who = "1") =>
   createOpsContext({
     tenant: TENANT,
@@ -65,13 +67,14 @@ const rowsOf = async (sql: string, p: readonly unknown[] = []): Promise<Any[]> =
 ];
 
 /**
- * One write: its words, the write whose version it saw, the value, and from which day to which.
+ * One write: its words, the write whose version it saw, the value (null: a revoke), and from which
+ * day to which: `open`, for ever; none, to the next change.
  * `other`: said by someone who has not read the open conflict, which their write leaves open.
  */
 export type Said = readonly [
   words: string,
   saw: string | null,
-  value: string,
+  value: string | null,
   from: string,
   to?: string | null,
   other?: "other",
@@ -87,6 +90,7 @@ export async function history(steps: readonly Step[]) {
   entity = undefined;
   vers = new Map();
   events = new Map();
+  revokes = [];
   anchor = openFileAnchorStore(join(dir, `anchor-${++n}.json`));
   await createTenant(s.store, ctx());
   await registerActors(s.store, [`ci_${"2".repeat(26)}`]);
@@ -134,11 +138,14 @@ export async function history(steps: readonly Step[]) {
           table: "budget",
           ...(entity === undefined
             ? { intent: "insert" }
-            : { entity, intent: "update", ver: vers.get(saw as string) }),
+            : {
+                entity,
+                intent: value === null ? "revoke" : "update",
+                ver: vers.get(saw as string),
+              }),
           valid_from: day(from),
-          ...(to !== undefined && to !== null ? { valid_to: day(to) } : {}),
-          set: { amount: value },
-          evidence_by_field: { amount: [0] },
+          ...(to !== undefined && to !== null ? { valid_to: to === "open" ? to : day(to) } : {}),
+          ...(value === null ? {} : { set: { amount: value }, evidence_by_field: { amount: [0] } }),
           ...(candidate || entity === undefined ? {} : { acknowledge: ["overwrite"] }),
         },
       ],
@@ -148,6 +155,7 @@ export async function history(steps: readonly Step[]) {
     // Not read from the version: a write kept out answers with the row's, an earlier event.
     const [last] = await rowsOf("SELECT max(seq)::int AS seq FROM log_events");
     events.set(words, last.seq);
+    if (value === null) revokes.push({ words, from, to: to as string });
   }
   return true;
 }
@@ -207,6 +215,8 @@ const wordsOf = (event: number): string =>
   [...events].find(([, last]) => event <= last)?.[0] as string;
 const until = (d: string | null) => (d === null ? "" : d.slice(-5));
 
+const endsOf = (x: { from: string; to: string }) => [x.from, x.to];
+
 /** What the preview of deleting `words` says a choice covers only after it. */
 export async function overridden(words: string): Promise<string[]> {
   const p = (await preview(words)).preview as Any;
@@ -218,8 +228,8 @@ export async function overridden(words: string): Promise<string[]> {
 
 /**
  * The same list worked out from what the store held before and after deleting `words` (`amounts`
- * with givers), day by day: where a write that is not deleted gave the value and a resolution gives
- * another one now.
+ * with givers), day by day: where a write that is not deleted gave the value, or a revoke took it
+ * away, and a resolution gives another one now.
  */
 export async function coveredBetween(
   before: readonly string[],
@@ -235,17 +245,23 @@ export async function coveredBetween(
       return { from: from as string, value: value as string, by: Number(by) };
     });
   const [was, now] = [cells(before), cells(after)];
-  const days = [...new Set([...was, ...now].map((c) => c.from))].sort();
+  const days = [
+    ...new Set([...was.map((c) => c.from), ...now.map((c) => c.from), ...revokes.flatMap(endsOf)]),
+  ].sort();
   const at = (xs: typeof was, d: string) => xs.filter((c) => c.from <= d).at(-1);
-  const out: { by: number; seq: number; from: string; to: string; says: string }[] = [];
+  const out: { by: number; over: string; from: string; to: string; says: string }[] = [];
   days.forEach((d, i) => {
     const [a, b] = [at(was, d), at(now, d)];
-    if (a === undefined || b === undefined || a.value === "null" || a.value === b.value) return;
-    if (a.by === b.by || !taken.has(b.by) || taken.has(a.by) || wordsOf(a.by) === words) return;
+    if (b === undefined || !taken.has(b.by)) return;
+    let over: string | undefined;
+    if (a === undefined || a.value === "null")
+      over = revokes.findLast((x) => x.from <= d && d < x.to)?.words;
+    else if (a.value !== b.value && !taken.has(a.by)) over = wordsOf(a.by);
+    if (over === undefined || over === words) return;
     const to = days[i + 1] ?? "";
     const last = out.at(-1);
-    if (last !== undefined && last.to === d && last.by === b.by && last.seq === a.by) last.to = to;
-    else out.push({ by: b.by, seq: a.by, from: d, to, says: `${a.value} -> ${b.value}` });
+    if (last !== undefined && last.to === d && last.by === b.by && last.over === over) last.to = to;
+    else out.push({ by: b.by, over, from: d, to, says: `${a?.value ?? "null"} -> ${b.value}` });
   });
-  return out.map((x) => `${wordsOf(x.seq)} amount ${x.from}..${x.to}: ${x.says} (take_candidate)`);
+  return out.map((x) => `${x.over} amount ${x.from}..${x.to}: ${x.says} (take_candidate)`);
 }
