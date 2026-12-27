@@ -1594,7 +1594,7 @@ A state table also carries `valid` and `deps`:
 | `status` | the status in effect after the replay: `applied`, `corroborated`, `candidate`, `awaiting`, or `dropped` (this item is no longer a contribution: it became the same value and no evidence was pointed to at the time; every item covered by the entry of the revert record is not a contribution or the range is empty (the item written back by the revert); or its interval was merged into another item of the same field). A carried item (written back by a revert, by adopting a candidate, or by returning to the merge base) is treated like an ordinary contribution |
 | `valid` / `seen_valid` | state table: the interval after the replay. `candidate` uses `seen_valid`; `dropped` has neither |
 | `deps` | the other contributions used when resolving this interval after the replay, with the same meaning as the `deps` of `span` |
-| `value`, `sources` | present only when a carried item (written back by a revert, or by returning to the merge base) had its value or carried source changed by the replay: the new value and the new `carried` references (the items that `carried` points to are also listed in `deps`) |
+| `value`, `sources` | present only when a carried item (written back by a revert, or by returning to the merge base) had its value or carried source changed by the replay: the new value and the new `carried` references (the items that `carried` points to are also listed in `deps`). The value is in the shape of the version current at this event, not of the one the item was written in |
 | `no_value` | `true`: after the replay, this item writes back "no value" (the same meaning as `no_value` of `write.base`). There is then no `value` or `sources` |
 | `uncovered` | `true`: after the replay, this item only registers and gives no value (the same meaning as `uncovered` of `write.base`). There is then no `value` or `sources` |
 
@@ -1652,12 +1652,14 @@ The `ver` of an affected row or entity is replaced with this operation number.
 | case | replayed from |
 |---|---|
 | among the rows touched there is one whose table is not a base table of the slot's current version | 0.7.0 |
+| among the rows touched there is one with a `write.base` event before a switch that rebuilt its table otherwise than by only adding optional fields without a `backfill` | 0.7.0 |
 
 - The rows touched are taken here from metadata blocks alone: those with a contribution block listed in `positions`, and those of `results/<k>/target`; for a cancellation, those of the deletion it cancels as well. `restated/<k>` is not read, as it may be cleared by the time of a replay. No row is lost by that: a restated row has a contribution listed in `positions`, or is in `results` because its existence is restated.
 - A case is decided by the metadata in the log and the schema at that event alone, so that it is decided the same after everything the deletion lists has been cleared.
 - The events the restore procedure supplies (`restored_*`, `restore_cancel`) are judged by the same table.
 - A deletion confirmed before the table was dropped has `deletion.confirmed` at `v` = 1; its cancellation after the drop has `v` = 2. `deletion.executed` has no such `v`: an older kernel carries a deletion out on a dropped table as well, and one confirmed after the drop is marked by its `deletion.confirmed`.
-- `apply` judges the case again, and stops on an event whose `v` does not fit, in the write that appends it as in a replay.
+- The second case is found from the row's own events in the log, not from the provenance table: another deletion still pending may have taken everything from before the switch out of that table.
+- `apply` judges the case again, and stops on an event whose `v` does not fit, in the write that appends it as in a replay. One combination is accepted in a replay: `v` = 1 where only the second case holds. 0.6.0 and earlier could cancel a deletion after such a switch when the deletion had taken away everything the row had from before it, and wrote `v` = 1. Such an event is replayed as it was written: the values it puts back are those of the blocks, not converted.
 
 #### `deletion.cancelled`
 
