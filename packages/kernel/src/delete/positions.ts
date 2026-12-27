@@ -8,8 +8,8 @@
 //      `literal/<t>/*`, `span/<t>/*` of each (event, target), `span/existence/*` on existence;
 //   3. the raw parameters and request identifiers of the operations that cite them: a write head's
 //      `ops/<i>/set/<f>` by that field's value sources in op i, `ops/<i>/valid` by its interval's
-//      sources, `ops/<i>/refs` by all of op i's evidence, `ops/<i>/premise_valid/<j>` without
-//      `deps` as the block it comes from (§5.7: `given` all the op's evidence, `row_time` the
+//      sources (an interval nobody gave has none and is never listed: `HeadBlocks.unsaid`),
+//      `ops/<i>/refs` by all of op i's evidence, `ops/<i>/premise_valid/<j>` without `deps` as the block it comes from (§5.7: `given` all the op's evidence, `row_time` the
 //      op's own time block); any head event's `task`, `request_key`, `idempotency` by every
 //      source of the operation (§5.1). "All of op i's evidence" is its `api_call`, what its base
 //      writes cite, and every other source the operation recorded (the request's evidence and the
@@ -68,6 +68,12 @@ export interface HeadBlocks {
    * timeless table. Only for a write head.
    */
   readonly timeBlock: ReadonlyMap<number, string>;
+  /**
+   * The ops whose `ops/<i>/valid` has neither end as the caller's: from now to the next change, or
+   * a correction's span. Such a block has no source when the op's base write has no interval
+   * sources either (§5.7). A caller may write the next change out: that base write has them.
+   */
+  readonly unsaid: ReadonlySet<number>;
 }
 
 /** What `positionsOf` works on, read by `readPositionIndex`. */
@@ -245,6 +251,9 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
       if (valid !== null) {
         const i = Number(valid[1]);
         const given = basesOf(i).filter((b) => b.valid !== null);
+        // Neither end given: nobody's words, so no source and never listed. Without a base write
+        // (every field a no-op) the log does not say whether an end was given: by all the evidence.
+        if (h.unsaid.has(i) && given.length === 0 && basesOf(i).length > 0) continue;
         listIf(p, hit(given.length > 0 ? given.flatMap((b) => b.valid ?? []) : evidence(i)));
         continue;
       }
@@ -459,7 +468,8 @@ export async function readPositionIndex(
     await tx.query<{ seq: unknown; path: string; body: string | null }>(
       `SELECT c.seq, c.path,
          CASE WHEN c.path LIKE 'ops/%/premises/%' OR c.path LIKE 'ops/%/premise_valid/%'
-           OR c.path LIKE 'ops/%/target' OR c.path = 'request' THEN c.body ELSE NULL END AS body
+           OR c.path LIKE 'ops/%/target' OR c.path LIKE 'ops/%/valid'
+           OR c.path = 'request' THEN c.body ELSE NULL END AS body
        FROM log_events e JOIN ${rawContentOf("$1")} c ON c.seq = e.seq
        WHERE e.seq = ANY($1) AND e.seq = e.op AND c.body IS NOT NULL
        ORDER BY c.seq, c.path COLLATE "C"`,
@@ -472,6 +482,7 @@ export async function readPositionIndex(
     const premiseRanges = new Map<string, string>();
     const premiseDeps = new Set<string>();
     const timeBlock = new Map<number, string>();
+    const unsaid = new Set<number>();
     // The version the request was read in: a write head's `request.sv`.
     const request = rows.find((r) => r.path === "request");
     const sv = request?.body == null ? undefined : (JSON.parse(request.body) as Obj)["sv"];
@@ -487,13 +498,30 @@ export async function readPositionIndex(
         else if (time?.type === "event") timeBlock.set(i, `ops/${i}/set/${time.field}`);
         continue;
       }
+      const valid = /^ops\/(\d+)\/valid$/.exec(r.path);
+      if (valid !== null) {
+        const [from, to] = [b["from"], b["to"]].map((x) => (x as Obj | undefined)?.["mode"]);
+        if (
+          (from === "now" && to === "next_change") ||
+          (from === "corrected_span" && to === "corrected_span")
+        )
+          unsaid.add(Number(valid[1]));
+        continue;
+      }
       const m = /^ops\/(\d+)\/(premises|premise_valid)\/(\d+)$/.exec(r.path);
       if (m === null) continue;
       const ij = `${m[1]}/${m[3]}`;
       if (m[2] === "premises") premiseRanges.set(ij, b["range"] as string);
       else if (Array.isArray(b["deps"]) && b["deps"].length > 0) premiseDeps.add(ij);
     }
-    heads.push({ op, paths: rows.map((r) => r.path), premiseRanges, premiseDeps, timeBlock });
+    heads.push({
+      op,
+      paths: rows.map((r) => r.path),
+      premiseRanges,
+      premiseDeps,
+      timeBlock,
+      unsaid,
+    });
   }
 
   const onlyCancelled = await readOnlyCancelled(tx, input.slot);

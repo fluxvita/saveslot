@@ -284,6 +284,42 @@ describe("request identifiers and an op's evidence, on logs the write path makes
   );
 
   it(
+    "a write given neither end, its premise given a time: the premise's time goes with the evidence, the interval nobody gave stays",
+    async () => {
+      const y = await send({
+        sv: 1,
+        ops: [{ intent: "insert", table: "entities", set: { b: "z" }, valid_from: "2026-10-01" }],
+      });
+      const w = await send({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "SECRET-0 the plan while that one holds" }],
+        ops: [
+          {
+            intent: "insert",
+            table: "entities",
+            set: { b: "plan" },
+            premises: [
+              {
+                table: "entities",
+                entity: y.ops[0].target.entity,
+                ver: y.ops[0].ver,
+                valid_during: ["2026-11-01", "2026-12-01"],
+              },
+            ],
+          },
+        ],
+      });
+      const evs = await opEvents(w.seq);
+      expect(evs.map((e) => e.path)).toContain("ops/0/valid");
+      const source = evs.find((e) => e.type === "source.recorded")?.seq as number;
+      const { positions } = await positionsFor([source]);
+      expect(positions).toContain(`${w.seq} ops/0/premise_valid/0`);
+      expect(positions).not.toContain(`${w.seq} ops/0/valid`);
+    },
+    T,
+  );
+
+  it(
     "evidence mapped to some fields only: the unmapped field rests on all evidence (and), the mapped one on its own",
     async () => {
       const w = await send({

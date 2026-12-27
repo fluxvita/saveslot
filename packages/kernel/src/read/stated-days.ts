@@ -20,7 +20,9 @@ export interface StatedDay {
  * The days stated for each of `rows`, state entities of `t` that a pending deletion touches: the
  * ends given in the interval parameter of each write or revoke up to operation `upTo`, and the
  * operation's own day (or instant) for a start of `now`, as its head recorded it. A parameter a
- * pending deletion lists, or one removed, states nothing. Every one of `rows` has an entry.
+ * pending deletion lists, or one removed, states nothing. No deletion lists that of a write given
+ * neither end (09 §5.7; its interval has no sources): such a write is kept while one of its values
+ * or their intervals can be read. Every one of `rows` has an entry.
  */
 export async function statedDays(
   tx: ReadTx,
@@ -38,7 +40,10 @@ export async function statedDays(
        AND v.path = 'ops/' || (g.body::jsonb ->> 'op_index') || '/valid'
      JOIN ${READABLE_CONTENT} x ON x.seq = e.op AND x.path = 'ctx'
      WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = ANY($2) AND e.op <= $3
-       AND v.body IS NOT NULL`,
+       AND v.body IS NOT NULL
+       AND (EXISTS (SELECT 1 FROM ${READABLE_CONTENT} i WHERE i.seq = e.seq AND i.path = 'valid_sources')
+         OR EXISTS (SELECT 1 FROM ${READABLE_CONTENT} c WHERE c.seq = e.seq AND c.body IS NOT NULL
+           AND (c.path LIKE 'span/%' OR c.path LIKE 'fields/%')))`,
     [t.id, rows, upTo] as never,
   );
   for (const x of r.rows) {
