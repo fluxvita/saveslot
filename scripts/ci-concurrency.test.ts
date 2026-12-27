@@ -120,30 +120,55 @@ describe("on a pull request, a push's run and the one before it", () => {
       expect(job(name).text, name).not.toMatch(/^ {6}(- | {2})if:/m);
     }
     // Its steps have conditions: it passes without its test when the request does not touch it.
-    expect(job("age-interop").when).toBe("");
+    expect(job("age-interop").when).toBe("inputs.postgres_only != true");
   });
 
-  it("a run by hand of test-postgres alone leaves out no job that reports as a required check", () => {
+  it("a run by hand of test-postgres alone leaves out the rest, and only when asked to", () => {
     const left = "inputs.postgres_only != true";
     const out = jobs.filter((j) => j.when.includes("postgres_only"));
-    expect(out.map((j) => j.name)).toEqual([
+    expect(out.map((j) => j.name).sort()).toEqual([
+      "age-interop",
       "check",
-      "check-unit-shard",
       "check-browser",
-      "check-prop-shard",
       "check-prop",
+      "check-prop-shard",
       "check-unit",
+      "check-unit-shard",
     ]);
-    for (const j of out) {
-      expect([left, `always() && ${left}`], j.name).toContain(j.when);
-      // Skipped, a job with a matrix reports under its name as written; without one, under the
-      // name itself, and a required check so skipped counts as passed on the pull request's head.
-      if (j.name !== "check-browser")
-        expect(j.text, j.name).toMatch(/^ {4}name: .*\$\{\{ matrix\./m);
-    }
+    for (const j of out) expect([left, `always() && ${left}`], j.name).toContain(j.when);
     expect(head).toMatch(/^ {6}postgres_only:\n {8}.*\n {8}type: boolean\n {8}default: false$/m);
     expect(jobs.find((j) => j.name === "test-postgres-shard")?.when).toBe(
       "github.event_name != 'pull_request'",
     );
+  });
+
+  // Both report on the same commit, and which of two results of a name counts for the merge is not
+  // known for sure: a run by hand must not have one to give.
+  it("a run by hand reports under no required check's name, whether its job runs or is skipped", () => {
+    const byHand = "${{ github.event_name == 'workflow_dispatch' && ' (by hand)' || '' }}";
+    // The required checks, as the rule names them.
+    const required = [
+      "title",
+      "dco",
+      "forbidden-terms",
+      "secrets",
+      "check-static (Node 24.22.3)",
+      "check-unit (Node 24.22.3)",
+      "check-prop (Node 24.22.3)",
+      "age-interop",
+    ];
+    /** The names a job reports under, by hand and not; a skipped one may leave them as written. */
+    const names = (j: Job, hand: boolean) => {
+      const written = /^ {4}name: (.*)$/m.exec(j.text)?.[1] ?? j.name;
+      const said = written
+        .replace(byHand, hand ? " (by hand)" : "")
+        .replace("${{ matrix.node }}", "24.22.3");
+      return ["static", "unit", "prop"].map((p) => said.replace("${{ matrix.part }}", p));
+    };
+    const all = (hand: boolean) => new Set(jobs.flatMap((j) => names(j, hand)));
+    for (const r of required) {
+      expect(all(false), r).toContain(r);
+      expect(all(true), r).not.toContain(r);
+    }
   });
 });
