@@ -134,6 +134,47 @@ it(
 );
 
 it(
+  "a calendar widened and narrowed again in the next frame stays where the reader left it",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await show("year", 390);
+    const cols = page.locator(".ss-cal-cols-wrap");
+    const at = () =>
+      cols.evaluate((e) => Math.round((e as unknown as { scrollLeft: number }).scrollLeft));
+    await expect.poll(at).toBeGreaterThan(0);
+    await cols.evaluate((e) => {
+      (e as unknown as { scrollLeft: number }).scrollLeft = 100;
+    });
+    await page.waitForTimeout(200);
+    // Narrowed as soon as the calendar has seen the wider box: the scroll that the wider box made is
+    // told after that, when the box is narrow again.
+    await cols.evaluate(
+      (e) =>
+        new Promise<void>((done) => {
+          const g = globalThis as unknown as {
+            ResizeObserver: new (
+              f: () => void,
+            ) => { observe: (x: unknown) => void; disconnect: () => void };
+          };
+          const box = e as unknown as { style: { width: string }; clientWidth: number };
+          const ro = new g.ResizeObserver(() => {
+            if (box.clientWidth < 1000) return;
+            box.style.width = "";
+            ro.disconnect();
+            done();
+          });
+          ro.observe(e);
+          box.style.width = "1200px";
+        }),
+    );
+    await page.waitForTimeout(300);
+    expect(await at()).toBe(100);
+    await page.close();
+  },
+  T,
+);
+
+it(
   "an insight folds after 11 lines in a part of a row, 2 in a whole one and 5 on a phone, and opens",
   async (ctx) => {
     if (skip) return ctx.skip();
