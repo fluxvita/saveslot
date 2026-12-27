@@ -1462,6 +1462,18 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
 }
 
 /**
+ * Whether a row no write creates any longer exists all the same, with the revokes in effect set
+ * aside: later writes, none of them with every required field, may give them all between them.
+ */
+async function existsNow(tx: Tx, ctx: RowContext, id: string): Promise<boolean> {
+  const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
+  const { records } = await readRowRecords(tx, ctx, id, events);
+  return existsWithRevokesAside(
+    stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, records)),
+  );
+}
+
+/**
  * A row or entity as a request finds it: its state rebuilt from its events, and its open items
  * with what they hold (conflicts and proposals; a flagged item on it is judged again at the
  * request's end, ./flagged.ts).
@@ -1483,7 +1495,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     // `not_found`: a pending deletion touching the row is not why it is gone.
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     const blocked =
-      touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
+      touched !== undefined &&
+      (await existsWithoutPending(tx, ctx)) &&
+      !(await existsNow(tx, ctx, id))
+        ? touched
+        : undefined;
     // No write creates it any longer, but items of it remain (a revoke, a candidate): it is not
     // gone, and a write to it is judged as usual, whether the deletions that took its creation are
     // pending or carried out (03-deletion «Cancelling a deletion and the grace period»: `not_found` only where it exists without

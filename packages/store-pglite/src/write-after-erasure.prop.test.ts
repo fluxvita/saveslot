@@ -72,7 +72,7 @@ const TENANT = `tn_${"7".repeat(26)}`;
 const ACTORS = [`u_${"1".repeat(26)}`, `ci_${"2".repeat(26)}`] as const;
 const U = ACTORS[0];
 
-type Kind = "timeless" | "event" | "state";
+type Kind = "timeless" | "event" | "state" | "both";
 const TABLES = {
   timeless: {
     name: "lunches",
@@ -103,6 +103,17 @@ const TABLES = {
     fields: [
       { name: "amount", type: "text", required: true, description: "how much" },
       { name: "place", type: "text", description: "where it is spent" },
+    ],
+  },
+  /** Both fields required: two later writes may hold a row up between them, neither creating it. */
+  both: {
+    name: "suppers",
+    kind: "base",
+    description: "one row per supper",
+    time: { type: "none" },
+    fields: [
+      { name: "amount", type: "text", required: true, description: "what it cost" },
+      { name: "place", type: "text", required: true, description: "where" },
     ],
   },
 } as const;
@@ -188,7 +199,7 @@ async function fresh(connections: readonly string[] = CONNECTIONS) {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [TABLES.timeless, TABLES.event, TABLES.state],
+      tables: [TABLES.timeless, TABLES.event, TABLES.state, TABLES.both],
     },
   });
 }
@@ -328,19 +339,21 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 );
 /** A write after the execution of the deletions (after c). */
 type Post = { readonly field: 0 | 1; readonly by: 0 | 1 };
-const sample = fc.record({
-  kind: fc.constantFrom<Kind>("timeless", "event", "state"),
-  steps: fc.array(step, { minLength: 2, maxLength: 6 }),
-  // One or two steps whose statements are deleted (two on one row: overlapping stretches).
-  deleted: fc
-    .tuple(
-      // A third of the time the insert's: a stretch from the row's start, every later ver in it.
-      fc.oneof({ weight: 1, arbitrary: fc.constant(0) }, { weight: 2, arbitrary: fc.nat() }),
-      fc.option(fc.nat(), { nil: undefined, freq: 2 }),
-    )
-    .map(([x, y]) => (y === undefined ? [x] : [x, y])),
-  post: fc.option(fc.record({ field, by }), { nil: undefined, freq: 3 }),
-});
+const sampleOf = (kind: fc.Arbitrary<Kind>) =>
+  fc.record({
+    kind,
+    steps: fc.array(step, { minLength: 2, maxLength: 6 }),
+    // One or two steps whose statements are deleted (two on one row: overlapping stretches).
+    deleted: fc
+      .tuple(
+        // A third of the time the insert's: a stretch from the row's start, every later ver in it.
+        fc.oneof({ weight: 1, arbitrary: fc.constant(0) }, { weight: 2, arbitrary: fc.nat() }),
+        fc.option(fc.nat(), { nil: undefined, freq: 2 }),
+      )
+      .map(([x, y]) => (y === undefined ? [x] : [x, y])),
+    post: fc.option(fc.record({ field, by }), { nil: undefined, freq: 3 }),
+  });
+const sample = sampleOf(fc.constantFrom<Kind>("timeless", "event", "state"));
 type Sample = {
   readonly kind: Kind;
   readonly steps: readonly Step[];
@@ -388,7 +401,9 @@ async function history(kind: Kind, steps: readonly Step[]): Promise<Built> {
   const o = await wr({
     sv: 1,
     evidence: [{ kind: "user_message", text: "another one, 9" }],
-    ops: [{ intent: "insert", table, ...valid, set: first("9", undefined) }],
+    ops: [
+      { intent: "insert", table, ...valid, set: first("9", kind === "both" ? "out" : undefined) },
+    ],
   });
   const other = { id: o.ops[0].target[key] as string, ver: o.ops[0].ver as string };
   const done: Done[] = [];
@@ -623,7 +638,9 @@ const seen = {
   samples: 0,
   carried: 0,
   refused: {} as Record<string, number>,
-  tables: { timeless: 0, event: 0, state: 0 } as Record<Kind, number>,
+  tables: { timeless: 0, event: 0, state: 0, both: 0 } as Record<Kind, number>,
+  /** Rows with every required value left and no write that creates them, the deletions carried out. */
+  heldUp: 0,
   steps: { update: 0, stale: 0, corroborate: 0, revoke: 0, undo: 0, failed: 0 } as Record<
     string,
     number
@@ -699,16 +716,17 @@ const opOf = (v: string) => Number(/^v(\d+)\./.exec(v)?.[1]);
  * The shape of the row in the log, its deletions carried out (03-deletion «Writes after the
  * deletion is carried out»), told from the blocks alone, not by the kernel's rule:
  *
- * - `emptied`: no write on the row still has a value of its required field (`f1` in the three
- *   tables) that is applied or corroborated, by the latest a deletion's confirmation restated of it;
+ * - `emptied`: no write on the row still has a value of a required field (`f1`; on `both` `f2`
+ *   too) that is applied or corroborated, by the latest a deletion's confirmation restated of it;
  * - `revoked`: its last whole revoke stands: no undo of it whose words are still there.
  */
-async function shapeInLog(id: string): Promise<{ emptied: boolean; revoked: boolean }> {
+async function shapeInLog(id: string, kind: Kind): Promise<{ emptied: boolean; revoked: boolean }> {
+  const required = kind === "both" ? ["f1", "f2"] : ["f1"];
   const blocks = await rows(
     `SELECT c.seq::int AS seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
       WHERE e.type = 'write.base' AND e.target_row = $1 AND c.removed_by IS NULL
-        AND (c.path LIKE 'fields/f1/%' OR c.path LIKE 'existence/%') ORDER BY c.seq`,
-    [id],
+        AND (split_part(c.path, '/', 2) = ANY($2) AND c.path LIKE 'fields/%' OR c.path LIKE 'existence/%') ORDER BY c.seq`,
+    [id, required],
   );
   const cleared = new Set(
     (
@@ -724,17 +742,19 @@ async function shapeInLog(id: string): Promise<{ emptied: boolean; revoked: bool
     const x = JSON.parse(String(b["body"])) as Any;
     if (x.status !== undefined) restated.set(`${x.event} fields/${x.field}/${x.k}`, x.status);
   }
-  let [emptied, revoked] = [true, false];
+  const left = new Set<string>();
+  let revoked = false;
   for (const b of blocks) {
     const body = JSON.parse(String(b["body"])) as { status?: string; restored?: boolean };
     if (String(b["path"]).startsWith("fields/")) {
       const status = restated.get(`${b["seq"]} ${b["path"]}`) ?? body.status;
-      if (status === "applied" || status === "corroborated") emptied = false;
+      if (status === "applied" || status === "corroborated")
+        left.add(String(b["path"]).split("/")[1] as string);
       // Each step's statement is the event before its write.
     } else if (body.restored !== true) revoked = true;
     else if (!cleared.has(Number(b["seq"]) - 1)) revoked = false;
   }
-  return { emptied, revoked };
+  return { emptied: required.some((f) => !left.has(f)), revoked };
 }
 
 /** Fails with the whole sample and both answers in the message (an assertion's diff is cut). */
@@ -767,6 +787,32 @@ const SHAPES: Sample[] = [
     ],
     deleted: [0, 3],
     post: undefined,
+  },
+];
+/** Run first on the table with two required fields: its insert deleted, the row held up by two. */
+const HELD_UP: Sample[] = [
+  // With an undo of a revoke: the row is read.
+  {
+    kind: "both",
+    steps: [
+      { k: "update", field: 1, stale: null, by: 0 },
+      { k: "revoke", by: 0 },
+      { k: "undo", by: 0 },
+      { k: "update", field: 0, stale: null, by: 0 },
+    ],
+    deleted: [0, 3],
+    post: { field: 0, by: 0 },
+  },
+  // Revoked a second time.
+  {
+    kind: "both",
+    steps: [
+      { k: "update", field: 1, stale: null, by: 0 },
+      { k: "update", field: 0, stale: null, by: 0 },
+      { k: "revoke", by: 0 },
+    ],
+    deleted: [0],
+    post: { field: 0, by: 0 },
   },
 ];
 /**
@@ -932,7 +978,12 @@ async function check({ kind, steps, deleted, post }: Sample) {
     Array.isArray(y?.seenBefore) &&
     JSON.stringify(y.seenBefore) === JSON.stringify(missedAfter(n)) &&
     (y.seenBefore as string[]).some((id) => executedIds.has(id));
-  const shape = await shapeInLog(a.id);
+  const shape = await shapeInLog(a.id, kind);
+  if (
+    !shape.emptied &&
+    (await rows("SELECT 1 FROM row_origins WHERE row_id = $1", [a.id])).length === 0
+  )
+    seen.heldUp++;
   /** No read gives the row before the execution. */
   let absentBefore = false;
   /** Both `not_found`, the one before the execution naming the pending deletions. */
@@ -1345,6 +1396,26 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         minima: Object.fromEntries(Object.keys(minima).map((k) => [k, true])),
         counts,
       });
+    },
+    T_PROPERTY,
+  );
+
+  it(
+    "the same on a table with two required fields, where two later writes may hold a row up between them",
+    async () => {
+      const [carried, heldUp, before] = [seen.carried, seen.heldUp, gathered.length];
+      await fc.assert(fc.asyncProperty(sampleOf(fc.constant<Kind>("both")), check), {
+        numRuns: propRuns(15) + HELD_UP.length,
+        examples: HELD_UP.map((x): [Sample] => [x]),
+        ...(SEED !== undefined ? { seed: SEED } : {}),
+        ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+      });
+      console.log(
+        `write-after-erasure.prop, two required: carried ${seen.carried - carried}, held up ${seen.heldUp - heldUp}`,
+      );
+      expect(gathered.slice(before)).toEqual([]);
+      // The fixed two at least.
+      expect(seen.heldUp - heldUp).toBeGreaterThanOrEqual(HELD_UP.length);
     },
     T_PROPERTY,
   );

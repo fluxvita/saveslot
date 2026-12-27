@@ -16,6 +16,7 @@ import {
   createOpsContext,
   createTenant,
   type DeletionBinding,
+  executeDeletion,
   history,
   type NewEvent,
   pending,
@@ -3014,49 +3015,9 @@ describe("writes while a deletion is pending (03-deletion «Cancelling a deletio
   );
 });
 
-/**
- * Carries out the deletion `id` as a stand-in for the physical deletion this version does not do:
- * a `deletion.executed` listing its positions is appended, the blocks it lists are cleared (marked
- * removed by it), and the deletion is no longer pending.
- */
-async function executeStandIn(id: string): Promise<void> {
-  await s.store.write(async (tx) => {
-    const d = (
-      await tx.query<{ seq: unknown; slot: string | null }>(
-        `SELECT d.confirmed_seq AS seq, e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
-         WHERE d.id = $1`,
-        [id],
-      )
-    ).rows[0] as { seq: unknown; slot: string | null };
-    const confirmed = Number(d.seq);
-    const body = (
-      await tx.query<{ body: string }>(
-        "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
-        [confirmed],
-      )
-    ).rows[0]?.body as string;
-    const t = Number(
-      (await tx.query<{ n: unknown }>("SELECT max(seq) + 1 AS n FROM log_events")).rows[0]?.n,
-    );
-    await tx.query(
-      `INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot)
-       VALUES ($1, '{}', 'h', 'deletion.executed', 'system', '2026-11-10T09:00:00.000Z', $1, $2)`,
-      [t, d.slot],
-    );
-    await tx.query(
-      "INSERT INTO log_content (seq, path, body, checksum_text) VALUES ($1, 'positions', $2, 'x')",
-      [t, body],
-    );
-    for (const p of JSON.parse(body) as { seq: number; path: string }[]) {
-      await tx.query(
-        "UPDATE log_content SET body = NULL, checksum = NULL, checksum_text = NULL, removed_by = $3 WHERE seq = $1 AND path = $2",
-        [p.seq, p.path, t],
-      );
-    }
-    await tx.query("DELETE FROM pending_blocks WHERE deletion_seq = $1", [confirmed]);
-    await tx.query("UPDATE deletions SET state = 'executed' WHERE id = $1", [id]);
-  });
-}
+/** Carries out the deletion `id`, alone: the others stay pending. */
+const carryOut = (id: string) =>
+  executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
 
 describe("not_found names the pending deletions only when taking them out brings the row back", () => {
   it(
@@ -3095,7 +3056,7 @@ describe("not_found names the pending deletions only when taking them out brings
         deletions: [d1.deletion.id, d2.deletion.id],
       });
       // The amount's deletion carried out: without the pending one the row is still gone.
-      await executeStandIn(d1.deletion.id);
+      await carryOut(d1.deletion.id);
       const after = await update();
       expect({ code: after?.code, ...after?.detail }).toEqual({
         code: "not_found",
@@ -3123,7 +3084,7 @@ describe("not_found names the pending deletions only when taking them out brings
           tx.query<{ id: string }>("SELECT id FROM deletions ORDER BY confirmed_seq LIMIT 1"),
         )
       ).rows;
-      await executeStandIn(d1?.id as string);
+      await carryOut(d1?.id as string);
       const e = await thrown(() =>
         w([{ intent: "correct", table: "lunches", row, set: { amount: "30" } }], "30 then"),
       );
@@ -3178,7 +3139,7 @@ describe("existence without the pending deletions, resting on what a carried-out
         "dc_second",
       );
       expect((await query(s.store, ctx(), { table: "lunches" })).rows).toHaveLength(0);
-      await executeStandIn(e1.deletion.id);
+      await carryOut(e1.deletion.id);
       const at = await tail();
       const e = await thrown(() =>
         w([{ intent: "correct", table: "lunches", row, set: { amount: "25" } }], "25 then"),
@@ -3382,7 +3343,7 @@ describe("writes while a deletion is pending: entities, withheld revocations, un
           .binding,
         "dc_second",
       );
-      await executeStandIn(d1.deletion.id);
+      await carryOut(d1.deletion.id);
       const e = await thrown(() =>
         w([{ table: "tabs", row, revert: { undo: r2.seq } }], "undo the card"),
       );
@@ -3741,7 +3702,7 @@ describe("a write to an entity no write creates any longer, blocks of it unreada
       // As a deletion's replay refuses a row a carried-out deletion touched (its `deletion.executed`
       // lists blocks of the row's events): this version cannot decode the row.
       const b = await build();
-      await executeStandIn(b.id);
+      await carryOut(b.id);
       const at = await tail();
       const e = await thrown(b.write);
       expect({ code: e?.code, reason: e?.detail?.reason, kind: e?.detail?.kind }).toEqual({

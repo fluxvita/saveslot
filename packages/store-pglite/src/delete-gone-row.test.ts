@@ -63,6 +63,30 @@ const thrown = async (f: () => Promise<unknown>) => {
   }
   return "accepted";
 };
+const ROLLBACK = Symbol("rollback");
+/** `f`, with every write it makes rolled back: only its answer is kept. */
+const dry = async <R>(f: () => Promise<R>): Promise<R> => {
+  // biome-ignore lint/suspicious/noExplicitAny: the store's method replaced for the call
+  const store = live.store as any;
+  const real = store.write;
+  let value: unknown;
+  store.write = async (fn: (tx: unknown) => Promise<unknown>) => {
+    try {
+      await real.call(store, async (tx: unknown) => {
+        value = await fn(tx);
+        throw ROLLBACK;
+      });
+    } catch (e) {
+      if (e !== ROLLBACK) throw e;
+    }
+    return value;
+  };
+  try {
+    return await f();
+  } finally {
+    store.write = real;
+  }
+};
 const tail = async () =>
   Number(
     (
@@ -335,6 +359,67 @@ describe.each(KINDS)("on a table of time %s", (kind) => {
       expect(await t.shown(kind)).toHaveLength(1);
       await writeOn(t, r, "revoke");
       expect(await t.shown(kind)).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe.each(KINDS)("a row held up by two later writes, on a table of time %s", (kind) => {
+  const table = `meals_${kind}`;
+  /** Each required field given by a write of its own after the insert, so none of them creates it. */
+  const heldUp = async () => {
+    const r = await t.row(kind);
+    const give = (set: object) =>
+      t.send(table, {
+        ...r.on,
+        intent: "correct",
+        set,
+        ...(kind === "state" ? { valid_from: "2026-10-01" } : {}),
+      });
+    await give({ name: "supper", ...(kind === "event" ? { on: "2026-10-06" } : {}) });
+    const revoke = await writeOn(t, r, "revoke");
+    const undo = await undoOn(t, r, revoke.seq);
+    await give({ amount: "15" });
+    return { r, undo };
+  };
+  const inserted = (r: { words: string; nameWords: string }) => [r.words, r.nameWords];
+
+  it(
+    "its insert and an undo of a revoke deleted: read, and written to, before and after the execution",
+    async () => {
+      const { r, undo } = await heldUp();
+      await t.remove(...inserted(r), undo.words);
+      const values = (await t.shown(kind)).map((x) => [x.values.name, x.values.amount]);
+      const pending = await thrown(() => dry(() => writeOn(t, r, "correct")));
+      await t.carryOut();
+      expect((await t.shown(kind)).map((x) => [x.values.name, x.values.amount])).toEqual(values);
+      const after = await thrown(() => dry(() => writeOn(t, r, "correct")));
+      expect({ values, pending, after }).toEqual({
+        values: [["supper", "15"]],
+        pending: "accepted",
+        after: "accepted",
+      });
+      await writeOn(t, r, "correct");
+      await replaysAsLive(live.store, scratch, spare, { exportedAt: now() });
+    },
+    T,
+  );
+
+  it(
+    "revoked again, then its insert deleted: a revoked row, before and after the execution",
+    async () => {
+      const { r } = await heldUp();
+      const again = await writeOn(t, r, "revoke");
+      await t.remove(...inserted(r));
+      expect(await t.shown(kind)).toEqual([]);
+      const correct = () => thrown(() => dry(() => writeOn(t, r, "correct", again.op.ver)));
+      const undo = () => thrown(() => dry(() => undoOn(t, r, again.seq)));
+      const pending = await correct();
+      expect(await undo()).toMatchObject({ reason: "pending_deletion_target" });
+      await t.carryOut();
+      expect(await correct()).toEqual(pending);
+      expect(pending).not.toMatchObject({ code: "not_found" });
+      expect(await undo()).toBe("accepted");
     },
     T,
   );
