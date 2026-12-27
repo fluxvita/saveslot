@@ -4,18 +4,20 @@
 //
 // The row's own records, read without the blocks deletions list or cleared, each contribution item
 // taking the judgement (status, interval, `deps`, and the content where one is given) of the most
-// recent readable `restated/<k>` a deletion confirmation not cancelled, or a cancellation, gave it,
+// recent readable `restated/<k>` a deletion confirmation not cancelled, a cancellation, or a
+// `values.resettled` (09 §5.14) gave it,
 // in log order; an item last restated as `dropped` is no item. Nothing is judged again: this is what
 // `apply` stores (apply/deletion.ts, apply/row-items.ts), read for judging. A restatement block a
 // deletion not cancelled lists (pending) or cleared (carried out) is not read, like any block so
 // listed.
 
 import type { OpNumber } from "@fluxvita/saveslot-contract-core";
-import type { OpRecord, RecordedItem } from "../judge/index.ts";
+import type { CancellationRecord, DeletionRecord, OpRecord, RecordedItem } from "../judge/index.ts";
 import { givenByRecords, overlay } from "../judge/restate.ts";
 import { executedTouching } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { givesItemsAgain, rowNamedBy } from "../store/restating.ts";
 import { canonical, type IntervalSet, unionOf } from "../time/index.ts";
 import { givenIn, type PriorLog, priorDeletions } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
@@ -30,7 +32,10 @@ import { type RowRecords, rowRecords } from "./row-replay.ts";
 
 export interface AsGiven {
   readonly records: readonly OpRecord[];
-  /** The deletion events (confirmations and cancellations) that list the row, in log order. */
+  /**
+   * The deletion events (confirmations and cancellations) and the `values.resettled` that list the
+   * row, in log order.
+   */
   readonly touchedBy: readonly number[];
   /**
    * Whether a restatement gave an item of the row a status or an interval other than its own
@@ -67,7 +72,7 @@ export function recordsAsGiven(
     Object.entries(e.blocks).some(([p, v]) =>
       p === "positions"
         ? Array.isArray(v) && v.some((x) => rowSeqs.has(Number((x as { seq?: unknown }).seq)))
-        : /^results\/\d+\/target$/.test(p)
+        : /^(results\/\d+\/target|rows\/\d+)$/.test(p)
           ? ((v as { row?: unknown; entity?: unknown } | null)?.row ??
               (v as { entity?: unknown } | null)?.entity) === id
           : /^restated\/\d+$/.test(p) &&
@@ -75,7 +80,7 @@ export function recordsAsGiven(
     );
   const rowLevel = prior.events.filter(mayList);
   const decoded = decodeDeletionRecords(ctx, rowLevel)
-    .filter((r) => r.kind === "deletion" || r.kind === "cancellation")
+    .filter((r) => r.kind === "deletion" || r.kind === "cancellation" || r.kind === "resettlement")
     .sort((a, b) => a.event - b.event);
   const cancelled = (deletion: string) => byId.get(deletion)?.state === "cancelled";
   // A block a deletion not cancelled lists or cleared is not read, a restatement block included.
@@ -95,7 +100,7 @@ export function recordsAsGiven(
     );
     const on = readable.map((x) => x.restatement).filter((x) => rowSeqs.has(x.item.event));
     const lists =
-      r.results.some((x) => x.id === id) ||
+      (r.kind === "resettlement" ? r.rows : r.results).some((x) => x.id === id) ||
       on.length > 0 ||
       (r.kind === "deletion" && r.positions.some((p) => rowSeqs.has(p.seq)));
     if (lists) touchedBy.push(r.event);
@@ -177,7 +182,7 @@ export function recordsAsGiven(
 }
 
 /**
- * Whether a deletion confirmation or cancellation before `before` lists the row `id` whose own
+ * Whether a deletion confirmation, a cancellation or a `values.resettled` before `before` lists the row `id` whose own
  * events are `own`: its `positions` hold a block of one of them, a `results/<k>/target` names the
  * row, or a `restated/<k>` restates one of its items (`recordsAsGiven`'s `mayList`).
  */
@@ -206,10 +211,10 @@ async function listedByDeletion(
   const deletions =
     before === undefined
       ? await tx.query<{ seq: unknown }>(
-          `SELECT seq FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')`,
+          `SELECT e.seq FROM log_events e WHERE ${givesItemsAgain("e")}`,
         )
       : await tx.query<{ seq: unknown }>(
-          `SELECT seq FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled') AND seq + 0 < $1`,
+          `SELECT e.seq FROM log_events e WHERE ${givesItemsAgain("e")} AND e.seq + 0 < $1`,
           [before],
         );
   if (deletions.rows.length === 0) return false;
@@ -221,8 +226,7 @@ async function listedByDeletion(
          (x.path = 'positions' AND EXISTS (
            SELECT 1 FROM jsonb_array_elements(x.body::jsonb) q
            WHERE (q ->> 'seq')::bigint = ANY($2)))
-         OR (x.path LIKE 'results/%/target'
-           AND COALESCE(x.body::jsonb ->> 'row', x.body::jsonb ->> 'entity') = $3)
+         OR ${rowNamedBy("x")} = $3
          OR (x.path LIKE 'restated/%' AND (x.body::jsonb ->> 'event')::bigint = ANY($2))
        )`,
     )} c LIMIT 1`,
@@ -335,7 +339,7 @@ async function priorOf(tx: ReadTx, first: number, before?: number): Promise<Prio
  * cancelled deletion's confirmation, not a block a deletion not cancelled lists or cleared). When
  * `seen` was current until just before E, on the log as written (no operation between took effect
  * as written, no deletion event between changed the row: listed with an outcome other than
- * `sources_changed`), the item is left out where E's record has it give the value: the stretches
+ * `sources_changed`; no `values.resettled` either), the item is left out where E's record has it give the value: the stretches
  * of E's `results/<k>/fields/<f>/<j>` whose `carried` is the item. By operation, then target.
  */
 export async function exemptions(
@@ -361,7 +365,7 @@ export async function exemptions(
     (e) => (e.blocks["target"] as { kind?: unknown } | undefined)?.kind !== "slot",
   );
   const decoded = decodeDeletionRecords(ctx, ofRows)
-    .filter((r) => r.kind === "deletion" || r.kind === "cancellation")
+    .filter((r) => r.kind === "deletion" || r.kind === "cancellation" || r.kind === "resettlement")
     .sort((a, b) => a.event - b.event);
   const listed = new Set<string>();
   for (const r of decoded) {
@@ -369,9 +373,10 @@ export async function exemptions(
     for (const p of r.positions) listed.add(`${p.seq} ${p.path}`);
   }
   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
-  const latest = new Map<string, (typeof decoded)[number]>();
+  const latest = new Map<string, DeletionRecord | CancellationRecord>();
   for (const r of decoded) {
-    if (r.kind === "deletion" && cancelled(r.id)) continue;
+    // Values settled again judge no item: the judgement stays its deletion event's.
+    if (r.kind === "resettlement" || (r.kind === "deletion" && cancelled(r.id))) continue;
     const e = eventAt.get(r.event);
     if (e === undefined) continue;
     for (const x of restatementBlocks(ctx, e.blocks)) {
@@ -381,7 +386,9 @@ export async function exemptions(
     }
   }
   const changedRow = (r: (typeof decoded)[number]) =>
-    r.results.some((x) => x.id === id && x.outcome !== "sources_changed");
+    r.kind === "resettlement"
+      ? r.rows.some((x) => x.id === id)
+      : r.results.some((x) => x.id === id && x.outcome !== "sources_changed");
   const currentUntil = (at: number) =>
     !written.some(
       (w) =>

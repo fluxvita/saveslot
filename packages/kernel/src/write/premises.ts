@@ -416,8 +416,9 @@ export async function reasonOf(
   ]);
   const type = kind.rows[0]?.type;
   if (type === "deletion.confirmed" || type === "deletion.cancelled") return "deleted";
-  if (t.time.type !== "state") return intents.has("correct") ? "correct" : "update";
-  if (intents.has("correct")) return "correct";
+  // Values an older version left wrong, put right (09-event-format §5.14), correct the row.
+  if (intents.has("correct") || intents.has("values_repair")) return "correct";
+  if (t.time.type !== "state") return "update";
   // A state table: what changed before the entry time of that operation is retroactive; only
   // after it, a change of plan; both, retroactive.
   // That operation's entry time, as its head recorded it (`ctx.today` on a date table).

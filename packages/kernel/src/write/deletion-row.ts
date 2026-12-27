@@ -22,13 +22,20 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { acrossSwitches } from "../judge/across.ts";
-import type { CancellationRecord, DeletionRecord, OpRecord, Restatement } from "../judge/index.ts";
+import type {
+  CancellationRecord,
+  DeletionRecord,
+  OpRecord,
+  ResettlementRecord,
+  Restatement,
+} from "../judge/index.ts";
 import { contributionKey, type ItemUnits, type SwitchSuperseded } from "../judge/model.ts";
 import type { ReplayOthers } from "../judge/replay-deletion.ts";
 import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
 import { takenAway } from "../judge/taken.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
+import { givesItemsAgain } from "../store/restating.ts";
 import { readCitations } from "./citations.ts";
 import { actorsOf, proposalPolicies } from "./reads.ts";
 import {
@@ -51,7 +58,10 @@ export interface PriorDeletion {
 /** The slot's deletions and the deletion events, as read once for every row. */
 export interface PriorLog {
   readonly deletions: readonly PriorDeletion[];
-  /** The slot's `deletion.confirmed` / `deletion.cancelled` / `deletion.executed` events. */
+  /**
+   * The slot's `deletion.confirmed` / `deletion.cancelled` / `deletion.executed` events, and its
+   * `values.resettled`, which give items again as those do (09-event-format §5.14).
+   */
   readonly events: readonly StoredEvent[];
 }
 
@@ -63,9 +73,9 @@ export interface PriorLog {
  */
 export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Promise<PriorLog> {
   const all = await tx.query<{ seq: unknown; type: string; op: unknown; v: string }>(
-    `SELECT seq, type, op, header::jsonb->>'v' AS v FROM log_events WHERE slot = $1
-       AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')
-       ${before === undefined ? "" : "AND seq < $2"} ORDER BY seq`,
+    `SELECT e.seq, e.type, e.op, e.header::jsonb->>'v' AS v FROM log_events e WHERE e.slot = $1
+       AND (${givesItemsAgain("e")} OR e.type = 'deletion.executed')
+       ${before === undefined ? "" : "AND e.seq < $2"} ORDER BY e.seq`,
     before === undefined ? [slot] : [slot, before],
   );
   if (all.rows.length === 0) return { deletions: [], events: [] };
@@ -136,7 +146,7 @@ export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Pr
 
 /**
  * The event in whose version a write is judged on the content `e` restated (09 §5.9 `restated/<k>`). With `v` 1 it
- * is as the item's own event gave it: either no switch since then rebuilt the table, or the event
+ * is as the item's own event gave it (a `values.resettled` has a `v` of its own, 5): either no switch since then rebuilt the table, or the event
  * is a cancellation of a release that did not convert.
  */
 export const givenIn = (e: StoredEvent, r: Restatement): Seq =>
@@ -212,6 +222,9 @@ export type PriorRefusal =
   | { readonly kind: "ops_after_deletion"; readonly op: number }
   | { readonly kind: "executed_deletion_on_row"; readonly deletion: string };
 
+/** The records that give a row's items again. */
+type RowGiving = DeletionRecord | CancellationRecord | ResettlementRecord;
+
 /** One row's inputs to the deletion replay, with earlier deletions on it. */
 export interface RowInputs {
   readonly records: readonly OpRecord[];
@@ -223,7 +236,7 @@ export interface RowInputs {
   readonly latestAlone: LatestGiven;
   /** Kept in effect on the row by cancellations (`kept_effective/<k>`), by (event, target). */
   readonly keptEffective: ReadonlySet<string>;
-  /** The deletion events that touched the row. */
+  /** The deletion events that touched the row, and the `values.resettled` that list it. */
   readonly touchedBy: readonly Seq[];
   /**
    * With a deletion being cancelled (`rowInputs`' `cancelling`): its restatements and those of the
@@ -295,18 +308,20 @@ export function rowInputs(
         };
   const decoded = decodeDeletionRecords(ctx, prior.events)
     .filter(
-      (r): r is DeletionRecord | CancellationRecord =>
-        r.kind === "deletion" || r.kind === "cancellation",
+      (r): r is RowGiving =>
+        r.kind === "deletion" || r.kind === "cancellation" || r.kind === "resettlement",
     )
     .map((r) => ({ ...r, restated: r.restated.map((x) => since(r.event, x)) }));
   const onRow = (r: readonly Restatement[]) => r.filter((x) => rowSeqs.has(x.item.event));
   const rowId = "row" in ctx.target ? ctx.target.row : ctx.target.entity;
-  const listsRow = (r: DeletionRecord | CancellationRecord) =>
-    r.results.some((x) => x.id === rowId) ||
+  const listsRow = (r: RowGiving) =>
+    (r.kind === "resettlement" ? r.rows : r.results).some((x) => x.id === rowId) ||
     onRow(r.restated).length > 0 ||
     (r.kind === "deletion" && r.positions.some((p) => rowSeqs.has(p.seq)));
-  const touchedBy = decoded.filter(listsRow).map((r) => r.event);
-  const first = touchedBy.length === 0 ? undefined : Math.min(...touchedBy);
+  const touching = decoded.filter(listsRow);
+  const touchedBy = touching.map((r) => r.event);
+  const deletions = touching.filter((r) => r.kind !== "resettlement").map((r) => r.event);
+  const first = deletions.length === 0 ? undefined : Math.min(...deletions);
   if (first !== undefined) {
     const after = own.find(
       (e) =>
@@ -392,7 +407,7 @@ export function rowInputs(
       returning.add(item);
     }
   }
-  const readable = (r: DeletionRecord | CancellationRecord): readonly Restatement[] => {
+  const readable = (r: RowGiving): readonly Restatement[] => {
     if (unreadable.size === 0) return r.restated;
     const e = eventAt.get(r.event);
     if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
@@ -449,7 +464,7 @@ export function rowInputs(
 
 /** See `RowInputs.cancelling`. */
 function cancellingOf(
-  decoded: readonly (DeletionRecord | CancellationRecord)[],
+  decoded: readonly RowGiving[],
   byId: ReadonlyMap<string, PriorDeletion>,
   id: string,
   onRow: (r: readonly Restatement[]) => Restatement[],

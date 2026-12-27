@@ -47,6 +47,7 @@ import { CONTRIBUTION, touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { givesItemsAgain, rowNamedBy } from "../store/restating.ts";
 import { type RestorePoint, restorePoint } from "../store/restore-point.ts";
 import { SEVERAL_SHAPE_OPERATIONS, severalShapeWithout } from "../store/several-slots-shape.ts";
 import {
@@ -1129,7 +1130,7 @@ async function readDeletion(
     const contentHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const givers = await tx.query<{ seq: unknown; path: string; body: string }>(
       `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-       WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.slot = $1
+       WHERE ${givesItemsAgain("e")} AND e.slot = $1
          AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq < $2
          AND NOT (e.type = 'deletion.confirmed'
            AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
@@ -1377,11 +1378,10 @@ async function clearedLater(
   if (gone.some((p) => /^restated\/\d+$/.test(p))) return { later: true, stale: false };
   const ofRestated = await tx.query<Cleared>(
     `SELECT c.seq, c.path, ${pendingHere} AS pending FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $2
+     WHERE ${givesItemsAgain("e")} AND e.seq < $2
        AND c.path LIKE 'restated/%' AND (c.removed_by > $2 OR c.placeholder_of IS NOT NULL)
-       AND (EXISTS (SELECT 1 FROM log_content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
-           AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $4
-           AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $5)
+       AND (EXISTS (SELECT 1 FROM log_content r WHERE r.seq = e.seq
+           AND r.body IS NOT NULL AND ${rowNamedBy("r")} = $5 AND r.body::jsonb ->> 'table' = $4)
          OR EXISTS (SELECT 1 FROM log_content q,
              jsonb_array_elements(q.body::jsonb) AS pos
            WHERE q.path = 'positions' AND q.body IS NOT NULL
@@ -1536,7 +1536,7 @@ async function lastGiven(
   const isState = table.time.type === "state";
   const r = await tx.query<{ seq: unknown; path: string; body: string }>(
     `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.slot = $1
+     WHERE ${givesItemsAgain("e")} AND e.slot = $1
        AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq <> $2 AND e.seq < $3
        AND NOT (e.type = 'deletion.confirmed'
          AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))

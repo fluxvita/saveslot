@@ -6,6 +6,7 @@
 import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
 import { column, physical } from "./layout.ts";
 import type { ReadTx } from "./ports.ts";
+import { givesItemsAgain } from "./restating.ts";
 
 /**
  * SQL for the earliest `deletion.confirmed` (its `seq`) pending over block (`<a>.seq`, `<a>.path`):
@@ -127,7 +128,7 @@ const giverOf = (v: string): string => `(
          -- (event, field, k), never its value: it may be the very block a later deletion lists,
          -- which READABLE_CONTENT reads as empty and could not then be told apart.
          SELECT rc.seq, rc.path FROM log_content rc JOIN log_events re ON re.seq = rc.seq
-         WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= ${v}.rec_from
+         WHERE ${givesItemsAgain("re")} AND rc.seq <= ${v}.rec_from
            AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
            AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
            AND rc.body::jsonb ->> 'field' = ${v}.src_field
@@ -153,7 +154,7 @@ export const cellGiver = (v: string, withholding: boolean): string =>
  * SQL: the version-table cell `v` (an alias) holds a value a deletion removed (03-data-model/
  * 03-deletion «What it looks like after the deletion is a new version», «Version table»). Its value was given by one block, its
  * "giver": the latest `restated/<k>` naming the cell's item (`src_event`, `src_field`, `src_k`) on
- * a `deletion.confirmed` or `deletion.cancelled` up to the cell's operation (`rec_from`) — a
+ * a `deletion.confirmed`, `deletion.cancelled` or `values.resettled` up to the cell's operation (`rec_from`) — a
  * restatement keeps the item's `k`, 09 §5.9 — leaving out a confirmation whose deletion was
  * cancelled by then (`cancelledBy`), or, when none, the item's own `fields/<f>/<k>` on
  * `src_event`. The cell is withheld when its giver is listed by a deletion still pending that was
@@ -323,7 +324,7 @@ export const cellEnds = (v: string, withholding: boolean): string =>
        FROM (SELECT 1) AS one LEFT JOIN LATERAL (
          -- The restatement giving the cell, as cellWithheld finds it: by its identity.
          SELECT rc.seq, rc.path FROM log_content rc JOIN log_events re ON re.seq = rc.seq
-         WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND rc.seq <= ${v}.rec_from
+         WHERE ${givesItemsAgain("re")} AND rc.seq <= ${v}.rec_from
            AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
            AND (rc.body::jsonb ->> 'event')::bigint = ${v}.src_event
            AND rc.body::jsonb ->> 'field' = ${v}.src_field
@@ -596,7 +597,7 @@ export async function underItems(
        FROM log_events re
        JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
-       WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
+       WHERE ${givesItemsAgain("re")} AND re.op <= $3
          AND rc.body::jsonb ? 'field'
      )
      SELECT g.row_id, g.event, g.field, g.k, g.op, g.status, g.cancel_op,

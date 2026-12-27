@@ -88,6 +88,7 @@ import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { givesItemsAgain } from "../store/restating.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { takingTurns } from "../store/turns.ts";
 import { type Interval as Stretch, startOf, within } from "../time/index.ts";
@@ -575,7 +576,7 @@ async function removalEntriesResting(
   }>(
     `SELECT c.seq, c.path, c.body, e.op,
        EXISTS (SELECT 1 FROM log_events dl WHERE dl.seq = e.op
-               AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')) AS by_deletion,
+               AND ${givesItemsAgain("dl")}) AS by_deletion,
        (SELECT json_build_object('event', o.target_event, 'type', oc.body::jsonb ->> 'type')
         FROM log_events o JOIN log_content oc ON oc.seq = o.seq AND oc.path = 'target'
         WHERE o.type = 'item.created'
@@ -741,7 +742,7 @@ async function endsResting(
     `SELECT c.seq, c.path, c.body, dl.seq AS after
      FROM log_content c JOIN log_events e ON e.seq = c.seq
        LEFT JOIN log_events dl ON dl.seq = e.op
-         AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')
+         AND ${givesItemsAgain("dl")}
      WHERE c.body IS NOT NULL AND c.removed_by IS NULL
        AND e.type IN ('item.created', 'item.refreshed', 'item.merged')
        AND (c.path = 'scope_valid' OR c.path ~ '^(candidates|impact|current|previous|proposed)/[0-9]+$')

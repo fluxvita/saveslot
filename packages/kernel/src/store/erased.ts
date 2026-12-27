@@ -6,6 +6,7 @@
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "./ports.ts";
+import { givesItemsAgain } from "./restating.ts";
 
 /** A row or entity a deletion touches, and o: the first operation of its stretch. */
 export interface TouchedRow {
@@ -42,7 +43,8 @@ export async function executedTouching(tx: ReadTx, seqs: readonly number[]): Pro
  * o ("the rows or entities touched", "the start o"): a row is touched when the confirmation's `positions` list a contribution block of a
  * `write.base` on it; o is the earliest such write's operation, or earlier, the operation of a
  * deletion confirmation or cancellation E whose `restated/*` blocks it lists, when E lists the row
- * in its `results/<k>/target` or touches it by the first rule itself (a cancellation as the deletion it cancels).
+ * in its `results/<k>/target` or touches it by the first rule itself (a cancellation as the deletion it cancels);
+ * and of a `values.resettled` whose `restated/*` it lists, when that lists the row in its `rows/<k>`.
  * Only rows with `o < c`. Sorted by table, then row.
  */
 export async function touchedByDeletion(
@@ -84,14 +86,14 @@ export async function touchedByDeletion(
   ];
   if (restatedIn.length > 0 && touched.size > 0) {
     const ev = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-      `SELECT seq, type, COALESCE(op, seq) AS op FROM log_events
-       WHERE seq = ANY($1) AND type IN ('deletion.confirmed', 'deletion.cancelled')`,
+      `SELECT e.seq, e.type, COALESCE(e.op, e.seq) AS op FROM log_events e
+       WHERE e.seq = ANY($1) AND ${givesItemsAgain("e")}`,
       [restatedIn] as never,
     );
     for (const e of ev.rows) {
       const seq = Number(e.seq);
       const results = await tx.query<{ body: string | null }>(
-        "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'",
+        "SELECT body FROM log_content WHERE seq = $1 AND (path LIKE 'results/%/target' OR path LIKE 'rows/%')",
         [seq],
       );
       const inResults = new Set(

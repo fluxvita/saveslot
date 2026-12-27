@@ -265,6 +265,7 @@ const CLOSING_INTENT: Readonly<Record<string, VersionIntent>> = {
   "deletion.confirmed": "deletion",
   "deletion.cancelled": "deletion_cancelled",
   "schema.switched": "schema_switch",
+  "values.resettled": "values_repair",
 };
 /**
  * The `"*"` of an entry on an event or timeless table, from the change of its row's existence
@@ -731,14 +732,14 @@ export async function changesInTx(
 
   // The intent of an operation that only closed cells: the one its own event writes into the
   // version table (04-contract «The entries of changes»): a deletion confirmed, a deletion
-  // cancelled, a schema switch; or a write's own, the last on the row. A write opens the cells of
+  // cancelled, a schema switch, values settled again; or a write's own, the last on the row. A write opens the cells of
   // what it gives, except one that ends a revoke where the row does not exist without it.
   const closing = found.filter((c) => c.intent === undefined);
   if (closing.length > 0) {
     const ops = [...new Set(closing.map((c) => c.op))];
     const r = await tx.query<{ op: unknown; type: string }>(
       `SELECT op, type FROM log_events WHERE op = ANY($1)
-         AND type IN ('deletion.confirmed', 'deletion.cancelled', 'schema.switched')`,
+         AND type IN ('${Object.keys(CLOSING_INTENT).join("', '")}')`,
       [ops] as never,
     );
     const kind = new Map(r.rows.map((x) => [Number(x.op), CLOSING_INTENT[x.type]]));

@@ -40,6 +40,7 @@ import type { LatestGiven } from "../judge/restate.ts";
 import { type BaseCitations, cites } from "../judge/taken.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { givesItemsAgain } from "../store/restating.ts";
 
 /** A row of `block_deps` whose block is present: block `path` of `seq` rests on a contribution. */
 export interface DepHit {
@@ -604,7 +605,7 @@ async function readOnlyCancelled(
       `SELECT c.seq, c.path, c.body, (d.state = 'cancelled') AS cancelled
        FROM log_events e JOIN log_content c ON c.seq = e.seq
        LEFT JOIN deletions d ON d.confirmed_seq = e.seq
-       WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+       WHERE e.slot = $1 AND ${givesItemsAgain("e")}
          AND c.path LIKE 'restated/%' AND c.body IS NOT NULL`,
       [slot],
     )

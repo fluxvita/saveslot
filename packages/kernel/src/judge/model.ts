@@ -362,8 +362,8 @@ export interface RecordedItem {
    */
   readonly constSource?: { readonly sv: number; readonly field: FieldId };
   /**
-   * The event in whose version `content` is, where that is not the record's own: a deletion's or a
-   * cancellation's that gave it since (09 §5.9 `restated/<k>`), or the switch a replay took it through.
+   * The event in whose version `content` is, where that is not the record's own: a deletion's, a
+   * cancellation's or a `values.resettled`'s that gave it since (09 §5.9, §5.14 `restated/<k>`), or the switch a replay took it through.
    */
   readonly contentAt?: Seq;
 }
@@ -655,6 +655,21 @@ export interface CancellationRecord extends DeletionLogBase {
   }[];
 }
 
+/**
+ * `values.resettled` (09-event-format §5.14): rows settled again from their contributions, and the
+ * items given a value again because what gave it last wrote it in an earlier version's shape. No
+ * item's status or interval changes.
+ */
+export interface ResettlementRecord {
+  readonly kind: "resettlement";
+  readonly event: Seq;
+  readonly op: OpNumber;
+  /** The rows and entities listed, each with the fields settled again. */
+  readonly rows: readonly { readonly id: string; readonly fields: readonly FieldId[] }[];
+  /** The values are in the shape of the version current at this event. */
+  readonly restated: readonly Restatement[];
+}
+
 /** `deletion.executed` (the tombstone). */
 export interface ExecutionRecord extends DeletionLogBase {
   readonly kind: "execution";
@@ -685,6 +700,7 @@ export type DeletionLogRecord =
   | DeletionRecord
   | CancellationRecord
   | ExecutionRecord
+  | ResettlementRecord
   | CandidateRefresh;
 
 // ---------------------------------------------------------------------------------------------

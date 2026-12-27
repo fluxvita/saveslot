@@ -6,6 +6,7 @@
 import type {
   CompiledSchema,
   CompiledTable,
+  FieldId,
   ItemId,
   JsonValue,
   OpNumber,
@@ -23,6 +24,7 @@ import {
   taskKnown,
   taskOfOperation,
 } from "../store/readable-content.ts";
+import { rowNamedBy } from "../store/restating.ts";
 import { tableIdOf, versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
 import type { StoredEvent } from "./record.ts";
@@ -582,6 +584,36 @@ export async function missedDeletions(
 ): Promise<string[]> {
   // `deletionChanges` gives them by operation number; a Set keeps each at its first.
   return [...new Set((await deletionChanges(tx, row, after, before, true)).map((x) => x.deletion))];
+}
+
+/**
+ * The `values.resettled` operations on row `row` after `after` and before `before` (09-event-format
+ * §5.14), with the fields each settled again: metadata, read off the content table itself. Each
+ * changed the row, whatever its values were: the event does not say, and a replay may have had
+ * other ones.
+ */
+export async function resettledOn(
+  tx: ReadTx,
+  row: string,
+  after: number,
+  before: number,
+): Promise<{ op: number; fields: readonly FieldId[] }[]> {
+  const events = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM log_events WHERE seq > $1 AND seq < $2 AND type = 'values.resettled'",
+    [after, before],
+  );
+  if (events.rows.length === 0) return [];
+  const r = await tx.query<{ seq: unknown; body: string }>(
+    `SELECT seq, body FROM ${rawContentOf(
+      "$1",
+      `x.path LIKE 'rows/%' AND ${rowNamedBy("x")} = $2`,
+    )} c ORDER BY seq`,
+    [events.rows.map((x) => Number(x.seq)), row] as never,
+  );
+  return r.rows.map((x) => ({
+    op: Number(x.seq),
+    fields: (JSON.parse(x.body) as { fields: FieldId[] }).fields,
+  }));
 }
 
 /**

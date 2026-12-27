@@ -5,10 +5,11 @@
 //
 // - The operations in a stretch that touched the row (§7, first point): its `write.base`s (by their
 //   `target`, whether they took effect, corroborated, became candidates or await confirmation) and
-//   the deletion confirmations and cancellations that changed it (`deletionChanges`).
+//   the deletion confirmations and cancellations that changed it (`deletionChanges`), and the
+//   `values.resettled` that list it (`resettledOn`).
 // - The operations in a stretch after a given one that changed the row (§7, second point): its
 //   `write.base`s, but for one whose contribution blocks on the row were all removed, and the
-//   deletions that changed it.
+//   deletions and the `values.resettled` that changed it.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import {
@@ -19,7 +20,7 @@ import {
 } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf, taskKnown, taskOfOperation } from "../store/readable-content.ts";
-import { deletionChanges, rowChangedSince, rowTable } from "./reads.ts";
+import { deletionChanges, resettledOn, rowChangedSince, rowTable } from "./reads.ts";
 
 export type { ErasedStretch };
 
@@ -89,6 +90,20 @@ async function deletionsIn(
   return out;
 }
 
+/** The `values.resettled` in one of `stretches`, after `after`, that list the row. */
+async function resettledIn(
+  tx: ReadTx,
+  row: string,
+  stretches: readonly ErasedStretch[],
+  after: number,
+): Promise<number[]> {
+  const out: number[] = [];
+  for (const s of stretches)
+    if (s.to > after + 1)
+      for (const x of await resettledOn(tx, row, Math.max(after, s.from - 1), s.to)) out.push(x.op);
+  return out;
+}
+
 /**
  * The operations in the row's erased stretches that touched it (§7, first point): a `ver` of one of
  * these is the row's, whatever became of the write; another operation in a stretch is not. A
@@ -110,6 +125,7 @@ export async function touchedIn(
   const out = new Set((await basesIn(tx, table, row, stretches)).map((b) => b.op));
   for (const s of stretches) out.add(s.to);
   for (const op of await deletionsIn(tx, row, stretches, -1, true)) out.add(op);
+  for (const op of await resettledIn(tx, row, stretches, -1)) out.add(op);
   // A deletion confirmation in a stretch that touched the row by its positions (the rule the
   // stretches themselves are worked out by), its results listing it or not: on a row revoked
   // before and after it, a giver swapped is not listed, and `apply` opened a cell all the same.
@@ -131,8 +147,8 @@ export async function touchedIn(
 /**
  * The operations in the row's erased stretches after `after` that changed it (§7, second point):
  * a `write.base` on it, but for one whose contribution blocks on the row were all removed (by this
- * deletion or an earlier one; only block paths and whether each is removed are read), and a
- * deletion that changed it.
+ * deletion or an earlier one; only block paths and whether each is removed are read), a deletion
+ * that changed it, and a `values.resettled` that lists it.
  */
 export async function changesIn(
   tx: ReadTx,
@@ -157,6 +173,7 @@ export async function changesIn(
     for (const b of bases) if (kept.has(b.seq)) out.push(b.op);
   }
   out.push(...(await deletionsIn(tx, row, stretches, after)));
+  out.push(...(await resettledIn(tx, row, stretches, after)));
   return out.sort((x, y) => x - y);
 }
 
