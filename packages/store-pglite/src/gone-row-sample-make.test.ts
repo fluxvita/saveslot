@@ -6,7 +6,9 @@
 //
 //   SAVESLOT_GONE_ROW_OUT=<dir> pnpm exec vitest run packages/store-pglite/src/gone-row-sample-make.test.ts
 //
-// It writes `log.ndjson.gz` (the export) and `rows.json` (the rows, and what the release showed).
+// It writes `log.ndjson.gz` (the export) and `rows.json` (the rows, and what the release showed) into
+// `carried-out/`, the rows written to after the deletion was carried out, and into `pending/`, the
+// revoked rows written to while it was pending.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,14 +18,23 @@ import { writeExport } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { it } from "vitest";
 import { PgliteBackend } from "./backend.ts";
-import { clock, KINDS, tenantOf, writeAccepted } from "./testing/gone-row.fixture.ts";
+import {
+  clock,
+  KINDS,
+  tenantOf,
+  writeAccepted,
+  writeAcceptedPending,
+} from "./testing/gone-row.fixture.ts";
 
 const OUT = process.env["SAVESLOT_GONE_ROW_OUT"];
 
-it.runIf(OUT !== undefined)(
-  "writes the sample",
-  async () => {
-    const out = OUT as string;
+it.runIf(OUT !== undefined).each([
+  { name: "carried-out", make: writeAccepted },
+  { name: "pending", make: writeAcceptedPending },
+])(
+  "writes the sample $name",
+  async ({ name, make }) => {
+    const out = join(OUT as string, name);
     mkdirSync(out, { recursive: true });
     const root = mkdtempSync(join(tmpdir(), "saveslot-gone-row-make-"));
     const store = await new PgliteBackend().open(
@@ -34,7 +45,7 @@ it.runIf(OUT !== undefined)(
       const now = clock("2026-11-10T08:00:00.000Z");
       const t = tenantOf(store, openFileAnchorStore(join(root, "anchor.json")), now);
       await t.setUp();
-      const rows = await writeAccepted(t);
+      const rows = await make(t);
       const shown: Record<string, unknown[]> = {};
       for (const kind of KINDS) shown[kind] = await t.shown(kind);
       const lines: string[] = [];

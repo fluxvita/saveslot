@@ -1122,13 +1122,12 @@ describe("two pending deletions on the same row", () => {
 
 describe("the shapes this version refuses", () => {
   it(
-    "a write judged on a row no write creates any longer, in the grace period: the cancellation then refused, ops_after_deletion",
+    "a write to a revoked row whose words are deleted, in the grace period: not_found, and the deletion can still be cancelled",
     async () => {
       // #10 45, a whole revoke at its version, 35 at #10's version (a candidate); #10's words
-      // deleted. No write creates the row any longer and items of it remain, so a write at #10's
-      // version is judged (03-deletion «Cancelling a deletion and the grace period»), not refused as gone. It is an operation on
-      // the row after the deletion: a cancellation of the deletion is then refused (07-scope
-      // «The grace period of 24 hours, cancelling (without checking the item version), writes and resends within the grace period»), the deletion still pending.
+      // deleted: with the revoke set aside the row has no amount, so a write at #10's version is
+      // refused as gone (03-deletion «Cancelling a deletion and the grace period»). Nothing is
+      // written on the row after the deletion, and it can be cancelled.
       const r1 = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
         "lunch was 45",
@@ -1142,20 +1141,17 @@ describe("the shapes this version refuses", () => {
       );
       const receipt = await deleteWords("lunch was 45");
       const before = await tail();
-      await w(
-        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "1" } }],
-        "it was 1",
+      const e = await thrown(() =>
+        w([{ intent: "correct", table: "lunches", row, ver, set: { amount: "1" } }], "it was 1"),
       );
-      expect(await tail()).toBeGreaterThan(before);
-      const at = await tail();
-      const e = await thrown(() => cancel(receipt.deletion.id));
-      expect([e?.code, e?.detail?.reason, e?.detail?.kind]).toEqual([
-        "internal",
-        "not_implemented",
-        "ops_after_deletion",
+      expect([e?.code, e?.detail?.reason, e?.detail?.deletions]).toEqual([
+        "not_found",
+        "row",
+        [receipt.deletion.id],
       ]);
-      expect(await tail()).toBe(at);
-      expect(await registryState(receipt.deletion.id)).toBe("pending");
+      expect(await tail()).toBe(before);
+      await cancel(receipt.deletion.id);
+      expect(await registryState(receipt.deletion.id)).toBe("cancelled");
     },
     T,
   );

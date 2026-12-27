@@ -1,7 +1,8 @@
 // A row or entity a carried-out deletion took away whole (03-deletion «Writes after the deletion is
 // carried out»): it stays away, and a write naming it is `not_found`. While the deletion is
-// pending, `loadRow` (./pipeline.ts) tells it by replaying without the pending ones; once carried
-// out its content is gone, so it is told by the values that are left.
+// pending, `loadRow` (./pipeline.ts) compares it with and without the pending ones; once carried
+// out its content is gone, so it is told by the values that are left. Both ask whether it exists
+// with the revokes in effect set aside, so that carrying the deletion out changes no answer.
 
 import { EVERYTHING, type RowState } from "../judge/index.ts";
 import { effective, type Item } from "../judge/state.ts";
@@ -17,7 +18,7 @@ const isConst = (x: Item) => x.schemaConst !== undefined;
  * them somewhere at once. A write-back of "no value" is set aside with them: it gives back what a
  * revoke left.
  */
-function existsWithRevokesAside(state: RowState): boolean {
+export function existsWithRevokesAside(state: RowState): boolean {
   const { valued } = state.table;
   const values = state.items.filter((x) => x.target !== "existence" && x.content.kind === "value");
   // A field with no value anywhere has none on any piece: no need to look at each.

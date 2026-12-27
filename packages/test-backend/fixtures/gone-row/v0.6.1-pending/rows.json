@@ -1,0 +1,89 @@
+{
+  "rows": [
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_66E8QNSYX6754GEJGNBH2MX6W0"
+      },
+      "a": 7,
+      "b": 11,
+      "ver": "v7.0",
+      "words": "words 2 of 2026-11-10T08:00:04.000Z",
+      "nameWords": "name 1 of 2026-11-10T08:00:03.000Z",
+      "laterWords": "words 3 of 2026-11-10T08:00:06.000Z",
+      "write": "undo of the revoke",
+      "back": false,
+      "seq": 48,
+      "acceptedWords": "words 18 of 2026-11-10T08:00:32.000Z"
+    },
+    {
+      "kind": "event",
+      "on": {
+        "row": "r_HE9E4APG468ZNXDNK75NAEBHH1"
+      },
+      "a": 17,
+      "b": 21,
+      "ver": "v17.0",
+      "words": "words 6 of 2026-11-10T08:00:11.000Z",
+      "nameWords": "name 5 of 2026-11-10T08:00:10.000Z",
+      "laterWords": "words 7 of 2026-11-10T08:00:13.000Z",
+      "write": "undo of the revoke",
+      "back": false,
+      "seq": 51,
+      "acceptedWords": "words 19 of 2026-11-10T08:00:34.000Z"
+    },
+    {
+      "kind": "none",
+      "on": {
+        "row": "r_FW9Q9C4XEQTQGRNAFJ73T98SRH"
+      },
+      "a": 27,
+      "b": 31,
+      "ver": "v27.0",
+      "words": "words 10 of 2026-11-10T08:00:18.000Z",
+      "nameWords": "name 9 of 2026-11-10T08:00:17.000Z",
+      "laterWords": "words 11 of 2026-11-10T08:00:20.000Z",
+      "write": "undo of the revoke",
+      "back": false,
+      "seq": 54,
+      "acceptedWords": "words 20 of 2026-11-10T08:00:36.000Z"
+    },
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_EC875XFYSWBAD2K3KVB3C6ZSWA"
+      },
+      "a": 37,
+      "b": 41,
+      "ver": "v37.0",
+      "words": "words 14 of 2026-11-10T08:00:25.000Z",
+      "nameWords": "name 13 of 2026-11-10T08:00:24.000Z",
+      "laterWords": "words 15 of 2026-11-10T08:00:27.000Z",
+      "write": "correct",
+      "back": true,
+      "seq": 57,
+      "acceptedWords": "words 21 of 2026-11-10T08:00:38.000Z"
+    }
+  ],
+  "shown": {
+    "state": [
+      {
+        "table": "home.meals_state",
+        "entity": "e_EC875XFYSWBAD2K3KVB3C6ZSWA",
+        "ver": "v57.0",
+        "values": {
+          "name": "supper",
+          "amount": "15",
+          "place": null
+        },
+        "valid_from": "2026-10-01",
+        "valid_to": null,
+        "marks": {
+          "corrected": true
+        }
+      }
+    ],
+    "event": [],
+    "none": []
+  }
+}

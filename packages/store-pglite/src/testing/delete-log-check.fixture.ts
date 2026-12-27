@@ -1627,12 +1627,8 @@ export function tableCheck(schema: TableSchema, isState: boolean) {
     itemRefsMissing: 0,
     /** Candidate indices the stale writes' item events gave, each checked to be new in its item. */
     candidateIndices: 0,
-    /**
-     * Stale writes refused not_found naming the pending deletions, and of those, ones whose row's
-     * first creation is still there (gone only by the replay, a revoke it puts in effect).
-     */
+    /** Stale writes refused not_found naming the pending deletions. */
     staleGonePending: 0,
-    staleGoneByReplay: 0,
   };
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
@@ -1860,11 +1856,6 @@ export function tableCheck(schema: TableSchema, isState: boolean) {
       }
       if (e.code === "not_found" && (e.detail as { deletions?: unknown }).deletions !== undefined) {
         seen.staleGonePending++;
-        const created = await store.read(
-          async (tx) =>
-            (await tx.query("SELECT 1 FROM row_origins WHERE row_id = $1", [id])).rows.length > 0,
-        );
-        if (created) seen.staleGoneByReplay++;
       }
       const step = refStep(entryOf(tail + 1, tail + 3, tail + 2));
       expect({ ver, refused: `${e.code} ${reason}`, reference: step?.refused }).toEqual({
@@ -2344,9 +2335,7 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
     // The stale writes reached, by what they came to . Each guard is the least
     // count over 21 seeds (101, 202, ..., 1010, 1111, ..., 2020 and 20261127, at the default 60 runs),
     // divided by 1.5 and rounded down: state table, at least 31 stale writes, 22 with a candidate,
-    // 8 applied, 13 revokes; event table, 26, 19, 6 and 11. The not_found of a row the replay leaves
-    // gone (staleGoneByReplay) is reached by about half the seeds only: the fixed sample above
-    // covers it.
+    // 8 applied, 13 revokes; event table, 26, 19, 6 and 11.
     if (RUNS >= 60) {
       const least = isState
         ? { stale: 20, staleCandidate: 14, staleApplied: 5, staleRevoke: 8 }
@@ -2366,12 +2355,13 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
     });
     // Rows pending deletions touch whose replay answers, held by the shared as-given check to that
     // replay (its state as given, its records as the write path judges on them), by the random
-    // examples. At the default seed and 60 runs they reach 2 such checks on the state table and 6
-    // on the event table; below 2 and 4 the samples no longer reach those rows: pick another seed
+    // examples. At the default seed and 60 runs they reach 2 such checks on each
+    // table (a write to a row the deletions took away, a revoked one too, is refused before it);
+    // below 2 the samples no longer reach those rows: pick another seed
     // for the default (PROP_SEED) or widen the generator. Other seeds may reach none on one table
     // (2718, 101 and 909 do), so they are not held to a floor.
     const checked = asGivenSeen.replayed - replayedBefore;
-    const least = SEED === 20261127 && RUNS >= 60 ? (isState ? 2 : 4) : 0;
+    const least = SEED === 20261127 && RUNS >= 60 ? 2 : 0;
     expect({ replayChecked: checked >= least, checked, least, seed: SEED, counts }).toEqual({
       replayChecked: true,
       checked,

@@ -102,7 +102,7 @@ const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
 };
 
 it(
-  "an event row: a stale revoke a candidate, its rival's source deleted: the revoke in effect, a write with an earlier version is not_found naming the deletion",
+  "an event row: a stale revoke a candidate, its rival's source deleted: the revoke in effect, the row a revoked one, the deletion pending or carried out",
   async () => {
     const { w, del, execute, shown } = await setup({
       name: "rows",
@@ -139,47 +139,40 @@ it(
       ],
       "G04 one again",
     );
-    // Deleting G02's source judges the revoke again with nothing it conflicts with: in effect, and
-    // the row is gone while the deletion is pending, its first creation (G01) still there.
+    // Deleting G02's source judges the revoke again with nothing it conflicts with: in effect. With
+    // it set aside the row is there, so a write at the current version is answered `revoked`, as on
+    // any revoked row, while the deletion is pending and once it is carried out (03-deletion
+    // «Writes after the deletion is carried out»).
     const d = await del("G02 three");
-    expect(await shown()).toEqual([]);
-    const e = await thrown(() =>
-      w(
-        [{ table: "rows", intent: "correct", row, ver: r1.ops[0].ver, set: { b: "1" } }],
-        "G05 one",
-      ),
-    );
-    expect({ code: e?.code, ...e?.detail }).toEqual({
-      code: "not_found",
-      reason: "row",
-      param: "ops/0",
-      deletions: [d],
-    });
-    // Carried out, the row is read as written again (07-scope-v1 §3.4), where the revoke is still
-    // a candidate; the source table holds it in effect, as the deletion's replay left it. A write
-    // at the current version meets the row as stored: revoked, as an ordinary write to a revoked
-    // row is (04-contract `revoked`), no wider than the answer while the deletion was pending.
-    await execute(d);
-    expect(await shown()).toEqual([]);
     // The row's current version: the latest version-table entry (the version table is the
     // business table's `__ver`).
-    const now = await s.store.read(async (tx) => {
-      const t = (
-        await tx.query<{ table_name: string }>(
-          "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
-        )
-      ).rows[0]?.table_name as string;
-      return Number(
-        (await tx.query<{ v: unknown }>(`SELECT max(rec_from) AS v FROM "${t}"`)).rows[0]?.v,
+    const late = async () => {
+      const now = await s.store.read(async (tx) => {
+        const t = (
+          await tx.query<{ table_name: string }>(
+            "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 't\\_%\\_\\_ver'",
+          )
+        ).rows[0]?.table_name as string;
+        return Number(
+          (await tx.query<{ v: unknown }>(`SELECT max(rec_from) AS v FROM "${t}"`)).rows[0]?.v,
+        );
+      });
+      const e = await thrown(() =>
+        w(
+          [{ table: "rows", intent: "correct", row, ver: `v${now}.0`, set: { b: "9" } }],
+          "G06 nine",
+        ),
       );
-    });
-    const late = await thrown(() =>
-      w([{ table: "rows", intent: "correct", row, ver: `v${now}.0`, set: { b: "9" } }], "G06 nine"),
-    );
-    expect({ code: late?.code, revoked_by: late?.detail?.revoked_by }).toEqual({
-      code: "revoked",
-      revoked_by: rv.seq,
-    });
+      expect({ code: e?.code, revoked_by: e?.detail?.revoked_by }).toEqual({
+        code: "revoked",
+        revoked_by: rv.seq,
+      });
+    };
+    expect(await shown()).toEqual([]);
+    await late();
+    await execute(d);
+    expect(await shown()).toEqual([]);
+    await late();
   },
   T,
 );
