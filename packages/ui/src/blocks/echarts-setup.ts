@@ -11,7 +11,6 @@ import {
 } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { hexToRgba, type ThemeMode } from "./chart-theme.ts";
 
 echarts.use([
   LineChart,
@@ -62,12 +61,4 @@ export function initChart(host: HTMLElement, theme: string): echarts.ECharts {
     });
   }
   return echarts.init(host, theme, { renderer: "canvas" });
-}
-
-export function makeAreaGradient(color: string, mode: ThemeMode): object {
-  const topAlpha = mode === "dark" ? 0.14 : 0.09;
-  return new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-    { offset: 0, color: hexToRgba(color, topAlpha) },
-    { offset: 1, color: hexToRgba(color, 0) },
-  ]);
 }

@@ -95,6 +95,12 @@ export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
       axisLabel: { color: ink3, fontSize: 11.5 },
       splitLine: { show: false },
     },
+    timeAxis: {
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: ink3, fontSize: 11.5 },
+      splitLine: { show: false },
+    },
     valueAxis: {
       axisLine: { show: false },
       axisTick: { show: false },
@@ -122,6 +128,22 @@ export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
       borderWidth: 0,
       textStyle: { color: isDark ? "#15161A" : "#FFFFFF", fontSize: 12 },
     },
+  };
+}
+
+/** The fill under an `area`'s line, fading downwards; as data, which ECharts takes like its own gradient. */
+export function makeAreaGradient(color: string, mode: ThemeMode): object {
+  const topAlpha = mode === "dark" ? 0.14 : 0.09;
+  return {
+    type: "linear",
+    x: 0,
+    y: 0,
+    x2: 0,
+    y2: 1,
+    colorStops: [
+      { offset: 0, color: hexToRgba(color, topAlpha) },
+      { offset: 1, color: hexToRgba(color, 0) },
+    ],
   };
 }
 

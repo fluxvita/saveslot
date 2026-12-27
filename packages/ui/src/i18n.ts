@@ -149,6 +149,10 @@ export interface UiStrings {
   calMonth: (month1to12: number) => string;
   daysDuration: (days: number) => string;
   spansOngoing: string;
+  /** Rows of a chart over time that have no place on it. */
+  chartUndatedRows: (n: number) => string;
+  /** Why bars over dates are evenly spaced. */
+  chartEvenBars: (why: "same_date" | "tight") => string;
   openPendingItem: (itemId: string) => string;
   marksSummary: (total: number, parts: string[], partiallyDeletedOnly?: boolean) => string;
   marksBreakdown: {
@@ -249,6 +253,11 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     calMonth: (m) => `${m}月`,
     daysDuration: (days) => `${days}天`,
     spansOngoing: "至今",
+    chartUndatedRows: (n) => `有 ${n} 行没有日期，未画出`,
+    chartEvenBars: (why) =>
+      why === "same_date"
+        ? "有几行是同一个日期，柱按行等距排，不按日期间隔"
+        : "日期太密，柱按行等距排，不按日期间隔",
     openPendingItem: (itemId) => `打开待处理事项 ${itemId}`,
     marksSummary: (total, parts, partiallyDeletedOnly) => {
       if (partiallyDeletedOnly && total <= 0) return "包含部分已删除的数据";
@@ -355,6 +364,12 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     calMonth: (m) => MONTHS_EN[m - 1] ?? String(m),
     daysDuration: (days) => (days === 1 ? "1d" : `${days}d`),
     spansOngoing: "Ongoing",
+    chartUndatedRows: (n) =>
+      n === 1 ? "1 row has no date and is not drawn" : `${n} rows have no date and are not drawn`,
+    chartEvenBars: (why) =>
+      why === "same_date"
+        ? "Some rows have the same date: bars are evenly spaced, not by date"
+        : "The dates are too close together here: bars are evenly spaced, not by date",
     openPendingItem: (itemId) => `Open pending item ${itemId}`,
     marksSummary: (total, parts, partiallyDeletedOnly) => {
       if (partiallyDeletedOnly && total <= 0) return "Contains partly deleted data";
