@@ -41,10 +41,15 @@ import {
   gapsByRevoke,
   JudgeError,
   type JudgeInput,
+  type Judgement,
   judgeOp,
+  type Limit,
   reaches,
+  removedBy,
   removedByChange,
+  type UndoInput,
   type Unit,
+  writersOf,
 } from "../judge/index.ts";
 import {
   type ActorAsOf as Actor,
@@ -600,6 +605,41 @@ function decisionInput(
 }
 
 /**
+ * Whether `actor` undoing `n` now would take effect as it is written: not refused, and not waiting
+ * for a confirmation, the user's for what another principal wrote included (`other_writer`,
+ * 04-contract §5.1). A pending deletion that affects the row refused the decision before.
+ */
+async function undoTakesEffect(
+  tx: ReadTx,
+  state: RowWork["state"],
+  n: OpNumber,
+  base: Pick<UndoInput, "op" | "index" | "event" | "ruleset" | "policy">,
+  slot: { readonly confirmsOthers: boolean },
+  actor: string,
+): Promise<boolean> {
+  const input: UndoInput = {
+    ...base,
+    kind: "undo",
+    seen: (base.op - 1) as OpNumber,
+    seenExplicit: true,
+    target: n,
+  };
+  let judgement: Judgement;
+  try {
+    judgement = judgeOp(state, input).judgement;
+  } catch (e) {
+    if (e instanceof JudgeError) return false;
+    throw e;
+  }
+  if (judgement.record.kind !== "undo" || judgement.record.status !== "applied") return false;
+  if (!slot.confirmsOthers || !isRestricted(actor)) return true;
+  const { removes, judgeOnly } = removedBy(state, judgement, input);
+  const writers = [...new Set([...writersOf(removes), ...judgeOnly])];
+  const actors = await actorsOf(tx, writers);
+  return writers.every((w) => (actors.get(w) ?? actor) === actor);
+}
+
+/**
  * A candidate taken, or a write confirmed, that would leave a required field out where the entity
  * has no value (05-time «Intervals without a value»), with the ways on; the item stays open.
  */
@@ -607,7 +647,8 @@ function decisionGap(
   decision: "take_candidate" | "confirm",
   details: readonly WriteValidationDetail[],
 ): WriteError {
-  const undo = details.some((d) => d.revoked_by !== undefined)
+  // Undone where it left only some of the stretches, the others would still refuse the decision.
+  const undo = details.every((d) => d.revoked_by !== undefined)
     ? "undo the revoke that left it without one (revoked_by) and decide again, "
     : "";
   const keep = decision === "confirm" ? "reject" : "keep_effective";
@@ -891,7 +932,12 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
         gaps !== undefined &&
         (req.decision === "take_candidate" || req.decision === "confirm")
       ) {
-        const told = gapsByRevoke(work.state, gaps, { upTo: (op - 1) as OpNumber });
+        const now: Limit = { upTo: (op - 1) as OpNumber };
+        const undoable = new Set<OpNumber>();
+        for (const n of new Set(gapsByRevoke(work.state, gaps, now).map((g) => g.revokedBy)))
+          if (n !== undefined && (await undoTakesEffect(tx, work.state, n, base, slot, actor)))
+            undoable.add(n);
+        const told = gapsByRevoke(work.state, gaps, now, (n) => undoable.has(n));
         throw decisionGap(req.decision, gapDetails(told, at));
       }
       throw judgeFailure(e, at);

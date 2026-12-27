@@ -99,7 +99,8 @@ export interface ValidationDetail {
   valid?: Interval;
   /**
    * `required_in_gap` of a decision (the error's `decision`): the revoke in effect that left this
-   * stretch without a value. None where no revoke did.
+   * stretch without a value: its number only. None where no revoke did, or where the caller's undo
+   * of it would not take effect as it is (refused, or waiting for a confirmation).
    */
   revoked_by?: Seq;
   allowed_units?: string[];

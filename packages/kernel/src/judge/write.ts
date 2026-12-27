@@ -629,8 +629,16 @@ export interface GapEntry {
   readonly revokedBy?: OpNumber;
 }
 
-/** The gaps, each cut by the revoke in effect that left the stretch without a value, if one did. */
-export function gapsByRevoke(state: RowState, gaps: readonly GapEntry[], curAt: Limit): GapEntry[] {
+/**
+ * The gaps, each cut by the revoke in effect that left the stretch without a value, if one did
+ * and `named` has it.
+ */
+export function gapsByRevoke(
+  state: RowState,
+  gaps: readonly GapEntry[],
+  curAt: Limit,
+  named: (op: OpNumber) => boolean = () => true,
+): GapEntry[] {
   return gaps.flatMap(({ field, valid }) => {
     const by = new Map<OpNumber | undefined, Interval[]>();
     for (const s of state.piecesIn(valid)) {
@@ -638,7 +646,8 @@ export function gapsByRevoke(state: RowState, gaps: readonly GapEntry[], curAt: 
         const st = state.fieldState(r, s, curAt);
         return st.kind === "hole" && st.by.content.kind === "revoke" ? [st.by.op] : [];
       });
-      const op = revokes.length > 0 ? (Math.max(...revokes) as OpNumber) : undefined;
+      const last = revokes.length > 0 ? (Math.max(...revokes) as OpNumber) : undefined;
+      const op = last !== undefined && named(last) ? last : undefined;
       by.set(op, [...(by.get(op) ?? []), s]);
     }
     return [...by].map(([op, parts]) => ({

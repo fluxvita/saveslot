@@ -5813,9 +5813,9 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
     c === "validation_failed" &&
     (error["decision"] === "take_candidate" || error["decision"] === "confirm")
   ) {
-    const revokes = [
-      ...new Set(arr(error["details"]).flatMap((d) => int(obj(d)["revoked_by"]) ?? [])),
-    ];
+    // Offered where it opens every stretch: the others would still refuse the decision.
+    const by = arr(error["details"]).map((d) => int(obj(d)["revoked_by"]));
+    const revokes = by.includes(undefined) ? [] : [...new Set(by)];
     const keep = error["decision"] === "confirm" ? t`reject` : t`keep_effective`;
     const others = t`keep the value in effect (${keep}), or write it anew with the fields named`;
     return revokes.length > 0

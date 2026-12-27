@@ -1954,6 +1954,15 @@ describe("what 05 §6 asks for", () => {
       "Nothing was written, and the item is still open: keep the value in effect (reject), or write it anew with the fields named.",
     );
     expect(confirmed).not.toContain("record_undo");
+    // One stretch no undo opens: undoing the other's revoke would not let the decision through.
+    const stretch = { table: "home.pets", field: "name", code: "required_in_gap" };
+    const partly = renderError({
+      code: "validation_failed",
+      reason: "write",
+      decision: "confirm",
+      details: [{ ...stretch, revoked_by: 40 }, stretch],
+    });
+    expect(partly).not.toContain("record_undo");
   });
 
   it("an error whose code is a name of an object's prototype still has its text", () => {
