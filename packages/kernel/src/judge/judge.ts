@@ -306,8 +306,9 @@ function confirm(
     (a, b) => a.target.localeCompare(b.target) || a.k - b.k,
   );
   // Where the entity has no value since, the required fields have to come with the values
-  // (05-time «Intervals without a value»). A revoke confirmed lands there too.
-  if (state.isState) {
+  // (05-time «Intervals without a value»). A revoke confirmed lands there too. Checked when the
+  // decision is made, not in a deletion's replay, which may have taken those fields away.
+  if (state.isState && input.recorded !== true) {
     const values = awaiting.filter((x) => x.target !== "existence");
     checkGaps(state, values, { upTo: input.op - 1, request: { op: input.op, below: input.index } });
   }

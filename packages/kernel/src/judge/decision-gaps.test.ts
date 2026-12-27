@@ -7,7 +7,8 @@ import type { BizPoint } from "@fluxvita/saveslot-contract-core";
 import { evaluateLog, type Op, type TableSchema } from "@fluxvita/saveslot-reference";
 import { describe, expect, it } from "vitest";
 import { judgeOp } from "./judge.ts";
-import { judged, toInput } from "./scenarios.fixture.ts";
+import { replayDeletion } from "./replay-deletion.ts";
+import { deletedContributions, judged, toInput } from "./scenarios.fixture.ts";
 
 const STATE: TableSchema = { kind: "state", required: ["f2"] };
 const GROUP: TableSchema = { ...STATE, groups: [["f2", "f3"]] };
@@ -265,5 +266,35 @@ describe("a decision where the entity has no value: the required fields come wit
     const x = last(STATE, ops);
     expect(x.entered).toBe(true);
     expect(x.kernel).toEqual(["f3 a 10-15..10-20", "f3 a 10-25.."]);
+  });
+});
+
+describe("a recorded confirmation in a deletion's replay", () => {
+  it("is executed as recorded where the deletion took the required field from under it", () => {
+    const ops = [
+      write(10, 0, ["10-01", "10-10"], { f2: "1", f3: "a" }),
+      write(20, 10, ["10-10", "open"], { f2: "2", f3: "a" }),
+      write(30, 20, ["10-15", "open"], { f3: "x" }),
+      write(40, 30, ["10-05", "open"], { f3: "z" }, false),
+      confirm(50, 40),
+    ];
+    const { table, steps, refused } = judged(STATE, ops, []);
+    expect(refused).toEqual([]);
+    const gone = deletedContributions(ops, new Set(["S10"]), true);
+    const { state } = replayDeletion(
+      table,
+      steps.map((x) => x.judgement.record),
+      gone,
+    );
+    const theirs = evaluateLog(STATE, [
+      ...ops,
+      { kind: "deletion", op: 60, id: "pi_x", sources: ["S10"] },
+    ]).final;
+    const decided = (xs: readonly { event: number; target: string; valid: unknown }[]) =>
+      xs.filter((x) => x.event === 51).map((x) => [x.target, x.valid]);
+    expect(decided(state.items)).toEqual([["f3", [{ from: "2026-10-05", to: null }]]]);
+    expect(decided(theirs.items as never)).toEqual(decided(state.items));
+    // The days left without f2 have no value; from 10-10 on the confirmed value is there.
+    expect(theirs.gaps).toEqual([{ from: null, to: "2026-10-10" }]);
   });
 });

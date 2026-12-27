@@ -1117,4 +1117,61 @@ describe("a decision without a required field where there is no value: whether u
     },
     T,
   );
+
+  it(
+    "deleting what gave the title under a confirmed write: previewed, confirmed and withdrawn, the confirmation as recorded",
+    async () => {
+      await applying();
+      const a = await w(
+        USER,
+        [
+          {
+            intent: "insert",
+            table: "plans",
+            valid_from: "2026-10-01",
+            valid_to: "2026-10-10",
+            set: { title: "plan", body: "a" },
+          },
+        ],
+        "the plan at first",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const over = (v: Any, from: string, set: Record<string, string>, said: string) =>
+        put(
+          USER,
+          entity,
+          { intent: "update", ver: ver(v), valid_from: from, valid_to: "open", set },
+          said,
+        );
+      const b = await over(a, "2026-10-10", { title: "plan 2", body: "a" }, "the plan later");
+      const c = await over(b, "2026-10-15", { body: "x" }, "the body moved");
+      const d = await over(c, "2026-10-05", { body: "z" }, "from the fifth on");
+      expect(d.pending[0].type).toBe("awaiting_confirmation");
+      const id = itemOf(d) as string;
+      const { item_ver } = (await pending(s.store, ctx(), { id })) as Any;
+      await resolve(s.store, ctx(), { id, decision: "confirm", item_ver });
+      const read = async () =>
+        (
+          (await query(s.store, ctx(), {
+            table: "plans",
+            valid_during: ["2026-01-01", null],
+          } as never)) as Any
+        ).rows.map((r: Any) => [r.valid_from, r.valid_to, r.values.title, r.values.body]);
+      const before = await read();
+      const p = await preview("the plan at first");
+      const done = (await confirm(p.binding)) as Any;
+      expect(await read()).toEqual([["2026-10-10", null, "plan 2", "z"]]);
+      await replaysTheSame();
+      const item = (await pending(s.store, ctx(), { id: done.deletion.id })) as Any;
+      await resolve(
+        s.store,
+        ctx(),
+        { id: done.deletion.id, decision: "cancel", item_ver: item.item_ver },
+        { anchor },
+      );
+      expect(await read()).toEqual(before);
+      await replaysTheSame();
+    },
+    T,
+  );
 });
