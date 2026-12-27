@@ -52,6 +52,8 @@ let skip = false;
 let meet: { readonly kinds: readonly string[]; readonly how: "hold" | "fail" } | undefined;
 /** The files held back, to be let go. */
 let held: (() => void)[] = [];
+/** Whether the stylesheet is held back too, whatever becomes of the scripts. */
+let holdStyles = false;
 let entryPages = 0;
 
 beforeAll(async () => {
@@ -86,7 +88,8 @@ beforeAll(async () => {
       });
       res.end(readFileSync(join(out, file)));
     };
-    if (meet?.kinds.includes(extname(file)) !== true) serve();
+    if (holdStyles && extname(file) === ".css") held.push(serve);
+    else if (meet?.kinds.includes(extname(file)) !== true) serve();
     else if (meet.how === "hold") held.push(serve);
     else req.socket.destroy();
   });
@@ -105,6 +108,7 @@ afterAll(async () => {
 beforeEach(() => {
   meet = undefined;
   held = [];
+  holdStyles = false;
   entryPages = 0;
 });
 
@@ -120,10 +124,11 @@ async function open(): Promise<Page> {
 }
 
 async function saysSo(page: Page): Promise<void> {
-  await words(page).waitFor({ state: "visible", timeout: 20_000 });
-  const text = await words(page).innerText();
-  expect(text).toContain("load the page again");
-  expect(text).toContain("重新加载");
+  // The words themselves, not first that the notice is visible: before the stylesheet comes it is, and
+  // the stylesheet then hides it for some seconds, in which what is read of it is empty.
+  await expect
+    .poll(() => words(page).innerText(), { timeout: 20_000 })
+    .toMatch(/load the page again[\s\S]*重新加载/);
 }
 
 for (const [what, kinds] of [
@@ -152,6 +157,40 @@ for (const [what, kinds] of [
     },
     T,
   );
+
+it(
+  "the script failing and the stylesheet late: whenever the notice is visible, its words are there",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    meet = { kinds: [".js"], how: "fail" };
+    holdStyles = true;
+    const context = await (browser as Browser).newContext({ locale: "en-US" });
+    const page = await context.newPage();
+    // Each state of the notice as the page itself sees it, visibility and words at one moment.
+    await page.addInitScript(`(() => {
+      const seen = (globalThis.seen = []);
+      const look = () => {
+        const e = document.querySelector(".wv-not-loaded");
+        if (e !== null) {
+          const s = getComputedStyle(e).visibility + (e.innerText.trim() === "" ? ", no words" : ", words");
+          if (s !== seen.at(-1)) seen.push(s);
+        }
+        setTimeout(look, 2);
+      };
+      look();
+    })()`);
+    await page.goto(`${origin}/#code=one-time`, { waitUntil: "commit" });
+    const seen = () => page.evaluate("globalThis.seen");
+    await expect.poll(seen, { timeout: 20_000 }).toEqual(["visible, words"]);
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    for (const serve of held) serve();
+    await expect
+      .poll(seen, { timeout: 20_000 })
+      .toEqual(["visible, words", "hidden, no words", "visible, words"]);
+    await context.close();
+  },
+  T,
+);
 
 for (const [what, kind] of [
   ["script", ".js"],
