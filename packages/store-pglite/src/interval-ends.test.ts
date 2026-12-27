@@ -220,6 +220,59 @@ describe("the check notices", () => {
     expect(reported).not.toEqual([]);
   });
 
+  /** The ends reported in a log of one operation, whose head and whose event 2 have these blocks. */
+  const reported = (head: Any, two: Any) => {
+    const log = new ReadLog();
+    log.add(1, 1, "write.head");
+    log.add(2, 1, "write.base");
+    for (const [path, body] of Object.entries(head)) log.set(1, path, body);
+    for (const [path, body] of Object.entries(two)) log.set(2, path, body);
+    return log.unnamed(new Set([1])).map((x) => `${x.path} ${x.end}`);
+  };
+  const target = { table: "t1", entity: "e_1", op_index: 0 };
+  const days = { from: "2026-01-04", to: "2026-03-08" };
+
+  it("deps that name an event the log does not have, or one that writes no row; not one whose blocks were cleared", () => {
+    const entry = (event: number) => ({
+      "current/0": { field: "f1", valid: days, deps: [{ event, field: "f1", k: 0 }] },
+    });
+    const both = ["current/0 2026-01-04", "current/0 2026-03-08"];
+    expect(reported(entry(99), { target })).toEqual(both);
+    expect(reported(entry(2), {})).toEqual(both);
+    expect(reported(entry(2), { target })).toEqual(both);
+    expect(reported(entry(2), { target: undefined })).toEqual([]);
+  });
+
+  it("an interval from now that starts on another day than the operation's", () => {
+    const head = (from: string) => ({
+      ctx: { now: "2026-01-04T09:00:00.000Z", today: "2026-01-04" },
+      "ops/0/valid": { from: { mode: "now" }, to: null },
+      "ops/0/premise_valid/0": { during: { from } },
+    });
+    const two = (from: string) => ({ target, "span/f1/0": { valid: { from } } });
+    expect(reported(head("2026-01-04"), two("2026-01-04"))).toEqual([]);
+    expect(reported(head("2026-01-04T09:00:00.000Z"), two("2026-01-04"))).toEqual([]);
+    expect(reported(head("2026-01-05"), two("2026-01-05"))).toEqual([
+      "ops/0/premise_valid/0 2026-01-05",
+      "span/f1/0 2026-01-05",
+    ]);
+  });
+
+  it("a premise's day that is not the one its op writes, by the slot's time zone", () => {
+    const head = (at: string, on: unknown) => ({
+      compiled: { timezone: "Asia/Shanghai" },
+      "ops/0/target": { table: "t1", row: "r_1" },
+      "ops/0/set/f1": on,
+      "ops/0/premise_valid/0": { at },
+    });
+    const late = { instant: "2026-01-04T16:01:00.000Z" };
+    expect(reported(head("2026-01-04", "2026-01-04"), {})).toEqual([]);
+    expect(reported(head("2026-01-05", late), {})).toEqual([]);
+    expect(reported(head("2026-01-04T16:01:00.000Z", late), {})).toEqual([]);
+    expect(reported(head("2026-01-05", "2026-01-04"), {})).toHaveLength(1);
+    expect(reported(head("2026-01-04", late), {})).toHaveLength(1);
+  });
+
   it("a block of a kind it does not know that keeps a stretch", async () => {
     const log = await readLog();
     const [seq, e] = [...log.events].at(-1) as [number, { op: number }];
