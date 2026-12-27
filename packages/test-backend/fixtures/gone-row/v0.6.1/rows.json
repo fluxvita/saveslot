@@ -1,0 +1,246 @@
+{
+  "rows": [
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_98EB8MZVZCCEWST9A5VWTZR6GZ"
+      },
+      "a": 7,
+      "b": 11,
+      "ver": "v7.0",
+      "words": "words 2 of 2026-11-10T08:00:04.000Z",
+      "nameWords": "name 1 of 2026-11-10T08:00:03.000Z",
+      "laterWords": "words 3 of 2026-11-10T08:00:06.000Z",
+      "write": "revoke",
+      "back": false,
+      "seq": 93,
+      "acceptedWords": "words 38 of 2026-11-12T08:01:05.000Z"
+    },
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_0NZ24C3R1C5TD2K0945QCB9ZS3"
+      },
+      "a": 14,
+      "b": 18,
+      "ver": "v14.0",
+      "words": "words 5 of 2026-11-10T08:00:09.000Z",
+      "nameWords": "name 4 of 2026-11-10T08:00:08.000Z",
+      "laterWords": "words 6 of 2026-11-10T08:00:11.000Z",
+      "write": "undo of a revoke",
+      "back": false,
+      "seq": 99,
+      "acceptedWords": "words 40 of 2026-11-12T08:01:09.000Z"
+    },
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_XGRRTA2DSGVBR1PSH3JHS6JAAS"
+      },
+      "a": 21,
+      "b": 25,
+      "ver": "v21.0",
+      "words": "words 8 of 2026-11-10T08:00:14.000Z",
+      "nameWords": "name 7 of 2026-11-10T08:00:13.000Z",
+      "laterWords": "words 9 of 2026-11-10T08:00:16.000Z",
+      "write": "undo of B",
+      "back": false,
+      "seq": 102,
+      "acceptedWords": "words 41 of 2026-11-12T08:01:11.000Z"
+    },
+    {
+      "kind": "state",
+      "on": {
+        "entity": "e_FE6FADB0NTEPA7EEHZ7PVYH3AH"
+      },
+      "a": 28,
+      "b": 32,
+      "ver": "v28.0",
+      "words": "words 11 of 2026-11-10T08:00:19.000Z",
+      "nameWords": "name 10 of 2026-11-10T08:00:18.000Z",
+      "laterWords": "words 12 of 2026-11-10T08:00:21.000Z",
+      "write": "correct",
+      "back": true,
+      "seq": 105,
+      "acceptedWords": "words 42 of 2026-11-12T08:01:13.000Z"
+    },
+    {
+      "kind": "event",
+      "on": {
+        "row": "r_D5T704HHJKN8EY6D61CQV784J4"
+      },
+      "a": 35,
+      "b": 39,
+      "ver": "v35.0",
+      "words": "words 14 of 2026-11-10T08:00:24.000Z",
+      "nameWords": "name 13 of 2026-11-10T08:00:23.000Z",
+      "laterWords": "words 15 of 2026-11-10T08:00:26.000Z",
+      "write": "revoke",
+      "back": false,
+      "seq": 108,
+      "acceptedWords": "words 43 of 2026-11-12T08:01:15.000Z"
+    },
+    {
+      "kind": "event",
+      "on": {
+        "row": "r_Z3TJ0XYGE2P70ECNZ88QMETG36"
+      },
+      "a": 42,
+      "b": 46,
+      "ver": "v42.0",
+      "words": "words 17 of 2026-11-10T08:00:29.000Z",
+      "nameWords": "name 16 of 2026-11-10T08:00:28.000Z",
+      "laterWords": "words 18 of 2026-11-10T08:00:31.000Z",
+      "write": "undo of a revoke",
+      "back": false,
+      "seq": 114,
+      "acceptedWords": "words 45 of 2026-11-12T08:01:19.000Z"
+    },
+    {
+      "kind": "event",
+      "on": {
+        "row": "r_802RKZRYSDAR1EZYBC7JJPZQDG"
+      },
+      "a": 49,
+      "b": 53,
+      "ver": "v49.0",
+      "words": "words 20 of 2026-11-10T08:00:34.000Z",
+      "nameWords": "name 19 of 2026-11-10T08:00:33.000Z",
+      "laterWords": "words 21 of 2026-11-10T08:00:36.000Z",
+      "write": "undo of B",
+      "back": false,
+      "seq": 117,
+      "acceptedWords": "words 46 of 2026-11-12T08:01:21.000Z"
+    },
+    {
+      "kind": "event",
+      "on": {
+        "row": "r_SE8KJNN4GVJNENJX0JKMJWF8HC"
+      },
+      "a": 56,
+      "b": 60,
+      "ver": "v56.0",
+      "words": "words 23 of 2026-11-10T08:00:39.000Z",
+      "nameWords": "name 22 of 2026-11-10T08:00:38.000Z",
+      "laterWords": "words 24 of 2026-11-10T08:00:41.000Z",
+      "write": "correct",
+      "back": true,
+      "seq": 120,
+      "acceptedWords": "words 47 of 2026-11-12T08:01:23.000Z"
+    },
+    {
+      "kind": "none",
+      "on": {
+        "row": "r_RFR2CEXN16SWECVFP17B1X48XY"
+      },
+      "a": 63,
+      "b": 67,
+      "ver": "v63.0",
+      "words": "words 26 of 2026-11-10T08:00:44.000Z",
+      "nameWords": "name 25 of 2026-11-10T08:00:43.000Z",
+      "laterWords": "words 27 of 2026-11-10T08:00:46.000Z",
+      "write": "revoke",
+      "back": false,
+      "seq": 123,
+      "acceptedWords": "words 48 of 2026-11-12T08:01:25.000Z"
+    },
+    {
+      "kind": "none",
+      "on": {
+        "row": "r_1EAMTPR4N22ENGNJHZFRTFJGE8"
+      },
+      "a": 70,
+      "b": 74,
+      "ver": "v70.0",
+      "words": "words 29 of 2026-11-10T08:00:49.000Z",
+      "nameWords": "name 28 of 2026-11-10T08:00:48.000Z",
+      "laterWords": "words 30 of 2026-11-10T08:00:51.000Z",
+      "write": "undo of a revoke",
+      "back": false,
+      "seq": 129,
+      "acceptedWords": "words 50 of 2026-11-12T08:01:29.000Z"
+    },
+    {
+      "kind": "none",
+      "on": {
+        "row": "r_8JFB89J6R1R633ADAYCTS49KXT"
+      },
+      "a": 77,
+      "b": 81,
+      "ver": "v77.0",
+      "words": "words 32 of 2026-11-10T08:00:54.000Z",
+      "nameWords": "name 31 of 2026-11-10T08:00:53.000Z",
+      "laterWords": "words 33 of 2026-11-10T08:00:56.000Z",
+      "write": "undo of B",
+      "back": false,
+      "seq": 132,
+      "acceptedWords": "words 51 of 2026-11-12T08:01:31.000Z"
+    },
+    {
+      "kind": "none",
+      "on": {
+        "row": "r_NC49AN1BRGQRS3JXDY5E7FRX2T"
+      },
+      "a": 84,
+      "b": 88,
+      "ver": "v84.0",
+      "words": "words 35 of 2026-11-10T08:00:59.000Z",
+      "nameWords": "name 34 of 2026-11-10T08:00:58.000Z",
+      "laterWords": "words 36 of 2026-11-10T08:01:01.000Z",
+      "write": "correct",
+      "back": true,
+      "seq": 135,
+      "acceptedWords": "words 52 of 2026-11-12T08:01:33.000Z"
+    }
+  ],
+  "shown": {
+    "state": [
+      {
+        "table": "home.meals_state",
+        "entity": "e_FE6FADB0NTEPA7EEHZ7PVYH3AH",
+        "ver": "v105.0",
+        "values": {
+          "name": "supper",
+          "amount": "15",
+          "place": "north"
+        },
+        "valid_from": "2026-10-01",
+        "valid_to": null,
+        "marks": {
+          "corrected": true
+        }
+      }
+    ],
+    "event": [
+      {
+        "table": "home.meals_event",
+        "row": "r_SE8KJNN4GVJNENJX0JKMJWF8HC",
+        "ver": "v120.0",
+        "values": {
+          "on": "2026-10-05",
+          "name": "supper",
+          "amount": "15",
+          "place": "north"
+        },
+        "marks": {
+          "corrected": true
+        }
+      }
+    ],
+    "none": [
+      {
+        "table": "home.meals_none",
+        "row": "r_NC49AN1BRGQRS3JXDY5E7FRX2T",
+        "ver": "v135.0",
+        "values": {
+          "name": "supper",
+          "amount": "15",
+          "place": "north"
+        },
+        "marks": {
+          "corrected": true
+        }
+      }
+    ]
+  }
+}

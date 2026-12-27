@@ -134,6 +134,7 @@ import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./dup
 import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
 import { WriteError } from "./errors.ts";
 import { type OpenedFlagged, settleFlagged } from "./flagged.ts";
+import { goneByDeletion } from "./gone-row.ts";
 import {
   createKeyCache,
   type EntityKeyText,
@@ -2794,6 +2795,20 @@ async function writeIn(
       if (isNew) fresh.add(id);
       rows.set(id, work);
     }
+    // Taken away whole, a deletion that touched it carried out: it stays away. (No key of it is
+    // held any longer, so a write by `entity_key` creates another entity and is not met here.)
+    if (
+      !isNew &&
+      (await goneByDeletion(
+        tx,
+        work.state,
+        work.events.map((e) => e.header.seq as number),
+      ))
+    )
+      throw new WriteError("not_found", "no such row or entity", {
+        reason: isState ? "entity" : "row",
+        param,
+      });
     // A key added to a row (04-write-and-read «Adding keys to rows that have none»): the row holds it already
     // (the same: nothing to add; another: `key_field_changed`), or the key's state decides — held by
     // no row: added; by a row not revoked: `external_key_in_use`; by a revoked row created with it:

@@ -19,6 +19,11 @@
 //   that run together from it; outside every stretch the same answer, but that `since` may move to
 //   such an end, `deleted`, when the row changed inside a stretch after the version seen.
 //
+// Two shapes of a revoked row differ too, each told from the blocks of the log and counted: one whose
+// required content was deleted (any answer before, `not_found` after), and one whose revoke is in
+// effect only by the deletion (`not_found` before, a revoked row's answer after). A row with no value
+// left for its required field is `not_found` after the execution, whatever the `ver`.
+//
 // Then, the same way: a write with no `ver` taking each writer's own last write, and one taking a
 // read by a third connection; and the `ver` that read gives (the same, or c after the execution:
 // "a touched row's is at least c"). After the execution, in most samples, a write after c, from the
@@ -633,13 +638,13 @@ const seen = {
   refusedSeenBefore: 0,
   /** Judged before the execution, refused by the request's check after it (see there). */
   revalidatedAfterExecution: 0,
-  /**
-   * Writes `not_found` naming the pending deletions before the execution (the row gone with them,
-   * there without them), judged after it: outside the property (see there).
-   */
+  /** Writes `not_found` on both sides, naming the pending deletions before the execution only. */
   goneWhilePending: 0,
-  /** As `goneWhilePending`, for the fallbacks and the write after c rather than a `ver` probed. */
-  goneWhilePendingElsewhere: 0,
+  /** The exception "a revoked row whose required content was deleted": the writes, the samples. */
+  revokedThenEmptied: 0,
+  revokedThenEmptiedSamples: 0,
+  /** The exception "a revoke in effect only by the deletion": the writes. */
+  revokedByDeletion: 0,
   inStretch: 0,
   exceptionOne: 0,
   exceptionTwo: 0,
@@ -684,17 +689,47 @@ const allFields = (a: Any, result: string) =>
 const opOf = (v: string) => Number(/^v(\d+)\./.exec(v)?.[1]);
 
 /**
- * Outside the property: a write before the execution `not_found` naming the pending deletions, any
- * other answer after it. That `not_found` stands only while they are pending (03-deletion
- * «Cancelling a deletion and the grace period»: the row gone with them and there without them);
- * once they are carried out, a row items of which remain is judged by the ordinary rules, and the
- * two answers differ by design. The run before the execution is a separate history, its deletion
- * IDs not the same: every deletion of the sample is carried out in the other (`executed`).
+ * Whether the log, its deletions carried out, has the shape of the exception "a revoked row whose
+ * required content was deleted" (01-objects «The version mark ver»), told from the blocks alone, not
+ * by the kernel's rule:
+ *
+ * - `emptied`: no write on the row still has a value of its required field (`f1` in the three
+ *   tables) that is applied or corroborated, by the latest a deletion's confirmation restated of it;
+ * - `revoked`: its last whole revoke stands: no undo of it whose words are still there.
  */
-const goneThenJudged = (x: Any, y: Any, executed: number) =>
-  Array.isArray(x?.goneWith) &&
-  (x.goneWith as string[]).length <= executed &&
-  y?.error !== "not_found";
+async function shapeInLog(id: string): Promise<{ emptied: boolean; revoked: boolean }> {
+  const blocks = await rows(
+    `SELECT c.seq::int AS seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+      WHERE e.type = 'write.base' AND e.target_row = $1 AND c.removed_by IS NULL
+        AND (c.path LIKE 'fields/f1/%' OR c.path LIKE 'existence/%') ORDER BY c.seq`,
+    [id],
+  );
+  const cleared = new Set(
+    (
+      await rows(
+        "SELECT seq::int AS seq FROM log_content WHERE path = 'text' AND removed_by IS NOT NULL",
+      )
+    ).map((x) => Number(x["seq"])),
+  );
+  const restated = new Map<string, string>();
+  for (const b of await rows(
+    "SELECT body FROM log_content WHERE path LIKE 'restated/%' AND removed_by IS NULL ORDER BY seq",
+  )) {
+    const x = JSON.parse(String(b["body"])) as Any;
+    if (x.status !== undefined) restated.set(`${x.event} fields/${x.field}/${x.k}`, x.status);
+  }
+  let [emptied, revoked] = [true, false];
+  for (const b of blocks) {
+    const body = JSON.parse(String(b["body"])) as { status?: string; restored?: boolean };
+    if (String(b["path"]).startsWith("fields/")) {
+      const status = restated.get(`${b["seq"]} ${b["path"]}`) ?? body.status;
+      if (status === "applied" || status === "corroborated") emptied = false;
+      // Each step's statement is the event before its write.
+    } else if (body.restored !== true) revoked = true;
+    else if (!cleared.has(Number(b["seq"]) - 1)) revoked = false;
+  }
+  return { emptied, revoked };
+}
 
 /** Fails with the whole sample and both answers in the message (an assertion's diff is cut). */
 const differs = (what: unknown): never => {
@@ -702,6 +737,32 @@ const differs = (what: unknown): never => {
 };
 
 const RUNS = propRuns(40);
+/** Run first, whatever the seed: a history of each of the two shapes of a revoked row. */
+const SHAPES: Sample[] = [
+  // Its required content deleted (seed 20261206, path 8:1:1:1:1:1:1:1).
+  {
+    kind: "timeless",
+    steps: [
+      { k: "revoke", by: 0 },
+      { k: "update", field: 0, stale: null, by: 0 },
+      { k: "corroborate", field: 0, by: 0 },
+    ],
+    deleted: [0],
+    post: undefined,
+  },
+  // Its revoke in effect only by the deletion (seed 4, shrunk).
+  {
+    kind: "state",
+    steps: [
+      { k: "corroborate", field: 0, by: 0 },
+      { k: "revoke", by: 0 },
+      { k: "corroborate", field: 0, by: 0 },
+      { k: "corroborate", field: 1, by: 0 },
+    ],
+    deleted: [0, 3],
+    post: undefined,
+  },
+];
 /**
  * The least each shape is reached in a run of `RUNS` samples: about half the least seen on the
  * default seed and seeds 1 to 5 (a guard against the generator degrading, not coverage: the cases
@@ -718,6 +779,9 @@ const MIN = {
   fallbackRead: 30,
   afterC: 8,
   afterCCompared: 3,
+  // The two shapes of a revoked row: `SHAPES` reaches each once, whatever the seed.
+  revokedThenEmptied: 10,
+  revokedByDeletion: 10,
 };
 const SEED =
   process.env["PROP_SEED"] !== undefined
@@ -862,17 +926,50 @@ async function check({ kind, steps, deleted, post }: Sample) {
     Array.isArray(y?.seenBefore) &&
     JSON.stringify(y.seenBefore) === JSON.stringify(missedAfter(n)) &&
     (y.seenBefore as string[]).some((id) => executedIds.has(id));
-  // Whether items of the row are left with the deletions carried out: a contribution block of a
-  // write on it not removed, or an existence block (metadata, never removed: a whole revoke).
-  const itemsLeft =
-    (
-      await rows(
-        `SELECT 1 FROM log_content c JOIN log_events e ON e.seq = c.seq
-          WHERE e.type = 'write.base' AND e.target_row = $1 AND c.removed_by IS NULL
-            AND (c.path ~ '^(fields|sources|literal|span)/' OR c.path ~ '^existence/') LIMIT 1`,
-        [a.id],
-      )
-    ).length > 0;
+  const shape = await shapeInLog(a.id);
+  if (shape.emptied && shape.revoked) seen.revokedThenEmptiedSamples++;
+  // The exception "a revoked row whose required content was deleted" (01-objects «The version mark
+  // ver»): any other answer before the execution, `not_found` after it, in that shape only, of a row
+  // no read gives before the execution either. What is left on it is its revoke, at least.
+  let absentBefore = false;
+  const revokedThenEmptied = (x: Any, y: Any) => {
+    const is =
+      x?.error !== "not_found" &&
+      y?.error === "not_found" &&
+      y.goneWith === undefined &&
+      absentBefore &&
+      shape.emptied &&
+      shape.revoked;
+    if (is) seen.revokedThenEmptied++;
+    return is;
+  };
+  // The other way round, in one shape only: a row there again after a revoke, the statement that had
+  // it so deleted (an undo of the revoke, or a later value on a state table), an earlier value of
+  // the required field left. The revoke stands again: before the execution `not_found`, naming the
+  // pending deletions; after it a revoked row's answers (03-deletion «Writes after the deletion is
+  // carried out»).
+  const revokedByDeletion = (x: Any, y: Any) => {
+    const is =
+      Array.isArray(x?.goneWith) &&
+      (x.goneWith as string[]).length <= executedIds.size &&
+      y?.error !== "not_found" &&
+      absentBefore &&
+      !shape.emptied &&
+      shape.revoked;
+    if (is) seen.revokedByDeletion++;
+    return is;
+  };
+  /** Both `not_found`, the one before the execution naming the pending deletions. */
+  const goneBoth = (x: Any, y: Any) => {
+    const is =
+      Array.isArray(x?.goneWith) &&
+      (x.goneWith as string[]).length <= executedIds.size &&
+      y?.error === "not_found" &&
+      y.goneWith === undefined &&
+      shape.emptied;
+    if (is) seen.goneWhilePending++;
+    return is;
+  };
   // The executed log replayed into an empty store: no mismatch, and the same answers there.
   await scratch.reset();
   const r = await reconcileLog({ live: s.store, scratch: scratch.store });
@@ -933,6 +1030,23 @@ async function check({ kind, steps, deleted, post }: Sample) {
   expect(receiptsB.map((x) => x.seq)).toEqual(cs);
   const before = await probeAll(b, list);
   const fbBefore = await fallbacks(b);
+  absentBefore = fbBefore.read === "no row";
+  // A row with no value left for its required field is not written to by its ID, whatever the `ver`.
+  if (shape.emptied)
+    for (const v of list)
+      for (const f of FIELDS) {
+        const y = after[v]?.write[f];
+        if (y?.error !== "not_found" || y.goneWith !== undefined)
+          differs({
+            kind,
+            steps,
+            picks,
+            ver: v,
+            field: f,
+            why: "emptied, not not_found",
+            after: y,
+          });
+      }
   if (post !== undefined) {
     // The same step after the confirmations only, from the `ver` a read gives there: where the
     // kernel answers it, the same answer as after the execution.
@@ -945,8 +1059,14 @@ async function check({ kind, steps, deleted, post }: Sample) {
     // execution when the deletion was no change of it.
     const bothRead = fbBefore.read.startsWith("v") && fbAfter.read.startsWith("v");
     if (bothRead) seen.afterCCompared++;
-    if (bothRead && goneThenJudged(postBefore, postAfter, executedIds.size))
-      seen.goneWhilePendingElsewhere++;
+    if (
+      bothRead &&
+      (goneBoth(postBefore, postAfter) ||
+        revokedThenEmptied(postBefore, postAfter) ||
+        revokedByDeletion(postBefore, postAfter))
+    ) {
+      // Counted there.
+    }
     // Judged before the execution on the state the pending deletions leave, read as written after
     // it, where the check on the request may refuse a write leaving a required field without a
     // value: more conservative, never less (as for the reads above).
@@ -994,17 +1114,16 @@ async function check({ kind, steps, deleted, post }: Sample) {
         continue;
       }
       seen.writesCompared++;
-      // Outside the property: before the execution `not_found` naming the pending deletions, the row
-      // gone with them and there without them. After it, the row is judged by the ordinary rules
-      // (03-deletion «Cancelling a deletion and the grace period»), and what the answer may be is
-      // checked here instead: a plain `not_found` only where no item of the row is left.
-      const gone =
-        Array.isArray(x?.goneWith) && (x.goneWith as string[]).length <= executedIds.size;
-      const goneWrong = (why: string) =>
-        differs({ ...ctxt, field: f, why, before: x, after: y, itemsLeft });
-      if (gone && isErr(y, "not_found") && y?.goneWith === undefined) {
-        if (itemsLeft) goneWrong("not_found after the execution, items of the row left");
-        seen.goneWhilePending++;
+      if (goneBoth(x, y) || revokedThenEmptied(x, y)) continue;
+      if (revokedByDeletion(x, y)) {
+        // Judged as a revoked row's, or `not_this_target` for a `ver` that is not the row's.
+        const rowsVer =
+          a.done.some((d) => d.ver === v && (!d.noCell || inside)) ||
+          stretches.some((st) => st.c === n);
+        const judged =
+          y?.error === undefined || y.error === "validation_failed" || y.error === "revoked";
+        if (!(judged || refusedSeenBefore(y, n) || (isErr(y, "not_this_target") && !rowsVer)))
+          differs({ ...ctxt, field: f, why: "not a revoked row's answer", before: x, after: y });
         continue;
       }
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
@@ -1037,22 +1156,6 @@ async function check({ kind, steps, deleted, post }: Sample) {
         y.storedGap === true
       ) {
         seen.revalidatedAfterExecution++;
-        continue;
-      }
-      // The same, any other answer after the execution: judged as usual (a receipt, or a refusal
-      // the judging gives), the version limit on a version seen that a carried-out deletion
-      // followed (as below), or `not_this_target` for a `ver` that is not the row's. One a receipt
-      // gave for a write on the row that opened a cell or lies in a stretch, and each stretch's c,
-      // are the row's after the execution (01-objects «The version mark ver»).
-      if (gone) {
-        const rowsVer =
-          a.done.some((d) => d.ver === v && (!d.noCell || inside)) ||
-          stretches.some((st) => st.c === n);
-        const judged = y?.error === undefined || y?.error === "validation_failed";
-        const limit = refusedSeenBefore(y, n);
-        const notRows = isErr(y, "not_this_target") && !rowsVer;
-        if (!(judged || limit || notRows)) goneWrong("after the execution, not judged as usual");
-        seen.goneWhilePending++;
         continue;
       }
       // Exception one: an operation in the stretch that opened no cell; a deletion confirmation
@@ -1147,10 +1250,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
     const x = fbBefore.own[actor];
     const y = fbAfter.own[actor];
     if (JSON.stringify(x) === JSON.stringify(y)) continue;
-    if (goneThenJudged(x, y, executedIds.size)) {
-      seen.goneWhilePendingElsewhere++;
-      continue;
-    }
+    if (goneBoth(x, y) || revokedThenEmptied(x, y) || revokedByDeletion(x, y)) continue;
     const wroteInside = a.done.some((d) => inStretch(d.seq) && d.by === actor);
     if (wroteInside && isErr(y, "no_read") && y.error === "read_first") {
       seen.fallbackOwnReadFirst++;
@@ -1186,9 +1286,13 @@ async function check({ kind, steps, deleted, post }: Sample) {
     differs({ ...ctxt0, why: "fallback (own write)", actor, before: x, after: y });
   }
   seen.fallbackRead++;
-  if (goneThenJudged(fbBefore.fromRead, fbAfter.fromRead, executedIds.size))
-    seen.goneWhilePendingElsewhere++;
-  else if (refusedSeenBefore(fbAfter.fromRead, 0)) seen.refusedSeenBefore++;
+  if (
+    goneBoth(fbBefore.fromRead, fbAfter.fromRead) ||
+    revokedThenEmptied(fbBefore.fromRead, fbAfter.fromRead) ||
+    revokedByDeletion(fbBefore.fromRead, fbAfter.fromRead)
+  ) {
+    // Counted there.
+  } else if (refusedSeenBefore(fbAfter.fromRead, 0)) seen.refusedSeenBefore++;
   else if (JSON.stringify(fbBefore.fromRead) !== JSON.stringify(fbAfter.fromRead))
     differs({
       ...ctxt0,
@@ -1232,7 +1336,8 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
     "the same answer, but for exception one, exception two, c and a premise inside a stretch turning changed; the fallback and reads; replayed the same",
     async () => {
       await fc.assert(fc.asyncProperty(sample, check), {
-        numRuns: RUNS,
+        numRuns: RUNS + SHAPES.length,
+        examples: SHAPES.map((x): [Sample] => [x]),
         ...(SEED !== undefined ? { seed: SEED } : {}),
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       });
@@ -1259,8 +1364,16 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         fallbackRead: seen.fallbackRead >= MIN.fallbackRead,
         afterC: seen.afterC >= MIN.afterC,
         afterCCompared: seen.afterCCompared >= MIN.afterCCompared,
-        // Most writes probed are compared: those outside the property (`not_found` naming the
-        // pending deletions before the execution, which the spec wants to differ), those the version
+        revokedThenEmptied: seen.revokedThenEmptied >= MIN.revokedThenEmptied,
+        revokedByDeletion: seen.revokedByDeletion >= MIN.revokedByDeletion,
+        // Neither shape widens: at most 23.1% (seed 18) and 3.8% (seed 4) of the writes compared,
+        // over `PROP_SEED` 1 to 20 and the default seed; the bounds are half again as much, and
+        // for the second the history of `SHAPES` on top.
+        fewRevokedShapes:
+          seen.revokedThenEmptied * 100 <= 35 * seen.writesCompared &&
+          seen.revokedByDeletion * 100 <= 10 * seen.writesCompared,
+        // Most writes probed are compared: those `not_found` on both sides (naming the pending
+        // deletions before the execution only), those the version
         // limit leaves out and those refused after the execution for a deletion they missed (taken
         // one way) are a bounded share of them. Measured over `PROP_SEED` 1 to 20 and the default
         // seed: at most 45.6% of the writes compared (seed 5, 500 of 1096); the bound is 69%, the
@@ -1288,15 +1401,14 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
 
 describe("a counterexample, as a fixed case", () => {
   it(
-    "a write with the version of a row's revoke, the insert's words deleted: refused revoked with the deletion pending and carried out alike",
+    "a write with the version of a row's revoke, the insert's words deleted: revoked with the deletion pending, not_found once carried out",
     async () => {
       // A timeless row: #10 inserted (step 0), #13 revoked; an update at the current version refused
       // (the row is revoked), #16 an update with #10's version, a candidate. The insert's words
-      // deleted (c = 20). A write of the amount with #13's version: the row is revoked before the
-      // execution and after it, so the answer is the same refusal both times (01-objects «版本标记
-      // `ver`»: across the execution an answer may only become more conservative). With #16's
-      // version, the candidate's, not one of the row's versions: refused before and after, though
-      // not with the same code (not_this_target, then revoked).
+      // deleted (c = 20). A write of the amount with #13's version: `revoked` before the
+      // execution; after it `not_found`, no amount being left with the revoke set aside (01-objects
+      // «The version mark ver», the exception for such a row). With #16's version, the
+      // candidate's, not one of the row's versions: `not_this_target`, then `not_found`.
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 0, stale: null, by: 0 },
@@ -1319,11 +1431,11 @@ describe("a counterexample, as a fixed case", () => {
       expect(pending.seqs).toEqual([[10, 13, 16], 1, 20]);
       expect([pending.revoke, executed.revoke]).toEqual([
         { error: "revoked" },
-        { error: "revoked" },
+        { error: "not_found", reason: "row" },
       ]);
-      expect([pending.candidate.error, executed.candidate.error]).toEqual([
-        "invalid_argument",
-        "revoked",
+      expect([pending.candidate, executed.candidate]).toEqual([
+        { error: "invalid_argument", reason: "not_this_target" },
+        { error: "not_found", reason: "row" },
       ]);
     },
     T,
@@ -1462,14 +1574,14 @@ describe("a counterexample, as a fixed case", () => {
   );
 
   it(
-    "the creating insert deleted, the row revoked whole and left with no cell: the deletion's c a version of it after the execution as before",
+    "the creating insert deleted, the row revoked whole and left with no cell: a write at the deletion's c applied with it pending, not_found once carried out",
     async () => {
       // Seed 1, path 39:2:1:2:4:3:1:3:3. A state entity: #10 inserted (step 0), #13 revoked whole;
       // the stale update fails. Step 0's words deleted (c = 16): no write creates the entity any
       // longer, and the revoke remains. Before the execution, every cell closes at 16, a version of
-      // the entity. After it, the stretch [10, 16) erases them all, and none opens at 16; 16 is still
-      // a version (01-objects «The version mark ver»: a `ver` that was a version before the execution gets
-      // the same answer after it; a touched row's is at least c).
+      // the entity. A write there is taken while the deletion is pending. After the execution no
+      // amount is left with the revoke set aside: `not_found`, or the write would bring back an
+      // entity that was deleted (01-objects «The version mark ver», the exception for such a row).
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 1, stale: 1, by: 0 },
@@ -1486,19 +1598,18 @@ describe("a counterexample, as a fixed case", () => {
       const before = await run(false);
       const after = await run(true);
       expect(before).toEqual({ ops: [{ fields: { amount: "applied" } }] });
-      expect(after).toEqual(before);
+      expect(after).toEqual({ error: "not_found", reason: "entity" });
     },
     T,
   );
 
   it(
-    "the creating insert deleted, items of the row left: a write at its version judged as usual, the deletion pending or carried out",
+    "the creating insert deleted, only the revoke in effect left: a write at its version a candidate with the deletion pending, not_found once carried out",
     async () => {
-      // #10 a lunch, 12 at home (step 0); a whole revoke; the amount v2 from the revoke's version; the
-      // amount corroborated. Step 0's words deleted: no write creates the row any longer, and the
-      // revoke, the update and the corroboration remain. A write at #10's version to the amount is
-      // judged as usual, the deletion pending as carried out (03-deletion «Cancelling a deletion and the grace period»: `not_found`
-      // only where no item remains, or where the row exists without the pending deletions).
+      // #10 a lunch, 12 at home (step 0); a whole revoke; the amount v2 and a corroboration from the
+      // revoke's version. Step 0's words deleted: no value of the amount in effect is left. A write
+      // at #10's version is a candidate while the deletion is pending, and `not_found` once it is
+      // carried out (01-objects «The version mark ver», the exception for such a row).
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 0, stale: null, by: 0 },
@@ -1514,7 +1625,80 @@ describe("a counterexample, as a fixed case", () => {
       const before = await run(false);
       const after = await run(true);
       expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
-      expect(after).toEqual(before);
+      expect(after).toEqual({ error: "not_found", reason: "row" });
+    },
+    T,
+  );
+
+  it(
+    "a state entity whose revoke is in effect only by the deletion: not_found with it pending; once carried out a write is taken, and nothing deleted is read",
+    async () => {
+      // #10 a budget, 12 at home from 11-01; #13 revoked whole; #16 the amount 8642 from 12-05 to
+      // 12-19, which has the entity there again. #16's words deleted (c = 19): the revoke stands
+      // again. Before the execution the entity is gone with the pending deletion; after it, it is a
+      // revoked one, and a write on a state table fills it (01-objects «The version mark ver», "A
+      // row whose revoke is in effect only by the deletion").
+      const text = "8642 from the fifth to the nineteenth";
+      const run = async (carry: boolean) => {
+        await fresh();
+        const a = await history("state", [{ k: "revoke", by: 0 }]);
+        const again = await wr({
+          sv: 1,
+          evidence: [{ kind: "user_message", text }],
+          ops: [
+            {
+              intent: "update",
+              table: a.table,
+              entity: a.id,
+              ver: a.done[1]?.ver,
+              valid_from: "2026-12-05",
+              valid_to: "2026-12-19",
+              set: { amount: "8642" },
+            },
+          ],
+        });
+        expect([a.done.map((d) => d.seq), again.seq]).toEqual([[10, 13], 16]);
+        const d = await deleteSaid(text);
+        expect(d.seq).toBe(19);
+        if (carry) await execute(d.deletion.id);
+        return { a, id: d.deletion.id, answer: await writeWith(a, "v19.0", "amount") };
+      };
+      const before = await run(false);
+      expect(before.answer).toEqual({ error: "not_found", reason: "entity" });
+      expect(before.answer.goneWith).toEqual([before.id]);
+
+      const { a, answer } = await run(true);
+      expect(answer).toEqual({ ops: [{ fields: { amount: "applied" } }] });
+      // The same write, kept, then everything a read, the version tables and the log give.
+      await wr({
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "31 from now on" }],
+        ops: [
+          {
+            intent: "update",
+            table: a.table,
+            entity: a.id,
+            ver: "v19.0",
+            valid_from: "2027-01-01",
+            set: { amount: "31" },
+          },
+        ],
+      });
+      const read = (await query(cur, ctx(READER), {
+        table: a.table,
+        entity: a.id,
+        valid_during: ["2026-01-01", null],
+      })) as Any;
+      expect((read.rows as Any[]).map((r) => r.values)).toEqual([{ amount: "31", place: null }]);
+      const tables = (
+        await rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
+      ).map((r) => r["table_name"] as string);
+      const held: string[] = [JSON.stringify(read)];
+      for (const t of tables)
+        for (const r of await rows(`SELECT to_jsonb(x)::text AS j FROM "${t}" x`))
+          held.push(String(r["j"]));
+      expect(held.some((x) => x.includes("2027-01-01"))).toBe(true);
+      expect(held.filter((x) => /8642|2026-12-05|2026-12-19|nineteenth/.test(x))).toEqual([]);
     },
     T,
   );
@@ -1734,14 +1918,13 @@ describe("a counterexample, as a fixed case", () => {
   );
 
   it(
-    "a revoked row's write with the revoke's version: revoked, the deletion pending or carried out",
+    "a revoked row's write with the revoke's version: revoked with the deletion pending, not_found once carried out",
     async () => {
       // The default seed of the property: a lunch added (#10); revoked (#13); the amount updated
       // (#16); the amount updated with #10's version, refused. #10's words deleted (c 20). A write
-      // with the revoke's version: refused `revoked`, the deletion pending or carried out. The
-      // deletion's own confirmation ends the erased stretch [o, c) and lies outside it, so the
-      // change it recorded is still read after the execution: no whole-unit L there to make the
-      // write a candidate.
+      // with the revoke's version: `revoked` while the deletion is pending; `not_found` once it is
+      // carried out, no amount in effect being left (01-objects «The version mark ver», the
+      // exception for such a row).
       const steps: Step[] = [
         { k: "revoke", by: 0 },
         { k: "update", field: 0, stale: null, by: 0 },
@@ -1757,7 +1940,7 @@ describe("a counterexample, as a fixed case", () => {
         return writeWith(a, "v13.0", "amount");
       };
       expect(await run(false)).toEqual({ error: "revoked" });
-      expect(await run(true)).toEqual({ error: "revoked" });
+      expect(await run(true)).toEqual({ error: "not_found", reason: "row" });
     },
     T,
   );
