@@ -8,7 +8,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { request, resolveCredential } from "@fluxvita/saveslot-cli/testing";
+import { createClient, request, resolveCredential } from "@fluxvita/saveslot-cli/testing";
 import { type CommandIO, serviceCommand, socketFile } from "@fluxvita/saveslot-daemon";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { dispatch } from "./dispatch.ts";
@@ -20,13 +20,13 @@ const home = join(root, "home");
 const quiet: CommandIO = { out: () => {}, err: () => {} };
 let token = "";
 
-async function saveslot(argv: string[], answers?: string[]) {
+async function saveslot(argv: string[], answers?: string[], env: Record<string, string> = {}) {
   let out = "";
   let err = "";
   const asked: string[] = [];
   const code = await dispatch(
     [...argv, "--home", home],
-    { NO_COLOR: "1" },
+    { NO_COLOR: "1", ...env },
     {
       out: (s) => {
         out += s;
@@ -173,6 +173,79 @@ describe("saveslot delete", () => {
     expect(again.out.split("\n")[0]).toBe(
       "This deletion was cancelled already: its receipt again; nothing new was done",
     );
+  });
+
+  it("a write to a row a pending deletion affects: marked when read, the write's result names the deletion on that op, and it cannot be cancelled then", async () => {
+    // `record write` takes a connection's token, not the user session's.
+    const instance = (
+      await createClient({ socketPath: socketFile(home), token }).connections.issue({
+        name: "test · shell",
+      })
+    ).token as string;
+    const kept = await meal("a snack to keep", "2026-11-16");
+    const m = await meal("a snack to change", "2026-11-16");
+    await write({
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "the snack was a pear" }],
+      ops: [
+        { intent: "correct", table: "food.meals", row: m.row, ver: m.ver, set: { dish: "pear" } },
+      ],
+    });
+    const found = JSON.parse(
+      (await saveslot(["source", "find", "the snack was a pear", "--json"])).out,
+    ) as { sources: { id: string }[] };
+    const p = JSON.parse(
+      (
+        await saveslot([
+          "deletion",
+          "preview",
+          "--source",
+          found.sources[0]?.id as string,
+          "--json",
+        ])
+      ).out,
+    ) as { confirm: string };
+    const { deletion } = JSON.parse(
+      (await saveslot(["deletion", "apply", p.confirm, "--yes", "--json"])).out,
+    ) as { deletion: { id: string; expires_at: string } };
+    const shown = await saveslot(["query", "food.meals"]);
+    expect(shown.out.split(`a deletion in its grace period (${deletion.id})`)).toHaveLength(2);
+
+    const rows = (
+      JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
+        rows: { row: string; ver: string }[];
+      }
+    ).rows;
+    const set = (row: string, dish: string) => ({
+      intent: "correct",
+      table: "food.meals",
+      row,
+      ver: rows.find((x) => x.row === row)?.ver,
+      set: { dish },
+    });
+    const w = await saveslot(
+      [
+        "record",
+        "write",
+        "--args",
+        JSON.stringify({
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "an apple, and a plum" }],
+          ops: [set(kept.row, "apple"), set(m.row, "plum")],
+        }),
+      ],
+      undefined,
+      { SAVESLOT_TOKEN: instance },
+    );
+    expect(w.code, w.err).toBe(0);
+    const said = `${w.out}${w.err}`.split("\n").filter((l) => l.includes(deletion.id));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(
+      `op 1: a row written to or named as a premise is affected by a deletion in its grace period (${deletion.id}, due ${deletion.expires_at}): after this write, that deletion can no longer be cancelled`,
+    );
+    const cancel = await saveslot(["deletion", "cancel", deletion.id, "--yes", "--json"]);
+    expect(cancel.code).not.toBe(0);
+    expect(JSON.parse(cancel.out)).toMatchObject({ error: { kind: "ops_after_deletion" } });
   });
 
   it("a write since the preview: apply --yes refused with the new handle (3); that one deletes; again, replayed", async () => {

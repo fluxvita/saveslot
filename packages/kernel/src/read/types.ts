@@ -131,6 +131,8 @@ export interface Marks {
    * «Version table»): a value a removed contribution gave is not given.
    */
   readonly partially_deleted?: true;
+  /** The row is affected by a deletion still in its grace period (04-contract §7). */
+  readonly pending_deletion?: { readonly item: ItemId };
   /**
    * The premises of the values read changed (04-contract §7): at most 10, the latest `since`
    * first; `premise_changed_total` when there are more.

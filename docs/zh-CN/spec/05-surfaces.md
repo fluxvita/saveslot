@@ -161,7 +161,7 @@ MCP 按最差宿主设计（positioning「SaveSlot 管什么，不管什么」�
 | `revoked` | `已撤销（#n）` |
 | `possibly_affected` | 按 `reason`：`correct` → `⚠ 你曾读到的值已被纠正`；`revoke` → `⚠ 你曾读到的值所含的一条记录已被撤销`；`retroactive` → `⚠ 你读取的业务时间上的值后来被追溯修改`；`plan_changed` → `⚠ 你读过的未来安排已变更` |
 | `partially_deleted` | `部分数据已删除` |
-| `pending_deletion` | `有一项可撤回的删除（pi_…）` |
+| `pending_deletion` | `有一项宽限期内的删除（pi_…）` |
 | `dangling_ref` | 按 `state`：`revoked` → `⚠ payee 指向的记录已撤销`；`deleted` → `⚠ payee 指向的记录已删除` |
 | `premise_changed` | `⚠ 前提已变：constraints r_01JF… 的 date（声明时所见 v40.0）在 #60 被变更；涉及本行 title、due、status`。"在 #n 被……"按 `reason`：`correct` → 被纠正；`update` → 被变更；`revoke` → 被撤销；`retroactive` → 被追溯修改；`plan_changed` → 改了之后的安排；`deleted` → 被删除；`schema_switched` 整句换成"…的 date 在 #n 的 schema 切换里被删除（依据的字段已不在当前版本）"。声明没列字段时写"整行"。前提目标所在的表对读方不可见（`hidden: true`）时只写本行自己的部分，仍是完整的一句：`⚠ 前提已变：本行所依据的一条记录（在你看不到的表里）在 #60 被改动；涉及本行 title、due`，目标、字段、所见版本与原因都不写。前提目标所在的表已在 schema 切换里被删除时不算不可见：读方的范围包含那张表（整个 slot，或按表 ID 列出了它）就照完整的一句写，表名与字段用删除之前那一版的（"settings r_01JF… 的 key 在 #n 的 schema 切换里被删除"）；范围不包含它的照上面不可见的那句。一行有多条时逐条一行，超过 10 条写总数 |
 | 派生行的 `input_marks` | `⚠ 本值的输入里有 1 行已标记（pi_…）/ 1 行有争议 / 2 行的前提已变` |
@@ -187,7 +187,7 @@ MCP 按最差宿主设计（positioning「SaveSlot 管什么，不管什么」�
 | `renamed` | 旧名与新名 |
 | `sql_rewritten` | 第几行、原文里的那个表达式、读成的写法（含算出的时刻与所用的时区）；每个改读的表达式各一行，不合并 |
 | `overwrote_corroborated` | 盖掉的是哪一段、它的值、佐证它的源数据 ID |
-| `pending_deletion_on_target` | 这一行有一项可撤回的删除，给出它的事项 ID |
+| `pending_deletion_on_target` | 写到的行或列为前提的行受一项宽限期内的删除影响：给出它的事项 ID 与到期时刻，并写明这次写入之后那项删除不能再撤回。每项删除一行，写出写到受它影响的行、或把这样的行列为前提的各个 op；不同的删除不合并 |
 | `clock_behind_log` | 本机时钟比日志末端晚了多久，记录时刻按日志末端 |
 | `evidence_unreferenced` | 哪一段证据没有被任何 op 引用：它已存为源数据，但不是任何值的来源 |
 | `evidence_not_stored` | 这次请求没有留下任何记录，带的哪几段证据也没有存下 |

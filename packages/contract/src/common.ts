@@ -250,7 +250,11 @@ export type Warning =
       valid: Interval;
       sources: SourceId[];
     }
-  | { code: "pending_deletion_on_target"; op?: number; item: ItemId }
+  /**
+   * The op wrote to a row a deletion still pending affects, or named one as a premise: that
+   * deletion can no longer be cancelled. One for each deletion; `expires_at`: when it is due.
+   */
+  | { code: "pending_deletion_on_target"; op?: number; item: ItemId; expires_at?: Instant }
   | { code: "clock_behind_log"; behind_seconds: number }
   | ({ code: "premise_ver_fallback"; op: number; premise: number; ver: Ver } & FallbackOrigin)
   | { code: "premise_already_changed"; op: number; premise: number; since: Seq }

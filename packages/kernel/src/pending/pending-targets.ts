@@ -20,16 +20,20 @@ import { rawContentOf } from "../store/readable-content.ts";
 export interface PendingBlock {
   readonly deletions: readonly ItemId[];
   readonly expiresAt: Instant;
+  /** When each of `deletions` is due, in their order. */
+  readonly dueAt: readonly Instant[];
 }
 
 /** The rows and entities pending deletions affect, by table ID and row or entity ID. */
 export interface PendingTargets {
+  /** Whether any deletion is pending. */
+  readonly any: boolean;
   on(table: string, row: string): PendingBlock | undefined;
   /** What blocks a switch that rebuilds or drops one of `tables`: those affecting a row of one. */
   onTables(tables: readonly string[]): PendingBlock | undefined;
 }
 
-const NONE: PendingTargets = { on: () => undefined, onTables: () => undefined };
+const NONE: PendingTargets = { any: false, on: () => undefined, onTables: () => undefined };
 const key = (table: string, row: string) => `${table}\u0000${row}`;
 
 /**
@@ -87,6 +91,7 @@ async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
       ? undefined
       : {
           deletions: ds.map((x) => x.id),
+          dueAt: ds.map((x) => x.due as Instant),
           // The latest due (instants compare as text).
           expiresAt: ds
             .map((x) => x.due)
@@ -102,6 +107,7 @@ async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
     ),
   }));
   return {
+    any: true,
     on: (table, row) => blockOf(by.get(key(table, row)) ?? []),
     onTables: (tables) => blockOf(tablesOf.filter((d) => tables.some((t) => d.tables.has(t)))),
   };

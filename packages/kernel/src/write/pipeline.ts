@@ -4027,6 +4027,64 @@ async function writeIn(
       });
     }
   }
+  // Rows pending deletions affect that this operation wrote to, or that a premise it declared names
+  // or is declared on (a write that changed nothing included): a deletion is cancelled no more after any (07-scope-v1 «Cancellations in this version»: `ops_after_deletion`,
+  // `premise`), so the receipt says so (03-deletion «Cancelling a deletion and the grace period»).
+  // What the operation recorded decides: an op with no `write.base` and no declaration takes no
+  // cancellation away. A row once, by the first op on it; a deletion once for an op.
+  // A row this request created is affected by none: not asked for when there is no other.
+  const rowOf = (r: OpReceipt) => ("row" in r.target ? r.target.row : r.target.entity) as string;
+  const declared = req.ops.some((o) => o.premises !== undefined && o.premises.length > 0);
+  if (declared || receipt.ops.some((r, i) => !leftNothing.has(i) && !createdIn.has(rowOf(r))))
+    pendingTargets ??= await readPendingTargets(tx);
+  if (pendingTargets?.any === true) {
+    const written = new Set(
+      (
+        await tx.query<{ row: string }>(
+          "SELECT DISTINCT target_row AS row FROM log_events WHERE op = $1 AND type = 'write.base'",
+          [op],
+        )
+      ).rows.map((x) => x.row),
+    );
+    const premises = declared
+      ? (
+          await tx.query<{ i: unknown; tbl: string; row: string }>(
+            `SELECT op_index AS i, dep_table AS tbl, dep_row AS row, -1 AS j FROM premise_decls
+             WHERE op = $1
+             UNION
+             SELECT op_index, target_table, target_row, decl_index FROM premise_decls
+             WHERE op = $1 ORDER BY i, j`,
+            [op],
+          )
+        ).rows
+      : [];
+    const told = new Set<string>();
+    for (const [i, r] of receipt.ops.entries()) {
+      const id = rowOf(r);
+      const rows = [
+        ...(!leftNothing.has(i) && written.has(id)
+          ? [{ tbl: (req.ops[i] as NormalizedOp).table as string, row: id }]
+          : []),
+        ...premises.filter((x) => Number(x.i) === i),
+      ];
+      const given = new Set<string>();
+      for (const { tbl, row } of rows) {
+        if (told.has(row)) continue;
+        told.add(row);
+        const on = pendingTargets.on(tbl, row);
+        for (const [k, item] of (on?.deletions ?? []).entries()) {
+          if (given.has(item)) continue;
+          given.add(item);
+          warnings.push({
+            code: "pending_deletion_on_target",
+            op: i,
+            item,
+            expires_at: on?.dueAt[k] as Instant,
+          });
+        }
+      }
+    }
+  }
   // Request-level evidence no op cites (an op naming none cites every segment): stored as sources
   // all the same, the source of no value (04-contract §3 «Evidence»).
   // Cited by an op that entered an event: one cited only by ops that left nothing is unreferenced.

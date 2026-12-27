@@ -20,6 +20,7 @@ import type {
   EVENT_DECISIONS,
   EVENT_ITEM_TYPES,
   FieldValue,
+  Instant,
   Intent,
   ItemCreatedReason,
   ItemId,
@@ -451,6 +452,13 @@ export type ReceiptWarning =
   | ({ readonly code: "sv_fallback"; readonly sv: number } & FallbackOrigin)
   /** The entry's time was earlier than the log's end, which was recorded instead. */
   | { readonly code: "clock_behind_log"; readonly behind_seconds: number }
+  /** A pending deletion affects a row written to or named as a premise: it can no longer be cancelled. */
+  | {
+      readonly code: "pending_deletion_on_target";
+      readonly op: number;
+      readonly item: ItemId;
+      readonly expires_at: Instant;
+    }
   /** Request-level evidence segments no op cites: stored as sources, the source of no value. */
   | { readonly code: "evidence_unreferenced"; readonly evidence: readonly number[] }
   /** Writes by external key skipped (`outcome: skipped`), by op index (04-contract-types §7). */
