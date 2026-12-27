@@ -13,7 +13,7 @@ import type {
   ItemId,
 } from "@fluxvita/saveslot-contract-core";
 import { anyPremise, type PremisesOn, premisesOn } from "../delta/index.ts";
-import { actorsNow } from "../pending/index.ts";
+import { actorsNow, type PendingTargets } from "../pending/index.ts";
 import { decodeColumns as decode, type Visibility } from "../request/index.ts";
 import { column, INSTANT_TEXT, physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -61,6 +61,8 @@ export interface RowFacts {
    * record time read (`erasedTargets`): the referencing row is `partially_deleted`.
    */
   readonly erasedTargets?: ReadonlySet<string>;
+  /** The rows and entities pending deletions affect; absent: none asked for. */
+  readonly pendingTargets?: PendingTargets;
 }
 
 /** The changed premises of rows, and their declarers by ID as named now. */

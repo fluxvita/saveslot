@@ -2930,6 +2930,48 @@ describe("a local time a change of time skips or repeats (05 §4.3)", () => {
   });
 });
 
+describe("a write to a row a pending deletion affects (03-deletion «Cancelling a deletion and the grace period»)", () => {
+  const [first, second] = [`pi_${"1".repeat(16)}`, `pi_${"2".repeat(16)}`];
+  const text = (...warnings: R[]) => {
+    const q = sample("write_insert");
+    return renderResult(q.tool, { ...q.result, warnings } as R);
+  };
+
+  it("names each deletion, when it is due, and that it can no longer be cancelled", () => {
+    const code = "pending_deletion_on_target";
+    const got = text(
+      { code, op: 0, item: first, expires_at: "2026-11-11T08:00:00.000Z" },
+      { code, op: 0, item: second, expires_at: "2026-11-11T14:00:00.000Z" },
+    );
+    for (const [id, due] of [
+      [first, "2026-11-11T08:00:00.000Z"],
+      [second, "2026-11-11T14:00:00.000Z"],
+    ])
+      expect(got).toContain(
+        `the row is affected by a deletion in its grace period (${id}, due ${due}): now that the row is written to, that deletion can no longer be cancelled. Tell the user.`,
+      );
+  });
+
+  it("is one line for a deletion several ops met, naming them", () => {
+    const w = {
+      code: "pending_deletion_on_target",
+      item: first,
+      expires_at: "2026-11-11T08:00:00.000Z",
+    };
+    const lines = text({ ...w, op: 1 }, { ...w, op: 4 })
+      .split("\n")
+      .filter((l) => l.includes(first));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("2 times, ops: 1, 4");
+  });
+
+  it("is said without the instant when the receipt has none", () => {
+    expect(text({ code: "pending_deletion_on_target", item: first })).toContain(
+      `(${first}): now that the row is written to`,
+    );
+  });
+});
+
 describe("a renamed warning (05 §4.3)", () => {
   it("names the former name and the one now, a field's with its table", () => {
     const q = sample("query");

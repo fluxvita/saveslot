@@ -80,7 +80,9 @@ const VISITS = {
 const RECORDED = {
   "insert one event row": 20,
   "insert one state entity": 21,
-  "update one state entity": 45,
+  // One of them: the pending deletions, for the warning that one can no longer be cancelled. A write
+  // that only creates rows does not ask.
+  "update one state entity": 46,
   "insert one event row, with a derived table": 39,
   "insert one event row, with a premise": 32,
 };

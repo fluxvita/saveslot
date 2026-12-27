@@ -402,7 +402,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
   }
   if (k["partially_deleted"] === true) inline.push(t`partly deleted`);
   if (isObj(k["pending_deletion"])) {
-    inline.push(t`a deletion that can still be undone (${idOf(k["pending_deletion"]["item"])})`);
+    inline.push(t`a deletion in its grace period (${idOf(k["pending_deletion"]["item"])})`);
   }
   for (const r of arr(k["dangling_ref"])) {
     const x = obj(r);
@@ -636,7 +636,8 @@ const warningsFor = (unit: Unit) =>
       t`no item_ver was given: the latest you had, read or written, was used`,
     renamed: () => t`a former name was used`,
     overwrote_corroborated: () => t`a value corroborated by other evidence was overwritten`,
-    pending_deletion_on_target: () => t`the row has a deletion that can still be undone`,
+    pending_deletion_on_target: () =>
+      t`a row written to is affected by a deletion in its grace period: that deletion can no longer be cancelled`,
     clock_behind_log: () =>
       t`this machine's clock is behind the log's end; the time recorded is the log's end`,
     evidence_unreferenced: () =>
@@ -711,6 +712,11 @@ function warningDetail(w: R, unit: Unit = OP): Part[] | undefined {
   // A table's or a field's former name (05 §4.3: `duration 已改名为 minutes`); a field's with its
   // table when the warning names one. Restricted SQL gives a field's without a table where the
   // statement reads one, so the text does not say which of the two it is.
+  if (c === "pending_deletion_on_target") {
+    if (w["item"] === undefined) return undefined;
+    const due = w["expires_at"] !== undefined ? t`, due ${timeOf(w["expires_at"])}` : [];
+    return t`the row is affected by a deletion in its grace period (${idOf(w["item"])}${due}): now that the row is written to, that deletion can no longer be cancelled. Tell the user.`;
+  }
   if (c === "renamed") {
     // A fact only, beside names that may be untrusted (05 §4.3); without both names, the code's
     // own sentence.
@@ -861,7 +867,8 @@ function remindersOf(r: R, now: Date, unit: Unit = OP): Line[] {
   for (const w of arr(r["warnings"]).map(obj)) {
     // A renamed warning is about one name: each name its own (two renames are not one note). A
     // rewritten expression is about one expression, and a local time a change of time moved or
-    // chose is about one value: each its own line.
+    // chose is about one value: each its own line. A pending deletion too, with every op that
+    // wrote to a row it affects.
     const about =
       w["code"] === "renamed"
         ? [w["table"] ?? null, w["from"] ?? null, w["to"] ?? null]
@@ -869,8 +876,10 @@ function remindersOf(r: R, now: Date, unit: Unit = OP): Line[] {
           ? [w["line"] ?? null, w["from"] ?? null, w["to"] ?? null]
           : w["code"] === "local_time_shifted" || w["code"] === "local_time_ambiguous"
             ? [w["field"] ?? w["param"] ?? null, w["from"] ?? null, w["to"] ?? null]
-            : // An Artifact's warning is about one place in its Spec (05 §6): each its own line.
-              (w["field"] ?? w["path"] ?? null);
+            : w["code"] === "pending_deletion_on_target"
+              ? (w["item"] ?? null)
+              : // An Artifact's warning is about one place in its Spec (05 §6): each its own line.
+                (w["field"] ?? w["path"] ?? null);
     const k = JSON.stringify([String(w["code"]), about]);
     groups.set(k, [...(groups.get(k) ?? []), w]);
   }

@@ -2410,7 +2410,7 @@ type Warning =
   | { code: "multi_segment_unmapped"; op: number; fields: FieldName[] }                              // multi-segment evidence came without a field mapping
   | { code: "evidence_unreferenced"; evidence: number[] }                                             // a request-level evidence segment is not referenced by any op: when the request produced events, the new segment is still stored as source data (a source_ref segment adds nothing), but it is not the provenance of any value
   | { code: "overwrote_corroborated"; op: number; field: FieldName; valid: Interval; sources: SourceId[] }
-  | { code: "pending_deletion_on_target"; op?: number; item: ItemId }                                // the target has a deletion that can be canceled
+  | { code: "pending_deletion_on_target"; op?: number; item: ItemId; expires_at?: Instant }          // the op wrote to a row a deletion still pending affects: that deletion can no longer be cancelled; one for each deletion, expires_at when it is due
   | { code: "clock_behind_log"; behind_seconds: number }                                             // the entry instant is earlier than the recorded time at the end of the log
   | ({ code: "premise_ver_fallback"; op: number; premise: number; ver: Ver } & FallbackOrigin)   // the premise carried no ver; the one read most recently was used; premise = the index into premises
   | { code: "premise_already_changed"; op: number; premise: number; since: Seq }                     // the premise had already changed at the time of the declaration: this row carries premise_changed as soon as it is written

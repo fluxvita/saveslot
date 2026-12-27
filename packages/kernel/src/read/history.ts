@@ -31,6 +31,7 @@ import {
   type ReadId,
   type ReadRow,
 } from "../audit/index.ts";
+import { readPendingTargets } from "../pending/index.ts";
 import { chooseHolder } from "../pending/key-holder.ts";
 import {
   fold,
@@ -65,7 +66,7 @@ import { bizPoint, kindOf, recordMoment, type TableKind, taskOf } from "./params
 
 export { taskOf };
 
-import { cmpText, correctedWithin, type KeySpec, rangeOf } from "./rows.ts";
+import { cmpText, correctedWithin, type KeySpec, pendingDeletionMark, rangeOf } from "./rows.ts";
 import {
   correctSpansOf,
   decode,
@@ -779,6 +780,8 @@ export async function asOfInTx(
   if (erased) partial = true;
   if (recorded !== undefined && !erased) {
     const cells = await cellsAsOf(tx, src, target.id, point.seq);
+    // Of the row as it is now, whatever the moment read, as `query` marks it.
+    const pendingDeletion = pendingDeletionMark(await readPendingTargets(tx), src.id, target.id);
     const ver = `h${recorded.op}.${restore}`;
     // Ref values naming a target revoked then (`dangling_ref`), in tables the caller can see.
     const gone = (values: Readonly<Record<string, unknown>>[]) =>
@@ -912,6 +915,7 @@ export async function asOfInTx(
               ...(s.withheld.length > 0 || fromWithheld || toWithheld || refErased(s.values)
                 ? { partially_deleted: true as const }
                 : {}),
+              ...(pendingDeletion !== undefined ? { pending_deletion: pendingDeletion } : {}),
             };
             return Object.keys(m).length > 0 ? { marks: m } : {};
           })(),
@@ -937,6 +941,7 @@ export async function asOfInTx(
         ...(withheld || erasedRef ? { partially_deleted: true as const } : {}),
         // The revoke's own operation, not when its cell was last cut.
         ...(revoke !== undefined ? { revoked: { seq: Number(revoke.src_op) as never } } : {}),
+        ...(pendingDeletion !== undefined ? { pending_deletion: pendingDeletion } : {}),
       };
       sources.push({ values });
       keys.push([target.id]);

@@ -8,6 +8,7 @@
 import type { Instant, JsonValue, TableId } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadRow, ReadValid } from "../audit/index.ts";
+import { readPendingTargets } from "../pending/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { changersOf } from "./changed-by.ts";
@@ -99,6 +100,8 @@ async function factsOf(
     // Targets in tables the caller can see only: a target out of range says nothing of itself.
     revokedTargets: await revokedTargets(tx, plan.table, plan.named.slot.tables, selected, asOf),
     erasedTargets: await erasedTargets(tx, plan.table, plan.named.slot.tables, selected, asOf),
+    // Of the row as it is now, whatever the record time read: what can be done with it is now.
+    ...(ids.length > 0 ? { pendingTargets: await readPendingTargets(tx) } : {}),
   };
 }
 

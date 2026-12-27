@@ -74,7 +74,12 @@ const WARNINGS: Record<Warning["code"], Warning> = {
     valid: { valid_from: "2026-11-02", valid_to: null },
     sources: [ID("s")],
   } as Warning,
-  pending_deletion_on_target: { code: "pending_deletion_on_target", item: ID("pi") } as Warning,
+  pending_deletion_on_target: {
+    code: "pending_deletion_on_target",
+    op: 1,
+    item: ID("pi"),
+    expires_at: "2026-11-11T08:00:00.000Z",
+  } as Warning,
   clock_behind_log: { code: "clock_behind_log", behind_seconds: 600 } as Warning,
   premise_ver_fallback: {
     code: "premise_ver_fallback",
@@ -159,6 +164,18 @@ describe("warnings and notices (06 §6.1)", () => {
       expect(l).not.toMatch(/\w+=/);
       expect(l).not.toContain("undefined");
     }
+  });
+
+  it("a row written to that a pending deletion affects: which op, which deletion, when due, and that it can no longer be cancelled", () => {
+    const text = (w: Warning) => render(warningsAndNotices({ warnings: [w] }), plain);
+    const w = WARNINGS.pending_deletion_on_target;
+    expect(text(w)).toBe(
+      `${TEXTS.warning}: op 1: the row is affected by a deletion in its grace period (${ID("pi")}, due 2026-11-11T08:00:00.000Z): now that the row is written to, that deletion can no longer be cancelled; saveslot deletion status ${ID("pi")}`,
+    );
+    // From a service that does not give the instant.
+    expect(text({ code: w.code, item: ID("pi") } as Warning)).toContain(
+      `(${ID("pi")}): now that the row is written to`,
+    );
   });
 
   it("a local time a change of time moved or chose: where, as written, as taken", () => {

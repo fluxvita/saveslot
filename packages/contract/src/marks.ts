@@ -72,7 +72,7 @@ export interface Marks {
   possibly_affected?: { reason: AffectedReason };
   /** Part of the data at that time has been deleted (as-of reads). */
   partially_deleted?: true;
-  /** The row has a deletion that can still be cancelled. */
+  /** The row, as it is now, is affected by a deletion still in its grace period: the one due last. */
   pending_deletion?: { item: ItemId };
   /** A `ref` field points at a revoked or privacy-deleted row / entity. */
   dangling_ref?: Array<{ field: FieldName; state: "revoked" | "deleted" }>;

@@ -464,7 +464,9 @@ describe("the version table when a deletion is carried out (version-table-after-
           x.marks,
         ]);
       const d = await deleteSaid("it was at home");
-      expect(await marks()).toEqual([["35", { corrected: true }]]);
+      expect(await marks()).toEqual([
+        ["35", { corrected: true, pending_deletion: { item: d.deletion.id } }],
+      ]);
       await execute(d.deletion.id);
       expect(await stretches()).toEqual([{ row, o: second.seq, c: d.seq }]);
       expect(await marks()).toEqual([["35", undefined]]);

@@ -24,6 +24,7 @@ import {
   isInstant,
   type PremiseReason,
 } from "@fluxvita/saveslot-contract-core";
+import type { PendingTargets } from "../pending/index.ts";
 import {
   compare,
   get,
@@ -215,6 +216,20 @@ export function correctedWithin(
   );
 }
 
+/**
+ * The mark of a row pending deletions affect (04-contract §7 `pending_deletion`): the one due
+ * last, until which nothing is decided on the row and no write to it undone.
+ */
+export function pendingDeletionMark(
+  targets: PendingTargets | undefined,
+  table: string,
+  row: string,
+): { item: ItemId } | undefined {
+  const on = targets?.on(table, row);
+  const last = on?.deletions[on.dueAt.lastIndexOf(on.expiresAt)];
+  return last === undefined ? undefined : { item: last };
+}
+
 function marksOf(plan: QueryPlan, r: SelectedRow, facts: RowFacts): WorkMarks | undefined {
   const t = plan.table;
   const name = new Map(t.fields.map((f) => [f.id as string, f.name]));
@@ -227,7 +242,10 @@ function marksOf(plan: QueryPlan, r: SelectedRow, facts: RowFacts): WorkMarks | 
     revoked?: { seq: never };
     dangling_ref?: { field: string; state: "revoked" }[];
     partially_deleted?: true;
+    pending_deletion?: { item: ItemId };
   } = {};
+  const pending = pendingDeletionMark(facts.pendingTargets, t.id, r.id);
+  if (pending !== undefined) out.pending_deletion = pending;
   // Read by record time: a field read whose value then a removed contribution gave (03-deletion
   // «Version table»: the place marked).
   if (r.withheld?.some((f) => !plan.fieldsGiven || read.has(f)) === true) {
@@ -333,6 +351,8 @@ function unionMarks(a: WorkMarks | undefined, b: WorkMarks | undefined): WorkMar
     ...(a.partially_deleted === true || b.partially_deleted === true
       ? { partially_deleted: true as const }
       : {}),
+    // The row's, not a segment's: the same on both.
+    ...(a.pending_deletion !== undefined ? { pending_deletion: a.pending_deletion } : {}),
   };
 }
 

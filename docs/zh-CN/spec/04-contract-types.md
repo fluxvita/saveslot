@@ -2413,7 +2413,7 @@ type Warning =
   | { code: "multi_segment_unmapped"; op: number; fields: FieldName[] }                              // 多段证据没给字段映射
   | { code: "evidence_unreferenced"; evidence: number[] }                                             // 请求级证据段没被任何 op 引用：请求产生了事件时新段照存为源数据（source_ref 段不新增），但不是任何值的来源
   | { code: "overwrote_corroborated"; op: number; field: FieldName; valid: Interval; sources: SourceId[] }
-  | { code: "pending_deletion_on_target"; op?: number; item: ItemId }                                // 目标有一项可撤回的删除
+  | { code: "pending_deletion_on_target"; op?: number; item: ItemId; expires_at?: Instant }          // 这个 op 写到了受一项待执行的删除影响的行：那项删除不能再撤回；每项删除一条，expires_at 是它的到期时刻
   | { code: "clock_behind_log"; behind_seconds: number }                                             // 入口时刻早于日志末端的记录时刻
   | ({ code: "premise_ver_fallback"; op: number; premise: number; ver: Ver } & FallbackOrigin)   // 前提没带 ver，用了最近一次读到的；premise = premises 的下标
   | { code: "premise_already_changed"; op: number; premise: number; since: Seq }                     // 声明时前提已经变了：这一行一写下就带 premise_changed

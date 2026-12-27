@@ -158,7 +158,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
   }
   if (k["partially_deleted"] === true) inline.push(t`partly deleted`);
   if (isObj(k["pending_deletion"])) {
-    inline.push(t`a deletion that can still be undone (${idOf(k["pending_deletion"]["item"])})`);
+    inline.push(t`a deletion in its grace period (${idOf(k["pending_deletion"]["item"])})`);
   }
   for (const r of arr(k["dangling_ref"])) {
     const x = obj(r);
