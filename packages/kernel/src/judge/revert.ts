@@ -448,6 +448,10 @@ function writeBackDeps(
     ...zai.filter((y) => y.target === t).flatMap((y) => kept(y).map(refOf)),
     // A shadow in K: the interval it gives the domain rests on what cuts it (09 §3.5).
     ...(k ?? []).flatMap((c) => [refOf(c), ...(c.shadow === true ? c.deps : [])]),
+    // One cut where it only repeated the value beside: who states that day.
+    ...(k ?? []).flatMap((c) =>
+      (c.cuts ?? []).filter((x) => bounds(valid, x.at)).flatMap((x) => x.by),
+    ),
     ...writeBackEnds(state, t, valid, posAt, writeBackGiversOnly).map(refOf),
   ]);
 }

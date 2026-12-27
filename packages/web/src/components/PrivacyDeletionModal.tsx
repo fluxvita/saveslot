@@ -3,7 +3,7 @@
 // Never sends `limit` or `cursor` on `POST /web/deletions/preview` (this version does not page
 // previews; rendered rows are capped client-side instead).
 // Shows full `deletion_preview` impact in plain language (sources, affected rows, Artifacts,
-// `now_removes_others`, `now_effective`, `now_awaiting`, `group_keys_cleared`, live 1-second
+// `now_removes_others`, `now_overridden`, `now_effective`, `now_awaiting`, `group_keys_cleared`, live 1-second
 // informational countdown from `grace_until`), confirms via `POST /web/deletions`, guards against
 // accidental double-click after `409 preview_outdated` (and handles `preview_refused` and `501`
 // unsupported deletions), and keeps grace-period cancellation authoritative on the server.
@@ -30,7 +30,7 @@ import {
   type PreviewRefusedInfo,
   runPrivacyDeletionPreviewLoad,
 } from "../pending-helpers.ts";
-import { formatTargetLabel } from "../record-format.ts";
+import { formatRecordValue, formatTargetLabel } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
@@ -89,6 +89,7 @@ export function PrivacyDeletionPreviewBody({
 
   const removesOthers = preview.now_removes_others ?? [];
   const removesOthersTotal = preview.now_removes_others_total ?? removesOthers.length;
+  const overridden = preview.now_overridden ?? [];
   const nowEffective = preview.now_effective ?? [];
   const nowEffectiveTotal = preview.now_effective_total;
   const nowAwaiting = preview.now_awaiting ?? [];
@@ -180,6 +181,47 @@ export function PrivacyDeletionPreviewBody({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {overridden.length > 0 && (
+        <section className="wv-impact-warn-card" aria-label={s.privacyDeleteOverriddenHeading}>
+          <div className="wv-section-head">
+            <h3>{s.privacyDeleteOverriddenHeading}</h3>
+            <span className="wv-section-count num">{overridden.length}</span>
+          </div>
+          <p className="wv-hint-text">{s.privacyDeleteOverriddenNote}</p>
+          <div className="wv-produced-list">
+            {overridden.map((entry) => (
+              <div
+                key={`${entry.seq}-${entry.field}-${formatTargetLabel(entry.target, locale)}-${entry.valid?.valid_from ?? "open"}`}
+                className="wv-rev-item"
+              >
+                <div className="wv-rev-top">
+                  <span className="wv-mono-text num">
+                    {entry.target.table} · {formatTargetLabel(entry.target, locale)}
+                  </span>
+                  <span className="wv-mark-chip is-warn num">#{entry.seq}</span>
+                </div>
+                <div className="wv-rev-meta num">
+                  {`${entry.field}: ${formatRecordValue(entry.before, locale)} → ${formatRecordValue(entry.after, locale)}`}
+                </div>
+                {entry.valid !== undefined && (
+                  <div className="wv-rev-meta num">
+                    {s.rowSegmentHeading(
+                      entry.valid.valid_from ?? "—",
+                      entry.valid.valid_to === null
+                        ? s.spansOngoing
+                        : (entry.valid.valid_to_inclusive ?? entry.valid.valid_to),
+                    )}
+                  </div>
+                )}
+                <div className="wv-rev-meta">
+                  {s.privacyDeleteOverriddenBy(s.pendingDecisionLabels[entry.decision])}
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 

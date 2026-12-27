@@ -1598,6 +1598,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
               preview.now_removes_others_total ?? preview.now_removes_others.length,
           }
         : {}),
+      ...(preview.now_overridden !== undefined ? { now_overridden: preview.now_overridden } : {}),
       ...(preview.group_keys_cleared !== undefined
         ? { group_keys_cleared: preview.group_keys_cleared }
         : {}),

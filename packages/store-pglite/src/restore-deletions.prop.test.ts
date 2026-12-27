@@ -939,6 +939,35 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
+  // An earlier cancellation is worked out again on the log as it stood then: the write's words are
+  // read from the block a deletion pending now lists, which the row's own reading leaves out.
+  it.runIf(!isState).each([false, true])(
+    "a cancellation looked back at, a write's block listed by a deletion pending now (fixed sample, register without source IDs: %s)",
+    async (withoutSourceIds) => {
+      const write = (op: number, seen: number, fields: object, more: object = {}) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen,
+        fields,
+        ...more,
+      });
+      await checkSample(
+        [
+          write(10, 0, { f2: { value: "1", sources: ["S6"] } }, { acknowledge: ["overwrite"] }),
+          write(20, 0, { f2: { value: "9", sources: ["S5"], explicit: false } }),
+          write(30, 20, { f2: { value: "3", sources: ["S1"], explicit: false } }),
+        ] as unknown as Op[],
+        [{ after: 4, pick: 0, kind: "take", flag: 0, focus: false }],
+        [0, 227839668, 1364159760],
+        0,
+        0,
+        false,
+        withoutSourceIds,
+      );
+    },
+  );
+
   it("a restore that makes up the deletions agrees with the reference evaluator, on the restored log and in the live order, and replays the same", async () => {
     await fc.assert(
       fc.asyncProperty(

@@ -31,7 +31,6 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { ROW_AS_READ_DIFFERS } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cancelDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -1448,8 +1447,10 @@ describe("the shapes this version refuses, before anything is appended", () => {
     "an awaiting item a deletion opened, in its grace period, with the source table holding the entity otherwise: a write on it is refused, the entity read on the replay held to that table",
     async () => {
       const { entity, span } = await budgetAwaiting();
-      // The entity is read on the pending deletion's replay; a store gone wrong holds one of its
-      // items otherwise.
+      // The reading as given refuses this entity (an item the deletion opened), so it is read on
+      // the pending deletion's replay; the store holds one of its items otherwise, as one an earlier
+      // version wrote can: the row waits for the deletion (03-deletion «Cancelling a deletion and
+      // the grace period»).
       await s.store.write((tx) =>
         tx.query(
           `UPDATE base_sources SET status = 'candidate' WHERE ctid = (
@@ -1464,9 +1465,9 @@ describe("the shapes this version refuses, before anything is appended", () => {
         w([{ ...span("2026-12-05", "2026-12-10", "1"), ver: row?.ver }], "one in december"),
       );
       expect({ code: e?.code, reason: e?.detail?.reason, message: e?.message }).toEqual({
-        code: "internal",
-        reason: "not_implemented",
-        message: ROW_AS_READ_DIFFERS,
+        code: "invalid_argument",
+        reason: "pending_deletion_target",
+        message: expect.stringContaining("still in its grace period"),
       });
       expect(await tail()).toBe(at);
     },

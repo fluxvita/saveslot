@@ -248,6 +248,11 @@ export interface DeletionPreview {
    */
   readonly now_removes_others?: readonly NowRemovesOthers[];
   readonly now_removes_others_total?: number;
+  /**
+   * Values that stand and that a choice a person made in a conflict covers only after the deletion
+   * (04-contract-types `DeletionPreviewResult.now_overridden`). All of them; absent when none.
+   */
+  readonly now_overridden?: readonly NowOverriddenOut[];
   readonly not_deleted: readonly NotDeleted[];
   /** Local mode: the erasure falls to the next start when the service is not running at expiry. */
   readonly local_deferred?: true;
@@ -260,6 +265,18 @@ export interface NowRemovesOthers {
   readonly item?: string;
   readonly decision?: string;
   readonly writers: readonly unknown[];
+}
+
+/** One entry of `now_overridden`: a stretch of one field, its value now and the one it gets. */
+export interface NowOverriddenOut {
+  readonly by: Seq;
+  readonly decision: "take_candidate" | "take_previous";
+  readonly seq: Seq;
+  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly field: string;
+  readonly valid?: ReturnType<typeof intervalOut>;
+  readonly before: unknown;
+  readonly after: unknown;
 }
 
 export interface PreviewOutcome {
@@ -345,6 +362,7 @@ function previewOf(
   const nowAwaiting: (NowAwaiting & { readonly opened: string })[] = [];
   const superseded: SupersededItem[] = [];
   const removesOthers: NowRemovesOthers[] = [];
+  const overridden: NowOverriddenOut[] = [];
   plan.rows.forEach((r, n) => {
     const out = items[n];
     if (out === undefined) return;
@@ -418,6 +436,15 @@ function previewOf(
     for (const id of out.superseded) {
       superseded.push({ item: id, type: r.items.get(id)?.type ?? "conflict", reason: "deleted" });
     }
+    for (const { field, valid, ...x } of r.overridden) {
+      const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
+      overridden.push({
+        ...x,
+        target,
+        field: nameOf.get(field) ?? field,
+        ...(r.isState ? { valid: intervalOut(valid, byDate) } : {}),
+      });
+    }
     for (const x of r.removesOthersNow) {
       const ids = [...new Set(x.ops.flatMap((o) => writers.byOp.get(o) ?? []))].sort();
       removesOthers.push({
@@ -463,6 +490,7 @@ function previewOf(
           now_removes_others_total: removesOthers.length,
         }
       : {}),
+    ...(overridden.length > 0 ? { now_overridden: overridden } : {}),
     not_deleted: notDeleted,
   };
 }

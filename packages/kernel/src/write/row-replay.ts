@@ -146,7 +146,6 @@ export async function rowRecords(
       new Set(),
       inputs.keptEffective,
       undefined,
-      undefined,
       others,
     );
     return { records: replay.records, own, items: events };

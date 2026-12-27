@@ -387,7 +387,7 @@ const RECEIPTS: ReadonlySet<ResultKind> = new Set(["write", "resolve", "schema_d
  * says (04-contract-types `DeleteResult.omitted`: `derived` for the derived values, `lists` for
  * the others). Each keeps its count in the `_total` the contract gives it; `warnings` has none. Not `now_awaiting`: its
  * entries carry the items the deletion generated, which a receipt always gives. Nor
- * `group_keys_cleared`, `affected_artifacts` and `not_deleted`: the contract gives them no limit
+ * `now_overridden`, `group_keys_cleared`, `affected_artifacts` and `not_deleted`: the contract gives them no limit
  * and no total, so a receipt keeps them whole and never names fewer than there are.
  */
 const DELETE_LISTS = [

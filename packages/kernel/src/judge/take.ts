@@ -119,7 +119,11 @@ export function judgeTakeCandidate(
     const same = state.piecesIn(valid).every((s) => state.token(f, s, cur) === v);
     if (same) continue;
     const giving = k.filter(
-      (x) => x.target === f && x.content.kind === "value" && sameValue(x.content.value, value),
+      (x) =>
+        x.target === f &&
+        x.content.kind === "value" &&
+        sameValue(x.content.value, value) &&
+        !isNothing(x.valid),
     );
     const carried = uniqueRefs(giving.map(refOf));
     // A shadow carried: the interval it gives rests on what cuts it, as a take_previous's
@@ -193,8 +197,12 @@ function cutsOf(
     ...state.items.filter((x) => refs.has(refKey(x))),
     ...k.filter((x) => x.shadow === true && refs.has(refKey(x))),
   ];
-  return part
-    .flatMap((v) => [v.from, v.to])
+  const ends = part.flatMap((v) => [v.from, v.to]);
+  // Where it only repeated the value beside: who states that day (`kOf` of the replay).
+  const repeated = carried.flatMap((x) =>
+    (x.cuts ?? []).filter((c) => ends.includes(c.at)).flatMap((c) => c.by),
+  );
+  const cuts = ends
     .filter((p) => p !== null && !own.some((x) => bounds(x.valid, p)))
     .flatMap((p) =>
       state.items.filter(
@@ -206,6 +214,7 @@ function cutsOf(
       ),
     )
     .map(refOf);
+  return [...repeated, ...cuts];
 }
 
 /**
