@@ -53,6 +53,13 @@ const BUDGET = {
     { name: "note", type: "text", description: "a note" },
   ],
 };
+/** BUDGET with no required field: any field with a value makes the entity exist. */
+const LOOSE = {
+  ...BUDGET,
+  name: "loose",
+  description: "notes over time, none required",
+  fields: BUDGET.fields.map(({ required: _, ...f }: Record<string, unknown>) => f),
+};
 /** BUDGET with its two fields one field group (a conflict unit of both). */
 const PLANS = {
   ...BUDGET,
@@ -187,7 +194,7 @@ beforeEach(async () => {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [LUNCH, BUDGET, PEOPLE, MEALS, PLANS, MEMOS, SNACKS],
+      tables: [LUNCH, BUDGET, LOOSE, PEOPLE, MEALS, PLANS, MEMOS, SNACKS],
     },
   });
 }, T);
@@ -399,6 +406,490 @@ describe("history as_of: what a removed contribution gave is not given, the row 
     },
     T,
   );
+});
+
+describe("a stretch with no value a cancellation recorded: its ends go with existence too", () => {
+  // The cancellation records the note's stretch with no value again; its start is where the row
+  // starts, which only the first write states, and that write is deleted afterwards.
+  for (const kept of [false, true])
+    it(
+      `as_of and changes do not give the day only the removed write states${kept ? ", a later value kept" : ""}`,
+      async () => {
+        const DAY = "2026-11-03";
+        const a = await w("DELETED-WORDS: budget is 5000 from november 3", [
+          { intent: "insert", table: "budget", valid_from: DAY, set: { amount: "5000" } },
+        ]);
+        const entity = a.ops[0].target.entity as string;
+        let ver = a.ops[0].ver;
+        if (kept) {
+          const k = await w("3000 for five days", [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              ver,
+              valid_from: "2026-11-20",
+              valid_to: "2026-11-25",
+              set: { amount: "3000" },
+            },
+          ]);
+          ver = k.ops[0].ver;
+        }
+        await w("NOTE-WORDS: a note for five days", [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: "2026-11-10",
+            valid_to: "2026-11-15",
+            set: { note: "n" },
+          },
+        ]);
+        const first = await deleteSource("NOTE-WORDS");
+        const id = first.deletion.id;
+        const c: Any = await cancelPending(s.store, anchor, ctx() as never, {
+          id,
+          request: { content: JSON.stringify({ id, decision: "cancel" }) },
+        });
+        const op = Number(String(c.item_ver).split(".")[1]);
+        // Nothing of the first write deleted yet: the day is given.
+        expect((await asOf("budget", { entity }, op)).rows[0].valid_from).toBe(DAY);
+        await deleteSource("DELETED-WORDS");
+        const r = await asOf("budget", { entity }, op);
+        expect(text(r.rows)).not.toContain(DAY);
+        expect(text((await changesSince("budget", 0)).changes)).not.toContain(DAY);
+        // What kept content states is still given.
+        expect(r.rows.map((x: Any) => [x.valid_from, x.valid_to, x.values.note])).toContainEqual([
+          "2026-11-10",
+          "2026-11-15",
+          "n",
+        ]);
+      },
+      T,
+    );
+});
+
+describe("an item's stretches: a cut only removed content states goes with its day", () => {
+  it(
+    "the merge base's: the removed write's stretch and its neighbours are one, marked",
+    async () => {
+      const a = await w("budget is 5000 from november 1", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-01", set: { amount: "5000" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const set = (words: string, ver: string, amount: string, from: string, to: string) =>
+        w(words, [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            ver,
+            valid_from: from,
+            valid_to: to,
+            set: { amount },
+            acknowledge: ["overwrite"],
+          },
+        ]);
+      const x = await set("DELETED-WORDS", a.ops[0].ver, "4000", "2026-11-10", "2026-11-20");
+      const base = x.ops[0].ver as string;
+      await set("one for the month", base, "1", "2026-11-05", "2026-11-28");
+      const c = await set("two for the month", base, "2", "2026-11-05", "2026-11-28");
+      const id = c.ops[0].fields.amount[0].item as string;
+      const previous = async () =>
+        ((await pending(s.store, ctx(), { id } as never)) as Any).previous as Any;
+      const spans = (p: Any) => p.spans.map((y: Any) => [y.valid_from, y.valid_to, y.values]);
+      const whole = [
+        ["2026-11-05", "2026-11-10", { amount: "5000" }],
+        ["2026-11-10", "2026-11-20", { amount: "4000" }],
+        ["2026-11-20", "2026-11-28", { amount: "5000" }],
+      ];
+      expect(spans(await previous())).toEqual(whole);
+      const del = await deleteSource("DELETED-WORDS");
+      const p = await previous();
+      expect(spans(p)).toEqual([["2026-11-05", "2026-11-28", {}]]);
+      expect(p).toMatchObject({ exists: true, partially_deleted: true });
+      await cancelPending(s.store, anchor, ctx() as never, {
+        id: del.deletion.id,
+        request: { content: JSON.stringify({ id: del.deletion.id, decision: "cancel" }) },
+      });
+      expect(spans(await previous())).toEqual(whole);
+    },
+    T,
+  );
+});
+
+describe.each(["budget", "loose"])(
+  "%s: several deletions on a row, only some carried out: what the pending one removed is not given",
+  (table) => {
+    // Carrying a deletion out records the row's cells again, those a write still pending deletion
+    // gave as well, and the stretches with no value next to them, all at that deletion's place.
+    const NOTE = { from: "2026-11-20", to: "2026-11-25" };
+    const VALUE = "PENDING-VALUE";
+    /** What the write whose deletion is carried out did, apart from the note's days. */
+    const OTHER: Record<string, Record<string, unknown>> = {
+      "a write of the other field": { intent: "update", set: { amount: "9" } },
+      "a write of the same field": { intent: "update", set: { note: "o" } },
+      "a write of both fields": { intent: "update", set: { amount: "9", note: "o" } },
+      "a revoke": { intent: "revoke" },
+    };
+    /** Where it lies: apart from the note's stretch, before or after it, or over it. */
+    const AT: Record<string, readonly [string, string]> = {
+      "before it": ["2026-11-12", "2026-11-16"],
+      "after it": ["2026-11-27", "2026-11-29"],
+      "over it": ["2026-11-18", "2026-11-28"],
+    };
+    for (const [what, op] of Object.entries(OTHER))
+      for (const [where, [valid_from, valid_to]] of Object.entries(AT))
+        for (const noteLast of [true, false])
+          for (const noteFirst of [false, true]) {
+            // A note is not written where the row is revoked.
+            if (what === "a revoke" && where === "over it" && noteLast) continue;
+            it(
+              `${what} ${where}, the note written ${noteLast ? "last" : "first"} and deleted ${noteFirst ? "first" : "last"}`,
+              async () => {
+                const a = await w("budget is 5000 from november 1", [
+                  {
+                    intent: "insert",
+                    table,
+                    valid_from: "2026-11-01",
+                    set: { amount: "5000" },
+                  },
+                ]);
+                const entity = a.ops[0].target.entity as string;
+                let ver = a.ops[0].ver;
+                const other = async () => {
+                  const r = await w("OTHER-WORDS", [
+                    { ...op, table, entity, ver, valid_from, valid_to },
+                  ]);
+                  ver = r.ops[0].ver ?? ver;
+                };
+                const note = async () => {
+                  const r = await w("PENDING-WORDS", [
+                    {
+                      intent: "update",
+                      table,
+                      entity,
+                      ver,
+                      valid_from: NOTE.from,
+                      valid_to: NOTE.to,
+                      set: { note: VALUE },
+                    },
+                  ]);
+                  ver = r.ops[0].ver ?? ver;
+                };
+                for (const step of noteLast ? [other, note] : [note, other]) await step();
+                const dels: Record<string, Any> = {};
+                for (const x of noteFirst ? ["PENDING", "OTHER"] : ["OTHER", "PENDING"])
+                  dels[x] = await deleteSource(`${x}-WORDS`);
+                const carry = (x: string) =>
+                  executeDeletion(s.store, anchor, {
+                    tenant: TENANT as never,
+                    id: dels[x].deletion.id,
+                    now: ctx().now,
+                  });
+                const top = Math.max(...Object.values(dels).map((d) => Number(d.seq)));
+                /** The reads that give the removed write's days or its value. */
+                const giving = async () => {
+                  const reads: [string, Any][] = [
+                    ["changes", await changesSince(table, 0)],
+                    ["query", await query(s.store, ctx(), { table } as never)],
+                    [
+                      "timeline",
+                      await history(s.store, ctx(), {
+                        table,
+                        entity,
+                        mode: "timeline",
+                      } as never),
+                    ],
+                  ];
+                  for (let at = Number(a.seq); at <= top; at++)
+                    reads.push([`as_of ${at}`, await asOf(table, { entity }, at)]);
+                  return reads
+                    .filter(([, r]) => [NOTE.from, NOTE.to, VALUE].some((x) => text(r).includes(x)))
+                    .map(([name]) => name);
+                };
+                const found = {
+                  pending: await giving(),
+                  one: [] as string[],
+                  both: [] as string[],
+                };
+                await carry("OTHER");
+                found.one = await giving();
+                await carry("PENDING");
+                found.both = await giving();
+                expect(found).toEqual({ pending: [], one: [], both: [] });
+              },
+              T,
+            );
+          }
+  },
+);
+
+describe.each(["budget", "loose"])(
+  "%s: three deletions on a row, some carried out or cancelled: what a pending one removed is not given",
+  (table) => {
+    const VALUE = "PENDING-VALUE";
+    /** The writes after the insert; the note's is the one whose deletion stays pending. */
+    const WRITES = {
+      X: { valid_from: "2026-11-12", valid_to: "2026-11-16", set: { amount: "9" } },
+      Y: { valid_from: "2026-11-18", valid_to: "2026-11-28", set: { amount: "8" } },
+      N: { valid_from: "2026-11-20", valid_to: "2026-11-25", set: { note: VALUE } },
+    } as const;
+    type Name = keyof typeof WRITES;
+    // `-X` deletes X's source, `+X` cancels that deletion, `!X` carries it out.
+    const HISTORIES = [
+      // The one carried out is not the first.
+      ["-X", "-Y", "-N", "!Y"],
+      ["-X", "-N", "-Y", "!Y"],
+      ["-N", "-X", "-Y", "!Y"],
+      // Two of the three, in either order.
+      ["-X", "-Y", "-N", "!X", "!Y"],
+      ["-X", "-Y", "-N", "!Y", "!X"],
+      ["-X", "-N", "-Y", "!X", "!Y"],
+      ["-N", "-X", "-Y", "!Y", "!X"],
+      // A cancellation in between.
+      ["-X", "+X", "-Y", "-N", "!Y"],
+      ["-X", "-Y", "+X", "-N", "!Y"],
+      ["-Y", "-X", "+Y", "-N", "!X"],
+      ["-X", "-N", "+X", "-Y", "!Y"],
+      ["-X", "-Y", "-N", "+Y", "!X"],
+      ["-N", "+N", "-X", "-N", "!X"],
+      ["-X", "-N", "+N", "-N", "!X"],
+      ["-X", "+X", "-X", "-N", "!X"],
+    ];
+    for (const order of ["XYN", "NXY", "XNY"])
+      for (const steps of HISTORIES)
+        it(
+          `written ${order}: ${steps.join(" ")}`,
+          async () => {
+            const a = await w("budget is 5000 from november 1", [
+              {
+                intent: "insert",
+                table,
+                valid_from: "2026-11-01",
+                set: { amount: "5000" },
+              },
+            ]);
+            const entity = a.ops[0].target.entity as string;
+            let ver = a.ops[0].ver;
+            for (const x of order as Iterable<Name>) {
+              const r = await w(`${x}-WORDS`, [
+                { intent: "update", table, entity, ver, ...WRITES[x] },
+              ]);
+              ver = r.ops[0].ver;
+            }
+            const ids: Record<string, string> = {};
+            const removed = new Set<Name>();
+            let top = Number(a.seq);
+            for (const step of steps) {
+              const x = step[1] as Name;
+              const id = ids[x] as string;
+              if (step[0] === "-") {
+                const d = await deleteSource(`${x}-WORDS`);
+                ids[x] = d.deletion.id;
+                removed.add(x);
+              } else if (step[0] === "+") {
+                await cancelPending(s.store, anchor, ctx() as never, {
+                  id,
+                  request: { content: JSON.stringify({ id, decision: "cancel" }) },
+                });
+                removed.delete(x);
+              } else
+                await executeDeletion(s.store, anchor, {
+                  tenant: TENANT as never,
+                  id,
+                  now: ctx().now,
+                });
+              top = await s.store.read(async (tx) =>
+                Number(
+                  (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]
+                    ?.op,
+                ),
+              );
+              const reads: [string, Any][] = [
+                ["changes", await changesSince(table, 0)],
+                ["query", await query(s.store, ctx(), { table } as never)],
+              ];
+              for (let at = Number(a.seq); at <= top; at++)
+                reads.push([`as_of ${at}`, await asOf(table, { entity }, at)]);
+              // No read gives the days or the value of a write removed.
+              const giving = reads.flatMap(([name, r]) =>
+                [...removed].flatMap((y) => {
+                  const v = WRITES[y];
+                  return [v.valid_from, v.valid_to, ...(y === "N" ? [VALUE] : [])]
+                    .filter((z) => text(r).includes(z))
+                    .map((z) => `${name}: ${z}`);
+                }),
+              );
+              expect({ after: step, giving }).toEqual({ after: step, giving: [] });
+              // The row as it is now has every day the writes kept state.
+              const now = text(await asOf(table, { entity }, top));
+              const kept = (Object.keys(WRITES) as Name[]).filter((y) => !removed.has(y));
+              const missing = kept
+                .flatMap((y) => [WRITES[y].valid_from, WRITES[y].valid_to])
+                .filter((z) => !now.includes(z));
+              expect({ after: step, missing }).toEqual({ after: step, missing: [] });
+            }
+          },
+          T,
+        );
+  },
+);
+
+// A start of `now` is no day in the request itself: the head records the slot's day, or the instant,
+// it was taken at, and that is a day the write states.
+describe("a write starting now, kept, on a row a pending deletion touches: its start is given", () => {
+  // Past midnight in the slot's time zone, still the day before in UTC.
+  const at = (hh: string) => ({ ...ctx(), now: `2026-11-10T${hh}:30:00.000Z` });
+  for (const [granularity, start, from, to] of [
+    ["date", "2026-11-11", "2026-11-20", "2026-11-25"],
+    ["instant", "2026-11-10T16:30:00.000Z", "2026-11-20T01:00:00.000Z", "2026-11-25T01:00:00.000Z"],
+  ] as const)
+    it.each(["pending", "executed", "cancelled"])(
+      `by ${granularity}, the deletion %s`,
+      async (state) => {
+        const made: Any = await schemaDraft(s.store, ctx(), {
+          document: {
+            slot: "away",
+            base_version: null,
+            timezone: "Asia/Tokyo",
+            tables: [{ ...BUDGET, name: "fares", time: { type: "state", granularity } }],
+          },
+        } as never);
+        expect(made.outcome).toBe("applied");
+        const put = (words: string, hh: string, op: Record<string, unknown>): Promise<Any> =>
+          write(
+            s.store,
+            at(hh) as never,
+            {
+              sv: 1,
+              evidence: [{ kind: "user_message", text: words }],
+              idempotency_key: `k-${++n}`,
+              ops: [{ table: "away.fares", ...op }],
+            } as never,
+          );
+        const a = await put("KEPT-WORDS", "16", { intent: "insert", set: { amount: "5" } });
+        const entity = a.ops[0].target.entity as string;
+        const b = await put("DELETED-WORDS", "17", {
+          intent: "update",
+          entity,
+          ver: a.ops[0].ver,
+          valid_from: from,
+          valid_to: to,
+          set: { note: "NOTE-SECRET" },
+        });
+        const d = await deleteSource("DELETED-WORDS");
+        if (state === "executed")
+          await executeDeletion(s.store, anchor, {
+            tenant: TENANT as never,
+            id: d.deletion.id,
+            now: ctx().now,
+          });
+        if (state === "cancelled")
+          await cancelPending(s.store, anchor, ctx() as never, {
+            id: d.deletion.id,
+            request: { content: "cancel" },
+          });
+        // Before the write deleted, and at its deletion.
+        for (const op of [a.seq, d.seq]) {
+          const r = await asOf("away.fares", { entity }, op);
+          expect(r.rows[0]).toMatchObject({ valid_from: start, values: { amount: "5" } });
+        }
+        const c = await changesSince("away.fares", 0);
+        const made0 = c.changes.find((x: Any) => x.seq === a.seq);
+        // Carried out, the entry where the erased stretch begins has no interval.
+        if (state !== "executed") expect(made0.fields.amount[0].valid.valid_from).toBe(start);
+        // The row as it was with the write deleted: neither of its days, unless it was put back.
+        if (state !== "executed") {
+          const then = text([await asOf("away.fares", { entity }, b.seq), c]);
+          for (const x of [from, to, "NOTE-SECRET"])
+            expect({ x, given: then.includes(x) }).toEqual({ x, given: state === "cancelled" });
+        }
+      },
+      T,
+    );
+});
+
+/**
+ * The store as a release before 0.6.0 left it: the existence blocks of deletions' results name
+ * nothing they rest on, and so no deletion confirmed there lists one.
+ */
+const asEarlier = () =>
+  s.store.write(async (tx) => {
+    const blocks = `SELECT c.seq, c.path FROM log_content c JOIN log_events e ON e.seq = c.seq
+      WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND c.path ~ '^results/[0-9]+/existence$'`;
+    await tx.query(
+      `UPDATE log_content SET body = jsonb_set(body::jsonb, '{deps}', '[]')::text
+       WHERE (seq, path) IN (${blocks}) AND body::jsonb ? 'deps'`,
+    );
+    await tx.query(`DELETE FROM pending_blocks WHERE (seq, path) IN (${blocks})`);
+  });
+
+describe("no field required: a deletion's results name nothing the row's days rest on", () => {
+  // `earlier`: the deletions confirmed by a release before 0.6.0, the store then opened by this one.
+  for (const [steps, earlier] of [
+    ["-Y", "-P", "!Y", "!P"],
+    ["-Y", "-P", "!P", "!Y"],
+    ["-Y", "+Y", "-P", "!P"],
+  ].flatMap((x) => [[x, false] as const, [x, true] as const]))
+    it(
+      `the row's days outside the first write's: ${steps.join(" ")}${earlier ? ", confirmed by an earlier release" : ""}`,
+      async () => {
+        const days = { P: ["2026-03-12", "2026-03-16"], Y: ["2026-09-05", "2026-09-15"] };
+        const a = await w("a from may", [
+          { intent: "insert", table: "loose", valid_from: "2026-05-01", set: { amount: "a" } },
+        ]);
+        const entity = a.ops[0].target.entity as string;
+        let ver = a.ops[0].ver;
+        for (const x of ["P", "Y"] as const) {
+          const [valid_from, valid_to] = days[x];
+          const r = await w(`${x}-WORDS`, [
+            {
+              intent: "update",
+              table: "loose",
+              entity,
+              ver,
+              valid_from,
+              valid_to,
+              set: { note: x },
+            },
+          ]);
+          ver = r.ops[0].ver;
+        }
+        const ids: Record<string, string> = {};
+        const removed = new Set<"P" | "Y">();
+        for (const step of steps) {
+          const x = step[1] as "P" | "Y";
+          const id = ids[x] as string;
+          if (step[0] === "-") {
+            ids[x] = (await deleteSource(`${x}-WORDS`)).deletion.id;
+            if (earlier) await asEarlier();
+            removed.add(x);
+          } else if (step[0] === "+") {
+            await cancelPending(s.store, anchor, ctx() as never, {
+              id,
+              request: { content: JSON.stringify({ id, decision: "cancel" }) },
+            });
+            removed.delete(x);
+          } else
+            await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
+          const top = await s.store.read(async (tx) =>
+            Number(
+              (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op,
+            ),
+          );
+          const reads = [text(await changesSince("loose", 0))];
+          for (let at = Number(a.seq); at <= top; at++)
+            reads.push(text(await asOf("loose", { entity }, at)));
+          const giving = [...removed].flatMap((y) =>
+            days[y].filter((d) => reads.some((r) => r.includes(d))),
+          );
+          expect({ after: step, giving }).toEqual({ after: step, giving: [] });
+        }
+      },
+      T,
+    );
 });
 
 describe("history changes: the side a removed contribution gave is not given, the entry marked", () => {

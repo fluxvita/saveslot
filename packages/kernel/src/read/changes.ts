@@ -37,12 +37,13 @@ import {
   cellGiver,
   cellWithheld,
   readableContentOf,
+  touchedByPending,
   type UncelledItem,
   uncelledItems,
   withholdingIn,
 } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
-import { type CellEnds, type EndCell, targetEndWithheld } from "./ends.ts";
+import { type CellEnds, type EndCell, type Stated, targetEndWithheld } from "./ends.ts";
 import {
   type HistoryInput,
   type HistoryOutput,
@@ -63,6 +64,7 @@ import {
   restoreCount,
   selectOf,
 } from "./select.ts";
+import { type StatedDay, statedBy, statedDays } from "./stated-days.ts";
 import {
   type Actor,
   type ChangedField,
@@ -373,13 +375,22 @@ export async function changesInTx(
   // Existence a write-back restored, which has no cell, by row: it votes on the ends it cuts (ends.ts
   // `restoreVotes`). Only where a deletion was ever confirmed: otherwise nothing is withheld.
   const restores = new Map<string, UncelledItem[]>();
+  // The days requests still kept state, of the rows a pending deletion touches (stated-days.ts).
+  let days: ReadonlyMap<string, readonly StatedDay[]> = new Map();
   if (until > since) {
     const withholding = await withholdingIn(tx);
-    const only = target.id === undefined ? "" : " AND row_id = $3";
-    const touched = await tx.query<{ row_id: string }>(
-      `SELECT DISTINCT row_id FROM ${versions}
-       WHERE ((rec_from > $1 AND rec_from <= $2) OR (rec_to > $1 AND rec_to <= $2))${only}`,
-      target.id === undefined ? [since, until] : [since, until, target.id],
+    const only = target.id === undefined ? "" : ` AND row_id = $${state && withholding ? 4 : 3}`;
+    // With each, whether a pending deletion touches it: only then are its stated days read.
+    const pending = state && withholding ? touchedByPending("$3", "r.row_id") : "FALSE";
+    const touched = await tx.query<{ row_id: string; pending: boolean }>(
+      `SELECT r.row_id, ${pending} AS pending FROM (SELECT DISTINCT row_id FROM ${versions}
+       WHERE ((rec_from > $1 AND rec_from <= $2) OR (rec_to > $1 AND rec_to <= $2))${only}) r`,
+      [
+        since,
+        until,
+        ...(state && withholding ? [t.id] : []),
+        ...(target.id === undefined ? [] : [target.id]),
+      ],
     );
     if (touched.rows.length > 0) {
       const r = await tx.query<Cell>(
@@ -409,6 +420,12 @@ export async function changesInTx(
           until,
         ))
           restores.set(x.row_id, [...(restores.get(x.row_id) ?? []), x]);
+      days = await statedDays(
+        tx,
+        t,
+        touched.rows.filter((x) => x.pending).map((x) => x.row_id),
+        until,
+      );
     }
   }
 
@@ -427,10 +444,11 @@ export async function changesInTx(
     from: string | null,
     to: string | null,
     prior: (revoke: EndCell) => readonly EndCell[],
+    stated: Stated,
   ): ChangeInterval => {
     const whole = valid(from, to);
-    const fromGone = from !== null && targetEndWithheld(sides, target, from, true, prior);
-    const toGone = targetEndWithheld(sides, target, open(to), false, prior);
+    const fromGone = from !== null && targetEndWithheld(sides, target, from, true, stated, prior);
+    const toGone = targetEndWithheld(sides, target, open(to), false, stated, prior);
     if (!fromGone && !toGone) return whole;
     partial = true;
     const { valid_from, valid_to, valid_to_inclusive, ...rest } = whole as Interval & {
@@ -481,6 +499,7 @@ export async function changesInTx(
     options: { readonly decode: typeof decodeOrPlaceholder },
     endsAsOf: (s: number) => EndCell[],
     prior: (revoke: EndCell) => readonly EndCell[],
+    stated: Stated,
   ): Change["fields"] | undefined => {
     const cells = asOf(atC ? op : op - 1);
     if (cells.length === 0) return undefined;
@@ -515,7 +534,7 @@ export async function changesInTx(
           // Each end judged as any entry's, on the side at c (03-deletion «Version table»).
           return a === undefined
             ? []
-            : [{ after: a, valid: validOf([endsAsOf(op)], f.id, g.from, g.to, prior) }];
+            : [{ after: a, valid: validOf([endsAsOf(op)], f.id, g.from, g.to, prior, stated) }];
         });
         if (list.length > 0) fields[f.name] = list;
       }
@@ -551,6 +570,7 @@ export async function changesInTx(
       ];
       const prior = (c: EndCell) =>
         endsAsOf(Number((c as Cell).src_op ?? (c as Cell).rec_from) - 1);
+      const stated = statedBy(days.get(row), op);
       const options = { decode: decodeOrPlaceholder } as const;
       if (stretches.some((x) => x.from < op && op < x.to)) continue;
       if (stretches.some((x) => x.from === op || x.to === op)) {
@@ -561,6 +581,7 @@ export async function changesInTx(
           options,
           endsAsOf,
           prior,
+          stated,
         );
         if (end !== undefined)
           found.push({ op, row, intent: "deletion", fields: end, partial: true });
@@ -632,7 +653,14 @@ export async function changesInTx(
             return {
               ...(p.hideBefore ? {} : { before: p.before }),
               ...(p.hideAfter ? {} : { after: p.after }),
-              valid: validOf([endsAsOf(op), endsAsOf(op - 1)], "existence", p.from, p.to, prior),
+              valid: validOf(
+                [endsAsOf(op), endsAsOf(op - 1)],
+                "existence",
+                p.from,
+                p.to,
+                prior,
+                stated,
+              ),
             };
           });
         for (const f of t.fields) {
@@ -640,7 +668,7 @@ export async function changesInTx(
           if (stretches !== undefined && stretches.length > 0)
             fields[f.name] = stretches.map((p) => ({
               ...changed(p.before ?? null, p.after ?? null),
-              valid: validOf([endsAsOf(op), endsAsOf(op - 1)], f.id, p.from, p.to, prior),
+              valid: validOf([endsAsOf(op), endsAsOf(op - 1)], f.id, p.from, p.to, prior, stated),
             }));
         }
       }

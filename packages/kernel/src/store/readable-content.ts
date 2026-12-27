@@ -256,10 +256,14 @@ const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
  * Only the identity and the interval of these blocks are read, never a value. A cell no
  * contribution gave that a deletion's confirmation or cancellation recorded (from its `results`)
  * has `own` (its ends are the cell's own bounds, resolved, not stated) and `listed`, any block of
- * that event's results for its row and target listed by a deletion still pending confirmed after
- * the cell (more withheld rather than any given). It is found by the operation that recorded the
- * cell (`rec_from`): a cell of this kind that a later write records again (what is left of it after
- * a cut) would lose it. This version does not reach that state, as a deletion or cancellation on a
+ * that event's results for its row and target, or for the row's existence, listed by a deletion
+ * still pending confirmed after the cell (more withheld rather than any given); and `own_from` and
+ * `own_to`, whether one of those blocks has the cell's bound itself, without which a kept one does
+ * not give the day. It is found by the operation that recorded the cell (`rec_from`), which is a
+ * deletion's confirmation as well for every later cell of the row once that deletion is carried
+ * out: the bounds of such a cell may come from a write its results do not name. A cell of this kind
+ * that a later write records again (what is left of it after a cut) would lose it. This version
+ * does not reach that state, as a deletion or cancellation on a
  * row written after an earlier deletion is refused (`ops_after_deletion`); to be revisited when
  * that is allowed. NULL for any other cell no contribution gave,
  * and for every cell when `withholding` is false (no deletion was ever confirmed: nothing is
@@ -274,12 +278,29 @@ export const cellEnds = (v: string, withholding: boolean): string =>
      -- stated ("own": the cell's own bounds), listed when a block of those results is.
      SELECT jsonb_build_object('own', TRUE, 'taken', FALSE, 'spanned', TRUE,
          'listed', bool_or(COALESCE((SELECT max(p.deletion_seq) FROM pending_blocks p
-                   WHERE p.seq = rb.seq AND p.path = rb.path) > ${v}.rec_from, FALSE)))
+                   WHERE p.seq = rb.seq AND p.path = rb.path) > ${v}.rec_from, FALSE)),
+         -- Whether one of those blocks has the cell's bound itself: a deletion carried out records
+         -- the row's later cells again at its confirmation, so one found here may be cut by a
+         -- write its results do not name. An open end is no day.
+         'own_from', bool_or(iv.lo = ${v}.valid_from::timestamptz),
+         'own_to', ${v}.valid_to IS NULL OR bool_or(iv.hi = ${v}.valid_to::timestamptz))
      FROM log_events de
      JOIN log_content rt ON rt.seq = de.seq AND rt.path LIKE 'results/%/target'
        AND ${v}.row_id IN (rt.body::jsonb ->> 'entity', rt.body::jsonb ->> 'row')
-     JOIN log_content rb ON rb.seq = de.seq AND rb.path LIKE left(rt.path, -length('target'))
-       || CASE WHEN ${v}.field_id = 'existence' THEN 'existence' ELSE 'fields/' || ${v}.field_id || '/%' END
+     -- A field's cell goes with existence's block as well: a stretch with no value may have no
+     -- block of the field's own and starts or ends where the row does.
+     JOIN log_content rb ON rb.seq = de.seq AND (rb.path = left(rt.path, -length('target')) || 'existence'
+       OR rb.path LIKE left(rt.path, -length('target')) || 'fields/' || ${v}.field_id || '/%')
+     -- Its days: a field's interval; where the row does not exist, existence's gaps (each ends
+     -- where the row starts, and starts where it ends).
+     LEFT JOIN LATERAL (
+       SELECT (rb.body::jsonb -> 'valid' ->> 'from')::timestamptz AS lo,
+         (rb.body::jsonb -> 'valid' ->> 'to')::timestamptz AS hi
+       WHERE rb.body::jsonb ? 'valid'
+       UNION ALL
+       SELECT (g ->> 'to')::timestamptz, (g ->> 'from')::timestamptz
+       FROM jsonb_array_elements(COALESCE(rb.body::jsonb -> 'gaps', '[]'::jsonb)) AS g
+     ) AS iv ON TRUE
      WHERE de.op = ${v}.rec_from AND de.type IN ('deletion.confirmed', 'deletion.cancelled')
      HAVING count(*) > 0
    ) WHEN ${v}.src_field IS NULL THEN NULL ELSE (
@@ -329,6 +350,28 @@ export async function withholdingIn(tx: ReadTx): Promise<boolean> {
     "SELECT EXISTS (SELECT 1 FROM log_events WHERE type = 'deletion.confirmed') AS any",
   );
   return r.rows[0]?.any === true;
+}
+
+/**
+ * SQL for whether a pending deletion touches row `row` of table `table` (SQL expressions both): it
+ * lists a block of an event that wrote the row. Every write a deletion takes something from is one.
+ */
+export const touchedByPending = (table: string, row: string): string =>
+  `EXISTS (SELECT 1 FROM log_events te JOIN pending_blocks tp ON tp.seq = te.seq
+     WHERE te.target_table = ${table} AND te.target_row = ${row})`;
+
+/** `withholdingIn`, and whether a pending deletion touches row `row` of table `table`. */
+export async function withholdingOn(
+  tx: ReadTx,
+  table: string,
+  row: string,
+): Promise<{ readonly any: boolean; readonly touched: boolean }> {
+  const r = await tx.query<{ any: boolean; touched: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM log_events WHERE type = 'deletion.confirmed') AS any,
+       ${touchedByPending("$1", "$2")} AS touched`,
+    [table, row],
+  );
+  return { any: r.rows[0]?.any === true, touched: r.rows[0]?.touched === true };
 }
 
 /**

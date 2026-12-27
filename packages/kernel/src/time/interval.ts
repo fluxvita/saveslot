@@ -6,7 +6,7 @@
 // "from the earliest", `to: null` is "continues". Event and timeless tables have no business
 // time: an item there covers the one indivisible interval `WHOLE`.
 
-import type { BizPoint } from "@fluxvita/saveslot-contract-core";
+import type { BizPoint, CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
 
 export interface Interval {
   readonly from: BizPoint | null;
@@ -148,3 +148,12 @@ export function parts(a: IntervalSet): IntervalSet[] {
 export function startOf(a: IntervalSet): BizPoint | null {
   return canonical(a)[0]?.from ?? null;
 }
+
+/**
+ * "Now" on a state table, from the `ctx` an operation's head recorded: its day in the slot's time
+ * zone, or its instant, by the table's granularity.
+ */
+export const nowOf = (table: CompiledBaseTable, ctx: { now: string; today: string }): BizPoint =>
+  (table.time.type === "state" && table.time.granularity === "date"
+    ? ctx.today
+    : ctx.now) as BizPoint;
