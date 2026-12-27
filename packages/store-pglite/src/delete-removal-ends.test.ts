@@ -1872,3 +1872,60 @@ it.each([
   },
   T,
 );
+
+// An undo that waits, of the revoke of a whole entity (#1769): the revoke has no start, and each
+// entry starts and ends where its field gets a value back. Every write has days of its own.
+it.each([
+  ["y from the 3rd", ["2026-11-03", "2026-11-05"]],
+  ["y from the 8th", ["2026-11-08", "2026-11-12"]],
+  ["x again from the 15th", ["2026-11-15", "2026-11-20"]],
+])(
+  "an undo of a whole entity's revoke, `%s` deleted: its days are in no block",
+  async (text, days) => {
+    await schema(["x", "y"]);
+    const first = await w(
+      A,
+      { table: "plans", intent: "insert", valid_from: "2026-11-01", set: { x: "a" } },
+      "x from the 1st",
+    );
+    const on = { table: "plans", entity: first.ops[0].target.entity };
+    const part = (ver: string, from: string, to: string, set: Any) => ({
+      ...on,
+      intent: "update",
+      ver,
+      valid_from: from,
+      valid_to: to,
+      set,
+    });
+    const c1 = await w(
+      A,
+      part(first.ops[0].ver, "2026-11-03", "2026-11-05", { y: "b" }),
+      "y from the 3rd",
+    );
+    const c2 = await w(
+      A,
+      part(c1.ops[0].ver, "2026-11-08", "2026-11-12", { y: "c" }),
+      "y from the 8th",
+    );
+    const gone = await w(B, { ...on, intent: "revoke", ver: c2.ops[0].ver }, "drop it");
+    // From here on: the revoke itself took effect at once.
+    await policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" });
+    const undo = await w(A, { ...on, revert: { undo: gone.seq } }, "bring it back");
+    // Fills a part of the gap: the item is refreshed, its entry of x on both sides of it.
+    await w(
+      C,
+      part(gone.ops[0].ver, "2026-11-15", "2026-11-20", { x: "d", y: "d" }),
+      "x again from the 15th",
+    );
+    for (const day of days)
+      expect((await entriesHolding(day)).some((p) => p.includes(" impact/"))).toBe(true);
+    const { d } = await deleteListing(text);
+    const [state] = await q("SELECT state FROM pending_items WHERE id = $1", [item(undo)]);
+    expect(state.state).toBe("open");
+    await replaysTheSame();
+    await execute(d);
+    for (const day of days) expect(await blocksHolding(day)).toEqual([]);
+    await replaysTheSame();
+  },
+  T,
+);
