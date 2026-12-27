@@ -109,7 +109,7 @@ function NarrowDialog({ client, connection: c, onDone, place, ...p }: DialogProp
       confirm={s.connectionNarrow}
       // From all, a list of every slot is narrower too: without those created later.
       ready={kept.length > 0 && (all || out.size > 0)}
-      noAnswer={s.asked.noAnswer}
+      noAnswer={s.asked.noAnswerNarrow}
       refusal={(e) =>
         e.code === "insufficient_scope" ? s.connectionNarrowRefused : askRefusal(p.locale)(e)
       }

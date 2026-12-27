@@ -42,9 +42,9 @@ function untilText(at: string, locale: ViewerLocale): string {
 function statusText(x: Asked, t: AskedStrings, locale: ViewerLocale): string {
   switch (x.status) {
     case "waiting":
-      return t.waiting(untilText(x.expiresAt, locale));
+      return (x.unread ? t.wasWaiting : t.waiting)(untilText(x.expiresAt, locale));
     case "executing":
-      return t.executing;
+      return x.unread ? t.wasExecuting : t.executing;
     case "executed":
       return doneText(x, t);
     case "failed":

@@ -9,6 +9,8 @@ export interface AskedStrings {
   readonly submit: string;
   readonly notYet: string;
   readonly noAnswer: string;
+  /** Of a narrowing, which is done at once. */
+  readonly noAnswerNarrow: string;
   readonly tooMany: (seconds: number | undefined) => string;
   readonly unreadFirst: string;
   /** A narrowing that had become a widening by the time it was written. */
@@ -73,6 +75,9 @@ export interface AskedStrings {
   readonly inTerminal: string;
   readonly reload: string;
   readonly unread: string;
+  /** With `unread`: the status as an earlier one. */
+  readonly wasWaiting: (until: string) => string;
+  readonly wasExecuting: string;
   readonly executing: string;
   readonly doneIssue: (name: string) => string;
   readonly doneUpdate: (name: string) => string;
@@ -98,6 +103,8 @@ export const ASKED_ZH: AskedStrings = {
   submit: "提交，等待确认",
   notYet: "按下之后还不会执行：要在这一页之外确认一次。",
   noAnswer: "没有收到回答，不知道这项操作有没有记下。内容不改、再按一次，不会重复记下。",
+  noAnswerNarrow:
+    "没有收到回答，它的范围可能已经收窄。请先关闭并刷新列表，看现在的范围，再决定要不要重试。",
   tooMany: (n) =>
     `请求太多，或等待确认的操作已满。${n === undefined ? "请稍后" : `请在 ${n} 秒后`}再试；在终端运行 \`saveslot approve\` 可以看到等待确认的操作，确认或拒绝其中几项就能腾出名额。`,
   unreadFirst: "读不到现在的状态，所以还不能提交。请关闭后重试。",
@@ -136,7 +143,7 @@ export const ASKED_ZH: AskedStrings = {
   policy: "策略",
   policyChange: "改策略",
   policyAsk: (slot) =>
-    `「${slot}」里哪些事不经确认就生效。只影响以后的改动和还没处理的事项，已经生效的不变。`,
+    `「${slot}」里哪些事不经确认就生效。之后提交的结构改动、撤回与撤销照新的策略；还没处理的事项由谁来确认，也从那时起照它。已经生效的不变。`,
   policyAuto: "不经确认就生效的结构改动",
   policyAutoAll: "全部八类",
   policyAutoNone: "没有，都要确认",
@@ -180,6 +187,8 @@ export const ASKED_ZH: AskedStrings = {
   inTerminal: "请在终端运行",
   reload: "重新载入这一页后，这里不再显示它；它仍会等到过期。",
   unread: "读不到它现在的状态，正在重试。",
+  wasWaiting: (until) => `上次读到时，它还在等你确认，${until} 过期。`,
+  wasExecuting: "上次读到时，它正在执行。",
   executing: "正在执行，还没有结果。",
   doneIssue: (n) =>
     `已签发「${n}」。令牌只在你确认的地方显示了一次；没存下来，就吊销这个连接再签发。`,
@@ -213,6 +222,8 @@ export const ASKED_EN: AskedStrings = {
   notYet: "This does not do it yet: it has to be confirmed once, outside this page.",
   noAnswer:
     "No answer came, so it is not known whether this was recorded. Sent again unchanged, it is not recorded twice.",
+  noAnswerNarrow:
+    "No answer came, and the range may have been narrowed already. Close this, refresh the list and look at the range before trying again.",
   tooMany: (n) =>
     `Too many requests, or too many operations waiting for confirmation. Try again ${n === undefined ? "later" : `in ${s(n, "second", "seconds")}`}. Running \`saveslot approve\` in a terminal lists the operations that wait; confirming or refusing some of them makes room.`,
   unreadFirst:
@@ -254,7 +265,7 @@ export const ASKED_EN: AskedStrings = {
   policy: "Policy",
   policyChange: "Change policy",
   policyAsk: (slot) =>
-    `What takes effect in “${slot}” without being confirmed. Only later changes and items still open follow it; what already took effect stays.`,
+    `What takes effect in “${slot}” without being confirmed. Schema changes, undos and revokes made after it is changed follow the new policy, and so does who may confirm what is still pending. What already took effect does not change.`,
   policyAuto: "Schema changes that take effect without confirmation",
   policyAutoAll: "All eight kinds",
   policyAutoNone: "None: each is confirmed",
@@ -300,6 +311,8 @@ export const ASKED_EN: AskedStrings = {
   inTerminal: "Run in a terminal:",
   reload: "Once this page is loaded again it is not shown here; it still waits until it expires.",
   unread: "How it stands now could not be read; trying again.",
+  wasWaiting: (until) => `When last read, it waited for you to confirm it, until ${until}.`,
+  wasExecuting: "When last read, it was being carried out.",
   executing: "Being carried out; there is no result yet.",
   doneIssue: (n) =>
     `“${n}” is issued. Its token was shown once, where you confirmed it; if you did not keep it, revoke this connection and issue another.`,

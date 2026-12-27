@@ -245,6 +245,42 @@ it(
 );
 
 it(
+  "one that was being carried out is told as an earlier status once it cannot be read",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open("/");
+    await statusIs(page, "executing");
+    await button(page, t.export).click();
+    await send(page, t.submit).click();
+    await asked(page).getByText(t.executing).waitFor();
+    await page.unroute("**/web/confirmations/*");
+    await page.route("**/web/confirmations/*", (r) => r.abort());
+    await asked(page).getByText(t.wasExecuting).waitFor();
+    expect(await asked(page).getByText(t.executing).count()).toBe(0);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "a narrowing with no answer may have been done, and the dialog says so",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open("/connections");
+    await page.route("**/web/connections/*", (r) => r.fulfill({ status: 502, body: "x" }));
+    await row(page, "Desktop assistant")
+      .getByRole("button", { name: s.connectionNarrow, exact: true })
+      .click();
+    await dialogOf(page).getByLabel("health").uncheck();
+    await send(page, s.connectionNarrow).click();
+    await dialogOf(page).getByText(t.noAnswerNarrow).waitFor();
+    expect(await dialogOf(page).getByText(t.noAnswer).count()).toBe(0);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
   "a narrowing that waits is shown as waiting, not as an error",
   async (ctx) => {
     if (skipped()) return ctx.skip();
@@ -346,6 +382,9 @@ it(
     await button(page, t.export).click();
     await send(page, t.submit).click();
     await asked(page).getByText(t.unread).waitFor();
+    // It may have been confirmed elsewhere since: only as what was read last.
+    await asked(page).getByText("When last read, it waited").waitFor();
+    expect(await asked(page).getByText("Not done yet").count()).toBe(0);
     gone = true;
     await asked(page).getByText(t.unknownExport).waitFor();
     expect(await asked(page).getByText(t.unread).count()).toBe(0);
