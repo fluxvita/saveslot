@@ -4,7 +4,7 @@
 // some that differed are equal after it), or removes a field besides, then source data deleted on
 // either side of it, and one of the deletions cancelled. Fictional data.
 
-import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import type { FieldId, FieldValue, Seq } from "@fluxvita/saveslot-contract-core";
 import {
   evaluateLog,
   type LogEntry,
@@ -18,7 +18,13 @@ import { describe, expect, it, vi } from "vitest";
 import { acrossSwitches } from "./across.ts";
 import { JudgeError } from "./errors.ts";
 import { emptyState, judgeOp } from "./judge.ts";
-import type { ItemContent, OpRecord, RowCrossing, Target } from "./model.ts";
+import {
+  contributionKey,
+  type ItemContent,
+  type OpRecord,
+  type RowCrossing,
+  type Target,
+} from "./model.ts";
 import { replayDeletion } from "./replay-deletion.ts";
 import { deletedContributions, judged, scenario, shape, toInput } from "./scenarios.fixture.ts";
 import { RowState } from "./state.ts";
@@ -90,8 +96,14 @@ describe("a deletion replayed through a switch gives what the reference gives", 
     ["event", EVENT],
     ["state", STATE],
   ] as const satisfies readonly (readonly [string, TableSchema])[])
-    for (const removes of [false, true])
-      it(`${kind} table, ${removes ? "a field removed" : "every field kept"}`, () => {
+    for (const how of ["every field kept", "a field removed", "a field of a group removed"])
+      it(`${kind} table, ${how}`, () => {
+        const removes = how !== "every field kept";
+        // The switch takes the group away with its other field.
+        const was: TableSchema =
+          how === "a field of a group removed"
+            ? { ...schema, groups: [["f2", "f3"] as FieldId[]] }
+            : schema;
         // A hit: written on both sides of the switch, and the deletion takes something from before it.
         const h = new Hits(0.2);
         fc.assert(
@@ -103,17 +115,20 @@ describe("a deletion replayed through a switch gives what the reference gives", 
             h.track(({ ops, decisions }, where, pickA, pickB) => {
               // Decisions placed on the log without the switch; one that no longer holds is left out.
               const all = judged(
-                schema,
+                was,
                 ops.map((o) => written(o, before)),
                 decisions,
               ).steps.map((x) => x.op);
               fc.pre(all.length > 1);
               const at = (all[1 + (where % (all.length - 1))] as Op).op - 0.5;
-              const from = { ...shape(schema), referable: true };
+              const from = { ...shape(was), referable: true };
               const to = removes
-                ? { ...from, fields: from.fields.filter((f) => f !== "f3") }
+                ? { ...from, fields: from.fields.filter((f) => f !== "f3"), groups: [] }
                 : from;
+              const candidates = new Map<string, readonly FieldId[]>();
+              const awaiting = new Map<Seq, readonly FieldId[]>();
               const crossing: RowCrossing = {
+                units: { candidates, awaiting },
                 op: at,
                 event: at,
                 from,
@@ -147,6 +162,20 @@ describe("a deletion replayed through a switch gives what the reference gives", 
                 try {
                   const r = judgeOp(state, toInput(now));
                   records = [...records, r.judgement.record];
+                  // The unit of the item each write opened, as its `item.created` has it.
+                  const mine = "items" in r.judgement.record ? r.judgement.record.items : [];
+                  const waits = mine.filter((x) => x.status === "awaiting").map((x) => x.target);
+                  if (!crossed && waits.length > 0)
+                    awaiting.set(
+                      now.event as Seq,
+                      waits.includes("existence") ? [] : (waits as FieldId[]),
+                    );
+                  for (const x of mine)
+                    if (!crossed && x.status === "candidate")
+                      candidates.set(
+                        contributionKey(now.event, x.target),
+                        x.target === "existence" ? [] : (was.groups?.[0] ?? [x.target]),
+                      );
                   state = r.state;
                   kept.push(now);
                 } catch (e) {
@@ -188,9 +217,9 @@ describe("a deletion replayed through a switch gives what the reference gives", 
                   gone,
                 );
               // Written, then the two deleted, then one of them again without the other.
-              expect(listed(state.items)).toEqual(listed(evaluateLog(schema, log).final.items));
+              expect(listed(state.items)).toEqual(listed(evaluateLog(was, log).final.items));
               for (const deleted of [new Set([a]), new Set([a, b]), new Set([b])]) {
-                const ref = evaluateLog(schema, [
+                const ref = evaluateLog(was, [
                   ...log,
                   { kind: "deletion", op: last + 1, id: "d", sources: [...deleted] },
                 ]).final;

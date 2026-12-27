@@ -144,6 +144,29 @@ const lastV = async () =>
   );
 const sound = () => replaysAsLive(s.store, ra, rb, { exportedAt: now() });
 
+/** A correction of the row whose title is "undo": the result of each field it gives. */
+async function says(kind: string, set: Record<string, unknown>) {
+  const row = await read(kind, "undo");
+  const r: Any = await write(s.store, ctx(), {
+    sv: 2,
+    evidence: [{ kind: "user_message", text: `it is ${JSON.stringify(set)}` }],
+    ops: [
+      {
+        table: kind,
+        intent: "correct",
+        ...(kind === "state" ? { entity: row.entity, valid_from: "2026-01-04" } : { row: row.row }),
+        ver: row.ver,
+        set,
+      },
+    ],
+  } as never);
+  const op = r.ops[0];
+  if (op.fields === undefined) return [op.result];
+  return Object.values(op.fields as Record<string, Any>).flatMap((x) =>
+    [x].flat().map((y) => y.result),
+  );
+}
+
 describe.each(releases)("a log of %s with deletions cancelled after a unit change", (release) => {
   for (const kind of ["none", "event", "state"]) {
     // 6 kg, corrected to 5 kg, the correction undone; the three deleted together, the unit changed
@@ -155,31 +178,34 @@ describe.each(releases)("a log of %s with deletions cancelled after a unit chang
         expect(await amount(kind, "undo")).toBe("6 g");
         await sound();
         // Judged on the write-back in its own version: 6000 g is the value the row has.
-        const row = await read(kind, "undo");
-        const same: Any = await write(s.store, ctx(), {
-          sv: 2,
-          evidence: [{ kind: "user_message", text: "it is 6000 g" }],
-          ops: [
-            {
-              table: kind,
-              intent: "correct",
-              ...(kind === "state"
-                ? { entity: row.entity, valid_from: "2026-01-04" }
-                : { row: row.row }),
-              ver: row.ver,
-              set: { amount: { value: "6000", unit: "g" } },
-            },
-          ],
-        } as never);
-        expect([same.ops[0].fields?.amount ?? same.ops[0]].flat()).toMatchObject([
-          { result: "noop" },
-        ]);
+        expect(await says(kind, { amount: { value: "6000", unit: "g" } })).toEqual(["noop"]);
 
         const d = await remove(`${kind} undo two`);
         expect([await lastV(), await amount(kind, "undo")]).toEqual([3, "6000 g"]);
         await sound();
         await cancel(d);
         expect([await lastV(), await amount(kind, "undo")]).toEqual([2, "6000 g"]);
+        await sound();
+        // What this cancellation gave is read as it gave it, converted once.
+        const again = await remove(`${kind} undo two`);
+        expect([await lastV(), await amount(kind, "undo")]).toEqual([3, "6000 g"]);
+        await sound();
+        await cancel(again);
+        expect([await lastV(), await amount(kind, "undo")]).toEqual([2, "6000 g"]);
+        await sound();
+      },
+      T,
+    );
+
+    // A row written again since is read by what the log last gave, no longer replayed: what the old
+    // cancellation gave is in kg, what one that converted gave is in g.
+    it.each(["the old cancellation", "one that converted"])(
+      `${kind}: a write-back given by %s, the row written again`,
+      async (by) => {
+        await load(release);
+        if (by === "one that converted") await cancel(await remove(`${kind} undo two`));
+        expect(await says(kind, { rate: "9.9" })).not.toEqual(["noop"]);
+        expect(await says(kind, { amount: { value: "6000", unit: "g" } })).toEqual(["noop"]);
         await sound();
       },
       T,
@@ -194,6 +220,13 @@ describe.each(releases)("a log of %s with deletions cancelled after a unit chang
         expect([await lastV(), await amount(kind, "both")]).toEqual([3, "6000 g"]);
         await sound();
         await cancel(d);
+        expect([await lastV(), await amount(kind, "both")]).toEqual([2, "5000 g"]);
+        await sound();
+        // What this cancellation gave is read as it gave it, converted once.
+        const again = await remove(`${kind} both two`);
+        expect([await lastV(), await amount(kind, "both")]).toEqual([3, "6000 g"]);
+        await sound();
+        await cancel(again);
         expect([await lastV(), await amount(kind, "both")]).toEqual([2, "5000 g"]);
         await sound();
       },

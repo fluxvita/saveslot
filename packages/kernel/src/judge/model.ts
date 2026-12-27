@@ -522,6 +522,19 @@ export interface Crossing {
   readonly convert: (target: Target, content: ItemContent) => ItemContent;
   /** The fields removed or changed incompatibly: an open item on one is superseded. */
   readonly closes: ReadonlySet<FieldId>;
+  /** The units of the items open on the row by then, as recorded; without it, all by `from`. */
+  readonly units?: ItemUnits;
+}
+
+/**
+ * The conflict unit each pending contribution's item was opened with (09 §5.8 `item.created`
+ * `target.unit`), which a later change of `together` does not change: no field for existence.
+ */
+export interface ItemUnits {
+  /** By `contributionKey`. */
+  readonly candidates: ReadonlyMap<string, readonly FieldId[]>;
+  /** By the write awaiting. */
+  readonly awaiting: ReadonlyMap<Seq, readonly FieldId[]>;
 }
 
 /** A switch a row's replay goes through, and its event. */

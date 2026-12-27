@@ -15,9 +15,15 @@
 // carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
 // does not read its erased stretch.
 
-import { type CompiledSchema, isRestricted, type Seq } from "@fluxvita/saveslot-contract-core";
+import {
+  type CompiledSchema,
+  type FieldId,
+  isRestricted,
+  type Seq,
+} from "@fluxvita/saveslot-contract-core";
 import { acrossSwitches } from "../judge/across.ts";
 import type { CancellationRecord, DeletionRecord, OpRecord, Restatement } from "../judge/index.ts";
+import { contributionKey, type ItemUnits } from "../judge/model.ts";
 import type { ReplayOthers } from "../judge/replay-deletion.ts";
 import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
 import { takenAway } from "../judge/taken.ts";
@@ -136,6 +142,34 @@ export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Pr
 export const givenIn = (e: StoredEvent, r: Restatement): Seq =>
   e.header.v === 1 ? r.item.event : e.header.seq;
 
+/** The units of the row's items as `events` opened them, of those opened before `before`. */
+function itemUnits(events: readonly StoredEvent[], before: Seq): ItemUnits {
+  const units = new Map<string, readonly FieldId[]>();
+  const candidates = new Map<string, readonly FieldId[]>();
+  const awaiting = new Map<Seq, readonly FieldId[]>();
+  for (const e of events) {
+    if (e.header.seq >= before || !e.header.type.startsWith("item.")) continue;
+    const t = e.blocks["target"] as
+      | { item?: string; type?: string; unit?: string[]; origin_event?: number }
+      | undefined;
+    if (t?.item === undefined) continue;
+    if (e.header.type === "item.created") {
+      const unit = (t.unit ?? []).filter((f) => f !== "existence") as FieldId[];
+      units.set(t.item, unit);
+      if (t.type === "awaiting_confirmation") awaiting.set((t.origin_event ?? 0) as Seq, unit);
+    }
+    const unit = units.get(t.item);
+    if (unit === undefined) continue;
+    for (const [path, b] of Object.entries(e.blocks)) {
+      if (!/^candidates\/\d+$/.test(path)) continue;
+      const c = b as { event: number; items?: { field?: FieldId }[] };
+      for (const y of c.items ?? [])
+        candidates.set(contributionKey(c.event as Seq, y.field ?? "existence"), unit);
+    }
+  }
+  return { candidates, awaiting };
+}
+
 /** Why a row with earlier deletions is not read in this version. */
 export type PriorRefusal =
   | { readonly kind: "ops_after_deletion"; readonly op: number }
@@ -203,7 +237,7 @@ export function rowInputs(
     const t = executed.blocks["target"] as { deletion?: string } | undefined;
     return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
   }
-  const crossings = ctx.crossings ?? [];
+  const crossings = (ctx.crossings ?? []).map((x) => ({ ...x, units: itemUnits(own, x.event) }));
   const records = acrossSwitches(crossings, decodeRecords(ctx, own));
   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
   // A value an event gave, as the tables have it: converted by every switch after that event. Where

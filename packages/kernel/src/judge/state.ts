@@ -26,15 +26,17 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
-import type {
-  DecidedItem,
-  ItemContent,
-  ItemRef,
-  ItemStatus,
-  OpRecord,
-  TableShape,
-  Target,
-  Unit,
+import {
+  contributionKey,
+  type DecidedItem,
+  type ItemContent,
+  type ItemRef,
+  type ItemStatus,
+  type ItemUnits,
+  type OpRecord,
+  type TableShape,
+  type Target,
+  type Unit,
 } from "./model.ts";
 
 /** An item with what the judgements read from the raw parameters of its write. */
@@ -1110,26 +1112,43 @@ export class RowState {
   /**
    * The candidates and the awaiting items open on a unit with one of `fields`: what a switch that
    * removes or incompatibly changes them supersedes (09 §6.6 `schema_switched`). An item on
-   * existence is on no field.
+   * existence is on no field. `units`: of those that have an item in the log, the unit it was opened
+   * with, by which the switch itself chose; one with none is on the unit it has now.
    */
-  openOn(fields: ReadonlySet<FieldId>): {
+  openOn(
+    fields: ReadonlySet<FieldId>,
+    units?: ItemUnits,
+  ): {
     readonly decided: readonly DecidedItem[];
     readonly closedAwaiting: readonly DecidedItem[];
   } {
     if (fields.size === 0) return { decided: [], closedAwaiting: [] };
-    const on = (t: Target) =>
-      t !== "existence" && (this.unitOf.get(t) ?? [t]).some((f) => fields.has(f));
+    const on = (unit: readonly FieldId[]) => unit.some((f) => fields.has(f));
+    const unitNow = (t: Target) => (t === "existence" ? [] : (this.unitOf.get(t) ?? [t]));
+    // Pending of the other kind in this replay, a contribution still goes by the item it has.
+    const conflictOf = (x: Item) => units?.candidates.get(contributionKey(x.event, x.target));
     const decided = this.items.filter(
       (x) =>
         x.status === "candidate" &&
-        on(x.target) &&
+        on(conflictOf(x) ?? units?.awaiting.get(x.event) ?? unitNow(x.target)) &&
         x.onExistence !== true &&
         !this.closedCandidate(x.event, x.target),
     );
     const waiting = this.items.filter(
       (x) => x.status === "awaiting" && !this.resolvedAwaiting(x.event),
     );
-    const closing = new Set(waiting.filter((x) => on(x.target)).map((x) => x.event));
+    // One item for the whole write: on existence, or on the fields it gave and no others.
+    const proposed = (event: Seq) => {
+      const its = waiting.filter((x) => x.event === event);
+      return its.some((x) => x.target === "existence")
+        ? []
+        : its.flatMap((x) => conflictOf(x) ?? [x.target as FieldId]);
+    };
+    const closing = new Set(
+      waiting
+        .map((x) => x.event)
+        .filter((event) => on(units?.awaiting.get(event) ?? proposed(event))),
+    );
     const only = (x: Item): DecidedItem => ({ event: x.event, target: x.target });
     return {
       decided: decided.map(only),

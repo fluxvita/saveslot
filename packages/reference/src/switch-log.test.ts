@@ -144,6 +144,27 @@ describe("a deletion by source across a schema switch", () => {
       expect(evaluateLog(none, [...log, del(4, "S1", "S2")]).final.exists).toBe(false);
     });
 
+    it.each([
+      ["grouped when written, alone when the other is removed", true, "3/f2 candidate"],
+      ["alone when written, grouped when the other is removed", false, "3/f2 applied"],
+    ] as const)(`${kind}: a candidate on a field %s`, (_, grouped, then) => {
+      const none: TableSchema = { ...schema, required: [] };
+      const both: TableSchema = { ...none, groups: [["f2", "f3"] as FieldId[]] };
+      const [was, since] = grouped ? [both, none] : [none, both];
+      const log: LogEntry[] = [
+        put(1, { f2: "x", f3: "a" }, at(0)),
+        put(2, { f2: "y" }, { ...at(1), seen: 1 }),
+        put(3, { f2: "z" }, { ...at(2), seen: 1 }),
+        change(4, since, {}),
+        change(5, none, { f3: { kind: "drop" } }, ["f3"]),
+      ];
+      expect(status(evaluateLog(was, log).final)).toContain(
+        grouped ? "3/f2 candidate closed" : "3/f2 candidate",
+      );
+      const after = evaluateLog(was, [...log, del(6, "S2")]).final;
+      expect(status(after).find((x) => x.startsWith("3/f2"))).toContain(then);
+    });
+
     it(`${kind}: an undo after a field was removed gives that field nothing back`, () => {
       const none: TableSchema = { ...schema, required: [] };
       const log: LogEntry[] = [

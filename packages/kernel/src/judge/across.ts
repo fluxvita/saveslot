@@ -19,7 +19,7 @@ export function acrossSwitches(
     done.push(...rest.filter((r) => r.op < x.op));
     rest = rest.filter((r) => r.op > x.op);
     if (done.length === 0) continue;
-    const open = new RowState(x.from, done).openOn(x.closes);
+    const open = new RowState(x.from, done).openOn(x.closes, x.units);
     done = done.map((r) =>
       "items" in r
         ? ({

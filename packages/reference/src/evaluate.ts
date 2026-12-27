@@ -207,6 +207,11 @@ interface Recorded {
   /** What a schema switch closed: candidates by (event, target), awaiting writes by event. */
   readonly switchClosed: Set<string>;
   readonly switchClosedAwaiting: Set<Seq>;
+  /**
+   * The unit of the item of each pending contribution when it was first one, by (event, target):
+   * its item's (09 §5.8 `item.created` `target.unit`), whatever is grouped with what later.
+   */
+  readonly units: Map<string, readonly FieldId[]>;
   /** Candidates put back by a cancellation after their item was resolved, judged at that point. */
   readonly rejudged: Map<string, "dropped" | "corroborated" | "candidate">;
   /** The cancellation that judged each put-back candidate: its corroboration is judged as of it. */
@@ -272,6 +277,7 @@ function emptyRecorded(): Recorded {
     keptSuperseded: new Set(),
     switchClosed: new Set(),
     switchClosedAwaiting: new Set(),
+    units: new Map(),
     rejudged: new Map(),
     rejudgedAt: new Map(),
     external: [],
@@ -2872,9 +2878,16 @@ class Replay {
   openOn(fields: readonly FieldId[]): { event: Seq; target: Target; awaiting: boolean }[] {
     if (fields.length === 0) return [];
     const out: { event: Seq; target: Target; awaiting: boolean }[] = [];
+    const on = (event: Seq, f: FieldId) =>
+      (this.rec.units.get(etKey(event, f)) ?? this.unitOf(f)).some((g) => fields.includes(g));
     const awaiting = (event: Seq, targets: readonly Target[]) => {
       if (this.resolvedAwaiting.has(event)) return;
-      if (!targets.some((t) => t !== "existence" && fields.includes(t))) return;
+      // One item for the whole write: on existence, or on the fields it gave and no others.
+      if (targets.includes("existence")) return;
+      const unit = (targets as FieldId[]).flatMap(
+        (t) => this.rec.units.get(etKey(event, t)) ?? [t],
+      );
+      if (!unit.some((f) => fields.includes(f))) return;
       for (const target of targets) out.push({ event, target, awaiting: true });
     };
     const waiting = new Map<Seq, Target[]>();
@@ -2883,8 +2896,7 @@ class Replay {
         waiting.set(x.event, [...(waiting.get(x.event) ?? []), x.target]);
       if (x.status !== "candidate" || x.target === "existence") continue;
       if (this.closedCandidate(x.event, x.target) || this.onExistence(x.event, x.target)) continue;
-      if (this.unitOf(x.target).some((f) => fields.includes(f)))
-        out.push({ event: x.event, target: x.target, awaiting: false });
+      if (on(x.event, x.target)) out.push({ event: x.event, target: x.target, awaiting: false });
     }
     for (const [op, xs] of this.awaitingWritten)
       if (this.revertStatus.get(op) === "awaiting")
@@ -3171,6 +3183,19 @@ class Replay {
     return false;
   }
 
+  /** Records the unit of a pending `x` that has none yet: it stays the one its item was opened with. */
+  recordUnit(x: Item): void {
+    const key = etKey(x.event, x.target);
+    if (this.rec.units.has(key) || x.target === "existence") return;
+    if (x.status === "candidate") this.rec.units.set(key, this.unitOf(x.target));
+    // One item for the whole write: on existence, or on the fields it gave and no others.
+    if (x.status === "awaiting") {
+      const all = [...this.items, ...(this.awaitingWritten.get(x.op) ?? [])];
+      const whole = all.some((y) => y.event === x.event && y.target === "existence");
+      this.rec.units.set(key, whole ? [] : [x.target]);
+    }
+  }
+
   /** Copies the write-time judgement of operation `o` into the record. */
   recordOp(o: Op): void {
     const rec = this.rec;
@@ -3183,6 +3208,7 @@ class Replay {
     for (const x of [...this.items, ...awaiting]) {
       if (x.op !== o.op) continue;
       const key = etKey(x.event, x.target);
+      this.recordUnit(x);
       groups.set(key, [...(groups.get(key) ?? []), x]);
     }
     for (const [key, xs] of groups) {
@@ -3240,6 +3266,7 @@ class Replay {
     // compared with the kernel has one.
     for (const x of this.items) {
       const key = etKey(x.event, x.target);
+      this.recordUnit(x);
       groups.set(key, [...(groups.get(key) ?? []), x]);
     }
     for (const [key, xs] of groups) {

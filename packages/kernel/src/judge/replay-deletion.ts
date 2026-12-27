@@ -717,7 +717,11 @@ function* replayIn(
   const crossings = given.flatMap((r) =>
     r.kind === "schema_switch" && r.across ? [r.across] : [],
   );
-  let table = crossings[0]?.from ?? current;
+  // The version before the next of these switches, and after the last the current one: a switch that
+  // did not rebuild the table changed its shape too (a field added, one no longer required).
+  let crossed = 0;
+  const shapeNow = () => crossings[crossed]?.from ?? current;
+  let table = shapeNow();
   let records: readonly OpRecord[] =
     crossings.length === 0
       ? given
@@ -760,7 +764,7 @@ function* replayIn(
     if (r.kind === "schema_switch" && r.across !== undefined) {
       const { across } = r;
       // What is open in this replay on such a field is superseded too, no item opened for it.
-      const open = state.openOn(across.closes);
+      const open = state.openOn(across.closes, across.units);
       out = out.map((x) => convertedBy(across, x));
       records = records.map((x) => (x.op < r.op ? convertedBy(across, x) : x));
       shadows = shadows.map((x) => {
@@ -768,7 +772,8 @@ function* replayIn(
         return c.kind === "value" ? { ...x, value: c.value } : x;
       });
       repeated = repeatedWhenWritten(records, deleted);
-      table = across.to;
+      crossed++;
+      table = shapeNow();
       out.push({ ...r, ...open });
       // Its own array: `commit` adds to `out` and to the state both.
       state = new RowState(table, [...out]);
