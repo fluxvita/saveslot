@@ -149,6 +149,24 @@ describe.each(KINDS)("on a table of time %s", (kind) => {
   );
 
   it(
+    "a write that changes nothing on the affected row but declares a premise is warned of: the deletion then cannot be cancelled",
+    async () => {
+      const table = `meals_${kind}`;
+      const [r, other] = [await t.row(kind), await t.row(kind)];
+      const later = await t.send(table, place(r, "south"));
+      const id = await t.remove(later.words);
+      const seen: Any = await query(live.store, contextOf(now()), { table } as never);
+      const on = Object.values(other.on)[0];
+      const ver = seen.rows.find((x: Any) => (x.row ?? x.entity) === on).ver;
+      expect(await told({ ...place(r, "north"), premises: [{ table, ...other.on, ver }] })).toEqual(
+        [{ code: "pending_deletion_on_target", op: 0, item: id, expires_at: await dueOf(id) }],
+      );
+      await expect(cancel(id)).rejects.toMatchObject({ detail: { kind: "premise" } });
+    },
+    T,
+  );
+
+  it(
     "each deletion on the row is given once; the mark names the one due last",
     async () => {
       const r = await t.row(kind);

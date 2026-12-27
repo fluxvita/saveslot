@@ -4027,8 +4027,8 @@ async function writeIn(
       });
     }
   }
-  // Rows pending deletions affect that this operation wrote to, or named as a premise: a deletion is
-  // cancelled no more after either (07-scope-v1 «Cancellations in this version»: `ops_after_deletion`,
+  // Rows pending deletions affect that this operation wrote to, or that a premise it declared names
+  // or is declared on (a write that changed nothing included): a deletion is cancelled no more after any (07-scope-v1 «Cancellations in this version»: `ops_after_deletion`,
   // `premise`), so the receipt says so (03-deletion «Cancelling a deletion and the grace period»).
   // What the operation recorded decides: an op with no `write.base` and no declaration takes no
   // cancellation away. A row once, by the first op on it; a deletion once for an op.
@@ -4049,8 +4049,11 @@ async function writeIn(
     const premises = declared
       ? (
           await tx.query<{ i: unknown; tbl: string; row: string }>(
-            `SELECT op_index AS i, target_table AS tbl, target_row AS row FROM premise_decls
-             WHERE op = $1 ORDER BY op_index, decl_index`,
+            `SELECT op_index AS i, dep_table AS tbl, dep_row AS row, -1 AS j FROM premise_decls
+             WHERE op = $1
+             UNION
+             SELECT op_index, target_table, target_row, decl_index FROM premise_decls
+             WHERE op = $1 ORDER BY i, j`,
             [op],
           )
         ).rows
