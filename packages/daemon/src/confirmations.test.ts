@@ -182,6 +182,7 @@ async function server(): Promise<Deployment> {
         allowedOrigins: [],
         shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
         tenants: { maxOpen: 50, idleSeconds: 300 },
+        residueRewriteLimitMb: 64,
         web: { origin: VIEWER },
       },
       version: "0.0.0-test",
