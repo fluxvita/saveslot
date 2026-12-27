@@ -583,8 +583,11 @@
   | 到期的物理删除失败（磁盘满、锁超时、后端报错） | 读不到：确认时就已逻辑删除 | 照常对外服务；按退避重试；这项删除在 `saveslot status`、`saveslot doctor`、事项详情（整 slot 删除是它的状态）里标"逾期未物理删除"；服务器模式同时告警 |
   | 要清的内容块校验和不符 | 读不到 | 照删；在 `verify` 里如实报告 |
   | 残留清理出错：语句报错（权限类除外）、打开租户或取锁出错 | 读不到 | 照常对外服务；PGlite 上语句报错按 worker 故障处理（结束 worker、存储进入 `worker_failed`，与其他 worker 故障同一条路）；进度不推进；不算没成，按与没成相同的退避再试（下一行），两种模式都一样，再试时从进度处从头重做（PGlite 上再试会重新打开租户）；服务日志每次记一条 `residue_cleanup_failed`（§9「服务日志」），本机模式的 `saveslot status` 与 `saveslot doctor` 经 `/health` 的 `residue` 写明出错（`why` 为 `failed`）与下次什么时候试 |
-  | 原地清理遇到权限类的报错（PostgreSQL） | 读不到 | 不反复重试原地那一串：这个租户的残留不清，留在库的文件里；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`，下文「拿不到下一节的权限时」），本机模式的 `saveslot status` 与 `saveslot doctor` 也写明（经 `/health` 的 `residue`，[`06-cli.md`](06-cli.md)）；同一次打开里不再试，补齐之后，下次打开再清 |
+  | 残留清理缺授权（PostgreSQL） | 读不到 | 缺的只是实例的几项时，先做本库的几步，剩下预写日志；连本库的几步都没有权限做时，一步不做（都见下文「拿不到下一节的权限时」）。两种都不算做完：进度不推进；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`）与还剩什么（`left`），本机模式的 `saveslot status` 与 `saveslot doctor` 也写明（经 `/health` 的 `residue`，[`06-cli.md`](06-cli.md)）；同一次打开里，对它说的那些墓碑不再试，补齐之后，下次打开再从进度处完整做一遍 |
   | 残留清理没成：等待超时（`snapshot_timeout`），等待要读的视图读不到（`horizon_unreadable`），或一条语句等锁超时（`lock_timeout`，PostgreSQL） | 读不到 | 不是故障：照常对外服务，worker 照常；进度不推进，按退避重试（初值 1 分钟、每次加倍、上限 1 小时，内核常量），下次打开时也重试；`saveslot doctor` 与 `saveslot status` 有一行"残留清理未完成"（自哪条墓碑起、最近一次没成的原因与时刻；等待超时时还有挡着它的持有者，等锁超时时还有是哪一步，见「残留清理的做法」的成功判据），是提醒，不是不通过；服务日志每次记一条 `residue_cleanup_not_done`（§9「服务日志」） |
+  | 残留清理没成：磁盘满（`disk_full`，SQLSTATE `53100`，PostgreSQL） | 读不到 | 同上一行，只有再试的时刻不同：24 小时之后自动再试，不按退避（每试一次都把各张表重写一遍、多写一遍预写日志，反复试只会更满）。上一行的「下次打开时也重试」对它是例外：在那之前，打开租户与之后执行的删除都不提前它，后者归到时的那一次。这个时刻只记在进程里，腾出空间后重启服务器就马上再试；带是哪一步。在那之前，这个进程也不重写同一个 cell 上别的租户的表：它们的清理没成，原因 `server_paused`，到那个时刻再试 |
+  | 残留清理没成：重写表时连接断了（`rewrite_cut_off`，PostgreSQL） | 读不到 | 同上一行，同一个 cell 上别的租户也一样。预写日志写不下时整个实例会停，多半来不及说明原因；原因照知道的写（是哪一步 `step`，有 SQLSTATE 时带上），不说成磁盘满。SQLSTATE 是 `53100` 的算 `disk_full` |
+  | 残留清理没成：要重写的超过一次能重写的量（`rewrite_too_large`、`checkpoint_awaited`、`checkpoint_unreadable`，PostgreSQL，见下面「重写的上限」） | 读不到 | 一张表也不重写，带要重写多少（`bytes`）与上限（`limitBytes`）。`checkpoint_awaited` 按退避再试；另外两种不会自己再试，要运维先调大上限 |
   | 恢复流程里的补删没做完 | **读得到**：恢复出的数据里没有这次删除 | 不对外服务，直到补删完成 |
 
 ### 残留清理的做法
@@ -597,7 +600,9 @@
 4. （PostgreSQL）**第二次等待**：`ANALYZE` 之后再取一个参照事务号，同样等，最多 60 秒。清统计与 `ANALYZE` 把旧的统计行（高频值就是原文）留成死行，这次等的是还看得到它们的持有者；
 5. `VACUUM FULL pg_statistic`——必须在 `ANALYZE` 与第二次等待之后；
 6. `CHECKPOINT`，`pg_switch_wal()`，再两次 `CHECKPOINT`；
-7. 实例以 `wal_recycle = off` 运行（旧日志段不复用）：开始前与做完时各读一次，不是 `off` 按缺授权处理（上表权限类一行）。
+7. 实例以 `wal_recycle = off` 运行（旧日志段不复用）：开始前与做完时各读一次，不是 `off` 按缺授权处理（上表缺授权一行）。
+
+第 1 到 5 步只动**本库**；第 6、7 步动整个**实例**。
 
 PGlite 是单用户模式，没有别的会话，没有第 1、4 步。
 
@@ -609,29 +614,42 @@ PGlite 是单用户模式，没有别的会话，没有第 1、4 步。
   - `pg_replication_slots`：**所有**复制槽的 `xmin` 与 `catalog_xmin`，不论槽属于哪个库：物理槽的 `xmin`（备库开了 `hot_standby_feedback` 时由备库推着走）挡所有表；逻辑槽的 `catalog_xmin` 挡每个库的系统表，`pg_statistic` 在内（实测：别的库里的逻辑槽同样让本库 `pg_statistic` 的旧统计行留在新文件里）。
 
   比较用 `age()`：事务号会回绕，不能直接比大小。事务号与快照都不比参照旧的，看不到这些死行，不挡。这样数是保守的：PostgreSQL 自己不算的也算进去（普通 `VACUUM` 与 autovacuum 的快照，第一次等待时逻辑槽的 `catalog_xmin`），最多多等，不会漏。用例覆盖本库会话的快照、别的库里有事务号的事务、本库与别的库的两阶段事务、本库与别的库的逻辑复制槽；物理槽与备库反馈没有实测，查询照样把它们算进去。
-- **成功判据**：两次等待都在时限内等到、每条语句都在等锁上限内拿到锁、其余步骤都做完，才算成功；不事后检查。等待超时：没成，原因 `snapshot_timeout`，并点名到时仍挡着的持有者，供运维找到它：会话给库与 pid，两阶段事务给库与 GID，复制槽给槽名、所属的库与在用它的 pid；角色读得到时还给开始时刻（会话的事务开始时刻、两阶段事务的准备时刻）；每类给最旧的至多十个。三个视图有一个读不到：没成，原因 `horizon_unreadable`，带视图名与 SQLSTATE，不把读不到当作没有持有者。一条语句等锁超时：没成，原因 `lock_timeout`，带那一步的名字（与缺授权时点名的步骤同一套名字）。三者都是上表"没成"一行：这次不算，进度不推进。
+- **成功判据**：两次等待都在时限内等到、每条语句都在等锁上限内拿到锁、其余步骤都做完，才算成功；不事后检查。等待超时：没成，原因 `snapshot_timeout`，并点名到时仍挡着的持有者，供运维找到它：会话给库与 pid，两阶段事务给库与 GID，复制槽给槽名、所属的库与在用它的 pid；角色读得到时还给开始时刻（会话的事务开始时刻、两阶段事务的准备时刻）；每类给最旧的至多十个。三个视图有一个读不到：没成，原因 `horizon_unreadable`，带视图名与 SQLSTATE，不把读不到当作没有持有者。一条语句等锁超时：没成，原因 `lock_timeout`，带那一步的名字（与缺授权时点名的步骤同一套名字）。磁盘满：没成，原因 `disk_full`，同样带那一步的名字。第 2 或第 5 步里连接断了、超过上限、cell 停着：没成，各有自己的原因（见上表）。它们都是上表"没成"一行：这次不算，进度不推进。
 - **等锁有上限**（PostgreSQL）：清理的每条语句执行前把会话的 `lock_timeout` 设为 5 秒，执行完就复位，所以两条语句之间插进来的这个租户的事务照常等锁，不受它影响；与移除 slot 删表的等待上限（§7「删表有等待上限」）同一个数。`lock_timeout` 管的是每一次等锁，一条语句要等几把锁时各等至多 5 秒。要有这个上限，是因为清理的语句和这个租户的事务排在同一条队里：`VACUUM FULL` 要表上的 `ACCESS EXCLUSIVE` 锁，别的进程里读过这张表、还没结束的事务一直持着 `ACCESS SHARE`，没有上限时它等多久，这个进程对这个租户的读写就跟着排多久，别的进程新来用这张表的也排在这把等着的锁后面；而别处的读事务多长，规格不设上限。等锁超时（SQLSTATE `55P03`）不是语句报错，按上表"没成"一行处理：原因 `lock_timeout`，带超时的那一步，进度不推进，退避重试，下次从头重做。等锁的请求一旦排上，后来的锁请求都排在它后面，它只等此刻已持锁的；所以只有持锁超过 5 秒的事务才会让清理没成，短读一个接一个不会。等锁超时落在 `analyze` 这一步时，各表的统计已经清掉：到后面某次清理做过这一步之前，这些表没有统计信息，清理在同一处被停下时也是这样；全库的 `ANALYZE` 要等每张表的 `SHARE UPDATE EXCLUSIVE` 锁，防回绕的 autovacuum 持着它、不给等锁的让路，它跑多久，清理就可能一直在这一步没成。
 - **不读服务器的文字**：判断一步做没做、能不能算成功，只用事务号、系统视图、文件节点、权限函数与 SQLSTATE，不读服务器返回的提示与报告（`lc_messages` 只有超级用户能在会话里改，托管与用户的实例可能是任何语言）。
-- **被跳过的步骤**：PostgreSQL 对角色没有权限的 `VACUUM`、`ANALYZE` 只给警告、跳过那张表，不报错。所以 `VACUUM FULL` 前后各读一次 `pg_relation_filenode`，没变就是被跳过了；清统计与 `ANALYZE` 之前用 `has_table_privilege(…, 'MAINTAIN')` 查每张表与 `pg_statistic`。两者都按缺授权处理（上表权限类一行），在 PostgreSQL 上报 `purge_permission`。
+- **被跳过的步骤**：PostgreSQL 对角色没有权限的 `VACUUM`、`ANALYZE` 只给警告、跳过那张表，不报错。所以 `VACUUM FULL` 前后各读一次 `pg_relation_filenode`，没变就是被跳过了；清统计与 `ANALYZE` 之前按下一节的库内判据查每张表与 `pg_statistic`。两者都按缺授权处理（上表缺授权一行），在 PostgreSQL 上报 `purge_permission`。
+- **一个进程里同时至多一个租户在重写表**（PostgreSQL，第 2、3 步）：别的租户排队，照常读写；正在重写的租户，用到那张表的请求等这张表写完。两次等待与重写 `pg_statistic` 不占位，免得一个一直不放手的持有者让每个租户轮流占着。做到哪条墓碑在第一次等待之前定下，排到之后不重读：排队期间执行的删除归下一次。排队的租户占着连接池的一个位置（§7「连接」），所以至多排一分钟，没轮到就放开，像别的进程正在清理它时一样退避再试，不算没成，也不记日志。
+- **重写的上限**（PostgreSQL）：重写一张表要写一个新文件，还要把它写进实例的预写日志，实例要等一次检查点过去才回收这段日志。日志写不下时整个实例会停，而且不腾出空间可能起不来。
+  - **要多少空间**：新文件至多是最大一张表连同索引与 TOAST 的大小；预写日志至多是重写量的两倍（刚写入、还没被读过的行是两倍，因为实例开着数据校验和时旧页也要记一遍；其余约一倍），总量以两次检查点之间能积下的为限：平时可到 `max_wal_size`，日志归档或复制槽落后时更多。
+  - **只做第 1 到 5 步时**（缺实例的授权）：一个进程在一个 cell 上，在一次检查点过去之前重写的量，各租户的表连同索引与 TOAST 合计，不超过 `SAVESLOT_RESIDUE_REWRITE_LIMIT_MB`（[`06-cli.md`](06-cli.md) §4.1；缺省 64，`0` 表示一点也不自动重写）。一个租户的表自己就超过：不做，直到运维调大它（`rewrite_too_large`）。加上之前重写的才超过：等一次检查点过去再做（`checkpoint_awaited`）。用缺省值时，清理自己至多约用 200 MB。上界不计别的写入：重写之后的那次检查点还要写完重写过的页，做完之前别的写入的日志也都留着，比平时留得久。所以磁盘要够日志涨到 `max_wal_size`，再加 200 MB。
+  - **检查点过没过**：每次重写结束时记下日志的位置；最近一次检查点从这个位置或之后开始（`pg_control_checkpoint()` 的 `redo_lsn`），就算过了，合计从头算起。实例上别的写入不算进去，免得写入多的实例让清理一直等。这个函数调不了时，看 `pg_stat_checkpointer` 的计数（`num_done`）：多做完两次，或多做完一次而且过了两倍 `checkpoint_timeout`，因为头一次可能在重写结束之前就开始了。两样都读不到就当没过：到了上限，这个进程不再重写（`checkpoint_unreadable`）。
+  - **授权齐全时**：第 1 到 7 步不受这个上限约束；磁盘满或连接断了之后 cell 停着，对它一样适用。
+  - 合计与停着的时刻都只记在进程里：几个服务进程各算各的，重启后从头算。
 - 语句清单固定在存储后端里，不接受外部 SQL；全部语句幂等，中途崩溃或没成都从头重做。两条语句之间插进来的写入不影响：进度按墓碑位置记，新写入里没有已删的原文。
 - 代价（10 万行的租户，macOS）：PostgreSQL 约 0.3 s、PGlite 约 0.5 s；清理期间一条写入最长等 PostgreSQL 约 10 ms、PGlite 约 50 ms（PGlite 上写入与清理同一个队列，最多等一条语句）。
-- **拿不到下一节的权限时**（典型是托管的 PostgreSQL 服务）：不做原地清理，这个租户的残留留在库的文件里（预写日志、空闲页、旧的统计行），直到授权补齐之后的下一次清理。打开租户时已知缺某一项（在租户库里查到的，或 `server start` 核对时查到的 `pg_switch_wal()`），清理一开头就拒绝（`purge_permission`，在任何一步之前，一张表也不重写）。打开时不知道有没有 `pg_switch_wal()`（没做启动核对，如 `server restore`，或核对失败了）就不算缺：清理照做，到第 6 步才被拒（`purge_permission`，步骤 `switch_wal`），这时表与 `pg_statistic` 已经重写过、第一次检查点已做，而可能还留着被删原文的那个日志段没有切出去。这一次不算清理完成：进度不前进，也不会报成完成；授权补齐之后，这个租户下一次打开时的清理把每一步再做一遍（表再重写一次，不会改变别的）。两种情况下，拒绝与服务日志的 `residue_cleanup_not_done` 带着缺的每一项（`missing`），不报成功；同一次打开里不再试。删除回执与删除事项详情的 `states` 里，这样的部署从确认起就列出 `residue` 这一处：`retained`、`since` 为确认的时刻、不带 `due`、带 `missing`（[`04-contract-types.md`](04-contract-types.md) §4.8 `DeletionState`），用户在确认删除时就知道这里清不掉残留；能原地清理的部署，执行之后、清完之前才列，清完就不再列。本机模式的 `saveslot status` 与 `saveslot doctor` 经 `/health` 的 `residue` 写明没清、缺的是哪一项（[`06-cli.md`](06-cli.md)）。另一种做法是重建（同实例新库重放日志，能保证到哪一步、代价与回执的说法见决定稿 [`residue-cleanup-managed-postgres.md`](../process/decisions/residue-cleanup-managed-postgres.md)），不在本节的做法之内（[`07-scope-v1.md`](07-scope-v1.md) 风险 7）。以后采用重建时，新库只有日志能重放出来的东西，要在校验之后、切换之前把应用层 schema 原样搬进新库，重建期间应用层的写入同样被拒（§8「应用层存储」）。
-- **启动时核对**（PostgreSQL）：`server start` 在 cell 的维护库上把下一节的各项授权与实例的 `wal_recycle` 核一次，缺了就警告（§9 `residue_cleanup_unavailable`），照常启动；每次打开租户时再核对连接角色有没有下一节的各项授权（`pg_switch_wal()` 在维护库里，一个进程查一次；在那里问不到时不算缺，由切换日志段那一步自己被拒或出错）、实例的 `wal_recycle` 是不是 `off`；都具备才做原地清理，缺任何一项就不做；核对的结果（`residueMode`：原地，或者不是、缺的是哪几项）由存储端口给出，宿主读得到。PGlite 上总是原地清理。
+- **拿不到下一节的权限时**（典型是托管的 PostgreSQL 服务）：
+  - **库内判据不满足**（下一节第一行）：一步不做，清理一开头就以 `purge_permission` 拒绝，一张表也不重写，`missing` 含 `pg_maintain`；同一次打开里不再试。
+  - **库内判据满足，另外几项缺任何一项**：做第 1 到 5 步，第 6、7 步整体不做，之后以 `purge_permission` 拒绝。这个租户的库的表文件、索引与统计信息里已经没有被删原文；实例的预写日志里还有，等实例自己回收并覆盖，实例的日志归档、备库与备份可能留得更久。做到哪条墓碑记在 `task_cursors` 的一行里（§8）：取新旧两值中大的；之后没有新墓碑就不再重写表，同一次打开里又执行了删除就接着做。它不是残留进度：进度不推进，授权补齐之后，下一次打开从进度处完整做一遍。把残留进度往回移时，同一个事务里这一行也移回同一处。
+  - **不知道有没有 `pg_switch_wal()`**（没做启动核对，或核对失败了）：打开不等它，也不算缺。清理在第 1 步之前到维护库问一次，只在别的都有、它的答案影响做哪几步时才问；有就记住，没有不记住（下次清理再问，补齐授权后不用重启）；问不到就按有往下做，到第 6 步才被拒时（步骤 `switch_wal`），本库的几步已经记下。打开之后 `wal_recycle` 改成了 `on` 的，开始前读到，同样只做第 1 到 5 步。
+  - 拒绝与服务日志的 `residue_cleanup_not_done` 带着缺的每一项（`missing`）与还剩什么（`left`），不报成功。本库的几步等快照、读视图、等锁没成或磁盘满时，原因是那一个，`missing` 照列，照样再试。
+  - 删除回执与删除事项详情的 `states` 里，打开时就知道缺授权的，从确认起就列出 `residue` 这一处：`retained`、`since` 为确认的时刻、不带 `due`、带 `missing`（[`04-contract-types.md`](04-contract-types.md) §4.8 `DeletionState`），用户在确认删除时就知道；本库的几步做过这项删除的墓碑之后，另带 `left`。能完整清理的部署，执行之后、清完之前才列，清完就不再列。本机模式的 `saveslot status` 与 `saveslot doctor` 经 `/health` 的 `residue` 写明（[`06-cli.md`](06-cli.md)）。
+  - 另一种做法是重建（同实例新库重放日志，能保证到哪一步、代价与回执的说法见决定稿 [`residue-cleanup-managed-postgres.md`](../process/decisions/residue-cleanup-managed-postgres.md)），不在本节的做法之内（[`07-scope-v1.md`](07-scope-v1.md) 风险 7）。以后采用重建时，新库只有日志能重放出来的东西，要在校验之后、切换之前把应用层 schema 原样搬进新库，重建期间应用层的写入同样被拒（§8「应用层存储」）。
+- **启动时核对**（PostgreSQL）：`server start` 在 cell 的维护库上把下一节的各项授权与实例的 `wal_recycle` 核一次，缺了就警告（§9 `residue_cleanup_unavailable`），照常启动；每次打开租户时再核对连接角色有没有下一节的各项授权（`pg_switch_wal()` 在维护库里，一个进程查一次；在那里问不到时不算缺，由切换日志段那一步自己被拒或出错）、实例的 `wal_recycle` 是不是 `off`；缺了怎么做见上一条；启动时在维护库上看不出租户库归谁，所以不报 `pg_maintain`；核对的结果（`residueMode`：原地，或者不是、缺的是哪几项）由存储端口给出，宿主读得到。PGlite 上总是原地清理。
 - 不处理的：文件删除后留在文件系统空闲块或固态硬盘上的旧数据，删除回执如实说明。第 6 步切出去的日志段被复制槽（`restart_lsn` 之后的）、`wal_keep_size` 或归档留着时，里面的原文留到它们放掉那些段，不在核对之内；做完这几步说的是做了什么，不是预写日志里已经没有。
-- **删除整个租户**（服务器模式，§9「删除整个租户（服务器模式）」）：删掉 database 即删掉它的数据文件、索引与统计信息，相当于重建一路的「删掉旧库」，第 1 到 4 步没有对象；剩下实例的预写日志，在删完之后对租户所在的 cell 做第 5 步，实例照第 6 步运行。这一步只看下一节里它用到的两项授权（`pg_checkpoint`、`pg_switch_wal()` 的执行权限）与 `wal_recycle`，不看打开时报出的是原地清理还是重建（那还要 `pg_maintain`，这一步用不到）；缺其中一项时不做、不反复重试，删除照常完成，回执写明缺的是哪一项，说法与重建时的「实例的预写日志」相同。
+- **删除整个租户**（服务器模式，§9「删除整个租户（服务器模式）」）：删掉 database 即删掉它的数据文件、索引与统计信息，相当于重建一路的「删掉旧库」，第 1 到 4 步没有对象；剩下实例的预写日志，在删完之后对租户所在的 cell 做第 5 步，实例照第 6 步运行。这一步只看下一节里它用到的两项授权（`pg_checkpoint`、`pg_switch_wal()` 的执行权限）与 `wal_recycle`，不看打开时报出的是原地清理还是重建（那还看本库的几步能不能做，这一步用不到）；缺其中一项时不做、不反复重试，删除照常完成，回执写明缺的是哪一项，说法与重建时的「实例的预写日志」相同。
 
 ### 残留清理在 PostgreSQL 上需要的权限
 
-SaveSlot 连 PostgreSQL 用的角色若不是超级用户，部署时要授予下面四项：
+SaveSlot 连 PostgreSQL 用的角色若不是超级用户，完整的清理要下面几项。第一项在 SaveSlot 自己建的库里本来就有：
 
 | 用途 | 授权 |
 |---|---|
-| `VACUUM FULL`、清统计与 `ANALYZE`（不归这个角色所有的表，以及 `pg_statistic`） | `GRANT pg_maintain TO <角色>;`（PostgreSQL 17 起的预置角色） |
+| 本库的几步：`VACUUM FULL`、清统计与 `ANALYZE` | **库内判据**：对每张表有 `MAINTAIN`（表的所有者就有），并且对 `pg_statistic` 有 `MAINTAIN` 或者有这个库的所有者的权限（`pg_has_role(<所有者>, 'usage')`：就是所有者，或继承它的权限）。租户库与其中的表由这个角色自己建，所以不用另授；库或表归别的角色时才要 `GRANT pg_maintain TO <角色>;`（PostgreSQL 17 起的预置角色），`missing` 也只在这时列它 |
 | `CHECKPOINT` | `GRANT pg_checkpoint TO <角色>;` |
 | `pg_switch_wal()` | 在 cell 的维护库里执行 `GRANT EXECUTE ON FUNCTION pg_switch_wal() TO <角色>;`（默认没有授给 `PUBLIC`）。这个函数作用于整个实例，在哪个库里调都一样，但它的授权是按库的，而租户库从 `template0` 建，授权带不过去：清理在连维护库的连接上执行它（维护库按定义和租户库在同一个实例上），占进程里删库的那一轮（不另开连接，[`06-cli.md`](06-cli.md) §4.1 的连接预算不变），在各步骤中的位置不变；授权也在那里核对 |
 | `wal_recycle = off` | 写进实例配置：`ALTER SYSTEM SET wal_recycle = off;` 后重载（`SELECT pg_reload_conf();`）。它由检查点进程读取，会话里 `SET` 不起作用；非超级用户执行 `ALTER SYSTEM` 要 `GRANT ALTER SYSTEM ON PARAMETER wal_recycle TO <角色>;`，也可以由运维直接改 `postgresql.conf` |
 
-- 清统计用的 `pg_clear_attribute_stats` 是 PostgreSQL 18 起才有的函数，要的权限就是 `MAINTAIN`（`pg_maintain`），不另授；服务器模式本来就只接受 PostgreSQL 18 的服务器，所以不会遇到没有这个函数的实例。
+- 清统计用的 `pg_clear_attribute_stats` 是 PostgreSQL 18 起才有的函数，要的权限就是 `MAINTAIN`，不另授；服务器模式本来就只接受 PostgreSQL 18 的服务器，所以不会遇到没有这个函数的实例。
 - 两次等待读 `pg_stat_activity`、`pg_prepared_xacts`、`pg_replication_slots`，三个视图默认对所有角色开放，不需要额外授权（不需要 `pg_read_all_stats`）。部署方收回了其中一个的 `SELECT` 时，清理一直不算成功（`horizon_unreadable`）、进度不推进，授回之后，下一次重试就能做完。
 - **这几步是实例级的**：切日志段、检查点、`wal_recycle` 作用于整个实例，不是一个 database。服务器模式下每租户一个 database、同一实例上有许多租户：清理按实例合并着做（一段时间内到期的各租户的表重写与 `pg_statistic` 重写各自做完，再统一切一次日志段、做检查点），不是每个租户各切一次；删除整个租户的那一步（上一节最后一条）也与同一段时间里到期的逐条删除按实例合并着做。另一个 database 的会话只持快照时不挡本库的清理（实测），所以一个租户只读的长事务不会让别的租户的清理"没成"；已分到事务号的事务、两阶段事务与复制槽例外，不论属于哪个库都挡每个库（上一节「持有者」），所以长时间不结束的写事务会让同一实例上所有租户的清理等它：这期间到期的清理都按"没成"处理、退避重试，照记"残留清理未完成"，点名的持有者就是那个事务。这是有意的代价：宁可推迟，也不在被删原文还在文件里时报成功。
 
@@ -654,7 +672,7 @@ interface StorageBackend {
 interface TenantStore {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>     // 串行写事务；本机模式开头核对 epoch（格式只在打开时读），服务器模式开头取锁、核对格式与封存
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>  // PGlite 上与写同一队列
-  purgeResidue(tables: string[], opts?: { signal?: AbortSignal }): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；整个 slot 的墓碑给的是一份固定的租户级的表，不含已删掉的物理表（§7「物理删除按时执行」）；做法与判据见 §7「残留清理的做法」。signal 中止（宿主下线）时，正在执行的那一步做完，之后的不做，回 { ok: false, why: "stopped" }。residueMode（打开时核对）不是原地时，一开头就抛 purge_permission（step 为 grants，missing 列出缺的各项），一步也不做；同一个存储上已有一次在跑时抛 purge_running。residueMode?: "in_place" | { inPlace: false, missing: ("pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle")[] }，没有这个属性就是总能原地（PGlite）。PurgeOutcome = { ok: true } | { ok: false, why: "stopped" } | { ok: false, why: "snapshot_timeout", holders: PurgeHolder[] } | { ok: false, why: "horizon_unreadable", view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots", sqlState?: string } | { ok: false, why: "lock_timeout", step: string }（PostgreSQL：一条语句等锁超时，step 是那一步），PurgeHolder = { kind: "session" | "prepared" | "slot", database?, pid?, name?, since? }（name 是 GID 或槽名，since 是 UTC 的 ISO 8601）；没成不是故障；语句报错照抛，缺授权或步骤因缺授权被跳过（PostgreSQL）抛 purge_permission
+  purgeResidue(tables: string[], opts?: { signal?: AbortSignal, lacking?: ResidueGrant[], onDatabaseDone?: () => Promise<void> }): Promise<PurgeOutcome> // 物理删除后原地清理明文残留：重写给出的本租户的表（不是本租户的表就拒绝，一步也不做），再处理统计信息与预写日志；整个 slot 的墓碑给的是一份固定的租户级的表，不含已删掉的物理表（§7「物理删除按时执行」）；做法与判据见 §7「残留清理的做法」。signal 中止（宿主下线）时，正在执行的那一步做完，之后的不做，回 { ok: false, why: "stopped" }。缺授权（residueMode 所说的，或 opts.lacking 给的）：缺 pg_maintain 时一开头就抛 purge_permission（step 为 grants，missing 列出缺的各项），一步也不做；只缺别的，做完第 1 到 5 步再抛。opts.onDatabaseDone 在第 5 步之后、第 6 步之前调用，由调用方记下做到哪。residueLacks?(): Promise<ResidueGrant[]> 在每次清理之前问：打开时缺的，加上此刻的 wal_recycle，再加上不知道而又影响做哪几步时才问的 pg_switch_wal；同一个存储上已有一次在跑时抛 purge_running。residueMode?: "in_place" | { inPlace: false, missing: ("pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "wal_recycle")[] }，没有这个属性就是总能原地（PGlite）。PurgeOutcome = { ok: true } | { ok: false, why: "stopped" } | { ok: false, why: "snapshot_timeout", holders: PurgeHolder[] } | { ok: false, why: "horizon_unreadable", view: "pg_stat_activity" | "pg_prepared_xacts" | "pg_replication_slots", sqlState?: string } | { ok: false, why: "lock_timeout", step: string }（PostgreSQL：一条语句等锁超时，step 是那一步） | { ok: false, why: "disk_full" | "rewrite_cut_off", step: string, sqlState?: string }（磁盘满；重写时连接断了） | { ok: false, why: "server_paused", waitMs: number }（这个 cell 上还要停 waitMs 不重写） | { ok: false, why: "rewrite_too_large" | "checkpoint_awaited" | "checkpoint_unreadable", bytes: number, limitBytes: number }（要重写 bytes，超过上限） | { ok: false, why: "in_line" }（一分钟里没轮到重写，什么都没重写），PurgeHolder = { kind: "session" | "prepared" | "slot", database?, pid?, name?, since? }（name 是 GID 或槽名，since 是 UTC 的 ISO 8601）；没成不是故障；语句报错照抛，缺授权或步骤因缺授权被跳过（PostgreSQL）抛 purge_permission
   snapshot(): Promise<SnapshotRef>                     // 物理快照，只用来加速；按备份对待（第一版不做）
   formatVersion: number
   close(): Promise<void>
@@ -803,7 +821,7 @@ interface AnchorStore {
 | `last_read`（最近读到的 `ver`、`sv`、事项版本） | `audit` | 兜底从零开始：没带版本的写入报 `read_first` | 有 |
 | `possibly_affected` | `audit` | 之前读到旧值的连接实例不再收到提醒 | 有 |
 | `field_name_usage` | `audit` | 改名预览少列消费方 | 有 |
-| `task_cursors`（后台任务进度；迁移的构建次数） | `ops` 内部操作 | 由 (a) 里未完成的迁移与待执行的删除重新推出；迁移的次数从零重数（data-model「失败与崩溃」） | 有 |
+| `task_cursors`（后台任务进度；迁移的构建次数；残留清理「本库的几步」做到哪条墓碑） | `ops` 内部操作 | 由 (a) 里未完成的迁移与待执行的删除重新推出；迁移的次数从零重数（data-model「失败与崩溃」）；本库的几步从残留进度处重做一遍 | 有 |
 | `residue_progress`（残留清理做到哪条墓碑） | `ops` 内部操作 | 对全部墓碑重做一遍清理，操作幂等 | 有 |
 | `activity_last_seen`（每个主体一行：最近一次调用 `activity` 的时刻；存储格式 8 起） | `audit` | 连接实例列表里的「最近查看动态」时刻清空，下次调用再记 | 有 |
 | 构建中的新版表 | `schema` | 从日志重建 | 有 |
@@ -1035,7 +1053,7 @@ interface AnchorStore {
   **自部署的前提**（对数据库一侧）：
   - **PostgreSQL 18**：cell 所在的实例是 18.x（§8「租户存储」里后端与版本那张表），后端遇到别的大版本时拒绝打开租户。控制面库可以放在同一个实例上。
   - **服务用的数据库角色**：是控制面库的属主（`server init` 在里面建表）；在 cell 所在的实例上有 `CREATEDB`，并能连上维护库（建租户时在维护库里执行 `CREATE DATABASE`，租户库因此归这个角色所有）。不需要超级用户。要给应用层存储第二道隔离时，另要 `CREATEROLE`，或由部署方预先建好应用层角色（§8「应用层存储」）；没有也能运行。
-  - **物理删除后的明文残留**：要在原地清理，这个角色还要四项授权、实例要以 `wal_recycle = off` 运行（§7「残留清理在 PostgreSQL 上需要的权限」）；缺任何一项，这个部署不做原地清理：被删原文会留在库的文件与实例的预写日志里，直到授权补齐之后的下一次清理；清理的拒绝与服务日志带着缺的是哪一项（§7「残留清理的做法」）。
+  - **物理删除后的明文残留**：要完整地清理，这个角色还要两项授权、实例要以 `wal_recycle = off` 运行（§7「残留清理在 PostgreSQL 上需要的权限」）；缺其中任何一项，只清这个租户自己的库，被删原文还留在实例的预写日志里，等实例自己回收并覆盖，或等授权补齐之后的下一次清理；清理的拒绝与服务日志带着缺的是哪一项（§7「残留清理的做法」）。
 
 ### 删除整个租户（服务器模式）
 
@@ -1209,8 +1227,8 @@ interface AnchorStore {
   | `high_water_not_advanced` | 吊销、改范围，或一次删除的确认、撤回、执行已提交，锚点的高水位没能随后推进（`tenant`、`code`）；留给关闭时推进、下次打开时纠正（§8「锚点存储」） |
   | `tenant_staging_left` | 导入留下的暂存库在打开租户时没能删掉，下次打开再试 |
   | `residue_cleanup_failed` | 一次残留清理出错（一条语句、打开租户或取锁出错；§7「物理删除按时执行」表里出错那一行：不算没成，按退避再试），或清理之后放锁出错（`step` 为 `unlock`；清理的结果照旧，这把锁留到这条连接断开）：`tenant`、`step`（放锁时）、`code`（存储的错误码）、`sql_state`（有的话）；不写数据库的报错原文 |
-  | `residue_cleanup_not_done` | 一次残留清理没成（§7「物理删除按时执行」）：`tenant`、`why`（`snapshot_timeout`、`horizon_unreadable`、`lock_timeout` 或 `purge_permission`）、`from`（自哪条墓碑起）、`next_at`（下次什么时候试，缺授权时没有）；等待超时另有 `holders`（挡着它的持有者：会话的库与 pid、两阶段事务的库与 GID、复制槽的名字与库，读得到时带开始时刻），视图读不到另有 `view` 与 `sql_state`，等锁超时另有 `step`（超时的语句是哪一步的），缺授权另有 `step`（一开头就拒绝时是 `grants`）与 `missing`（缺的各项，逗号隔开），其中有 `pg_switch_wal` 时再带 `grant`（授予它的语句）与 `in`（在哪个库里执行：cell 的维护库） |
-  | `residue_cleanup_unavailable` | `server start` 时在 cell 的维护库上核对残留清理要的授权（§7「残留清理在 PostgreSQL 上需要的权限」），缺了一项或几项：`missing`（缺的各项，逗号隔开），其中有 `pg_switch_wal` 时同上带 `grant` 与 `in`。只是警告：服务器照常启动，缺着的期间原地清理被拒 |
+  | `residue_cleanup_not_done` | 一次残留清理没成（§7「物理删除按时执行」）：`tenant`、`why`（`snapshot_timeout`、`horizon_unreadable`、`lock_timeout`、`disk_full`、`rewrite_cut_off`、`server_paused`、`rewrite_too_large`、`checkpoint_awaited`、`checkpoint_unreadable` 或 `purge_permission`）、`from`（自哪条墓碑起）、`next_at`（下次什么时候试，缺授权或要运维调大上限时没有）；等待超时另有 `holders`（挡着它的持有者：会话的库与 pid、两阶段事务的库与 GID、复制槽的名字与库，读得到时带开始时刻），视图读不到另有 `view` 与 `sql_state`，等锁超时、磁盘满与连接断了另有 `step`（那条语句是哪一步的；连接断了且有 SQLSTATE 时另有 `sql_state`），因重写的上限没做另有 `rewrite_mb`（要重写多少）、`limit_mb`（上限）与 `free_mb`（除实例平时写的之外，可能要用多少空闲空间），要运维调大上限时再带 `set`（哪个设置、至少多大），重启也行时带 `until`（`restart`），缺授权另有 `step`（事先就知道缺时是 `grants`）；不论哪种原因，知道缺什么时都有 `missing`（缺的各项，逗号隔开），本库的几步已做完时都有 `left`（还剩什么：`write_ahead_log`）；`missing` 里有 `pg_switch_wal` 时再带 `grant`（授予它的语句）与 `in`（在哪个库里执行：cell 的维护库） |
+  | `residue_cleanup_unavailable` | `server start` 时在 cell 的维护库上核对残留清理要的授权（§7「残留清理在 PostgreSQL 上需要的权限」），缺了一项或几项：`missing`（缺的各项，逗号隔开），其中有 `pg_switch_wal` 时同上带 `grant` 与 `in`。不含 `pg_maintain`（租户库归谁在这里看不出）。只是警告：服务器照常启动，缺着的期间预写日志不清 |
   | `app_storage_layer` | 一个租户的应用层 schema 建立时（§8「应用层存储」）：`tenant`、`layers`（`1` 或 `2`），为 `1` 时附原因 `why`（`no_role`：没有能切换过去的角色，也没有 `CREATEROLE`；`role_attributes`：角色不是 `NOLOGIN` 或带有别的属性；`inherits`：服务角色经会继承的成员关系拿到了这个角色的权限；`superuser`：服务角色是超级用户；`reaches`：服务角色自己就能用这个 schema，比如经 `pg_read_all_data`；`partial`：schema 归这个角色，但其中还有对象不归它，是没挪完的手工挪动）。租户的 schema 在打开时挪给了这个角色：`layers` `2`（或 `1` 带 `why` `reaches`）、`moved` `1`。只有第一道、角色现在已可用而没挪成的租户，每个进程一次：`layers` `1`、`could` `2`，并附原因 `not_moved`（`lock_timeout`、`denied`、`objects`：schema 里有关系以外的对象不归这个角色，或错误的 SQLSTATE）；下一次打开再试。`server restore` 里做的挪动同样在那里记下 |
   | `restore_positions_not_checked` | `server restore` 没有查删除登记为某次删除列的一部分位置，因为恢复出的日志里只有它的一部分源数据（`tenant`、`deletion`、`positions`：几个；03-deletion「恢复时的其他规则」）。中断的恢复接着做时可能再写一次。由命令写到它自己的标准错误 |
   | `app_storage_unavailable` | 一个租户的应用层存储打不开（§8「应用层存储」）；租户照常提供内核的服务，用到这份存储的操作被拒（`unavailable`）：`tenant`、`reason`（`outdated`、`no_format`、`unopened`），为 `unopened` 时有 `sqlstate` 就附上 |

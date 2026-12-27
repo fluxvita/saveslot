@@ -96,6 +96,7 @@ beforeAll(async () => {
     allowedOrigins: [],
     shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
     tenants: { maxOpen: 50, idleSeconds: 300 },
+    residueRewriteLimitMb: 64,
     identity: { issuer: PLATFORM, loginUrl: LOGIN_URL, keysFile },
   };
   await CursorKeys.createFile(config.handleKeyFile);

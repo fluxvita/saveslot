@@ -52,6 +52,7 @@ describe("the server mode's configuration", () => {
       allowedOrigins: [],
       shutdown: { drainSeconds: 10, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
+      residueRewriteLimitMb: 64,
       appRole: "saveslot_app",
       tenantRequestsMax: 16,
       activityWaits: { perConnection: 2, perUser: 4, max: 8, recheckMs: 2_000 },
@@ -123,6 +124,8 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_TENANT_CONNECTIONS", "10001", "not an integer of 1 to 10000"],
     ["SAVESLOT_TENANT_IDLE", "0", "not an integer of 1 to 86400"],
     ["SAVESLOT_TENANT_IDLE", "5m", "not an integer of 1 to 86400"],
+    ["SAVESLOT_RESIDUE_REWRITE_LIMIT_MB", "64MB", "not an integer of 0 to 1048576"],
+    ["SAVESLOT_RESIDUE_REWRITE_LIMIT_MB", "1048577", "not an integer of 0 to 1048576"],
     ["SAVESLOT_APP_ROLE", "r".repeat(64), "a role name, at most 63 bytes"],
     ["SAVESLOT_APP_ROLE", "app\nrole", "a role name, at most 63 bytes"],
     ["SAVESLOT_TENANT_DELETION_GRACE", "1814401", "not an integer of 0 to 1814400"],
@@ -421,6 +424,13 @@ describe("the server mode's configuration", () => {
       readServerConfig({ ...GOOD, SAVESLOT_TENANT_CONNECTIONS: "200", SAVESLOT_TENANT_IDLE: "60" })
         .tenants,
     ).toEqual({ maxOpen: 200, idleSeconds: 60 });
+  });
+
+  it("what the residue clean-up may rewrite at once: SAVESLOT_RESIDUE_REWRITE_LIMIT_MB, 64 unset, 0 for nothing", () => {
+    const of = (v: string) =>
+      readServerConfig({ ...GOOD, SAVESLOT_RESIDUE_REWRITE_LIMIT_MB: v }).residueRewriteLimitMb;
+    expect(readServerConfig(GOOD).residueRewriteLimitMb).toBe(64);
+    expect([of("0"), of("500")]).toEqual([0, 500]);
   });
 
   it("the application-layer role: SAVESLOT_APP_ROLE, saveslot_app by default", () => {

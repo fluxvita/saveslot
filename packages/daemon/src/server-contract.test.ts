@@ -191,6 +191,7 @@ function serverFixture(shape: Shape) {
       allowedOrigins: [],
       shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
+      residueRewriteLimitMb: 64,
       // No check again: a waiting activity is woken by this process's commits alone, which its
       // test then holds to.
       activityWaits: WAIT_LIMITS,
