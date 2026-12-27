@@ -1,24 +1,28 @@
 // What a person does with a connection from its row (docs/spec/13-web-viewer/05-browsing.md §11):
-// revoke it, rename it, narrow its slot range. Wider is the command line's (02-sessions §3.2).
+// revoke it, rename it, narrow its slot range, or ask for a wider one, which is confirmed elsewhere.
 
 import type { Connection } from "@fluxvita/saveslot-contract";
-import { useEffect, useState } from "react";
-import type { WebClient, WebError } from "../client.ts";
+import { useState } from "react";
+import type { WebClient } from "../client.ts";
 import { everyPage } from "../cursor-list.ts";
-import { getStrings, type ViewerLocale } from "../i18n.ts";
-import { formatError } from "../pending-helpers.ts";
+import { useAsk, useFresh } from "../hooks/useAsked.ts";
+import { getStrings } from "../i18n.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
+import {
+  type AskDialogProps,
+  askRefusal,
+  Check,
+  everySlot,
+  Fresh,
+  SlotChoices,
+} from "./AskDialogs.tsx";
 
-export type ConnectionAction = "revoke" | "rename" | "narrow";
+export type ConnectionAction = "revoke" | "rename" | "narrow" | "widen";
 
-interface DialogProps {
-  readonly client: WebClient;
+interface DialogProps extends AskDialogProps {
   readonly connection: Connection;
-  readonly locale: ViewerLocale;
-  readonly onClose: () => void;
-  /** Done, with what to tell the person. */
-  readonly onDone: (told: string) => void;
-  readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
+  /** The page it is on. */
+  readonly place: string;
 }
 
 export function ConnectionDialog({
@@ -26,7 +30,8 @@ export function ConnectionDialog({
   ...p
 }: DialogProps & { readonly action: ConnectionAction }) {
   if (action === "revoke") return <RevokeDialog {...p} />;
-  return action === "rename" ? <RenameDialog {...p} /> : <NarrowDialog {...p} />;
+  if (action === "rename") return <RenameDialog {...p} />;
+  return action === "narrow" ? <NarrowDialog {...p} /> : <WidenDialog {...p} />;
 }
 
 function RevokeDialog({ client, connection: c, onDone, ...p }: DialogProps) {
@@ -71,41 +76,32 @@ function RenameDialog({ client, connection: c, onDone, ...p }: DialogProps) {
   );
 }
 
-interface SlotChoice {
-  readonly slot: string;
-  readonly slot_id: string;
-}
-
-function NarrowDialog({ client, connection: c, onDone, ...p }: DialogProps) {
-  const s = getStrings(p.locale);
-  const { onUnauthorized } = p;
-  const all = c.slots === undefined;
-  // Every slot, for a connection that has all; undefined until each page is there.
-  const [choices, setChoices] = useState<readonly SlotChoice[] | undefined>(c.slots);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [out, setOut] = useState<ReadonlySet<string>>(new Set());
-
-  useEffect(() => {
-    if (!all) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const found: SlotChoice[] = [];
+/** The connection as it is now and every slot: what is sent is the whole new range. */
+async function rangeNow(client: WebClient, id: string, signal: AbortSignal) {
+  let connection: Connection | undefined;
+  const [slots] = await Promise.all([
+    everySlot(client, signal),
     everyPage(
       (cursor) =>
-        client.listSlots({ limit: 200, ...(cursor !== undefined ? { cursor } : {}), signal }),
-      (page) => found.push(...page.slots),
-    ).then(
-      () => !signal.aborted && setChoices(found),
-      (e: WebError) => {
-        if (signal.aborted) return;
-        if (e.status === 401) onUnauthorized(e.login, e.reason);
-        else setFailed(formatError(e));
+        client.listConnections({ limit: 200, ...(cursor !== undefined ? { cursor } : {}), signal }),
+      (page) => {
+        connection ??= page.connections.find((x) => x.id === id);
       },
-    );
-    return () => controller.abort();
-  }, [client, all, onUnauthorized]);
+    ),
+  ]);
+  return { slots, connection };
+}
 
-  const kept = (choices ?? []).filter((x) => !out.has(x.slot_id));
+function NarrowDialog({ client, connection: c, onDone, place, ...p }: DialogProps) {
+  const s = getStrings(p.locale);
+  const ask = useAsk(client);
+  const now = useFresh((signal) => rangeNow(client, c.id, signal), p.onUnauthorized);
+  const range = now.value?.connection;
+  const all = range !== undefined && range.slots === undefined;
+  // Every slot, for a connection that has all.
+  const choices = range === undefined ? [] : (range.slots ?? now.value?.slots ?? []);
+  const [out, setOut] = useState<ReadonlySet<string>>(new Set());
+  const kept = choices.filter((x) => !out.has(x.slot_id)).map((x) => x.slot_id);
   return (
     <ActionDialog
       {...p}
@@ -113,46 +109,105 @@ function NarrowDialog({ client, connection: c, onDone, ...p }: DialogProps) {
       confirm={s.connectionNarrow}
       // From all, a list of every slot is narrower too: without those created later.
       ready={kept.length > 0 && (all || out.size > 0)}
-      refusal={(e) => (e.code === "insufficient_scope" ? s.connectionNarrowRefused : undefined)}
+      noAnswer={s.asked.noAnswer}
+      refusal={(e) =>
+        e.code === "insufficient_scope" ? s.connectionNarrowRefused : askRefusal(p.locale)(e)
+      }
       run={async () => {
-        await client.updateConnection(c.id, { slots: kept.map((x) => x.slot_id) });
-        onDone(s.connectionNarrowed(c.name));
+        const o = { slots: kept };
+        const became = await ask(
+          { kind: "connections.update", place, target: c.id, name: c.name },
+          o,
+          (key) => client.updateConnection(c.id, o, key),
+        );
+        onDone(became === "asked" ? s.asked.recordedWider : s.connectionNarrowed(c.name));
       }}
     >
       <p className="wv-hint-text">{s.connectionNarrowAsk(c.name)}</p>
       {all && <p className="wv-hint-text">{s.connectionNarrowFromAll}</p>}
-      {failed !== null ? (
-        <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{failed}</span>
-        </div>
-      ) : choices === undefined ? (
-        <div className="ss-empty-compact">{s.loading}</div>
-      ) : (
-        <fieldset className="wv-slot-choices">
-          <legend>{s.connectionNarrowKeep}</legend>
-          {choices.map((x) => (
-            <label key={x.slot_id} className="wv-reconfirm-check">
-              <input
-                type="checkbox"
-                checked={!out.has(x.slot_id)}
-                onChange={(e) => {
-                  const next = new Set(out);
-                  if (e.target.checked) next.delete(x.slot_id);
-                  else next.add(x.slot_id);
-                  setOut(next);
-                }}
-              />
-              <span>{x.slot}</span>
-            </label>
-          ))}
-        </fieldset>
-      )}
-      {choices !== undefined && kept.length === 0 && (
+      <Fresh failed={now.failed} loading={now.value === undefined} locale={p.locale}>
+        {range === undefined ? (
+          <p className="wv-hint-text">{s.asked.connectionGone}</p>
+        ) : (
+          <SlotChoices
+            legend={s.connectionNarrowKeep}
+            choices={choices}
+            chosen={new Set(kept)}
+            onChange={(next) =>
+              setOut(new Set(choices.map((x) => x.slot_id).filter((x) => !next.has(x))))
+            }
+          />
+        )}
+      </Fresh>
+      {range !== undefined && kept.length === 0 && (
         <p className="wv-hint-text">{s.connectionNarrowNone}</p>
       )}
       <p className="wv-hint-text">
         {s.connectionNarrowDeleting} <code>saveslot connection slots {c.id} --add …</code>
       </p>
+    </ActionDialog>
+  );
+}
+
+function WidenDialog({ client, connection: c, onDone, place, ...p }: DialogProps) {
+  const s = getStrings(p.locale);
+  const t = s.asked;
+  const ask = useAsk(client);
+  const now = useFresh((signal) => rangeNow(client, c.id, signal), p.onUnauthorized);
+  const [all, setAll] = useState(false);
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
+  const range = now.value?.connection?.slots;
+  const has = new Set<string>(range?.map((x) => x.slot_id));
+  const choices = now.value?.slots.filter((x) => !has.has(x.slot_id)) ?? [];
+  return (
+    <ActionDialog
+      {...p}
+      title={t.widen}
+      confirm={t.submit}
+      ready={range !== undefined && (all || added.size > 0)}
+      noAnswer={t.noAnswer}
+      refusal={askRefusal(p.locale)}
+      run={async () => {
+        const o = { slots: all ? ("all" as const) : [...has, ...added] };
+        const became = await ask(
+          { kind: "connections.update", place, target: c.id, name: c.name },
+          o,
+          (key) => client.updateConnection(c.id, o, key),
+        );
+        // Done at once: another gave it these slots meanwhile.
+        if (became === "asked") onDone();
+        else onDone(t.doneUpdate(c.name));
+      }}
+    >
+      <p className="wv-hint-text">{t.widenAsk(c.name)}</p>
+      <Fresh failed={now.failed} loading={now.value === undefined} locale={p.locale}>
+        {range === undefined ? (
+          <p className="wv-hint-text">
+            {now.value?.connection === undefined ? t.connectionGone : t.widenIsAll}
+          </p>
+        ) : (
+          <>
+            <Check checked={all} onChange={() => setAll(!all)}>
+              {t.issueAll}
+            </Check>
+            {!all && choices.length > 0 && (
+              <SlotChoices
+                legend={t.widenAdd}
+                choices={choices}
+                chosen={added}
+                onChange={setAdded}
+              />
+            )}
+            {choices.length === 0 && <p className="wv-hint-text">{t.widenNothing}</p>}
+            {!all && (
+              <p className="wv-hint-text">
+                {t.widenDeleting} <code>saveslot connection slots {c.id} --add …</code>
+              </p>
+            )}
+          </>
+        )}
+      </Fresh>
+      <p className="wv-ask-note">{t.notYet}</p>
     </ActionDialog>
   );
 }

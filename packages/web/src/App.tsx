@@ -13,11 +13,13 @@
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useState } from "react";
 import { browserSharing } from "./activity-hub.ts";
+import { isSettled } from "./asked.ts";
 import { type BootState, boot, viewerPath } from "./boot.ts";
 import { type WebClient, WebError } from "./client.ts";
 import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
 import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
 import { AsciiAmbientCanvas } from "./components/AsciiAmbientCanvas.tsx";
+import { LeaveDialog } from "./components/AskDialogs.tsx";
 import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
 import { ConnectionsPage } from "./components/ConnectionsPage.tsx";
 import { NotFoundView } from "./components/NotFoundView.tsx";
@@ -125,6 +127,8 @@ export function App({
   /** The open items' count, and the client it was read with: another's is not shown. */
   const [pending, setPending] = useState<{ of: WebClient; total: number } | undefined>(undefined);
   const [signingOut, setSigningOut] = useState(false);
+  /** Asked about first: something waits for confirmation, or is being carried out. */
+  const [leaving, setLeaving] = useState(false);
   /** The slot just removed, for the list of slots to say so, until the person goes on. */
   const [removedSlot, setRemovedSlot] = useState<string | undefined>(undefined);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -284,6 +288,7 @@ export function App({
     setSignOutError(null);
     try {
       await client.logout();
+      client.asked.clear();
       const outcome = await boot(client, browserBootPlace());
       setState(outcome);
     } catch (err) {
@@ -326,8 +331,23 @@ export function App({
         onNavigate={navigate}
         onThemeChange={setTheme}
         onLocaleChange={setLocale}
-        onSignOut={() => void handleSignOut()}
+        onSignOut={() => {
+          if (client.asked.list().some((x) => !isSettled(x))) setLeaving(true);
+          else void handleSignOut();
+        }}
       />
+      {leaving && state?.kind === "ready" && (
+        <LeaveDialog
+          client={client}
+          locale={locale}
+          run={async () => {
+            await handleSignOut();
+            setLeaving(false);
+          }}
+          onClose={() => setLeaving(false)}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
 
       <main className="wv-main" key={userId ?? ""}>
         <span className="wv-eng-tk is-tl" aria-hidden="true" />

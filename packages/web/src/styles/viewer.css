@@ -2390,3 +2390,139 @@ textarea {
 .wv-told:empty {
   position: absolute;
 }
+
+/* What waits for a person's confirmation elsewhere, above the list it is about. */
+.wv-asked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.wv-asked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--ssui-line-2);
+  border-left: 3px solid var(--ssui-warn);
+  border-radius: 8px;
+  background: var(--ssui-card);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ssui-ink);
+}
+
+.wv-asked.is-executed {
+  border-left-color: var(--ssui-good);
+}
+
+.wv-asked.is-failed,
+.wv-asked.is-unknown {
+  border-left-color: var(--ssui-bad);
+}
+
+.wv-asked.is-rejected,
+.wv-asked.is-expired,
+.wv-asked.is-voided {
+  border-left-color: var(--ssui-line-2);
+}
+
+.wv-asked h3,
+.wv-ask-changes h3 {
+  margin: 0;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.wv-asked p,
+.wv-ask-changes p {
+  margin: 0;
+}
+
+.wv-asked-unread {
+  color: var(--ssui-warn);
+}
+
+.wv-slot-choices.is-whole {
+  max-height: none;
+}
+
+.wv-slot-choices .wv-reconfirm-check,
+.wv-slot-choices code {
+  font-weight: 500;
+}
+
+.wv-choice-note {
+  color: var(--ssui-ink-2);
+}
+
+.wv-ask-note {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ssui-ink);
+}
+
+.wv-ask-changes {
+  font-size: 13px;
+  color: var(--ssui-ink);
+}
+
+.wv-ask-changes ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.wv-head-action {
+  margin-left: auto;
+}
+
+.wv-policy dt {
+  font-family: inherit;
+}
+
+.wv-asked a.wv-btn {
+  text-decoration: none;
+}
+
+.wv-check-note {
+  margin: 2px 0 0 23px;
+  font-size: 12.5px;
+  color: var(--ssui-ink-3);
+}
+
+/* On a short screen what a dialog says scrolls, and its buttons stay in view. */
+form.wv-modal {
+  max-height: calc(100dvh - 32px);
+}
+
+form.wv-modal > .wv-drawer-head,
+form.wv-modal > .wv-drawer-foot {
+  flex: none;
+}
+
+form.wv-modal > .wv-drawer-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+form.wv-modal > .wv-drawer-body > * {
+  flex: none;
+}
+
+form.wv-modal code {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  /* Two buttons do not fit beside the title: they go below it. */
+  .wv-list-head {
+    flex-wrap: wrap;
+  }
+
+  .wv-list-head > :first-child {
+    flex: 1 1 220px;
+  }
+}

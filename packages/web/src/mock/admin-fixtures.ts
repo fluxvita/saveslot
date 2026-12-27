@@ -1,7 +1,7 @@
 // Fictional connections and read records for the dev mock and the tests. Type-only workspace imports,
 // as in browsing-fixtures.ts.
 
-import type { Connection, ReadRecord } from "@fluxvita/saveslot-contract";
+import type { Connection, ReadRecord, SlotPolicy } from "@fluxvita/saveslot-contract";
 import {
   MOCK_HEALTH_SLOT_ID,
   MOCK_LEDGER_SLOT_ID,
@@ -47,6 +47,28 @@ export const MOCK_CONNECTIONS: readonly Connection[] = [
     revoked_at: "2026-11-30T08:00:00.000Z",
   },
 ];
+
+/** A slot's policy as one is created with it: every kind of change takes effect by itself. */
+export const mockPolicy = (slot: string): SlotPolicy => ({
+  slot,
+  policy_version: 1,
+  effective_value_rule: "keep_current",
+  rank: { user_stated: 2, agent_inferred: 1, miss: 0 },
+  auto_apply: [
+    "add_table",
+    "add_derived_table",
+    "add_optional_field",
+    "description",
+    "rename_unused",
+    "loosen_constraint",
+    "duplicate_keys",
+    "restructure_unused",
+  ],
+  undo_revoke_others: "apply",
+  set_by: { kind: "user", id: USER.id, name: USER.name },
+  set_at: "2026-10-01T08:00:00.000Z",
+  seq: 1,
+});
 
 const DESKTOP = {
   kind: "connection",

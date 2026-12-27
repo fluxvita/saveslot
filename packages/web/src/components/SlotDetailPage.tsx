@@ -1,6 +1,6 @@
 // Slot detail page (`/slots/{slot_id}`) — lists the slot's tables (with localized display names)
-// and associated Artifacts. Never auto-refreshes; an empty slot can be removed, and there is no
-// whole-slot delete or export.
+// and associated Artifacts. Never auto-refreshes; an empty slot can be removed, a change
+// of its policy asked for, and there is no whole-slot delete.
 
 import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,6 +20,7 @@ import { ActionDialog } from "./ActionDialog.tsx";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { PolicySection } from "./PolicySection.tsx";
 import { ZoneNote } from "./Zones.tsx";
 
 function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
@@ -414,6 +415,14 @@ export function SlotDetailPage({
           </>
         ) : null}
       </section>
+
+      <PolicySection
+        client={client}
+        slotId={slot.slot_id}
+        reload={slot}
+        locale={locale}
+        onUnauthorized={onUnauthorized}
+      />
 
       {removing && (
         <ActionDialog

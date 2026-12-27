@@ -2,12 +2,19 @@
 // Never auto-refreshes; updates only when the user explicitly refreshes.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import { mergeCatalogSlots } from "../catalog-paging.ts";
 import { type WebClient, WebError } from "../client.ts";
+import { isExecuting, useAskedAt } from "../hooks/useAsked.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
+import { ExportDialog } from "./AskDialogs.tsx";
+import { AskedList } from "./AskedList.tsx";
 import { ChevronRightIcon, RefreshIcon, SlotsIcon } from "./Icons.tsx";
+
+/** Of what is asked for here (../asked.ts). */
+const PLACE = "slots";
 
 export function SlotsListPage({
   client,
@@ -66,6 +73,10 @@ export function SlotsListPage({
     void loadSlots();
   }, [loadSlots]);
 
+  const [exporting, setExporting] = useState(false);
+  const askedRef = useRef<HTMLHeadingElement>(null);
+  const asks = useAskedAt(client, PLACE, { onSettled: () => {}, onUnauthorized });
+
   const removedRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (removed !== undefined) removedRef.current?.focus();
@@ -78,17 +89,29 @@ export function SlotsListPage({
           <h1>{s.slotsHeading}</h1>
           <p className="wv-list-sub">{s.slotsSubtitle}</p>
         </div>
-        <button
-          type="button"
-          className="wv-icon-btn"
-          aria-label={s.refreshNow}
-          title={s.refreshNow}
-          disabled={loading}
-          onClick={() => void loadSlots()}
-        >
-          <RefreshIcon className={loading ? "wv-spin" : undefined} />
-        </button>
+        <div className="wv-detail-actions">
+          <button
+            type="button"
+            className="wv-btn wv-btn-sm"
+            disabled={isExecuting(asks, "export")}
+            onClick={() => setExporting(true)}
+          >
+            {s.asked.export}
+          </button>
+          <button
+            type="button"
+            className="wv-icon-btn"
+            aria-label={s.refreshNow}
+            title={s.refreshNow}
+            disabled={loading}
+            onClick={() => void loadSlots()}
+          >
+            <RefreshIcon className={loading ? "wv-spin" : undefined} />
+          </button>
+        </div>
       </div>
+
+      <AskedList client={client} list={asks} firstRef={askedRef} locale={locale} />
 
       {removed !== undefined && (
         <p ref={removedRef} tabIndex={-1} role="status" className="wv-told">
@@ -215,6 +238,19 @@ export function SlotsListPage({
             </div>
           )}
         </>
+      )}
+      {exporting && (
+        <ExportDialog
+          client={client}
+          locale={locale}
+          place={PLACE}
+          onClose={() => setExporting(false)}
+          onDone={() => {
+            flushSync(() => setExporting(false));
+            askedRef.current?.focus();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
       )}
     </div>
   );
