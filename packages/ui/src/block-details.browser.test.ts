@@ -1,4 +1,4 @@
-// How the blocks of an Artifact are laid out, in a real browser (12-artifacts/02-blocks «Blocks» and the
+// How the blocks of an Artifact are laid out, in a real browser (12-artifacts/02-blocks «Core blocks» and the
 // component's own look): what shows that a calendar goes on, where an insight's text folds, the lines of
 // a stats block, and a line chart that has no line to draw.
 // Runs where the browser is installed; skipped elsewhere unless SAVESLOT_TEST_BROWSER_REQUIRED=1, as in
