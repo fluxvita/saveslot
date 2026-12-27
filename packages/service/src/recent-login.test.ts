@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
+import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import { initOAuthTables, type OAuthStore, openOAuthStore } from "./oauth-store.ts";
 import { markRecentLogin, RECENT_LOGIN_LIMIT, withinRecentLogin } from "./recent-login.ts";
 import { initControlPlane } from "./server-control-plane.ts";
@@ -99,5 +100,50 @@ describe("a connection issued soon after the person signed in", () => {
       { slots },
     ])
       expect(withinRecentLogin(o)).toBe(false);
+  });
+});
+
+// PostgreSQL only: PGlite has one connection, and a store of PostgreSQL's is one, on which writes
+// wait for each other anyway. Two processes of a deployment are two.
+describe.skipIf(TEST_BACKEND !== "postgres")("two asked for at once on two connections", () => {
+  it("the second waits for the first's mark, and is no fourth", async () => {
+    const at = ago(60);
+    const s = await session("two", at);
+    for (let i = 1; i < RECENT_LOGIN_LIMIT; i++) expect(await mark(s)).toBeDefined();
+    const second = await secondConnection(join(root, "c"));
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let reached!: () => void;
+      const there = new Promise<void>((r) => {
+        reached = r;
+      });
+      // The last there is, marked and not yet committed.
+      const held: Parameters<typeof markRecentLogin>[0] = {
+        write: (fn) =>
+          db.write(async (tx) => {
+            const r = await fn(tx);
+            reached();
+            await gate;
+            return r;
+          }),
+      };
+      const o = { user: USER, tenant: TENANT, asker: s, seconds: 600 };
+      const first = markRecentLogin(held, o);
+      await there;
+      let answered = false;
+      const other = markRecentLogin(second, o).finally(() => {
+        answered = true;
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      const waited = !answered;
+      release();
+      expect(await first).toBeDefined();
+      expect([waited, await other]).toEqual([true, undefined]);
+    } finally {
+      await second.close();
+    }
   });
 });
