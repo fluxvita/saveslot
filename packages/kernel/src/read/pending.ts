@@ -73,7 +73,7 @@ import {
   READABLE_CONTENT,
   readableContentOf,
   uncelledItems,
-  withholdingIn,
+  withholdingOn,
 } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
 import { type DeletionItemOut, type DeletionStates, deletionItemOf } from "./deletion-item.ts";
@@ -87,6 +87,7 @@ import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, reachOf, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
 import { privacyDeletionSeen, seesWhole } from "./sources.ts";
+import { statedBy, statedDays } from "./stated-days.ts";
 import { actors } from "./timeline.ts";
 
 export { closedItemVersion };
@@ -990,17 +991,22 @@ async function sideOf(
     const whole = piecesOver(t, cells, e.scope, e.unit);
     // Its cuts are given less those at a day only removed content states, judged as `history`'s
     // `as_of` judges them, with the items that have no cell (`uncelledItems`).
+    const row = e.row as string;
+    const withholding =
+      o.withheld === true && whole.length > 1 ? await withholdingOn(tx, t.id, row) : undefined;
+    const days = withholding?.touched ? await statedDays(tx, t, [row], op) : undefined;
     const pieces =
-      o.withheld === true && whole.length > 1 && (await withholdingIn(tx))
+      withholding?.any === true
         ? joinWithheld(
             t,
             [
               ...(cells as unknown as EndCell[]),
-              ...(await uncelledItems(tx, t.id, [e.row as string], op)).filter(
+              ...(await uncelledItems(tx, t.id, [row], op)).filter(
                 (c) => c.rec_from <= op && (c.rec_to === null || c.rec_to > op),
               ),
             ],
             whole,
+            statedBy(days?.get(row), op),
           )
         : whole;
     const who = await actorsOfOps(

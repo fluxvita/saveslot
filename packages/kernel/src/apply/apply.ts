@@ -56,7 +56,7 @@ import {
   tableActivityOf,
 } from "../store/table-activity.ts";
 import { lastVerSql } from "../store/version-ops.ts";
-import type { ValidParam } from "../time/index.ts";
+import { nowOf, type ValidParam } from "../time/index.ts";
 import { confirmationHash, confirmedChecksums } from "./confirmation.ts";
 import {
   type CancellationInput,
@@ -1828,11 +1828,6 @@ async function writtenInterval(
       : (raw as unknown as Exclude<ValidParam, "corrected_span">);
   return { valid, now: nowOf(table, ctx) };
 }
-
-const nowOf = (table: CompiledBaseTable, ctx: { now: string; today: string }) =>
-  ((table.time as { granularity?: string }).granularity === "date"
-    ? ctx.today
-    : ctx.now) as BizPoint;
 
 // --- writing -----------------------------------------------------------------------------------
 

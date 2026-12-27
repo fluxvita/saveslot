@@ -47,7 +47,13 @@ import {
 import { computedAtRead } from "../rules/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellEnds, cellWithheld, uncelledItems, withholdingIn } from "../store/readable-content.ts";
+import {
+  cellEnds,
+  cellWithheld,
+  uncelledItems,
+  withholdingIn,
+  withholdingOn,
+} from "../store/readable-content.ts";
 import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
@@ -71,6 +77,7 @@ import {
   selectOf,
 } from "./select.ts";
 import { type NamedTable, resolveTableAt, type Visibility, visibleSlots } from "./slots.ts";
+import { statedBy, statedDays } from "./stated-days.ts";
 import {
   type AsOfResult,
   invalid,
@@ -791,12 +798,16 @@ export async function asOfInTx(
       // as merged (the decision on interval ends, §1, §2).
       // With existence a write-back restored, which has no cell, in effect then (ends.ts
       // `restoreVotes`); not part of the stretches themselves.
-      const restored = (await withholdingIn(tx))
+      const withholding = await withholdingOn(tx, src.id, target.id);
+      const restored = withholding.any
         ? (await uncelledItems(tx, src.id, [target.id], point.seq)).filter(
             (c) => c.rec_from <= point.seq && (c.rec_to === null || c.rec_to > point.seq),
           )
         : [];
-      const ends = stretchEnds(src, [...cells, ...restored], segments);
+      const days = withholding.touched
+        ? (await statedDays(tx, src, [target.id], point.seq)).get(target.id)
+        : undefined;
+      const ends = stretchEnds(src, [...cells, ...restored], segments, statedBy(days, point.seq));
       const revoked = await gone(segments.map((s) => s.values));
       // Ref targets inside an erased stretch then: not revoked, and the row is partially deleted.
       const erasedRefs = await erasedTargets(

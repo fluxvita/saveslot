@@ -15,8 +15,23 @@
 // - A row's end at P is withheld only when every field (and existence) with an end at P has it
 //   withheld; a field whose cells do not change at P, or whose end there no item gives (a cell no
 //   contribution gave), does not count. With none counting, P is given.
+// - On a row a pending deletion touches, P is given only where, in addition, a write request still
+//   kept states that day itself (`Stated`).
 
 import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
+
+/**
+ * The days a write request still kept states on the row, up to the point read (stated-days.ts);
+ * undefined for a row no pending deletion touches, where every read is as with no deletion pending.
+ */
+export type Stated = ReadonlySet<string> | undefined;
+
+/**
+ * Whether no request kept states the day P. Such a day is not given, whatever the cells say: they
+ * go by what each block names, and a block may name too little. An open end is no day.
+ */
+const unstated = (stated: Stated, p: string | null): boolean =>
+  p !== null && stated !== undefined && !stated.has(p);
 
 /** Where a cell's ends came from (store/readable-content.ts `cellEnds`); null: no item gave it. */
 export interface CellEnds {
@@ -216,8 +231,10 @@ export function targetEndWithheld(
   target: string,
   p: string | null,
   start: boolean,
+  stated: Stated,
   prior?: (revoke: EndCell) => readonly EndCell[],
 ): boolean {
+  if (unstated(stated, p)) return true;
   for (const cells of sides) {
     const v = sideVote(cells, target, p, start, prior);
     if (v !== undefined) return v;
@@ -342,7 +359,9 @@ export const pointWithheld = (
   t: CompiledBaseTable,
   cells: readonly EndCell[],
   p: string,
-): boolean => rowEndWithheld(t, cells, p, true) || rowEndWithheld(t, cells, p, false);
+  stated: Stated,
+): boolean =>
+  unstated(stated, p) || rowEndWithheld(t, cells, p, true) || rowEndWithheld(t, cells, p, false);
 
 /**
  * For each stretch, whether its start and its end are withheld (by the point), and whether its
@@ -352,11 +371,12 @@ export function stretchEnds(
   t: CompiledBaseTable,
   cells: readonly EndCell[],
   stretches: readonly { readonly from: string; readonly to: string | null }[],
+  stated: Stated,
 ): { fromWithheld: boolean; toWithheld: boolean; ownFromWithheld: boolean }[] {
   return stretches.map((s) => ({
-    fromWithheld: rowEndWithheld(t, cells, s.from, true),
-    toWithheld: rowEndWithheld(t, cells, s.to, false),
+    fromWithheld: unstated(stated, s.from) || rowEndWithheld(t, cells, s.from, true),
+    toWithheld: unstated(stated, s.to) || rowEndWithheld(t, cells, s.to, false),
     // The start as the stretch's own item gives it: whether the stretch is listed at all.
-    ownFromWithheld: rowEndWithheld(t, cells, s.from, true, true),
+    ownFromWithheld: unstated(stated, s.from) || rowEndWithheld(t, cells, s.from, true, true),
   }));
 }

@@ -353,6 +353,28 @@ export async function withholdingIn(tx: ReadTx): Promise<boolean> {
 }
 
 /**
+ * SQL for whether a pending deletion touches row `row` of table `table` (SQL expressions both): it
+ * lists a block of an event that wrote the row. Every write a deletion takes something from is one.
+ */
+export const touchedByPending = (table: string, row: string): string =>
+  `EXISTS (SELECT 1 FROM log_events te JOIN pending_blocks tp ON tp.seq = te.seq
+     WHERE te.target_table = ${table} AND te.target_row = ${row})`;
+
+/** `withholdingIn`, and whether a pending deletion touches row `row` of table `table`. */
+export async function withholdingOn(
+  tx: ReadTx,
+  table: string,
+  row: string,
+): Promise<{ readonly any: boolean; readonly touched: boolean }> {
+  const r = await tx.query<{ any: boolean; touched: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM log_events WHERE type = 'deletion.confirmed') AS any,
+       ${touchedByPending("$1", "$2")} AS touched`,
+    [table, row],
+  );
+  return { any: r.rows[0]?.any === true, touched: r.rows[0]?.touched === true };
+}
+
+/**
  * The givings of one item in effect by record time, in order: each from its operation until the
  * next one in effect. A giving on a confirmation whose deletion was cancelled (`cancel_op`) stops
  * counting at the cancellation, and the latest earlier one in effect then resumes (`cancelledBy`).

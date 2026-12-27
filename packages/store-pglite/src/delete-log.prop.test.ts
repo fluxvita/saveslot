@@ -406,6 +406,9 @@ afterAll(async () => {
   await spare?.close();
 }, 120_000);
 
+/** `STATE` with no required field. */
+const LOOSE: TableSchema = { kind: "state", required: [] };
+
 const both = [
   ["state", STATE, true],
   ["event", EVENT, false],
@@ -578,24 +581,44 @@ interface EndCellRow {
 
 /**
  * The days stated in the write requests still kept: the `given` ends of each head's
- * `ops/<i>/valid`, those a deletion still pending lists or an executed one cleared left out. Every
- * day in these histories comes from one, a resolved end (a default, a correction's, a revoke's or a
- * write-back's) too, so a read giving any other day gives one only deleted content states. Taken
- * from the requests alone, not from the blocks a read judges an end by.
+ * `ops/<i>/valid`, those of a write whose interval cites a source deleted left out (its
+ * `valid_sources`, or every source of its values where it has none). Every day in these histories
+ * comes from one, a resolved end (a default, a correction's, a revoke's or a write-back's) too, so a
+ * read giving any other day gives one only deleted content states. What is kept is told by the
+ * sources the deletions name and the writes cite, not by the blocks a deletion lists, which the
+ * reads go by (read/stated-days.ts).
  */
 const daysOfKeptRequests = (store: PgliteTenantStore): Promise<Set<string>> =>
   store.read(async (tx) => {
-    const r = await tx.query<{ body: string }>(
-      `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
-       WHERE e.type = 'write.head' AND c.path LIKE 'ops/%/valid' AND c.body IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)`,
+    const gone = await tx.query<{ seq: unknown }>(
+      `SELECT jsonb_array_elements_text(t.body::jsonb -> 'sources')::bigint AS seq
+       FROM deletions d JOIN log_content t ON t.seq = d.confirmed_seq AND t.path = 'target'
+       WHERE d.state <> 'cancelled'`,
     );
-    return new Set(
-      r.rows.flatMap(({ body }) => {
-        const v = JSON.parse(body) as Record<"from" | "to", { value?: string } | undefined>;
-        return [v.from?.value, v.to?.value].filter((d) => d !== undefined);
-      }),
+    const deleted = new Set(gone.rows.map((x) => Number(x.seq)));
+    const r = await tx.query<{ op: unknown; i: number; body: string; own: boolean; cited: string }>(
+      `SELECT e.op, (g.body::jsonb ->> 'op_index')::int AS i, v.body,
+         EXISTS (SELECT 1 FROM log_content o WHERE o.seq = e.seq AND o.path = 'valid_sources') AS own,
+         (SELECT COALESCE(jsonb_agg(jsonb_build_object('path', c.path, 'body', c.body::jsonb)), '[]')::text
+            FROM log_content c WHERE c.seq = e.seq
+              AND (c.path LIKE 'sources/%' OR c.path = 'valid_sources')) AS cited
+       FROM log_events e
+       JOIN log_content g ON g.seq = e.seq AND g.path = 'target'
+       JOIN log_content v ON v.seq = e.op AND v.path = 'ops/' || (g.body::jsonb ->> 'op_index') || '/valid'
+       WHERE e.type = 'write.base' AND v.body IS NOT NULL`,
     );
+    const days = new Set<string>();
+    for (const x of r.rows) {
+      const cited = (
+        JSON.parse(x.cited) as { path: string; body: (number | { source?: number })[] }[]
+      )
+        .filter((c) => !x.own || c.path === "valid_sources")
+        .flatMap((c) => c.body.map((e) => (typeof e === "number" ? e : e.source)));
+      if (cited.some((c) => c !== undefined && deleted.has(c))) continue;
+      const v = JSON.parse(x.body) as Record<"from" | "to", { value?: string } | undefined>;
+      for (const d of [v.from?.value, v.to?.value]) if (d !== undefined) days.add(d);
+    }
+    return days;
   });
 
 /**
@@ -1502,7 +1525,9 @@ function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compare {
   };
 }
 
-describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
+describe.each(both)("%s table", (_, declared: TableSchema, isState) => {
+  /** The table as the sample has it: `LOOSE` in the runs that say so. */
+  let schema: TableSchema = declared;
   const seen = {
     samples: 0,
     /** Samples whose tables were given a field before one of their deletions. */
@@ -1571,7 +1596,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
 
-  const compare = compareOn(schema, unknownPaths);
+  const compare: Compare = (...x) => compareOn(schema, unknownPaths)(...x);
 
   /**
    * Write `params` on the old reading (`judgeAsWrittenForTests`), in a transaction rolled back:
@@ -4370,34 +4395,43 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   });
 
   // The same check of the days given, where it says the most: hardly any day stated twice.
-  it.runIf(isState)(
-    "with the stated days apart: no read gives a day only deleted content states",
-    async () => {
-      const [days, items] = [seen.daysChecked, seen.itemDays];
-      await fc.assert(
-        fc.asyncProperty(
-          scenario(isState),
-          fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
-          fc.nat(),
-          staleWrites,
-          async ({ ops, decisions }, picks, mask, stale) => {
-            const [apart, later] = daysApart(ops, stale);
-            await checkSample(apart, decisions, picks, mask, later, true);
+  // On a table with no required field too, where any field's value makes the row exist.
+  it.runIf(isState).each([
+    ["a field required", STATE],
+    ["none required", LOOSE],
+  ])(
+    "with the stated days apart, %s: no read gives a day only deleted content states",
+    async (_, table) => {
+      schema = table;
+      try {
+        const [days, items] = [seen.daysChecked, seen.itemDays];
+        await fc.assert(
+          fc.asyncProperty(
+            scenario(isState),
+            fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+            fc.nat(),
+            staleWrites,
+            async ({ ops, decisions }, picks, mask, stale) => {
+              const [apart, later] = daysApart(ops, stale);
+              await checkSample(apart, decisions, picks, mask, later, true);
+            },
+          ),
+          {
+            numRuns: Math.ceil(RUNS / 3),
+            ...(SEED !== undefined ? { seed: SEED } : {}),
+            ...(process.env["PROP_PATH"]
+              ? { path: process.env["PROP_PATH"], endOnFailure: true }
+              : {}),
           },
-        ),
-        {
-          numRuns: Math.ceil(RUNS / 3),
-          ...(SEED !== undefined ? { seed: SEED } : {}),
-          ...(process.env["PROP_PATH"]
-            ? { path: process.env["PROP_PATH"], endOnFailure: true }
-            : {}),
-        },
-      );
-      if (RUNS >= 60)
-        expect({
-          days: seen.daysChecked > days,
-          items: seen.itemDays > items,
-        }).toEqual({ days: true, items: true });
+        );
+        if (RUNS >= 60)
+          expect({
+            days: seen.daysChecked > days,
+            items: seen.itemDays > items,
+          }).toEqual({ days: true, items: true });
+      } finally {
+        schema = declared;
+      }
     },
   );
 });

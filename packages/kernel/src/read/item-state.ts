@@ -22,7 +22,7 @@ import {
   piecesOver as stretchesOver,
 } from "../pending/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { type EndCell, pointWithheld } from "./ends.ts";
+import { type EndCell, pointWithheld, type Stated } from "./ends.ts";
 import { decode, selectOf } from "./select.ts";
 
 /**
@@ -128,12 +128,13 @@ export function joinWithheld(
   t: CompiledBaseTable,
   ends: readonly EndCell[],
   pieces: readonly Piece[],
+  stated: Stated,
 ): Piece[] {
   const out: Piece[] = [];
   for (const p of pieces) {
     const last = out.at(-1);
     if (last === undefined || last.to === null || last.to !== p.from) out.push(p);
-    else if (!pointWithheld(t, ends, last.to)) out.push(p);
+    else if (!pointWithheld(t, ends, last.to, stated)) out.push(p);
     else out[out.length - 1] = joined(last, p);
   }
   return out;
