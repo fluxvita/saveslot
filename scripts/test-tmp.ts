@@ -122,6 +122,17 @@ export function stopProcessesUnder(dir: string, graceMs = 5_000): Proc[] {
   return found;
 }
 
+const removeAll = (path: string): void => rmSync(path, { recursive: true, force: true });
+
+/**
+ * Removes a run's directory, its owner file last: what is left when this is killed partway, or
+ * refused because a process still writes in the directory, is found by the next run's setup.
+ */
+export function removeRun(dir: string, rm: (path: string) => void = removeAll): void {
+  for (const name of readdirSync(dir)) if (name !== OWNER) rm(join(dir, name));
+  rm(dir);
+}
+
 let run: string | undefined;
 let before: string | undefined;
 
@@ -149,7 +160,7 @@ function clear(): Proc[] {
     console.error(`test-tmp: kept ${dir} (SAVESLOT_TEST_KEEP_TMP=1)`);
     return procs;
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeRun(dir);
   return procs;
 }
 
@@ -157,7 +168,13 @@ export function setup(): void {
   const base = realpathSync(existsSync("/tmp") ? "/tmp" : tmpdir());
   for (const dir of staleRuns(base, alive)) {
     const procs = stopProcessesUnder(dir);
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      removeRun(dir);
+    } catch (e) {
+      // Another run may be clearing it at this moment; what is left, a later run clears.
+      console.error(`test-tmp: could not clear ${dir}: ${(e as Error).message}`);
+      continue;
+    }
     console.error(
       `test-tmp: cleared ${dir}, left by a run that was killed (${procs.length} process(es) stopped)`,
     );
