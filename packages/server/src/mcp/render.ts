@@ -553,9 +553,14 @@ function columnsOf(rows: readonly unknown[]): Line[] {
   return cells.length > 0 ? [t`Columns after ${headOf(first)}: ${join(cells, t` | `)}`] : [];
 }
 
-/** What a row's line starts with, as its rows give it: a derived or linked row has no ver. */
+/**
+ * What a row's line starts with, as its rows give it: a derived or linked row has no ver; a state
+ * table with an entity key has it after `ver`, on the line of an entity's first stretch.
+ */
 function headOf(row: R): Part[] {
   if (row["key"] !== undefined) return t`the row's group key`;
+  if (row["ver"] !== undefined && isObj(row["entity_key"]))
+    return t`the row's ID, ver and entity key`;
   if (row["ver"] !== undefined) return t`the row's ID and ver`;
   return t`the row's ID`;
 }

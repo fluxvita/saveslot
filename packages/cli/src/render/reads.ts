@@ -278,6 +278,8 @@ function rowLine(row: R, fields: readonly string[], historical: boolean, first: 
     head.push(...t` ver=${idOf(row["ver"])}`);
     if (historical) head.push(...t` (a historical version, not for writing)`);
   }
+  // A state table's entity by its key, on the entity's first stretch, as on MCP.
+  if (first && isObj(row["entity_key"])) head.push(...t` ${namedValues(row["entity_key"])}`);
   if (row["key"] !== undefined) head.push(...t` ${namedValues(row["key"])}`);
   const cells: Part[][] = [];
   // A state row has a stretch, even with an end left out.
@@ -355,9 +357,14 @@ function columnsOf(rows: readonly unknown[]): Line[] {
     : [];
 }
 
-/** What a row's line starts with, as its rows give it: a derived or linked row has no ver. */
+/**
+ * What a row's line starts with, as its rows give it: a derived or linked row has no ver; a state
+ * table with an entity key has it after `ver`, on the line of an entity's first stretch.
+ */
 function headOf(row: R): Part[] {
   if (row["key"] !== undefined) return t`the row's group key`;
+  if (row["ver"] !== undefined && isObj(row["entity_key"]))
+    return t`the row's ID, ver and entity key`;
   if (row["ver"] !== undefined) return t`the row's ID and ver`;
   return t`the row's ID`;
 }

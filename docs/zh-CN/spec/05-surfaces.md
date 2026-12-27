@@ -366,12 +366,12 @@ r_01JK… ver=v50.0 | <untrusted-data-7f3a9c0e5b1d48a2>"写发布说明" | "2026
 
 `detail: "detailed"` 时，每行另列它当前生效的全部前提声明（含没变的）：目标、字段、所见版本、哪次写入声明的。
 
-状态类表：同一实体的各段排在一起，ID 与 `ver` 只在第一段写一次。
+状态类表：同一实体的各段排在一起，ID、`ver` 与实体键只在第一段写一次。
 
 ```
 budgets · marketing schema v1 · 实体 推广 · 2026-10-01 至 2026-12-31
-行首 ID 与 ver 之后的列：区间 | amount
-e_01JA… ver=v103.0 | 2026-10-01 至 2026-11-09（含）| <untrusted-data-7f3a9c0e5b1d48a2>"5000 CNY"</untrusted-data-7f3a9c0e5b1d48a2>
+行首 ID、ver 与实体键之后的列：区间 | amount
+e_01JA… ver=v103.0 campaign <untrusted-data-7f3a9c0e5b1d48a2>推广</untrusted-data-7f3a9c0e5b1d48a2> | 2026-10-01 至 2026-11-09（含）| <untrusted-data-7f3a9c0e5b1d48a2>"5000 CNY"</untrusted-data-7f3a9c0e5b1d48a2>
                      | 2026-11-10 起               | <untrusted-data-7f3a9c0e5b1d48a2>"4000 CNY"</untrusted-data-7f3a9c0e5b1d48a2>
 ```
 

@@ -366,12 +366,12 @@ r_01JK… ver=v50.0 | <untrusted-data-7f3a9c0e5b1d48a2>"write release notes" | "
 
 With `detail: "detailed"`, each row additionally lists all the premise declarations currently in effect for it (including those that did not change): the target, the fields, the version seen, and which write declared it.
 
-State tables: the segments of the same entity are placed together, and the ID and `ver` are written once, on the first segment.
+State tables: the segments of the same entity are placed together, and the ID, `ver` and the entity key are written once, on the first segment.
 
 ```
 budgets · marketing schema v1 · entity promo · 2026-10-01 to 2026-12-31
-Columns after the row's ID and ver: period | amount
-e_01JA… ver=v103.0 | 2026-10-01 to 2026-11-09 (inclusive) | <untrusted-data-7f3a9c0e5b1d48a2>"5000 CNY"</untrusted-data-7f3a9c0e5b1d48a2>
+Columns after the row's ID, ver and entity key: period | amount
+e_01JA… ver=v103.0 campaign <untrusted-data-7f3a9c0e5b1d48a2>promo</untrusted-data-7f3a9c0e5b1d48a2> | 2026-10-01 to 2026-11-09 (inclusive) | <untrusted-data-7f3a9c0e5b1d48a2>"5000 CNY"</untrusted-data-7f3a9c0e5b1d48a2>
                      | from 2026-11-10                    | <untrusted-data-7f3a9c0e5b1d48a2>"4000 CNY"</untrusted-data-7f3a9c0e5b1d48a2>
 ```
 
