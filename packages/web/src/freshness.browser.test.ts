@@ -8,6 +8,7 @@ const viewer = viewerOnMock();
 
 it.for([390, 320])(
   "at %s pixels the longest words leave the refresh button its size, and the page does not scroll sideways",
+  { timeout: T },
   async (width, ctx) => {
     if (viewer.skipped()) return ctx.skip();
     const page = await viewer.open("/");
@@ -32,12 +33,11 @@ it.for([390, 320])(
     const box = await row.locator("button").boundingBox();
     expect([box?.width, box?.height]).toEqual([32, 32]);
     expect(
-      await page.evaluate(() => {
-        const d = document.documentElement;
+      await page.locator("html").evaluate((e) => {
+        const d = e as unknown as { scrollWidth: number; clientWidth: number };
         return d.scrollWidth - d.clientWidth;
       }),
     ).toBeLessThanOrEqual(0);
     await page.close();
   },
-  T,
 );
