@@ -1162,7 +1162,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           ),
         };
       });
-      let opens = 0;
+      /** The writes a new awaiting item is opened for, and the conflicts opened. */
+      const awaitingFor: number[] = [];
+      let conflicts = 0;
       for (const [id, it] of membersBefore) {
         const kind = it.type === "conflict" ? "candidate" : "awaiting";
         // A new item succeeds an original item one to one (03-deletion «Definition of the result of a deletion» deviation
@@ -1179,8 +1181,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         const returning = it.ever.filter(
           (m) => !it.members.includes(m) && pendingAs(m, other) && !succeededBy(m),
         );
-        const turned = it.members.some((m) => pendingAs(m, other));
-        if (turned || returning.length > 0) opens++;
+        const turned = it.members.filter((m) => pendingAs(m, other));
+        // A successor awaiting confirmation holds one write: one for each write that turns so, now
+        // or coming back. A conflict succeeds the item itself.
+        const moved = [...turned, ...returning];
+        if (other === "awaiting")
+          awaitingFor.push(...new Set(moved.map((m) => Number(m.split("/")[0]))));
+        else if (moved.length > 0) conflicts++;
         // Superseded by an earlier deletion: what it is succeeded by is all there is to check
         // (one coming back of its own kind restores it, refused in this version: items_restored).
         if (!it.open) continue;
@@ -1200,8 +1207,39 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       const created = [...stored.state].filter(
         ([id, st]) => st === "open" && !membersBefore.has(id),
       );
-      expect(created.length).toBe(opens);
-      if (opens > 0) seen.opened++;
+      expect(created.length).toBe(awaitingFor.length + conflicts);
+      // Each new awaiting item is opened for one of those writes, and proposes nothing of another
+      // write awaiting.
+      const blocks = await store.read((tx) =>
+        tx.query<{ seq: unknown; path: string; body: string }>(
+          `SELECT c.seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.op = $1 AND e.type = 'item.created'
+             AND (c.path = 'target' OR c.path LIKE 'proposed/%')`,
+          [made.self],
+        ),
+      );
+      const awaitingNow = new Set(
+        made.replay.replay.state.items.filter((x) => x.status === "awaiting").map((x) => x.event),
+      );
+      const openedFor: number[] = [];
+      for (const b of blocks.rows) {
+        if (b.path !== "target") continue;
+        const t = JSON.parse(b.body) as { type: string; origin_event: number };
+        if (t.type !== "awaiting_confirmation") continue;
+        openedFor.push(t.origin_event);
+        const proposes = blocks.rows
+          .filter((x) => x.seq === b.seq && x.path !== "target")
+          .flatMap((x) => (JSON.parse(x.body) as { deps: { event: number }[] }).deps)
+          .map((x) => x.event)
+          .filter((e) => awaitingNow.has(e as never));
+        expect([t.origin_event, [...new Set(proposes)]]).toEqual([
+          t.origin_event,
+          [t.origin_event],
+        ]);
+      }
+      const inOrder = (xs: readonly number[]) => [...xs].sort((a, b) => a - b);
+      expect(inOrder(openedFor)).toEqual(inOrder(awaitingFor));
+      if (created.length > 0) seen.opened++;
     }
     // The event appended: the blocks judge's replay encodes to.
     await store.read(async (tx) => {
@@ -1515,6 +1553,44 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         2147483616,
       );
       expect(seen.earlier).toBe(earlier + 1);
+    },
+  );
+
+  // Seed -1467521347 (03-deletion «Corollaries»): #20 deleted, #70 and #80, two candidates of one
+  // conflict, both turn awaiting, each in an item of its own.
+  it.runIf(isState).each(["cancel", "execute"] as const)(
+    "two candidates of one conflict turned awaiting: an item for each, then %s",
+    async (then) => {
+      const given = (from: string, to?: string) => ({
+        from: { mode: "given", value: from },
+        to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+      });
+      const said = (op: number, saw: number, value: string, source: string, valid: unknown) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen: saw,
+        valid,
+        fields: { f2: { value, sources: [source] } },
+      });
+      const over = { acknowledge: ["overwrite"] };
+      const opened = seen.opened;
+      await checkSample(
+        [
+          { ...said(10, 0, "1", "S10", given("2026-10-01")), ...over },
+          { ...said(20, 10, "2", "S20", given("2026-11-01", "2026-11-05")), ...over },
+          { ...said(30, 20, "3", "S30", given("2026-11-03", "2026-11-09")), ...over },
+          { kind: "undo", op: 40, event: 41, target: 20, includeLater: true },
+          { kind: "confirm", op: 50, event: 51, target: 41 },
+          { kind: "undo", op: 60, event: 61, target: 40 },
+          said(70, 30, "9", "S1", given("2026-11-01", "2026-11-05")),
+          said(80, 40, "9", "S6", given("2026-11-01")),
+        ] as unknown as Op[],
+        [],
+        0,
+        then,
+      );
+      expect(seen.opened).toBe(opened + 1);
     },
   );
 
