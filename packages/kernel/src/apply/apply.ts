@@ -34,13 +34,7 @@ import {
   wholeSlotTarget,
 } from "@fluxvita/saveslot-contract-core";
 import type { BlockState, PreparedOperation } from "../log/index.ts";
-import {
-  clearBlocks,
-  clearSlotBlocks,
-  readEvents,
-  readMetaBlocks,
-  type StoredEvent,
-} from "../log/log.ts";
+import { clearBlocks, clearSlotBlocks, readEvents, readMetaBlocks } from "../log/log.ts";
 import {
   type DerivedRow,
   derivedLayout,
@@ -1774,12 +1768,12 @@ async function keyFromOf(
  */
 const heads = new WeakMap<
   ReadTx,
-  { op: number; head: Parsed | undefined; stored: StoredEvent | undefined }
+  { op: number; head: Parsed | undefined; stored: ApplyEvent | undefined }
 >();
 async function headEventOf(
   tx: ReadTx,
   op: number,
-): Promise<{ head: Parsed | undefined; stored: StoredEvent | undefined }> {
+): Promise<{ head: Parsed | undefined; stored: ApplyEvent | undefined }> {
   const kept = heads.get(tx);
   if (kept !== undefined && kept.op === op) return kept;
   const stored = (await readEvents(tx, op as Seq, op as Seq))[0];
@@ -2874,6 +2868,9 @@ export async function applyEvents(
     for (const ev of events) {
       if (skipped(ev, opts.deletedSlots)) continue;
       const p = parsed(ev);
+      // A head applied in this call is the one its operation's write.base events ask for: kept as
+      // given, so that they do not read back from the log the head this call holds already.
+      if (p.type === "write.head") heads.set(tx, { op: ev.seq, head: p, stored: ev });
       // A write made on a page (09 §5.6): its sources go together, and only under its `origin`.
       if (p.type === "write.head" && p.present["origin"] !== undefined)
         await checkPageSources(tx, ev.seq, p.present);

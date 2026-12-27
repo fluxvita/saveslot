@@ -246,8 +246,9 @@ it("a request keeps no state of the entity for each of its ops until the receipt
     const { entity, ver } = await withGap();
     const counts: number[] = [];
     const store = watching((sql) => {
-      // The receipt begins with the events of its operation. Counts what a full collection leaves.
-      if (/FROM log_events WHERE op = \$1/.test(sql)) {
+      // The receipt's first statement here: the versions the operation opened (its events are the
+      // ones the write appended, not read back). Counts what a full collection leaves.
+      if (/__ver"\s+WHERE row_id = ANY\(\$1\) AND rec_from = \$2/.test(sql)) {
         counts.push(queryObjects(RowState, { format: "count" }));
       }
     });
