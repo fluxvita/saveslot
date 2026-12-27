@@ -172,8 +172,8 @@ const versionsOf = async (type: string) =>
   ).map((x) => Number(x.v));
 const preview = async (...words: string[]): Promise<Any> =>
   previewDeletion(s.store, { sources: await Promise.all(words.map(source)) });
-const confirm = (p: Any): Promise<Any> =>
-  confirmDeletion(s.store, anchor, ctx(), { binding: p.binding, handle: "dc_1" } as never);
+const confirm = (p: Any, handle = "dc_1"): Promise<Any> =>
+  confirmDeletion(s.store, anchor, ctx(), { binding: p.binding, handle } as never);
 /** Carries the deletion out, or cancels it. */
 const end = (how: "executed" | "cancelled", id: string): Promise<Any> =>
   how === "executed"
@@ -323,6 +323,68 @@ describe.each(KINDS)("a table of kind %s, dropped", (kind) => {
           expect(await holding(["marmalade", ...(kind === "none" ? [] : [DAY])])).toEqual([]);
         expect((await holding(["kept"])).length).toBeGreaterThan(0);
         await same();
+      },
+      T,
+    );
+
+    it(
+      "a field added and written to before the drop: the table as in its last version",
+      async () => {
+        await draft([RUNS, notes(kind)]);
+        const said = await w("we said secretword", [added(kind, "marmalade")]);
+        await draft([RUNS, base("notes", [text("body"), text("extra"), text("more")], kind)]);
+        await w("we said otherword", [
+          { ...changed(kind, said, "honey"), set: { more: "elderflower" } },
+        ]);
+        await draft([RUNS], ["notes"]);
+        const d = await confirm(await preview("secretword"));
+        await same();
+        await end(how, d.deletion.id);
+        if (how === "executed") expect(await holding(["marmalade", "secretword"])).toEqual([]);
+        expect((await holding(["elderflower"])).length).toBeGreaterThan(0);
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "a conflict open after a cancelled deletion, closed by the drop: deleted again",
+      async () => {
+        await draft([RUNS, notes(kind)]);
+        const a = await w("we said first", [added(kind, "plain")]);
+        await w("we said winner", [changed(kind, a, "honey", DAY)]);
+        await w("we said later", [changed(kind, a, "treacle", DAY)]);
+        const first = await confirm(await preview("winner"));
+        await end("cancelled", first.deletion.id);
+        const before = await items();
+        expect(before).toContain("conflict open");
+        // The switch closes the item: an event on the row after its first deletion.
+        await draft([RUNS], ["notes"]);
+        expect(await items()).not.toContain("conflict open");
+        const second = await confirm(await preview("winner"), "dc_2");
+        await same();
+        await end(how, second.deletion.id);
+        expect(await items()).not.toContain("conflict open");
+        if (how === "executed") expect(await holding(["honey", "winner"])).toEqual([]);
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "ended before the drop, the same confirmation sent after it: the table named as at first",
+      async () => {
+        await draft([RUNS, notes(kind)]);
+        await w("we said secretword", [added(kind, "marmalade")]);
+        const p = await preview("secretword");
+        const d = await confirm(p);
+        expect(d.rows[0].target).not.toHaveProperty("dropped_table");
+        await end(how, d.deletion.id);
+        await draft([RUNS], ["notes"]);
+        const again = await confirm(p);
+        expect(again.deletion.id).toBe(d.deletion.id);
+        const targets = (r: Any) => r.rows.map((x: Any) => x.target);
+        expect(targets(again)).toEqual(targets(d));
       },
       T,
     );
@@ -597,10 +659,7 @@ it.each(KINDS)(
     await same();
     // Over the same blocks: what the cancellation restated is cleared with the rest.
     const p = await preview("secretword");
-    const second = await confirmDeletion(s.store, anchor, ctx(), {
-      binding: p.binding,
-      handle: "dc_2",
-    } as never);
+    const second = await confirm(p, "dc_2");
     await same();
     await end("executed", second.deletion.id);
     expect(await versionsOf("deletion.confirmed")).toEqual([3, 3]);

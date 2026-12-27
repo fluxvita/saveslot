@@ -178,7 +178,10 @@ export interface ItemsResult {
   readonly unheld: readonly string[];
 }
 
-/** `x` on a table dropped since: no item is opened, put back or given again there. */
+/**
+ * `x` on a table dropped since: no item is opened, put back or given again there. A safeguard: the
+ * switch closed the table's items, and no history is known in which `x` has any of these there.
+ */
 export const noItems = (x: ItemsResult): ItemsResult => ({
   fates: x.fates,
   superseded: [],

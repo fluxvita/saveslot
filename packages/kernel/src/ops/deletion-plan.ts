@@ -136,10 +136,10 @@ const refuse = (kind: RefusedKind, message: string, detail: Record<string, unkno
     ...detail,
   });
 
-/** One affected row or entity, its replay worked out. */
 /** A row or entity in a deletion's results (04-contract-types §1.5 `TargetRef`). */
 export type DeletionTarget = NamedTable & { readonly row?: string; readonly entity?: string };
 
+/** One affected row or entity, its replay worked out. */
 export interface RowPlan {
   readonly table: CompiledBaseTable;
   /** The table was dropped (03-deletion «Rows of a table dropped since»). */
