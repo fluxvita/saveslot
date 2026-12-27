@@ -597,9 +597,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     notFoundDesc: "找不到该内容，或当前会话无法查看。",
 
     slotsHeading: "数据空间",
-    slotsSubtitle: "只读浏览各个 Slot 的表结构、字段与关联页面；写入与修改交由 Agent 完成。",
+    slotsSubtitle: "只读浏览各个数据空间的表结构、字段与关联页面；写入与修改交由 Agent 完成。",
     slotsEmptyTitle: "还没有任何数据空间",
-    slotsEmptyDesc: "让已连接的 Agent 创建或写入一个 Slot 后，这里会自动列出它的表与记录。",
+    slotsEmptyDesc: "让已连接的 Agent 创建或写入一个数据空间后，这里会自动列出它的表与记录。",
     slotRowsCount: (n) => `${n.toLocaleString("zh-CN")} 行`,
     slotTablesCount: (n) => `${n} 张表`,
     slotPendingCount: (n) => `${n} 项待处理`,

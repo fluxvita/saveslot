@@ -205,11 +205,11 @@ const ZH: OAuthTexts = {
   scope: {
     "saveslot.read": "读取记录",
     "saveslot.write": "写入记录",
-    "saveslot.schema": "创建 Slot、修改结构",
+    "saveslot.schema": "创建数据空间、修改结构",
     "saveslot.delete": "删除记录",
     "saveslot.artifact": "创建、编辑和删除看板与报告",
   },
-  allSlots: "所有 Slot，含今后新建的",
+  allSlots: "全部数据空间，含以后新建的",
   allow: "允许访问",
   allowCli: "登录",
   allowing: "正在授权…",
