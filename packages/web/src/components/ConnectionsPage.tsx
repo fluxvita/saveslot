@@ -5,21 +5,30 @@ import type { Connection, ConnectionsListResult } from "@fluxvita/saveslot-contr
 import { useCallback, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { WebClient } from "../client.ts";
+import { isExecuting, useAskedAt } from "../hooks/useAsked.ts";
 import { useCursorList } from "../hooks/useCursorList.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { IssueDialog } from "./AskDialogs.tsx";
+import { AskedList } from "./AskedList.tsx";
 import { type ConnectionAction, ConnectionDialog } from "./ConnectionDialogs.tsx";
 import { CursorListBody } from "./CursorListBody.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { InstantText } from "./Zones.tsx";
 
+/** Of what is asked for here (../asked.ts). */
+const PLACE = "connections";
+
 /** One connection. No range given is every slot; an empty one is none, not all. */
 export function ConnectionRow({
   connection: c,
   locale,
+  busy = false,
   onAction,
 }: {
   readonly connection: Connection;
   readonly locale: ViewerLocale;
+  /** A change of its range is being carried out. */
+  readonly busy?: boolean;
   readonly onAction: (action: ConnectionAction) => void;
 }) {
   const s = getStrings(locale);
@@ -72,8 +81,23 @@ export function ConnectionRow({
               {s.connectionRename}
             </button>
             {(c.slots === undefined || c.slots.length > 1) && (
-              <button type="button" className="wv-btn wv-btn-sm" onClick={() => onAction("narrow")}>
+              <button
+                type="button"
+                className="wv-btn wv-btn-sm"
+                disabled={busy}
+                onClick={() => onAction("narrow")}
+              >
                 {s.connectionNarrow}
+              </button>
+            )}
+            {c.slots !== undefined && (
+              <button
+                type="button"
+                className="wv-btn wv-btn-sm"
+                disabled={busy}
+                onClick={() => onAction("widen")}
+              >
+                {s.asked.widen}
               </button>
             )}
             <button
@@ -102,8 +126,10 @@ export function ConnectionsPage({
   const s = getStrings(locale);
   const [inactive, setInactive] = useState(false);
   const [asked, setAsked] = useState<{ connection: Connection; action: ConnectionAction }>();
+  const [issuing, setIssuing] = useState(false);
   const [told, setTold] = useState("");
   const toldRef = useRef<HTMLParagraphElement>(null);
+  const askedRef = useRef<HTMLHeadingElement>(null);
   const read = useCallback(
     (cursor: string | undefined, signal: AbortSignal) =>
       client.listConnections({
@@ -120,6 +146,19 @@ export function ConnectionsPage({
     onUnauthorized,
   });
   const connections = list.pages.flatMap((p) => p.connections);
+  const asks = useAskedAt(client, PLACE, { onSettled: list.reload, onUnauthorized });
+  const onClose = () => {
+    setAsked(undefined);
+    setIssuing(false);
+  };
+  const onDone = (text?: string) => {
+    flushSync(() => {
+      onClose();
+      setTold(text ?? "");
+    });
+    (text === undefined ? askedRef : toldRef).current?.focus();
+    if (text !== undefined) list.reload();
+  };
 
   return (
     <div className="wv-list-page">
@@ -128,21 +167,36 @@ export function ConnectionsPage({
           <h1>{s.connectionsHeading}</h1>
           <p className="wv-list-sub">{s.connectionsSubtitle}</p>
         </div>
-        <button
-          type="button"
-          className="wv-btn wv-btn-sm"
-          disabled={list.loading}
-          onClick={list.reload}
-        >
-          <RefreshIcon />
-          <span>{s.activityRefreshBtn}</span>
-        </button>
+        <div className="wv-detail-actions">
+          <button
+            type="button"
+            className="wv-btn wv-btn-sm"
+            disabled={isExecuting(asks, "connections.issue")}
+            onClick={() => {
+              setTold("");
+              setIssuing(true);
+            }}
+          >
+            {s.asked.issue}
+          </button>
+          <button
+            type="button"
+            className="wv-btn wv-btn-sm"
+            disabled={list.loading}
+            onClick={list.reload}
+          >
+            <RefreshIcon />
+            <span>{s.activityRefreshBtn}</span>
+          </button>
+        </div>
       </div>
 
       {/* Takes the focus once a step is done: the row it was started from may be gone. */}
       <p ref={toldRef} tabIndex={-1} role="status" className="wv-told">
         {told}
       </p>
+
+      <AskedList client={client} list={asks} firstRef={askedRef} locale={locale} />
 
       <div className="wv-pending-filters">
         <label className="wv-reconfirm-check">
@@ -172,6 +226,7 @@ export function ConnectionsPage({
               key={c.id}
               connection={c}
               locale={locale}
+              busy={isExecuting(asks, "connections.update", c.id)}
               onAction={(action) => {
                 setTold("");
                 setAsked({ connection: c, action });
@@ -187,15 +242,19 @@ export function ConnectionsPage({
           connection={asked.connection}
           action={asked.action}
           locale={locale}
-          onClose={() => setAsked(undefined)}
-          onDone={(text) => {
-            flushSync(() => {
-              setAsked(undefined);
-              setTold(text);
-            });
-            toldRef.current?.focus();
-            list.reload();
-          }}
+          place={PLACE}
+          onClose={onClose}
+          onDone={onDone}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+      {issuing && (
+        <IssueDialog
+          client={client}
+          locale={locale}
+          place={PLACE}
+          onClose={onClose}
+          onDone={onDone}
           onUnauthorized={onUnauthorized}
         />
       )}

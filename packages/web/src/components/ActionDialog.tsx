@@ -2,10 +2,12 @@
 // what is about to happen, its button, and the refusal when there is one.
 
 import { type ReactNode, useState } from "react";
+import { answered } from "../asked.ts";
 import { WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatError } from "../pending-helpers.ts";
 import { Overlay } from "./Overlay.tsx";
+import { Words } from "./Words.tsx";
 
 export function ActionDialog({
   title,
@@ -14,6 +16,8 @@ export function ActionDialog({
   ready = true,
   run,
   refusal,
+  noAnswer,
+  note,
   locale,
   onClose,
   onUnauthorized,
@@ -29,7 +33,11 @@ export function ActionDialog({
   /** Sends it, and closes the dialog when it is done. */
   readonly run: () => Promise<void>;
   /** The words for a refusal the person can do something about; any other is shown as it came. */
-  readonly refusal?: (e: WebError) => string | undefined;
+  readonly refusal?: ((e: WebError) => string | undefined) | undefined;
+  /** The words for no answer, when it may have been received all the same. */
+  readonly noAnswer?: string;
+  /** What has to be read before the button is pressed: above it, and never scrolled away. */
+  readonly note?: string;
   readonly locale: ViewerLocale;
   readonly onClose: () => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
@@ -52,7 +60,8 @@ export function ActionDialog({
         onUnauthorized(e.login, e.reason);
         return;
       }
-      setError((e instanceof WebError ? refusal?.(e) : undefined) ?? formatError(e));
+      const words = e instanceof WebError && answered(e) ? refusal?.(e) : noAnswer;
+      setError(words ?? formatError(e));
       setSending(false);
     }
   };
@@ -72,10 +81,13 @@ export function ActionDialog({
           {children}
           {error !== null && (
             <div className="wv-banner wv-banner-bad" role="alert">
-              <span>{error}</span>
+              <span>
+                <Words text={error} />
+              </span>
             </div>
           )}
         </div>
+        {note !== undefined && <p className="wv-ask-note">{note}</p>}
         <div className="wv-drawer-foot">
           <button type="button" className="wv-btn" disabled={sending} onClick={close}>
             {s.cancel}

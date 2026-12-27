@@ -24,6 +24,7 @@ import type {
   ArtifactListResult,
   ArtifactRevisionEntry,
   ArtifactWriteResult,
+  ConfirmationStatus,
   Connection,
   DateRangePreset,
   DateStr,
@@ -39,6 +40,7 @@ import type {
   QueryResult,
   ResolveResult,
   Row,
+  SlotPolicy,
   SourceId,
   SourcesGetResult,
   WhereOp,
@@ -52,7 +54,7 @@ import type {
 } from "../browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "../session.ts";
 import { challengeOf } from "../signin.ts";
-import { MOCK_CONNECTIONS, MOCK_READS } from "./admin-fixtures.ts";
+import { MOCK_CONNECTIONS, MOCK_READS, mockPolicy } from "./admin-fixtures.ts";
 import {
   buildMockPrivacyDeletionPreview,
   MOCK_ACTIVITY_ENTRIES,
@@ -106,6 +108,18 @@ export interface MockStore {
   connections: Connection[];
   /** The IDs of the slots removed. */
   removedSlots: Set<string>;
+  /** By the slot's ID; one not there has the default policy. */
+  policies: Map<string, SlotPolicy>;
+  /** The operations that wait for confirmation, by their ID. */
+  confirmations: Map<string, MockConfirmation>;
+}
+
+/** One is carried out by itself after a few reads of its status, for want of a person. */
+export interface MockConfirmation {
+  readonly body: ConfirmationStatus;
+  readonly key: string | undefined;
+  readonly run: () => void;
+  reads: number;
 }
 
 /** The log as `activity` reads it, and the long polls waiting on it. */
@@ -284,6 +298,8 @@ export function createMockStore(): MockStore {
     activity: newActivity(),
     connections: structuredClone([...MOCK_CONNECTIONS]),
     removedSlots: new Set(),
+    policies: new Map(),
+    confirmations: new Map(),
     pendingItems: structuredClone([...MOCK_PENDING_ITEMS]),
     pendingDetails: new Map(
       Object.entries(MOCK_PENDING_DETAILS).map(([k, v]) => [k, structuredClone(v)]),
@@ -1183,6 +1199,77 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   ]);
   const ITEM_ID_RE = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
 
+  const rangeOf = (ids: readonly string[]) =>
+    MOCK_SLOTS.map((x) => x.summary)
+      .filter((x) => ids.includes(x.slot_id))
+      .map((x) => ({ slot: x.slot, slot_id: x.slot_id }));
+  /** Records an operation and refuses it, as the service does (08-reverification §3). */
+  const ask = (kind: string, run: () => void): MockAnswer => {
+    const all = scenario.store?.confirmations;
+    if (all === undefined) return error(403, "insufficient_scope");
+    const key = req.headers["idempotency-key"];
+    const same = [...all.values()].find((x) => key !== undefined && x.key === key);
+    const body: ConfirmationStatus = same?.body ?? {
+      id: `cf_${String(all.size + 1).padStart(16, "0")}`,
+      kind,
+      status: "waiting",
+      expires_at: new Date(Date.now() + 600_000).toISOString(),
+    };
+    if (same === undefined) all.set(body.id, { body, key, run, reads: 0 });
+    return error(403, "reverification_required", {
+      pending: body.id,
+      expires_at: body.expires_at,
+      ...(scenario.mode === "server" && kind !== "export"
+        ? { confirm_url: `https://saveslot.example/confirm/${body.id}` }
+        : {}),
+    });
+  };
+  const confirmationMatch = /^\/web\/confirmations\/([^/]+)$/.exec(path);
+  if (confirmationMatch !== null && method === "GET") {
+    const x = scenario.store?.confirmations.get(confirmationMatch[1] ?? "");
+    if (x === undefined) return error(404, "not_found", { reason: "item" });
+    x.reads += 1;
+    if (x.reads === 3) x.body.status = "executing";
+    if (x.reads === 4) {
+      x.body.status = "executed";
+      x.run();
+    }
+    return { status: 200, body: { ...x.body } };
+  }
+  if (path === "/web/export" && method === "POST") return ask("export", () => {});
+  if (path === "/web/connections" && method === "POST") {
+    const o = JSON.parse(req.body) as {
+      name: string;
+      scopes: Connection["scopes"];
+      slots?: string[];
+    };
+    return ask("connections.issue", () => {
+      scenario.store?.connections.unshift({
+        id: `ci_${String(scenario.store.connections.length).padStart(16, "8")}`,
+        name: o.name,
+        scopes: o.scopes,
+        ...(o.slots !== undefined ? { slots: rangeOf(o.slots) } : {}),
+        via: "token",
+        created_at: "2026-12-14T10:00:00.000Z",
+      });
+    });
+  }
+  const policyMatch = /^\/web\/slots\/([^/]+)\/(schema|policy)$/.exec(path);
+  if (policyMatch !== null) {
+    const slot = MOCK_SLOTS.find((x) => x.summary.slot === policyMatch[1])?.summary;
+    if (slot === undefined) return error(404, "not_found", { reason: "slot" });
+    const policy = scenario.store?.policies.get(slot.slot_id) ?? mockPolicy(slot.slot);
+    // Of the document only what the pages read.
+    if (policyMatch[2] === "schema" && method === "GET")
+      return { status: 200, body: { level: "schema", slot: slot.slot, sv: slot.sv, policy } };
+    if (policyMatch[2] === "policy" && method === "PUT") {
+      const o = JSON.parse(req.body) as Partial<SlotPolicy>;
+      return ask("policy.set", () => {
+        scenario.store?.policies.set(slot.slot_id, { ...policy, ...o });
+      });
+    }
+  }
+
   // Both in one page, however small the `limit`.
   if (path === "/web/connections" && method === "GET") {
     const all = url.searchParams.get("include_revoked") === "true";
@@ -1200,15 +1287,18 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       c.revoked_at = "2026-12-14T10:00:00.000Z";
       return { status: 200, body: c };
     }
-    const o = JSON.parse(req.body ?? "{}") as { name?: string; slots?: string[] };
+    const o = JSON.parse(req.body ?? "{}") as { name?: string; slots?: string[] | "all" };
     if (o.name !== undefined) c.name = o.name;
     if (o.slots !== undefined) {
       const now = c.slots?.map((x) => x.slot_id as string);
-      if (now !== undefined && o.slots.some((x) => !now.includes(x)))
-        return error(403, "insufficient_scope", { required_scope: "user_session" });
-      c.slots = MOCK_SLOTS.map((x) => x.summary)
-        .filter((x) => o.slots?.includes(x.slot_id))
-        .map((x) => ({ slot: x.slot, slot_id: x.slot_id }));
+      const next = o.slots;
+      const set = () => {
+        if (next === "all") delete c.slots;
+        else c.slots = rangeOf(next);
+      };
+      if (now !== undefined && (next === "all" || next.some((x) => !now.includes(x))))
+        return ask("connections.update", set);
+      set();
     }
     return { status: 200, body: c };
   }

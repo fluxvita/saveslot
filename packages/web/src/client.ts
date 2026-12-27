@@ -23,6 +23,9 @@ import type {
   ArtifactWriteResult,
   AsOfParams,
   AsOfResult,
+  CatalogSchema,
+  ConfirmationStatus,
+  ConnectionsIssueParams,
   ConnectionsListParams,
   ConnectionsListResult,
   ConnectionsRevokeResult,
@@ -37,16 +40,19 @@ import type {
   ParamValue,
   PendingDetailResult,
   PendingListResult,
+  PolicySetParams,
   QueryParams,
   QueryResult,
   ReadsListParams,
   ReadsListResult,
   ResolveResult,
+  SlotPolicy,
   SlotsRemoveResult,
   SourcesGetResult,
   TimelineParams,
   TimelineResult,
 } from "@fluxvita/saveslot-contract";
+import { AskedOperations } from "./asked.ts";
 import type {
   BrowsingCatalogList,
   BrowsingCatalogSlot,
@@ -132,6 +138,9 @@ export interface WebClientOptions {
 /** A read of one table, its slot named too: another slot may have a table of the same name. */
 export type OfOneTable<P> = P & { readonly table: QualifiedTableName };
 
+const withKey = (key: string | undefined) =>
+  key === undefined ? {} : { headers: { "idempotency-key": key } };
+
 type Query = Record<string, string | number | boolean | undefined>;
 
 const queryOf = (q: Query = {}): string => {
@@ -156,6 +165,8 @@ export class WebClient {
   readonly #options: WebClientOptions;
   readonly #fetch: typeof fetch;
   readonly #base: string;
+  /** What this user asked for in this tab, to be confirmed elsewhere. */
+  readonly asked = new AskedOperations();
   #session: WebSession | undefined;
   /** Local mode: the short-lived token, in memory only. */
   #token: string | undefined;
@@ -487,13 +498,51 @@ export class WebClient {
     );
   }
 
-  /** `PATCH /web/connections/{id}` (`connections.update`): the name, or a narrower slot range. */
-  updateConnection(id: string, o: { name: string } | { slots: string[] }) {
+  /**
+   * `PATCH /web/connections/{id}` (`connections.update`): the name, or the whole slot range. A range
+   * that is wider when it is written waits for confirmation (`reverification_required`).
+   */
+  updateConnection(id: string, o: { name: string } | { slots: string[] | "all" }, key?: string) {
     return this.#call<ConnectionsUpdateResult>(
       "PATCH",
       `/web/connections/${encodeURIComponent(id)}`,
-      { body: o },
+      { body: o, ...withKey(key) },
     );
+  }
+
+  // The next three are never done at once: each is refused with `reverification_required`, and
+  // waits for confirmation (13-web-viewer/08-reverification §3).
+
+  /** `POST /web/connections` (`connections.issue`). */
+  issueConnection(o: ConnectionsIssueParams, key: string) {
+    return this.#call<unknown>("POST", "/web/connections", { body: o, ...withKey(key) });
+  }
+
+  /** `PUT /web/slots/{slot}/policy` (`policy.set`), by the slot's name: the keys that change. */
+  setPolicy(slot: string, o: Omit<PolicySetParams, "slot">, key: string) {
+    return this.#call<unknown>("PUT", `/web/slots/${encodeURIComponent(slot)}/policy`, {
+      body: o,
+      ...withKey(key),
+    });
+  }
+
+  /** `POST /web/export` (`export`), with its defaults. */
+  exportAll(key: string) {
+    return this.#call<unknown>("POST", "/web/export", { body: {}, ...withKey(key) });
+  }
+
+  /** `GET /web/confirmations/{id}`: where an operation asked for stands; no result. */
+  getConfirmation(id: string, signal: AbortSignal) {
+    return this.#call<ConfirmationStatus>("GET", `/web/confirmations/${encodeURIComponent(id)}`, {
+      signal,
+    });
+  }
+
+  /** A slot's policy in effect (`catalog` at the `schema` level), by its ID: with its name now. */
+  async getPolicy(slotId: string, signal: AbortSignal): Promise<SlotPolicy> {
+    const slot = (await this.listSlots({ slot: slotId, signal })).slots[0]?.slot ?? slotId;
+    const path = `/web/slots/${encodeURIComponent(slot)}/schema`;
+    return (await this.#call<CatalogSchema>("GET", path, { signal })).policy;
   }
 
   /** `DELETE /web/slots/{slot_id}` (`slots.remove`): an empty slot, by its ID only. */
