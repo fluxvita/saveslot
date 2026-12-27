@@ -1641,12 +1641,24 @@ describe("a counterexample, as a fixed case", () => {
   it(
     "a state entity whose revoke is in effect only by the deletion: not_found with it pending; once carried out a write is taken, and nothing deleted is read",
     async () => {
-      // #10 a budget, 12 at home from 11-01; #13 revoked whole; #16 the amount 8642 from 12-05 to
+      // #10 a budget, 12 at home from 11-01; #13 revoked whole; #16 an amount from 12-05 to
       // 12-19, which has the entity there again. #16's words deleted (c = 19): the revoke stands
       // again. Before the execution the entity is gone with the pending deletion; after it, it is a
       // revoked one, and a write on a state table fills it (01-objects «The version mark ver», "A
       // row whose revoke is in effect only by the deletion").
-      const text = "8642 from the fifth to the nineteenth";
+      // Words, not digits: the log's hashes and IDs are random, and have any few digits at times.
+      const text = "a small fortune from the fifth to the nineteenth";
+      const deleted = /small fortune|nineteenth|2026-12-05|2026-12-19/;
+      /** Everything the store's tables hold, a row each. */
+      const stored = async () => {
+        const out: string[] = [];
+        for (const t of await rows(
+          "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
+        ))
+          for (const r of await rows(`SELECT to_jsonb(x)::text AS j FROM "${t["table_name"]}" x`))
+            out.push(String(r["j"]));
+        return out;
+      };
       const run = async (carry: boolean) => {
         await fresh([]);
         const a = await history("state", [{ k: "revoke", by: 0 }]);
@@ -1661,7 +1673,7 @@ describe("a counterexample, as a fixed case", () => {
               ver: a.done[1]?.ver,
               valid_from: "2026-12-05",
               valid_to: "2026-12-19",
-              set: { amount: "8642" },
+              set: { amount: "a small fortune" },
             },
           ],
         });
@@ -1674,6 +1686,8 @@ describe("a counterexample, as a fixed case", () => {
       const before = await run(false);
       expect(before.answer).toEqual({ error: "not_found", reason: "entity" });
       expect(before.answer.goneWith).toEqual([before.id]);
+      // There until it is carried out: the search below can find it.
+      expect((await stored()).some((x) => deleted.test(x))).toBe(true);
 
       const { a, answer } = await run(true);
       expect(answer).toEqual({ ops: [{ fields: { amount: "applied" } }] });
@@ -1698,15 +1712,9 @@ describe("a counterexample, as a fixed case", () => {
         valid_during: ["2026-01-01", null],
       })) as Any;
       expect((read.rows as Any[]).map((r) => r.values)).toEqual([{ amount: "31", place: null }]);
-      const tables = (
-        await rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
-      ).map((r) => r["table_name"] as string);
-      const held: string[] = [JSON.stringify(read)];
-      for (const t of tables)
-        for (const r of await rows(`SELECT to_jsonb(x)::text AS j FROM "${t}" x`))
-          held.push(String(r["j"]));
+      const held = [JSON.stringify(read), ...(await stored())];
       expect(held.some((x) => x.includes("2027-01-01"))).toBe(true);
-      expect(held.filter((x) => /8642|2026-12-05|2026-12-19|nineteenth/.test(x))).toEqual([]);
+      expect(held.filter((x) => deleted.test(x))).toEqual([]);
     },
     T,
   );
