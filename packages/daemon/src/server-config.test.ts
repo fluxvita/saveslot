@@ -184,6 +184,8 @@ describe("the server mode's configuration", () => {
       "http://help.example.com/",
       "http:// is taken on a loopback host only; give https://",
     ],
+    ["SAVESLOT_RECENT_LOGIN_SECONDS", "3601", "more than 3600"],
+    ["SAVESLOT_RECENT_LOGIN_SECONDS", "10m", "not an integer of 0 or more"],
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
     ["SAVESLOT_KNOWN_APPS", "apps.json", "not an absolute path"],
     ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
@@ -754,6 +756,13 @@ describe("the server mode's configuration", () => {
     });
     expect(on.artifactUrl).toBe("https://app.example.com/artifacts/{id}");
     expect(on.hostReturnUrl).toBeUndefined();
+    for (const [given, seconds] of [
+      ["0", 0],
+      ["3600", 3600],
+    ] as const)
+      expect(
+        readServerConfig({ ...GOOD, SAVESLOT_RECENT_LOGIN_SECONDS: given }).recentLoginSeconds,
+      ).toBe(seconds);
     // Of the deployer's front end, so with the viewer off as well.
     expect(
       readServerConfig({ ...GOOD, SAVESLOT_HOST_RETURN_URL: "https://app.example.com/agents" })

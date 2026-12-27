@@ -168,8 +168,14 @@ function servedTenant(
     ...(o.viewerLink !== undefined ? { viewer: o.viewerLink } : {}),
     ...(o.hiddenSkills !== undefined ? { hiddenSkills: o.hiddenSkills } : {}),
     connections: {
-      issue: (ctx, params) =>
+      ...(o.oauth.recentLoginIssues !== undefined
+        ? {
+            recentLoginIssues: async () => (await o.oauth.recentLoginIssues?.(tenant)) ?? new Set(),
+          }
+        : {}),
+      issue: (ctx, { id, ...params }) =>
         issueServerConnection({
+          ...(id !== undefined ? { id } : {}),
           control: o.control,
           tenant,
           store: t.store,

@@ -2471,6 +2471,7 @@ interface Connection {
   slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, or a range put back by a restore is empty (09 §5.3), and no slot is visible (not all slots)
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
+  issued_via?: "recent_login";   // issued by a console session soon after the person signed in, without a confirmation (13-web-viewer/08-reverification §2.1); given by connections.list, server mode only
   created_at: Instant;
   /** The most recent use: the later of the recorded instant of the last operation it appended to the log and the instant of its last read record; worked out at query time, nothing is written on the authentication path.
    *  Only writes and reads count, not failed requests or calls that read no data, such as MCP's tools/list. Every operation it appended counts, whatever its events' types, except its own revocation; the reads made for an Artifact (its evaluation and the trial run at save time, 12-artifacts/03-evaluation) are read records and count. The self-check of saveslot connect (06-cli) does not count: it is made before any host uses the connection.

@@ -23,6 +23,7 @@ import {
   PENDING_TABLES,
   voidConsolePending,
 } from "./pending-operations.ts";
+import { RECENT_LOGIN_TABLES, recentLoginIssues } from "./recent-login.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
 
@@ -49,7 +50,8 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
  * `confirmations`, the tokens of the confirmation page for the user in person (02-architecture
  * `confirmations`; 05-surfaces «Confirmation page for the user in person»). 6 records in a console
  * session's grant when the person last signed in (`oauth_grants.auth_time`), and adds
- * `pending_operations`, the operations waiting to be confirmed (./pending-operations.ts).
+ * `pending_operations`, the operations waiting to be confirmed (./pending-operations.ts), and
+ * `recent_login_issues`, the connections issued directly after a recent sign-in (./recent-login.ts).
  *
  * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
  * database a build of `main` made in between has to be made again.
@@ -112,6 +114,7 @@ const FORMAT_6 = [
   "ALTER TABLE oauth_grants ADD COLUMN auth_time text",
   "ALTER TABLE oauth_codes ADD COLUMN slot_range text",
   ...PENDING_TABLES,
+  ...RECENT_LOGIN_TABLES,
 ];
 
 const DDL = `
@@ -198,7 +201,8 @@ const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
  * deleted.
  *
  * 5 → 6, one transaction: `oauth_grants.auth_time`, empty for the grants already there, and
- * `pending_operations`, empty. No row is deleted, and nobody signs in again.
+ * `pending_operations` and `recent_login_issues`, empty. No row is deleted, and nobody signs in
+ * again.
  */
 export const OAUTH_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -970,6 +974,11 @@ export class OAuthStore {
       );
       return Number(r.rows[0]?.n ?? 0);
     });
+  }
+
+  /** The connections a console session issued after a recent sign-in, for the list to tell. */
+  recentLoginIssues(tenant: TenantId): Promise<ReadonlySet<string>> {
+    return recentLoginIssues(this.#db, tenant);
   }
 
   /** Deletes one access token of a grant; whether it was there. */

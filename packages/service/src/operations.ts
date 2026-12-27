@@ -308,6 +308,7 @@ export function connectionOut(
   c: ConnectionRecord,
   names: Map<string, string>,
   lastSeen?: ReadonlyMap<string, string>,
+  recentLogin?: ReadonlySet<string>,
 ) {
   return {
     id: c.id,
@@ -325,6 +326,8 @@ export function connectionOut(
       : {}),
     via: c.via,
     ...(c.client !== undefined ? { client: c.client } : {}),
+    // Issued without a confirmation (13-web-viewer/08-reverification); told by `connections.list`.
+    ...(recentLogin?.has(c.id) ? { issued_via: "recent_login" as const } : {}),
     created_at: c.created_at,
     ...(c.state !== "active" ? { state: c.state } : {}),
     // Its last use, worked out by `connections.list` only; not given when it has none (04-contract §17).
@@ -1114,6 +1117,8 @@ export type RunOperation = {
    * narrows a connection's slot range by itself (13-web-viewer/08-reverification).
    */
   readonly narrowOnly?: true;
+  /** `connections.issue`: the new connection's ID, made and marked beforehand (./recent-login.ts). */
+  readonly connectionId?: ConnectionId;
   /**
    * What a surface gives an operation besides its parameters, which no caller can set: for
    * `artifact.create` and `artifact.update`, the Spec's text as the request's body held it, stored
@@ -1576,9 +1581,10 @@ async function operate(o: RunOperation): Promise<unknown> {
           const r = await listConnections(store, ctx, params as never);
           const names = (await slotNames(o.tenant)).name;
           const lastSeen = await activitySeenOf(store);
+          const recent = await o.tenant.connections.recentLoginIssues?.();
           return {
             ...r,
-            connections: r.connections.map((c) => connectionOut(c, names, lastSeen)),
+            connections: r.connections.map((c) => connectionOut(c, names, lastSeen, recent)),
           };
         }
         case "connections.issue": {
@@ -1593,7 +1599,10 @@ async function operate(o: RunOperation): Promise<unknown> {
                     ? { slots: recordedIds(recorded.slots) as SlotId[] }
                     : {}),
                 };
-          const r = await o.tenant.connections.issue(ctx, p);
+          const r = await o.tenant.connections.issue(ctx, {
+            ...p,
+            ...(o.connectionId !== undefined ? { id: o.connectionId } : {}),
+          });
           noted(r.connection);
           return {
             ...connectionOut(r.connection, (await slotNames(o.tenant)).name),

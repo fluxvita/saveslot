@@ -264,6 +264,7 @@ describe("the OAuth tables upgraded from format 4", () => {
       await db.write((tx) =>
         tx.exec(`DROP TABLE confirmations;
           DROP TABLE pending_operations;
+          DROP TABLE recent_login_issues;
           ALTER TABLE oauth_grants DROP COLUMN auth_time;
           ALTER TABLE oauth_codes DROP COLUMN slot_range;
           UPDATE control_meta SET value = '4' WHERE key = 'oauth_format';

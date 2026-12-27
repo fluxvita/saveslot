@@ -1183,6 +1183,7 @@ export const TEXTS = {
   allSlots: s("all slots"),
   noSlotsLeft: s("no slots (every slot in its range was removed)"),
   issuedAt: s("issued"),
+  issuedRecentLogin: s("(from your provider's web app, soon after you signed in)"),
   revokedAt: s("revoked"),
   disabled: s("disabled by an import"),
   revokeArgs: s("give the connection instance: saveslot connection revoke <name or ci_…>"),

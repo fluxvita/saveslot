@@ -225,6 +225,8 @@ export function connectionsList(r: unknown): Line[] {
   for (const c of cs) {
     const e = obj(c);
     const range = rangeOf(e);
+    // Issued with nobody asked again: told, so that one the person does not know is noticed.
+    const recent = e["issued_via"] === "recent_login" ? t`  ${words(TEXTS.issuedRecentLogin)}` : [];
     const state =
       e["state"] === "revoked"
         ? t`  ${words(TEXTS.revokedAt)} ${time(String(e["revoked_at"] ?? ""))}`
@@ -241,7 +243,7 @@ export function connectionsList(r: unknown): Line[] {
         ? t`  ${words(TEXTS.lastActivity)} ${time(e["last_activity_at"])}`
         : [];
     out.push(
-      t`${untrusted(String(e["name"] ?? ""))}  ${id(String(e["id"] ?? ""))}  ${scopesOf(e["scopes"])}  ${range}  ${words(TEXTS.issuedAt)} ${time(String(e["created_at"] ?? ""))}${used}${last}${state}`,
+      t`${untrusted(String(e["name"] ?? ""))}  ${id(String(e["id"] ?? ""))}  ${scopesOf(e["scopes"])}  ${range}  ${words(TEXTS.issuedAt)} ${time(String(e["created_at"] ?? ""))}${recent}${used}${last}${state}`,
     );
   }
   const next = str(x["next_cursor"]);

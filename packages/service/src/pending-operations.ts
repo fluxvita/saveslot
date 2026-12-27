@@ -261,7 +261,7 @@ const entry = (r: Row): PendingOperation => ({
 });
 
 /** The advisory lock class of a user's recording (two integers, as `CONFIRM_LOCK`): "SPen". */
-const USER_LOCK = 0x5350_656e;
+export const USER_LOCK = 0x5350_656e;
 
 /** The control database as this needs it. */
 interface Db {

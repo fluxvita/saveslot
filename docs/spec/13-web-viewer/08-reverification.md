@@ -24,12 +24,27 @@ It can be confirmed on the command line (§4) in both modes; server mode also ha
 
 | Operation | Asked for by a web or console session | Why |
 |---|---|---|
-| `connections.issue` | Confirmed | Whoever can issue credentials can give itself any scope ([`../06-cli.md`](../06-cli.md) 8.3) |
+| `connections.issue` | Confirmed; by a console session soon after the person signed in, directly within limits (§2.1) | Whoever can issue credentials can give itself any scope ([`../06-cli.md`](../06-cli.md) 8.3) |
 | `connections.update` that widens the slot range | Confirmed | Whoever can widen a range can extend an Agent's own connection to every slot (as above). A new range that goes nowhere beyond the present one, from "all" to a list included, is narrower and is carried out directly; so is a rename |
 | `export` | Confirmed | It takes all the data and the text of the source data at once |
 | `policy.set` | Confirmed | Changing which changes take effect without confirmation is changing the confirmation rules themselves |
 
 "Confirmed" means all of §3 onwards: the operation is recorded as pending, and a person confirms it outside the page. A user session signed in on the command line does these operations directly, without any of it. Which one a user session is, is told by the client its authorization is of: `saveslot-console` for a console session.
+
+### 2.1 A console session issues a connection after a recent sign-in
+
+Connecting a new Agent is an everyday thing in a deployer's front end, and the confirmation page each time is too much. So a console session's `connections.issue` is carried out directly, with the new token in the answer, when all of these hold:
+
+- **A recent sign-in**: the assertion the session came from had `auth_time`, and that is no more than `SAVESLOT_RECENT_LOGIN_SECONDS` ago ([`../06-cli.md`](../06-cli.md) §4.1; 600 when not set, 0 for never), by the control database's clock. `auth_time` is when the person last signed in **interactively** in this platform session; a refresh, a silent sign-in and a single sign-on that passed without the person do not move it ([`../02-architecture.md`](../02-architecture.md) §12 "The identity assertion").
+- **The scopes are among the default ones** of `connections.issue`: `saveslot.read`, `saveslot.write`, `saveslot.schema`. Neither `saveslot.delete` nor `saveslot.artifact`.
+- **The slot range is a list of slots**, not "all".
+- **At most 3 for one signing in**, counted by (user, `auth_time`), whichever console sessions ask. The platform session is not part of it: one more with the same `auth_time` is the same signing in, as it is for the confirmation page.
+
+When one of them does not hold, the operation is confirmed like the others (§3). What the operation itself would refuse is refused first (§3.1). An `Idempotency-Key` is not looked at when it is carried out directly: sent again, it is refused because the name is taken.
+
+**A mark is written first, then the connection is issued**: the mark holds the ID the connection is to have, and is committed before the connection is registered. When the issuing fails or is cut short, a mark of no connection is left, which does no harm and counts among the 3; no connection is left without its mark. `connections.list` gives a connection with a mark `issued_via: "recent_login"` ([`../04-contract-types.md`](../04-contract-types.md) §8.1), so that the person notices one they do not know. The mark is in the control database only: an export does not have it.
+
+**What it costs** is in §7.
 
 **The steps that are the person's have no re-verification**: confirming, deciding conflicts, reverting and confirming deletions are what the viewer is for. An injected page can click to confirm in the person's place; a deletion can still be cancelled in its 24-hour grace period ([`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)).
 
@@ -184,7 +199,7 @@ The state contains neither the parameters nor the result. The shapes of `params`
 
 ## 6. Storage
 
-In server mode, the table `pending_operations` in the remote authorization group of the control database ([`../02-architecture.md`](../02-architecture.md) §5), which does not depend on the viewer's tables; it holds the items of §3.2 and the instants it began and ended, and no result. The parameters may contain user content (the names of connections and slots): they are kept only until the operation is deleted, and are not written to the service log or the call records.
+In server mode, the tables `pending_operations` and `recent_login_issues` (the marks of §2.1) in the remote authorization group of the control database ([`../02-architecture.md`](../02-architecture.md) §5), which do not depend on the viewer's tables; the first holds the items of §3.2 and the instants it began and ended, and no result. The parameters may contain user content (the names of connections and slots): they are kept only until the operation is deleted, and are not written to the service log or the call records.
 
 Local mode has no control database: pending operations are only in the service process's memory, and none is there after a restart.
 
@@ -192,6 +207,7 @@ Local mode has no control database: pending operations are only in the service p
 
 - **A program that can run `saveslot`**: an Agent with a shell that can read `~/.saveslot/` can run `saveslot approve` itself, in local mode and in server mode alike (the command line's sign-in of server mode is stored on the machine too). There is no guarding against such a program; the limit is the one [`../06-cli.md`](../06-cli.md) 8.3 states.
 - **A deployer's own front end**: when it is injected, the script can do whatever a user session does other than the operations of §2 and approving them, deletions and the revoking of connections included; it can also reject what waits.
+- **A recent sign-in** (§2.1): for that time after the person signed in, a script injected into the deployer's front end can connect up to 3 Agents of its own, each able to read, write and change the schema of the slots it lists, which may be all there are, and it sees their tokens. Such a connection lasts: signing out does not end it, only revoking it does. The list of connections marks it. A deployer that does not accept this sets `SAVESLOT_RECENT_LOGIN_SECONDS` to 0.
 - **Using up the limit**: while a page is open, an injected script can keep the 10 places taken, and the person cannot ask for anything else from the page; `saveslot approve --reject-all` clears them, and so does signing out, of the platform for a console session, which voids what the session asked for.
 - **Tricking someone into approving a device code**: an injected page can start a device code login of its own and lead the person to approve it on the device verification page, which gives it a user session of the command line's kind to approve with. The page says which client it is and that it asks for a command line login with full rights; the person is what stops it.
 - **Renaming first, then widening**: renaming a connection needs no confirmation. An injected page can give a connection a name the person trusts, then ask to widen it, and the command line shows the new name. The connection's ID is beside it, for the person to compare.

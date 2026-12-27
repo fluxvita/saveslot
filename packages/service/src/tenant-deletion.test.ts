@@ -1702,6 +1702,11 @@ describe("carrying it out", () => {
              VALUES ($1, $2, $3, $4, 'ps', 'export', '{"v":1}', 'p', $5, $5, 'waiting')`,
           [`cf_c_${a.tenant}`, o, a.tenant, `g_${a.tenant}`, NOW],
         );
+        await tx.query("INSERT INTO recent_login_issues VALUES ($1, 'ci_m', $2, $3, $3)", [
+          a.tenant,
+          o,
+          NOW,
+        ]);
         // A web login, the page form bound to it, and the marker of a sign-in asked for again,
         // bound to its hash; the same of a login that is not this tenant's, which stay.
         await tx.query(
@@ -1752,6 +1757,7 @@ describe("carrying it out", () => {
           ["anchor_artifact_deletions", "tenant", a.tenant],
           ["confirmations", "tenant", a.tenant],
           ["pending_operations", "tenant", a.tenant],
+          ["recent_login_issues", "tenant", a.tenant],
           ["credentials", "tenant", a.tenant],
           ["web_codes", "user_id", o],
           ["web_sessions", "user_id", o],

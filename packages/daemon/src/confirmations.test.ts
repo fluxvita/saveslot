@@ -67,9 +67,15 @@ interface Host {
    * A console session of the platform session `sid`: its calls, and its end, which leaves the
    * platform session. As an identity assertion makes one (service/src/oauth-assertion.ts).
    */
-  signIn(sid?: string): Promise<{ call: Call; end(): Promise<void> }>;
+  signIn(
+    sid?: string,
+    /** How long ago the person signed in; not given, none is recorded. */
+    ago?: number,
+  ): Promise<{ call: Call; end(): Promise<void> }>;
   /** The platform's logout notice: of `sid`, or of every session of the user. */
   signOut(sid?: string): Promise<void>;
+  /** Runs `f` before the next transaction that writes to a tenant's database. */
+  beforeWrite(f: () => Promise<void>): void;
   /** What waits, as if this much time had passed. */
   pass(ms: number): Promise<void>;
 }
@@ -154,6 +160,7 @@ async function local(): Promise<Deployment> {
   };
 }
 
+const SIGNED_IN = Math.floor(Date.now() / 1000) * 1000;
 const HOST_RETURN = "https://app.saveslot.example/agents";
 
 async function server(at_ = "server"): Promise<Deployment> {
@@ -170,9 +177,10 @@ async function server(at_ = "server"): Promise<Deployment> {
   await initOAuthTables(store);
   const accounts = await initLocalAccounts(store);
   await initWebTables(store);
+  let beforeWrite: (() => Promise<void>) | undefined;
   const backend = {
-    open: async (ref: { cell?: string; database?: string }, opts: unknown) =>
-      tmp.track(
+    open: async (ref: { cell?: string; database?: string }, opts: unknown) => {
+      const s = tmp.track(
         `the tenant database ${ref.database}`,
         await testBackend().open(
           {
@@ -181,7 +189,16 @@ async function server(at_ = "server"): Promise<Deployment> {
           },
           opts as never,
         ),
-      ),
+      );
+      const write = s.write.bind(s);
+      s.write = async (...a: Parameters<typeof write>) => {
+        const f = beforeWrite;
+        beforeWrite = undefined;
+        await f?.();
+        return write(...a) as never;
+      };
+      return s;
+    },
   } as never;
   const { user } = await addLocalUser(accounts, {
     control,
@@ -317,13 +334,23 @@ async function server(at_ = "server"): Promise<Deployment> {
   };
   const tenant = (await control.tenantOf(user))?.id as string;
   const host_: Host = {
-    signIn: async (sid = "ps_1") => {
+    signIn: async (sid = "ps_1", ago) => {
       const grant = `og_${randomBytes(13).toString("hex")}`;
       const token = await store.write(async (tx) => {
         await tx.query(
           `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
-               login_sid) VALUES ($1, 'session', $2, $3, 'saveslot-console', $4, $5, $6)`,
-          [grant, user, tenant, PUBLIC, new Date().toISOString(), sid],
+               login_sid, auth_time)
+             VALUES ($1, 'session', $2, $3, 'saveslot-console', $4, $5, $6, $7)`,
+          [
+            grant,
+            user,
+            tenant,
+            PUBLIC,
+            new Date().toISOString(),
+            sid,
+            // Whole seconds, one instant for the test run: a later session is of the same signing in.
+            ago === undefined ? null : new Date(SIGNED_IN - ago * 1000).toISOString(),
+          ],
         );
         return writeUserSession(tx, user, { grant, expiresAt: "2099-01-01T00:00:00.000Z" });
       });
@@ -347,6 +374,9 @@ async function server(at_ = "server"): Promise<Deployment> {
           new Date().toISOString(),
         ),
       );
+    },
+    beforeWrite: (f) => {
+      beforeWrite = f;
     },
     pass: async (ms) => {
       await store.write(async (tx) => {
@@ -1027,6 +1057,76 @@ describe("what the deployer's front end asks for, server mode", () => {
     expect([await connections(), await policy()]).toEqual(before);
   });
 
+  describe("soon after the person signed in", () => {
+    const within = (name: string, o: object = {}) => ({
+      body: { name, slots: ["ledger"], ...o },
+    });
+    const viaOf = async (name: string) =>
+      (await connections()).find((c) => c.name === name)?.issued_via;
+
+    it("issues three, whichever platform session asks, marked in the list; the fourth is held", async () => {
+      const [one, two] = [await host.signIn("ps_r", 60), await host.signIn("ps_r2", 60)];
+      const made = [
+        await one.call("POST", "/v1/connections", within("quick 1")),
+        await two.call("POST", "/v1/connections", within("quick 2", { scopes: ["saveslot.read"] })),
+        await one.call("POST", "/v1/connections", within("quick 3")),
+      ];
+      expect(made.map((r) => r.status)).toEqual([200, 200, 200]);
+      const token = made[0]?.json.token;
+      expect((await d.v1("GET", "/v1/slots", { token })).json.slots).toHaveLength(1);
+      expect(await viaOf("quick 1")).toBe("recent_login");
+      held(await two.call("POST", "/v1/connections", within("quick 4")));
+      expect(await viaOf("quick 4")).toBeUndefined();
+      // Signed in once more in the same platform session: three again.
+      const again = await host.signIn("ps_r", 30);
+      const r = await again.call("POST", "/v1/connections", within("quick 5"));
+      expect(r.status).toBe(200);
+      // Signing out leaves them: a connection does not end with a login.
+      await host.signOut("ps_r");
+      expect((await d.v1("GET", "/v1/slots", { token })).status).toBe(200);
+      expect(d.log.join("\n")).not.toContain(token);
+    });
+
+    it("of five asked for at once, three are issued", async () => {
+      const { call } = await host.signIn("ps_five", 90);
+      const all = await Promise.all(
+        [1, 2, 3, 4, 5].map((i) => call("POST", "/v1/connections", within(`at once ${i}`))),
+      );
+      expect(all.map((r) => r.status).sort()).toEqual([200, 200, 200, 403, 403]);
+    });
+
+    it.each([
+      ["no sign-in time in the assertion", undefined, {}],
+      ["signed in longer ago", 700, {}],
+      // An instant of their own, none issued for it: held for what each asks, not for the limit.
+      ["every slot", 120, { slots: undefined }],
+      ["a scope beyond the default ones", 120, { scopes: ["saveslot.read", "saveslot.delete"] }],
+      ["Artifacts", 120, { scopes: ["saveslot.read", "saveslot.artifact"] }],
+    ] as const)("held: %s", async (what, ago, o) => {
+      const { call } = await host.signIn(`ps_${what.length}`, ago);
+      held(await call("POST", "/v1/connections", within(`held ${what}`, o)));
+      expect(await viaOf(`held ${what}`)).toBeUndefined();
+      expect((await connections()).some((c) => c.name === `held ${what}`)).toBe(false);
+    });
+
+    it("the other operations are held all the same, and what it would refuse is refused", async () => {
+      const { call } = await host.signIn("ps_other", 150);
+      held(await call("GET", "/v1/export"));
+      const twice = await call("POST", "/v1/connections", within("kept"));
+      expect([twice.status, twice.json.error.code]).toEqual([400, "invalid_argument"]);
+      // Refused before it was marked: the three are still there.
+      for (const i of [1, 2, 3])
+        expect((await call("POST", "/v1/connections", within(`after a refusal ${i}`))).status).toBe(
+          200,
+        );
+    });
+
+    it("one issued from the command line is not marked", async () => {
+      await d.v1("POST", "/v1/connections", within("by hand"));
+      expect(await viaOf("by hand")).toBeUndefined();
+    });
+  });
+
   it("a rename, a narrower range and reading are done at once", async () => {
     const { call } = await host.signIn();
     const made = (await d.v1("POST", "/v1/connections", { body: { name: "wide" } })).json;
@@ -1035,6 +1135,20 @@ describe("what the deployer's front end asks for, server mode", () => {
     expect((await call("PATCH", at, { body: { slots: ["ledger"] } })).status).toBe(200);
     expect((await call("GET", "/v1/slots")).status).toBe(200);
     held(await call("PATCH", at, { body: { slots: ["ledger", "diary"] } }));
+  });
+
+  it("a narrower range that is wider by the time it is written is held, not written", async () => {
+    const { call } = await host.signIn();
+    const made = (await d.v1("POST", "/v1/connections", { body: { name: "raced" } })).json;
+    const at = `/v1/connections/${made.id}`;
+    let raced = false;
+    host.beforeWrite(async () => {
+      raced = true;
+      expect((await d.v1("PATCH", at, { body: { slots: ["ledger"] } })).status).toBe(200);
+    });
+    held(await call("PATCH", at, { body: { slots: ["ledger", "diary"] } }));
+    expect(raced).toBe(true);
+    expect(namesOf((await connections()).find((c) => c.id === made.id))).toEqual(["ledger"]);
   });
 
   it("a session signed in from the command line does them at once, and approves what it asked for", async () => {
@@ -1129,12 +1243,26 @@ describe("what the deployer's front end asks for, server mode", () => {
     }
   });
 
-  it("the log says which front end asked, and nothing of the platform's session", async () => {
+  it("the log says which front end asked and who refused it, and nothing of the platform's session", async () => {
     const { call } = await host.signIn("ps_logged");
-    const id = held(await issue(call));
-    await d.v1("POST", `/v1/confirmations/${id}/reject`);
-    const line = d.log.find((l) => l.includes("confirmation_resolved") && l.includes(id));
-    expect(JSON.parse(line as string)).toMatchObject({ from: "console" });
+    const by = async (reject: (id: string) => Promise<unknown>) => {
+      const id = held(await issue(call));
+      await reject(id);
+      const line = d.log.find((l) => l.includes("confirmation_resolved") && l.includes(id));
+      const o = JSON.parse(line as string);
+      return [o.from, o.by, o.result];
+    };
+    expect(await by((id) => d.v1("POST", `/v1/confirmations/${id}/reject`))).toEqual([
+      "console",
+      "command_line",
+      "rejected",
+    ]);
+    for (const path of [(id: string) => `/${id}/reject`, () => "/reject"])
+      expect(await by((id) => call("POST", `/v1/confirmations${path(id)}`))).toEqual([
+        "console",
+        "console",
+        "rejected",
+      ]);
     expect(d.log.join("\n")).not.toContain("ps_logged");
   });
 });
