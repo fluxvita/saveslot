@@ -28,6 +28,7 @@ import {
   SLOT,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterEach, describe, expect, it } from "vitest";
+import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import type { PgliteTenantStore } from "./backend.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
@@ -419,6 +420,7 @@ describe("the interval as written", () => {
   it(
     "the head's ops/<i>/valid not there to read: no ends, on apply's side and on judge's",
     async () => {
+      endsMayBeUnnamed("the block that states the day is left out of the head on purpose");
       // The same corroboration as with an end given without a start, its interval block left out
       // of the head as an import leaves a pending deletion's placeholder (09 §5.7 «块被移除时没有
       // 端点»). Judge reads the row back from the log as the write pipeline does.

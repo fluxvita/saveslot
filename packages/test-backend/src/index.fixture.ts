@@ -44,6 +44,8 @@ import {
   PgliteStoreError,
 } from "@fluxvita/saveslot-store-pglite";
 import { discardDatabase, PostgresBackend } from "@fluxvita/saveslot-store-postgres";
+import { type Findings, watch } from "./interval-ends.fixture.ts";
+import { INTERVAL_ENDS } from "./interval-ends-off.fixture.ts";
 import { copyTemplate, TEMPLATES_ENV } from "./store-template.fixture.ts";
 
 /** The server mode's drop guard, for the tests that drop a tenant's databases by their names. */
@@ -189,8 +191,25 @@ export interface TestBackendOptions extends PgliteBackendOptions {
  * A backend for tests. On PGlite: `TEST_DURABILITY` unless the options name a durability; a new
  * storage copied from the run's template unless `template` is false. On PostgreSQL the options
  * are PGlite's own and are not used, but for `formatUpgrade`'s format and steps.
+ *
+ * Where interval-ends-setup.fixture.ts turned it on, what the stores append is checked for ends of
+ * stretches of days without their source (interval-ends.fixture.ts).
  */
 export function testBackend(opts: TestBackendOptions = {}): PgliteBackend {
+  const backend = backendOf(opts);
+  const to = (globalThis as { [INTERVAL_ENDS]?: Findings })[INTERVAL_ENDS];
+  if (to === undefined) return backend;
+  const open = backend.open.bind(backend);
+  return Object.assign(backend, {
+    open: async (...args: Parameters<typeof open>) => {
+      const store = await open(...args);
+      watch(store, to);
+      return store;
+    },
+  });
+}
+
+function backendOf(opts: TestBackendOptions): PgliteBackend {
   if (TEST_BACKEND === "postgres")
     return postgresInPlaceOfPglite(opts.formatUpgrade) as unknown as PgliteBackend;
   const { template = true, ...rest } = opts;
