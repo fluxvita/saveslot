@@ -3948,16 +3948,17 @@ export function evaluateLog(
       steps.push({ entry: e, refused: true, state: prevState });
       continue;
     }
-    // Removed whole by pending deletions (03-deletion «Cancelling a deletion and the grace period»), judged on the sets only: the
-    // row or entity does not exist with the current deleted set and exists without the pending
-    // deletions. `not_found` lists every pending deletion touching its contributions there.
+    // Removed whole by pending deletions (03-deletion «Cancelling a deletion and the grace period»), judged on the sets only: with
+    // the revokes in effect set aside, the row or entity does not exist with the current deleted
+    // set and exists without the pending deletions. `not_found` lists every pending deletion
+    // touching its contributions there.
     if (
       (e.kind === "write" || e.kind === "revoke" || e.kind === "undo") &&
       pending.size > 0 &&
-      !prevState.exists
+      !prev.existsWithRevokesAside()
     ) {
       const without = replay(new Set([...executed.values()].flat()));
-      if (without.result().exists) {
+      if (without.existsWithRevokesAside()) {
         const notFound = [...pending.entries()]
           .filter(([, d]) => touches(schema, ops, rec, without, d.sources))
           .sort(([, a], [, b]) => a.op - b.op)

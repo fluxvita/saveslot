@@ -134,7 +134,7 @@ import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./dup
 import { ownWriteInStretch, rowChangedAfter, stretchesOf, touchedIn } from "./erased-versions.ts";
 import { WriteError } from "./errors.ts";
 import { type OpenedFlagged, settleFlagged } from "./flagged.ts";
-import { goneByDeletion } from "./gone-row.ts";
+import { existsWithRevokesAside, goneByDeletion } from "./gone-row.ts";
 import {
   createKeyCache,
   type EntityKeyText,
@@ -1406,7 +1406,8 @@ const valuesOf = (key: Readonly<Record<FieldId, NormalizedField>>) =>
 const EXISTING_KEYS = 10;
 
 /**
- * Whether the row or entity exists with every pending deletion taken out (03-deletion «Cancelling a deletion and the grace period»):
+ * Whether the row or entity exists with every pending deletion taken out and the revokes in effect
+ * set aside (03-deletion «Cancelling a deletion and the grace period»):
  * its contributions read with the blocks pending deletions list, without the events of deletion
  * and cancellation operations; the blocks deletions carried out cleared stay out. Not the full
  * replay the spec defines: the judgements are the write-time ones. Where a carried-out deletion
@@ -1457,7 +1458,7 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
       }
     }
   }
-  return view(stateFromRecord(ctx.shape, records), [], true).exists;
+  return existsWithRevokesAside(stateFromRecord(ctx.shape, records));
 }
 
 /**
@@ -1546,11 +1547,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       { reason: "inconsistent" },
     );
   }
-  // Gone now with its first creation still there (a revoke the replay puts in effect), and there
-  // with every pending deletion taken out: removed whole by them, refused as above, naming them
+  // Gone now with its first creation still there, and there with every pending deletion taken out,
+  // the revokes in effect set aside in both: removed whole by them, refused as above, naming them
   // (03-deletion «Cancelling a deletion and the grace period»; the reference evaluator refuses it
-  // alike).
-  if (replayed !== undefined && origin === ctx.table && !view(state).exists) {
+  // alike). Where setting the revokes aside would show it, it is a revoked one.
+  if (replayed !== undefined && origin === ctx.table && !existsWithRevokesAside(state)) {
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     if (touched !== undefined && (await existsWithoutPending(tx, ctx)))
       throw new WriteError("not_found", "no such row or entity", {
@@ -2786,26 +2787,6 @@ async function writeIn(
         : o.target.kind === "row"
           ? o.target.row
           : (o.target as { entity: EntityId }).entity);
-    // An `undo` of a row or entity a pending deletion affects (04-contract «宽限期内不能撤回受影响的行
-    // 上的写入»): refused, the whole request with it; after the deletion runs or is cancelled, as usual.
-    // A row or entity pending deletions removed whole is `not_found` first, as for any write to it
-    // (03-deletion «Cancelling a deletion and the grace period»): it no longer exists for the caller (`loadRow` below).
-    if (o.kind === "undo" && !isNew && (await rowTable(tx, id)) === table.id) {
-      pendingTargets ??= await readPendingTargets(tx);
-      const blocked = pendingTargets.on(table.id, id);
-      if (blocked !== undefined) {
-        throw new WriteError(
-          "invalid_argument",
-          PENDING_DELETION_TARGET,
-          pendingDeletionTargetDetail(param, {
-            table: `${slot.name}.${table.name}`,
-            isState,
-            row: id,
-            blocked,
-          }),
-        );
-      }
-    }
     let work = rows.get(id);
     if (work === undefined) {
       const ctx: RowContext = {
@@ -2835,6 +2816,27 @@ async function writeIn(
         reason: isState ? "entity" : "row",
         param,
       });
+    // An `undo` of a row or entity a pending deletion affects (04-contract «宽限期内不能撤回受影响的行
+    // 上的写入»): refused, the whole request with it; after the deletion runs or is cancelled, as usual.
+    // A row or entity pending deletions removed whole is `not_found` first, as for any write to it
+    // (03-deletion «Cancelling a deletion and the grace period»): it no longer exists for the caller (`loadRow` and
+    // `goneByDeletion` above).
+    if (o.kind === "undo" && !isNew) {
+      pendingTargets ??= await readPendingTargets(tx);
+      const blocked = pendingTargets.on(table.id, id);
+      if (blocked !== undefined) {
+        throw new WriteError(
+          "invalid_argument",
+          PENDING_DELETION_TARGET,
+          pendingDeletionTargetDetail(param, {
+            table: `${slot.name}.${table.name}`,
+            isState,
+            row: id,
+            blocked,
+          }),
+        );
+      }
+    }
     // A key added to a row (04-write-and-read «Adding keys to rows that have none»): the row holds it already
     // (the same: nothing to add; another: `key_field_changed`), or the key's state decides — held by
     // no row: added; by a row not revoked: `external_key_in_use`; by a revoked row created with it:

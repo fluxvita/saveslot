@@ -3192,15 +3192,12 @@ describe("existence without the pending deletions, resting on what a carried-out
 
 describe("a write to a row revoked whole, its creating write pending deletion, items of it left", () => {
   it(
-    "state table: two whole revokes, the insert's words deleted, a write at the insert's version: judged on the state after the deletion, applied",
+    "state table: two whole revokes, the insert's words deleted, a write at the insert's version or the deletion's: not_found",
     async () => {
       // An insert from 10-01 (#10), two revokes of the whole entity at its version (#20, #30); a
-      // deletion of #10's words, pending. The entity is revoked with and without the deletion, and
-      // the revokes remain: not gone (03-deletion «Cancelling a deletion and the grace period»). The replay judges an operation of
-      // the entity again; a write at #10's version over 09-01..10-01, which missed the deletion and
-      // the revokes, is judged on the state the deletion leaves: nothing there changed after its
-      // version over September (the entity had no existence there before or after), so applied,
-      // as the reference evaluator has it.
+      // deletion of #10's words, pending. With the revokes set aside the entity has no amount and
+      // had one without the deletion: gone (03-deletion «Cancelling a deletion and the grace
+      // period»), whatever the version and the interval of the write.
       const a = await w(
         [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
         "5000 from october",
@@ -3229,27 +3226,25 @@ describe("a write to a row revoked whole, its creating write pending deletion, i
           ],
           "1 in september",
         );
-      const r: Any = await fill(ver);
-      expect(r.ops[0].fields.amount.map((x: Any) => x.result)).toEqual(["applied"]);
-      expect(await tail()).toBeGreaterThan(at);
-      // With the deletion's own version (it lists the entity: one of its versions), nothing is
-      // missed either, and the write is judged as usual.
-      const again: Any = await fill(`v${d.seq}.0`);
-      expect(again.ops[0].fields.amount).toBeDefined();
-      const [row] = (await query(s.store, ctx(), { table: "budget", valid_at: "2026-09-15" }))
-        .rows as Any[];
-      expect(row?.values?.amount).toBe("1");
+      for (const v of [ver, `v${d.seq}.0`]) {
+        const e = await thrown(() => fill(v));
+        expect([e?.code, e?.detail?.reason, e?.detail?.deletions]).toEqual([
+          "not_found",
+          "entity",
+          [d.deletion.id],
+        ]);
+      }
+      expect(await tail()).toBe(at);
     },
     T,
   );
 
   it(
-    "event table: a whole revoke and a candidate, the first write's words deleted, a write at its version judged as usual",
+    "event table: a whole revoke and a candidate, the first write's words deleted, a write at its version not_found",
     async () => {
       // #10 45 ("lunch was 45"), a revoke of the whole row at its version (#20), #30 35 at #10's
-      // version ("it was 35"): a candidate. A deletion of #10's words, pending. The row is revoked
-      // with and without it; the revoke and the candidate remain: not gone, and a write at #10's
-      // version is judged as usual, a candidate against the revoke.
+      // version ("it was 35"): a candidate. A deletion of #10's words, pending. With the revoke set
+      // aside no amount in effect is left: gone, a candidate left on it or not.
       const r1 = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
         "lunch was 45",
@@ -3265,13 +3260,11 @@ describe("a write to a row revoked whole, its creating write pending deletion, i
         (await previewDeletion(s.store, { sources: [await sourceId("lunch was 45")] })).binding,
       );
       const at = await tail();
-      const r = await w(
-        [{ intent: "correct", table: "lunches", row, ver, set: { amount: "1" } }],
-        "it was 1",
+      const e = await thrown(() =>
+        w([{ intent: "correct", table: "lunches", row, ver, set: { amount: "1" } }], "it was 1"),
       );
-      expect(await tail()).toBeGreaterThan(at);
-      // A candidate: the receipt names the conflict item holding it.
-      expect((r.pending as Any[]).map((x) => x.type)).toContain("conflict");
+      expect([e?.code, e?.detail?.reason]).toEqual(["not_found", "row"]);
+      expect(await tail()).toBe(at);
     },
     T,
   );
@@ -3725,18 +3718,18 @@ describe("a write to an entity no write creates any longer, blocks of it unreada
   };
 
   it(
-    "the deletion pending: refused as decoding refuses it, not as a carried-out deletion's",
+    "the deletion pending: not_found, naming it",
     async () => {
-      // 07-scope «The grace period of 24 hours, cancelling (without checking the item version), writes and resends within the grace period»: the kind names a deletion
-      // already carried out that cleared blocks of the row; here none is carried out.
+      // Its words and the interval of one revoke deleted: with the revokes set aside no amount is
+      // left, which is told without the blocks this version cannot decode.
       const b = await build();
       const at = await tail();
       const e = await thrown(b.write);
-      expect({ code: e?.code, reason: e?.detail?.reason, kind: e?.detail?.kind }).toEqual({
-        code: "internal",
-        reason: "not_implemented",
-        kind: undefined,
-      });
+      expect([e?.code, e?.detail?.reason, e?.detail?.deletions]).toEqual([
+        "not_found",
+        "entity",
+        [b.id],
+      ]);
       expect(await tail()).toBe(at);
     },
     T,

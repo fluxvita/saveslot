@@ -342,7 +342,7 @@ The tombstone lists only the addresses of the deleted content blocks and the rea
 
 Physical erasure does not change the current state; the current state was already fixed at confirmation. What it does is clean the content out of storage, in two steps: first, in one transaction, append the tombstone and empty the content blocks and the matching content in each table; after the commit, have the database clear the internal places that may still hold plaintext. Both steps can be redone.
 
-**A row deleted as a whole does not come back.** It is the same during the grace period and after the physical erasure: writing to the row by its ID (changing it, correcting it, revoking it, undoing one of its writes) is answered with "no such row". To record it again, write a new row.
+**A row deleted as a whole does not come back.** It is the same during the grace period and after the physical erasure: writing to the row by its ID (changing it, correcting it, revoking it, undoing one of its writes) is answered with "no such row". So is a row that was revoked first and whose required content was deleted afterwards, the undoing of that revoke included. To record it again, write a new row.
 
 **Expiry must be executed on time.** In server mode, the scheduler executes it at the due time, without waiting for the user's next visit. In local mode, if SaveSlot is running it executes on time; if it is not running, it executes first at the next start, before serving. The deletion receipt says this plainly.
 

@@ -378,27 +378,6 @@ it(
 );
 
 it(
-  "an undo that took effect on a row with nothing left: its version is not taken for the undo's",
-  async () => {
-    const { row } = (await send("a meal", { intent: "insert", table: "meals", set: { amount: 1 } }))
-      .ops[0].target;
-    const meals = () => query(h.store, h.ctx(), { table: "money.meals" } as Any);
-    await meals();
-    const gone = await send("not eaten", { intent: "revoke", table: "meals", row });
-    expect((await h.privacy("a meal")).error).toBeUndefined();
-    await meals();
-    const again = under({ intent: "correct", table: "meals", row, revert: { undo: gone.seq } });
-    const first = await again();
-    expect(first.ops[0].fields["*"].result).toBe("applied");
-    expect(first.ops[0].ver).not.toBe(`v${first.seq}.0`);
-    expect(expectSameOrLeftOut(first, await again())).toEqual([]);
-    await h.due(AFTER_DUE);
-    expect(expectSameOrLeftOut(first, await again())).toEqual(["/ops/0/ver"]);
-  },
-  T,
-);
-
-it(
   "the version of the first receipt, written with again: merged while the deletion is pending; carried out, refused until the entity is read",
   async () => {
     await base();

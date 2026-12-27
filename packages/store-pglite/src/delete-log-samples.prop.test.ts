@@ -1770,14 +1770,14 @@ describe.each(both)("%s table", (_, schema, isState) => {
   );
 
   it.runIf(!isState)(
-    "a stale revoke a deletion's replay puts in effect, the row gone only while it is pending: a stale write is not_found naming it, the reference refusing it too (fixed sample)",
+    "a stale revoke a deletion's replay puts in effect: a stale write of the row's value changes nothing, as the reference evaluator has it (fixed sample)",
     async () => {
       // Seed 505 of the property: #10, #20 and #30 write f2; a revoke with an earlier version is a
-      // candidate; deleting #20's source judges it again with nothing it conflicts with, in effect,
-      // and the row is gone while the deletion is pending, its first creation (#10) still there. A
-      // write with #10's version is refused not_found naming the deletion (03-deletion «Cancelling
-      // a deletion and the grace period»), the reference evaluator refusing it as well.
-      const before = seen.staleGoneByReplay;
+      // candidate; deleting #20's source judges it again with nothing it conflicts with, in effect.
+      // With the revoke set aside the row is there: a revoked row, not one the deletion took away
+      // (03-deletion «Cancelling a deletion and the grace period»). A write with #10's version is
+      // judged as on any revoked row.
+      const before = seen.staleGonePending;
       const sent = await checkSample(
         [
           {
@@ -1808,7 +1808,10 @@ describe.each(both)("%s table", (_, schema, isState) => {
         0,
         [{ ver: 0, fields: ["f2"], value: "1", from: "2026-09-01", to: "2026-10-01" }],
       );
-      expect({ sent, gone: seen.staleGoneByReplay - before }).toEqual({ sent: [], gone: 1 });
+      expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
+        { ver: 10, results: { f2: ["noop"] } },
+      ]);
+      expect(seen.staleGonePending).toBe(before);
     },
   );
 

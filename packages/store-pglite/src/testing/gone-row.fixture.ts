@@ -260,3 +260,24 @@ export async function writeAccepted(t: Tenant): Promise<Accepted[]> {
   }
   return out;
 }
+
+/**
+ * Rows revoked, then their required content deleted, the deletion pending, and written to by their
+ * ID, as the releases before 0.7.0 let it be done.
+ */
+export async function writeAcceptedPending(t: Tenant): Promise<Accepted[]> {
+  const rows: { r: Row; revoke: number; write: string }[] = [];
+  const add = async (kind: Kind, write: string) => {
+    const r = await t.row(kind);
+    rows.push({ r, revoke: (await writeOn(t, r, "revoke")).seq, write });
+  };
+  for (const kind of KINDS) await add(kind, "undo of the revoke");
+  await add("state", "correct");
+  await t.remove(...rows.map((x) => x.r.words));
+  const out: Accepted[] = [];
+  for (const { r, revoke, write } of rows) {
+    const w = write === "correct" ? await writeOn(t, r, "correct") : await undoOn(t, r, revoke);
+    out.push({ ...r, write, back: write === "correct", seq: w.seq, acceptedWords: w.words });
+  }
+  return out;
+}

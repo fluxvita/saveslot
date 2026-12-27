@@ -2874,33 +2874,6 @@ describe("history changes: a row's state before and after an operation", () => {
   );
 
   it(
-    "revoked to absent at the undo of the revoke, the required field deleted: the write's intent",
-    async () => {
-      const r = await rowOf("lunches");
-      const x = await r.op("no lunch then", { intent: "revoke", ver: r.v });
-      const first = await deleteSource("A-WORDS");
-      // Still revoked: no change of state.
-      expect((await newest(r))[1]).not.toHaveProperty("*");
-      const undo = await r.op("it was so after all", {
-        ver: x.ops[0].ver,
-        revert: { undo: x.seq },
-      });
-      expect(await newest(r)).toEqual(["revoke", { "*": { before: false } }]);
-      expect((await changesSince("lunches", undo.seq - 1)).changes).toHaveLength(1);
-      const t: Any = await history(s.store, ctx(), {
-        table: "lunches",
-        row: r.row,
-        mode: "timeline",
-      });
-      expect(t.entries[0]).toMatchObject({ seq: undo.seq, intent: "revoke" });
-      await agreesWithAsOf(r);
-      await execute(first);
-      expect(await newest(r)).toEqual(["revoke", { "*": { before: false } }]);
-    },
-    T,
-  );
-
-  it(
     "a change of state no operation is to make: given in the same shape, and logged",
     async () => {
       const r = await rowOf("lunches");

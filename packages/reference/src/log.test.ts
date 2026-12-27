@@ -2434,8 +2434,9 @@ describe("an undo's coverage does not depend on the deletions around it", () => 
 
 describe("a row removed whole by pending deletions is judged on the deleted sets", () => {
   // 03-deletion «Cancelling a deletion and the grace period»: a write (revoke, undo) to a row or entity is refused with
-  // `not_found` when it does not exist with the current deleted set and exists without the
-  // pending deletions; `not_found` lists every pending deletion touching its contributions there.
+  // `not_found` when, with the revokes in effect set aside, it does not exist with the current
+  // deleted set and exists without the pending deletions; `not_found` lists every pending
+  // deletion touching its contributions there.
   // Otherwise the ordinary rules apply. Only the sets count, not the order of the deletions.
   const open: ToParam = { mode: "open" };
   const w = (
@@ -2487,10 +2488,9 @@ describe("a row removed whole by pending deletions is judged on the deleted sets
     expect(cancelled).toEqual(state([...head, del(30, "pi_b", ["S1"]), write]));
   });
 
-  it("nothing of the entity left, pending deletions not the cause: the ordinary not_found, in every order", () => {
-    // Without the pending deletions the entity has no value (the revoke covers it), so it was not
-    // removed by them; with S1 and S3 deleted not one item is left, as if never created: a write
-    // to it by its ID is the ordinary not_found (empty list), whatever the order of the deletions.
+  it("a revoked entity, its value and the revoke's interval deleted: not_found naming them, in every order", () => {
+    // With the revoke set aside the entity has its value without the pending deletions and none
+    // with them: they took it away, though it was revoked before. Not one item is left.
     const head: LogEntry[] = [
       w(10, "1", "S1", "11-01", open, 0),
       {
@@ -2510,7 +2510,10 @@ describe("a row removed whole by pending deletions is judged on the deleted sets
     ]) {
       const run = evaluateLog(STATE, [...head, ...dels, write]);
       expect(run.steps.at(-2)?.state.items.filter((x) => x.status !== "dropped")).toEqual([]);
-      expect(run.steps.at(-1)).toMatchObject({ refused: true, notFound: [] });
+      expect(run.steps.at(-1)).toMatchObject({
+        refused: true,
+        notFound: dels.map((x) => (x as { id: string }).id),
+      });
     }
   });
 
@@ -2535,10 +2538,10 @@ describe("a row removed whole by pending deletions is judged on the deleted sets
     expect(tl(run.final)).toEqual(['[11-01, 11-03) "9"']);
   });
 
-  it("only the revoke left: the write fills the hole", () => {
-    // Deleting S1 alone leaves the revoke: an item is left, so the ordinary rules apply and the
-    // write fills the hole (05-time «High-impact writes» ①).
-    const run = evaluateLog(STATE, [
+  it("only the revoke left: refused, pending and carried out alike", () => {
+    // Deleting S1 alone leaves the revoke. With it set aside no value is left: the write would
+    // bring back an entity that was deleted.
+    const log = (carried: LogEntry[]): LogEntry[] => [
       w(10, "1", "S1", "11-01", open, 0),
       {
         kind: "revoke",
@@ -2549,10 +2552,41 @@ describe("a row removed whole by pending deletions is judged on the deleted sets
         validSources: ["S3"],
       },
       del(30, "pi_b", ["S1"]),
+      ...carried,
       w(40, "5", "S7", "11-01", open, 39),
-    ]);
-    expect(run.steps.at(-1)?.refused).toBe(false);
-    expect(tl(run.final)).toEqual(['[11-01, inf) "5"']);
+    ];
+    const last = (carried: LogEntry[]) => evaluateLog(STATE, log(carried)).steps.at(-1);
+    expect(last([])).toMatchObject({ refused: true, notFound: ["pi_b"] });
+    expect(last([{ kind: "execute", op: 35, id: "pi_b" }])).toMatchObject({
+      refused: true,
+      notFound: [],
+    });
+  });
+
+  it("a revoke covering the entity only by the deletion: written as a revoked one, pending and carried out alike", () => {
+    // #20 revokes it whole, #25 gives a value again; #25's words deleted, the revoke covers the
+    // entity. With it set aside #10's value is there: revoked, not deleted.
+    const log = (carried: LogEntry[]): LogEntry[] => [
+      w(10, "1", "S1", "11-01", open, 0),
+      {
+        kind: "revoke",
+        op: 20,
+        event: 21,
+        seen: 10,
+        valid: { from: { mode: "given", value: d("11-01") }, to: open },
+        validSources: ["S3"],
+      },
+      w(25, "2", "S2", "11-01", open, 20),
+      del(30, "pi_1", ["S2"]),
+      ...carried,
+      w(40, "5", "S7", "11-01", open, 39),
+    ];
+    for (const carried of [[], [{ kind: "execute", op: 35, id: "pi_1" } as LogEntry]]) {
+      const run = evaluateLog(STATE, log(carried));
+      expect(run.steps.at(-2)?.state.exists).toBe(false);
+      expect(run.steps.at(-1)?.refused).toBe(false);
+      expect(tl(run.final)).toEqual(['[11-01, inf) "5"']);
+    }
   });
 
   it("event table: only an optional field's contribution left: refused", () => {
