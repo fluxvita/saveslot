@@ -410,6 +410,7 @@ describe("deleted", () => {
         [3, "fields/f2/0"],
       ],
     },
+    // The page gave neither a start nor an end: `ops/0/valid` is the default and stays.
     "the person's part on a state table: its stretch gives way, the preset one stays": {
       of: "plan on the page",
       parts: [[MINE, 0]],
@@ -417,7 +418,6 @@ describe("deleted", () => {
       after: { goal: ["walk", "hit", MINE], by: ["page", "na", PRESET] },
       cleared: [
         [0, "ops/0/set/f1"],
-        [0, "ops/0/valid"],
         [3, "fields/f1/0"],
         [3, "span/f1/0"],
       ],
@@ -429,7 +429,6 @@ describe("deleted", () => {
       after: { goal: ["swim", "na", MINE], by: ["me", "hit", MINE] },
       cleared: [
         [0, "ops/0/set/f2"],
-        [0, "ops/0/valid"],
         [3, "fields/f2/0"],
         [3, "span/f2/0"],
       ],
