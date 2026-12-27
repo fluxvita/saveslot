@@ -144,6 +144,32 @@ describe("a deletion by source across a schema switch", () => {
       expect(evaluateLog(none, [...log, del(4, "S1", "S2")]).final.exists).toBe(false);
     });
 
+    it(`${kind}: an undo after a field was removed gives that field nothing back`, () => {
+      const none: TableSchema = { ...schema, required: [] };
+      const log: LogEntry[] = [
+        put(1, { f1: "a", f2: "x" }, at(0)),
+        put(2, { f1: "b", f2: "y" }, at(1)),
+        change(3, none, { f2: { kind: "drop" } }, ["f2"]),
+        { kind: "undo", op: 4, event: 4, target: 2 } as LogEntry,
+      ];
+      const undone = evaluateLog(none, log).final;
+      expect(status(undone).filter((x) => x.startsWith("4/"))).toEqual(["4/f1 applied"]);
+      expect(undone.fields["f1" as FieldId]?.[0]?.value).toBe("a");
+    });
+
+    it(`${kind}: a write of a removed field is no change a later revoke meets`, () => {
+      const log = (conversions: Record<string, Conversion>): LogEntry[] => [
+        put(1, { f1: "a" }, at(0)),
+        put(2, { f2: "x" }, at(1)),
+        change(3, schema, conversions, ["f2"]),
+        { kind: "revoke", op: 4, event: 4, seen: 1 } as LogEntry,
+      ];
+      expect(status(evaluateLog(schema, log({})).final)).toContain("4/existence candidate");
+      expect(status(evaluateLog(schema, log({ f2: { kind: "drop" } })).final)).toContain(
+        "4/existence applied",
+      );
+    });
+
     it(`${kind}: a candidate the switch closed stays closed; one on a unit stays open, converted`, () => {
       const log = (closes: string[]): LogEntry[] => [
         put(1, { f1: kg("6") }, at(0)),

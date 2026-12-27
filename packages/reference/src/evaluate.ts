@@ -399,6 +399,13 @@ class Replay {
     return this.schema.kind === "state";
   }
 
+  /** The fields the table has now: not those a switch replayed since removed (`removedFields`). */
+  get tableFields(): readonly FieldId[] {
+    return this.removedFields.size === 0
+      ? this.fieldIds
+      : this.fieldIds.filter((f) => !this.removedFields.has(f));
+  }
+
   /** Whether a decision closed the candidate of write `event` on `target`. */
   /** Whether a person's confirmation or rejection recorded the awaiting item of `event` on `target`. */
   listedByConfirmation(event: Seq, target: Target): boolean {
@@ -613,7 +620,7 @@ class Replay {
   }
 
   blockingPoints(f: FieldId | "any", limit: number): Point[] {
-    const fs = f === "any" ? this.fieldIds : [f];
+    const fs = f === "any" ? this.tableFields : [f];
     const ps = new Set<Point>();
     for (const g of fs) {
       for (const p of this.valueChangePoints(g, limit)) ps.add(p);
@@ -641,7 +648,7 @@ class Replay {
       if (now === undefined) throw new Error("corrected_span needs `now`");
       const at = this.segments([[{ from: now, to: null }]]).find((s) => s.from === now);
       if (at === undefined) return null;
-      const fs = f === "any" ? this.fieldIds : [f];
+      const fs = f === "any" ? this.tableFields : [f];
       if (fs.every((g) => this.vis(g, at, limit) === NO_VALUE)) return null;
       const from = bps.filter((b) => b <= now).pop() ?? null;
       const to = bps.find((b) => b > now) ?? null;
@@ -1111,7 +1118,7 @@ class Replay {
    */
   revokeConflicts(valid: IvSet, seen: number, cur: number): boolean {
     return (
-      this.fieldIds.some(
+      this.tableFields.some(
         (f) =>
           this.changesSince(f, seen, cur).some((c) => !isEmpty(intersect(c.changed, valid))) ||
           this.externalChanges(f, seen, cur).some((c) => !isEmpty(intersect(c, valid))),
@@ -1132,7 +1139,7 @@ class Replay {
   ): boolean {
     if (!this.isState) return false;
     const before = new Map(
-      this.fieldIds.map((f) => {
+      this.tableFields.map((f) => {
         const s = new Set(this.impactChangePoints(f, seen));
         return [f, this.impactChangePoints(f, cur).filter((p) => s.has(p))];
       }),
@@ -1156,17 +1163,17 @@ class Replay {
       }),
     );
     apply();
-    const after = new Map(this.fieldIds.map((f) => [f, new Set(this.impactChangePoints(f, n))]));
+    const after = new Map(this.tableFields.map((f) => [f, new Set(this.impactChangePoints(f, n))]));
     const stillChanges = (p: Point) => {
       const s = sides(p);
       return (
         s !== undefined &&
-        this.fieldIds.filter(defines).some((g) => this.vis(g, s[0], n) !== this.vis(g, s[1], n))
+        this.tableFields.filter(defines).some((g) => this.vis(g, s[0], n) !== this.vis(g, s[1], n))
       );
     };
     const gone = (f: FieldId, p: Point) =>
       defines(f) && boundary.has(p) ? !stillChanges(p) : !after.get(f)?.has(p);
-    const out = this.fieldIds.some((f) => (before.get(f) ?? []).some((p) => gone(f, p)));
+    const out = this.tableFields.some((f) => (before.get(f) ?? []).some((p) => gone(f, p)));
     rollback();
     return out;
   }
@@ -1762,6 +1769,8 @@ class Replay {
     const out = new Map<string, RevertEntry>();
     const add = (e: RevertEntry) => {
       const key = etKey(e.event, e.target);
+      // A field a switch removed has no value after it: there is nothing to take back or restore.
+      if (e.target !== "existence" && this.removedFields.has(e.target)) return;
       if (!out.has(key)) out.set(key, e);
     };
     const mRecord = this.rec.revertRecords.get(target) ?? this.revertRecords.get(target);
