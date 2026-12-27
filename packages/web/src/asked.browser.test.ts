@@ -349,7 +349,7 @@ it(
 );
 
 it(
-  "an export: no parameters, no page to confirm it on, and its end is not said to be here",
+  "an export: no parameters, its page to confirm it on, and its end is not said to be here",
   async (ctx) => {
     if (skipped()) return ctx.skip();
     const page = await open("/");
@@ -357,11 +357,15 @@ it(
     await page.route("**/web/export", (r) =>
       waits(r, { confirm_url: "https://saveslot.example/confirm/x" }),
     );
-    await statusIs(page, "executed");
+    await statusIs(page, "waiting");
     await button(page, t.export).click();
     await send(page, t.submit).click();
-    await asked(page).getByText(t.doneExport).waitFor();
+    const link = asked(page).getByRole("link", { name: t.openPage });
+    await link.waitFor();
+    expect(await link.getAttribute("href")).toBe("https://saveslot.example/confirm/x");
     expect(sent.map((x) => [x.method, x.path, x.body])).toEqual([["POST", "/web/export", {}]]);
+    await statusIs(page, "executed");
+    await asked(page).getByText(t.doneExport).waitFor();
     expect(await asked(page).getByRole("link").count()).toBe(0);
     await page.context().close();
   },

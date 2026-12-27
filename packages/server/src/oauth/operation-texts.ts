@@ -34,7 +34,11 @@ export interface OperationTexts {
   readonly changed: string;
   readonly closed: string;
   readonly notNow: string;
-  readonly exportTitle: string;
+  readonly exportAfter: (seq: number) => string;
+  readonly exportPending: string;
+  /** Under what an export's page says of itself: the other way. */
+  readonly downloadOr: (id: string) => string;
+  readonly downloadBegan: string;
   readonly name: string;
   readonly shortened: (all: number) => string;
   readonly permissions: string;
@@ -52,7 +56,7 @@ export interface OperationTexts {
   readonly token: string;
   readonly lostToken: string;
   readonly done: string;
-  readonly of: Readonly<Record<Exclude<PendingKind, "export">, OperationWords>>;
+  readonly of: Readonly<Record<PendingKind, OperationWords>>;
 }
 
 const min = (n: number) => `${n} ${n === 1 ? "minute" : "minutes"}`;
@@ -81,7 +85,12 @@ const EN: OperationTexts = {
     "This changed after you started, so nothing was done. Go back to where you started, look at it as it is now, then start again.",
   closed: "This request is no longer waiting. Nothing more was done.",
   notNow: "Your SaveSlot could not be reached just now, so nothing was done. You can try again.",
-  exportTitle: "Export all of your data",
+  exportAfter: (seq) => `Only what was written after position ${seq}.`,
+  exportPending: "Includes what waits to be deleted.",
+  downloadOr: (id) =>
+    `For an encrypted file, or a large one over a poor connection, use the command line instead: saveslot approve ${id} -o <file> [--encrypt].`,
+  downloadBegan:
+    "The download was started from here before; your browser says whether it finished. If the file is not whole, go back to where you started and start again.",
   name: "Name (typed when this was started, not written by SaveSlot)",
   shortened: (all) => `Shortened: it has ${all} characters.`,
   permissions: "Permissions",
@@ -117,6 +126,12 @@ const EN: OperationTexts = {
       consequence:
         "Schema changes, undos and revokes made from now on follow the new policy, and so does who may confirm what is still pending. What already took effect does not change.",
     },
+    export: {
+      title: "Export all of your data",
+      action: "Download",
+      consequence:
+        "The file goes to this browser: the data and the source data in full of every slot. The file is not encrypted; do not leave it on a computer that others use. It can be downloaded once: if it breaks off, start again where you started.",
+    },
   },
 };
 
@@ -137,7 +152,12 @@ const ZH: OperationTexts = {
   changed: "发起之后这里变了，所以什么也没做。请回到发起的地方看现在的样子，再重新发起。",
   closed: "这一项已经不在等待。没有再做什么。",
   notNow: "刚才没能打开你的 SaveSlot，所以什么也没做。可以再试一次。",
-  exportTitle: "导出你的全部数据",
+  exportAfter: (seq) => `只含第 ${seq} 位之后写下的。`,
+  exportPending: "含等待删除的内容。",
+  downloadOr: (id) =>
+    `要加密，或者文件大、网络不稳，改用命令行：saveslot approve ${id} -o <文件> [--encrypt]。`,
+  downloadBegan:
+    "下载已经从这里开始过，有没有下完看浏览器。文件不完整的话，回到发起的地方重新发起。",
   name: "名字（发起时填的，不是 SaveSlot 写的）",
   shortened: (all) => `已截短：全文 ${all} 个字符。`,
   permissions: "权限",
@@ -171,6 +191,12 @@ const ZH: OperationTexts = {
       action: "改策略",
       consequence:
         "之后提交的 schema 改动、撤回与撤销照新的策略；还没处理的事项由谁来确认，也从现在起照它。已经生效的不变。",
+    },
+    export: {
+      title: "导出你的全部数据",
+      action: "下载",
+      consequence:
+        "文件直接下载到这个浏览器，含全部数据空间的数据和源数据原文。文件没有加密，别留在别人也用的电脑上。只能下载一次：中途断了，要回到发起的地方重新发起。",
     },
   },
 };

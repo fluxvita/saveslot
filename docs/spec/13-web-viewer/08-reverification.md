@@ -102,7 +102,7 @@ Only a waiting one can become executing, rejected, voided or expired. One except
 
 Whenever one is executed, reports an error or is rejected, the service log gets a line `confirmation_resolved` ([`../02-architecture.md`](../02-architecture.md) §9 "Service log"), without the parameters; once the operation is deleted, that line is what it is traced by. One counted as failed only because 5 minutes have passed has no such line.
 
-**One counted as failed may in fact have been carried out**: when the process stops after the operation commits and before the state changes, or the state could not be written, it counts as failed after 5 minutes although the operation took effect. So "failed" only says that it is not known to have succeeded, not that it did not happen. Before asking for it again, look at what the operation itself leaves: the list of connections for one issued, that connection's range for one widened, the slot's policy for a policy change, the file written for an export.
+**One counted as failed may in fact have been carried out**: when the process stops after the operation commits and before the state changes, or the state could not be written, it counts as failed after 5 minutes although the operation took effect. So "failed" only says that it is not known to have succeeded, not that it did not happen. Before asking for it again, look at what the operation itself leaves: the list of connections for one issued, that connection's range for one widened, the slot's policy for a policy change, the file for an export.
 
 Carrying it out counts as a call by the user principal: the events are the same as when a user session calls the operation directly.
 
@@ -217,7 +217,7 @@ Local mode has no control database: pending operations are only in the service p
 
 In server mode only. It is the kind `operation` of the confirmation page for the user in person ([`../05-surfaces.md`](../05-surfaces.md) section 15): the object is the pending operation (`cf_…`), the version the hash of its parameters, the issuer the viewer, for a console session too. The link, the account, the tenant, `Origin`, the form token and the 1-second rule are as that section has them; what follows is this kind's own.
 
-**What it can do**: `connections.issue`, `connections.update` and `policy.set` can be carried out on this page. `export` is carried out on the command line only (§4): the page says so, and it can still be refused there.
+**What it can do**: each operation of §2 can be carried out on this page. For an `export` that is downloading the file ("Downloading an export" below).
 
 **Where it was asked for**: the page says whether the operation was started from the web viewer or from the provider's web app. Once it is over (carried out, refused, or no longer possible) the page links back there: to the viewer's origin, or to the address the deployer set as `SAVESLOT_HOST_RETURN_URL` ([`../06-cli.md`](../06-cli.md) §4.1); without that setting there is no link. The address is never taken from the request.
 
@@ -247,9 +247,17 @@ In server mode only. It is the kind `operation` of the confirmation page for the
 
 **Carrying it out**: one transaction of the control database checks that the login still holds, takes the operation from waiting to executing with the login recorded, and uses up the form token and the page's token; if any of these fails nothing changes, and the link is still good. The operation then runs as this user, with the parameters recorded.
 
-**The result** is only on the page after the submission:
+**The result**, but for an export, is only on the page after the submission:
 
 - a new token is shown once, saying that if it was not kept, the connection is to be revoked and another issued;
 - changed since it was asked for (`confirmation_mismatch`): the page says that nothing was done and to start again;
 - the tenant is not to be had: the operation goes back to waiting (§3.3), and the page issues a new link and shows it again;
 - when it is not known whether it was carried out: the page says it may have been, and to look at the list before starting again; it does not say that nothing changed.
+
+**Downloading an export**: the answer to the submission is the file itself, as an attachment (`Content-Disposition: attachment`, `application/x-ndjson`, `no-store`), named `saveslot-export-<date>.ndjson` with the date in UTC and nothing of the account. It has what `saveslot approve` would give, and goes from the service to the browser: neither front end gets it, nor an address for it.
+
+- **Once**: as for the other operations, and there is no second address or token for the file. Executed (`executed`) means that the download began. The page stays in the browser with its button; pressed again, it says that the download was started before, and that the browser says whether it finished. No text says that the export is complete.
+- **Broken off**: the service closes the connection without ending the answer, and the browser reports a failed download. It is not resumed: the person starts again where they started, and signs in again.
+- **Not encrypted**: a passphrase is not given to the server ([`../06-cli.md`](../06-cli.md) §4.8), and the page has no script to encrypt with. The page says that the file is not encrypted and not to leave it on a computer others use, and names the command line for an encrypted file, or for a large one over a poor connection.
+- **Waiting for the browser**: when the browser takes nothing for 5 minutes, the download is cut; on `/v1` it is 30 seconds. A browser may stop taking the file while it asks whether, or where, to save it. Meanwhile no transaction is held; one of the tenant's places for requests in progress is.
+- What ends after it began, such as the login, does not stop it (§3.2).

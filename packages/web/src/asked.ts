@@ -56,8 +56,7 @@ export function askedOf(
     ...o,
     id: pending,
     expiresAt: expires_at,
-    // An export is confirmed on the command line only.
-    ...(url !== undefined && o.kind !== "export" ? { confirmUrl: url } : {}),
+    ...(url !== undefined ? { confirmUrl: url } : {}),
     status: "waiting",
     unread: false,
   };
