@@ -200,8 +200,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { activity7To8: 1 },
     },
     "read/activity.ts": {
-      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), the addresses of a write head's `ops/<i>/target` and of a deletion's `results/<k>/target` (their count only), and the items' `target` (metadata): it reads no data block",
-      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 3, isWholeSlotConfirmation: 1 },
+      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), the addresses of a write head's `ops/<i>/target` of a deletion's `results/<k>/target` and of a `values.resettled`'s `rows/<k>` (their count only), and the items' `target` (metadata): it reads no data block",
+      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 4, isWholeSlotConfirmation: 1 },
     },
     "store/table-activity.ts": {
       why: "table_activity: a switch's two versions' compiled definitions, and a slot's version at a whole slot's cancellation (metadata); the blocks it is set from (`target` and `results/<k>/target`, metadata; a switch's backfill blocks by their addresses only, never their bodies)",
@@ -391,8 +391,15 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { premisesStand: 1, reasonOf: 1 } },
     "write/reads.ts": {
-      why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot`,
-      readers: { readSlots: 1, eventsAt: 1, rowEvents: 1, svFromWrite: 1, deletionChanges: 2 },
+      why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot; resettledOn: the \`rows/<k>\` of \`values.resettled\`, metadata`,
+      readers: {
+        readSlots: 1,
+        eventsAt: 1,
+        rowEvents: 1,
+        svFromWrite: 1,
+        deletionChanges: 2,
+        resettledOn: 1,
+      },
     },
     "write/deletion-external.ts": {
       why: "the deletion events a write missed, as L of the conflict criterion: deletion events' `results/*/target` naming the row (metadata), and the addresses of their `results/<k>/fields/*` blocks for it with whether a deletion lists or cleared them, never a value: a block a pending deletion lists is the one to find",
