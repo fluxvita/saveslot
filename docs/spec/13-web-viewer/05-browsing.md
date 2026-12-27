@@ -2,7 +2,7 @@
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/05-browsing.md)
 
-What a web session reads when a person browses their slots and data, which of its calls write, and how the steps that need a person go: confirming, deciding conflicts, reverting, and a deletion's preview, confirmation and cancellation. Pages, navigation and visual design are not specified here ([`README.md`](README.md)); management and the operations that need re-verification are not in this file.
+What a web session reads when a person browses their slots and data, which of its calls write, and how the steps that need a person go: confirming, deciding conflicts, reverting, and a deletion's preview, confirmation and cancellation. Pages, navigation and visual design are not specified here ([`README.md`](README.md)); managing connections and slots is in §11, and how the service handles the operations that need confirmation is in [`08-reverification.md`](08-reverification.md).
 
 ## 1. What is read
 
@@ -101,6 +101,26 @@ A connection is revoked, renamed or narrowed from its row in the list of connect
 - **No button that is certain to be refused**: a connection that sees a single slot or none is not narrowed; a slot that has rows or open items now has no button to remove it. A slot with neither now may still have had records: the service judges it, and the page says what the refusal means.
 - **Narrowing** offers the slots in the range, for a connection with all slots every slot there is, and says that a slot created later is then not seen. It does not send an empty choice. It says that a slot waiting to be deleted is taken out as well, and names the command that gives it back.
 - **When a step is done** the page says so, moves the focus there, and reads the list again; after a slot is removed it goes to the list of slots, which says so.
+
+### Operations that need confirmation
+
+Issuing a connection and widening a slot range are asked for in the list of connections, changing a policy and exporting on a slot's page and in the list of slots. The page can only ask: the service records the operation, and it is carried out once the person confirms it outside this page ([`08-reverification.md`](08-reverification.md)).
+
+- **Before asking**, a dialog says what is to be done, what follows from it, and that this step does not carry it out yet: it is confirmed elsewhere.
+  - Issuing: the person gives the name, the scopes and the slot range; no scope or range is chosen beforehand. "All" says that it includes slots created later. It says that the new token is shown once, where the operation is confirmed, and that this page does not get it.
+  - Widening: only the slots outside the range are offered to be added, and "all". One step does not both add and take away; taking away is narrowing.
+  - Changing a policy: the present policy is shown, and only the keys that were changed are sent; without a change it cannot be sent.
+  - Exporting: it says that the export has the data and the source data in full of every slot, and that it is carried out on the command line only.
+- **After asking**, the page says that it waits for confirmation and when it expires, and where to go:
+  - When the answer has a `confirm_url`, a link the person opens, in a new tab; the page does not go there by itself and does not embed it. An export gets no link to confirm it.
+  - It always says that `saveslot approve` can be run in a terminal, and does not spell out a command with arguments.
+- **While it waits**, the page asks for the state every few seconds (`GET /web/confirmations/{id}`), stops while it is not visible, and asks at once when it is again; it stops at a final state. When asking fails it says that the state is not known, and does not take it as rejected or expired.
+- **What it says of each state**:
+  - Executed: what was done, and the lists it concerns are read again. After issuing, it reminds the person that the token is where the operation was confirmed, and that one not saved is dealt with by revoking the connection and issuing another.
+  - Failed: that it could not be confirmed to have succeeded, and may have taken effect; to look at the list or the present policy before asking again. It does not say that nothing changed.
+  - Rejected, expired, voided: that it was not carried out, and can be asked for again.
+- **It does not ask again by itself**: a retry of the same request uses the same `Idempotency-Key`, so that it makes no second one.
+- **Leaving the page** does not cancel it: on coming back in the same tab it is still shown. After a reload the page no longer knows of it, and it waits until it expires. Signing out voids it, and the page says so when signing out.
 
 ## 12. The time zone of what is shown
 
