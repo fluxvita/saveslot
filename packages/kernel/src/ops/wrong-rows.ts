@@ -1,0 +1,268 @@
+// The base rows a cancelled deletion of an earlier release left with a value in the shape of before
+// a schema switch (04-contract §17 `log.verify`, `values`; #1790): the switch rebuilt the table
+// while the deletion was pending, and the cancellation, of a release that did not convert, put the
+// row back as its blocks had it (5 kg read as 5 g).
+//
+// Only the rows such a deletion touched are looked at. Each is settled from its items in effect,
+// every one converted to the current version, and compared with the rows of the business table and
+// with the open cells of the version table, both: a later write of another field puts the first
+// right and leaves the second. What a cancellation of such a release itself gave an item is in the
+// version of the item's own event, as a write judges it, not of the cancellation's (`givenBefore`);
+// those items are what a `values.resettled` restates (09-event-format §5.14). Reads only.
+
+import {
+  type CompiledBaseField,
+  type CompiledBaseTable,
+  type CompiledSchema,
+  canonicalize,
+  type FieldId,
+  type FieldValue,
+  type JsonValue,
+  type Seq,
+} from "@fluxvita/saveslot-contract-core";
+import { tablesRebuilt } from "../apply/cut-off.ts";
+import { decodeStored } from "../apply/rebuild.ts";
+import { constsOf, type RowItem, rowItems } from "../apply/row-items.ts";
+import type { SettleItem } from "../apply/settle.ts";
+import { itemsInShape, type SlotVersion, slotVersions } from "../apply/shapes.ts";
+import { cellKey, settleRowChanges } from "../apply/write-base.ts";
+import { readPendingTargets } from "../pending/pending-targets.ts";
+import { CONTRIBUTION } from "../store/erased.ts";
+import { physical, selectOf } from "../store/layout.ts";
+import type { ReadTx } from "../store/ports.ts";
+
+/** A value of the row on a stretch (state tables; elsewhere the row's one), before and after. */
+export interface WrongValue {
+  readonly field: FieldId;
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly before: FieldValue;
+  readonly after: FieldValue;
+}
+
+export interface WrongRow {
+  readonly slot: string;
+  readonly table: string;
+  readonly id: string;
+  readonly fields: readonly FieldId[];
+  /**
+   * Not put right: a pending deletion touches the row, or an item of it does not convert (then
+   * `fields` is that item's, and there are no values).
+   */
+  readonly blocked?: "pending_deletion" | "not_convertible";
+  /** What the business table's row changes from and to; none where only a version cell is wrong. */
+  readonly values: readonly WrongValue[];
+  /** The items whose value the event has to give, in the current version. */
+  readonly restate: readonly SettleItem[];
+}
+
+/** The rows of `slot` that can be wrong, by table: touched by a deletion a switch fell inside. */
+async function suspects(
+  tx: ReadTx,
+  slot: string,
+  versions: readonly SlotVersion[],
+): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  const rebuilt = versions.slice(1).map((v, i) => ({
+    at: v.switchedSeq as number,
+    tables: tablesRebuilt((versions[i] as SlotVersion).compiled, v.compiled),
+  }));
+  if (rebuilt.every((x) => x.tables.length === 0)) return out;
+  const cancelled = await tx.query<{ seq: unknown; confirmed: unknown }>(
+    `SELECT e.seq, d.confirmed_seq AS confirmed FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       JOIN deletions d ON d.id = t.body::jsonb ->> 'deletion'
+     WHERE e.type = 'deletion.cancelled' AND e.slot = $1 AND d.kind <> 'slot' ORDER BY e.seq`,
+    [slot],
+  );
+  for (const c of cancelled.rows) {
+    const [from, to] = [Number(c.confirmed), Number(c.seq)];
+    const tables = new Set(
+      rebuilt.filter((x) => from < x.at && x.at < to).flatMap((x) => x.tables),
+    );
+    if (tables.size === 0) continue;
+    const blocks = await tx.query<{ path: string; body: string }>(
+      `SELECT path, body FROM log_content WHERE body IS NOT NULL AND
+         ((seq = $1 AND path = 'positions') OR (seq = $2 AND path LIKE 'results/%/target'))`,
+      [from, to],
+    );
+    const add = (table: string, id: string) => {
+      if (!tables.has(table)) return;
+      out.set(table, (out.get(table) ?? new Set()).add(id));
+    };
+    const seqs = new Set<number>();
+    for (const b of blocks.rows) {
+      if (b.path === "positions") {
+        for (const p of JSON.parse(b.body) as { seq: number; path: string }[])
+          if (CONTRIBUTION.test(p.path)) seqs.add(p.seq);
+      } else {
+        const t = JSON.parse(b.body) as { table: string; row?: string; entity?: string };
+        add(t.table, (t.row ?? t.entity) as string);
+      }
+    }
+    const written = await tx.query<{ target_table: string; target_row: string }>(
+      `SELECT DISTINCT target_table, target_row FROM log_events
+       WHERE type = 'write.base' AND seq = ANY($1)`,
+      [[...seqs]] as never,
+    );
+    for (const x of written.rows) add(x.target_table, x.target_row);
+  }
+  return out;
+}
+
+/**
+ * `items` with the content a deletion or a cancellation at `v` 1 gave read as of the item's own
+ * event: such an event either has no switch before it since then, or is of a release that did not
+ * convert. Any other event gives in the version of its own time.
+ */
+async function givenBefore(tx: ReadTx, items: readonly RowItem[]): Promise<RowItem[]> {
+  const givers = [...new Set(items.flatMap((x) => (x.shapeSeq === x.event ? [] : [x.shapeSeq])))];
+  if (givers.length === 0) return [...items];
+  const r = await tx.query<{ seq: unknown }>(
+    `SELECT seq FROM log_events WHERE seq = ANY($1)
+       AND type IN ('deletion.confirmed', 'deletion.cancelled') AND header::jsonb ->> 'v' = '1'`,
+    [givers] as never,
+  );
+  const old = new Set(r.rows.map((x) => Number(x.seq)));
+  return items.map((x) => (old.has(x.shapeSeq as number) ? { ...x, shapeSeq: x.event as Seq } : x));
+}
+
+const same = (a: FieldValue, b: FieldValue) =>
+  canonicalize((a ?? null) as JsonValue) === canonicalize((b ?? null) as JsonValue);
+
+interface StoredRow {
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly values: ReadonlyMap<FieldId, FieldValue>;
+}
+
+/** The row as its tables have it: the business table's rows, and the value of each open cell. */
+async function storedOf(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  id: string,
+): Promise<{ rows: StoredRow[]; cells: Map<string, { field: string; value: FieldValue }> }> {
+  const state = t.time.type === "state";
+  const instant = t.time.type === "state" && t.time.granularity === "instant";
+  const day = (c: string) =>
+    instant ? `to_char(${c} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `${c}::text`;
+  const bounds = state
+    ? `${day("valid_from")} AS valid_from, ${day("valid_to")} AS valid_to`
+    : "NULL AS valid_from, NULL AS valid_to";
+  const selects = t.fields.flatMap((f) => selectOf(f).map((s, i) => `, ${s} AS "v_${f.id}_${i}"`));
+  const value = (f: CompiledBaseField, x: Record<string, unknown>) =>
+    decodeStored(
+      f,
+      selectOf(f).map((_, i) => x[`v_${f.id}_${i}`]),
+    );
+  const at = (x: Record<string, unknown>) => ({
+    from: x["valid_from"] as string | null,
+    to: x["valid_to"] as string | null,
+  });
+  const p = physical(t);
+  const business = await tx.query<Record<string, unknown>>(
+    `SELECT ${bounds} ${selects.join("")} FROM ${p.business} WHERE ${state ? "entity_id" : "row_id"} = $1`,
+    [id],
+  );
+  const open = await tx.query<Record<string, unknown>>(
+    `SELECT field_id, ${bounds}, src_event, src_field, src_k, revoked, no_value ${selects.join("")}
+     FROM ${p.versions} WHERE row_id = $1 AND rec_to IS NULL`,
+    [id],
+  );
+  const cells = new Map<string, { field: string; value: FieldValue }>();
+  for (const x of open.rows) {
+    const field = x["field_id"] as string;
+    const f = t.fields.find((y) => y.id === field);
+    const key = cellKey({
+      field,
+      valid_from: x["valid_from"] as string | null,
+      valid_to: x["valid_to"] as string | null,
+      src:
+        x["src_event"] === null
+          ? null
+          : {
+              event: Number(x["src_event"]) as Seq,
+              target: x["src_field"] as never,
+              k: Number(x["src_k"]),
+            },
+      revoked: x["revoked"] === true,
+      no_value: x["no_value"] === true,
+    });
+    if (f !== undefined) cells.set(key, { field, value: value(f, x) });
+  }
+  return {
+    rows: business.rows.map((x) => ({
+      ...at(x),
+      values: new Map(t.fields.map((f) => [f.id, value(f, x)])),
+    })),
+    cells,
+  };
+}
+
+/** The wrong rows of `slot`, by table, then row. */
+export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
+  const versions = await slotVersions(tx, slot);
+  const now = versions.at(-1);
+  if (now === undefined) return [];
+  const found = await suspects(tx, slot, versions);
+  if (found.size === 0) return [];
+  const pending = await readPendingTargets(tx);
+  const out: WrongRow[] = [];
+  for (const [table, ids] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const t = (now.compiled as CompiledSchema).tables.find((x) => x.id === table);
+    if (t?.kind !== "base") continue;
+    for (const id of [...ids].sort()) {
+      const read = await rowItems(tx, table, id, constsOf(tx, slot));
+      if (read.length === 0) continue;
+      const items = await givenBefore(tx, read);
+      const held = pending.on(table, id) !== undefined;
+      const shaped = itemsInShape(versions, table, now.sv, items);
+      if (!shaped.ok) {
+        const f = shaped.item.target;
+        out.push({
+          slot,
+          table,
+          id,
+          fields: f === "existence" ? [] : [f],
+          blocked: held ? "pending_deletion" : "not_convertible",
+          values: [],
+          restate: [],
+        });
+        continue;
+      }
+      const { settled } = settleRowChanges(t, id, shaped.items, [], 0, 0 as Seq, "");
+      const stored = await storedOf(tx, t, id);
+      const wrong = new Set<FieldId>();
+      const values: WrongValue[] = [];
+      for (const r of settled.rows) {
+        const [from, to] = [r.valid?.from ?? null, r.valid?.to ?? null];
+        const s = stored.rows.find((x) => x.from === from && x.to === to);
+        for (const f of t.fields) {
+          const [before, after] = [s?.values.get(f.id) ?? null, r.values[f.id] ?? null];
+          if (same(before, after)) continue;
+          wrong.add(f.id);
+          values.push({ field: f.id, from, to, before, after });
+        }
+      }
+      for (const c of settled.cells) {
+        const s = stored.cells.get(cellKey(c));
+        if (s !== undefined && !same(s.value, c.value)) wrong.add(c.field as FieldId);
+      }
+      if (wrong.size === 0) continue;
+      const restate = shaped.items.filter(
+        (x, i) =>
+          x.content.kind === "value" &&
+          (read[i] as RowItem).shapeSeq !== (items[i] as RowItem).shapeSeq,
+      );
+      out.push({
+        slot,
+        table,
+        id,
+        fields: t.fields.flatMap((f) => (wrong.has(f.id) ? [f.id] : [])),
+        ...(held ? { blocked: "pending_deletion" as const, values: [] } : { values }),
+        restate: held ? [] : restate,
+      });
+    }
+  }
+  return out;
+}

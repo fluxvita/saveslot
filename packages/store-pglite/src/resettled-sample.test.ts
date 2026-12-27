@@ -30,6 +30,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { type WrongRow, wrongRows } from "../../kernel/src/ops/wrong-rows.ts";
 import { cellGiver } from "../../kernel/src/store/readable-content.ts";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
@@ -414,6 +415,78 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
         listed({ ...b, sources: [{ ...b.sources[0], carried: other }], deps: [other] }),
       ).rejects.toThrow("restated/0: not the sources of the block that gave the item");
     }
+  });
+
+  it("the check finds the rows, with what each reads and should; a pending deletion's are blocked", async () => {
+    const find = async (): Promise<WrongRow[]> =>
+      s.store.read(async (tx) =>
+        wrongRows(
+          tx,
+          (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as string,
+        ),
+      );
+    const titled = (x: WrongRow) => {
+      const r = rows.find((y) => y.id === x.id) as Row;
+      return `${r.kind} ${r.title}`;
+    };
+    const wrong = rows.filter((r) => r.title !== "other").map((r) => `${r.kind} ${r.title}`);
+    const held = wrong.filter(
+      (t) => t.endsWith("apart") || (name === "restated" && t.endsWith("undo")),
+    );
+    const first = await find();
+    expect(first.map(titled).sort()).toEqual([...wrong].sort());
+    expect(
+      first
+        .filter((x) => x.blocked === "pending_deletion")
+        .map(titled)
+        .sort(),
+    ).toEqual([...held].sort());
+    for (const x of first) if (x.blocked) expect([x.values, x.restate]).toEqual([[], []]);
+
+    // Once they are carried out nothing is blocked.
+    await end("carried out");
+    // A row another field of which was written since: its business row is right, its cells are not.
+    const written = rows.find((r) => r.kind === "none" && r.title === "both") as Row;
+    await put(written, { note: "n" });
+    const found = await find();
+    expect(found.map(titled).sort()).toEqual([...wrong].sort());
+    const restated: Any[] = [];
+    for (const x of found) {
+      const r = rows.find((y) => y.id === x.id) as Row;
+      const { amount, rate } = r.fields as { amount: string; rate: string };
+      expect(x.blocked).toBeUndefined();
+      expect([...x.fields].sort(), titled(x)).toEqual([amount, rate].sort());
+      const both = r.title === "both";
+      expect(
+        x.values.map((v) => [v.field, v.before, v.after]),
+        titled(x),
+      ).toEqual(
+        r === written
+          ? []
+          : [
+              [
+                amount,
+                { value: both ? "5" : "6", unit: "g" },
+                { value: both ? "5000" : "6000", unit: "g" },
+              ],
+              [rate, both ? "1.34" : "2.26", both ? "1.3" : "2.3"],
+            ],
+      );
+      for (const y of x.restate) restated.push([y.event, y.target, y.k, (y.content as Any).value]);
+    }
+    const given = await givenValues(rows.filter((r) => r.title !== "other"));
+    expect(restated).toHaveLength(given.length);
+    expect(restated).toEqual(
+      expect.arrayContaining(given.map((b) => [b.event, b.field, b.k, b.value])),
+    );
+
+    // Settled again, nothing is left to find.
+    await resettle(
+      rows.filter((r) => r.title !== "other"),
+      given,
+    );
+    expect(await find()).toEqual([]);
+    await replays();
   });
 
   it("a later write goes by the values settled: the same is a noop, another field keeps them", async () => {
