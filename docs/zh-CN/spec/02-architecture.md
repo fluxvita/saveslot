@@ -323,9 +323,9 @@ writeFromPage<T>(store, ctx, {
 |---|---|
 | `idempotency_key` | 必须带。不带时请求键按内容算，同一个人在窗口内记两次相同的值，第二次会被当成重放 |
 | `sv`；改已有的行时的 `ver` | 必须带。网页会话不记读取，没有「上次读到的版本」可用 |
-| 证据、`source_ref`、`entity_key`、来源键 | 不收：来源由内核按 `origin` 与 `given` 写 |
-| `origin` | 哪个 Artifact、哪个修订，写进事件头（[`09-event-format.md`](09-event-format.md)）。必须带 |
-| `given` | 逐个 op 列出哪些字段的值是本人给的，用字段名，与 `set` 的写法相同。内核据此把这个 op 的请求拆成至多两段源数据，级别分别是 `user_stated` 与 `agent_inferred`。每个 `insert`、`update`、`correct` 都要有一项，全是预设的写空列表：不能把漏写当成「没有一个是本人给的」，日志写下就改不了。`undo` 与 `revoke` 不能有 |
+| 证据、`source_ref`、`entity_key`、来源键、起止时间、前提、临时名 | 不收：来源由内核按 `origin` 与 `given` 写；其余的，页面写入的事件里没有它们的位置（[`09-event-format.md`](09-event-format.md) §5.6） |
+| `origin` | 哪个 Artifact、哪个修订，写进 `write.head` 的 `origin`（[`09-event-format.md`](09-event-format.md) §5.7），撤销也写。必须带 |
+| `given` | 逐个 op 列出哪些字段的值是本人给的，用字段名，与 `set` 的写法相同。内核据此把这个 op 的请求拆成至多两段源数据，级别分别是 `user_stated` 与 `agent_inferred`（[`09-event-format.md`](09-event-format.md) §5.6）。每个 `insert`、`update`、`correct` 都要有一项。`insert` 的全是预设时写空列表；`update`、`correct` 的要列出 `set` 里的全部字段：改已有的行只写人改过的，而且值都没变时只存本人那一段，它不能没有字段。不能把漏写当成「没有一个是本人给的」，日志写下就改不了。`undo` 与 `revoke` 不能有 |
 
 - `origin` 与 `given` 与参数并列，不进规范化后的请求，所以不影响请求键。
 - 缺了必须带的、带了不收的、`given` 少一项或有对不上的字段，都是服务层的错，报 `internal`，不写。
