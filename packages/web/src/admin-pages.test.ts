@@ -90,6 +90,28 @@ describe("a connection", () => {
     expect(row(2)).not.toContain(s.connectionAllSlots);
   });
 
+  it("says which one was issued soon after signing in with nobody asked, and to revoke it while in use", () => {
+    const of = (more: Partial<Connection>, locale: ViewerLocale) =>
+      renderToStaticMarkup(
+        createElement(ConnectionRow, {
+          connection: { ...at(MOCK_CONNECTIONS, 1), ...more },
+          locale,
+          onAction: () => {},
+        }),
+      );
+    for (const locale of ["en", "zh-CN"] as const) {
+      // As rendered: the apostrophes escaped.
+      const said = (x: string) => x.replaceAll("'", "&#x27;");
+      const s = getStrings(locale);
+      const [live, ended] = [true, false].map((x) => `>${said(s.connectionRecentLogin(x))}</p>`);
+      expect(live).not.toBe(ended);
+      expect(of({ issued_via: "recent_login" }, locale)).toContain(live);
+      for (const state of ["revoked", "disabled"] as const)
+        expect(of({ issued_via: "recent_login", state }, locale)).toContain(ended);
+      expect(of({}, locale)).not.toContain("wv-connection-note");
+    }
+  });
+
   it("does not say never used when no use is on record, and shows a revoked one as such", () => {
     expect(row(1)).toContain("No use on record");
     expect(row(3)).toContain("Revoked");

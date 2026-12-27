@@ -44,6 +44,10 @@ export function ConnectionRow({
           <span className="wv-meta-chip">{s.connectionVia[c.via]}</span>
           <span className="wv-mono-sub num">{c.id}</span>
         </div>
+        {/* Nobody was asked again: told, so that one the person did not connect is noticed. */}
+        {c.issued_via === "recent_login" && (
+          <p className="wv-connection-note">{s.connectionRecentLogin(c.state === undefined)}</p>
+        )}
         <dl className="wv-kv-table">
           <dt>{s.connectionScopes}</dt>
           <dd className="wv-mono-text">{c.scopes.join(", ")}</dd>

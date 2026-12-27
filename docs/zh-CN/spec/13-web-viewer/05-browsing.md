@@ -19,7 +19,7 @@
 | 待处理事项：列表 | `pending`（列表，`summary: true`） |
 | 待处理事项：一项 | `pending`（详情） |
 | 读取审计 | `reads.list` |
-| 连接实例，带 scope、slot 范围与最近使用 | `connections.list`（能对它做什么见 §11） |
+| 连接实例，带 scope、slot 范围与最近使用；在人刚登录过时签发、没有经过确认的（`issued_via`，[`08-reverification.md`](08-reverification.md) §2.1）写明这一点，并提示不认得就吊销 | `connections.list`（能对它做什么见 §11） |
 
 页面只读它显示的；列表不为了填满自己去逐项取详情。
 

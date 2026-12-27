@@ -168,6 +168,8 @@ export interface ViewerStrings extends UiStrings {
   connectionsEmptyDesc: string;
   connectionScopes: string;
   connectionSlots: string;
+  /** One issued soon after signing in, with no confirmation (`issued_via`), and whether it is in use. */
+  connectionRecentLogin: (inUse: boolean) => string;
   connectionAllSlots: string;
   connectionNoSlots: string;
   connectionLastUsed: string;
@@ -704,6 +706,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     connectionsEmptyDesc: "在当前筛选下没有连接实例。",
     connectionScopes: "权限",
     connectionSlots: "数据空间范围",
+    connectionRecentLogin: (inUse) =>
+      `这个连接是你登录后不久，由服务提供方的网页直接签发的，没有再请你确认。${inUse ? "如果不认得它，请吊销。" : ""}`,
     connectionAllSlots: "全部，含以后新建的",
     connectionNoSlots: "无，看不到任何数据空间",
     connectionLastUsed: "最近使用",
@@ -1343,6 +1347,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     connectionsEmptyDesc: "There is no connection for this filter.",
     connectionScopes: "Scopes",
     connectionSlots: "Slot range",
+    connectionRecentLogin: (inUse) =>
+      `Issued by your provider's web app soon after you signed in, without asking you to confirm.${inUse ? " If you don't recognize it, revoke it." : ""}`,
     connectionAllSlots: "All, later ones included",
     connectionNoSlots: "None: it sees no slot",
     connectionLastUsed: "Last use",

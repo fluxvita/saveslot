@@ -35,6 +35,7 @@ export const MOCK_CONNECTIONS: readonly Connection[] = [
     slots: [],
     via: "token",
     created_at: "2026-11-21T08:00:00.000Z",
+    issued_via: "recent_login",
   },
   {
     id: `ci_${"7".repeat(16)}`,
