@@ -1464,6 +1464,60 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     expect(r2.mismatches).toEqual([]);
   };
 
+  // Seed -521849246 (09 §3.5 rule 1): deleting #40's words turns #70, a candidate, awaiting, and gives
+  // its item impact entries on the row without #40 and its decision. #20's deletion after it lists
+  // none of them: only on the row as written do those stretches rest on #20.
+  it.runIf(isState)(
+    "entries an earlier deletion gave are listed by the row as it left it",
+    async () => {
+      const earlier = seen.earlier;
+      const said = (
+        op: number,
+        saw: number,
+        value: string,
+        source: string,
+        [from, to]: readonly [string, string?],
+        acknowledged = true,
+      ) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen: saw,
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+        fields: { f2: { value, sources: [source], explicit: !acknowledged } },
+        ...(acknowledged ? { acknowledge: ["overwrite"] } : {}),
+      });
+      await checkSample(
+        [
+          said(10, 0, "1", "S10", ["2026-10-01"]),
+          said(20, 10, "2", "S20", ["2026-11-01", "2026-11-03"]),
+          said(30, 20, "2", "S30", ["2026-11-07", "2026-11-09"]),
+          said(40, 10, "1", "S40", ["2026-11-01", "2026-11-09"], false),
+          {
+            kind: "resolve",
+            op: 50,
+            event: 51,
+            decision: "take_candidate",
+            candidates: [41],
+            take: 41,
+            unit: "f2",
+          },
+          said(60, 50, "3", "S1", ["2026-11-01", "2026-11-03"]),
+          {
+            ...said(70, 30, "9", "S3", ["2026-11-03"], false),
+            fields: { f2: { value: "9", sources: ["S3"], explicit: false } },
+          },
+        ] as unknown as Op[],
+        [],
+        2147483616,
+      );
+      expect(seen.earlier).toBe(earlier + 1);
+    },
+  );
+
   it("the deletion the operation works out and appends is judge's replay, applied and replayed the same", async () => {
     if (!isState) {
       const x = CARRIED_DROPPED;
