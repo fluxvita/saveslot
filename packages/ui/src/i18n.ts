@@ -151,6 +151,10 @@ export interface UiStrings {
   spansOngoing: string;
   /** Rows of a chart over time that have no place on it. */
   chartUndatedRows: (n: number) => string;
+  /** Under the points of a line chart that has too few of them to draw a line. */
+  chartTooFew: string;
+  /** A reference band without a name. */
+  chartBand: string;
   /** Why bars over dates are evenly spaced. */
   chartEvenBars: (why: "same_date" | "tight") => string;
   openPendingItem: (itemId: string) => string;
@@ -253,6 +257,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     calMonth: (m) => `${m}月`,
     daysDuration: (days) => `${days}天`,
     spansOngoing: "至今",
+    chartTooFew: "数据还不够看趋势",
+    chartBand: "参考区间",
     chartUndatedRows: (n) => `有 ${n} 行没有日期，未画出`,
     chartEvenBars: (why) =>
       why === "same_date"
@@ -364,6 +370,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     calMonth: (m) => MONTHS_EN[m - 1] ?? String(m),
     daysDuration: (days) => (days === 1 ? "1d" : `${days}d`),
     spansOngoing: "Ongoing",
+    chartTooFew: "Not enough data for a trend",
+    chartBand: "Reference band",
     chartUndatedRows: (n) =>
       n === 1 ? "1 row has no date and is not drawn" : `${n} rows have no date and are not drawn`,
     chartEvenBars: (why) =>
@@ -521,6 +529,18 @@ export function toLocalDateKey(
   const mo = String(dt.getMonth() + 1).padStart(2, "0");
   const d = String(dt.getDate()).padStart(2, "0");
   return `${y}-${mo}-${d}`;
+}
+
+/** A calendar date (`YYYY-MM-DD`) written out in the reader's language, with its year. */
+export function formatFullDate(dateKey: string, locale: ViewerLocale): string {
+  const at = new Date(`${dateKey}T00:00:00Z`);
+  if (Number.isNaN(at.getTime())) return dateKey;
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(at);
 }
 
 /** Returns true when a sequence of date/datetime values spans more than one calendar year. */

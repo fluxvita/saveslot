@@ -133,7 +133,7 @@ export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
 
 /** The fill under an `area`'s line, fading downwards; as data, which ECharts takes like its own gradient. */
 export function makeAreaGradient(color: string, mode: ThemeMode): object {
-  const topAlpha = mode === "dark" ? 0.14 : 0.09;
+  const topAlpha = mode === "dark" ? 0.24 : 0.18;
   return {
     type: "linear",
     x: 0,
@@ -272,7 +272,7 @@ export type ResolvedBand =
       readonly rangeNums: readonly number[];
     };
 
-function toFiniteNumber(raw: unknown): number | null {
+export function toFiniteNumber(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === "string" && raw.trim() === "") return null;
   const n = Number(raw);

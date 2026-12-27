@@ -22,6 +22,7 @@ import {
   resolveBand,
   surfaceBgColor,
   type ThemeMode,
+  toFiniteNumber,
 } from "./chart-theme.ts";
 import type { CellValue, QueryRow } from "./outcome.ts";
 import {
@@ -76,6 +77,18 @@ export function isDateless(
 ): boolean {
   const { rows: drawn, time } = plotted(block, rows, colMap);
   return time !== undefined && drawn.length === 0;
+}
+
+/**
+ * The rows of a `line` or an `area` that has no line to draw, as no series has two points with a
+ * value: those with a value. `undefined` where the chart is drawn.
+ */
+export function tooFewPoints(block: ChartBlockType, plot: Plotted): readonly number[] | undefined {
+  if (block.kind !== "line" && block.kind !== "area") return undefined;
+  const columns = block.y.map((y) => normalizeYSpec(y).column);
+  const has = (r: QueryRow, column: string) => toFiniteNumber(r[column]) !== null;
+  if (columns.some((c) => plot.rows.filter((r) => has(r, c)).length > 1)) return undefined;
+  return plot.rows.flatMap((r, i) => (columns.some((c) => has(r, c)) ? [i] : []));
 }
 
 export const bandColors = (mode: ThemeMode) =>

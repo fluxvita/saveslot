@@ -605,11 +605,8 @@ export function ArtifactBlocks({
                       );
 
                       return (
-                        <div
-                          key={`${it.column}:${it.label}`}
-                          className={`ss-kpi-card ${showFooter ? "has-foot" : "is-plain"}`}
-                        >
-                          {showFooter ? <div className="ss-kpi-inner">{kpiMain}</div> : kpiMain}
+                        <div key={`${it.column}:${it.label}`} className="ss-kpi-card">
+                          {kpiMain}
                           {showFooter && (
                             <div className="ss-kpi-foot">
                               {deltaText !== null && (

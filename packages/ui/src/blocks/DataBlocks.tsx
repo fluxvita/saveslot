@@ -13,6 +13,7 @@ import {
 } from "react";
 import {
   formatDifference,
+  formatFullDate,
   formatValue,
   getStrings,
   hasCrossYearDates,
@@ -591,6 +592,8 @@ export function CalendarBlockView({
   const s = getStrings(locale);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapWidth, setWrapWidth] = useState(640);
+  /** On which sides there are weeks out of sight. */
+  const [more, setMore] = useState({ before: false, after: false });
 
   const valMeta = colMap.get(block.value_column);
   const vals = rows
@@ -614,6 +617,8 @@ export function CalendarBlockView({
   }
 
   const weeks: CalendarWeek[] = [];
+  const days = [...byDate.keys()].sort();
+  const [firstDay, lastDay] = [days[0], days.at(-1)];
   if (parsedDates.length > 0) {
     parsedDates.sort((a, b) => a.getTime() - b.getTime());
     const last = parsedDates[parsedDates.length - 1];
@@ -687,17 +692,25 @@ export function CalendarBlockView({
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (el === null || weekCount === 0) return;
+    const look = () => {
+      const before = el.scrollLeft > 1;
+      const after = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setMore((m) => (m.before === before && m.after === after ? m : { before, after }));
+    };
     const sync = () => {
       if (el.clientWidth > 0) setWrapWidth(Math.round(el.clientWidth));
       el.scrollLeft = el.scrollWidth;
+      look();
     };
     sync();
     const raf = requestAnimationFrame(sync);
     const ro = new ResizeObserver(sync);
     ro.observe(el);
+    el.addEventListener("scroll", look, { passive: true });
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      el.removeEventListener("scroll", look);
     };
   }, [weekCount]);
 
@@ -721,6 +734,13 @@ export function CalendarBlockView({
       }
     >
       <div className="ss-cal-legend">
+        {firstDay !== undefined && lastDay !== undefined && (
+          <span className="ss-cal-range num">
+            {firstDay === lastDay
+              ? formatFullDate(firstDay, locale)
+              : `${formatFullDate(firstDay, locale)} – ${formatFullDate(lastDay, locale)}`}
+          </span>
+        )}
         <span>{s.calLess}</span>
         <span className="ss-cal-swatch lv-0" />
         <span className="ss-cal-swatch lv-1" />
@@ -739,26 +759,30 @@ export function CalendarBlockView({
           <span className="ss-cal-wday" />
           <span className="ss-cal-wday">{wSun}</span>
         </div>
-        <div ref={wrapRef} className="ss-cal-cols-wrap">
-          <div className="ss-cal-months" style={colStyle}>
-            {weeks.map((w) => (
-              <span key={w.key} className="ss-cal-month-lbl">
-                {w.monthLabel}
-              </span>
-            ))}
-          </div>
-          <div className="ss-cal-weeks" style={colStyle}>
-            {weeks.map((w) => (
-              <div key={w.key} className="ss-cal-week-col">
-                {w.days.map((d) =>
-                  !d.isPad ? (
-                    <div key={d.key} className={`ss-cal-cell ${d.lv}`} title={d.tip} />
-                  ) : (
-                    <div key={d.key} className="ss-cal-cell lv-pad" />
-                  ),
-                )}
-              </div>
-            ))}
+        <div
+          className={`ss-cal-view ${more.before ? "has-before" : ""} ${more.after ? "has-after" : ""}`}
+        >
+          <div ref={wrapRef} className="ss-cal-cols-wrap">
+            <div className="ss-cal-months" style={colStyle}>
+              {weeks.map((w) => (
+                <span key={w.key} className="ss-cal-month-lbl">
+                  {w.monthLabel}
+                </span>
+              ))}
+            </div>
+            <div className="ss-cal-weeks" style={colStyle}>
+              {weeks.map((w) => (
+                <div key={w.key} className="ss-cal-week-col">
+                  {w.days.map((d) =>
+                    !d.isPad ? (
+                      <div key={d.key} className={`ss-cal-cell ${d.lv}`} title={d.tip} />
+                    ) : (
+                      <div key={d.key} className="ss-cal-cell lv-pad" />
+                    ),
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
