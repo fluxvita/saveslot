@@ -131,6 +131,22 @@ export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
   };
 }
 
+/** The fill under an `area`'s line, fading downwards; as data, which ECharts takes like its own gradient. */
+export function makeAreaGradient(color: string, mode: ThemeMode): object {
+  const topAlpha = mode === "dark" ? 0.14 : 0.09;
+  return {
+    type: "linear",
+    x: 0,
+    y: 0,
+    x2: 0,
+    y2: 1,
+    colorStops: [
+      { offset: 0, color: hexToRgba(color, topAlpha) },
+      { offset: 1, color: hexToRgba(color, 0) },
+    ],
+  };
+}
+
 function niceStep(range: number, targetSplits = 4): number {
   const safeRange = range > 0 ? range : 1;
   const rough = safeRange / targetSplits;

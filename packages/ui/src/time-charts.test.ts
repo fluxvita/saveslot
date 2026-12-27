@@ -2,14 +2,24 @@
 // distance»): drawn to SVG in Node from the option the component gives, and measured.
 
 import type { Block } from "@fluxvita/saveslot-artifact";
+import { BarChart, LineChart, ScatterChart } from "echarts/charts";
+import { GridComponent, LegendComponent, MarkAreaComponent } from "echarts/components";
+import * as echarts from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
 import { describe, expect, it } from "vitest";
-import { cartesianOption, plotted } from "./blocks/ChartBlocks.tsx";
-import { echarts } from "./blocks/echarts-setup.ts";
+import { cartesianOption, plotted } from "./blocks/cartesian-option.ts";
 import type { QueryRow } from "./blocks/outcome.ts";
 import type { ShownColumn } from "./i18n.ts";
 
-echarts.use([SVGRenderer]);
+echarts.use([
+  BarChart,
+  LineChart,
+  ScatterChart,
+  GridComponent,
+  LegendComponent,
+  MarkAreaComponent,
+  SVGRenderer,
+]);
 
 type ChartBlock = Extract<Block, { type: "chart" }>;
 type Pointed = { value: [number, number | null] | number | null };
@@ -140,7 +150,7 @@ describe("a chart over dates", () => {
   it("the name of a band is not in the chart, where it could cover a value", () => {
     const data = rows(["2026-12-01", 1], ["2026-12-09", 9]).map((r) => ({ ...r, lo: r.v }));
     for (const band of [
-      { from_value: 2, to_value: 5, label: "Budget" },
+      { from_value: "2", to_value: "5", label: "Budget" },
       { from_column: "lo", label: "Budget" },
       { from_column: "lo", to_column: "v", label: "Budget" },
     ])
