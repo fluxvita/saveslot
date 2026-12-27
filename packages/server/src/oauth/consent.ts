@@ -42,8 +42,11 @@ import {
   SCOPES,
   type Scope,
   type SetCookie,
+  type SlotChoices,
+  type SlotRange,
   safeReturnTo,
   setCookieHeader,
+  slotChoices,
   type TenantId,
   tokenHash,
   validLoginHint,
@@ -207,10 +210,17 @@ legend{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:cen
 .scope{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #f0ede7;cursor:pointer}
 .scope:has(:disabled){cursor:default}
 .scope span{flex:1}
-input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#161a2b;flex:none}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;margin:0;accent-color:#161a2b;flex:none}
 input[type=checkbox]:disabled{appearance:none;display:grid;place-items:center;opacity:1;color:inherit}
 input[type=checkbox]:disabled:after{content:"✓";font-weight:700}
 .risk{border-radius:6px;background:#fcebe8;color:#a33225;font-size:12px;font-weight:600;padding:1px 6px;flex:none}
+.slots{padding-left:30px}
+.range:has(input[value=all]:checked) .slots{display:none}
+.list{max-height:270px;overflow-y:auto}
+.slots .scope bdi{flex:1;min-width:0;overflow-wrap:anywhere}
+.slots small{display:block}
+.list+small{padding-top:8px}
+.range .note{margin-bottom:4px}
 details summary{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;list-style:none}
 summary::-webkit-details-marker{display:none}
 summary span{max-width:58%;margin-left:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -439,16 +449,27 @@ export async function readForm(req: IncomingMessage): Promise<URLSearchParams | 
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
-/** A name not yet used in the tenant: the client's, or it with a number after it. */
-async function freeName(ctx: ConsentContext, tenant: TenantId, wanted: string): Promise<string> {
+/**
+ * What the page fills in for a connection: a name not yet used in the tenant (the client's, or it
+ * with a number after it), and the slot range.
+ */
+async function defaultsOf(
+  ctx: ConsentContext,
+  tenant: TenantId,
+  r: AuthorizationRequest,
+): Promise<Pick<Shown, "name" | "range">> {
+  if (r.client.builtIn) return {};
+  const wanted = knownApp(ctx.knownApps, r.client, r.redirectUri)?.name ?? r.client.name;
   return ctx.deps.pool.use(tenant, async (t) => {
+    const range = rangeDefault(await slotChoices(t.store, r.client.id));
     const base = connectionNameOk(wanted) ? wanted : "Agent";
-    if (!(await connectionNameTaken(t.store, base))) return base;
+    if (!(await connectionNameTaken(t.store, base))) return { name: base, range };
     for (let i = 2; i < 100; i++) {
       const n = `${base} (${i})`;
-      if (connectionNameOk(n) && !(await connectionNameTaken(t.store, n))) return n;
+      if (connectionNameOk(n) && !(await connectionNameTaken(t.store, n)))
+        return { name: n, range };
     }
-    return base;
+    return { name: base, range };
   });
 }
 
@@ -487,6 +508,78 @@ function returnsTo(t: OAuthTexts, redirectUri: string): string {
   return `<p class="sub returns">${where}</p>`;
 }
 
+/** The slot range as the page shows it: what can be chosen, and what is. */
+interface RangeShown {
+  readonly slots: SlotChoices["slots"];
+  /** The choice made: none when the form sent had none. */
+  readonly choice?: "all" | "chosen";
+  readonly ticked: readonly string[];
+  /** Filled in from the connection the app has now, this many of its slots gone. */
+  readonly follows?: { readonly gone: number };
+}
+
+/**
+ * What the page fills in (05 §15 «Choosing the slot range»): all; or, when the connection this
+ * client registered last covers only some slots, those that are left, so that authorizing again
+ * does not widen unnoticed.
+ */
+function rangeDefault({ slots, limited }: SlotChoices): RangeShown {
+  return limited === undefined
+    ? { slots, choice: "all", ticked: [] }
+    : { slots, choice: "chosen", ticked: limited.slots, follows: { gone: limited.gone } };
+}
+
+/**
+ * The range a form gives, `bad` when its field is not one the page has. Whatever is missing or
+ * gone is a `problem` to show the page again with, never all.
+ */
+function rangeSent(
+  t: OAuthTexts,
+  form: URLSearchParams,
+  slots: SlotChoices["slots"],
+):
+  | "bad"
+  | { readonly shown: RangeShown; readonly problem: string }
+  | { readonly shown: RangeShown; readonly range: SlotRange } {
+  const sent = form.getAll("range");
+  const [choice] = sent;
+  if (sent.length > 1 || (choice !== undefined && choice !== "all" && choice !== "chosen")) {
+    return "bad";
+  }
+  const asked = [...new Set(form.getAll("slot"))];
+  const ticked = slots.filter((s) => asked.includes(s.id)).map((s) => s.id);
+  if (choice === undefined) return { shown: { slots, ticked }, problem: t.errors.range };
+  const shown: RangeShown = { slots, choice, ticked };
+  if (choice === "all") return { shown, range: "all" };
+  if (asked.length === 0) return { shown, problem: t.errors.noSlot };
+  if (ticked.length < asked.length) return { shown, problem: t.errors.slotGone };
+  return { shown, range: ticked };
+}
+
+/** The range's part of the form. */
+function rangeHtml(t: OAuthTexts, r: RangeShown, creates: boolean): string {
+  const legend = `<legend>${escapeHtml(t.rangeLabel)}</legend>`;
+  // No slot yet, and no narrower connection: nothing to choose.
+  if (r.slots.length === 0 && r.choice === "all") {
+    return `<fieldset>${legend}<p class="sub">${escapeHtml(t.allSlots)}</p><input type="hidden" name="range" value="all"></fieldset>`;
+  }
+  const choice = (value: "all" | "chosen", label: string) =>
+    `<label class="scope"><input type="radio" name="range" value="${value}"${r.choice === value ? " checked" : ""}><span>${escapeHtml(label)}</span></label>`;
+  const slots = r.slots.map(
+    (s) =>
+      `<label class="scope"><input type="checkbox" name="slot" value="${escapeHtml(s.id)}"${r.ticked.includes(s.id) ? " checked" : ""}><bdi>${escapeHtml(s.name)}</bdi></label>`,
+  );
+  const f = r.follows;
+  const why =
+    f === undefined
+      ? ""
+      : `<p class="note">${escapeHtml(t.follows)}${f.gone === 0 ? "" : `<br>${escapeHtml(t.slotsGone(f.gone))}`}</p>`;
+  const limits = (creates ? [t.laterNot, t.noCreate] : [t.laterNot])
+    .map((x) => `<small>${escapeHtml(x)}</small>`)
+    .join("");
+  return `<fieldset class="range">${legend}${why}${choice("all", t.allSlots)}${choice("chosen", t.chosenSlots)}<div class="slots">${slots.length === 0 ? "" : `<div class="list">${slots.join("")}</div>`}${limits}</div></fieldset>`;
+}
+
 interface Shown {
   readonly request: AuthorizationRequest;
   readonly query: string;
@@ -494,6 +587,8 @@ interface Shown {
   readonly session: string;
   readonly name?: string;
   readonly ticked?: readonly string[];
+  /** For a connection: its slot range. */
+  readonly range?: RangeShown;
   readonly problem?: string;
   /** The problem is with the name sent: the name field opens. */
   readonly nameProblem?: boolean;
@@ -757,9 +852,7 @@ async function consentPage(
     // 默认值»): the user unticks what they will not give. Making schemas and deleting stay marked
     // as the ones to think twice about.
     const ticked = s.ticked ?? offered;
-    parts.push(
-      `<fieldset><legend>${escapeHtml(t.scopesLabel)}<small>${escapeHtml(t.allSlots)}</small></legend>`,
-    );
+    parts.push(`<fieldset><legend>${escapeHtml(t.scopesLabel)}</legend>`);
     for (const scope of SCOPES.filter((x) => offered.includes(x))) {
       if (scope === "saveslot.read") {
         // Always granted (contract §12): shown ticked, sent as a hidden field.
@@ -776,6 +869,9 @@ async function consentPage(
     }
     parts.push(
       "</fieldset>",
+      ...(s.range === undefined
+        ? []
+        : [rangeHtml(t, s.range, offered.includes("saveslot.schema"))]),
       // The name is filled in already; a problem with the one sent shows it open.
       `<details${s.nameProblem === true ? " open" : ""}><summary>${escapeHtml(t.nameLabel)}<span>${escapeHtml(s.name ?? "")}</span></summary>`,
       `<label class="field"><input type="text" name="name" maxlength="100" required value="${escapeHtml(s.name ?? "")}" aria-label="${escapeHtml(t.nameLabel)}"></label></details>`,
@@ -921,15 +1017,7 @@ export async function handleAuthorize(
       session: who.session,
       ...hint,
       cookies: used,
-      ...(r.client.builtIn
-        ? {}
-        : {
-            name: await freeName(
-              ctx,
-              tenant.id,
-              knownApp(ctx.knownApps, r.client, r.redirectUri)?.name ?? r.client.name,
-            ),
-          }),
+      ...(await defaultsOf(ctx, tenant.id, r)),
     });
   }
 
@@ -954,16 +1042,8 @@ export async function handleAuthorize(
       userName: who.name,
       session: who.session,
       ...hint,
-      ...(r.client.builtIn
-        ? {}
-        : {
-            name: await freeName(
-              ctx,
-              tenant.id,
-              knownApp(ctx.knownApps, r.client, r.redirectUri)?.name ?? r.client.name,
-            ),
-          }),
-      problem: t.errors.formAgain,
+      ...(await defaultsOf(ctx, tenant.id, r)),
+      problem: r.client.builtIn ? t.errors.formAgain : t.errors.formDefaults,
       status: 400,
     });
   }
@@ -996,6 +1076,7 @@ export async function handleAuthorize(
 
   let scopes: Scope[];
   let name: string | undefined;
+  let range: SlotRange | undefined;
   if (r.client.builtIn) {
     scopes = [...SCOPES];
   } else {
@@ -1005,7 +1086,14 @@ export async function handleAuthorize(
     scopes = given;
     const names = form.getAll("name");
     const wanted = names.length === 1 ? (names[0] as string).trim() : "";
-    const again = (problem: string) =>
+    const { slots, taken } = await ctx.deps.pool.use(tenant.id, async (o) => ({
+      slots: (await slotChoices(o.store, r.client.id)).slots,
+      taken: connectionNameOk(wanted) && (await connectionNameTaken(o.store, wanted)),
+    }));
+    const sent = rangeSent(t, form, slots);
+    if (sent === "bad") return errorPage(res, t, 400, t.errors.form);
+    // Shown again with all that was filled in, the range too: it does not go back to all unnoticed.
+    const again = (problem: string, nameProblem: boolean) =>
       consentPage(ctx, res, t, {
         request: r,
         query,
@@ -1014,13 +1102,15 @@ export async function handleAuthorize(
         ...hint,
         name: wanted,
         ticked: given,
+        range: sent.shown,
         problem,
-        nameProblem: true,
+        nameProblem,
       });
-    if (!connectionNameOk(wanted)) return again(t.errors.name);
-    const taken = await ctx.deps.pool.use(tenant.id, (o) => connectionNameTaken(o.store, wanted));
-    if (taken) return again(t.errors.nameTaken);
+    if (!connectionNameOk(wanted)) return again(t.errors.name, true);
+    if (taken) return again(t.errors.nameTaken, true);
+    if ("problem" in sent) return again(sent.problem, false);
     name = wanted;
+    range = sent.range;
     // A user's dynamically registered clients in use are bounded (05 §15): a new one past the
     // bound is refused, one already in use is not counted against itself.
     if (
@@ -1044,6 +1134,7 @@ export async function handleAuthorize(
     ...(r.scopes === undefined ? {} : { requestedScopes: r.scopes }),
     scopes,
     ...(name === undefined ? {} : { name }),
+    range,
     now,
   });
   return handOff(

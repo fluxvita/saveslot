@@ -120,6 +120,7 @@ async function signedIn(o: { readonly cli?: boolean; readonly at?: string } = {}
     tenant: TENANT,
     scopes: cli ? [] : ["saveslot.read", "saveslot.write"],
     ...(cli ? {} : { name: `Phone · Agent ${names++}` }),
+    range: cli ? undefined : "all",
     now: at,
   });
   const f = new URLSearchParams({

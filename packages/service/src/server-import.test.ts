@@ -2048,6 +2048,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
           tenant,
           scopes: ["saveslot.read"],
           name: NAME,
+          range: "all",
           now: NOW,
         });
       const redeem = async (c: string) =>

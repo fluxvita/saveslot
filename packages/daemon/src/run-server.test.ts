@@ -1583,6 +1583,7 @@ describe("runServer: remote MCP, end to end", () => {
         body: new URLSearchParams([
           ["form_token", consentToken],
           ["decision", "allow"],
+          ["range", "all"],
           ["name", "Laptop · Example Host"],
           ["scope", "saveslot.read"],
           ["scope", "saveslot.write"],
@@ -1761,6 +1762,7 @@ describe("runServer: remote MCP, end to end", () => {
         body: new URLSearchParams([
           ["form_token", consentToken],
           ["decision", "allow"],
+          ["range", "all"],
           ["name", "Phone · Example Host"],
           ["scope", "saveslot.read"],
           ...ticked.map((x): [string, string] => ["scope", x as string]),
@@ -1878,6 +1880,7 @@ describe("runServer: an OAuth connection revoked through /v1", () => {
       body: new URLSearchParams([
         ["form_token", /name="form_token" value="([^"]+)"/.exec(page)?.[1] as string],
         ["decision", "allow"],
+        ["range", "all"],
         ["name", "Example Host"],
         ["scope", "saveslot.read"],
       ]).toString(),

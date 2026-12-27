@@ -229,8 +229,189 @@ const entities = (s: string) =>
     .replaceAll("&#39;", "'")
     .replaceAll("&amp;", "&");
 
-const allow = (token: string, more = "") =>
-  `form_token=${encodeURIComponent(token)}&decision=allow&scope=saveslot.read&scope=saveslot.write&name=${encodeURIComponent(freshName("Laptop"))}${more}`;
+/** The answer; `range`, its slot range, all when not given. */
+const allow = (token: string, more = "", range = "range=all") =>
+  `form_token=${encodeURIComponent(token)}&decision=allow&${range}&scope=saveslot.read&scope=saveslot.write&name=${encodeURIComponent(freshName("Laptop"))}${more}`;
+
+describe("the slot range (05-surfaces «Choosing the slot range»)", () => {
+  const A = `sl_${"A".repeat(16)}`;
+  const B = `sl_${"B".repeat(16)}`;
+  const NEW = `sl_${"C".repeat(16)}`;
+  beforeEach(async () => {
+    await bed.tenant.write((tx) =>
+      tx.exec(`DELETE FROM slots; UPDATE principals SET state = 'revoked' WHERE kind = 'connection';
+        INSERT INTO slots (id, name, timezone) VALUES ('${B}', 'home <b>', 'UTC'), ('${A}', 'health', 'UTC')`),
+    );
+  });
+  // The other tests' tenant has no slot, and no connection in use with only some.
+  afterAll(async () => {
+    await bed.tenant.write((tx) =>
+      tx.exec(
+        "DELETE FROM slots; UPDATE principals SET state = 'revoked' WHERE kind = 'connection'",
+      ),
+    );
+  }, T);
+
+  const sql = (s: string) => bed.tenant.write((tx) => tx.exec(s));
+  /** What the page has chosen: its choice, and the slots ticked. */
+  const chosen = (html: string) => ({
+    choice: /name="range" value="([^"]+)" checked/.exec(html)?.[1],
+    ticked: [...html.matchAll(/name="slot" value="([^"]+)" checked/g)].map((m) => m[1]),
+  });
+  const codes = async () =>
+    (
+      await bed.control.read((tx) =>
+        tx.query<{ slot_range: string }>("SELECT slot_range FROM oauth_codes"),
+      )
+    ).rows.map((r) => JSON.parse(r.slot_range));
+  /** Authorizes with a range and redeems the code. */
+  const authorize = async (range: string) => {
+    const q = query();
+    const a = await shown(await get(q, "s-user"));
+    const to = await wayBack(await post(q, "s-user", allow(a.token, "", range)));
+    const r = await fetch(`${base}/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: to.searchParams.get("code") as string,
+        code_verifier: VERIFIER,
+        client_id: ID,
+        redirect_uri: REDIRECT,
+      }).toString(),
+    });
+    expect(r.status).toBe(200);
+    // The app is not told its range.
+    expect([to.href, await r.text()].join(" ")).not.toMatch(/sl_|health|range/);
+  };
+  const LAST =
+    "WHERE id = (SELECT id FROM principals WHERE via = 'oauth' ORDER BY registered_seq DESC LIMIT 1)";
+
+  it(
+    "all is chosen beforehand; the slots are listed by name, escaped, none ticked, one being deleted left out",
+    async () => {
+      await sql(
+        `INSERT INTO slots (id, name, timezone, frozen_by) VALUES ('${NEW}', 'old', 'UTC', 'pi_x')`,
+      );
+      const { html } = await shown(await get(query(), "s-user"));
+      expect(chosen(html)).toEqual({ choice: "all", ticked: [] });
+      const names = [...html.matchAll(/name="slot" value="[^"]+"><bdi>([^<]*)<\/bdi>/g)];
+      expect(names.map((m) => m[1])).toEqual(["health", "home &lt;b&gt;"]);
+      expect(html).toContain("Slots created later are not included.");
+      expect(html).toContain("With only some slots, the app");
+      const reads = await shown(await get(query({ scope: "saveslot.read" }), "s-user"));
+      expect(reads.html).not.toContain("With only some slots, the app");
+      // The CLI's sign-in has no range.
+      const cli = await get(
+        query({ client_id: "saveslot-cli", redirect_uri: "http://127.0.0.1:5123/callback" }),
+        "s-user",
+      );
+      expect(cli.status).toBe(200);
+      expect(await cli.text()).not.toContain('name="range"');
+    },
+    T,
+  );
+
+  it.each([
+    ["no range", "x=1", "Choose which slots the app can use.", undefined, []],
+    ["none ticked", "range=chosen", "Tick at least one slot", "chosen", []],
+    [
+      "a slot that is gone",
+      `range=chosen&slot=${A}&slot=${NEW}`,
+      "A slot you chose is gone.",
+      "chosen",
+      [A],
+    ],
+  ])(
+    "%s: the page again with what was filled in, no code",
+    async (_, range, problem, choice, ticked) => {
+      const q = query();
+      const before = (await codes()).length;
+      const a = await shown(await get(q, "s-user"));
+      const { html, name } = await shown(await post(q, "s-user", allow(a.token, "", range)));
+      expect(html).toContain(problem);
+      expect(chosen(html)).toEqual({ choice, ticked });
+      expect(name).toMatch(/^Laptop /);
+      expect(html).not.toContain('value="saveslot.schema" checked');
+      expect(await codes()).toHaveLength(before);
+    },
+    T,
+  );
+
+  it.each(["range=some", "range=all&range=chosen", "range="])(
+    "%s: an error page, no code",
+    async (range) => {
+      const q = query();
+      const before = (await codes()).length;
+      const a = await shown(await get(q, "s-user"));
+      const r = await post(q, "s-user", allow(a.token, "", range));
+      expect(r.status).toBe(400);
+      expect(await r.text()).not.toContain("form_token");
+      expect(await codes()).toHaveLength(before);
+    },
+    T,
+  );
+
+  it(
+    "a name refused: the range stays as it was filled in; Deny does not look at it",
+    async () => {
+      const q = query();
+      const a = await shown(await get(q, "s-user"));
+      const sent = `form_token=${a.token}&decision=allow&range=chosen&slot=${B}&scope=saveslot.read&name=`;
+      const again = await shown(await post(q, "s-user", sent));
+      expect(chosen(again.html)).toEqual({ choice: "chosen", ticked: [B] });
+      const denied = await post(
+        q,
+        "s-user",
+        `form_token=${again.token}&decision=deny&range=chosen`,
+      );
+      expect((await wayBack(denied)).searchParams.get("error")).toBe("access_denied");
+    },
+    T,
+  );
+
+  it(
+    "an app whose connection has some slots: those are filled in when it authorizes again, also after a used form",
+    async () => {
+      await authorize(`range=chosen&slot=${B}&slot=${A}&slot=${A}`);
+      expect((await shown(await get(query(), "s-user"))).html).toContain(
+        "Filled in from the connection",
+      );
+      await sql(`UPDATE slots SET frozen_by = 'pi_x' WHERE id = '${A}'`);
+      const { html } = await shown(await get(query(), "s-user"));
+      expect(chosen(html)).toEqual({ choice: "chosen", ticked: [B] });
+      expect(html).toContain("1 of its slots is gone.");
+      const used = await shown(await post(query(), "s-user", allow("not-a-token")));
+      expect(used.html).toContain("back to its defaults");
+      expect(chosen(used.html)).toEqual({ choice: "chosen", ticked: [B] });
+      // Widened since: all again.
+      await sql(`UPDATE principals SET slots = NULL ${LAST}`);
+      expect(chosen((await shown(await get(query(), "s-user"))).html).choice).toBe("all");
+    },
+    T,
+  );
+
+  it(
+    "with none of its slots left, or no slot at all: still only the slots chosen, none ticked; both choices given",
+    async () => {
+      await authorize(`range=chosen&slot=${A}`);
+      await sql(`DELETE FROM slots WHERE id = '${A}'`);
+      const some = await shown(await get(query(), "s-user"));
+      expect(chosen(some.html)).toEqual({ choice: "chosen", ticked: [] });
+      await sql("DELETE FROM slots");
+      const q = query();
+      const none = await shown(await get(q, "s-user"));
+      expect(chosen(none.html)).toEqual({ choice: "chosen", ticked: [] });
+      expect(none.html).toContain('type="radio" name="range" value="all"');
+      const again = await shown(await post(q, "s-user", allow(none.token, "", "range=chosen")));
+      expect(again.html).toContain("Tick at least one slot");
+      expect(chosen(again.html).choice).toBe("chosen");
+      await wayBack(await post(q, "s-user", allow(again.token)));
+      expect((await codes()).at(-1)).toBe("all");
+    },
+    T,
+  );
+});
 
 describe("signed out", () => {
   it(
@@ -345,7 +526,7 @@ describe("signed in", () => {
       expect(html.match(/ checked/g)).toHaveLength(5);
       expect(html.match(/<b class="risk">High risk<\/b>/g)).toHaveLength(2);
       expect(html).toMatch(
-        /<legend>Permissions<small>All slots, including future ones<\/small><\/legend>/,
+        /<legend>Slot range<\/legend><p class="sub">All slots, including ones created later<\/p><input type="hidden" name="range" value="all">/,
       );
       // The mark to think twice stays on making schemas and deleting only.
       const label = (scope: string) =>
@@ -662,7 +843,7 @@ describe("the answer", () => {
       expect(again.status).toBe(400);
       expectPageHeaders(again, "https://client.example");
       const c = await shown(again);
-      expect(c.html).toContain("This page expired. Confirm again.");
+      expect(c.html).toContain("This page expired and is back to its defaults.");
       expect(c.token).not.toBe(b.token);
       await wayBack(await post(q, "s-user", allow(c.token)));
       expect((await post(q, "s-user", allow("not-a-token"))).status).toBe(400);
@@ -828,7 +1009,7 @@ describe("the answer", () => {
       const ok = await post(
         q,
         "s-user",
-        `form_token=${encodeURIComponent(first.token)}&decision=allow&scope=saveslot.read&name=${encodeURIComponent(name)}`,
+        `form_token=${encodeURIComponent(first.token)}&decision=allow&range=all&scope=saveslot.read&name=${encodeURIComponent(name)}`,
       );
       const code = (await wayBack(ok)).searchParams.get("code") as string;
       // Redeemed: the name is now a connection instance's.
@@ -847,7 +1028,7 @@ describe("the answer", () => {
       const again = await post(
         q,
         "s-user",
-        `form_token=${encodeURIComponent(second.token)}&decision=allow&scope=saveslot.read&name=${encodeURIComponent(name)}`,
+        `form_token=${encodeURIComponent(second.token)}&decision=allow&range=all&scope=saveslot.read&name=${encodeURIComponent(name)}`,
       );
       expect(again.status).toBe(200);
       const page = await shown(again);

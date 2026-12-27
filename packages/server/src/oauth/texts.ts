@@ -43,7 +43,17 @@ export interface OAuthTexts {
   readonly nameLabel: string;
   readonly scopesLabel: string;
   readonly scope: Readonly<Record<Scope, string>>;
+  /** The slot range (05-surfaces §15 «Choosing the slot range»). */
+  readonly rangeLabel: string;
   readonly allSlots: string;
+  readonly chosenSlots: string;
+  /** Of a range chosen: what is not in it. */
+  readonly laterNot: string;
+  /** Of a range chosen, when creating slots is offered. */
+  readonly noCreate: string;
+  /** Why some slots are ticked already. */
+  readonly follows: string;
+  readonly slotsGone: (n: number) => string;
   readonly allow: string;
   readonly allowCli: string;
   /** What the main button says once pressed, while the answer is on its way. */
@@ -68,6 +78,11 @@ export interface OAuthTexts {
     readonly form: string;
     /** On the page shown again for a form that expired or was already sent. */
     readonly formAgain: string;
+    /** As `formAgain`, where what was filled in is back to its defaults. */
+    readonly formDefaults: string;
+    readonly range: string;
+    readonly noSlot: string;
+    readonly slotGone: string;
     readonly user: string;
     readonly tenant: string;
     readonly name: string;
@@ -128,7 +143,13 @@ const EN: OAuthTexts = {
     "saveslot.delete": "Delete records",
     "saveslot.artifact": "Create, edit and delete boards and reports",
   },
-  allSlots: "All slots, including future ones",
+  rangeLabel: "Slot range",
+  allSlots: "All slots, including ones created later",
+  chosenSlots: "Only the slots chosen",
+  laterNot: "Slots created later are not included.",
+  noCreate: "With only some slots, the app can't create new ones.",
+  follows: "Filled in from the connection this app has now.",
+  slotsGone: (n) => (n === 1 ? "1 of its slots is gone." : `${n} of its slots are gone.`),
   allow: "Allow access",
   allowCli: "Sign in",
   allowing: "Authorizing…",
@@ -152,6 +173,10 @@ const EN: OAuthTexts = {
       "This sign-in link for the web viewer isn't complete. Open the viewer again and sign in from there.",
     form: "This form expired or was already sent. Start again from the app.",
     formAgain: "This page expired. Confirm again.",
+    formDefaults: "This page expired and is back to its defaults. Check it, then confirm again.",
+    range: "Choose which slots the app can use.",
+    noSlot: "Tick at least one slot, or choose all.",
+    slotGone: "A slot you chose is gone. Check the slots, then try again.",
     user: "This account can't authorize access.",
     tenant: "This account has no SaveSlot data yet.",
     name: "Use a name of 1 to 100 characters, without line breaks.",
@@ -209,7 +234,13 @@ const ZH: OAuthTexts = {
     "saveslot.delete": "删除记录",
     "saveslot.artifact": "创建、编辑和删除看板与报告",
   },
+  rangeLabel: "数据空间范围",
   allSlots: "全部数据空间，含以后新建的",
+  chosenSlots: "只有选中的数据空间",
+  laterNot: "以后新建的不在内。",
+  noCreate: "只给一部分时，应用不能新建数据空间。",
+  follows: "已照这个应用现在的连接选好。",
+  slotsGone: (n) => `其中 ${n} 个已经不在了。`,
   allow: "允许访问",
   allowCli: "登录",
   allowing: "正在授权…",
@@ -230,6 +261,10 @@ const ZH: OAuthTexts = {
     webRequest: "登录链接不完整，请从网页查看器重新登录。",
     form: "表单已过期或已提交，请回到应用重新开始。",
     formAgain: "页面已过期，请再确认一次。",
+    formDefaults: "页面已过期，各项已回到默认。请核对后再确认。",
+    range: "请选择应用能用哪些数据空间。",
+    noSlot: "请至少勾选一个数据空间，或选择全部。",
+    slotGone: "选中的数据空间有的已经不在了。请核对后再试。",
     user: "这个账户不能授权访问。",
     tenant: "这个账户还没有 SaveSlot 数据。",
     name: "名字需 1 到 100 个字符，不能换行。",

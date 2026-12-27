@@ -259,12 +259,13 @@ describe("the OAuth tables upgraded from format 4", () => {
   it(
     "makes confirmations, empty, and changes nothing else",
     async () => {
-      // As format 4 left them: no confirmations, and neither the login instant nor the operations
-      // waiting for confirmation (format 6's).
+      // As format 4 left them: no confirmations, and none of format 6's: the login instant, a
+      // code's slot range, the operations waiting for confirmation.
       await db.write((tx) =>
         tx.exec(`DROP TABLE confirmations;
           DROP TABLE pending_operations;
           ALTER TABLE oauth_grants DROP COLUMN auth_time;
+          ALTER TABLE oauth_codes DROP COLUMN slot_range;
           UPDATE control_meta SET value = '4' WHERE key = 'oauth_format';
           INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ('f-1', 'l-1 q', '${later(60)}');`),
       );

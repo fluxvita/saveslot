@@ -27,6 +27,7 @@ import {
   type OAuthDeps,
   redeemCode,
   resolveClient,
+  slotChoices,
   TokenError,
 } from "./oauth-server.ts";
 import {
@@ -182,6 +183,8 @@ function code(o: Partial<Omit<CodeInput, "name">> & { readonly name?: string | n
     login: LOGIN,
     tenant: TENANT,
     scopes: ["saveslot.read", "saveslot.write"],
+    // As the page: a connection's is always given, the CLI's sign-in has none.
+    range: name === null ? undefined : "all",
     now: NOW,
     ...rest,
     ...(name === null ? {} : { name: name ?? freshName() }),
@@ -947,6 +950,141 @@ describe("redeeming a code", () => {
         tx.query<{ principal: string | null }>("SELECT principal FROM oauth_grants"),
       );
       expect(grants.rows).toEqual([{ principal: null }]);
+    },
+    T,
+  );
+});
+
+describe("the slot range a code records (05-surfaces «Choosing the slot range»)", () => {
+  const A = `sl_${"A".repeat(16)}` as const;
+  const B = `sl_${"B".repeat(16)}` as const;
+  beforeEach(async () => {
+    await tenant.write((tx) =>
+      tx.exec(`DELETE FROM slots;
+        INSERT INTO slots (id, name, timezone) VALUES ('${A}', 'health', 'UTC'), ('${B}', 'home', 'UTC')`),
+    );
+  });
+  const slotsOf = async (name: string) =>
+    (
+      await tenant.read((tx) =>
+        tx.query<{ slots: string | null }>("SELECT slots FROM principals WHERE name = $1", [name]),
+      )
+    ).rows.map((r) => (r.slots === null ? "all" : JSON.parse(r.slots)));
+  /** Refused, with nothing left: no connection, no credential, and no grant that is not void. */
+  const nothing = async (name: string, redemption: Promise<unknown>) => {
+    expect(await refused(redemption)).toBe("invalid_grant");
+    expect(await slotsOf(name)).toEqual([]);
+    const left = await control.read((tx) =>
+      tx.query("SELECT id FROM oauth_grants WHERE voided_at IS NULL"),
+    );
+    expect(left.rows).toEqual([]);
+    expect((await control.read((tx) => tx.query("SELECT 1 FROM credentials"))).rows).toEqual([]);
+  };
+
+  it(
+    "all, or the slots chosen, also when one was renamed meanwhile",
+    async () => {
+      const [all, some] = [freshName(), freshName()];
+      await redeemCode(deps(), form(await code({ name: all, range: "all" })), NOW);
+      const c = await code({ name: some, range: [A] });
+      await tenant.write((tx) => tx.exec(`UPDATE slots SET name = 'body' WHERE id = '${A}'`));
+      await redeemCode(deps(), form(c), NOW);
+      expect(await slotsOf(all)).toEqual(["all"]);
+      expect(await slotsOf(some)).toEqual([[A]]);
+    },
+    T,
+  );
+
+  it.each([
+    ["removed", `DELETE FROM slots WHERE id = '${B}'`],
+    ["waiting to be deleted", `UPDATE slots SET frozen_by = 'pi_x' WHERE id = '${B}'`],
+  ])(
+    "a slot chosen %s before the redemption: refused, not issued for the rest",
+    async (_, sql) => {
+      const name = freshName();
+      const c = await code({ name, range: [A, B] });
+      await tenant.write((tx) => tx.exec(sql));
+      await nothing(name, redeemCode(deps(), form(c), NOW));
+    },
+    T,
+  );
+
+  it(
+    "a slot chosen removed once the credential is written: refused as well, the token of no use",
+    async () => {
+      const name = freshName();
+      const c = await code({ name, range: [A, B] });
+      const first = redeemCode(deps(), form(c), NOW, {
+        afterCredential: () =>
+          tenant.write(async (tx) => {
+            await tx.exec(`DELETE FROM slots WHERE id = '${B}'`);
+          }),
+      });
+      await nothing(name, first);
+    },
+    T,
+  );
+
+  it.each([
+    ["none, as a code from before the upgrade", "NULL"],
+    ["an empty list", "'[]'"],
+    ["not JSON", "'all'"],
+    ["not slot IDs", `'["health"]'`],
+    ["another value", "'{}'"],
+  ])(
+    "%s: refused for a connection, never taken as all",
+    async (_, value) => {
+      const name = freshName();
+      const c = await code({ name });
+      await control.write((tx) => tx.exec(`UPDATE oauth_codes SET slot_range = ${value}`));
+      await nothing(name, redeemCode(deps(), form(c), NOW));
+      // Used up all the same.
+      expect((await control.read((tx) => tx.query("SELECT 1 FROM oauth_codes"))).rows).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a CLI sign-in's code with a range: refused",
+    async () => {
+      const redirectUri = "http://127.0.0.1:5123/callback";
+      const c = await code({ client: CLI_CLIENT, redirectUri, name: null, range: "all" });
+      const f = form(c, { client_id: "saveslot-cli", redirect_uri: redirectUri });
+      expect(await refused(redeemCode(deps(), f, NOW))).toBe("invalid_grant");
+    },
+    T,
+  );
+
+  it(
+    "what the page fills in: the range now of the connection the client registered last, of those in use",
+    async () => {
+      const limited = async () => (await slotChoices(tenant, ID)).limited;
+      const set = (name: string, sql: string) =>
+        tenant.write((tx) => tx.exec(`UPDATE principals SET ${sql} WHERE name = '${name}'`));
+      await tenant.write((tx) =>
+        tx.exec("UPDATE principals SET state = 'revoked' WHERE kind = 'connection'"),
+      );
+      expect(await limited()).toBeUndefined();
+      const names = [freshName(), freshName()];
+      for (const [i, range] of ([[A], [A, B]] as const).entries()) {
+        await redeemCode(deps(), form(await code({ name: names[i] as string, range })), NOW);
+      }
+      expect(await limited()).toEqual({ slots: [A, B], gone: 0 });
+      // Of another client: not looked at.
+      expect((await slotChoices(tenant, "https://other.example/c.json")).limited).toBeUndefined();
+      await tenant.write((tx) => tx.exec(`UPDATE slots SET frozen_by = 'pi_x' WHERE id = '${B}'`));
+      expect(await slotChoices(tenant, ID)).toEqual({
+        slots: [{ id: A, name: "health" }],
+        limited: { slots: [A], gone: 1 },
+      });
+      // Widened since: all, although an older one is still narrow.
+      await set(names[1] as string, "slots = NULL");
+      expect(await limited()).toBeUndefined();
+      // Not in use: the one before it counts.
+      await set(names[1] as string, "state = 'revoked'");
+      expect(await limited()).toEqual({ slots: [A], gone: 0 });
+      await set(names[0] as string, "state = 'disabled'");
+      expect(await limited()).toBeUndefined();
     },
     T,
   );
@@ -1737,14 +1875,14 @@ describe("the OAuth tables upgraded from format 3", () => {
         await initControlPlane(db);
         await initOAuthTables(db);
         // As format 3 left them: no source columns, indexes or constraint, no
-        // confirmations (format 5's) and no login instant (format 6's).
+        // confirmations (format 5's), no login instant and no slot range (format 6's).
         await db.write((tx) =>
           tx.exec(`DROP TABLE confirmations;
             ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
             DROP INDEX oauth_grants_login; DROP INDEX oauth_grants_login_sid;
             DROP TABLE pending_operations;
             ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid, DROP COLUMN auth_time;
-            ALTER TABLE oauth_codes DROP COLUMN login_sid;
+            ALTER TABLE oauth_codes DROP COLUMN login_sid, DROP COLUMN slot_range;
             ALTER TABLE oauth_device_codes DROP COLUMN login_sid;
             UPDATE control_meta SET value = '3' WHERE key = 'oauth_format';
             INSERT INTO tenants (id, owner, cell, database, state)
