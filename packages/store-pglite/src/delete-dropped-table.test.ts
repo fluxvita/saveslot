@@ -20,6 +20,7 @@ import {
   pending,
   policySet,
   previewDeletion,
+  readBufferOf,
   readEvents,
   readTail,
   resolve,
@@ -30,6 +31,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asOfInTx, historyTarget } from "../../kernel/src/read/history.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -689,3 +691,184 @@ describe.each(KINDS)("a tenant put back from a backup, a table of kind %s droppe
     T,
   );
 });
+
+describe.each(["executed", "cancelled"] as const)(
+  "read as of before the drop, the deletion %s",
+  (how) => {
+    const VISIBILITY = { kind: "all" } as const;
+    /**
+     * Reads a row as of now, now and later: `history` does not take a dropped table by its name yet,
+     * so its target is found while the table is there, and the reading itself is `history`'s own.
+     */
+    const reader = async (on: Op) => {
+      const params = { mode: "as_of", ...on };
+      const target = await s.store.read((tx) => historyTarget(tx, params as never, VISIBILITY));
+      const at = (await s.store.read((tx) => readTail(tx)))?.seq as number;
+      return async () => {
+        const input = {
+          actor: USER,
+          task: null,
+          now: now(),
+          visibility: VISIBILITY,
+          params,
+          read: `rd_${"1".repeat(26)}`,
+          reads: readBufferOf(s.store),
+        };
+        const r = await s.store.read((tx) =>
+          asOfInTx(tx, input as never, { ...params, as_of: at } as never, target),
+        );
+        return r.result.rows.map((x: Any) => ({
+          ...(x.valid_from === undefined ? {} : { from: x.valid_from }),
+          ...x.values,
+        }));
+      };
+    };
+
+    it(
+      "a revoke that awaited its referrers' confirmation: the row is there, not revoked",
+      async () => {
+        await draft([RUNS, MEALS, DISHES]);
+        const a = await w("we said rowword", [
+          { table: "meals", intent: "insert", set: { name: "lunch", note: "plain" } },
+        ]);
+        const on = { table: "meals", row: a.ops[0].target.row };
+        await w("we said referrerword", [
+          { table: "dishes", intent: "insert", set: { dish: "soup", meal: on.row } },
+        ]);
+        const r = await w("we said revokeword", [{ ...on, intent: "revoke", ver: a.ops[0].ver }]);
+        expect(r.pending[0].reason).toBe("referenced_row");
+        const read = await reader(on);
+        expect(await read()).toEqual([{ name: "lunch", note: "plain" }]);
+        await draft([RUNS], ["meals", "dishes"]);
+        const d = await confirm(await preview("referrerword"));
+        expect(await read()).toEqual([{ name: "lunch", note: "plain" }]);
+        await end(how, d.deletion.id);
+        expect(await read()).toEqual([{ name: "lunch", note: "plain" }]);
+      },
+      T,
+    );
+
+    it(
+      "a write that awaited confirmation: its value is not given as in effect",
+      async () => {
+        await draft([RUNS, notes("state")]);
+        const low = await w("we said lowword", [added("state", "marmalade", "2026-01-04")]);
+        const mid = await w("we said midword", [changed("state", low, "honey", "2026-03-08")]);
+        await w("we said newword", [
+          {
+            ...changed("state", low, "treacle", "2026-02-10"),
+            ver: mid.ops[0].ver,
+            valid_to: "2026-05-20",
+          },
+        ]);
+        expect(await items()).toHaveLength(1);
+        const read = await reader({ table: "notes", entity: low.ops[0].target.entity });
+        const before = await read();
+        expect(before.map((x: Any) => x.body)).toEqual(["marmalade", "honey"]);
+        await draft([RUNS], ["notes"]);
+        const d = await confirm(await preview("midword"));
+        const given = async () => {
+          const got = JSON.stringify(await read());
+          return ["marmalade", "honey", "treacle"].filter((x) => got.includes(x));
+        };
+        expect(await given()).toEqual(["marmalade"]);
+        await end(how, d.deletion.id);
+        // Carried out, the row's history is removed over a stretch of record time, whole, as on a table
+        // still there (03-deletion «The version table when a deletion is executed»).
+        expect(await given()).toEqual(how === "executed" ? [] : ["marmalade", "honey"]);
+        if (how === "cancelled") expect(await read()).toEqual(before);
+      },
+      T,
+    );
+  },
+);
+
+describe.each(KINDS)("two people, a table of kind %s dropped", (kind) => {
+  describe.each(["executed", "cancelled"] as const)("the deletion %s", (how) => {
+    it(
+      "one's words deleted, the row changed by the other: the other's stay",
+      async () => {
+        await draft([RUNS, notes(kind)]);
+        const a = await w("we said annword", [added(kind, "marmalade")], A);
+        await w("we said benword", [changed(kind, a, "honey")], B);
+        await draft([RUNS], ["notes"]);
+        const d = await confirm(await preview("annword"));
+        await same();
+        await end(how, d.deletion.id);
+        if (how === "executed")
+          expect(
+            await holding(["marmalade", "annword", ...(kind === "none" ? [] : [DAY])]),
+          ).toEqual([]);
+        // An event's day was the first one's to give: without it the row is gone, and the other's
+        // words are in the log only.
+        const gone = kind === "event" && how === "executed";
+        expect((await holding(["honey"])).length > 1).toBe(!gone);
+        expect(await holding(["benword"])).not.toEqual([]);
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "a row the other wrote on one's words goes with them, the other's own row stays",
+      async () => {
+        await draft([RUNS, notes(kind)]);
+        await w("we said annword", [added(kind, "marmalade")], A);
+        const cited = await w("", [added(kind, "syrup")], B, [
+          { kind: "source_ref", id: await source("annword") },
+        ]);
+        await w("we said benword", [added(kind, "honey", "2026-05-06")], B);
+        await draft([RUNS], ["notes"]);
+        const p = await preview("annword");
+        expect(p.preview.rows).toHaveLength(2);
+        const t = cited.ops[0].target;
+        expect(p.preview.rows.map((x: Any) => x.target.entity ?? x.target.row)).toContain(
+          t.entity ?? t.row,
+        );
+        const d = await confirm(p);
+        await same();
+        await end(how, d.deletion.id);
+        if (how === "executed")
+          expect(
+            await holding(["marmalade", "syrup", "annword", ...(kind === "none" ? [] : [DAY])]),
+          ).toEqual([]);
+        expect((await holding(["honey"])).length).toBeGreaterThan(1);
+        await same();
+      },
+      T,
+    );
+  });
+});
+
+it.each(["schema_const", "schema_switch", "premise"])(
+  "what no table takes yet, a dropped one does not either: %s",
+  async (kind) => {
+    await draft([RUNS, notes("none")]);
+    const a = await w("we said secretword", [added("none", "marmalade")]);
+    if (kind === "premise")
+      await w("we said planword", [
+        {
+          table: "runs",
+          intent: "insert",
+          set: { route: "lane" },
+          premises: [{ table: "notes", row: a.ops[0].target.row, ver: a.ops[0].ver }],
+        },
+      ]);
+    if (kind === "schema_const")
+      await draft([
+        RUNS,
+        base("notes", [
+          text("body"),
+          text("extra"),
+          text("z", { required: true, backfill: { const: "z" } }),
+        ]),
+      ]);
+    if (kind === "schema_switch")
+      await draft([RUNS, { ...base("notes", [text("body")]), drop_fields: ["extra"] }]);
+    const refused = { detail: { reason: "not_implemented", kind } };
+    await expect(preview("secretword")).rejects.toMatchObject(refused);
+    await draft([RUNS], ["notes"]);
+    await expect(preview("secretword")).rejects.toMatchObject(refused);
+  },
+  T,
+);
