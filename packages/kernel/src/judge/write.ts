@@ -589,40 +589,73 @@ function changersOf(
  * The part taking effect that falls where the entity has no value must carry every required
  * field (05-time «Intervals without a value»): the check runs after the conflict judgement and only on the part about
  * to take effect, so a field the write gives that is a candidate or awaiting gives nothing there.
+ * Day by day: a field given on other days only gives nothing there either. Otherwise
+ * `validation_failed`, with each missing field and where (`gaps`). Also of the values a decision
+ * puts into effect (a candidate taken, a write confirmed).
  */
-function checkGaps(state: RowState, applied: readonly Draft[], curAt: Limit): void {
-  const taking = [
-    ...new Set(applied.flatMap((d) => (d.target === "existence" ? [] : [d.target as FieldId]))),
-  ];
-  checkGapsOf(state, taking, applied, curAt);
-}
-
-/**
- * The parts taking effect that fall where the entity has no value must give every required field
- * (05-time «Intervals without a value»): `validation_failed` otherwise, with each missing field and where (`gaps`).
- */
-export function checkGapsOf(
+export function checkGaps(
   state: RowState,
-  given: readonly FieldId[],
-  applied: readonly Draft[],
+  applied: readonly Pick<Draft, "target" | "valid">[],
   curAt: Limit,
 ): void {
-  const missing = state.table.required.filter((f) => !given.includes(f));
-  if (missing.length === 0) return;
   const gap = canonical(
     applied.flatMap((d) => state.piecesIn(d.valid).filter((s) => !state.hasValue(s, curAt))),
   );
   if (isNothing(gap)) return;
-  const gaps: GapEntry[] = missing.map((field) => ({ field, valid: gap }));
+  const gaps = state.table.required.flatMap((field): GapEntry[] => {
+    const valid = missingOf(field, applied, gap);
+    return isNothing(valid) ? [] : [{ field, valid }];
+  });
+  if (gaps.length === 0) return;
   throw new JudgeError("validation_failed", "the write falls where the entity has no value", {
     gaps,
   });
+}
+
+/** Where in `gap` none of `applied` gives `field`. */
+export function missingOf(
+  field: FieldId,
+  applied: readonly Pick<Draft, "target" | "valid">[],
+  gap: IntervalSet,
+): IntervalSet {
+  return minus(gap, canonical(applied.flatMap((d) => (d.target === field ? d.valid : []))));
 }
 
 /** A required field without a value over `valid` (`validation_failed`, `required_in_gap`). */
 export interface GapEntry {
   readonly field: FieldId;
   readonly valid: IntervalSet;
+  /** The revoke that left it so, where the gaps are told apart by it (`gapsByRevoke`). */
+  readonly revokedBy?: OpNumber;
+}
+
+/**
+ * The gaps, each cut by the revoke in effect that left the stretch without a value, if one did
+ * and `named` has it.
+ */
+export function gapsByRevoke(
+  state: RowState,
+  gaps: readonly GapEntry[],
+  curAt: Limit,
+  named: (op: OpNumber) => boolean = () => true,
+): GapEntry[] {
+  return gaps.flatMap(({ field, valid }) => {
+    const by = new Map<OpNumber | undefined, Interval[]>();
+    for (const s of state.piecesIn(valid)) {
+      const revokes = state.table.required.flatMap((r) => {
+        const st = state.fieldState(r, s, curAt);
+        return st.kind === "hole" && st.by.content.kind === "revoke" ? [st.by.op] : [];
+      });
+      const last = revokes.length > 0 ? (Math.max(...revokes) as OpNumber) : undefined;
+      const op = last !== undefined && named(last) ? last : undefined;
+      by.set(op, [...(by.get(op) ?? []), s]);
+    }
+    return [...by].map(([op, parts]) => ({
+      field,
+      valid: canonical(parts),
+      ...(op !== undefined ? { revokedBy: op } : {}),
+    }));
+  });
 }
 
 /**

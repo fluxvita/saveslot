@@ -3353,21 +3353,21 @@ describe("a take on existence, a take in a replay, and what covers a take", () =
 
   it("a group [f2, f3] where only f3 met a revoke: the whole unit is in the item on existence", () => {
     const grouped: TableSchema = { kind: "state", required: ["f2"], groups: [["f2", "f3"]] };
-    const ev = evaluateLog(grouped, [...mixed, take(50, [41], "existence", 41)]).final;
-    expect(items(ev, 51).map((x) => x.split(" ")[0])).toEqual(["f2/0", "f3/0"]);
+    // f2 runs to #13's start at 11-20 only: inside #31's hole [11-25, 11-28) the required f2 is not
+    // taken, so the take is refused (05-time «Intervals without a value»).
+    expect(
+      evaluateLog(grouped, [...mixed, take(50, [41], "existence", 41)]).steps.at(-1),
+    ).toMatchObject({ refused: true, rejected: "required_in_gap" });
+    // Written on to the end, both fields are taken.
+    const open = w(40, { f2: ["5", "S5"], f3: ["b", "S5"] }, g("11-10", "open"), { seen: 12 });
+    const log = [...mixed.slice(0, -1), open, take(50, [41], "existence", 41)];
+    const ev = evaluateLog(grouped, log).final;
     expect(items(ev, 51)).toEqual([
-      'f2/0 applied [11-10, 11-20) "5" carried #41/f2/0',
+      'f2/0 applied [11-10, inf) "5" carried #41/f2/0',
       'f3/0 applied [11-10, inf) "b" carried #41/f3/0',
     ]);
-    // f2 runs to #13's start at 11-20; inside #31's hole [11-25, 11-28) the required f2 has no
-    // value, so the stretch stays without a value though f3 is taken there.
-    expect(tl(ev)).toEqual([
-      '[10-01, 11-10) "1"',
-      '[11-10, 11-20) "5"',
-      '[11-20, 11-25) "7"',
-      '[11-28, inf) "7"',
-    ]);
-    expect(tl(ev, "f3")).toEqual(['[10-01, 11-10) "a"', '[11-10, 11-25) "b"', '[11-28, inf) "b"']);
+    expect(tl(ev)).toEqual(['[10-01, 11-10) "1"', '[11-10, inf) "5"']);
+    expect(tl(ev, "f3")).toEqual(['[10-01, 11-10) "a"', '[11-10, inf) "b"']);
   });
   it("existence item: the taken write deleted, a same-valued candidate takes over (state table)", () => {
     const log: LogEntry[] = [

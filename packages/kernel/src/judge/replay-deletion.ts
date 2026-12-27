@@ -50,12 +50,14 @@ import { JudgeError } from "./errors.ts";
 import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
 import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
 import {
+  type ConfirmInput,
   type ConfirmRecord,
   contributionKey,
   type ExternalChange,
   type FieldInput,
   type ItemRef,
   type OpRecord,
+  type RejectInput,
   type RejectRecord,
   type Restatement,
   type RevertRecord,
@@ -197,7 +199,8 @@ function decide(state: RowState, r: ConfirmRecord | RejectRecord) {
     ruleset: r.ruleset,
     ...(r.policy !== undefined ? { policy: r.policy } : {}),
     target: r.target,
-  });
+    ...(r.kind === "confirm" ? { recorded: true as const } : {}),
+  } as ConfirmInput | RejectInput);
 }
 
 /**

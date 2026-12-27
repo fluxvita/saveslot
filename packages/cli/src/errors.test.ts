@@ -463,12 +463,14 @@ describe("an error's text (06 §6.3)", () => {
         gap({ valid_from: null, valid_to: "2026-11-05", valid_to_inclusive: "2026-11-04" }),
         gap({ valid_from: null, valid_to: null }),
         gap({ valid_from: "2026-11-05T09:00:00Z", valid_to: null }),
+        { ...gap({ valid_from: null, valid_to: null }), revoked_by: 40 },
       ],
     });
     expect(text(e).split("\n").slice(1)).toEqual([
       "  required_in_gap  at op 1, table 「plan.budgets」, field 「amount」, valid through 「2026-11-04」 (inclusive)",
       "  required_in_gap  at op 1, table 「plan.budgets」, field 「amount」, valid all time",
       "  required_in_gap  at op 1, table 「plan.budgets」, field 「amount」, valid from 「2026-11-05T09:00:00Z」",
+      "  required_in_gap  at op 1, table 「plan.budgets」, field 「amount」, valid all time, revoked by 40",
     ]);
   });
 

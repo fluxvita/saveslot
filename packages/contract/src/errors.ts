@@ -235,6 +235,13 @@ export interface ErrorDetails {
   /** How many code points of it the surface shows. */
   shown?: number;
 
+  // validation_failed (`write`), of a decision on a pending item
+  /**
+   * The decision whose field values fall where the entity has no value without the required fields
+   * (`required_in_gap`); nothing was written, the item stays open.
+   */
+  decision?: "take_candidate" | "confirm";
+
   // insufficient_scope
   /** `user_session`: only the user's own session; `all_slots`: a credential whose range is every
    * slot (creating a slot). */

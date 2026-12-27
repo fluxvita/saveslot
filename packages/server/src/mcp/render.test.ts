@@ -1920,6 +1920,51 @@ describe("what 05 §6 asks for", () => {
     );
   });
 
+  it("a decision that leaves a required field out where there is no value: the ways on", () => {
+    const refused = (decision: string, revoked_by?: number) =>
+      renderError({
+        code: "validation_failed",
+        reason: "write",
+        decision,
+        details: [
+          {
+            table: "home.pets",
+            field: "name",
+            code: "required_in_gap",
+            valid: {
+              valid_from: "2026-11-01",
+              valid_to: "2026-11-05",
+              valid_to_inclusive: "2026-11-04",
+            },
+            ...(revoked_by !== undefined ? { revoked_by } : {}),
+          },
+        ],
+      });
+    const taken = refused("take_candidate", 40);
+    expect(taken).toContain(
+      "home.pets name: required_in_gap, 2026-11-01 to 2026-11-04 (inclusive)",
+    );
+    expect(taken).toContain(
+      "Nothing was written, and the item is still open. Undo the revoke that left it without a value (record_undo, undo: 40) and decide again, keep the value in effect (keep_effective), or write it anew with the fields named.",
+    );
+    expect(taken).not.toContain("send the request again");
+    // No revoke left it so: nothing to undo. A write awaiting confirmation is rejected instead.
+    const confirmed = refused("confirm");
+    expect(confirmed).toContain(
+      "Nothing was written, and the item is still open: keep the value in effect (reject), or write it anew with the fields named.",
+    );
+    expect(confirmed).not.toContain("record_undo");
+    // One stretch no undo opens: undoing the other's revoke would not let the decision through.
+    const stretch = { table: "home.pets", field: "name", code: "required_in_gap" };
+    const partly = renderError({
+      code: "validation_failed",
+      reason: "write",
+      decision: "confirm",
+      details: [{ ...stretch, revoked_by: 40 }, stretch],
+    });
+    expect(partly).not.toContain("record_undo");
+  });
+
   it("an error whose code is a name of an object's prototype still has its text", () => {
     for (const c of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
       const x = renderError({ code: c, reason: c, details: [{ code: c }], narrow_by: [c] });

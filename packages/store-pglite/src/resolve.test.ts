@@ -1113,6 +1113,7 @@ describe("a decision's write without a required field where the entity has no va
       ).toEqual({
         refused: "validation_failed",
         reason: "write",
+        decision: "take_candidate",
         details: [
           {
             table: "ledger.entities",
@@ -1157,7 +1158,7 @@ describe("a decision's write without a required field where the entity has no va
         valid_from: "2026-11-01",
         valid_to: "2026-11-03",
       });
-      await put({
+      const r2 = await put({
         entity,
         intent: "revoke",
         ver: verAt(r1),
@@ -1166,22 +1167,92 @@ describe("a decision's write without a required field where the entity has no va
       });
       const d = (await detailOf(item)) as { item_ver: string; target: { unit: string[] } };
       expect(d.target.unit).toEqual(["c"]);
-      const gap = (from: string, to: string, last: string) => ({
+      const gap = (from: string, to: string, last: string, by: number) => ({
         table: "ledger.entities",
         field: "b",
         code: "required_in_gap",
         valid: { valid_from: from, valid_to: to, valid_to_inclusive: last },
+        revoked_by: by,
       });
       expect(await resolve({ id: item, decision: "take_candidate", item_ver: d.item_ver })).toEqual(
         {
           refused: "validation_failed",
           reason: "write",
+          decision: "take_candidate",
           details: [
-            gap("2026-11-01", "2026-11-03", "2026-11-02"),
-            gap("2026-11-05", "2026-11-06", "2026-11-05"),
+            gap("2026-11-01", "2026-11-03", "2026-11-02", r1.seq),
+            gap("2026-11-05", "2026-11-06", "2026-11-05", r2.seq),
           ],
         },
       );
+    },
+    T,
+  );
+
+  it(
+    "confirming a write over days revoked since: refused, open still; the revoke undone, confirmed",
+    async () => {
+      const put = (o: Record<string, unknown>, actor = USER) =>
+        send({ sv: 1, ops: [{ table: "entities", ...o }] }, { actor });
+      const e = await put({ intent: "insert", valid_from: "2026-10-01", set: { b: "1", c: "m" } });
+      const entity = e.ops[0]?.target.entity as string;
+      const x = await put({
+        entity,
+        intent: "update",
+        ver: verAt(e),
+        valid_from: "2026-10-15",
+        valid_to: "open",
+        set: { c: "n" },
+      });
+      // Over the change of 10-15: awaits confirmation.
+      const w = await put({
+        entity,
+        intent: "update",
+        ver: verAt(x),
+        valid_from: "2026-10-05",
+        valid_to: "open",
+        set: { c: "z" },
+      });
+      const item = w.pending?.[0]?.id as string;
+      expect(w.pending?.[0]?.type).toBe("awaiting_confirmation");
+      // By another principal, who had not read the item: it is refreshed, not superseded.
+      const r = await put(
+        {
+          entity,
+          intent: "revoke",
+          ver: verAt(x),
+          valid_from: "2026-10-20",
+          valid_to: "2026-10-25",
+        },
+        OTHER,
+      );
+      expect((await itemRow(item))?.state).toBe("open");
+      const verNow = async () => ((await detailOf(item)) as { item_ver: string }).item_ver;
+      expect(await resolve({ id: item, decision: "confirm", item_ver: await verNow() })).toEqual({
+        refused: "validation_failed",
+        reason: "write",
+        decision: "confirm",
+        details: [
+          {
+            table: "ledger.entities",
+            field: "b",
+            code: "required_in_gap",
+            valid: {
+              valid_from: "2026-10-20",
+              valid_to: "2026-10-25",
+              valid_to_inclusive: "2026-10-24",
+            },
+            revoked_by: r.seq,
+          },
+        ],
+      });
+      expect((await itemRow(item))?.state).toBe("open");
+      const u = await put({ entity, revert: { undo: r.seq } }, OTHER);
+      expect(u).not.toHaveProperty("refused");
+      expect((await itemRow(item))?.state).toBe("open");
+      expect(
+        await resolve({ id: item, decision: "confirm", item_ver: await verNow() }),
+      ).toMatchObject({ type: "awaiting_confirmation", decision: "confirm" });
     },
     T,
   );

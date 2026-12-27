@@ -15,7 +15,7 @@
 // effect on a revoked row, a take_previous or take_candidate whose candidate leaves no item, operations after
 // a deletion event.
 
-import type { FieldId } from "@fluxvita/saveslot-contract-core";
+import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";
 import { evaluateLog, type LogEntry, type Op, timeline } from "@fluxvita/saveslot-reference";
 import { EVENT, Hits, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
@@ -2263,6 +2263,66 @@ describe("state table, people's confirmations and rejections", () => {
     );
     hits.check();
     console.log("decisions", JSON.stringify(seen));
+  });
+
+  it("a confirmed write whose days lose the required field with the deletion: executed as recorded", () => {
+    // #40 gives f3 alone over #30's change, so it awaits, and is confirmed where the required f2
+    // has a value; deleting S10 takes f2 away under its first days. Hits: that deletion (28% of
+    // the samples).
+    const hits = new Hits(0.1);
+    const at = (d: number) => ({
+      mode: "given" as const,
+      value: `2026-10-${String(d).padStart(2, "0")}` as BizPoint,
+    });
+    const open = { mode: "open" as const };
+    const value = fc.constantFrom("1", "2", "3");
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.integer({ min: 1, max: 28 }), { minLength: 4, maxLength: 4 }),
+        fc.tuple(value, value, value, value),
+        fc.subarray(["S10", "S20", "S30", "S40"], { minLength: 1, maxLength: 2 }),
+        fc.boolean(),
+        hits.track((days, [a, b, c, d], deleted, apart) => {
+          const [start, from, second, change] = days.sort((x, y) => x - y) as [
+            number,
+            number,
+            number,
+            number,
+          ];
+          const w = (
+            op: number,
+            seen: number,
+            valid: unknown,
+            fields: Record<string, string>,
+            ack = true,
+          ) =>
+            ({
+              kind: "write",
+              op,
+              event: op + 1,
+              seen,
+              valid,
+              fields: Object.fromEntries(
+                Object.entries(fields).map(([f, v]) => [f, { value: v, sources: [`S${op}`] }]),
+              ),
+              // The interval's sources apart from the values', or all the evidence of the write.
+              ...(apart ? { validSources: [`V${op}`] } : {}),
+              ...(ack ? { acknowledge: ["overwrite"] } : {}),
+            }) as unknown as Op;
+          const ops = [
+            w(10, 0, { from: at(start), to: at(second) }, { f2: a, f3: "a" }),
+            w(20, 10, { from: at(second), to: open }, { f2: b, f3: "a" }),
+            w(30, 20, { from: at(change), to: open }, { f3: c === "1" ? "x" : "y" }),
+            w(40, 30, { from: at(from), to: open }, { f3: `z${d}` }, false),
+          ];
+          const confirmed = { after: 3, pick: 0, kind: "confirm", flag: 0, focus: false } as const;
+          const r = compare(STATE, true, ops, [confirmed], deleted);
+          if (r.decided && deleted.includes("S10") && !deleted.includes("S40")) hits.hit();
+        }),
+      ),
+      REPLAY,
+    );
+    hits.check();
   });
 });
 

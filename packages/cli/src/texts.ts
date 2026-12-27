@@ -649,6 +649,8 @@ export const TEXTS = {
   ),
   detail: s("  at"),
   detailValid: s("valid"),
+  /** The revoke that left the stretch without a value (04-contract-types §9 `revoked_by`). */
+  detailRevokedBy: s("revoked by"),
   /** The bound a count passed (04-contract-types §9 ValidationDetail `max`, `min`). */
   detailMax: s("at most"),
   detailMin: s("at least"),

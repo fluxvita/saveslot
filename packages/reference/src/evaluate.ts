@@ -339,7 +339,7 @@ class Replay {
   readonly decidedItems = new Map<OpNumber, Set<string>>();
   /** Candidate fields judged in this replay: whether the conflict met a revoke (see `Recorded`). */
   readonly metRevoke = new Map<string, boolean>();
-  /** Resolutions rejected: a take_candidate of a modification with a required field nowhere. */
+  /** Decisions rejected: a take_candidate or confirm without a required field where there is no value. */
   readonly rejections: { op: OpNumber; reason: RejectionReason }[] = [];
   readonly noops = new Set<string>();
   readonly fieldIds: FieldId[];
@@ -1009,8 +1009,9 @@ class Replay {
       );
       const lFields = lItems.filter((x) => x.target !== "existence");
       if (defaultEnd && lFields.length > 0 && lFields.every((x) => x.defaultEnd)) {
-        if (lFields.some((x) => x.from === from)) {
-          const start = this.segments([seenValid]).find((g) => covers(seenValid, g));
+        if (from !== null && lFields.some((x) => x.from === from)) {
+          // The start W was given, also where only a later part of W, changed since, is judged.
+          const start = this.segments([[{ from, to: null }]]).find((g) => g.from === from);
           if (start !== undefined && differs(start, op)) {
             note(op, seenValid);
             if (met === undefined) return true;
@@ -1906,6 +1907,10 @@ class Replay {
     // confirmation resolves no conflict), and once a deletion removes the conflict, the only gate
     // left is the one this confirmation passed (03-deletion «Replay rules · After a conflict disappears»).
     const awaiting = this.items.filter((x) => x.event === o.target && x.status === "awaiting");
+    if (!this.rec.judged.has(o.op) && this.lacksRequired(awaiting, o.op)) {
+      this.reject(o, "required_in_gap");
+      return;
+    }
     this.push(
       awaiting.map((x) => ({
         ...x,
@@ -2183,10 +2188,34 @@ class Replay {
   }
 
   /**
-   * A resolution rejected when judged: it writes nothing, and the log refuses it (`evaluateLog`), so
+   * Whether a decision's field values fall on a day the entity has no value and one of the
+   * required fields is not among them there (05-time «Intervals without a value»): day by day, by
+   * the values the decision itself puts into effect.
+   */
+  lacksRequired(
+    values: readonly Pick<Item, "target" | "valid" | "content">[],
+    n: OpNumber,
+    required: readonly FieldId[] = this.schema.required,
+  ): boolean {
+    if (!this.isState) return false;
+    const given = values.filter((x) => x.target !== "existence" && x.content.kind === "value");
+    return this.segments(given.map((x) => x.valid)).some((s) => {
+      const here = given.filter((x) => covers(x.valid, s)).map((x) => x.target);
+      return here.length > 0 && !this.hasValue(s, n - 1) && required.some((r) => !here.includes(r));
+    });
+  }
+
+  /** Whether the write `take` had a candidate on `target` in the item when the take `n` was judged. */
+  tookPart(n: OpNumber, take: Seq, target: Target): boolean {
+    const decided = this.rec.decidedItems.get(n) ?? this.decidedItems.get(n);
+    return decided?.has(etKey(take, target)) === true;
+  }
+
+  /**
+   * A decision rejected when judged: it writes nothing, and the log refuses it (`evaluateLog`), so
    * it closes nothing either.
    */
-  reject(o: ResolveOp, reason: RejectionReason): void {
+  reject(o: ResolveOp | ConfirmOp, reason: RejectionReason): void {
     this.rejections.push({ op: o.op, reason });
   }
 
@@ -2243,6 +2272,7 @@ class Replay {
       const input = takenOp?.kind === "write" ? takenOp.fields[x.target as FieldId] : undefined;
       return (
         input !== undefined &&
+        this.tookPart(n, take, x.target) &&
         x.content.kind === "value" &&
         tok(x.content.value) === tok(input.value)
       );
@@ -2252,16 +2282,13 @@ class Replay {
       filled: this.filledBy(o, own.length > 0 ? own : sameValued),
     };
     const fresh: Item[] = [];
-    const written: IvSet[] = [];
-    /** The fields the take writes an item on. */
-    const writes: FieldId[] = [];
     for (const f of fields) {
       const input = takenOp?.kind === "write" ? takenOp.fields[f] : undefined;
       if (input === undefined) continue;
-      // A field the taken write gave as a no-op when written had no item: there is nothing of it
-      // to take, and no same-valued candidate stands in for it (03-deletion «Carried values»: they stand in
-      // for the taken write's items, gone in a replay).
-      if (takenOp?.kind === "write" && this.wroteNoop(takenOp, f)) continue;
+      // Nothing of a field the taken write had no candidate on when the take was judged (a no-op, a
+      // corroboration) is taken, and no same-valued candidate stands in for it (03-deletion
+      // «Carried values»: they stand in for the taken write's items, gone in a replay).
+      if (!this.tookPart(n, take, f)) continue;
       const v = tok(input.value);
       const same = k.filter(
         (x) => x.target === f && x.content.kind === "value" && tok(x.content.value) === v,
@@ -2274,8 +2301,6 @@ class Replay {
       if (isEmpty(valid)) continue;
       const segs = this.segments([valid]).filter((g) => covers(valid, g));
       if (segs.every((g) => this.vis(f, g, n - 1) === v)) continue; // same value: no contribution
-      written.push(valid);
-      writes.push(f);
       // One item per stretch: an item has one interval (09 §5.7 `span/<f>/<k>`).
       for (const part of pieces(valid)) {
         fresh.push({
@@ -2305,18 +2330,7 @@ class Replay {
       this.reject(o, "revoked");
       return;
     }
-    const all = union(...written);
-    // The fields the take writes an item on, not the unit's nor the request's: a field of a group
-    // the taken write does not give, or gives as a no-op (no item, so nothing to take), has no value
-    // written into the hole (as judge checks a take: on what takes effect).
-    if (
-      judging &&
-      this.isState &&
-      this.schema.required.some((r) => !writes.includes(r)) &&
-      this.segments([all])
-        .filter((g) => covers(all, g))
-        .some((g) => !this.hasValue(g, n - 1))
-    ) {
+    if (judging && this.lacksRequired(fresh, n)) {
       this.reject(o, "missing_required");
       return;
     }
@@ -2382,9 +2396,8 @@ class Replay {
     for (const f of takenFields.sort()) {
       const input = takenOp?.kind === "write" ? takenOp.fields[f] : undefined;
       if (input === undefined) continue;
-      // A field the taken write gave as a no-op when written had no item: nothing of it to take,
-      // and no same-valued candidate stands in for it (as on a field unit, `takeCandidate`).
-      if (takenOp?.kind === "write" && this.wroteNoop(takenOp, f)) continue;
+      // As on a field unit (`takeCandidate`): no candidate of it when the take was judged.
+      if (!this.tookPart(n, o.take, f)) continue;
       const v = tok(input.value);
       const same = cands.filter(
         (x) => x.target === f && x.content.kind === "value" && tok(x.content.value) === v,
@@ -2440,6 +2453,14 @@ class Replay {
     const gap = normalize(
       this.segments([scope]).filter((s) => covers(scope, s) && !this.hasValue(s, n - 1)),
     );
+    // A required field the candidate gives, but not on every day without a value: not carried, missing.
+    if (!this.rec.judged.has(n)) {
+      const given = this.schema.required.filter((r) => targets.includes(r));
+      if (this.lacksRequired(fresh, n, given)) {
+        this.reject(o, "required_in_gap");
+        return;
+      }
+    }
     const mergeBase = rec.mergeBase;
     const req = this.schema.required.length > 0 ? this.schema.required : [];
     for (const f of req.filter((r) => !targets.includes(r))) {

@@ -13,6 +13,7 @@ import {
   createOpsContext,
   createTenant,
   type DeletionBinding,
+  executeDeletion,
   pending,
   policySet,
   previewDeletion,
@@ -968,6 +969,207 @@ describe("an awaiting undo on a row the replay revokes before it", () => {
       await confirm(p.binding);
       expect(await itemState(undoItem)).not.toBe("open");
       expect((await rows("notes")).some((x) => x.row === id)).toBe(false);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe("a decision without a required field where there is no value: whether undoing the revoke is offered", () => {
+  const applying = () => policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "apply" });
+  const put = (actor: string, entity: string, o: Record<string, unknown>, said: string) =>
+    w(actor, [{ table: "plans", entity, ...o }], said);
+  /** The title from 10-01 and again from 10-25, the body from 10-15, and C's stale body: an item. */
+  async function disputed() {
+    const a = await w(
+      A,
+      [
+        {
+          intent: "insert",
+          table: "plans",
+          valid_from: "2026-10-01",
+          valid_to: "2026-10-25",
+          set: { title: "plan", body: "m" },
+        },
+      ],
+      "the plan at first",
+    );
+    const entity = a.ops[0].target.entity as string;
+    const later = { intent: "update", valid_from: "2026-10-25", valid_to: "open" };
+    const a2 = await put(
+      A,
+      entity,
+      { ...later, ver: ver(a), set: { title: "plan 2", body: "m" } },
+      "the plan later",
+    );
+    const from = { intent: "update", valid_from: "2026-10-15", valid_to: "2026-10-30" };
+    const b = await put(A, entity, { ...from, ver: ver(a2), set: { body: "n" } }, "the body moved");
+    if (b.pending?.[0] !== undefined) throw new Error("the second write awaits");
+    const c = await put(
+      C,
+      entity,
+      { ...from, ver: ver(a2), set: { body: "z" } },
+      "C saw it before",
+    );
+    expect(c.pending[0].type).toBe("conflict");
+    return { entity, b, item: itemOf(c) as string };
+  }
+  const revokeBy = (actor: string, x: { entity: string; b: Any }) =>
+    put(
+      actor,
+      x.entity,
+      { intent: "revoke", ver: ver(x.b), valid_from: "2026-10-17", valid_to: "2026-10-20" },
+      "not on those days",
+    );
+  const takeAs = async (actor: string, item: string, at: Any = ctx(actor)) => {
+    const d = (await pending(s.store, ctx(actor), { id: item })) as Any;
+    return thrown(() =>
+      resolve(s.store, at, { id: item, decision: "take_candidate", item_ver: d.item_ver }),
+    );
+  };
+  const days = (from: string, to: string, last: string) => ({
+    table: "home.plans",
+    field: "title",
+    code: "required_in_gap",
+    valid: { valid_from: from, valid_to: to, valid_to_inclusive: last },
+  });
+  const gap = days("2026-10-17", "2026-10-20", "2026-10-19");
+
+  it(
+    "another connection's revoke, whose undo waits for the user: not offered to a connection, offered to the user",
+    async () => {
+      await applying();
+      const x = await disputed();
+      const r = await revokeBy(B, x);
+      // Where any connection's undo takes effect, it is offered.
+      const free = await takeAs(A, x.item);
+      expect(free.detail).toEqual({
+        reason: "write",
+        decision: "take_candidate",
+        details: [{ ...gap, revoked_by: r.seq }],
+      });
+      expect(free.message).toContain("undo the revoke");
+      await confirming();
+      const held = await takeAs(A, x.item);
+      expect(held.code).toBe("validation_failed");
+      expect(held.detail.details).toEqual([gap]);
+      expect(held.message).not.toContain("undo");
+      expect(held.message).toContain("keep_effective");
+      expect((await takeAs(USER, x.item)).detail.details).toEqual([{ ...gap, revoked_by: r.seq }]);
+      // As said: A's undo of it awaits the user, B's own does not.
+      expect((await takeAs(B, x.item)).detail.details).toEqual([{ ...gap, revoked_by: r.seq }]);
+      const u = await w(
+        A,
+        [{ table: "plans", entity: x.entity, revert: { undo: r.seq } }],
+        "A takes it back",
+      );
+      expect(u.pending[0]).toMatchObject({ type: "awaiting_confirmation" });
+    },
+    T,
+  );
+
+  it(
+    "a revoke a pending deletion lists: the decision is refused for the deletion; carried out, the revoke is not there",
+    async () => {
+      await applying();
+      const x = await disputed();
+      await revokeBy(B, x);
+      const p = await preview("not on those days");
+      const done = (await confirm(p.binding)) as Any;
+      const during = await takeAs(USER, x.item);
+      expect([during.code, during.detail.reason]).toEqual([
+        "invalid_argument",
+        "pending_deletion_target",
+      ]);
+      expect(JSON.stringify(during.detail)).not.toContain("revoked_by");
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: done.deletion.id,
+        now: "2026-11-20T00:00:00.000Z" as never,
+      });
+      const late = createOpsContext({ ...ctx(), now: "2026-11-20T01:00:00.000Z" } as never);
+      expect(await takeAs(USER, x.item, late)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "days left without a value by a deletion: no revoke is named, and nothing of what was deleted",
+    async () => {
+      await applying();
+      const x = await disputed();
+      const p = await preview("the plan at first");
+      const done = (await confirm(p.binding)) as Any;
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: done.deletion.id,
+        now: "2026-11-20T00:00:00.000Z" as never,
+      });
+      const late = createOpsContext({ ...ctx(), now: "2026-11-20T01:00:00.000Z" } as never);
+      const e = await takeAs(USER, x.item, late);
+      expect(e.detail).toEqual({
+        reason: "write",
+        decision: "take_candidate",
+        details: [days("2026-10-15", "2026-10-25", "2026-10-24")],
+      });
+      expect(e.message).not.toContain("undo");
+      expect(await itemState(x.item)).toBe("open");
+    },
+    T,
+  );
+
+  it(
+    "deleting what gave the title under a confirmed write: previewed, confirmed and withdrawn, the confirmation as recorded",
+    async () => {
+      await applying();
+      const a = await w(
+        USER,
+        [
+          {
+            intent: "insert",
+            table: "plans",
+            valid_from: "2026-10-01",
+            valid_to: "2026-10-10",
+            set: { title: "plan", body: "a" },
+          },
+        ],
+        "the plan at first",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const over = (v: Any, from: string, set: Record<string, string>, said: string) =>
+        put(
+          USER,
+          entity,
+          { intent: "update", ver: ver(v), valid_from: from, valid_to: "open", set },
+          said,
+        );
+      const b = await over(a, "2026-10-10", { title: "plan 2", body: "a" }, "the plan later");
+      const c = await over(b, "2026-10-15", { body: "x" }, "the body moved");
+      const d = await over(c, "2026-10-05", { body: "z" }, "from the fifth on");
+      expect(d.pending[0].type).toBe("awaiting_confirmation");
+      const id = itemOf(d) as string;
+      const { item_ver } = (await pending(s.store, ctx(), { id })) as Any;
+      await resolve(s.store, ctx(), { id, decision: "confirm", item_ver });
+      const read = async () =>
+        (
+          (await query(s.store, ctx(), {
+            table: "plans",
+            valid_during: ["2026-01-01", null],
+          } as never)) as Any
+        ).rows.map((r: Any) => [r.valid_from, r.valid_to, r.values.title, r.values.body]);
+      const before = await read();
+      const p = await preview("the plan at first");
+      const done = (await confirm(p.binding)) as Any;
+      expect(await read()).toEqual([["2026-10-10", null, "plan 2", "z"]]);
+      await replaysTheSame();
+      const item = (await pending(s.store, ctx(), { id: done.deletion.id })) as Any;
+      await resolve(
+        s.store,
+        ctx(),
+        { id: done.deletion.id, decision: "cancel", item_ver: item.item_ver },
+        { anchor },
+      );
+      expect(await read()).toEqual(before);
       await replaysTheSame();
     },
     T,

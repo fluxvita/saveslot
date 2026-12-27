@@ -224,6 +224,11 @@ export interface ConfirmInput extends OpBase {
   readonly kind: "confirm";
   /** The event of the awaiting write. */
   readonly target: Seq;
+  /**
+   * A recorded confirmation executed again in a deletion's replay: what is checked when a person
+   * decides is not checked again (03-deletion «Replay rules · Human decisions»).
+   */
+  readonly recorded?: true;
 }
 
 export interface RejectInput extends OpBase {
