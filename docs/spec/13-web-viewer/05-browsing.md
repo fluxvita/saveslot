@@ -104,23 +104,27 @@ A connection is revoked, renamed or narrowed from its row in the list of connect
 
 ### Operations that need confirmation
 
-Issuing a connection and widening a slot range are asked for in the list of connections, changing a policy and exporting on a slot's page and in the list of slots. The page can only ask: the service records the operation, and it is carried out once the person confirms it outside this page ([`08-reverification.md`](08-reverification.md)).
+Issuing a connection and widening a slot range are asked for in the list of connections; changing a policy, on the page of that slot; exporting, in the list of slots, since it is of the whole account and not of one slot. The page can only ask: the service records the operation, and it is carried out once the person confirms it outside this page ([`08-reverification.md`](08-reverification.md)).
 
 - **Before asking**, a dialog says what is to be done, what follows from it, and that this step does not carry it out yet: it is confirmed elsewhere.
-  - Issuing: the person gives the name, the scopes and the slot range; no scope or range is chosen beforehand. "All" says that it includes slots created later. It says that the new token is shown once, where the operation is confirmed, and that this page does not get it.
-  - Widening: only the slots outside the range are offered to be added, and "all". One step does not both add and take away; taking away is narrowing.
-  - Changing a policy: the present policy is shown, and only the keys that were changed are sent; without a change it cannot be sent.
-  - Exporting: it says that the export has the data and the source data in full of every slot, and that it is carried out on the command line only.
-- **After asking**, the page says that it waits for confirmation and when it expires, and where to go:
-  - When the answer has a `confirm_url`, a link the person opens, in a new tab; the page does not go there by itself and does not embed it. An export gets no link to confirm it.
+  - **Issuing**: it begins by saying that this token is for a program of the person's own (a connector, a script), and that an existing agent is connected with `saveslot connect` or by authorizing it from there, not here. The person gives the name, the scopes and the slot range; no scope or range is chosen beforehand, and without a range it cannot be sent, since a request without `slots` means all. Each scope has a sentence on what it allows; "all" says that it includes slots created later. It says that the new token is shown once, where the operation is confirmed, and that this page does not get it.
+  - **Widening**: only the slots outside the range are offered to be added, and "all". One step does not both add and take away; taking away is narrowing. When slots are added, it says as narrowing does that a slot waiting to be deleted is taken out as well, and names the command that gives it back; with "all" it need not.
+  - **Changing a policy**: the present policy is shown, and only the keys that were changed are sent; without a change it cannot be sent. Each change says what then no longer passes a person, or what a person has to confirm from then on.
+  - **Exporting**: it says that the export has the data and the source data in full of every slot, and that it is carried out on the command line only.
+- **Narrowing may need confirmation too**: when the range has become smaller by the moment of the write, so that the new one widens it, the service records it and does not carry it out ([`08-reverification.md`](08-reverification.md) §3.1). The page shows it as waiting, as below, and not as an error.
+- **What waits is shown on the page it was asked for on**, above the list or the policy, each on its own, with no notice across the site. Each says which operation it is, when it expires, and that after a reload it is no longer shown here but still waits until it expires, and where to go:
+  - When the answer has a `confirm_url`, a link the person opens, in a new tab; the page does not go there by itself and does not embed it. Beside the link it says first that confirming takes signing in once more. An export gets no such link.
   - It always says that `saveslot approve` can be run in a terminal, and does not spell out a command with arguments.
-- **While it waits**, the page asks for the state every few seconds (`GET /web/confirmations/{id}`), stops while it is not visible, and asks at once when it is again; it stops at a final state. When asking fails it says that the state is not known, and does not take it as rejected or expired.
-- **What it says of each state**:
-  - Executed: what was done, and the lists it concerns are read again. After issuing, it reminds the person that the token is where the operation was confirmed, and that one not saved is dealt with by revoking the connection and issuing another.
-  - Failed: that it could not be confirmed to have succeeded, and may have taken effect; to look at the list or the present policy before asking again. It does not say that nothing changed.
-  - Rejected, expired, voided: that it was not carried out, and can be asked for again.
-- **It does not ask again by itself**: a retry of the same request uses the same `Idempotency-Key`, so that it makes no second one.
-- **Leaving the page** does not cancel it: on coming back in the same tab it is still shown. After a reload the page no longer knows of it, and it waits until it expires. Signing out voids it, and the page says so when signing out.
+- **While it waits**, the page asks for the state every few seconds (`GET /web/confirmations/{id}`). It stops while it is not visible or the person is on another page, and asks at once when they are back; it stops at a final state. When asking fails it says that the state is not known, and does not take it as rejected or expired.
+- **What it says of each state**. A state changes by itself, not by what the person just did: it is written so that a screen reader announces it, and the focus is not moved.
+  - **Executing**: "Being carried out, no result yet"; it cannot be asked for again meanwhile.
+  - **Executed**: what was done, and the lists it concerns are read again. After issuing, it reminds the person that the token is where the operation was confirmed, and that one not saved is dealt with by revoking the connection and issuing another.
+  - **Failed**: "No successful result came back, but it may have taken effect. Look at the list of connections before asking again." For a policy it names the present policy. It says that the reason is where the operation was confirmed: the page does not get it.
+  - **Rejected, expired, voided**: that it was not carried out, and can be asked for again.
+  - **Not found** (`not_found`: the local service was restarted, or it is past the time it is kept): that the result is not known, and to look at the list or the present policy first. It is not taken as expired.
+- **It does not ask again by itself**: only when no answer came is the request retried, with the same `Idempotency-Key`. Once there was an answer, the person asking again uses a new key.
+- **Too many wait** (`rate_limited`, `quota`): it says that too many operations wait for confirmation, and to deal with them by running `saveslot approve` in a terminal, or to wait until `retry_after` has passed.
+- **Leaving the page** does not cancel it: on coming back in the same tab it is still shown. Signing out voids it, and the page says so when signing out.
 
 ## 12. The time zone of what is shown
 
