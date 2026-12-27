@@ -16,10 +16,11 @@ The rendering of Artifacts, and the display parts of data browsing, are a compon
 
 | Part | Contents |
 |---|---|
-| `ArtifactView` | One Artifact's parameter bar, evaluation instant and refresh, and block grid (how blocks are drawn: [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md)); the Artifact's title and description are drawn by the host page, in its own title area |
+| `ArtifactView` | One Artifact's parameter bar, evaluation instant and refresh, when the tables it uses last changed (below), and block grid (how blocks are drawn: [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md)); the Artifact's title and description are drawn by the host page, in its own title area |
 | `LayoutEditor` | The layout editor: changes the display part only, and produces a patch for `artifact.update` without submitting it (§3) |
 | The display components of data browsing | The record table with its data marks, a row's history, an item's detail; they come in a later version, with the data browsing pages |
 
+- **When the tables used last changed**: when the evaluation carries `tables_changed_at` ([`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §5), `ArtifactView` says "Tables used last changed <time>" beside the evaluation instant, in the same time zone as that. It does not say "data last written": a change of structure and a decision on an item count too, and a change need not affect this page. When a query read a linked table, it adds that the time does not include linked tables. Without `tables_changed_at` it says nothing.
 - These parts' texts follow the `locale` the host gives. The look can be changed in two ways, neither of which changes the structure: with the default look, a host can override the CSS custom properties the package's documentation lists; or it gives the components a style ([`06-styles.md`](06-styles.md)).
 - **Not covered**: fetching data and retrying, credentials and sessions, routing and navigation, the page's frame (top bar, side bar, title area), accounts and organizations, billing. These belong to the host page; the viewer does them in a layer of its own.
 - Confirmations, reverification and sign-in that the user must do in person are not in the package: they are top-level pages on the service origin, and a host page only links to them (a new tab or a full-page navigation), never embeds them or rebuilds them from components.
