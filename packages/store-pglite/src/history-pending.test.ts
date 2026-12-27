@@ -892,6 +892,109 @@ describe("no field required: a deletion's results name nothing the row's days re
     );
 });
 
+// The parameter of a write given neither a start nor an end is listed by no deletion (09 §5.7), so
+// it does not tell whether the write is kept: with all it said deleted, the write states no day.
+describe("a write given no days, deleted: it does not state the day it was made", () => {
+  const TODAY = '"2026-11-10"'; // As a day; every entry has its instant.
+  const DAY = "2026-11-12";
+  /** `a` in May, `Y` in March, then `P`; the entity, and what every read gives. */
+  async function written(p: (on: Record<string, unknown>) => Promise<Any>) {
+    const a = await w("a from may", [
+      {
+        intent: "insert",
+        table: "loose",
+        valid_from: "2026-05-01",
+        valid_to: "2026-06-01",
+        set: { amount: "a" },
+      },
+    ]);
+    const on = { intent: "update", table: "loose", entity: a.ops[0].target.entity };
+    const y = await w("Y-WORDS", [
+      {
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-03-05",
+        valid_to: "2026-03-15",
+        set: { note: "Y" },
+      },
+    ]);
+    const made = await p({ ...on, ver: y.ops[0].ver });
+    const reads = async () => {
+      const top = await s.store.read(async (tx) =>
+        Number(
+          (await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events")).rows[0]?.op,
+        ),
+      );
+      const out = [text(await changesSince("loose", 0))];
+      for (let at = Number(a.seq); at <= top; at++)
+        out.push(text(await asOf("loose", { entity: on.entity }, at)));
+      return out;
+    };
+    return { made, reads };
+  }
+
+  it.each([false, true])(
+    "also where a block names nothing it rests on: %s",
+    async (earlier) => {
+      const { reads } = await written((on) => w("P-WORDS", [{ ...on, set: { note: "P" } }]));
+      expect((await reads()).some((r) => r.includes(TODAY))).toBe(true);
+      const y = await deleteSource("Y-WORDS");
+      if (earlier) await asEarlier();
+      await deleteSource("P-WORDS");
+      if (earlier) await asEarlier();
+      expect((await reads()).filter((r) => r.includes(TODAY))).toEqual([]);
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: y.deletion.id,
+        now: ctx().now,
+      });
+      expect((await reads()).filter((r) => r.includes(TODAY))).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "the words of its value deleted, those of its days kept: it still states them",
+    async () => {
+      const { made, reads } = await written((on) =>
+        write(
+          s.store,
+          ctx() as never,
+          {
+            sv: 1,
+            evidence: [
+              { kind: "user_message", text: "P-WORDS" },
+              { kind: "user_message", text: "from the twelfth of november" },
+            ],
+            idempotency_key: `k-${++n}`,
+            ops: [
+              {
+                ...on,
+                valid_from: DAY,
+                set: { amount: "P" },
+                evidence_by_field: { amount: [0], valid: [1] },
+              },
+            ],
+          } as never,
+        ),
+      );
+      expect(made.status).toBe("saved");
+      // Seen where the other judgement, by what the blocks name, says nothing against the day.
+      const y = await deleteSource("Y-WORDS");
+      await asEarlier();
+      await deleteSource("P-WORDS");
+      await asEarlier();
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: y.deletion.id,
+        now: ctx().now,
+      });
+      expect((await reads()).some((r) => r.includes(DAY))).toBe(true);
+    },
+    T,
+  );
+});
+
 describe("history changes: the side a removed contribution gave is not given, the entry marked", () => {
   it(
     "the correction and the deletion, each with the removed side left out",
