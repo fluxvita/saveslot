@@ -1,0 +1,55 @@
+// The check of testing/delete-log-check.fixture.ts with the stated days apart (state table).
+
+import { scenario } from "@fluxvita/saveslot-kernel/testing";
+import { STATE } from "@fluxvita/saveslot-reference/testing";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import {
+  daysApart,
+  LOOSE,
+  RUNS,
+  SEED,
+  staleWrites,
+  tableCheck,
+  useStores,
+} from "./testing/delete-log-check.fixture.ts";
+
+useStores();
+
+describe("state table", () => {
+  // The same check of the days given, where it says the most: hardly any day stated twice.
+  // On a table with no required field too, where any field's value makes the row exist.
+  it.each([
+    ["a field required", STATE],
+    ["none required", LOOSE],
+  ])(
+    "with the stated days apart, %s: no read gives a day only deleted content states",
+    async (_, table) => {
+      const { seen, checkSample } = tableCheck(table, true);
+      await fc.assert(
+        fc.asyncProperty(
+          scenario(true),
+          fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+          fc.nat(),
+          staleWrites,
+          async ({ ops, decisions }, picks, mask, stale) => {
+            const [apart, later] = daysApart(ops, stale);
+            await checkSample(apart, decisions, picks, mask, later, true);
+          },
+        ),
+        {
+          numRuns: Math.ceil(RUNS / 3),
+          ...(SEED !== undefined ? { seed: SEED } : {}),
+          ...(process.env["PROP_PATH"]
+            ? { path: process.env["PROP_PATH"], endOnFailure: true }
+            : {}),
+        },
+      );
+      if (RUNS >= 60)
+        expect({
+          days: seen.daysChecked > 0,
+          items: seen.itemDays > 0,
+        }).toEqual({ days: true, items: true });
+    },
+  );
+});
