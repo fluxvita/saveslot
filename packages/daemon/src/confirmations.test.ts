@@ -60,7 +60,10 @@ interface Deployment {
   readonly browser?: Browser;
 }
 interface Browser {
-  /** A sign-in made now, or `ago` ms ago, or at a time not recorded: its cookie. */
+  /**
+   * A sign-in made now, or `ago` ms ago, or at a time not recorded: its cookie. Now is dated 5 ms
+   * on: one dated in the same millisecond as the operation asked for just before is not newer.
+   */
   login(o?: { ago?: number; undated?: true; user?: "other" }): Promise<string>;
   get(path: string, cookie?: string): Promise<Answer>;
   post(path: string, cookie: string, fields: Record<string, string>): Promise<Answer>;
@@ -252,7 +255,7 @@ async function server(at_ = "server"): Promise<Deployment> {
             hash,
             o.user === "other" ? other : user,
             "2099-01-01T00:00:00.000Z",
-            o.undated ? null : new Date(Date.now() - (o.ago ?? 0)).toISOString(),
+            o.undated ? null : new Date(Date.now() - (o.ago ?? -5)).toISOString(),
           ],
         ),
       );
