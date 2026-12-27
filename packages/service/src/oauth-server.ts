@@ -14,6 +14,7 @@
 // The pages, the cookies and the HTTP shapes are the server package's (oauth routes).
 
 import { randomBytes } from "node:crypto";
+import type { SlotId } from "@fluxvita/saveslot-contract";
 import {
   createOpsContext,
   type OpsContext,
@@ -44,7 +45,7 @@ import {
 } from "./oauth-client.ts";
 import { type ClientFetchLimits, PROCESS_CLIENT_FETCHES } from "./oauth-client-limits.ts";
 import { DCR_PREFIX, dynamicClient, type RegistrationKeys } from "./oauth-registration.ts";
-import type { Grant, OAuthStore, RefreshEntry } from "./oauth-store.ts";
+import type { Grant, OAuthStore, RefreshEntry, SlotRange } from "./oauth-store.ts";
 import { issueServerConnection, revokeServerConnection } from "./server-connections.ts";
 import type { OpenTenant } from "./tenant-pool.ts";
 import { tokenHash } from "./tokens.ts";
@@ -195,6 +196,38 @@ export async function connectionNameTaken(store: TenantStore, name: string): Pro
   return r.rows.length > 0;
 }
 
+/** What the authorization page needs of a tenant's slots (05-surfaces §15 «Choosing the slot range»). */
+export interface SlotChoices {
+  /** The slots there are, by name; not those waiting to be deleted. */
+  readonly slots: readonly { readonly id: SlotId; readonly name: string }[];
+  /**
+   * The range now of the connection this client registered last, of those authorized and in use:
+   * its slots that are left, and how many are gone. Undefined when it is all, or there is none.
+   */
+  readonly limited?: { readonly slots: readonly SlotId[]; readonly gone: number };
+}
+
+export async function slotChoices(store: TenantStore, client: string): Promise<SlotChoices> {
+  return store.read(async (tx) => {
+    const slots = (
+      await tx.query<{ id: SlotId; name: string }>(
+        "SELECT id, name FROM slots WHERE frozen_by IS NULL ORDER BY name, id",
+      )
+    ).rows;
+    const last = (
+      await tx.query<{ slots: string | null }>(
+        `SELECT slots FROM principals WHERE kind = 'connection' AND via = 'oauth' AND client = $1
+           AND state = 'active' ORDER BY registered_seq DESC LIMIT 1`,
+        [client],
+      )
+    ).rows[0];
+    if (last === undefined || last.slots === null) return { slots };
+    const range = JSON.parse(last.slots) as SlotId[];
+    const kept = range.filter((id) => slots.some((s) => s.id === id));
+    return { slots, limited: { slots: kept, gone: range.length - kept.length } };
+  });
+}
+
 /** A name the page may take for a connection instance: 1–100 characters, no control characters. */
 export function connectionNameOk(name: string): boolean {
   return name.trim() === name && name.length > 0 && name.length <= NAME_MAX && !CONTROL.test(name);
@@ -232,6 +265,11 @@ export async function issueCode(
     /** For a connection: the scopes ticked (checked by `consentScopes`) and the name. */
     readonly scopes: readonly Scope[];
     readonly name?: string;
+    /**
+     * For a connection: the slot range chosen, "all" said as such. Undefined for the CLI's sign-in
+     * only; always given, so that a range left out is seen here and not taken for all.
+     */
+    readonly range: SlotRange | undefined;
     readonly now: string;
   },
 ): Promise<string> {
@@ -248,6 +286,7 @@ export async function issueCode(
     ...(o.requestedScopes === undefined ? {} : { requestedScopes: o.requestedScopes }),
     scopes: o.scopes,
     ...(o.name === undefined ? {} : { name: o.name }),
+    ...(o.range === undefined ? {} : { range: o.range }),
     expiresAt: after(o.now, CODE_SECONDS),
   });
   return code;
@@ -396,13 +435,21 @@ export async function redeemCode(
       const cli = c.clientId === CLI_CLIENT_ID;
       if (!cli) {
         const given = consentScopes(c.scopes, c.requestedScopes);
-        if (given === undefined || c.name === undefined) {
+        // No range, or one that cannot be read, is never taken as all.
+        if (
+          given === undefined ||
+          c.name === undefined ||
+          c.range === undefined ||
+          c.range.length === 0
+        ) {
           throw new TokenError(
             "invalid_grant",
             "the code's consent is not one the page could give",
           );
         }
         scopes = given;
+      } else if (c.range !== undefined) {
+        throw new TokenError("invalid_grant", "a sign-in's code has no slot range");
       }
       return {
         id,
@@ -489,7 +536,12 @@ export async function redeemCode(
         tenant: c.tenant,
         store: t.store,
         ctx,
-        params: { name: c.name as string, scopes },
+        params: {
+          name: c.name as string,
+          scopes,
+          // Checked above; an empty list, which registering refuses, rather than none, which is all.
+          ...(c.range === "all" ? {} : { slots: c.range ?? [] }),
+        },
         via: "oauth",
         client: c.clientId,
         grant: id,
@@ -499,8 +551,9 @@ export async function redeemCode(
           : { beforeRegistering: hooks.beforeRegistering }),
       });
     } catch (e) {
-      // The name taken between the page and the redemption.
-      if (e instanceof OpsError && e.code === "invalid_argument") {
+      // The name taken, or a slot chosen gone, between the page and the redemption: judged in the
+      // transaction that registers the connection. Not issued for the slots that are left.
+      if (e instanceof OpsError && (e.code === "invalid_argument" || e.code === "not_found")) {
         await deps.store.voidGrant(id, now);
         throw new TokenError("invalid_grant", "the connection could not be registered");
       }

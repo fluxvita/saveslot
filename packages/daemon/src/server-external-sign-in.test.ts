@@ -211,6 +211,7 @@ async function allow(b: Browser, token: string): Promise<string> {
     body: new URLSearchParams([
       ["form_token", token],
       ["decision", "allow"],
+      ["range", "all"],
       ["name", `Example Host ${Math.random().toString(36).slice(2, 8)}`],
       ["scope", "saveslot.read"],
       ["scope", "saveslot.write"],

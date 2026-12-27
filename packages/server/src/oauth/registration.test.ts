@@ -169,7 +169,7 @@ const page = (q: string, lang = "en") =>
 async function consent(q: string, scopes: string[]): Promise<Response> {
   const html = await (await page(q)).text();
   const token = /name="form_token" value="([^"]+)"/.exec(html)?.[1] as string;
-  const body = new URLSearchParams({ form_token: token, decision: "allow" });
+  const body = new URLSearchParams({ form_token: token, decision: "allow", range: "all" });
   for (const s of scopes) body.append("scope", s);
   body.append("name", `Agent ${names++}`);
   return fetch(`${base}/oauth/authorize?${q}`, {
@@ -415,7 +415,7 @@ describe("the authorization page for a dynamically registered client", () => {
       });
       expect(r.status).toBe(400);
       const html = await r.text();
-      expect(html).toContain("This page expired. Confirm again.");
+      expect(html).toContain("This page expired and is back to its defaults.");
       expect(html).toContain('name="scope" value="saveslot.write" checked');
       expect(html).not.toContain('value="Chosen"');
     },

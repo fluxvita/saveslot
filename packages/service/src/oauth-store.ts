@@ -11,7 +11,8 @@
 // tokens, device codes and form tokens are stored by their SHA-256 only, as credentials are. An older
 // format is upgraded as every group of the control database is (02-architecture §8, `upgradeTables`).
 
-import type { Tx } from "@fluxvita/saveslot-kernel";
+import type { SlotId } from "@fluxvita/saveslot-contract";
+import { hasSlotIdShape, type Tx } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
@@ -107,7 +108,11 @@ const CONFIRMATIONS = [
 ];
 
 /** What format 6 adds, the same where the tables are made and where they upgrade. */
-const FORMAT_6 = ["ALTER TABLE oauth_grants ADD COLUMN auth_time text", ...PENDING_TABLES];
+const FORMAT_6 = [
+  "ALTER TABLE oauth_grants ADD COLUMN auth_time text",
+  "ALTER TABLE oauth_codes ADD COLUMN slot_range text",
+  ...PENDING_TABLES,
+];
 
 const DDL = `
 CREATE TABLE oauth_clients (
@@ -472,8 +477,17 @@ export interface CodeEntry {
   readonly scopes: readonly Scope[];
   /** The connection instance's name; none for the CLI's sign-in. */
   readonly name?: string;
+  /**
+   * The slot range the user chose (05-surfaces §15 «Choosing the slot range»). None for the CLI's
+   * sign-in, and for a code from before the column; an empty list for a value that cannot be read.
+   * A redemption takes neither for a connection.
+   */
+  readonly range?: SlotRange;
   readonly expiresAt: string;
 }
+
+/** A connection's slot range as a consent gives it: all, or a list of slot IDs. */
+export type SlotRange = "all" | readonly SlotId[];
 
 async function insertRefresh(tx: Tx, r: RefreshEntry): Promise<void> {
   await tx.query(
@@ -546,6 +560,20 @@ function scopesOf(text: string): Scope[] {
     throw new Error("oauth_codes: scopes are not a list of names");
   }
   return v as Scope[];
+}
+
+/** The range in the column's text; `[]`, which no consent gives, when it is not one. */
+function slotRangeOf(text: string): SlotRange {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (v === "all") return "all";
+  return Array.isArray(v) && v.every((x) => typeof x === "string" && hasSlotIdShape(x))
+    ? (v as SlotId[])
+    : [];
 }
 
 /**
@@ -1079,8 +1107,8 @@ export class OAuthStore {
       this.#db.write((tx) =>
         tx.query(
           `INSERT INTO oauth_codes (hash, client_id, redirect_uri, code_challenge, resource, user_id,
-               login, tenant, requested_scopes, scopes, name, expires_at, login_sid)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+               login, tenant, requested_scopes, scopes, name, expires_at, login_sid, slot_range)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
           [
             hash,
             c.clientId,
@@ -1095,6 +1123,7 @@ export class OAuthStore {
             c.name ?? null,
             c.expiresAt,
             c.loginSid ?? null,
+            c.range === undefined ? null : JSON.stringify(c.range),
           ],
         ),
       ),
@@ -1130,10 +1159,11 @@ export class OAuthStore {
           scopes: string;
           name: string | null;
           expires_at: string;
+          slot_range: string | null;
         }>(
           `DELETE FROM oauth_codes WHERE hash = $1
              RETURNING client_id, redirect_uri, code_challenge, resource, user_id, login, login_sid,
-               tenant, requested_scopes, scopes, name, expires_at`,
+               tenant, requested_scopes, scopes, name, expires_at, slot_range`,
           [hash],
         );
         const row = r.rows[0];
@@ -1152,6 +1182,7 @@ export class OAuthStore {
             : { requestedScopes: scopesOf(row.requested_scopes) }),
           scopes: scopesOf(row.scopes),
           ...(row.name === null ? {} : { name: row.name }),
+          ...(row.slot_range === null ? {} : { range: slotRangeOf(row.slot_range) }),
           expiresAt: row.expires_at,
         };
         let grant: Grant;
