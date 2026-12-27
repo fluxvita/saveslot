@@ -4767,6 +4767,25 @@ describe("a deletion carried out at expiry (03-deletion «Physical erasure at ex
       expect(run.steps.at(-1)).toMatchObject({ refused: true, notFound: [] });
     });
 
+    it("one that never existed is not taken away: the ordinary rules (no log of the kernel's has one)", () => {
+      const only = (op: number, source: string): LogEntry => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        ...(op === 10 ? {} : { seen: op - 1 }),
+        fields: { f3: { value: source, sources: [source] } },
+      });
+      const run = evaluateLog(EVENT, [
+        only(10, "S1"),
+        only(15, "S2"),
+        del(20, "pi_1", ["S1"]),
+        exec(30, "pi_1"),
+        again(40),
+      ]);
+      expect(run.steps[1]?.state.exists).toBe(false);
+      expect(run.steps.at(-1)?.refused).toBe(false);
+    });
+
     it("absent because it was revoked: its undo brings it back, unless its content is gone since", () => {
       const undo: LogEntry = { kind: "undo", op: 40, event: 41, target: 15, seen: 39 };
       const kept = evaluateLog(EVENT, [

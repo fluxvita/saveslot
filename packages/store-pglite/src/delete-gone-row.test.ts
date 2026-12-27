@@ -209,6 +209,23 @@ describe.each(KINDS)("on a table of time %s", (kind) => {
   );
 
   it(
+    "no row is in the log that never existed: an insertion leaving out a required field is refused whole",
+    async () => {
+      const at = await tail();
+      const answer = await thrown(() =>
+        t.send(`meals_${kind}`, {
+          intent: "insert",
+          ...(kind === "state" ? { valid_from: "2026-10-01" } : {}),
+          set: { amount: "12", ...(kind === "event" ? { on: "2026-10-05" } : {}) },
+        }),
+      );
+      expect(answer).toMatchObject({ code: "validation_failed" });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
     "revoked, and nothing of it deleted: the ordinary rules, whatever was deleted elsewhere",
     async () => {
       const r = await t.row(kind);
