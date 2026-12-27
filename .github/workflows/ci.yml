@@ -2,14 +2,14 @@
 # platform. See docs/zh-CN/spec/02-architecture.md §11.
 #
 #   pull request:      title, dco, forbidden-terms, secrets; `pnpm check` as three jobs on the
-#                      pinned Node (test:unit's and test:prop's runs in two shards each, see below);
+#                      pinned Node (test:unit's and test:prop's runs in three shards each, see below);
 #                      age-interop when the
 #                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file;
 #                      test-postgres-connector-core when it changes packages/connector-core/,
 #                      packages/connector-ts/, the fixtures and config its run on PostgreSQL uses,
 #                      scripts/test-postgres.ts, package.json, pnpm-lock.yaml or this file.
 #                      All of them are the required checks of main (of test:unit and test:prop, the
-#                      job that stands for both shards). Also changesets, not required yet: it
+#                      job that stands for the shards). Also changesets, not required yet: it
 #                      reads the description, and an edited description does not re-run it
 #                      (the jobs run on opened, synchronize and reopened), so it waits for that
 #                      to be settled before it is required. Also check-browser (packages/ui's
@@ -32,8 +32,8 @@
 #
 # `pnpm check` runs as three jobs of the same scripts (check:static, test:unit, test:prop), each
 # with a timeout of its own, so one part running out of time does not take the others' results
-# with it. test:unit and test:prop each run in two shards on runners of their own, and one job under
-# each name passes only when both of its shards did (`check-unit`, `check-prop` below). Locally each
+# with it. test:unit and test:prop each run in three shards on runners of their own, and one job under
+# each name passes only when all of its shards did (`check-unit`, `check-prop` below). Locally each
 # stays one command. test:prop also runs the few slow tests that are not property tests
 # (`*.slow.test.ts`), so that test:unit, which every pull request waits for, stays quick; the
 # scheduled soak runs property tests only, each file in a process of its own within its time budget,
@@ -214,20 +214,20 @@ jobs:
       - run: pnpm --silent ci:resources
       - run: pnpm ${{ matrix.script }}
 
-  # test:unit in two shards, each on a runner of its own: the job takes about the sum of its files'
-  # times over the runner's workers, so two runners take it in about half the time. Vitest splits
+  # test:unit in three shards, each on a runner of its own: the job takes about the sum of its files'
+  # times over the runner's workers, so three runners take it in about a third of the time. Vitest splits
   # the files by the hash of their path, the same number in each, not by their times: the two are
   # not even. On a pull request that changes documents only, just the tests that read documents run,
   # here and in test:prop; when everything runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
-    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -240,7 +240,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/2
+      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/3
 
   # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
   # content security policy with Trusted Types (packages/ui, decision record
@@ -266,21 +266,21 @@ jobs:
         env:
           SAVESLOT_TEST_BROWSER_REQUIRED: "1"
 
-  # test:prop in two shards, as test:unit, for the same reason: on a slower runner the whole of it
+  # test:prop in three shards, as test:unit, for the same reason: on a slower runner the whole of it
   # came to its 25 minutes. Vitest's `--shard` splits the files by the hash of their path, so which
   # shard a file is in does not change from run to run; one file can still take most of a shard
   # (delete-log.prop.test.ts, the longest, takes most of its shard's time on its own). The timeout
   # is the shard's wall clock, not the tests' budget: the slower shard took 20 minutes on a slow
   # runner, its longest property cut short there, about 21 had it finished; 30 leaves about 40%.
   check-prop-shard:
-    name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,7 +293,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: node scripts/doc-tests.ts prop --shard=${{ matrix.shard }}/2
+      - run: node scripts/doc-tests.ts prop --shard=${{ matrix.shard }}/3
 
   # The required check `check-prop (Node …)`, as `check-unit` below: it passes only when every
   # shard of test:prop passed, a shard failed, cancelled (as at its timeout) or skipped failing it.
