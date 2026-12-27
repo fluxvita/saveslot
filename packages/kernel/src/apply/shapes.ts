@@ -13,6 +13,7 @@ import type {
   CompiledSchema,
   FieldId,
   Seq,
+  TableId,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import {
@@ -59,6 +60,47 @@ export async function slotVersions(tx: ReadTx, slot: string): Promise<SlotVersio
     compiled: JSON.parse(x.compiled) as CompiledSchema,
     changes: x.changes === null ? [] : JSON.parse(x.changes),
   }));
+}
+
+/**
+ * Table `table` by the last of `versions`, those that took effect, that has it: a table dropped
+ * since, as it was then (03-deletion «Rows of a table dropped since»).
+ */
+export function lastTable(
+  versions: readonly CompiledSchema[],
+  table: string,
+): CompiledSchema["tables"][number] | undefined {
+  for (const v of [...versions].reverse()) {
+    const t = v.tables.find((x) => x.id === table);
+    if (t !== undefined) return t;
+  }
+  return undefined;
+}
+
+/** How a deletion's results name a table: `dropped_table`, its ID, when it was dropped. */
+export interface NamedTable {
+  readonly table: string;
+  readonly dropped_table?: TableId;
+}
+
+/** The names of the slot's tables, those dropped by operation `at` (now when not given) told so. */
+export async function tableNaming(
+  tx: ReadTx,
+  slot: string,
+  at?: Seq,
+): Promise<(table: string) => NamedTable> {
+  const versions = await slotVersions(tx, slot);
+  const then = versions.filter((v) => at === undefined || v.switchedSeq < at).at(-1);
+  return (table) => ({
+    table:
+      lastTable(
+        versions.map((v) => v.compiled),
+        table,
+      )?.name ?? table,
+    ...(then?.compiled.tables.some((t) => t.id === table) === true
+      ? {}
+      : { dropped_table: table as TableId }),
+  });
 }
 
 /** The version whose shape an event's content is in: the last switched at or before it. */

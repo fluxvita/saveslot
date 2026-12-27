@@ -89,6 +89,21 @@ describe("the preview's text (06 §5.3)", () => {
     ]);
   });
 
+  it("a row of a table dropped since: the table's ID beside its last name", () => {
+    const rows = [
+      {
+        target: { table: "health.runs", dropped_table: "t3", row: ROW },
+        result: "deleted",
+        basis: { date: [] },
+      },
+    ];
+    const text = render(
+      deletionPreview(preview(1, { rows }) as never, { handle: false }),
+      terminal,
+    );
+    expect(text).toContain(`health.runs (dropped, 「t3」) ${ROW} whole row deleted`);
+  });
+
   it("a kept entity: its spans after, what still gives each field; writes taking effect, awaiting, superseded; the handle", () => {
     const p = preview(1, {
       totals: { sources: 2, rows: 1, derived: 0 },

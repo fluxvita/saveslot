@@ -47,7 +47,7 @@ import {
   runPendingDetailLoad,
   viewerSubmittableDecisions,
 } from "../pending-helpers.ts";
-import { formatRecordValue, formatTargetLabel } from "../record-format.ts";
+import { formatRecordValue, formatTargetLabel, formatTargetTable } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { pendingItemPath, pendingListPath } from "../routes.ts";
 import type { WebSession } from "../session.ts";
@@ -696,10 +696,10 @@ function DeletionSection({
         <div className="wv-produced-list">
           {rows.map((rowRef) => (
             <div
-              key={`${rowRef.table}-${formatTargetLabel(rowRef, locale)}`}
+              key={`${formatTargetTable(rowRef, locale)}-${formatTargetLabel(rowRef, locale)}`}
               className="wv-rev-item wv-mono-text num"
             >
-              {rowRef.table} · {formatTargetLabel(rowRef, locale)}
+              {formatTargetTable(rowRef, locale)} · {formatTargetLabel(rowRef, locale)}
             </div>
           ))}
         </div>

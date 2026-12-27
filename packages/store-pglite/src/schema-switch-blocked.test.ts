@@ -342,7 +342,7 @@ describe("what can no longer be deleted by source after the switch (`source_dele
   };
 
   it.each(Object.keys(KINDS) as Kind[])(
-    "kind %s: a required field and a dropped table, by the names after the switch; the sources of those only",
+    "kind %s: a required field, by the table's name after the switch; nothing said of a dropped table",
     async (kind) => {
       await start(kind);
       const [plans, trips] = [table("plans", kind, [RANK]), table("trips", kind)];
@@ -357,7 +357,8 @@ describe("what can no longer be deleted by source after the switch (`source_dele
             drop_tables: ["trips"],
           }),
         ),
-      ).toEqual(["trips"]);
+      ).toBeUndefined();
+      await remove("trips-TWO");
     },
     T,
   );
@@ -392,11 +393,14 @@ describe("what can no longer be deleted by source after the switch (`source_dele
       ];
       const made: Any = await schemaDraft(s.store, ctx(), document(1, more([])));
       expect(made.outcome).toBe("applied");
-      const drop = {
-        ...(document(2, more([]).slice(0, 2), { drop_tables: ["more"] }) as object),
-        idempotency_key: "drop-more",
+      // It waits for the table it drops; `more`, rebuilt, has nothing written yet.
+      const rebuild = {
+        ...(document(2, [table("plans", "none"), table("more", "none", [RANK])], {
+          drop_tables: ["trips"],
+        }) as object),
+        idempotency_key: "rebuild-more",
       } as never;
-      const draft: Any = await schemaDraft(s.store, ctx(), drop);
+      const draft: Any = await schemaDraft(s.store, ctx(), rebuild);
       expect(draft.impact.source_deletion_lost).toBeUndefined();
       expect((await shown(draft.item.id)).impact.source_deletion_lost).toBeUndefined();
       await write(s.store, ctx(), {
@@ -405,9 +409,10 @@ describe("what can no longer be deleted by source after the switch (`source_dele
         ops: [{ table: "more", intent: "insert", set: { title: "late" } }],
       } as never);
       expect((await shown(draft.item.id)).impact.source_deletion_lost).toEqual(["more"]);
-      const again: Any = await schemaDraft(s.store, ctx(), drop);
+      const again: Any = await schemaDraft(s.store, ctx(), rebuild);
       expect(again.impact.source_deletion_lost).toBeUndefined();
-      expect((await decide(draft.item.id)).schema.source_deletion_lost).toEqual(["more"]);
+      // Written since, the table it rebuilds holds it up.
+      await expect(decide(draft.item.id)).rejects.toThrow("was written since");
     },
     T,
   );
@@ -455,12 +460,25 @@ it.each(["state", "none"] as const)(
   T,
 );
 
-it.each(Object.keys(CHANGES) as (keyof typeof CHANGES)[])(
+it.each(
+  (Object.keys(CHANGES) as (keyof typeof CHANGES)[]).filter((c) => c !== "the table dropped"),
+)(
   "%s: a source that wrote the table before is no longer deleted, one of another table is",
   async (change) => {
     await start("none");
     await goesAhead((await open(CHANGES[change]("none"))).id);
     await expect(remove("plans-TWO")).rejects.toThrow();
+    await remove("trips-TWO");
+  },
+  T,
+);
+
+it(
+  "the table dropped: a source that wrote it before is still deleted, and that deletion cancelled",
+  async () => {
+    await start("none");
+    await goesAhead((await open(CHANGES["the table dropped"]("none"))).id);
+    await cancel((await remove("plans-TWO")).id);
     await remove("trips-TWO");
   },
   T,

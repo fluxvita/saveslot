@@ -384,8 +384,8 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "item.refreshed": [1, 2],
   "item.superseded": [1],
   "item.resolved": [1],
-  "deletion.confirmed": [1, 2],
-  "deletion.cancelled": [1],
+  "deletion.confirmed": [1, 2, 3],
+  "deletion.cancelled": [1, 2],
   "deletion.executed": [1, 2],
   "premise.changed": [1],
 };
@@ -458,10 +458,13 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
     "schema.compiled": [5],
   },
   // 5: what 0.7.0 reads: a write made on the page of an Artifact, its `origin` (§5.7) and its
-  // sources of kind `page_action` (§5.6).
+  // sources of kind `page_action` (§5.6); and a deletion by source, or its cancellation, that takes
+  // that release's rules to replay (§5.9).
   {
     "source.recorded": [2],
     "write.head": [2],
+    "deletion.confirmed": [3],
+    "deletion.cancelled": [2],
   },
 ];
 

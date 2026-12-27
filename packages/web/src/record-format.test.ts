@@ -3,6 +3,7 @@ import {
   dispatchRecordTarget,
   type FilterFieldMeta,
   formatRecordValue,
+  formatTargetTable,
   isDeletedValue,
   parseFilterValue,
   validateFilterDrafts,
@@ -158,4 +159,12 @@ describe("record-format helpers", () => {
     expect(dispatchRecordTarget("linked", "event", "r_0004")).toBeUndefined();
     expect(dispatchRecordTarget("derived", undefined, "r_0005")).toBeUndefined();
   });
+});
+
+it("formatTargetTable: a table dropped since with its ID, any other by its name", () => {
+  const row = `r_${"1".repeat(26)}` as never;
+  expect(formatTargetTable({ table: "home.notes", row }, "en")).toBe("home.notes");
+  const target = { table: "home.notes", dropped_table: "t3", row } as const;
+  expect(formatTargetTable(target, "en")).toBe("home.notes (dropped, t3)");
+  expect(formatTargetTable(target, "zh-CN")).toBe("home.notes (已移除, t3)");
 });

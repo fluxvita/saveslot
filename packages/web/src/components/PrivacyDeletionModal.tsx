@@ -30,7 +30,7 @@ import {
   type PreviewRefusedInfo,
   runPrivacyDeletionPreviewLoad,
 } from "../pending-helpers.ts";
-import { formatRecordValue, formatTargetLabel } from "../record-format.ts";
+import { formatRecordValue, formatTargetLabel, formatTargetTable } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
@@ -147,12 +147,13 @@ export function PrivacyDeletionPreviewBody({
             <div className="wv-produced-list">
               {removesOthers.map((entry) => (
                 <div
-                  key={`${entry.seq}-${entry.target.table}-${formatTargetLabel(entry.target, locale)}-${entry.item ?? ""}`}
+                  key={`${entry.seq}-${formatTargetTable(entry.target, locale)}-${formatTargetLabel(entry.target, locale)}-${entry.item ?? ""}`}
                   className="wv-rev-item"
                 >
                   <div className="wv-rev-top">
                     <span className="wv-mono-text num">
-                      {entry.target.table} · {formatTargetLabel(entry.target, locale)}
+                      {formatTargetTable(entry.target, locale)} ·{" "}
+                      {formatTargetLabel(entry.target, locale)}
                     </span>
                     <span className="wv-mark-chip is-bad num">#{entry.seq}</span>
                   </div>
@@ -253,12 +254,12 @@ export function PrivacyDeletionPreviewBody({
         <div className="wv-produced-list">
           {shownRows.map((row) => (
             <div
-              key={`${row.target.table}-${formatTargetLabel(row.target, locale)}-${row.result}`}
+              key={`${formatTargetTable(row.target, locale)}-${formatTargetLabel(row.target, locale)}-${row.result}`}
               className="wv-rev-item"
             >
               <div className="wv-rev-top">
                 <span className="wv-mono-text num">
-                  {row.target.table} · {formatTargetLabel(row.target, locale)}
+                  {formatTargetTable(row.target, locale)} · {formatTargetLabel(row.target, locale)}
                 </span>
                 <span className={`wv-mark-chip ${row.result === "deleted" ? "is-bad" : "is-warn"}`}>
                   {rowResultLabel(s.privacyDeleteRowResultLabels, row.result)}
@@ -301,12 +302,13 @@ export function PrivacyDeletionPreviewBody({
                 const fieldNames = Object.keys(entry.fields);
                 return (
                   <div
-                    key={`${entry.seq}-${entry.target.table}-${formatTargetLabel(entry.target, locale)}-${entry.item}`}
+                    key={`${entry.seq}-${formatTargetTable(entry.target, locale)}-${formatTargetLabel(entry.target, locale)}-${entry.item}`}
                     className="wv-rev-item"
                   >
                     <div className="wv-rev-top">
                       <span className="wv-mono-text num">
-                        {entry.target.table} · {formatTargetLabel(entry.target, locale)}
+                        {formatTargetTable(entry.target, locale)} ·{" "}
+                        {formatTargetLabel(entry.target, locale)}
                       </span>
                       <span className="wv-meta-chip num">
                         #{entry.seq} · {s.privacyDeleteItemBecomes(entry.item_becomes)}
@@ -349,12 +351,13 @@ export function PrivacyDeletionPreviewBody({
                 const fieldNames = Object.keys(entry.fields);
                 return (
                   <div
-                    key={`${entry.seq}-${entry.target.table}-${formatTargetLabel(entry.target, locale)}-${entry.from_item}`}
+                    key={`${entry.seq}-${formatTargetTable(entry.target, locale)}-${formatTargetLabel(entry.target, locale)}-${entry.from_item}`}
                     className="wv-rev-item"
                   >
                     <div className="wv-rev-top">
                       <span className="wv-mono-text num">
-                        {entry.target.table} · {formatTargetLabel(entry.target, locale)}
+                        {formatTargetTable(entry.target, locale)} ·{" "}
+                        {formatTargetLabel(entry.target, locale)}
                       </span>
                       <span className="wv-meta-chip num">#{entry.seq}</span>
                     </div>

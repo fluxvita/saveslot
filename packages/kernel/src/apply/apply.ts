@@ -70,6 +70,7 @@ import {
   type SlotTombstoneInput,
   type StoredItem,
 } from "./deletion.ts";
+import { deletionMetadata, deletionVersion } from "./deletion-version.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
 import {
   type ClearedStretches,
@@ -121,7 +122,7 @@ import {
   type SwitchInput,
 } from "./schema.ts";
 import type { SettleItem } from "./settle.ts";
-import { itemsInShape, slotVersions, versionAt } from "./shapes.ts";
+import { itemsInShape, lastTable, slotVersions, versionAt } from "./shapes.ts";
 import {
   corroborationEnds as endsOf,
   type OpenCell,
@@ -688,6 +689,7 @@ async function readInputs(
   if (p.type === "deletion.executed" && wholeSlotTarget(p.type, p.present["target"] as never))
     return { slotTombstone: await readSlotTombstone(tx, ev.header["slot"] as string) };
   if (p.type === "deletion.confirmed") {
+    await checkVersion(tx, ev, p.type, [p.present]);
     const deletion = await readDeletion(tx, ev, p);
     return {
       deletion: {
@@ -913,6 +915,22 @@ async function retiredDerivedOf(
   return [...out].filter((n) => !inUse.has(n)).sort();
 }
 
+/** Stops on a deletion or cancellation whose `v` is not the one its case calls for (09 §5.9). */
+async function checkVersion(
+  tx: ReadTx,
+  ev: ApplyEvent,
+  type: "deletion.confirmed" | "deletion.cancelled",
+  events: readonly Obj[],
+): Promise<void> {
+  const v = await deletionVersion(tx, type, ev.header["slot"] as string, events);
+  if (ev.header["v"] !== v)
+    throw new ApplyError(
+      "inconsistent",
+      ev.seq,
+      `${type} at v = ${String(ev.header["v"])}, not ${v}`,
+    );
+}
+
 /**
  * What a `deletion.confirmed` touches (./deletion.ts): every row with an item whose own block it
  * lists or that it restates, and every row its results list, each with its `write.base` events,
@@ -959,13 +977,6 @@ async function readDeletion(
     );
     for (const x of r.rows) targets.set(x.target_row, x.target_table);
   }
-  const v = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions s JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
-     WHERE s.slot_id = $1 AND s.state = 'current'`,
-    [ev.header["slot"] as string],
-  );
-  const body = v.rows[0]?.body;
-  const compiled = body == null ? undefined : (JSON.parse(body) as CompiledSchema);
   const rows: DeletionRow[] = [];
   const versions = await slotVersions(tx, ev.header["slot"] as string);
   const listed = new Set<string>();
@@ -980,15 +991,12 @@ async function readDeletion(
     for (const x of pend.rows) listed.add(`${Number(x.seq)} ${x.path}`);
   }
   for (const [rowId, tableId] of [...targets].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
-    const table = compiled?.tables.find((t) => t.id === tableId && t.kind === "base") as
-      | CompiledBaseTable
-      | undefined;
-    if (table === undefined) {
-      throw new ApplyError(
-        "inconsistent",
-        ev.seq,
-        `no table ${tableId} in the slot's current version`,
-      );
+    const table = lastTable(
+      versions.map((v) => v.compiled),
+      tableId,
+    );
+    if (table?.kind !== "base") {
+      throw new ApplyError("inconsistent", ev.seq, `no base table ${tableId} in the slot`);
     }
     // The row's writes before this event: a replay appends a batch of events before applying
     // them, so a later write may be in the table already.
@@ -1409,6 +1417,10 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
   const still = new Set(
     others.rows.flatMap((x) => (JSON.parse(x.body) as { sources: Seq[] }).sources),
   );
+  await checkVersion(tx, ev, "deletion.cancelled", [
+    await deletionMetadata(tx, cancelled as Seq),
+    p.present,
+  ]);
   const read = await readDeletion(tx, ev, p, { seq: cancelled, positions });
   const restored = [];
   for (const item of (p.present["restored_items"] as string[] | undefined) ?? []) {

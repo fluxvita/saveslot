@@ -58,13 +58,15 @@ import {
   type OpNumber,
   type PartitionId,
   type Seq,
+  type TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { addsOptionalFieldsOnly } from "../apply/convert.ts";
-import { slotVersions as shapesOf } from "../apply/shapes.ts";
+import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { edgeSources, endOrigins, endsOf, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
+import { noItems } from "../judge/fates.ts";
 import type { BlockAddress, ItemRef, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
@@ -93,7 +95,7 @@ import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { heldToSource } from "../write/pipeline.ts";
-import { replayShape } from "../write/plan.ts";
+import { droppedIn, replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
 import {
@@ -134,9 +136,14 @@ const refuse = (kind: RefusedKind, message: string, detail: Record<string, unkno
     ...detail,
   });
 
+/** A row or entity in a deletion's results (04-contract-types §1.5 `TargetRef`). */
+export type DeletionTarget = NamedTable & { readonly row?: string; readonly entity?: string };
+
 /** One affected row or entity, its replay worked out. */
 export interface RowPlan {
   readonly table: CompiledBaseTable;
+  /** The table was dropped (03-deletion «Rows of a table dropped since»). */
+  readonly dropped: boolean;
   readonly shape: TableShape;
   readonly id: string;
   readonly isState: boolean;
@@ -1011,7 +1018,7 @@ export async function planDeletionOf(
   /** Removal entries written before 0.5.1 whose ends rest on what this deletion takes away. */
   const removalEnds: BlockAddress[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const table = compiled.tables.find((t) => t.id === tableId);
+    const table = lastTable(versions, tableId);
     if (table === undefined || table.kind !== "base") {
       throw new WriteError("internal", "a cited row's table is not a base table now", {
         reason: "inconsistent",
@@ -1024,6 +1031,7 @@ export async function planDeletionOf(
     const shape = replayShape(table, versions);
     const isState = shape.kind === "state";
     const ctx: RowContext = {
+      ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),
       table: table.id,
       target: isState ? { entity: id as never } : { row: id as never },
       shape,
@@ -1158,6 +1166,7 @@ export async function planDeletionOf(
           state,
         ),
       );
+      if (ctx.dropped === true) result = { ...result, items: noItems(result.items) };
       restatedAlone = alone ?? result.replay.restated;
     } catch (e) {
       // A shape the replay refuses (`not_implemented`, by its kind): refused as this version's.
@@ -1292,6 +1301,7 @@ export async function planDeletionOf(
     );
     rows.push({
       table,
+      dropped: ctx.dropped === true,
       shape,
       id,
       isState,
@@ -1413,9 +1423,21 @@ export async function planDeletionOf(
   };
 }
 
+/** A row or entity as a deletion's results name it: a dropped table's ID beside its last name. */
+export const targetOf = (r: {
+  readonly table: { readonly id: string; readonly name: string };
+  readonly dropped: boolean;
+  readonly id: string;
+  readonly isState: boolean;
+}): DeletionTarget => ({
+  table: r.table.name,
+  ...(r.dropped ? { dropped_table: r.table.id as TableId } : {}),
+  ...(r.isState ? { entity: r.id } : { row: r.id }),
+});
+
 /** A row's or entity's line of the preview (04-contract-types §4.7 `DeletionRowResult`): outcome, what it is after, what it rests on. */
 export interface PreviewRow {
-  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly target: DeletionTarget;
   readonly result: string;
   /** Not given when deleted, nor for a row that does not exist after (revoked throughout). */
   readonly after?: {
@@ -1499,9 +1521,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
     const name = (f: FieldId) => nameOf.get(f) ?? f;
     const state = r.result.replay.state;
     const v = view(state);
-    const target = r.isState
-      ? { table: r.table.name, entity: r.id }
-      : { table: r.table.name, row: r.id };
+    const target = targetOf(r);
     const basis: Record<string, Seq[]> = {};
     for (const f of r.shape.required) {
       basis[name(f)] = [

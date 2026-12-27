@@ -3028,6 +3028,16 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
   // What the CLI gives of a preview and MCP left out (#1142): a stretch a field goes back over,
   // what confirming a write that becomes awaiting would change, the local service's deferred
   // erasure; and in a receipt, the metadata kept said once.
+  it("a row of a table dropped since: the table's ID beside its last name", () => {
+    const [first, ...rest] = preview.rows;
+    const target = { ...first?.target, dropped_table: "t3" };
+    const text = renderStrict("deletion_preview", {
+      ...preview,
+      rows: [{ ...first, target }, ...rest],
+    });
+    expect(text).toMatch(/expenses \(dropped, .*t3.*\) /);
+  });
+
   it("a field's stretch going back, an awaiting write's impact, the deferred erasure; the metadata kept said once", () => {
     const actor = { kind: "user", id: "u_1", name: "Ana" };
     const rows = preview.rows.map((r) =>

@@ -3,14 +3,13 @@
 // said before a draft is confirmed, and on the confirmation's receipt as what has happened.
 
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
-import { tablesCutOff } from "../apply/cut-off.ts";
+import { tablesRebuilt } from "../apply/cut-off.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { versionOf, writtenTables } from "./migration-failure.ts";
 
 /**
- * Those tables' names, a dropped one's as it was: the ones written up to `upTo` (now when not given)
- * that the switch from `before` to `after` drops, or rebuilds otherwise than by adding optional
- * fields. The member as a result carries it: none when there are none.
+ * Those tables' names: the ones written up to `upTo` (now when not given) that the switch from
+ * `before` to `after` rebuilds otherwise than by adding optional fields. The member as a result carries it: none when there are none.
  */
 export async function sourceDeletionLost(
   tx: ReadTx,
@@ -18,7 +17,7 @@ export async function sourceDeletionLost(
   after: CompiledSchema,
   upTo?: number,
 ): Promise<{ readonly source_deletion_lost?: string[] }> {
-  const cut = tablesCutOff(before, after);
+  const cut = tablesRebuilt(before, after);
   const written = await writtenTables(tx, cut, upTo);
   const names = cut
     .filter((id) => written.has(id))

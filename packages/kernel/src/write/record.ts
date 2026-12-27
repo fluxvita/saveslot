@@ -87,6 +87,8 @@ export interface RowContext {
    * restore count is read at the restore point in force at its write (`seenOfVer`). None: none.
    */
   readonly restores?: readonly RestorePoint[];
+  /** The table was dropped since: the switch closed its items, and none is opened or put back. */
+  readonly dropped?: true;
 }
 
 /** A stored event, parsed: its header fields this mapping reads, and its blocks by path. */

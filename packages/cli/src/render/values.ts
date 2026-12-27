@@ -83,9 +83,17 @@ export function periodOf(x: unknown): Part[] {
   return t`${untrusted(String(from))} until ${untrusted(String(to))}`;
 }
 
-/** A row's or entity's reference: its table and ID. */
+/**
+ * A row's or entity's reference: its table and ID. A table dropped since, by its own ID too: another
+ * may have the name it had.
+ */
 export function targetOf(x: unknown): Part[] {
   const r = obj(x);
   const ref = r["row"] ?? r["entity"];
-  return ref !== undefined ? t`${tableOf(r["table"])} ${idOf(ref)}` : [tableOf(r["table"])];
+  const dropped = r["dropped_table"];
+  const table =
+    dropped === undefined
+      ? [tableOf(r["table"])]
+      : t`${tableOf(r["table"])} (dropped, ${idOf(dropped)})`;
+  return ref !== undefined ? t`${table} ${idOf(ref)}` : table;
 }

@@ -208,7 +208,16 @@ export function rowInputs(
   const touchedBy = decoded.filter(listsRow).map((r) => r.event);
   const first = touchedBy.length === 0 ? undefined : Math.min(...touchedBy);
   if (first !== undefined) {
-    const after = own.find((e) => (e.header.op ?? e.header.seq) > first);
+    const after = own.find(
+      (e) =>
+        (e.header.op ?? e.header.seq) > first &&
+        // The switch that dropped the table closed the item: no operation on the row.
+        !(
+          ctx.dropped === true &&
+          e.header.type === "item.superseded" &&
+          (e.blocks["target"] as { reason?: string } | undefined)?.reason === "schema_switched"
+        ),
+    );
     if (after !== undefined) return { kind: "ops_after_deletion", op: after.header.op ?? 0 };
   }
   const byId = new Map(prior.deletions.map((d) => [d.id, d]));

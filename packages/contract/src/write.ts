@@ -414,7 +414,7 @@ export interface ResolveResult extends CommonResult {
     sv?: Sv;
     slot?: SlotName;
     /**
-     * Switched: the tables it rebuilt or dropped with rows in them. A source that wrote in one of
+     * Switched: the tables it rebuilt with rows in them. A source that wrote in one of
      * them before the switch can no longer be deleted (`SchemaImpact.source_deletion_lost`, as of
      * the switch). Absent when there are none.
      */

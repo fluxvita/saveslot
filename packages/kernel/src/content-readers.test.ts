@@ -163,7 +163,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         physicalTablesOf: 1,
         clearedLater: 5,
         readDerived: 2,
-        readDeletion: 4,
+        readDeletion: 3,
         readCancellation: 5,
         readExecution: 2,
         readSlotTombstone: 1,
@@ -178,6 +178,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "upgrade/format-6.ts": {
       why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does; which items a deletion's restatement gives as having no value (noValueSources: whether the block an item's source rows name holds `no_value` or `uncovered` and no `value`, never the value), to write their source rows as apply does; the result targets of deletion confirmations and cancellations (metadata), to fill deletion_versions as apply does (run)",
       readers: { physicalDefinitions: 1, noValueSources: 1, run: 1 },
+    },
+    "apply/deletion-version.ts": {
+      why: "which rows a deletion being cancelled touched, for its cancellation's `v`: its confirmation's `positions` and `results/<k>/target` (metadata)",
+      readers: { deletionMetadata: 1 },
     },
     "apply/derived-ahead.ts": {
       why: "a replay of a log with content removed: which `write.base` blocks a tombstone cleared or an import left as placeholders (addresses, `removed_by` and `placeholder_of` only), the deletion events' and derived writes' own `target` (metadata), and the current version's compiled definition, as apply/apply.ts reads it",

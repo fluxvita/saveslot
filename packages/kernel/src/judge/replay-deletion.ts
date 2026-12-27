@@ -811,8 +811,10 @@ function* replayIn(
     // as effective. One awaiting for `other_writer` (`ReplayOthers.referenced` does not list it) is
     // judged again here.
     const awaitingWritten = r.kind === "revoke" && r.items.some((x) => x.status === "awaiting");
+    // On a table nothing refers to any more (dropped since), judged again as any other.
     const referenced =
       awaitingWritten &&
+      table.referable !== false &&
       (others === undefined || !others.confirms.has(r.event) || others.referenced.has(r.event));
     if (referenced && decision === undefined) {
       throw new JudgeError(

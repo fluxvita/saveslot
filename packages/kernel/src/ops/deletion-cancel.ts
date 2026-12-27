@@ -36,11 +36,13 @@ import type {
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
+import { deletionMetadata, deletionVersion } from "../apply/deletion-version.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { slotVersions } from "../apply/shapes.ts";
+import { lastTable, slotVersions, tableNaming } from "../apply/shapes.ts";
 import { encodeCancellation } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
+import { noItems } from "../judge/fates.ts";
 import type { Restatement } from "../judge/index.ts";
 import { type RowState, stateFromRecord } from "../judge/index.ts";
 import {
@@ -65,7 +67,7 @@ import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { type SameKey, sameKeysOf } from "../write/keys.ts";
-import { replayShape } from "../write/plan.ts";
+import { droppedIn, replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, readSlots, rowEvents } from "../write/reads.ts";
 import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
 import type { RowContext, StoredEvent } from "../write/record.ts";
@@ -80,7 +82,7 @@ import {
   cancellationItemEventsOf,
   itemsFromLog,
 } from "./deletion-items.ts";
-import { refuseRowShapes } from "./deletion-plan.ts";
+import { type DeletionTarget, refuseRowShapes, targetOf } from "./deletion-plan.ts";
 import {
   type RegistryRefusal,
   refuseClosedInRegister,
@@ -211,6 +213,7 @@ function stillCarriedOut(e: unknown, dueAt: string): unknown {
 /** One row the cancellation touches, worked out. */
 interface CancelRow {
   readonly table: { readonly id: string; readonly name: string };
+  readonly dropped: boolean;
   readonly id: string;
   readonly isState: boolean;
   readonly result: CancellationResult;
@@ -258,7 +261,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
   const restores = await restoreHistory(tx);
   /** The row or entity `id`, as a cancellation reads it. */
   const cancelledRow = async (tableId: string, id: string) => {
-    const table = compiled.tables.find((t) => t.id === tableId);
+    const table = lastTable(versions, tableId);
     if (table === undefined || table.kind !== "base") {
       throw new WriteError("internal", "a cited row's table is not a base table now", {
         reason: "inconsistent",
@@ -268,6 +271,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     const shape = replayShape(table, versions);
     const isState = shape.kind === "state";
     const ctx: RowContext = {
+      ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),
       table: table.id,
       target: isState ? { entity: id as never } : { row: id as never },
       shape,
@@ -366,7 +370,14 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       held ??= e;
       continue;
     }
-    rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
+    rows.push({
+      table: { id: table.id, name: table.name },
+      dropped: ctx.dropped === true,
+      id,
+      isState,
+      result,
+      items,
+    });
   }
   if (held !== undefined) {
     const order = await laterOnEveryRow(prior, d.id, {
@@ -705,6 +716,7 @@ async function rowCancellation(
     }
     throw e;
   }
+  if (ctx.dropped === true) result = { ...result, items: noItems(result.items) };
   return { withIt, cancelling, records, replayOthers, logItems, result };
 }
 
@@ -790,6 +802,10 @@ export async function appendCancellation(
       keptEffective: [],
     }),
   };
+  const v = await deletionVersion(tx, "deletion.cancelled", plan.slot, [
+    await deletionMetadata(tx, plan.deletion.confirmed),
+    blocks,
+  ]);
   let seq: Seq | undefined;
   const { derived } = await refreshDerivedAround(
     tx,
@@ -806,6 +822,7 @@ export async function appendCancellation(
         events: [
           {
             type: "deletion.cancelled",
+            v,
             slot: plan.slot,
             ...(d.actor === "system" ? { trigger: "restore" } : {}),
             blocks,
@@ -828,17 +845,15 @@ export async function appendCancellation(
   return { seq: seq as Seq, derived };
 }
 
-type Target = { readonly table: string; readonly row?: string; readonly entity?: string };
-
 /**
  * The writes a cancellation turns back (04-contract-types `cancelled.reverted`): an (event, row)
  * one of whose items was in effect before it (with the deletion) and is pending after it (a
  * candidate or awaiting). A restatement of an item pending on both sides (09 §5.9 rules 2 and 3
  * restate some whose result did not change) is not one.
  */
-function revertedOf(rows: readonly CancelRow[], targetOf: (r: CancelRow) => Target) {
+function revertedOf(rows: readonly CancelRow[]) {
   const seen = new Set<string>();
-  const out: { seq: Seq; target: Target }[] = [];
+  const out: { seq: Seq; target: DeletionTarget }[] = [];
   const isIn = (s: string) => s === "applied" || s === "corroborated";
   for (const r of rows) {
     const before = r.result.before.items;
@@ -885,7 +900,7 @@ async function existingAt(
   seq: Seq,
 ): Promise<Set<string>> {
   const out = new Set<string>();
-  const tables = (await readSlots(tx)).find((x) => x.slot === slot)?.compiled.tables ?? [];
+  const versions = (await slotVersions(tx, slot)).map((v) => v.compiled);
   const byTable = new Map<string, { ids: string[]; isState: boolean }>();
   for (const r of rows) {
     const x = byTable.get(r.table) ?? { ids: [], isState: r.isState };
@@ -894,7 +909,7 @@ async function existingAt(
   }
   const open = "v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)";
   for (const [tableId, x] of byTable) {
-    const t = tables.find((y) => y.id === tableId);
+    const t = lastTable(versions, tableId);
     if (t === undefined || t.kind !== "base") continue;
     const ver = `"${t.physical.table}__ver"`;
     const r = await tx.query<{ row_id: string }>(
@@ -926,12 +941,7 @@ async function rowsOf(
   head: Readonly<Record<string, unknown>>,
   rc: number,
 ): Promise<CancelledOut["rows"][number][]> {
-  const names = new Map(
-    ((await readSlots(tx)).find((x) => x.slot === slot)?.compiled.tables ?? []).map((t) => [
-      t.id as string,
-      t.name,
-    ]),
-  );
+  const named = await tableNaming(tx, slot, seq);
   const listed = Object.entries(head)
     .filter(([p]) => /^results\/\d+\/target$/.test(p))
     .map(([p, b]) => {
@@ -950,9 +960,8 @@ async function rowsOf(
   );
   return listed.map((x) => {
     const v = vers.get(x.id);
-    const name = names.get(x.table) ?? x.table;
     return {
-      target: x.isState ? { table: name, entity: x.id } : { table: name, row: x.id },
+      target: { ...named(x.table), ...(x.isState ? { entity: x.id } : { row: x.id }) },
       ...(existing.has(x.id) && v !== undefined ? { ver: verOf(v as Seq, rc) } : {}),
     };
   });
@@ -1118,8 +1127,6 @@ export async function cancelDeletion(
         now: ctx.now,
         head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
       });
-      const targetOf = (r: CancelRow): Target =>
-        r.isState ? { table: r.table.name, entity: r.id } : { table: r.table.name, row: r.id };
       // The rows as its event lists them, read back as a replayed receipt reads them.
       const [own] = await readEvents(tx, seq, seq);
       const head = Object.fromEntries(
@@ -1138,7 +1145,7 @@ export async function cancelDeletion(
           status: "resolved",
           cancelled: {
             rows,
-            reverted: revertedOf(plan.rows, targetOf),
+            reverted: revertedOf(plan.rows),
             restored: restoredOf(plan.rows),
             kept_superseded: [],
             kept_effective: [],

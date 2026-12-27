@@ -28,7 +28,12 @@ import {
   type HeaderRule,
   VERSIONED_HEADER_RULES,
 } from "./header.ts";
-import { DELETION_EVENT_RULES, DELETION_SHAPES, deletionEventVersion } from "./shapes-deletion.ts";
+import {
+  DELETION_EVENT_RULES,
+  DELETION_SHAPES,
+  deletionEventVersion,
+  wholeSlotTarget,
+} from "./shapes-deletion.ts";
 import { SCHEMA_EVENT_RULES, SCHEMA_SHAPES } from "./shapes-schema.ts";
 import { WRITE_EVENT_RULES, WRITE_SHAPES } from "./shapes-write.ts";
 import { isEventInteger, isHash, isId, isInstant } from "./values.ts";
@@ -369,11 +374,14 @@ export function parseEvent(
       op: (h["op"] as number | undefined) ?? (h["seq"] as number),
     });
   }
-  // §5.9 «Deleting a whole slot»: a confirmation or tombstone is at v = 2 exactly in its whole-slot form.
+  // §5.9 «Deleting a whole slot»: a confirmation or tombstone is at v = 2 exactly in its whole-slot
+  // form. A deletion by source may be confirmed at v = 3 too: whether it is, the schema at it says
+  // («The `v` of a per-source deletion»), which the kernel checks as it applies it.
   if (type === "deletion.confirmed" || type === "deletion.executed") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     check(
-      v === deletionEventVersion(type, blocks["target"] ?? null),
+      v === deletionEventVersion(type, blocks["target"] ?? null) ||
+        (type === "deletion.confirmed" && v === 3 && !wholeSlotTarget(type, blocks["target"])),
       "header.v",
       "not the version of its form",
       issues,
