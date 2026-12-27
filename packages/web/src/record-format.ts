@@ -4,6 +4,7 @@
 import type {
   EntityId,
   FieldType,
+  Marks,
   Quantity,
   RowId,
   TargetRef,
@@ -175,6 +176,17 @@ export function isQuantity(value: Value | undefined): value is Quantity {
     typeof value.value === "string" &&
     typeof value.unit === "string"
   );
+}
+
+/**
+ * Whether a deletion took what a row does not give: a field, or an end of its interval. An empty
+ * value and an open end are `null` (04-contract-types «4.1 A row in a read result»).
+ */
+export function isDeletedValue(
+  value: Value | undefined,
+  marks: Pick<Marks, "partially_deleted"> | undefined,
+): boolean {
+  return value === undefined && marks?.partially_deleted === true;
 }
 
 /** Formats a contract `Value` as safe plain text without losing decimal precision. */

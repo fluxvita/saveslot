@@ -20,7 +20,7 @@ import { type OfOneTable, type WebClient, WebError } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
-import { dispatchRecordTarget, formatRecordValue } from "../record-format.ts";
+import { dispatchRecordTarget, formatRecordValue, isDeletedValue } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
@@ -28,7 +28,7 @@ import { RefreshIcon } from "./Icons.tsx";
 import { MarksBadges } from "./MarksBadges.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { SourceDrawer } from "./SourceDrawer.tsx";
-import { InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
+import { DeletedValue, InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
 
 function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -541,6 +541,14 @@ export function RowDetailPage({
   const firstRow = rows[0];
   const isState = table.time?.type === "state";
 
+  // A record as it was is in the schema version of its time: a field added since is not in it, and
+  // was not deleted. Where the versions differ, another stretch that gives the field shows it was there.
+  const wasThere = (field: string, historical: boolean) =>
+    !historical ||
+    asOfResult === null ||
+    asOfResult.sv === table.sv ||
+    asOfResult.rows.some((r) => r.values[field] !== undefined);
+
   const renderRowValuesBlock = (row: Row, historical: boolean) => (
     <section
       key={`${row.row ?? row.entity ?? "group"}-${row.valid_from ?? "all"}-${row.ver ?? ""}`}
@@ -596,11 +604,16 @@ export function RowDetailPage({
                     }
                     title={valueHover(row.values[field.name], field.type, locale, table.timezone)}
                   >
-                    {formatRecordValue(row.values[field.name], locale, {
-                      fieldType: field.type,
-                      ...(field.unit !== undefined ? { unit: field.unit } : {}),
-                      timeZone: table.timezone,
-                    })}
+                    {isDeletedValue(row.values[field.name], row.marks) &&
+                    wasThere(field.name, historical) ? (
+                      <DeletedValue locale={locale} />
+                    ) : (
+                      formatRecordValue(row.values[field.name], locale, {
+                        fieldType: field.type,
+                        ...(field.unit !== undefined ? { unit: field.unit } : {}),
+                        timeZone: table.timezone,
+                      })
+                    )}
                   </td>
                   <td>
                     <div className="wv-field-meta-cell">

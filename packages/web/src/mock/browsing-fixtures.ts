@@ -760,8 +760,11 @@ const EXPENSE_BASE_ROWS: readonly Row[] = Array.from({ length: 26 }, (_, i) => {
     };
   }
   if (i === 2) {
+    // Its note was from a source deleted since: not given, where an empty one is null.
+    const { note: _, ...values } = base.values;
     return {
       ...base,
+      values,
       marks: {
         pending_deletion: { item: PENDING_4 },
         partially_deleted: true,
@@ -1181,13 +1184,21 @@ export function mockTimelineFor(table: string, row: Row): TimelineResult {
 
 export function mockAsOfFor(table: string, row: Row, asOf: number | string): AsOfResult {
   const seq = typeof asOf === "number" ? asOf : 98;
+  // Before #98, part of the row was from a source deleted since: the last field that has a value
+  // and, on a state table, the end are left out.
+  const deleted = seq < 98;
+  const gone = deleted
+    ? Object.keys(row.values).findLast((field) => row.values[field] !== null)
+    : undefined;
+  const values =
+    table === "ledger.expenses" && seq < 100 ? { ...row.values, amount: "19.00" } : row.values;
+  const { valid_to, valid_to_inclusive, ...rest } = row;
   const historicalRow: Row = {
-    ...row,
+    ...(deleted ? rest : row),
     ver: `h${seq}.0`,
     historical: true,
-    values:
-      table === "ledger.expenses" && seq < 100 ? { ...row.values, amount: "19.00" } : row.values,
-    ...(seq < 98 ? { marks: { partially_deleted: true as const } } : {}),
+    values: Object.fromEntries(Object.entries(values).filter(([field]) => field !== gone)),
+    ...(deleted ? { marks: { partially_deleted: true as const } } : {}),
   };
   return {
     mode: "as_of",

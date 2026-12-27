@@ -33,6 +33,7 @@ A page reads only what it shows; a list does not fetch each item's details to fi
 ## 3. Data marks and the items behind them
 
 - **Every value shown carries its marks**, as the row gives them (04-contract-types.md `Marks`; `InputMarks` on a derived row): disputed, awaiting confirmation, flagged, corrected, revoked, partially deleted, pending deletion, and the marks of a referenced row. `possibly_affected` (and its count in `marks_summary`) is worked out from what a caller read and is not given on `/web` ([`02-sessions.md`](02-sessions.md) §1). A page does not drop a mark, nor merge marks of different kinds into one.
+- **A value a deletion took is not shown as an empty one**: where a row marked partially deleted does not give a field (an empty value is given as `null`), the page says that the value was deleted; in a record as it was at a moment, not where the field may have been added since. It says the same of a start or an end such a row does not give, and does not show it as open.
 - **A mark that names an item links to it**: `disputed`, `awaiting`, `flagged` and `pending_deletion` link to the details of their `item`; a derived row's `InputMarks.items` link to theirs. The link uses the item's ID (§8).
 - A linked table's row is marked `linked`; it names no item and links to none.
 

@@ -3,6 +3,7 @@ import {
   dispatchRecordTarget,
   type FilterFieldMeta,
   formatRecordValue,
+  isDeletedValue,
   parseFilterValue,
   validateFilterDrafts,
   validWhereOpsForType,
@@ -106,6 +107,15 @@ describe("record-format helpers", () => {
         { field: "distance_km", op: ">=", value: { value: "5.0", unit: "km" } },
       ],
     });
+  });
+
+  it("tells a value a deletion took from an empty one, by the row's mark", () => {
+    const deleted = { partially_deleted: true as const };
+    expect(isDeletedValue(undefined, deleted)).toBe(true);
+    expect(isDeletedValue(null, deleted)).toBe(false);
+    expect(isDeletedValue("0", deleted)).toBe(false);
+    expect(isDeletedValue(undefined, {})).toBe(false);
+    expect(isDeletedValue(undefined, undefined)).toBe(false);
   });
 
   it("formats quantities, booleans, nulls, decimals, and zoned_datetime without guessing on untyped text", () => {
