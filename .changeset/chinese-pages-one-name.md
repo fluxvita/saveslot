@@ -1,6 +1,5 @@
 ---
 "@fluxvita/saveslot-server": patch
-"@fluxvita/saveslot-web": patch
 "@fluxvita/saveslot-daemon": patch
 "@fluxvita/saveslot": patch
 ---
