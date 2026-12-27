@@ -16,7 +16,7 @@
 #                      guarantees to a host page, in Chromium), not required yet: a maintainer
 #                      decides when to require it.
 #   push to a main line: forbidden-terms, secrets; `pnpm check` on the pinned Node, and on a
-#                      release branch also on Node 26 LTS; test-postgres (in two shards, see below), age-interop
+#                      release branch also on Node 26 LTS; test-postgres (in three shards, see below), age-interop
 #   nightly, by hand:  the same as a push to a main line but forbidden-terms and secrets, on Node 26
 #                      LTS too (by hand: when the input `node26` asks for it), with the
 #                      tests on the host's fsync (SAVESLOT_TEST_DURABILITY,
@@ -349,22 +349,22 @@ jobs:
   # against the 18 server, which refuses a server newer than itself, so the 18 client is installed
   # from apt.postgresql.org (key pinned by SHA-256).
   #
-  # In two shards, each on a runner and a server of its own, as test:unit and test:prop, and one job
-  # under the name `test-postgres` that passes only when both did. Whole, it took 18 to 25 minutes
-  # of tests on the CI runner, and was cut at its 30 on a slower one: the deletion property tests
-  # take most of it (delete-log.prop.test.ts alone 7 to 13 minutes). Split by Vitest's `--shard`
-  # (the files by the hash of their path), the slower shard holds 60 % of the files' summed time,
-  # about 15 minutes of tests on a slow runner and 18 on the slowest seen; the timeout leaves that
-  # half again. Three shards would save a few minutes for another runner and server.
+  # In three shards, each on a runner and a server of its own, as test:unit, and one job under the
+  # name `test-postgres` that passes only when all did. In two, a shard took 17 to 28 minutes and
+  # was cut at its 30 on a slow runner, no test failing. Split by Vitest's `--shard` (the files by
+  # the hash of their path), the longest of three takes about 17 minutes on a mean runner and 24 on
+  # the one that was cut, half as slow again. The deletion property tests take the most
+  # (delete-log.prop.test.ts alone 9 minutes). When a shard goes past 25, look at how the files are
+  # spread before raising the timeout.
   test-postgres-shard:
-    name: test-postgres (shard ${{ matrix.shard }}/2)
+    name: test-postgres (shard ${{ matrix.shard }}/3)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:18.7
@@ -471,9 +471,9 @@ jobs:
             line=$(echo "$v" | cut -d. -f1,2 | tr . _)
             echo "SAVESLOT_TEST_PREVIOUS_$line=$dir" >> "$GITHUB_ENV"
           done
-      - run: pnpm test:postgres --shard=${{ matrix.shard }}/2
+      - run: pnpm test:postgres --shard=${{ matrix.shard }}/3
 
-  # `test-postgres`, as `check-prop` above: it passes only when both shards passed. Not on a pull
+  # `test-postgres`, as `check-prop` above: it passes only when all the shards passed. Not on a pull
   # request, where the shards do not run.
   test-postgres:
     needs: test-postgres-shard
