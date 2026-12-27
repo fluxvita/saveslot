@@ -3,11 +3,13 @@
 // The block catalog, for a surface that writes it as saveslot's own text (05-surfaces §6).
 export { catalog as blockCatalog } from "@fluxvita/saveslot-artifact";
 export {
+  countOthersAtWork,
   hasSlotIdShape,
   isJsonNumber,
   keepNumberText,
   type LinkedProviders,
   linkedProviders,
+  takingTurns,
 } from "@fluxvita/saveslot-kernel";
 export * from "./activity-waits.ts";
 export * from "./admission.ts";

@@ -69,7 +69,12 @@ import type { BlockAddress, ItemRef, OpRecord, Restatement, TableShape } from ".
 import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
-import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
+import {
+  type DeletionResult,
+  deletionSteps,
+  type ReplayOthers,
+  replaySteps,
+} from "../judge/replay-deletion.ts";
 import { overlay } from "../judge/restate.ts";
 import { endGivers, gapGivers } from "../judge/results.ts";
 import { undoEntries, withWriteBackSources } from "../judge/revert.ts";
@@ -82,6 +87,7 @@ import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
+import { takingTurns } from "../store/turns.ts";
 import { type Interval as Stretch, startOf } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
@@ -141,7 +147,7 @@ export interface RowPlan {
   readonly items: ReadonlyMap<string, LogItem>;
   /** The last event of the row's log (its own and its items'): what its version is in the summary. */
   readonly last: Seq;
-  readonly result: ReturnType<typeof deletionResult>;
+  readonly result: DeletionResult;
   /** This deletion's restatements alone, without the other pending deletions (its positions). */
   readonly restatedAlone: readonly Restatement[];
   /**
@@ -1044,20 +1050,24 @@ export async function planDeletionOf(
       ? await othersOf(tx, records, events, id)
       : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
     // The state before this deletion: the records', with the other pending deletions (and what
-    // cancellations kept in effect) replayed, as `deletionResult` takes it. An awaiting item an
+    // cancellations kept in effect) replayed, given to `deletionSteps`. An awaiting item an
     // earlier deletion opened has its members there, not in the records as written.
     const state =
       inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0
-        ? replayDeletion(
-            shape,
-            records,
-            inputs.pendingBefore,
-            [],
-            inputs.latest,
-            new Set(),
-            inputs.keptEffective,
-            undefined,
-            replayOthers,
+        ? (
+            await takingTurns(
+              replaySteps(
+                shape,
+                records,
+                inputs.pendingBefore,
+                [],
+                inputs.latest,
+                new Set(),
+                inputs.keptEffective,
+                undefined,
+                replayOthers,
+              ),
+            )
           ).state
         : stateFromRecord(shape, records);
     // Which pending item each (event, target) is in, as the row's item events say.
@@ -1069,7 +1079,7 @@ export async function planDeletionOf(
         : undefined,
       prior.events,
     );
-    let result: ReturnType<typeof deletionResult>;
+    let result: DeletionResult;
     let restatedAlone: readonly Restatement[];
     try {
       const withOthers = inputs.pendingBefore.size > 0 || inputs.touchedBy.length > 0;
@@ -1082,16 +1092,20 @@ export async function planDeletionOf(
       const baseline = withOthers
         ? overlay(
             inputs.latestAlone,
-            replayDeletion(
-              shape,
-              records,
-              new Set(),
-              [],
-              inputs.latestAlone,
-              new Set(),
-              inputs.keptEffective,
-              undefined,
-              replayOthers,
+            (
+              await takingTurns(
+                replaySteps(
+                  shape,
+                  records,
+                  new Set(),
+                  [],
+                  inputs.latestAlone,
+                  new Set(),
+                  inputs.keptEffective,
+                  undefined,
+                  replayOthers,
+                ),
+              )
             ).restated,
             new Set(),
             records,
@@ -1099,16 +1113,20 @@ export async function planDeletionOf(
         : undefined;
       const alone =
         baseline !== undefined
-          ? replayDeletion(
-              shape,
-              records,
-              deleted,
-              [],
-              baseline,
-              new Set(),
-              inputs.keptEffective,
-              undefined,
-              replayOthers,
+          ? (
+              await takingTurns(
+                replaySteps(
+                  shape,
+                  records,
+                  deleted,
+                  [],
+                  baseline,
+                  new Set(),
+                  inputs.keptEffective,
+                  undefined,
+                  replayOthers,
+                ),
+              )
             ).restated
           : undefined;
       // What its own list clears, the event restates as it is too (09 §5.9 rule 2): by a dep
@@ -1120,22 +1138,25 @@ export async function planDeletionOf(
         `${d.event}/${d.target}/${d.k}`;
       const takenHere = (d: { event: number; target: string }) =>
         deleted.has(`${d.event}/${d.target}`);
-      result = deletionResult(
-        shape,
-        records,
-        new Set([...deleted, ...inputs.pendingBefore]),
-        inputs.pendingBefore,
-        logItems.given,
-        () => [],
-        inputs.latest,
-        inputs.keptEffective,
-        withOthers
-          ? {
-              dep: (d) => takenHere(d) || byRef.has(ref(d)),
-              carried: (d) => takenHere(d) || byRef.get(ref(d))?.status === "dropped",
-            }
-          : undefined,
-        replayOthers,
+      result = await takingTurns(
+        deletionSteps(
+          shape,
+          records,
+          new Set([...deleted, ...inputs.pendingBefore]),
+          inputs.pendingBefore,
+          logItems.given,
+          () => [],
+          inputs.latest,
+          inputs.keptEffective,
+          withOthers
+            ? {
+                dep: (d) => takenHere(d) || byRef.has(ref(d)),
+                carried: (d) => takenHere(d) || byRef.get(ref(d))?.status === "dropped",
+              }
+            : undefined,
+          replayOthers,
+          state,
+        ),
       );
       restatedAlone = alone ?? result.replay.restated;
     } catch (e) {
@@ -1225,16 +1246,20 @@ export async function planDeletionOf(
           row: id,
         });
       }
-      return replayDeletion(
-        shape,
-        records,
-        then.pendingBefore,
-        [],
-        then.latest,
-        new Set(),
-        then.keptEffective,
-        undefined,
-        replayOthers,
+      return (
+        await takingTurns(
+          replaySteps(
+            shape,
+            records,
+            then.pendingBefore,
+            [],
+            then.latest,
+            new Set(),
+            then.keptEffective,
+            undefined,
+            replayOthers,
+          ),
+        )
       ).state;
     };
     const stateAfter = (seq: Seq) => {

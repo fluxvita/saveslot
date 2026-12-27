@@ -168,6 +168,11 @@ export class ActivityWaits {
     return this.#stopping;
   }
 
+  /** The calls waiting to be woken at this moment: nothing is done for them until then. */
+  get parked(): number {
+    return this.#stoppers.size;
+  }
+
   stop(): void {
     this.#stopping = true;
     for (const fn of [...this.#stoppers.values()]) fn();
