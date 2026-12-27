@@ -14,7 +14,9 @@ import {
   type IntervalSet,
   isNothing,
   meet,
+  minus,
   NOTHING,
+  within,
 } from "../time/index.ts";
 import {
   contributionKey,
@@ -40,11 +42,18 @@ interface Written {
 export interface Repeated {
   (event: number, target: Target): IntervalSet;
   /**
-   * The days (event, target) spoke of when written, whatever became of it, and those that cannot be
-   * told from them any more, by the same rule. Days it covers in a replay beyond these it reaches
-   * only because of a deletion.
+   * The days of `valid`, the interval of (event, target) in the replay, that the write spoke of
+   * itself (03-deletion «Carried values»): of its pieces between the days `ends`, the ones somebody
+   * who stands states, those wholly within what it recorded. Beyond them it reaches only because of
+   * a deletion, or nobody can tell any more where it stopped. All of `valid` for a write of which
+   * nothing took effect when written.
    */
-  spoken(event: number, target: Target): IntervalSet;
+  spoken(
+    x: { readonly event: number; readonly target: Target; readonly valid: IntervalSet },
+    ends: () => readonly BizPoint[],
+  ): IntervalSet;
+  /** The items (event, target) has in the records, whatever became of them. */
+  recorded(event: number, target: Target): readonly ItemRef[];
   /**
    * The contributions standing that state day `p` where a stretch of (event, target) was cut when
    * written, as its record names them: what a decision that stops there rests on (09 §3.5).
@@ -145,11 +154,20 @@ export function repeatedWhenWritten(
     return canonical(reach(own, candidate).flatMap((x) => (x.reached ? [] : [x.cell])));
   });
   return Object.assign(repeated, {
-    spoken: once((event, target) => {
-      const own = itemsOf(event, target);
-      const said = canonical(own.flatMap((x) => x.item.valid));
-      return canonical(reach(own, said).flatMap((x) => (x.reached ? [x.cell] : [])));
-    }),
+    spoken: (
+      x: { readonly event: number; readonly target: Target; readonly valid: IntervalSet },
+      ends: () => readonly BizPoint[],
+    ) => {
+      const own = itemsOf(x.event, x.target);
+      if (!own.some((y) => y.item.status === "applied" || y.item.status === "corroborated"))
+        return x.valid;
+      const said = canonical(own.flatMap((y) => y.item.valid));
+      if (isNothing(minus(x.valid, said))) return x.valid;
+      const days = [...new Set([...ends(), ...cutPoints([x.valid])])].sort();
+      return canonical(cut(days).filter((c) => within(c, x.valid) && within(c, said)));
+    },
+    recorded: (event: number, target: Target) =>
+      itemsOf(event, target).map(({ op, item }) => ({ event: op.event, target, k: item.k })),
     statedAt: (event: number, target: Target, p: BizPoint) =>
       itemsOf(event, target)
         .filter((x) => bounds(x.item.valid, p))

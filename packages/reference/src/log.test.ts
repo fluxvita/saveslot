@@ -3596,12 +3596,12 @@ describe("a take on existence, a take in a replay, and what covers a take", () =
     ]);
   });
 
-  it("a write outside O a deletion extends into the take, taken back by an earlier undo: its write-back covers", () => {
+  it("a write outside O a deletion extends into the take, taken back by an earlier undo: its write-back leaves the take", () => {
     // #16 (8 from 10-20 to the next change, #13's start at 11-05) is in effect when the take is
     // judged but outside its range, so not in O; #19 undoes it. Deleting S7 removes #13: #16 runs
     // on over the take's range, registered as taken back there too (an undo's range is found
-    // again in a replay), so it gives nothing; #19's write-back of 1, outside O as well, covers
-    // the take where no later write in O (#21) supersedes it.
+    // again in a replay), so it gives nothing; #19's write-back of 1, outside O as well, runs on
+    // with it, but only up to 11-05 did it speak of itself: the take keeps its days.
     const log: LogEntry[] = [
       w(10, { f2: ["1", "S1"] }, g("10-01", "open")),
       w(12, { f2: ["7", "S7"] }, g("11-05", "open"), { seen: 10, ...ack }),
@@ -3620,7 +3620,7 @@ describe("a take on existence, a take in a replay, and what covers a take", () =
     expect(ev.items.find((x) => x.event === 16)?.registrations).toEqual([
       { byOp: 18, valid: [{ from: d("10-20"), to: null }] },
     ]);
-    expect(tl(ev)).toEqual(['[10-01, 11-06) "1"', '[11-06, 11-08) "5"', '[11-08, inf) "1"']);
+    expect(tl(ev)).toEqual(['[10-01, 11-05) "1"', '[11-05, 11-10) "5"', '[11-10, inf) "1"']);
   });
 
   // #21 awaits confirmation when written (it erases the change points it saw; #16 is only a

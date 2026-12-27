@@ -1723,6 +1723,147 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     expect(b.ref).toEqual(b.kernel);
   });
 
+  // #10 says 1; #20 says 2 on [10-20, 11-10); #30, after #20 and with no end given, says 3 from 10-15
+  // and stopped at 10-20: it never met the conflict, and the person who took #40 was not shown it.
+  // S20 deleted: #30 runs on, and covers the decision only on the days it spoke of itself.
+  const olderWrite = (...taken: Op[]) => [
+    refWrite(10, 0, "10-01", null, "1", { ack: true }),
+    refWrite(20, 10, "10-20", "11-10", "2", { ack: true }),
+    toChange(30, 20, "10-15", "3"),
+    ...taken,
+  ];
+  const second = refWrite(35, 30, "10-18", "10-20", "1", { ack: true });
+  it.each<[string, Op[], string[], (string | null)[][]]>([
+    [
+      "the candidate has both its ends",
+      [refWrite(40, 10, "10-20", "11-10", "9", { explicit: true })],
+      ["S20"],
+      [
+        ["10-01", "1"],
+        ["10-15", "3"],
+        ["10-20", "9"],
+        ["11-10", "3"],
+      ],
+    ],
+    [
+      "the candidate has no end",
+      [refWrite(40, 10, "10-20", null, "9", { explicit: true })],
+      ["S20"],
+      [
+        ["10-01", "1"],
+        ["10-15", "3"],
+        ["10-20", "9"],
+      ],
+    ],
+    [
+      "the candidate only repeated the value past the deleted write's end",
+      [refWrite(40, 10, "10-20", null, "1", { explicit: true })],
+      ["S20"],
+      [
+        ["10-01", "1"],
+        ["10-15", "3"],
+        ["10-20", "1"],
+      ],
+    ],
+    [
+      "the candidate also repeated what another write says before it",
+      [second, refWrite(40, 10, "10-18", "11-10", "1", { explicit: true })],
+      ["S20"],
+      [
+        ["10-01", "1"],
+        ["10-15", "3"],
+        ["10-18", "1"],
+        ["11-10", "3"],
+      ],
+    ],
+    [
+      "nobody states any more where the older write stopped",
+      [second, refWrite(40, 10, "10-18", "11-10", "1", { explicit: true })],
+      ["S20", "S35"],
+      [
+        ["10-01", "1"],
+        ["10-15", "3"],
+        ["10-18", "1"],
+        ["11-10", "3"],
+      ],
+    ],
+  ])(
+    "an older write a take's impact did not list, running on by the deletion: %s",
+    (_, more, gone, values) => {
+      const b = sideBySide(
+        [...olderWrite(...more), takeOp(60, 41)],
+        gone,
+        gone.map((x) => contributionKey(Number(x.slice(1)) + 1, "f2")),
+      );
+      expect(b.kernel).toEqual(values.map(([from, v]) => [d(from as string), v]));
+      expect(b.ref).toEqual(b.kernel);
+    },
+  );
+
+  // The same histories, the value before the conflict (#10's) put back instead.
+  it.each<[string, Op[], string[], string]>([
+    [
+      "the candidate has both its ends",
+      [refWrite(40, 10, "10-20", "11-10", "9", { explicit: true })],
+      ["S20"],
+      "10-20",
+    ],
+    [
+      "nobody states any more where the older write stopped",
+      [second, refWrite(40, 10, "10-18", "11-10", "9", { explicit: true })],
+      ["S20", "S35"],
+      "10-18",
+    ],
+  ])("the value put back stays where an older write only runs on to: %s", (_, more, gone, from) => {
+    const b = sideBySide(
+      [...olderWrite(...more), resolveOp(60, "take_previous", 41)],
+      gone,
+      gone.map((x) => contributionKey(Number(x.slice(1)) + 1, "f2")),
+    );
+    expect(b.kernel).toEqual([
+      [d("10-01"), "1"],
+      [d("10-15"), "3"],
+      [d(from), "1"],
+      [d("11-10"), "3"],
+    ]);
+    expect(b.ref).toEqual(b.kernel);
+  });
+
+  it("a decision that starts where a write since stopped when written rests on who states that day", () => {
+    // #50 (seen #10) repeats #45's 1 on [11-08, 11-23), whose ends #40 and #30 state too, and is a
+    // candidate around it. #70 says 4 and stopped at #60's start. S45 deleted: #60's 2 is there
+    // without it, #70 runs on over it, and the decision has its value from 11-10, the day #60 states.
+    const ops = [
+      refWrite(10, 0, "10-01", null, "1", { ack: true }),
+      refWrite(20, 10, "10-11", null, "2", { ack: true }),
+      refWrite(30, 20, "11-23", null, "7", { ack: true }),
+      refWrite(40, 30, "11-06", "11-08", "6", { ack: true }),
+      refWrite(45, 40, "11-08", "11-23", "1", { ack: true }),
+      refWrite(50, 10, "10-05", null, "1", { explicit: true }),
+      refWrite(60, 45, "11-10", "11-15", "2", { ack: true }),
+      toChange(70, 60, "11-09", "4"),
+      takeOp(80, 51),
+    ];
+    const one = sideBySide(ops, ["S45"], [contributionKey(46, "f2")]);
+    expect(one.ref).toEqual(one.kernel);
+    expect(one.kernel).toEqual([
+      [d("10-01"), "1"],
+      [d("11-09"), "4"],
+      [d("11-10"), "1"],
+    ]);
+    const there = one.after.state.items.filter(
+      (x) => x.event === 81 && x.valid.some((v) => v.from === d("11-10")),
+    );
+    expect(there.flatMap((x) => x.deps.map((y) => y.event))).toContain(61);
+    // Without #60 nobody states the day.
+    const both = sideBySide(
+      ops,
+      ["S45", "S60"],
+      [contributionKey(46, "f2"), contributionKey(61, "f2")],
+    );
+    expect(both.ref).toEqual(both.kernel);
+  });
+
   it("the end of a span corrected as it was, which only a deleted write stated, holds no decision", () => {
     // #30 corrects #20's value by its span, from 11-04. #50 (seen #30) stopped there, a candidate
     // against #40. S20 deleted: nobody states 11-04, the decision runs on to #40's end.

@@ -1553,14 +1553,25 @@ class Replay {
   }
 
   /**
-   * What write (event, target) spoke of itself, with what a line nobody gives any more joins to it;
-   * the rest of what it covers it reaches only because of a deletion.
+   * The days write `x` spoke of itself, of those it has before operation `n` (03-deletion «Carried
+   * values»): its interval cut at every day an item on its target or on existence then begins or
+   * ends at, whatever its status; the pieces that were wholly its own when written. The rest it
+   * reaches only because of a deletion. All of it where nothing of it took effect when written.
    */
-  spokenBy(x: Item): IvSet {
-    const key = etKey(x.event, x.target);
-    const base = this.rec.writeTime.get(key);
-    if (base === undefined) return x.valid;
-    return intersect(x.valid, this.joinedTo(key, union(...base.map((b) => b.valid))));
+  spokenBy(x: Item, n: OpNumber): IvSet {
+    const base = this.rec.writeTime.get(etKey(x.event, x.target));
+    if (base === undefined || !base.some((b) => effective(b.status))) return x.valid;
+    const own = union(...base.map((b) => b.valid));
+    const on = (t: Target) => x.target === "existence" || t === x.target || t === "existence";
+    const there = [
+      ...this.items.filter((y) => y.op < n && on(y.target)),
+      ...this.shadows.filter((y) => on(y.target)),
+    ].map((y) => y.valid);
+    return union(
+      ...elementarySegments(endpoints([x.valid, ...there]))
+        .filter((s) => covers(x.valid, s) && covers(own, s))
+        .map((s) => [s]),
+    );
   }
 
   /** `start`, of the days contribution `key` was written with, and what lost lines join to it. */
@@ -1957,7 +1968,7 @@ class Replay {
             (y.target === x.target || y.target === "existence"),
         );
         const since = union(...over.map((y) => intersect(y.valid, x.valid)));
-        const kept = intersect(only, union(...over.map((y) => this.spokenBy(y))));
+        const kept = intersect(only, union(...over.map((y) => this.spokenBy(y, at))));
         if (!taking) {
           // Nothing said there since: only what a deletion lets run on over it is taken back.
           const valid = subtract(x.valid, union(subtract(only, since), kept));
@@ -2083,10 +2094,12 @@ class Replay {
           // interval in this replay; one not listed covers it wholly (03-deletion «Carried values»).
           const filled =
             revokeOnField(x) && rec.filled?.has(etKey(x.event, x.target)) === true ? [ALL] : [];
+          // It covers only the days it spoke of itself.
+          const own = judging ? x.valid : this.spokenBy(x, n);
           // Removed by a deletion pending when the take was judged and back since: not covering.
           const back = rec.restorable?.get(etKey(x.event, x.target)) ?? [];
           return subtract(
-            subtract(subtract(subtract(x.valid, this.registeredSet(x, n)), filled), back),
+            subtract(subtract(subtract(own, this.registeredSet(x, n)), filled), back),
             union(...underO.map((y) => subtract(y.valid, this.registeredSet(y, n)))),
           );
         }),
@@ -2547,12 +2560,43 @@ class Replay {
             x.content.kind !== "uncovered" &&
             (supersedes(x, r) || (r.content.kind === "revoke" && takenRevoke(x))),
         )
-        .map((x) => intersect(subtract(x.valid, this.registeredSet(x, n)), r.valid));
+        .map((x) => {
+          // Over a take_previous, only the days it spoke of itself.
+          const own = k === null || !this.rec.judged.has(n) ? x.valid : this.spokenBy(x, n);
+          return intersect(subtract(own, this.registeredSet(x, n)), r.valid);
+        });
       scope.set(r, intersect(subtract(r.valid, union(...covering)), domainOf(r)));
     }
-    const targets = [...new Set(zai.map((r) => r.target))];
+    // A take_previous in a replay: a write before it, not listed, that a deletion lets run on over
+    // the value put back does not take its place; it is put back there too, unless somebody's own
+    // word is there or there was no value at the merge base.
+    const ranOver = (t: Target): IvSet => {
+      if (k === null || !("asOf" in pos) || !this.rec.judged.has(n) || t === "existence") return [];
+      const { asOf } = pos;
+      const over = this.items.filter(
+        (x) =>
+          x.status === "applied" &&
+          x.op > asOf &&
+          x.op < n &&
+          !entries.has(etKey(x.event, x.target)) &&
+          (x.content.kind === "revoke" || (x.target === t && x.content.kind !== "uncovered")),
+      );
+      const gives = (x: Item, on: IvSet) => subtract(on, this.registeredSet(x, n));
+      const own = union(...over.map((x) => gives(x, this.spokenBy(x, n))));
+      const all = union(...over.map((x) => gives(x, x.valid)));
+      const there = intersect(subtract(all, own), kDomain);
+      return union(
+        ...this.segments([there])
+          .filter((s) => covers(there, s))
+          .filter((s) => this.stateAtPosition(t, s, asOf).content.kind === "value")
+          .map((s) => [s]),
+      );
+    };
+    const targets = [
+      ...new Set([...zai.map((r) => r.target), ...(k === null ? [] : record.map((e) => e.target))]),
+    ];
     const tOf = (t: Target) =>
-      union(...zai.filter((r) => r.target === t).map((r) => scope.get(r) ?? []));
+      union(...zai.filter((r) => r.target === t).map((r) => scope.get(r) ?? []), ranOver(t));
 
     // Steps 5 and 6, built first so that step 4 can judge the result.
     const limit = "before" in pos ? pos.before - 1 : pos.asOf;
