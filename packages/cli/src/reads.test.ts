@@ -567,6 +567,40 @@ describe("history (06 §4.7)", () => {
     ]);
   });
 
+  it("a record revoked or restored: said in the words of `history changes`, as on MCP", () => {
+    const entry = (intent: string, star: object, via?: object) => ({
+      ...TIMELINE.entries[0],
+      intent,
+      ...(via !== undefined ? { via } : {}),
+      fields: { "*": star },
+    });
+    const text = render(
+      timelineResult({
+        ...TIMELINE,
+        entries: [
+          entry("revoke", { result: "applied", exists: true }, { undo: 11 }),
+          entry("revoke", { result: "applied", exists: false }),
+          entry("revoke", { result: "awaiting", exists: false }),
+          entry("revoke", { result: "applied" }),
+        ],
+        reads: [],
+      } as never),
+      terminal,
+    );
+    expect(
+      text
+        .split("\n")
+        .slice(1)
+        .map((l) => l.replace("#12 2026-11-10 14:00 ", "")),
+    ).toEqual([
+      "undo of #11 (recorded as revoke)  「MacBook · Codex」  restored",
+      "revoke  「MacBook · Codex」  revoked",
+      "revoke  「MacBook · Codex」  revoked (awaiting confirmation, not in effect)",
+      // From a server that does not say which.
+      "revoke  「MacBook · Codex」  whether it exists",
+    ]);
+  });
+
   it("the premises an entry declared, under it; a restatement and a clearing said for what they are", () => {
     const actor = { kind: "user", id: "u_1", name: "me" };
     const entry = (seq: number, fields: object, premises: unknown[]) => ({

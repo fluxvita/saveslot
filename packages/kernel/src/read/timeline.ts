@@ -504,8 +504,15 @@ export async function timelineInTx(
       // An item whose content a deletion removed (its `fields` block pending or cleared) is
       // `removed`, with `removed: true` below: its result is in that block, and the source table
       // holds no row of it (taken away, or never in effect: a candidate, an awaiting item).
+      // A revoke over an interval has its content in the span block instead (09 §5.7
+      // `span/existence/<k>`): with that removed, and no interval given since, so is the item.
+      const removed =
+        block.removed ||
+        (fieldId === "existence" &&
+          latest === undefined &&
+          e.blocks[`span/existence/${k}`]?.removed === true);
       const status = (
-        block.removed ? "removed" : (latest?.status ?? String(body["status"] ?? ""))
+        removed ? "removed" : (latest?.status ?? String(body["status"] ?? ""))
       ) as TimelineField["result"];
       // The item's interval: the latest given (source table), else the span block.
       let valid: Span | undefined;
@@ -526,7 +533,7 @@ export async function timelineInTx(
       widen(valid);
       const noValue = body["no_value"] === true;
       const uncovered = body["uncovered"] === true;
-      const hasValue = !noValue && !uncovered && "value" in body && !block.removed;
+      const hasValue = !noValue && !uncovered && "value" in body && !removed;
       const prior =
         fieldId === "existence" || status !== "applied"
           ? undefined
@@ -538,12 +545,16 @@ export async function timelineInTx(
         result: status,
         ...(noValue ? { no_value: true as const } : {}),
         ...(uncovered ? { uncovered: true as const } : {}),
+        // A revoke, or existence brought back (09 §5.7 `existence/<k>`).
+        ...(fieldId === "existence" && block.body !== undefined
+          ? { exists: body["restored"] === true }
+          : {}),
         ...(prior !== undefined ? { before: valueOut(prior) } : {}),
         ...(hasValue
           ? { after: valueOut(inCurrent(e.seq, fieldId, body["value"] as FieldValue)) }
           : {}),
         ...(valid !== undefined ? { valid: intervalOf(valid.from, valid.to, date) } : {}),
-        ...(block.removed ? { removed: true as const } : {}),
+        ...(removed ? { removed: true as const } : {}),
         // Existence has no value: a revoke over an interval has the interval's sources as its
         // value sources (09 §5.7 `valid_sources`, data), and every revoke and write-back its
         // operation's sources (`op_sources`, control: a revoke's evidence not taken as the

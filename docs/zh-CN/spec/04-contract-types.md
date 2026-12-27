@@ -806,6 +806,8 @@ interface TimelineField {
     result: TimelineResultCode;  // 以最近一次给出的为准：写入时的结果，或之后被隐私删除重述的结果
     no_value?: true;             // 这一项（回退、回到合并基）把该字段置为没有值（状态类表：在它的区间上）
     uncovered?: true;            // 这一项（回退、回到合并基）只是让被回掉的写入在这一段不再生效，不给值：这一段回到撤销造成的空洞
+    /** 只在 "*" 的项上：false = 这一项撤销这条记录（状态类表：在它的区间上），true = 让它重新存在。说的是这一项做什么，是否生效看 result；ChangesResult 里 "*" 的 after 同义。其他项不给，日志里读不出时也不给。 */
+    exists?: boolean;
     before?: Value; after?: Value;
     valid?: Interval;            // 状态类表：这一项解析出的区间（以最近一次给出的为准：写入时，或之后被隐私删除重新解析的）
     removed?: true;              // 内容已按删除移除；此时 result 是 removed

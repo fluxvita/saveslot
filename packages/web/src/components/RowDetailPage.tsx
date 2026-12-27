@@ -158,6 +158,15 @@ export function TimelineEntryCard({
           };
           const items = flattenTimelineField(rawChange);
           return items.map((item) => {
+            // Existence is no field: said as what the item did, in the words of `history_changes`.
+            const existence =
+              fieldName !== "*"
+                ? undefined
+                : item.exists === undefined
+                  ? s.rowHistoryExistence
+                  : item.exists
+                    ? s.rowHistoryRecordRestored
+                    : s.rowHistoryRecordRevoked;
             const allSources = [...(item.sources?.value ?? []), ...(item.sources?.operation ?? [])];
             return (
               <div
@@ -167,12 +176,12 @@ export function TimelineEntryCard({
                 <div className="wv-tl-field-top">
                   <span
                     className={
-                      displayName === fieldName
+                      existence === undefined && displayName === fieldName
                         ? "wv-mono-text wv-field-display"
                         : "wv-field-display"
                     }
                   >
-                    {displayName}
+                    {existence ?? displayName}
                   </span>
                   {displayName !== fieldName && <span className="wv-mono-sub">{fieldName}</span>}
                   <span className="wv-meta-chip">{item.result}</span>

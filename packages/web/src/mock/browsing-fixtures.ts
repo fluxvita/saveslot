@@ -1152,13 +1152,24 @@ export function mockTimelineFor(table: string, row: Row): TimelineResult {
           },
         ]
       : [
+          ...(row.marks?.revoked !== undefined
+            ? [
+                {
+                  seq: row.marks.revoked.seq,
+                  recorded_at: "2026-12-14T08:10:00.000Z",
+                  actor: USER,
+                  intent: "revoke" as const,
+                  fields: { "*": { result: "applied" as const, exists: false } },
+                },
+              ]
+            : []),
           {
             seq: 50,
             recorded_at: "2026-12-14T07:30:00.000Z",
             actor: USER,
             intent: "insert",
             fields: {
-              "*": {
+              merchant: {
                 result: "applied",
                 sources: {
                   value: [

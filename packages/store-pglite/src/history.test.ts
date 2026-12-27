@@ -230,6 +230,7 @@ describe("timeline", () => {
       fields: {
         "*": {
           result: "applied",
+          exists: false,
           sources: {
             value: [],
             operation: [

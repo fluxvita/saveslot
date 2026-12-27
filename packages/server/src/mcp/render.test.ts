@@ -2494,6 +2494,36 @@ describe("a timeline item a deletion removed (05 §6 `timeline`)", () => {
   });
 });
 
+describe("a timeline item on whether the record exists (05 §6 `history_show`)", () => {
+  it("says revoked or restored, as `history_changes`, over the item's stretch; without `exists`, neither", () => {
+    const h = sample("history");
+    const first = (h.result["entries"] as R[])[0] as R;
+    const valid = {
+      valid_from: "2026-11-05",
+      valid_to: "2026-11-08",
+      valid_to_inclusive: "2026-11-07",
+    };
+    const line = (star: unknown) =>
+      renderResult(h.tool, { ...h.result, entries: [{ ...first, fields: { "*": star } }] })
+        .split("\n")
+        .find((l) => l.startsWith("#13 "))
+        ?.split("</untrusted-data")
+        .at(-1)
+        ?.replace(/^-[0-9a-f]+> +/, "");
+    const period = " (2026-11-05 to 2026-11-07 (inclusive))";
+    expect(line({ result: "applied", exists: false })).toBe("revoked");
+    expect(line({ result: "applied", exists: true })).toBe("restored");
+    expect(line([{ result: "applied", exists: true, valid }])).toBe(`restored${period}`);
+    expect(line({ result: "awaiting", exists: false, valid })).toBe(
+      `revoked${period} (awaiting confirmation, not in effect)`,
+    );
+    expect(line({ result: "removed", removed: true, exists: false })).toBe(
+      "revoked (removed by a deletion)",
+    );
+    expect(line({ result: "applied" })).toBe("whether it exists");
+  });
+});
+
 describe("every mark of the contract has a text (05 §4.2)", () => {
   const item = "pi_8VEZWJ3J7BMKMXTV";
   const ref = { table: "ledger.expenses", row: "r_4KWKRM296X61WJ89DY5XJNVA4P" };

@@ -256,4 +256,48 @@ describe("timeline: an item a deletion removed is `removed`, with `removed: true
     },
     T,
   );
+
+  it(
+    "a revoke of a stretch, its words deleted: `removed`, not a revoke of all; after a cancellation, as before",
+    async () => {
+      const a = await w("budget is 100 from november", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-01", set: { amount: "100" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const b = await w("DELETED-WORDS: none on the 5th to the 7th", [
+        {
+          intent: "revoke",
+          table: "budget",
+          entity,
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-08",
+        },
+      ]);
+      const star = async () => {
+        const t = await timeline("budget", { entity });
+        together(t);
+        return parts(t).filter((x) => x.seq === b.seq && x.field === "*");
+      };
+      const before = await star();
+      expect(before).toMatchObject([
+        { part: { result: "applied", exists: false, valid: { valid_from: "2026-11-05" } } },
+      ]);
+      const del = await deleteSource("DELETED-WORDS");
+      const gone = await star();
+      expect(gone).toMatchObject([{ part: { result: "removed", removed: true, exists: false } }]);
+      expect(gone[0]?.part).not.toHaveProperty("valid");
+      const compiled = await compiledOf("budget");
+      await cancelDeletion(s.store, {
+        slot: compiled.slot,
+        table: compiled.table,
+        row: entity,
+        sources: [(await sourceOf("DELETED-WORDS")).seq],
+        id: del.deletion.id,
+        actor: USER,
+        now: ctx().now,
+      });
+      expect(await star()).toEqual(before);
+    },
+    T,
+  );
 });
