@@ -173,7 +173,8 @@ describe("a write that did not see many others", () => {
 
   /**
    * Values looked up to judge it after `n` writes, each starting a day after the last: a value of
-   * its own, or, met only at the end, the one all but the last of them gave.
+   * its own, or, met only at the end, the one all but the last of them gave. Only these are counted:
+   * the row's items are still gone through for each operation, which costs far less.
    */
   const cost = (n: number, value: (i: number) => string, late: string) => {
     const ops = Array.from({ length: n + 1 }, (_, i) =>
