@@ -45,6 +45,7 @@ export const TESTED = [
   // The confirmation page's tokens in remote authorization's tables, and the page over them.
   "packages/service/src/confirmations.test.ts",
   "packages/server/src/oauth/confirm-page.test.ts",
+  "packages/server/src/oauth/operation-page.test.ts",
   "packages/service/src/server-tenant.test.ts",
   // Application-layer storage: its two layers of isolation are roles, a PostgreSQL server's.
   "packages/service/src/app-storage.test.ts",

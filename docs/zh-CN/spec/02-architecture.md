@@ -477,7 +477,7 @@ writeFromPage<T>(store, ctx, {
   | `web_sessions`、`web_codes` | 只有打开了网页查看界面的部署才有，格式版本记作 `control_meta` 的 `web_format`。`web_sessions`：网页会话令牌的哈希 → 用户、派生它的那次登录（`web_logins` 或 `external_logins` 的登录 ID；外部登录时另记那次登录的平台会话 ID，`login_sid`，必有）、给用户显示的名字（`name`，只随会话存，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §4）、换出它的一次性码、建立与过期时刻（12 小时）；CSRF 令牌不存，由会话令牌派生（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.2）；按用户、登录 ID、`login_sid` 各建索引。`web_codes`：换网页会话的一次性码的哈希 → 用户、那次登录（登录 ID 与 `login_sid`）、`code_challenge`、过期时刻（60 秒）、是否已用。退出登录与改口令时由授权服务器「退出登录」的那个操作删掉（§12）；停用账户不删，认证时拒绝；过期的定期清掉（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
   | `web_forms` | 授权页表单的一次性令牌的哈希 → 它所属的登录与显示这一页的那次请求（授权请求的查询串的哈希）、过期时刻。提交一次即删，对不上也删：别的登录、别的请求都用不了它 |
   | `confirmations` | 本人确认页的令牌（surfaces §15）：令牌的哈希 → 这一行的随机 ID（`id`，令牌用 `key_id` 指的密钥由它推出，令牌本身不存）、登录后回来的那个句柄的哈希（`return_hash`）、账户、种类、对象 ID 与版本（不透明，由种类定义）、签发的连接实例、签发与页面显示的时刻、用掉的时刻、作废的时刻（`voided_at`）、过期时刻（10 分钟）。用一次，或同一连接实例为同一对象签发新的时作废；过期的定期清掉 |
-  | `pending_operations` | 网页会话发起的、等待确认的操作（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.2）：ID（`cf_…`）、用户、租户、网页会话令牌的哈希、种类、参数（连同发起时的策略或范围）与参数哈希、建立、过期（10 分钟）、开始与结束的时刻、状态、发起时的幂等键与请求内容的指纹。按用户、网页会话、租户各建索引。格式 6 起，不论查看界面开没开都有。终态的行保留一天后删掉 |
+  | `pending_operations` | 网页会话发起的、等待确认的操作（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.2）：ID（`cf_…`）、用户、租户、网页会话令牌的哈希、种类、参数（连同发起时的策略或范围）与参数哈希、建立、过期（10 分钟）、开始与结束的时刻、状态、发起时的幂等键与请求内容的指纹、在确认页上执行它时用的是人的哪一次登录、重新登录无效过没有。按用户、网页会话、租户各建索引；这次登录唯一（一次登录只执行一项）。格式 6 起，不论查看界面开没开都有。终态的行保留一天后删掉 |
 
   远程授权的八张表（`oauth_clients`、`oauth_grants`、`oauth_codes`、`oauth_refresh_tokens`、`oauth_device_codes`、`web_forms`、本人确认页的令牌 `confirmations`（surfaces §15），以及重新验证的 `pending_operations`）另有自己的格式版本（`control_meta` 的 `oauth_format`），与控制面自己那几张表的格式各自核对，各自按 §8「控制面库的升级」升级。
 
@@ -1322,9 +1322,11 @@ interface AnchorStore {
   | `upgrade_failed` | 租户存储格式升级的一步失败（租户的 database、步骤与 SQLSTATE；换日志的表的一步证明不过时是不符的类别 `mismatch` 与那个 `seq`，没有 SQLSTATE）。服务器模式的退避期里，第一次被拒的请求另记一条：租户与它的 database、同样的步骤与 SQLSTATE 或 `mismatch` 与 `seq`，加 `backoff: true` 与下次再试的时刻 `next_at`；同一个退避期里之后被拒的不再记（§8「升级机制」的「失败」） |
   | `migration_deferred` | 打开租户时接手的一次迁移被推迟（带 SQLSTATE） |
   | `migration_failed` | 打开租户时接手的一次迁移构建失败（迁移 ID 与失败的种类） |
-  | `confirm_url_failed` | 本人确认页的地址签不出来；详情或回执照常给出、不带它（surfaces §15） |
-  | `confirmation_resolved` | 一项待确认的操作已执行、失败或被拒绝（`confirmation`：它的 ID，`operation`，`tenant`，`from`：`viewer`，`session`：发起它的网页会话的哈希，`by`：`command_line`，`result`：`executed`、`failed` 或 `rejected`）；不带参数（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.3） |
+  | `confirm_url_failed` | 本人确认页的地址签不出来；详情、回执或给网页会话的回答照常给出、不带它（surfaces §15） |
+  | `confirmation_resolved` | 一项待确认的操作已执行、失败或被拒绝（`confirmation`：它的 ID，`operation`，`tenant`，`from`：`viewer`，`session`：发起它的网页会话的哈希，`by`：`command_line` 或 `page`，`result`：`executed`、`failed` 或 `rejected`）；不带参数（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.3） |
   | `confirmation_not_settled` | 一项待确认的操作已经执行或失败，但它的状态没有写成；过了 5 分钟算失败（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.3） |
+  | `confirmation_released` | 在确认页上确认的一项操作没有开始（租户取不到），回到等待（`confirmation`：它的 ID）（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §8） |
+  | `confirmation_unsure` | 在确认页上确认的一项操作以内部错误结束，不能确定是否执行过（`confirmation`：它的 ID，`error`：错误的种类）（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §8） |
   | `control_upgrading` | 开始升级控制面库的一组表（§8「控制面库的升级」） |
   | `control_upgrade_step` | 控制面库一组表升级的一步做完（带这一步的计数） |
   | `control_upgraded` | 控制面库一组表升级做完 |

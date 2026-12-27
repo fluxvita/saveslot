@@ -36,6 +36,7 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Tx } from "@fluxvita/saveslot-kernel";
+import { CONFIRM_RETURN_PATH } from "./confirmations.ts";
 import type { UserId } from "./control-plane.ts";
 import { DATABASE_NOW } from "./control-tables.ts";
 import type { DerivedKeys } from "./cursor.ts";
@@ -96,6 +97,7 @@ const TEXT = {
     expired: "The form expired. Please try again.",
     signedIn: "You are signed in",
     goOn: "Continue",
+    waiting: "Something waits for you to confirm it. You will see it once you have signed in.",
   },
   zh: {
     title: "登录 SaveSlot",
@@ -108,6 +110,7 @@ const TEXT = {
     expired: "表单已过期，请重试。",
     signedIn: "已登录",
     goOn: "继续",
+    waiting: "有一项内容等你确认，登录后就能看到。",
   },
 } as const;
 
@@ -522,7 +525,7 @@ export class LocalIdentity implements IdentityProvider {
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}<title>${escapeHtml(t.title)}</title></head>
 <body><main><h1>${escapeHtml(t.title)}</h1>${
       notice === undefined ? "" : `<p role="alert">${escapeHtml(t[notice])}</p>`
-    }
+    }${to.startsWith(CONFIRM_RETURN_PATH) ? `<p>${escapeHtml(t.waiting)}</p>` : ""}
 <form method="post" action="/account/login">
 <input type="hidden" name="form_token" value="${escapeHtml(token)}">
 <input type="hidden" name="return_to" value="${escapeHtml(to)}">

@@ -45,6 +45,7 @@ import {
   type Operation,
   operationAllowed,
   outsideWebSet,
+  type PendingOperation,
   type PendingOperations,
   type Principal,
   type RecordedParams,
@@ -197,6 +198,8 @@ export interface ApiContext {
    * neither.
    */
   readonly pending?: PendingOperations;
+  /** The address of the page that confirms one of them (server mode). */
+  readonly pendingPage?: (p: PendingOperation) => Promise<string>;
 }
 
 /** One MCP tool call, as the service saw it end. */
@@ -1199,7 +1202,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             case "status":
               return statusOut(await confirmationOf(pending, user, id));
             case "reject":
-              return rejectOne({ pending, warn: ctx.warn, user }, id);
+              return rejectOne({ pending, warn: ctx.warn, user, by: "command_line" }, id);
             case "reject_all":
               return rejectAll({ pending, warn: ctx.warn, user });
             default:
@@ -1379,6 +1382,8 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                 user: who.actor as UserId,
                 token: webToken as string,
                 key: label({ idempotency_key: idempotencyKey }, "idempotency_key"),
+                ...(ctx.pendingPage !== undefined ? { pageOf: ctx.pendingPage } : {}),
+                warn: ctx.warn,
               });
             }
             try {

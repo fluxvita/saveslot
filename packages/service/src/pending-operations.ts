@@ -57,6 +57,8 @@ export interface PendingOperation {
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly status: PendingStatus;
+  /** Signing in again for its page did not make a newer sign-in: it is for the command line. */
+  readonly reloginFailed?: true;
 }
 
 export interface NewPending {
@@ -158,7 +160,9 @@ function statusAt(
 /**
  * The table, the same statements where the OAuth group is made and where it upgrades to format 6.
  * `idem_key`: unique while a row waits only, so that the key makes another once it has ended; an
- * expired row still says `waiting`, which `begin` takes out of the way first.
+ * expired row still says `waiting`, which `begin` takes out of the way first. `login`: the signing
+ * in under which its page carried it out (`claimOnPage`), none when the command line did. `relogin_failed`: a
+ * sign-in asked for on its page came back no newer, so the page asks for none again.
  */
 export const PENDING_TABLES: readonly string[] = [
   `CREATE TABLE pending_operations (
@@ -175,8 +179,12 @@ export const PENDING_TABLES: readonly string[] = [
   started_at text,
   ended_at text,
   idem_key text,
-  idem_fingerprint text
+  idem_fingerprint text,
+  login text,
+  relogin_failed boolean NOT NULL DEFAULT false
 )`,
+  // One sign-in carries out one operation: held by the database, whatever two tabs send at once.
+  "CREATE UNIQUE INDEX pending_operations_login ON pending_operations (login) WHERE login IS NOT NULL",
   "CREATE INDEX pending_operations_user ON pending_operations (user_id) WHERE state = 'waiting'",
   "CREATE INDEX pending_operations_session ON pending_operations (web_session) WHERE state = 'waiting'",
   "CREATE INDEX pending_operations_tenant ON pending_operations (tenant)",
@@ -195,11 +203,12 @@ interface Row {
   state: Stored;
   started_at: string | null;
   idem_fingerprint: string | null;
+  relogin_failed: boolean;
   now: string;
 }
 
 const COLUMNS = `id, user_id, tenant, web_session, kind, params, params_hash, created_at, expires_at,
-  state, started_at, idem_fingerprint, ${DATABASE_NOW} AS now`;
+  state, started_at, idem_fingerprint, relogin_failed, ${DATABASE_NOW} AS now`;
 
 const entry = (r: Row): PendingOperation => ({
   id: r.id,
@@ -215,6 +224,7 @@ const entry = (r: Row): PendingOperation => ({
     { state: r.state, startedAt: r.started_at ?? undefined, expiresAt: r.expires_at },
     r.now,
   ),
+  ...(r.relogin_failed ? { reloginFailed: true } : {}),
 });
 
 /** The advisory lock class of a user's recording (two integers, as `CONFIRM_LOCK`): "SPen". */
@@ -314,7 +324,26 @@ export class ControlPendingOperations implements PendingOperations {
     // Voided while it was executing (`VOID`): there is no waiting for it to go back to.
     return this.#fromExecuting(
       id,
-      `state = CASE WHEN ended_at IS NULL THEN 'waiting' ELSE 'voided' END, started_at = NULL`,
+      `state = CASE WHEN ended_at IS NULL THEN 'waiting' ELSE 'voided' END, started_at = NULL,
+         login = NULL`,
+    );
+  }
+
+  /** Whether the signing in `login` (as `claimOnPage` was given it) has carried one out already. */
+  async loginUsed(login: string): Promise<boolean> {
+    return this.#db.write(async (tx) => {
+      const r = await tx.query("SELECT 1 FROM pending_operations WHERE login = $1", [login]);
+      return r.rows.length > 0;
+    });
+  }
+
+  /** Records that signing in again for its page made no newer sign-in. */
+  async reloginFailed(user: UserId, id: string): Promise<void> {
+    await this.#db.write((tx) =>
+      tx.query(
+        "UPDATE pending_operations SET relogin_failed = true WHERE user_id = $1 AND id = $2 AND state = 'waiting'",
+        [user, id],
+      ),
     );
   }
 
@@ -356,6 +385,70 @@ export class ControlPendingOperations implements PendingOperations {
       return r.rows.length > 0;
     });
   }
+}
+
+/** Why a page did not carry one out: nothing changed, and its link is still good. */
+export class PageClaimRefused extends Error {
+  override readonly name = "PageClaimRefused";
+  readonly why: "login_used" | "not_waiting" | "form" | "link";
+  constructor(why: "login_used" | "not_waiting" | "form" | "link", o?: ErrorOptions) {
+    super(why, o);
+    this.why = why;
+  }
+}
+
+/**
+ * Takes the operation `id` from waiting to executing for its confirmation page, and uses the page's
+ * form and its link up, all or nothing: in the transaction `tx`, which holds the login
+ * (`IdentityProvider.inLogin`), so that none of it stands once that has ended. The operation first:
+ * a signing in that carried out another one is told by the index of `login`. `PageClaimRefused` for
+ * the caller to roll back on.
+ */
+export async function claimOnPage(
+  tx: Tx,
+  o: {
+    readonly user: UserId;
+    readonly id: string;
+    /** What tells this signing in from another: not always the login's ID. */
+    readonly login: string;
+    /** The page's form token, by its hash, and what it was bound to. */
+    readonly form: { readonly hash: string; readonly boundTo: string };
+    /** The page's link, by its token's hash. */
+    readonly link: string;
+    /** The service's clock, which dated the form and the link. */
+    readonly now: string;
+    /** The page was shown at this instant or before (the click delay). */
+    readonly shownBy: string;
+  },
+): Promise<PendingOperation> {
+  const moved = await tx
+    .query<Row>(
+      `UPDATE pending_operations SET state = 'executing', started_at = ${DATABASE_NOW}, login = $3
+         WHERE user_id = $1 AND id = $2 AND state = 'waiting' AND expires_at > ${DATABASE_NOW}
+         RETURNING ${COLUMNS}`,
+      [o.user, o.id, o.login],
+    )
+    .catch((e: unknown): never => {
+      if ((e as { sqlState?: unknown } | undefined)?.sqlState === "23505")
+        throw new PageClaimRefused("login_used", { cause: e });
+      throw e;
+    });
+  const row = moved.rows[0];
+  if (row === undefined) throw new PageClaimRefused("not_waiting");
+  const form = await tx.query(
+    "DELETE FROM web_forms WHERE hash = $1 AND bound_to = $2 AND expires_at > $3 RETURNING 1",
+    [o.form.hash, o.form.boundTo, o.now],
+  );
+  if (form.rows.length === 0) throw new PageClaimRefused("form");
+  const link = await tx.query(
+    `UPDATE confirmations SET used_at = $2
+       WHERE hash = $1 AND account = $4 AND object = $5
+         AND used_at IS NULL AND voided_at IS NULL AND expires_at > $2
+         AND shown_at IS NOT NULL AND shown_at <= $3 RETURNING 1`,
+    [o.link, o.now, o.shownBy, o.user, o.id],
+  );
+  if (link.rows.length === 0) throw new PageClaimRefused("link");
+  return entry(row);
 }
 
 /**
