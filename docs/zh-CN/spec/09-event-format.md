@@ -106,7 +106,7 @@
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
-| 5 | 版本 4，加上 0.7.0 开始读懂的：在 Artifact 页面上做的写入，0.7.0 只读、不写：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7），`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。再加上只有 0.7.0 的规则才能重放的按来源删除，0.7.0 自己也写：`deletion.confirmed` 的 `v` = 3，`deletion.cancelled` 的 `v` = 2，情形逐条列在 §5.9 |
+| 5 | 版本 4，加上 0.7.0 开始读懂的：在 Artifact 页面上做的写入，0.7.0 只读、不写：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7），`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。再加上只有 0.7.0 的规则才能重放的按来源删除，0.7.0 自己也写：`deletion.confirmed` 的 `v` = 3，`deletion.cancelled` 的 `v` = 2，情形逐条列在 §5.9。再加上一种事件 `values.resettled`（`v` = 5，§5.14） |
 
 - **一种形状归第一个读懂它的发布版**，因新规则而加的 `v` 也一样：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -237,6 +237,7 @@
 | `write.head` 的 `ops/<i>/premise_valid/<j>`（§5.7） | 前提声明的范围取自依赖行的业务时间、而那个时间值出自别的贡献时，解析出的点或区间 |
 | 事项的条目块与 `scope_valid`（§5.8） | 别的写入的值与区间 |
 | 删除事件的 `results/…`、`restated/<k>`（§5.9） | 删除后的各段、被重述的贡献 |
+| `values.resettled` 的 `restated/<k>`（§5.14） | 被重述的贡献：换算到当时版本的值 |
 
 规则只有两条：
 
@@ -282,12 +283,13 @@
 | `schema.switched`、`schema.migration_failed` | 迁移走到切换或失败 |
 | `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2、3、4：改策略（契约 `policy.set`），头事件，由用户会话产生；策略的 `user_session_only` 不为空时写 `v` = 4，否则 `undo_revoke_others` 为 `user_confirms` 时写 `v` = 3（§5.4） |
 | `slot.removed` | 移除一个空的 slot（契约 `slots.remove`） |
+| `values.resettled` | 把一个 slot 里落错的值照贡献重新落账 |
 | `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理。`principal.revoked` 的 `v` = 1：用户吊销，或 `system` 因刷新令牌重放吊销；`v` = 2：恢复流程按连接状态补回的吊销（§5.3） |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
 
-`premise.changed`（§5.10）不是头事件：它只作为写入、解决、删除确认、撤回删除、schema 切换（新版删除了前提声明所声明的字段时）这几种操作的一员出现。
+`premise.changed`（§5.10）不是头事件：它只作为写入、解决、删除确认、撤回删除、schema 切换（新版删除了前提声明所声明的字段时）、重新落账（§4.7）这几种操作的一员出现。
 
-带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、四种 `principal.*`、`v` ≥ 2 的 `slot.policy_set`、`slot.removed`），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.scope_changed`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
+带元数据块 `ctx`（§5.1）的头事件：**调用方发起的全部头事件**（`write.head`、`item.resolved`、`deletion.confirmed`、`deletion.cancelled`、`values.resettled`、`schema.draft_submitted`、四种 `principal.*`、`v` ≥ 2 的 `slot.policy_set`、`slot.removed`），以及 `system` 产生的 `deletion.confirmed`、`deletion.cancelled`、`principal.scope_changed`、`principal.revoked`。其余由系统生成的头事件（`tenant.genesis`、`tenant.restored`、`deletion.executed`、`schema.switched`、`schema.migration_failed`）不带。`tenant.imported` 虽由用户会话发起，但它与创世事件一样是建立租户状态的事件，不做判定、没有 slot，也不带。带了请求键的另有 `request_key` 块。
 
 ### 4.2 写入
 
@@ -417,6 +419,13 @@
 内核自己发起的操作，头事件的 `actor` 是 `system`，并带 `trigger`。第一版有八种：到期物理删除（`deletion.executed`）、迁移切换或失败、恢复流程里追加的 `tenant.restored`、恢复流程里按删除登记补出的删除事件（`deletion.confirmed`、`deletion.cancelled`、`deletion.executed`）、恢复流程按连接状态补回的连接实例范围（`principal.scope_changed`，`trigger: "restore"`，§5.3）、恢复流程按连接状态补回的吊销（`principal.revoked`，`trigger: "restore"`，`v` = 2，§5.3）、导入时为占位的待删除项补的墓碑（`deletion.executed`，`trigger: "import"`）、刷新令牌被重放时吊销连接实例（`principal.revoked`，`trigger: "oauth_refresh_replay"`）。导入本身的 `tenant.imported` 由发起导入的用户主体做，不是 `system`。
 
 读取记录的落盘与清理、残留清理、高水位推进、对拍、日志校验、导出都不产生事件。
+
+### 4.7 重新落账
+
+1. `values.resettled`：头事件（§5.14）。
+2. 所列行上仍未决、内容因此变了的事项各一条 `item.refreshed`。
+3. `premise.changed`：至多一条（§5.10）。
+4. `write.derived`：所列行在重新落账之前与之后所落的每个派生分区，以及派生表里值不对、多出或缺少的每个分区，各一条，结果没变也追加。
 
 ---
 
@@ -1044,7 +1053,7 @@
 - **来源键的键字段**只在得到键的那次写入里有一项（`fields/<键字段ID>/0`，`applied`，来源是这次写入的证据）：按来源键新增，或给没有来源键的行补键。按来源键命中已有行时键字段是无操作，不记佐证。
 - **事件不记写入前的值，也不记写入后的整行。** 写入后的状态由"之前的状态 + 本事件 `status` 为 `applied` 的各项"得出；状态类表是把每一项的 `value` 赋给它的 `valid` 区间内的每个业务时刻，再按"相邻且各字段值都相同的点归为一段"规范化分段。这两步都是确定的，不含判定。
 - `status` 为 `corroborated`：值与所见版本相同且显式指了证据。不产生新版本，只给该字段在这一项的 `valid` 区间上追加来源。**佐证端点** = 这次佐证的起点与**显式**终点里落在佐证项区间端点上的那些（默认终点解析出的端点不算）；它由这一项当前的 `status`、`valid` 与 `write.head` 的 `ops/<i>/valid` 原始写法得出，不另记。没有 `ops/<i>/valid` 的项（`resolve` 触发的写入、回掉写回的项，之后经删除重述为 `corroborated` 的）没有显式端点；这一块被删除移除时也没有，不拿"现在"补。
-- **一项贡献的判定结果（生效状态、区间、`deps`）以日志里最近一次给出它的事件为准**：本事件，或之后某条 `deletion.confirmed` / `deletion.cancelled` 的 `restated/<k>`（§5.9）。之后的 `undo`、冲突判据、对它的引用都读最新的。
+- **一项贡献的判定结果（生效状态、区间、`deps`）以日志里最近一次给出它的事件为准**：本事件，或之后某条 `deletion.confirmed` / `deletion.cancelled` 的 `restated/<k>`（§5.9）、`values.resettled` 的 `restated/<k>`（§5.14）。之后的 `undo`、冲突判据、对它的引用都读最新的。
 - **重放时遇到 `span` 块已被移除的项**：这一项在本事件处不落账；它由之后重述它的那条删除事件落账（没有被重述，说明它已不是贡献）。
 
 `sources/<字段ID>/<k>`：
@@ -1281,6 +1290,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - **重放时内容已被移除的一段**：从有贡献被一项删除取走的最早那条 `write.base` 起，到这项删除的 `deletion.confirmed` 止，这张基础表的数据不是当时的样子：一个分组可能多出行、没有行，规则也可能在剩下的数据上算不出来。两项删除的段相交就并成一段；导入文件里的占位块（§3.3）与被移除的块同样看待。`apply` 在重放时：
   - 段内的 `write.derived`，给出结果而 `checksum` 已被移除的，以及 `emptied` 为 `true` 的（它没有 `checksum`，看不出是否出自被移除的内容），不重算也不核对，只维护 `partitions` 与 `derived_reads`；`checksum` 还在的照常重算核对。
   - 到结束这一段的 `deletion.confirmed`，它的改动应用之后，基础数据回到线上的样子：段内有过派生写入、现在仍有映射的分区，按当前基础数据各重算一次，派生行的版本是这个分区最后一次派生写入的操作号；有没有行与那次写入的 `emptied` 不一致时停下。这项确认自己也写的分区不在此列，由它自己的 `write.derived` 照常重算核对，只是 `emptied` 不要求此前有行。
+- 头事件是 `values.resettled` 的操作里，`emptied` 同样不要求此前有行：它去掉的那一行只在线上的派生表里有过，从空存储重放时没有（§5.14）。
   - 派生行在段内不是线上的样子，没有东西在这时读它：规则只读基础表，重放中的存储在日志末尾之前不对外提供。
 
 ### 5.8 待处理事项
@@ -1745,7 +1755,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 键 | 含义 |
 |---|---|
 | `table`、`row` / `entity` | 前提目标 |
-| `by_event` | 使它变化的事件：本操作里那条 `write.base` 的 `seq`（几条都改到这个目标时取最早的那条；它不参与 `apply`，只供展示）；由删除引起时是 `deletion.confirmed` / `deletion.cancelled` 的 `seq`；由 schema 切换引起时是 `schema.switched` 的 `seq` |
+| `by_event` | 使它变化的事件：本操作里那条 `write.base` 的 `seq`（几条都改到这个目标时取最早的那条；它不参与 `apply`，只供展示）；由删除引起时是 `deletion.confirmed` / `deletion.cancelled` 的 `seq`；由 schema 切换引起时是 `schema.switched` 的 `seq`；由重新落账引起时是 `values.resettled` 的 `seq` |
 | `changed` | 由"没变"转为"已变"的声明。声明用（操作号 `op`，op 下标 `i`，声明下标 `j`）指明（§5.7）。`reason` 逐条给（状态类表上同一次写入对不同的声明可以是不同的原因），取值见 §6.8；`since` 就是本操作号，不另记 |
 | `matched` | 由"已变"转回"没变"的声明（现在的值又与所见的值相同，且所见版本上的值读得到） |
 | `repointed` | 只出现在删除确认与撤回删除里：保持"已变"、`since` 改为本操作号、`reason` 改为 `deleted` 的声明 |
@@ -1783,9 +1793,9 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 用过的 `slot_id` | schema 版本表里出现过的；整个 slot 的墓碑的事件头 `slot`（`deleted_slot_ids`） |
 | 编号下限（表号、规则号各一个） | 整个 slot 的墓碑的 `max_ids`（各自取较大的；都没有时没有下限；`deleted_slot_ids`） |
 | schema 版本表、迁移状态、数据目录的结构部分 | `schema.*`；`slot.removed`（删去它的数据目录，schema 版本表保留） |
-| 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空；版本表上去掉被碰到的行在一段记录时间里的格，见下一行）；`slot.removed`（删去物理表与计数） |
-| 表的最近操作 `table_activity` | 头事件的 `seq`、`at`、`actor`，写在这次操作碰到的表上：它各 `write.base`、`write.derived` 的目标表；`item.resolved` 时被解决事项的表，取自它 `item.created` 的 `target`（没有表的事项类型不记行）；`schema.switched`（`compiled` 里 `from_version` 与 `to_version` 之间新增、删去的表，或定义按 JCS 比较不相同的表（省略的 `physical.since` 按那个版本自己的号读），`rebuilt_tables` 里的表，它 `backfill_rows/*` 与 `backfill/*` 块的表；删表时删去它的行）；逐条删除的 `deletion.confirmed` / `deletion.cancelled` 的 `results/*/target`；被撤回的是整个 slot 的删除（看那项删除的 `deletion.confirmed` 的 `target.kind` 是不是 `slot`）时，`deletion.cancelled` 写这个 slot 的每张表（已不在物化状态里的 slot 不记行）。外部只读表没有行。`deletion.executed` 不动它；`slot.removed` 与整个 slot 的墓碑删去这个 slot 的行 |
-| 抹掉的记录时间段 `erased_stretches` | `deletion.executed`，连同对应 `deletion.confirmed` 的 `positions`、各 `write.base` 的 `target`，以及被列入的 `restated/*` 所在的删除确认或撤回事件的 `results/*/target`（[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除执行时的版本表」）；`slot.removed` 与整个 slot 的墓碑（删去这个 slot 的表的行） |
+| 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`values.resettled` 的 `rows/*`、`restated/*`（按那时的贡献重新落账）；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空；版本表上去掉被碰到的行在一段记录时间里的格，见下一行）；`slot.removed`（删去物理表与计数） |
+| 表的最近操作 `table_activity` | 头事件的 `seq`、`at`、`actor`，写在这次操作碰到的表上：它各 `write.base`、`write.derived` 的目标表；`item.resolved` 时被解决事项的表，取自它 `item.created` 的 `target`（没有表的事项类型不记行）；`schema.switched`（`compiled` 里 `from_version` 与 `to_version` 之间新增、删去的表，或定义按 JCS 比较不相同的表（省略的 `physical.since` 按那个版本自己的号读），`rebuilt_tables` 里的表，它 `backfill_rows/*` 与 `backfill/*` 块的表；删表时删去它的行）；逐条删除的 `deletion.confirmed` / `deletion.cancelled` 的 `results/*/target`；`values.resettled` 的 `rows/*`；被撤回的是整个 slot 的删除（看那项删除的 `deletion.confirmed` 的 `target.kind` 是不是 `slot`）时，`deletion.cancelled` 写这个 slot 的每张表（已不在物化状态里的 slot 不记行）。外部只读表没有行。`deletion.executed` 不动它；`slot.removed` 与整个 slot 的墓碑删去这个 slot 的行 |
+| 抹掉的记录时间段 `erased_stretches` | `deletion.executed`，连同对应 `deletion.confirmed` 的 `positions`、各 `write.base` 的 `target`，以及被列入的 `restated/*` 所在的删除确认或撤回事件的 `results/*/target`、`values.resettled` 的 `rows/*`（[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除执行时的版本表」）；`slot.removed` 与整个 slot 的墓碑（删去这个 slot 的表的行） |
 | 删除给出的行版本 `deletion_versions` | `deletion.confirmed` / `deletion.cancelled` 的 `results/*/target`（结果不是 `sources_changed` 的）；`slot.removed` 与整个 slot 的墓碑（删去这个 slot 的表的行） |
 | 来源表（含每项贡献的当前区间、首次创建的登记） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |
 | 块依赖索引 | 各数据块的 `deps` 与 `sources/*/*`、`results/*`、`restated/*` 里的 `carried` |
@@ -1808,6 +1818,26 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 - **一个派生行**：把结果列按字段 ID 的字典序排成对象 `{<字段ID>: <值>}`（值按 §1.3），取 JCS 字节的 SHA-256。
 - **一张表**：按新版表的最终逻辑行算，有常量补值时取补值之后的值。把每个逻辑行写成 `{"id": <行或实体 ID>, "valid": <区间，状态类表才有>, "fields": {<字段ID>: <值>}}`：`fields` 列新版这张表的每个字段，没有值的写 `null`；`valid` 按 §1.2 的区间写法，开口时不写 `to`。按 `id`、再按 `valid.from` 排序；逐行取 JCS 字节，以一个换行符（`0x0A`）连接；对整体取 SHA-256，按 §1.2 写成哈希。已撤销的行不计入。
+
+### 5.14 重新落账
+
+#### `values.resettled`
+
+业务表、版本表或派生表里的值与贡献给出的不同时，把它们照贡献重新落一次账。贡献没有变，变的只是由它们得出的表。头事件，`actor` 是确认这次修改的用户主体，一次操作属于一个 slot。
+
+| path | 类 | 形状 | 出现条件 |
+|---|---|---|---|
+| `ctx` | 元 | §5.1 | 总有 |
+| `target` | 元 | `{}` | 总有 |
+| `rows/<k>` | 元 | `{"table": "t1", "row": "r_…", "fields": ["f2"]}`；状态类表是 `entity`。`fields` 是要重新落账的字段，不重复 | 每个要重新落账的基础行或实体一块，同一个只出现一次；只重新落账派生分区时没有 |
+| `restated/<k>` | 数 | 同删除事件的 `restated/<k>`（§5.9），一定带 `value` | 一项写回的值由更早的事件按另一个版本的写法给出、照原样落账会得出错的值时，每项一块；没有 `rows/<k>` 时没有 |
+
+- **值不写进事件**，`restated/<k>` 是唯一的例外：别的值都能从日志里已有的贡献算出来。
+- **`restated/<k>` 只改值的写法**：`status`、`valid` 与这一项当时的判定结果相同，`sources` 与 `deps` 照抄给出它的那一块。它指向的是 `rows/<k>` 所列某一行上生效的一项，早于本事件，不重复。它给出的 `value` 是**本事件那一刻的 schema 版本**的写法；之后的切换从那个版本换算起，不从这一项所在的 `write.base` 的版本换算起。
+- 这一块之后就是「最近一次给出」这一项的块（§5.7）：判定、落账、删除的重放与读取时遮去被删内容都按它；指向的那一项或 `deps` 里任何一项被删除或重述时，它照 §3.5 列入那次删除。
+- `apply`，对每个 `rows/<k>`：登记 `restated/<k>`；取这一行到本事件为止生效的贡献，各自换算到当前版本，落一次账，替换业务表的行；`fields` 所列字段在版本表里打开的格**一律**在本次操作关掉、重新打开（意图 `values_repair`），不论值变没变。重放得到的表可能本来就没有那处错，按值变没变来定，线上与重放就会开出不同的格。没有列出的字段，出处与值不变的格不动。`rows/<k>` 所指的表不是这个 slot 当前版本里的基础表，字段不在这张表里，`restated/<k>` 指向的不是所列行上生效的一项或判定结果与它不同，有一项贡献换算不到当前版本：都停下。
+- 这一行或实体的 `ver` 是本操作号。写入时所见的 `ver` 早于它的，所列字段在整个业务时间上算作已被改过（冲突判据里的 L，[`03-data-model/09-references-conflict-sync.md`](03-data-model/09-references-conflict-sync.md)）：事件不记哪一段的值变了。按记录位置读更早的时刻，读到的仍是那时的值。
+- 同一操作里随后的 `write.derived`（§4.7）让派生分区照当前基础数据重算。`emptied` 不要求此前有行（§5.7）。
 
 ---
 
@@ -1833,6 +1863,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `item.created`、`item.merged`、`item.refreshed`、`item.superseded`、`item.resolved` | 待处理事项 |
 | `deletion.confirmed`、`deletion.cancelled`、`deletion.executed` | 删除 |
 | `premise.changed` | 前提状态的变化 |
+| `values.resettled` | 落错的值照贡献重新落账 |
 
 留位（第一版不产生）：见 §10。
 
@@ -1847,13 +1878,14 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 回退（`revert`）不是意图，`write.base` 另带回退记录 `revert`；它与 `take_previous` 触发的基础写入是同一种操作（区别只在 `revert` 块里是 `before_op` 还是 `as_of_op`）。回掉写入的意图：`undo` 调用方给了意图就用它，没给时取**被撤回的操作在这一行（或实体）上 `seq` 最大的那条 `write.base` 的意图**，不看 `include_later` 连带回掉的写入；`take_previous` 取**回退记录里事件 `seq` 最大的那一项所在 `write.base` 的意图**，回退记录为空时取 `update`。处理事项触发的另两种写入同样沿用：`take_candidate` 取**被采纳候选各项里事件 `seq` 最大的那一项所在 `write.base` 的意图**，确认待确认事项（`confirm`）取**提议各项里事件 `seq` 最大的那一项所在 `write.base` 的意图**。这些意图只表示"沿用的来历"，实际效果以写回项为准：例如目标是"存在"的冲突里生效的一方是撤销，`take_previous` 那条恢复存在的写入沿用到的意图是 `revoke`，而它写回的是 `existence` 的 `restored` 项；`timeline` 展示这类写入时以回退记录与写回项说明做了什么，不单看意图。保留值：`applied_by_rule`（系统裁定，§10）。
 
-版本表里每个版本也记一个意图，供 `timeline` 与 `changes` 给出。除上面四个外另有三个取值，只用于由删除或 schema 切换产生的版本，不出现在 `write.base` 里：
+版本表里每个版本也记一个意图，供 `timeline` 与 `changes` 给出。除上面四个外另有四个取值，只用于由删除、schema 切换或重新落账产生的版本，不出现在 `write.base` 里：
 
 | 值 | 含义 |
 |---|---|
 | `deletion` | 这个版本由一次删除确认产生 |
 | `deletion_cancelled` | 这个版本由一次撤回删除产生 |
 | `schema_switch` | 这个版本由一次 schema 切换的 `backfill` 在本来没有值的位置补出（出处是那条 `schema.switched`） |
+| `values_repair` | 这个版本由一次重新落账产生（`values.resettled`，§5.14）；各格的出处仍是给出值的那项贡献 |
 
 ### 6.3 字段生效状态 `status`
 

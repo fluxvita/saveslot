@@ -1627,6 +1627,7 @@ interface ActivityTablesResult extends CommonResult {
 | 头事件 | `kind` | 谁看得见 | `tables` | `item_count` |
 |---|---|---|---|---|
 | `write.head` | `write` | 这个 slot 的读者 | 这次操作各 `write.base` 与 `write.derived` 的目标表（写的字段全都没变时没有） | 进了事件的 op 数 |
+| `values.resettled` | `write` | 这个 slot 的读者 | 它列出的行的表与同一操作里派生写入的表 | 它列出的行数；只重新落账派生分区时为 0 |
 | `item.resolved` | `resolve` | 这个 slot 的读者 | 被解决事项的表（取自它的 `item.created`；没有表的事项类型没有），以及同一操作里基础写入、派生写入与切换的表 | 1 |
 | `schema.draft_submitted`、`schema.switched` | `schema_change` | 这个 slot 的读者 | 同一操作里切换的表（草稿等确认时没有）与它的派生写入的表 | 不给 |
 | `schema.migration_failed` | `schema_change` | 这个 slot 的读者 | 空 | 不给 |
@@ -1678,7 +1679,7 @@ interface ActivityTablesResult extends CommonResult {
 type Intent = "insert" | "update" | "correct" | "revoke" | "applied_by_rule" /* 只出现在结果里；@later */;
 
 /** 历史里一个版本的意图：写入的意图，或另外三个版本意图——由删除确认、撤回删除、schema 切换产生的版本（与事件格式 6.2 同名）。 */
-type VersionIntent = Intent | "deletion" | "deletion_cancelled" | "schema_switch";   // schema_switch：schema 切换时常量 backfill 补出的版本
+type VersionIntent = Intent | "deletion" | "deletion_cancelled" | "schema_switch" | "values_repair";   // schema_switch：schema 切换时常量 backfill 补出的版本；values_repair：落错的值重新落账产生的版本（09 §5.14）
 
 interface WriteParams extends WriteCommonParams {
   /** 读取或查目录时拿到的 schema 版本。应带回；没带时兜底。 */

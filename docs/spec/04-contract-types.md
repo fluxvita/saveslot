@@ -1625,6 +1625,7 @@ How a head event becomes an entry (every head event of 09 §4.1; an event that i
 | Head event | `kind` | Who sees it | `tables` | `item_count` |
 |---|---|---|---|---|
 | `write.head` | `write` | readers of the slot | the target tables of the `write.base` and `write.derived` events of the operation (none when every field written was unchanged) | the number of ops that went into the event |
+| `values.resettled` | `write` | readers of the slot | the tables of the rows it lists and of the derived writes in the same operation | the number of rows it lists; 0 when only derived partitions are settled again |
 | `item.resolved` | `resolve` | readers of the slot | the resolved item's table (from its `item.created`; none for an item kind with no table), and those of the base writes, derived writes and switch in the same operation | 1 |
 | `schema.draft_submitted`, `schema.switched` | `schema_change` | readers of the slot | the tables of the switch in the same operation (none while the draft awaits confirmation) and of its derived writes | not given |
 | `schema.migration_failed` | `schema_change` | readers of the slot | empty | not given |
@@ -1676,7 +1677,7 @@ Example: a connection reads on from where it stopped, leaving out its own operat
 type Intent = "insert" | "update" | "correct" | "revoke" | "applied_by_rule" /* appears only in results; @later */;
 
 /** The intent of one version in the history: the intent of a write, or one of three other version intents: the versions produced by a deletion confirmation, by canceling a deletion, and by a schema switch (same names as event format 6.2). */
-type VersionIntent = Intent | "deletion" | "deletion_cancelled" | "schema_switch";   // schema_switch: a version added by a constant backfill when the schema switches
+type VersionIntent = Intent | "deletion" | "deletion_cancelled" | "schema_switch" | "values_repair";   // schema_switch: a version added by a constant backfill when the schema switches; values_repair: a version of values settled again (09 §5.14)
 
 interface WriteParams extends WriteCommonParams {
   /** The schema version obtained when reading or querying the catalog. Should be passed back; when not passed, the fallback applies. */
