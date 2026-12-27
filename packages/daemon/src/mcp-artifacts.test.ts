@@ -153,7 +153,9 @@ describe("the Artifact tools over MCP", () => {
     async () => {
       const all = await call(session, "artifact_blocks", {});
       expect(all.isError).toBe(false);
-      expect(all.text).toMatch(/^Spec: "spec_version": 1\. Blocks:\nhero \(scalar\): Page header/);
+      expect(all.text).toMatch(
+        /^Spec: \{"spec_version": 1, .+\n(?:- .+\n){3}Blocks:\nhero \(scalar\): Page header/,
+      );
       expect(all.text).toContain("stats (scalar): 1-4 metric cards");
       expect(all.text).toContain("Writing guidance:");
       expect(all.text).not.toContain("untrusted-data");
@@ -412,6 +414,40 @@ describe("the Artifact tools over MCP", () => {
       expect(got.text).toContain(
         "Some strings of this Spec are shown in part: do not hand it back whole; change it with a JSON Patch that does not touch them",
       );
+    },
+    T,
+  );
+
+  it(
+    "queries written as an array: the refusal shows the shape, and a Spec in the shape shown is saved (#1157)",
+    async () => {
+      const blocks = [
+        { id: "n", type: "stats", query: "by_day", items: [{ label: "N", column: "n" }] },
+      ];
+      const create = (spec: object) =>
+        call(session, "artifact_create", {
+          slot: "ledger",
+          spec: JSON.stringify({ spec_version: 1, title: "Shape", blocks, ...spec }),
+        });
+      const bad = await create({ queries: [{ id: "by_day", sql: "SELECT 1 AS n" }] });
+      expect(bad.isError).toBe(true);
+      expect(bad.text).toContain('"queries" is an object keyed by query name, not an array');
+      // The shapes as the catalog prints them, with only what stands for the author's words filled in.
+      const all = (await call(session, "artifact_blocks", {})).text;
+      const queries = String(/- "queries" .+?array: (\{.+?\}\});/.exec(all)?.[1])
+        .replace('"SELECT ..."', '"SELECT 1 AS n"')
+        .replace("[...]", "[]");
+      const params = /- "params" .+?array: (\{.+?\}\}) or (\{.+\}\});/.exec(all);
+      const [range, choice] = [params?.[1] as string, params?.[2] as string];
+      for (const p of [
+        range,
+        choice
+          .replace("}, ...]", '}, {"value": "b", "label": "B"}]')
+          .replace('"default": "..."', '"default": "b"'),
+      ]) {
+        const made = await create({ params: JSON.parse(p), queries: JSON.parse(queries) });
+        expect(made.isError, made.text).toBe(false);
+      }
     },
     T,
   );

@@ -3747,8 +3747,25 @@ describe("the Artifact results (05 §6)", () => {
     const one = text("artifact-catalog-one");
     expect(one).not.toContain("untrusted-data");
     expect(one).toMatch(
-      /^Spec: "spec_version": 1\. Blocks:\nstats \(scalar\): .+\n {2}JSON Schema: \{/,
+      /^Spec: \{"spec_version": 1, .+\n- "queries" is an object keyed by query name, not an array: .+\n- "params" .+\n- "blocks" is an array.+\nBlocks:\nstats \(scalar\): .+\n {2}JSON Schema: \{/,
     );
+  });
+
+  it("a Spec's member of another JSON type: the shape it takes; deeper down, none", () => {
+    const refusal = (path: string, code = "malformed") =>
+      renderError({
+        code: "validation_failed",
+        reason: "artifact",
+        details: [{ path, code }],
+      } as never);
+    for (const path of ["/queries", "/queries/by_day"])
+      expect(refusal(path)).toContain('"queries" is an object keyed by query name, not an array');
+    for (const path of ["/params", "/params/period"])
+      expect(refusal(path)).toContain('"params" (optional) is an object keyed by parameter name');
+    expect(refusal("/blocks")).toContain('"blocks" is an array');
+    for (const path of ["/queries/by_day/sql", "/blocks/0/title", "/title"])
+      expect(refusal(path)).not.toMatch(/keyed by|is an array/);
+    expect(refusal("/queries", "out_of_bounds")).not.toContain("keyed by");
   });
 
   it("a list: ID, title inside, slot, revision and token, when and by whom last changed, health, link inside; the next page", () => {
