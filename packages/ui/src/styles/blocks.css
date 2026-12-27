@@ -1140,7 +1140,7 @@ button.ss-mark-item-tag:hover {
   overflow: hidden;
 }
 .ss-insight-card:not(.c-12) .ss-insight-body {
-  -webkit-line-clamp: 8;
+  -webkit-line-clamp: 11;
 }
 @media (max-width: 768px) {
   .ss-insight-card.ss-card .ss-insight-body {

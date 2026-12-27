@@ -42,7 +42,7 @@ const QUERIES: Record<string, { columns: object[]; rows: readonly Row[] }> = {
   },
 };
 const LONG =
-  "Weight has come down slowly since the start of the month, and most of the change falls in the two weeks with four or more runs. The weeks with fewer runs are level. Sleep was shorter on the days after late meals, which are also the days without a run. Nothing here says which of the two comes first. The plan for the next weeks keeps the same number of runs and moves dinner earlier, so that a change in one of them can be told from a change in the other. The next look at this is after two more weeks of records.";
+  "Weight has come down slowly since the start of the month, and most of the change falls in the two weeks with four or more runs. The weeks with fewer runs are level. Sleep was shorter on the days after late meals, which are also the days without a run. Nothing here says which of the two comes first. The plan for the next weeks keeps the same number of runs and moves dinner earlier, so that a change in one of them can be told from a change in the other. The next look at this is after two more weeks of records. Until then the numbers above are worth reading as they are, without a rule drawn from them, since two weeks are few and both had a holiday in them.";
 
 const chart = (id: string, query: string, more: object) => ({
   id,

@@ -110,7 +110,7 @@ it(
 );
 
 it(
-  "an insight folds after 8 lines in a part of a row, 2 in a whole one and 5 on a phone, and opens",
+  "an insight folds after 11 lines in a part of a row, 2 in a whole one and 5 on a phone, and opens",
   async (ctx) => {
     if (skip) return ctx.skip();
     const lines = (page: Page) =>
@@ -122,12 +122,12 @@ it(
       );
     const page = await show("insight", 1200);
     const [third, twoThirds, full] = await lines(page);
-    expect([third, full]).toEqual([8, 2]);
+    expect([third, full]).toEqual([11, 2]);
     // All of it is there in fewer: nothing to open.
-    expect(twoThirds).toBeLessThan(8);
+    expect(twoThirds).toBeLessThan(11);
     expect(await page.locator(".ss-insight-toggle").count()).toBe(2);
     await page.locator(".ss-insight-toggle").first().click();
-    await expect.poll(async () => (await lines(page))[0]).toBeGreaterThan(8);
+    await expect.poll(async () => (await lines(page))[0]).toBeGreaterThan(11);
     await page.close();
     const phone = await show("insight", 390);
     expect(await lines(phone)).toEqual([5, 5, 5]);
