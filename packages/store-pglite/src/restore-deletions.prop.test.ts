@@ -1,5 +1,5 @@
 // The restore flow's deletion step against the reference evaluator (03-deletion «恢复流程里以登记为准，
-// 补日志»; 02-architecture §8): the row histories of delete-log.prop.test.ts are written into
+// 补日志»; 02-architecture §8): the row histories of the delete-log properties are written into
 // storage, then one to three of the sources their writes cite are deleted in turn, each confirmed
 // with its registry entry written as the confirmation writes it, and in about half the samples one
 // still pending is withdrawn by the cancellation's own entry (`cancelDeletion`). A backup is cut
@@ -12,7 +12,7 @@
 // it has not, its confirmation worked out again, due at once, and its tombstone):
 //
 // - the restored store and the reference evaluator given the restored log (the scenario's ops and
-//   the deletion events in the restored log's order) agree, as delete-log.prop.test.ts compares
+//   the deletion events in the restored log's order) agree, as testing/delete-log-check.fixture.ts compares
 //   them: the row as the version table's open cells give it, the source table's items in effect,
 //   and the open items by what they hold;
 // - so do the restored store and the reference evaluator given the live order of the deletion
@@ -87,7 +87,7 @@ vi.setConfig({ testTimeout: 600_000 });
 fc.configureGlobal({ interruptAfterTimeLimit: 550_000, markInterruptAsFailure: true });
 
 const RUNS = propRuns(60);
-// A fixed seed by default, as in delete-log.prop.test.ts; `PROP_SEED` replays one, the soak runs
+// A fixed seed by default, as in the delete-log properties; `PROP_SEED` replays one, the soak runs
 // (`PROP_COVERAGE` set) take a fresh one.
 const SEED =
   process.env["PROP_SEED"] !== undefined
