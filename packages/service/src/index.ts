@@ -65,6 +65,7 @@ export * from "./oauth-store.ts";
 export * from "./operations.ts";
 export * from "./pending-operations.ts";
 export * from "./rate-limit.ts";
+export * from "./recent-login.ts";
 export * from "./reconcile.ts";
 export * from "./recorded-operations.ts";
 export * from "./registry-mismatch.ts";

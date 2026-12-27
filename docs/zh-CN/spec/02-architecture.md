@@ -478,8 +478,9 @@ writeFromPage<T>(store, ctx, {
   | `web_forms` | 授权页表单的一次性令牌的哈希 → 它所属的登录与显示这一页的那次请求（授权请求的查询串的哈希）、过期时刻。提交一次即删，对不上也删：别的登录、别的请求都用不了它 |
   | `confirmations` | 本人确认页的令牌（surfaces §15）：令牌的哈希 → 这一行的随机 ID（`id`，令牌用 `key_id` 指的密钥由它推出，令牌本身不存）、登录后回来的那个句柄的哈希（`return_hash`）、账户、种类、对象 ID 与版本（不透明，由种类定义）、签发的连接实例、签发与页面显示的时刻、用掉的时刻、作废的时刻（`voided_at`）、过期时刻（10 分钟）。用一次，或同一连接实例为同一对象签发新的时作废；过期的定期清掉 |
   | `pending_operations` | 网页会话或工作台会话发起的、等待确认的操作（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.2）：ID（`cf_…`）、用户、租户、发起方（两种恰有一种，约束：网页会话令牌的哈希，或工作台会话的授权 ID 与它的平台会话 ID `login_sid`）、种类、参数（连同发起时的策略或范围）与参数哈希、建立、过期（10 分钟）、开始与结束的时刻、状态、发起时的幂等键与请求内容的指纹、在确认页上执行它时用的是人的哪一次登录、重新登录无效过没有。按用户、网页会话、（用户，平台会话 ID）、租户各建索引；这次登录唯一（一次登录只执行一项）。格式 6 起，不论查看界面开没开都有。终态的行保留一天后删掉 |
+  | `recent_login_issues` | 工作台会话在刚登录过时直接签发的连接实例（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §2.1）：租户、连接实例 ID、用户、平台会话 ID、`auth_time`、写下标记的时刻。签发之前写下；按（用户，平台会话 ID，`auth_time`）建索引，按它计数。格式 6 起。与租户同在 |
 
-  远程授权的八张表（`oauth_clients`、`oauth_grants`、`oauth_codes`、`oauth_refresh_tokens`、`oauth_device_codes`、`web_forms`、本人确认页的令牌 `confirmations`（surfaces §15），以及重新验证的 `pending_operations`）另有自己的格式版本（`control_meta` 的 `oauth_format`），与控制面自己那几张表的格式各自核对，各自按 §8「控制面库的升级」升级。
+  远程授权的九张表（`oauth_clients`、`oauth_grants`、`oauth_codes`、`oauth_refresh_tokens`、`oauth_device_codes`、`web_forms`、本人确认页的令牌 `confirmations`（surfaces §15），以及重新验证的 `pending_operations` 与 `recent_login_issues`）另有自己的格式版本（`control_meta` 的 `oauth_format`），与控制面自己那几张表的格式各自核对，各自按 §8「控制面库的升级」升级。
 
 ### 账户口令与账户名
 
@@ -1004,7 +1005,7 @@ interface AnchorStore {
       - 控制面 1 → 2：`tenants` 加「正在导入」的占有标记一列，`control_meta` 可以有配置指纹那一行。2 → 3：`credentials` 按来自哪次授权建索引。3 → 4：`control_meta` 加服务器代数一行，从 0 起；已经有这一行（取到独占时先加了代数）就保留；同时加锚点的连接状态表 `anchor_principals`，空表，每个租户打开时从自己的日志填上。服务器按需打开租户，所以升级之后、一个租户被新版本第一次打开之前，它在这张表里还没有连接状态：这时恢复它，升级之前的吊销与范围变化补不回来。要恢复的租户，在把备份放回之前，先让新版本打开一次仍在原处的那个库（它有任何请求进来即打开）：打开放回来的副本记下的是备份那一刻的状态；在这之前恢复的，恢复之后核对 `connection list`。4 → 5：建 `anchor_artifacts` 与 `anchor_artifact_deletions`，两张都是空的；只做加法。5 → 6（一个事务；删除整个租户，§9「删除整个租户（服务器模式）」）：`tenants` 加删除的各列（§5 `tenants`，都可空、不带默认值，不重写表）；状态的 CHECK 换成多 `deleting`、`purging`、`unconfirmed` 三种值的（照上面「步骤只做加法」的换法）；建 `deleted_tenants` 与 `tenant_deletion_keys`，两张都是空的；`anchor_deletions` 按到期时刻的部分索引，原来只含 `pending` 的登记项，换成同名、只含 `pending` 与 `intent` 的，因为到期扫描两种都要找（数据模型 03-deletion「删除登记」）。不删任何行，升级之后什么都不用重做。
       - 远程授权 3 → 4（一个事务）：`oauth_codes`、`oauth_device_codes` 加平台会话 ID，`oauth_grants` 加 `login`、`login_sid` 与它们的索引；作废全部用户会话授权（`voided_at` 记为升级时刻），删掉它们的刷新令牌与全部用户会话凭证；清空 `oauth_codes`、`oauth_device_codes`、`web_forms`；加 §5 `oauth_grants` 的约束。升级之后命令行要重新登录一次，连接实例不受影响；日志里带作废的授权数、删掉的凭证与码的数目。库大时这一步要一段时间：升级做完进程才开始监听，所以升级期间端口拒绝连接，探 `/ready` 或 `/health` 得到的是连不上，不是 503；启动探针或存活探针的时限要盖住升级时间，否则正在升级的进程被杀掉、这一步整步回滚，重启后又从头做；也可以先用 `server init` 在探针之外把库升完，再起服务。等着取锁的别的进程会等满 30 秒退出、由进程管理器再拉起。
       - 远程授权 4 → 5（一个事务）：建 `confirmations`（确认页的令牌，§5），空表，带按令牌所确认对象的索引。别的表不变，不删任何行，所以谁都不用重新登录。
-      - 远程授权 5 → 6（一个事务）：`oauth_grants` 加登录时刻一列，可空，已有的工作台授权留空；`oauth_codes` 加 slot 范围一列，可空，已有的授权码留空；建 `pending_operations`，空表。不删任何行，谁都不用重新登录；升级前发给应用、还没兑换的授权码没有范围，兑换失败，应用重新发起授权（授权码只有 60 秒有效）。
+      - 远程授权 5 → 6（一个事务）：`oauth_grants` 加登录时刻一列，可空，已有的工作台授权留空；`oauth_codes` 加 slot 范围一列，可空，已有的授权码留空；建 `pending_operations` 与 `recent_login_issues`，都是空表。不删任何行，谁都不用重新登录；升级前发给应用、还没兑换的授权码没有范围，兑换失败，应用重新发起授权（授权码只有 60 秒有效）。
       - 外部登录 1 → 2（一个事务）：建 `external_ended`；给 `external_jti` 已有的行补上身份声明的前缀（不删：升级之后两分钟内它们还能被重放）；删掉全部 `external_logins`（升级前的可能没有平台会话 ID），并把它的平台会话 ID 改为必有。正在登录的人重新登录一次即可。2 → 3（一个事务）：`external_states` 加客户端 ID 一列，可空；已有的 state 留空（升级之前发起的登录不带客户端，平台查到的是 `{}`）。不删任何行，正在登录的人不受影响。3 → 4（一个事务）：`external_logins` 加建立时刻与登录时刻（`auth_time`）两列，可空；已有的行两列都留空。不删任何行。
       - 本地账户 1 → 2（一个事务）：`web_logins` 加建立时刻一列，可空；已有的行留空。不删任何行。
       - 网页查看界面：只有格式 1。只有 `SAVESLOT_WEB=on` 的部署才有这组表，由 `server init` 建（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §4），`server start` 只核对；之后关掉查看界面，表留着、照常核格式。
@@ -1130,7 +1131,7 @@ interface AnchorStore {
 
 **删什么，留什么。** 删除完成之后：
 
-- **不再存在的**：租户的 database（日志的事件头链与内容块、由日志得出的全部表、读取记录），它的暂存 database 与对拍的临时 database；控制面库里属于它的行：凭证、授权与刷新令牌、授权码与设备码、网页登录与它们的授权页表单（`web_forms`）、查看器的一次性码与网页会话（`web_codes`、`web_sessions`，里面有账户的显示名）、确认页的令牌（`confirmations`）、重新验证的待确认操作（`pending_operations`）、锚点（高水位、恢复次数、删除登记、连接实例的状态、Artifact 删除登记）；账户与用户的对应，即 `external_users` 或 `accounts` 里那一行。删除之后同一个账户再登录（外部登录），是一个新的用户、一个新的租户；本地账户由运维再建。目录行的「待丢弃」里记着的 database 与恢复「留下的副本」，随「一个部署使用多个 cell」与「不停机恢复一个租户」提供，那时一并删掉。
+- **不再存在的**：租户的 database（日志的事件头链与内容块、由日志得出的全部表、读取记录），它的暂存 database 与对拍的临时 database；控制面库里属于它的行：凭证、授权与刷新令牌、授权码与设备码、网页登录与它们的授权页表单（`web_forms`）、查看器的一次性码与网页会话（`web_codes`、`web_sessions`，里面有账户的显示名）、确认页的令牌（`confirmations`）、重新验证的待确认操作与刚登录过时签发的标记（`pending_operations`、`recent_login_issues`）、锚点（高水位、恢复次数、删除登记、连接实例的状态、Artifact 删除登记）；账户与用户的对应，即 `external_users` 或 `accounts` 里那一行。删除之后同一个账户再登录（外部登录），是一个新的用户、一个新的租户；本地账户由运维再建。目录行的「待丢弃」里记着的 database 与恢复「留下的副本」，随「一个部署使用多个 cell」与「不停机恢复一个租户」提供，那时一并删掉。
 - **留下的**只有一条最小记录：`deleted_tenants` 的一行（§5），不记账户、用户与 cell；`tenant_deletion_keys` 只记幂等键的哈希。租户 ID 是随机生成的不透明值，本身不指向任何人。租户 ID 与用户主体 ID 都不复用。用外部登录的账户，`external_ended` 另把它的账户 ID 留几分钟（§5），到时清掉。
 - K1（§3）说的是存续着的租户。删除整个租户与逐条隐私删除各自独立：它不经过删除登记，不产生墓碑；隐私删除的宽限期与撤回只管它那一批内容。
 - **SaveSlot 之外的副本不在其中**，预览与回执里照实写：用户导出的文件、连接器与外部系统里的副本、账户系统自己的记录、计费与合规要求保留的记录（后两样归账户系统管）、部署方在 SaveSlot 之外做的备份。服务日志里只有租户 ID 与时刻这样的标识，随日志自己的保留期消失；已经收走的调用记录里留着租户 ID（下一节「调用记录」）。

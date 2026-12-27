@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import type { ReadTx } from "@fluxvita/saveslot-kernel";
 import { DEFAULT_APP_ROLE } from "./app-storage.ts";
+import { RECENT_LOGIN_SECONDS } from "./recent-login.ts";
 import type { ControlDb } from "./server-control-plane.ts";
 
 /** The settings, in the order a refusal names them. */
@@ -31,6 +32,7 @@ export const FINGERPRINT_ITEMS = [
   "web_help_url",
   "web_home_url",
   "host_return_url",
+  "recent_login_seconds",
 ] as const;
 
 export type FingerprintItem = (typeof FINGERPRINT_ITEMS)[number];
@@ -71,6 +73,8 @@ export interface FingerprintInput {
   readonly webHomeUrl?: string;
   /** `SAVESLOT_HOST_RETURN_URL`; absent: not set. */
   readonly hostReturnUrl?: string;
+  /** `SAVESLOT_RECENT_LOGIN_SECONDS`. */
+  readonly recentLoginSeconds: number;
 }
 
 export interface ConfigFingerprint {
@@ -107,6 +111,7 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
       web_help_url: sha256(c.webHelpUrl ?? null),
       web_home_url: sha256(c.webHomeUrl ?? null),
       host_return_url: sha256(c.hostReturnUrl ?? null),
+      recent_login_seconds: sha256(c.recentLoginSeconds),
     },
   };
 }
@@ -156,6 +161,9 @@ export function parseFingerprint(text: string): ConfigFingerprint | undefined {
   if (!("web_help_url" in it)) it = { ...it, web_help_url: sha256(null) };
   if (!("web_home_url" in it)) it = { ...it, web_home_url: sha256(null) };
   if (!("host_return_url" in it)) it = { ...it, host_return_url: sha256(null) };
+  // Before the setting there was nothing it governs: read as the default, not as a change.
+  if (!("recent_login_seconds" in it))
+    it = { ...it, recent_login_seconds: sha256(RECENT_LOGIN_SECONDS) };
   if (Object.keys(it).sort().join(",") !== [...FINGERPRINT_ITEMS].sort().join(",")) {
     return undefined;
   }

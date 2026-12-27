@@ -105,6 +105,7 @@ import {
   LOGIN_FORM_PURPOSE,
   LOGOUT_PATH,
   layerFields,
+  markRecentLogin,
   normalizeAddress,
   type OAuthDeps,
   type OAuthStore,
@@ -112,6 +113,7 @@ import {
   openControlPlane,
   openOAuthStore,
   openWebSessions,
+  RECENT_LOGIN_SECONDS,
   REQUEST_ID_HEADER,
   REQUESTS_CLEANUP_MS,
   ResidueRunner,
@@ -922,6 +924,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // The settings every process must share, compared with the deployment's (06-cli §4.1
     // «Settings every process shares»).
     const cell = await cellIdentityOf(cellStorage, config);
+    const recentLoginSeconds = config.recentLoginSeconds ?? RECENT_LOGIN_SECONDS;
     const fingerprint = fingerprintOf({
       trustedProxies: config.trustedProxies,
       publicUrl: config.publicUrl,
@@ -946,6 +949,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
       ...(config.web?.homeUrl !== undefined ? { webHomeUrl: config.web.homeUrl } : {}),
       ...(config.hostReturnUrl !== undefined ? { hostReturnUrl: config.hostReturnUrl } : {}),
+      recentLoginSeconds,
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
     // a change is refused, and so is a deployment with none recorded.
@@ -1126,6 +1130,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       activityWaits,
       pending,
       consoleSession: (grant) => oauth.consoleSession(grant),
+      recentLogin: (p) => markRecentLogin(db, { ...p, seconds: recentLoginSeconds }),
       pendingPage: (p) =>
         confirmations.issue(
           {

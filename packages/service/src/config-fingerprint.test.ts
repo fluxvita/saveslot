@@ -32,6 +32,7 @@ const BASE: FingerprintInput = {
   deletionGraceS: 604800,
   cell: { by: "system_identifier", value: "7712000000000000001" },
   appRole: "saveslot_app",
+  recentLoginSeconds: 600,
 };
 
 describe("the fingerprint of a process's settings", () => {
@@ -59,6 +60,7 @@ describe("the fingerprint of a process's settings", () => {
       [{ ...BASE, webHelpUrl: "https://help.example.com/" }, "web_help_url"],
       [{ ...BASE, webHomeUrl: "https://app.example.com/" }, "web_home_url"],
       [{ ...BASE, hostReturnUrl: "https://app.example.com/" }, "host_return_url"],
+      [{ ...BASE, recentLoginSeconds: 0 }, "recent_login_seconds"],
     ];
     for (const [input, item] of changed) {
       expect(differences(base, fingerprintOf(input))).toEqual([{ item }]);
@@ -137,6 +139,14 @@ describe("the fingerprint of a process's settings", () => {
     const here = fingerprintOf(BASE);
     const { viewer_url: _v, ...older } = here.items;
     expect(parseFingerprint(JSON.stringify({ v: 1, items: older }))).toEqual(here);
+  });
+
+  it("a record made before SAVESLOT_RECENT_LOGIN_SECONDS: read as the default", () => {
+    const { recent_login_seconds: _r, ...older } = fingerprintOf(BASE).items;
+    const read = parseFingerprint(JSON.stringify({ v: 1, items: older }));
+    expect(read).toEqual(fingerprintOf(BASE));
+    const never = fingerprintOf({ ...BASE, recentLoginSeconds: 0 });
+    expect(differences(read as never, never)).toEqual([{ item: "recent_login_seconds" }]);
   });
 
   it("api_aliases: the set of hosts, their order and repeats ignored; none recorded is none", () => {

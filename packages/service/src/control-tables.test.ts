@@ -324,7 +324,7 @@ describe("the instants of a login, added to the formats before them", () => {
               `SELECT table_name, column_name, ordinal_position, data_type, is_nullable
                  FROM information_schema.columns
                  WHERE table_name IN ('web_logins', 'external_logins', 'oauth_grants',
-                   'oauth_codes', 'pending_operations')
+                   'oauth_codes', 'pending_operations', 'recent_login_issues')
                  ORDER BY table_name, ordinal_position`,
             ),
           )
@@ -346,6 +346,7 @@ describe("the instants of a login, added to the formats before them", () => {
           ALTER TABLE oauth_grants DROP COLUMN auth_time;
           ALTER TABLE oauth_codes DROP COLUMN slot_range;
           DROP TABLE pending_operations;
+          DROP TABLE recent_login_issues;
           INSERT INTO accounts (id, name, password_hash, state) VALUES ('u_l', 'l', 'x', 'active');
           INSERT INTO web_logins (id, cookie_hash, user_id, expires_at)
             VALUES ('wl', 'c1', 'u_l', '2099-01-01T00:00:00.000Z');

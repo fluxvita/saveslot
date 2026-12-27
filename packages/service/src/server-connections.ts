@@ -35,13 +35,15 @@ export async function issueServerConnection(o: {
   readonly client?: string;
   /** The OAuth grant the token comes from. */
   readonly grant?: string;
+  /** Its ID, made beforehand (./recent-login.ts); absent, a new one. */
+  readonly id?: ConnectionId;
   /** When the token stops authenticating (an OAuth access token); none for a static token. */
   readonly expiresAt?: string;
   /** Tests: called between recording the hash and the registration, with the ID it records. */
   readonly beforeRegistering?: (id: ConnectionId) => void;
 }): Promise<{ readonly connection: ConnectionRecord; readonly token: string }> {
   const token = newToken("connection");
-  const id = newConnectionId();
+  const id = o.id ?? newConnectionId();
   await o.control.putCredential({
     hash: tokenHash(token),
     kind: "connection",
@@ -73,6 +75,8 @@ export async function issueServerConnection(o: {
 export interface RevokedOAuth {
   /** Deletes the refresh tokens of the connection's grants; how many went. */
   dropRefreshTokens(tenant: TenantId, connection: ConnectionId): Promise<number>;
+  /** The tenant's connections a console session issued after a recent sign-in (`issued_via`). */
+  recentLoginIssues?(tenant: TenantId): Promise<ReadonlySet<string>>;
 }
 
 /**

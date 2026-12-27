@@ -75,8 +75,10 @@ export interface ConnectionIssuer {
   /** The connection and its token, shown this once. */
   issue(
     ctx: OpsContext,
-    params: Omit<IssueConnectionParams, "via" | "client" | "id">,
+    params: Omit<IssueConnectionParams, "via" | "client">,
   ): Promise<{ readonly connection: ConnectionRecord; readonly token: string }>;
+  /** The server mode: those issued after a recent sign-in (`Connection.issued_via`). */
+  recentLoginIssues?(): Promise<ReadonlySet<string>>;
   revoke(ctx: OpsContext, id: `ci_${string}`, o?: AfterCommit): Promise<ConnectionRecord>;
 }
 

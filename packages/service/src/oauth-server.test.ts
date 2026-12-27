@@ -1881,6 +1881,7 @@ describe("the OAuth tables upgraded from format 3", () => {
             ALTER TABLE oauth_grants DROP CONSTRAINT oauth_grants_session_source;
             DROP INDEX oauth_grants_login; DROP INDEX oauth_grants_login_sid;
             DROP TABLE pending_operations;
+            DROP TABLE recent_login_issues;
             ALTER TABLE oauth_grants DROP COLUMN login, DROP COLUMN login_sid, DROP COLUMN auth_time;
             ALTER TABLE oauth_codes DROP COLUMN login_sid, DROP COLUMN slot_range;
             ALTER TABLE oauth_device_codes DROP COLUMN login_sid;

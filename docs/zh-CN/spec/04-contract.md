@@ -878,7 +878,7 @@
 | 凭证 | 谁持有 | 能做什么 |
 |---|---|---|
 | 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录 | 一切，包括签发与吊销连接实例、审计、导出 |
-| 工作台会话 | 人，在部署方自己的前端里：凭身份声明换来的 15 分钟的用户会话（[`05-surfaces.md`](05-surfaces.md) 第 15 节） | 同用户会话，只是签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，也不能批准它们（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)） |
+| 工作台会话 | 人，在部署方自己的前端里：凭身份声明换来的 15 分钟的用户会话（[`05-surfaces.md`](05-surfaces.md) 第 15 节） | 同用户会话，只是签发连接实例（人刚登录过时，限度之内可直接签发）、放宽 slot 范围、改 slot 策略、导出只能发起，也不能批准它们（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)） |
 | 连接实例 | 一个 Agent 或脚本（本地：写进 MCP 配置的令牌；远程：一次 OAuth 授权，或用户会话签发的静态令牌——给走不了 OAuth 的脚本） | 按 scope 与 slot 范围 |
 | 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)、[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)） |
 

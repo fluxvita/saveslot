@@ -51,6 +51,11 @@ export interface Connection {
   via: PrincipalVia;
   /** Client identifier with `via: oauth`. */
   client?: string;
+  /**
+   * `recent_login`: issued by the deployer's front end soon after the person signed in, without a
+   * confirmation (13-web-viewer/08-reverification). Given by `connections.list`, server mode.
+   */
+  issued_via?: "recent_login";
   created_at: Instant;
   /**
    * The most recent use: the later of the recorded instant of its last operation in the log and

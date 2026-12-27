@@ -37,6 +37,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_WEB_HELP_URL",
   "SAVESLOT_WEB_HOME_URL",
   "SAVESLOT_HOST_RETURN_URL",
+  "SAVESLOT_RECENT_LOGIN_SECONDS",
   "SAVESLOT_RATE_LIMIT",
   "SAVESLOT_RATE_BURST",
   "SAVESLOT_TENANT_REQUESTS_MAX",
@@ -111,6 +112,12 @@ export interface ServerConfig {
    * (`SAVESLOT_HOST_RETURN_URL`; 13-web-viewer/08-reverification). Absent: no link.
    */
   readonly hostReturnUrl?: string;
+  /**
+   * How long after the person signed in a console session may issue a connection without a
+   * confirmation (`SAVESLOT_RECENT_LOGIN_SECONDS`; 13-web-viewer/08-reverification); 0: never.
+   * `RECENT_LOGIN_SECONDS` when not set.
+   */
+  readonly recentLoginSeconds?: number;
   /**
    * Hosts that serve only the token API, for a same-origin proxy in front of the service
    * (`SAVESLOT_API_ALIASES`; 13-web-viewer/01-origins §1): each a host as a `Host` header names
@@ -467,6 +474,9 @@ function origins(text: string): string[] {
   return list;
 }
 
+/** The most `SAVESLOT_RECENT_LOGIN_SECONDS` takes. */
+const RECENT_LOGIN_MAX = 3600;
+
 /** A tenant's requests in flight in a process when `SAVESLOT_TENANT_REQUESTS_MAX` is not set. */
 export const TENANT_REQUESTS_MAX = 16;
 
@@ -658,6 +668,11 @@ export function readServerConfig(
   const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
   const homeUrl = take("SAVESLOT_WEB_HOME_URL", false, pageUrl);
   const hostReturn = take("SAVESLOT_HOST_RETURN_URL", false, pageUrl);
+  const recentLogin = take("SAVESLOT_RECENT_LOGIN_SECONDS", false, (s) => {
+    const n = count(s, 0);
+    if (n > RECENT_LOGIN_MAX) throw new Bad(`more than ${RECENT_LOGIN_MAX}`);
+    return n;
+  });
   const perMinute = take("SAVESLOT_RATE_LIMIT", false, (s) => count(s, 0)) ?? 0;
   const burst = take("SAVESLOT_RATE_BURST", false, (s) => count(s, 1));
   const requestsMax =
@@ -799,6 +814,7 @@ export function readServerConfig(
         }
       : {}),
     ...(hostReturn !== undefined ? { hostReturnUrl: hostReturn } : {}),
+    ...(recentLogin !== undefined ? { recentLoginSeconds: recentLogin } : {}),
     ...(aliases !== undefined && aliases.length > 0 ? { apiAliases: aliases } : {}),
     ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),
     ...(viewerBase !== undefined ? { viewerUrl: viewerBase } : {}),

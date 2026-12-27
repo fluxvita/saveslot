@@ -67,7 +67,11 @@ interface Host {
    * A console session of the platform session `sid`: its calls, and its end, which leaves the
    * platform session. As an identity assertion makes one (service/src/oauth-assertion.ts).
    */
-  signIn(sid?: string): Promise<{ call: Call; end(): Promise<void> }>;
+  signIn(
+    sid?: string,
+    /** How long ago the person signed in; not given, none is recorded. */
+    ago?: number,
+  ): Promise<{ call: Call; end(): Promise<void> }>;
   /** The platform's logout notice: of `sid`, or of every session of the user. */
   signOut(sid?: string): Promise<void>;
   /** Runs `f` before the next transaction that writes to a tenant's database. */
@@ -156,6 +160,7 @@ async function local(): Promise<Deployment> {
   };
 }
 
+const SIGNED_IN = Math.floor(Date.now() / 1000) * 1000;
 const HOST_RETURN = "https://app.saveslot.example/agents";
 
 async function server(at_ = "server"): Promise<Deployment> {
@@ -329,13 +334,23 @@ async function server(at_ = "server"): Promise<Deployment> {
   };
   const tenant = (await control.tenantOf(user))?.id as string;
   const host_: Host = {
-    signIn: async (sid = "ps_1") => {
+    signIn: async (sid = "ps_1", ago) => {
       const grant = `og_${randomBytes(13).toString("hex")}`;
       const token = await store.write(async (tx) => {
         await tx.query(
           `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
-               login_sid) VALUES ($1, 'session', $2, $3, 'saveslot-console', $4, $5, $6)`,
-          [grant, user, tenant, PUBLIC, new Date().toISOString(), sid],
+               login_sid, auth_time)
+             VALUES ($1, 'session', $2, $3, 'saveslot-console', $4, $5, $6, $7)`,
+          [
+            grant,
+            user,
+            tenant,
+            PUBLIC,
+            new Date().toISOString(),
+            sid,
+            // Whole seconds, one instant for the test run: a later session is of the same signing in.
+            ago === undefined ? null : new Date(SIGNED_IN - ago * 1000).toISOString(),
+          ],
         );
         return writeUserSession(tx, user, { grant, expiresAt: "2099-01-01T00:00:00.000Z" });
       });
@@ -1040,6 +1055,75 @@ describe("what the deployer's front end asks for, server mode", () => {
     await host.pass(10 * 60_000 + 1000);
     expect(await Promise.all(ids.map(statusOf))).toEqual(ids.map(() => "expired"));
     expect([await connections(), await policy()]).toEqual(before);
+  });
+
+  describe("soon after the person signed in", () => {
+    const within = (name: string, o: object = {}) => ({
+      body: { name, slots: ["ledger"], ...o },
+    });
+    const viaOf = async (name: string) =>
+      (await connections()).find((c) => c.name === name)?.issued_via;
+
+    it("issues three, across its sessions, marked in the list; the fourth is held", async () => {
+      const [one, two] = [await host.signIn("ps_r", 60), await host.signIn("ps_r", 60)];
+      const made = [
+        await one.call("POST", "/v1/connections", within("quick 1")),
+        await two.call("POST", "/v1/connections", within("quick 2", { scopes: ["saveslot.read"] })),
+        await one.call("POST", "/v1/connections", within("quick 3")),
+      ];
+      expect(made.map((r) => r.status)).toEqual([200, 200, 200]);
+      const token = made[0]?.json.token;
+      expect((await d.v1("GET", "/v1/slots", { token })).json.slots).toHaveLength(1);
+      expect(await viaOf("quick 1")).toBe("recent_login");
+      held(await two.call("POST", "/v1/connections", within("quick 4")));
+      expect(await viaOf("quick 4")).toBeUndefined();
+      // Signed in once more in the same platform session: three again.
+      const again = await host.signIn("ps_r", 30);
+      const r = await again.call("POST", "/v1/connections", within("quick 5"));
+      expect(r.status).toBe(200);
+      // Signing out leaves them: a connection does not end with a login.
+      await host.signOut("ps_r");
+      expect((await d.v1("GET", "/v1/slots", { token })).status).toBe(200);
+      expect(d.log.join("\n")).not.toContain(token);
+    });
+
+    it("of five asked for at once, three are issued", async () => {
+      const { call } = await host.signIn("ps_five", 60);
+      const all = await Promise.all(
+        [1, 2, 3, 4, 5].map((i) => call("POST", "/v1/connections", within(`at once ${i}`))),
+      );
+      expect(all.map((r) => r.status).sort()).toEqual([200, 200, 200, 403, 403]);
+    });
+
+    it.each([
+      ["no sign-in time in the assertion", undefined, {}],
+      ["signed in longer ago", 700, {}],
+      ["every slot", 60, { slots: undefined }],
+      ["a scope beyond the default ones", 60, { scopes: ["saveslot.read", "saveslot.delete"] }],
+      ["Artifacts", 60, { scopes: ["saveslot.read", "saveslot.artifact"] }],
+    ] as const)("held: %s", async (what, ago, o) => {
+      const { call } = await host.signIn(`ps_${what.length}`, ago);
+      held(await call("POST", "/v1/connections", within(`held ${what}`, o)));
+      expect(await viaOf(`held ${what}`)).toBeUndefined();
+      expect((await connections()).some((c) => c.name === `held ${what}`)).toBe(false);
+    });
+
+    it("the other operations are held all the same, and what it would refuse is refused", async () => {
+      const { call } = await host.signIn("ps_other", 60);
+      held(await call("GET", "/v1/export"));
+      const twice = await call("POST", "/v1/connections", within("kept"));
+      expect([twice.status, twice.json.error.code]).toEqual([400, "invalid_argument"]);
+      // Refused before it was marked: the three are still there.
+      for (const i of [1, 2, 3])
+        expect((await call("POST", "/v1/connections", within(`after a refusal ${i}`))).status).toBe(
+          200,
+        );
+    });
+
+    it("one issued from the command line is not marked", async () => {
+      await d.v1("POST", "/v1/connections", within("by hand"));
+      expect(await viaOf("by hand")).toBeUndefined();
+    });
   });
 
   it("a rename, a narrower range and reading are done at once", async () => {

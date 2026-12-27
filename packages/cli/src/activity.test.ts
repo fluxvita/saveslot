@@ -276,6 +276,7 @@ describe("connection list", () => {
         connections: [
           c(CONN, "2026-12-18T09:30:00.000Z", "2026-12-18T10:15:00.000Z"),
           c(`ci_${"3".repeat(26)}`),
+          { ...c(`ci_${"4".repeat(26)}`), issued_via: "recent_login" },
         ],
       }),
     ];
@@ -302,6 +303,9 @@ describe("connection list", () => {
     );
     expect(lines[2]).not.toContain("last activity");
     expect(lines[2]).not.toContain("last used");
+    // One the deployer's front end issued with nobody asked again says so; the others do not.
+    const recent = "(from your provider's web app, soon after you signed in)";
+    expect(lines.map((l) => l.includes(recent))).toEqual([false, false, false, true]);
   });
 });
 

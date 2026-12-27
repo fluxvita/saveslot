@@ -6,6 +6,7 @@
 import {
   type Asker,
   askedOperation,
+  type ConnectionId,
   ContractError,
   canonicalHash,
   type KernelCall,
@@ -18,6 +19,7 @@ import {
   PendingRefused,
   type ServedTenant,
   type UserId,
+  withinRecentLogin,
 } from "@fluxvita/saveslot-service";
 
 type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
@@ -30,9 +32,21 @@ export class SessionEnded extends Error {
   override readonly name = "SessionEnded";
 }
 
+/** The ID a console session may issue a connection by directly; undefined: it is to be confirmed. */
+export type RecentLogin = (o: {
+  readonly user: UserId;
+  readonly tenant: ServedTenant["tenant"];
+  readonly asker: Asker & { readonly from: "console" };
+}) => Promise<ConnectionId | undefined>;
+
+/** As a session that ended is answered; anything else as it is. */
+const ended = (e: unknown): unknown =>
+  e instanceof PendingRefused && e.why === "session_ended" ? new SessionEnded() : e;
+
 /**
- * A web or console session's call of one of `PENDING_KINDS`: returns when it may be run now;
- * otherwise it is recorded and refused, `reverification_required`.
+ * A web or console session's call of one of `PENDING_KINDS`: returns when it may be run now, with
+ * the ID a connection is to be issued by after a recent sign-in; otherwise it is recorded and
+ * refused, `reverification_required`.
  */
 export async function askElsewhere(o: {
   readonly pending: PendingOperations;
@@ -44,10 +58,24 @@ export async function askElsewhere(o: {
   readonly key: string | undefined;
   /** The address of its confirmation page (server mode); one not to be had is told by `warn`. */
   readonly pageOf?: (p: PendingOperation) => Promise<string>;
+  readonly recentLogin?: RecentLogin;
   readonly warn: Warn;
-}): Promise<void> {
+}): Promise<{ readonly connectionId?: ConnectionId }> {
   const asked = await askedOperation(o.tenant, o.operation, o.call);
-  if (asked.run) return;
+  if (asked.run) return {};
+  if (
+    o.operation === "connections.issue" &&
+    o.asker.from === "console" &&
+    o.recentLogin !== undefined &&
+    withinRecentLogin(asked.params)
+  ) {
+    const connectionId = await o
+      .recentLogin({ user: o.user, tenant: o.tenant.tenant, asker: o.asker })
+      .catch((e: unknown): never => {
+        throw ended(e);
+      });
+    if (connectionId !== undefined) return { connectionId };
+  }
   const p = await o.pending
     .begin({
       user: o.user,
@@ -65,8 +93,7 @@ export async function askElsewhere(o: {
         : {}),
     })
     .catch((e: unknown): never => {
-      if (!(e instanceof PendingRefused)) throw e;
-      if (e.why === "session_ended") throw new SessionEnded();
+      if (!(e instanceof PendingRefused) || e.why === "session_ended") throw ended(e);
       if (e.why === "key_reuse") {
         throw new ContractError("invalid_argument", "the key was used for another request", {
           reason: "idempotency_key_reuse",

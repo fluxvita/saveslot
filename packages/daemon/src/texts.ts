@@ -102,6 +102,7 @@ const FINGERPRINT_SETTING = {
   web_help_url: "SAVESLOT_WEB_HELP_URL",
   web_home_url: "SAVESLOT_WEB_HOME_URL",
   host_return_url: "SAVESLOT_HOST_RETURN_URL",
+  recent_login_seconds: "SAVESLOT_RECENT_LOGIN_SECONDS",
 } as const;
 
 /** The keys `config set` takes (`used` in `KEYS`), in `KEYS` order, as `config --help` and its refusal name them. */

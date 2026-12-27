@@ -2474,6 +2474,7 @@ interface Connection {
   slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot 范围；不给 = 全部。给了而为空数组 = 范围里的 slot 都已移除，或恢复备份补回的范围为空（09 §5.3），看不到任何 slot（不是全部）
   via: "token" | "oauth";        // 本地令牌 / 静态令牌，或一次 OAuth 授权
   client?: string;               // via: oauth 时的客户端标识
+  issued_via?: "recent_login";   // 工作台会话在人刚登录过时签发的，没有经过确认（13-web-viewer/08-reverification §2.1）；connections.list 给出，只有服务器模式有
   created_at: Instant;
   /** 最近一次使用：它最后追加进日志的那次操作的记录时刻与它最后一次读取记录的时刻，取较晚的；查询时得出，认证的路径上不写任何东西。
    *  只算写入与读取，不算失败的请求、MCP 的 tools/list 这类不读数据的调用。它追加的每次操作都算，不论事件类型，只有它吊销自己的那一次不算；为 Artifact 做的读取（求值与保存时的试运行，12-artifacts/03-evaluation）是读取记录，也算。saveslot connect 的自检（06-cli）不算：它发生在宿主使用这个连接实例之前。
