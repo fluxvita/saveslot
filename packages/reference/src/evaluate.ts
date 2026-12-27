@@ -4004,10 +4004,11 @@ export function evaluateLog(
       }
     }
     // A take made while deletions are pending: what those deletions removed that is in effect
-    // without them (`Recorded.takeRestorable`), on the history at this point.
+    // without them (`Recorded.takeRestorable`), on the history at this point. What one carried out
+    // removed does not come back.
     let restorable: Map<string, IvSet> | undefined;
     if (e.kind === "resolve" && e.decision === "take_candidate" && pending.size > 0) {
-      const without = replay(new Set());
+      const without = replay(new Set([...executed.values()].flat()));
       restorable = new Map();
       for (const x of without.items) {
         if (x.status !== "applied") continue;

@@ -4,7 +4,7 @@
 import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import { evaluate, evaluateLog } from "./evaluate.ts";
-import { covers, type Iv } from "./interval.ts";
+import { covers, type Iv, show } from "./interval.ts";
 import type { Evaluation, LogEntry, Op, TableSchema, ToParam, WriteOp } from "./model.ts";
 import { itemsOf, segments, stateWithoutIndices, timeline } from "./views.ts";
 
@@ -4719,6 +4719,64 @@ describe("a deletion carried out at expiry (03-deletion «Physical erasure at ex
       ["execute", true],
     ]);
     expect(run.final).toEqual(before.final);
+  });
+
+  describe("what is judged without the pending deletions keeps those carried out", () => {
+    // 5 from 10-01; 6 from 11-01; 3 from 11-01 without having seen the 6, a candidate; 8 from 11-20.
+    const conflict: LogEntry[] = [
+      w2(10, "5", "S1", "10-01", open, 0),
+      w2(20, "6", "S2", "11-01", open, 10),
+      w2(30, "3", "S3", "11-01", open, 10),
+      w2(35, "8", "S5", "11-20", open, 30, true),
+    ];
+    const take: LogEntry = {
+      kind: "resolve",
+      op: 60,
+      event: 61,
+      decision: "take_candidate",
+      candidates: [31],
+      take: 31,
+      unit: "f2",
+    };
+    const taken = (log: LogEntry[]) => {
+      // The refusal of a decision in the grace period set aside: one of the two is on the row.
+      const run = evaluateLog(STATE, [...log, take], { graceDecisions: "allowed" });
+      expect(run.steps.at(-1)?.refused).toBe(false);
+      return run.final.takeCandidates.map((x) => x.restorable ?? []);
+    };
+
+    it("a take records what a pending deletion removed, not what one carried out did", () => {
+      const [pending] = taken([...conflict, del(40, "pi_a", ["S5"])]);
+      expect(pending?.map((x) => [x.key, ...short([show(x.valid)])])).toEqual([
+        ["36/f2", "[11-20, inf)"],
+      ]);
+      const gone = [...conflict, del(40, "pi_a", ["S5"]), exec(41, "pi_a")];
+      expect(taken(gone)).toEqual([[]]);
+      // Another one pending, of a source the entity does not cite: still nothing to come back.
+      expect(taken([...gone, del(42, "pi_b", ["S9"])])).toEqual([[]]);
+    });
+
+    it("a row gone by one carried out is not gone because of a pending one", () => {
+      const f3 = (op: number, src: string): LogEntry => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen: op - 1,
+        valid: { from: { mode: "given", value: d("10-01") }, to: open },
+        fields: { f3: { value: src, sources: [src] } },
+      });
+      for (const pending of ["S2", "S9"]) {
+        const run = evaluateLog(STATE, [
+          withF3(w2(10, "1", "S1", "10-01", open, 0)),
+          f3(20, "S2"),
+          del(30, "pi_a", ["S1"]),
+          exec(31, "pi_a"),
+          del(40, "pi_p", [pending]),
+          w2(50, "2", "S4", "10-01", open, 40),
+        ]);
+        expect(run.steps.at(-1)).toMatchObject({ refused: true, notFound: [] });
+      }
+    });
   });
 
   describe("a row or entity it took away whole stays away (03-deletion «Writes after the deletion is carried out»)", () => {
