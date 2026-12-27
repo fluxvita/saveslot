@@ -451,6 +451,65 @@ describe.each(["executed", "cancelled"] as const)("on a dropped table, the delet
     T,
   );
 
+  it(
+    "a value taken before the drop lands anew, with another deletion of the row pending",
+    async () => {
+      // The words of B alone state 06-01, where what D repeated ends: without them the value taken
+      // runs over what E said (`now_overridden`). E says what B did, so the conflict stays open.
+      await draft([RUNS, notes("state")]);
+      const a = await w("we said firstword", [added("state", "plain", "2026-01-01")]);
+      const on = (r: Any, body: string, from: string, to: string): Op => ({
+        ...changed("state", a, body, from),
+        ver: r.ops[0].ver,
+        valid_to: to,
+        evidence_by_field: { body: [0] },
+      });
+      const over = { acknowledge: ["overwrite"] };
+      const b = await w("we said secondword", [
+        { ...on(a, "honey", "2026-06-01", "2026-12-01"), ...over },
+      ]);
+      const d = await w("we said takenword", [on(a, "plain", "2026-02-01", "2026-12-01")]);
+      const e = await w("we said overword", [
+        { ...on(d, "honey", "2026-04-01", "2026-07-01"), ...over },
+      ]);
+      const [open] = await rows<{ id: string }>(
+        "SELECT id FROM pending_items WHERE state = 'open'",
+      );
+      const item: Any = await pending(s.store, ctx(), { id: open?.id } as never);
+      await resolve(s.store, ctx(), {
+        id: open?.id,
+        item_ver: item.item_ver,
+        decision: "take_candidate",
+        candidate: 0,
+      } as never);
+      await w("we said lastword", [{ ...on(e, "treacle", "2026-12-10", "2026-12-20"), ...over }]);
+      const id = await tableId("notes");
+      await draft([RUNS], ["notes"]);
+
+      const first = await confirm(await preview("lastword"), "dc_1");
+      const p = await preview("secondword");
+      expect(p.preview.now_overridden).toMatchObject([
+        {
+          decision: "take_candidate",
+          target: { table: "notes", dropped_table: id, entity: b.ops[0].target.entity },
+          field: "body",
+          before: "honey",
+          after: "plain",
+        },
+      ]);
+      const second = await confirm(p, "dc_2");
+      expect(second.now_overridden).toEqual(p.preview.now_overridden);
+      await same();
+      await end(how, second.deletion.id);
+      await same();
+      await end(how, first.deletion.id);
+      if (how === "executed")
+        expect(await holding(["secondword", "lastword", "treacle", "2026-12-10"])).toEqual([]);
+      await same();
+    },
+    T,
+  );
+
   it.each(["row", "referrer", "revoke", "later"])(
     "a revoke that awaited its referrers' confirmation: the %s's words deleted, refused before the drop only",
     async (which) => {

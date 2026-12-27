@@ -276,7 +276,7 @@ export interface NowOverriddenOut {
   readonly by: Seq;
   readonly decision: "take_candidate" | "take_previous";
   readonly seq: Seq;
-  readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
+  readonly target: DeletionTarget;
   readonly field: string;
   readonly valid?: ReturnType<typeof intervalOut>;
   readonly before: unknown;
