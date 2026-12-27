@@ -648,3 +648,40 @@ it(
   },
   T,
 );
+
+it(
+  "an undo's write-back whose value the deletion took: read from the restatement alone",
+  async () => {
+    const h = await setup();
+    const day = "2026-10-01";
+    const values = async (e: string) =>
+      (await h.shown(e)).map(([from, to, v]: Any) => [from, to, { a: v.a, c: v.c, n: v.n }]);
+    const r = await h.w([{ intent: "insert", set: { a: "1", c: "1" }, valid_from: day }], "R01");
+    const entity = r.ops[0].target.entity as string;
+    await h.w([up(entity, r.ops[0].ver, { c: "2" }, day)], "R02 two");
+    const three = await h.w([up(entity, await h.ver(entity), { c: "3" }, day)], "R03 three");
+    const undone = await h.w(
+      [{ entity, ver: await h.ver(entity), revert: { undo: three.seq } }],
+      "R04 undo",
+    );
+    expect(await values(entity)).toEqual([[day, null, { a: "1", c: "2", n: null }]]);
+    // The undo gives back the 2; its words deleted, it gives back the 1 in its place.
+    const id = await h.del("R02 two");
+    expect(await values(entity)).toEqual([[day, null, { a: "1", c: "1", n: null }]]);
+    await h.execute(id);
+    // No block of the write-back is left but the restatement.
+    const blocks = await s.store.read((tx) =>
+      tx.query<{ path: string }>(
+        `SELECT x.path FROM log_events e JOIN log_content x ON x.seq = e.seq
+         WHERE e.type LIKE 'write.%' AND COALESCE(e.op, e.seq) = $1 AND x.body IS NOT NULL
+           AND x.path LIKE 'fields/%'`,
+        [undone.seq],
+      ),
+    );
+    expect(blocks.rows).toEqual([]);
+    await h.w([up(entity, await h.ver(entity), { n: 7 }, day)], "R05 seven");
+    await expectAsGiven(s.store, "after a write");
+    expect(await values(entity)).toEqual([[day, null, { a: "1", c: "1", n: "7" }]]);
+  },
+  T,
+);
