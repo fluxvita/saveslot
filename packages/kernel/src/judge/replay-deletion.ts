@@ -291,9 +291,11 @@ function revertAgain(
  * without evidence pointed at, which leaves no item: not opened here.
  *
  * Of each, less what the write only repeated when written (`repeated`): the resolution decided
- * nothing there, and what was said there since stays. A take leaves that out only where a write
- * since covers it: elsewhere, a candidate in the replay there, the value taken is not there
- * without the take. And for a take a corroboration counts only on what a write since covers:
+ * nothing there, and what was said there since stays. Said is what a write since spoke of itself
+ * (`Repeated.spoken`): where it only runs on to in the replay, nobody said its value and the
+ * resolution counts. A take leaves out only what was said since: elsewhere, a candidate in the
+ * replay there, the value taken is not there without the take. And for a take a corroboration
+ * counts only on what a write since covers:
  * elsewhere the value taken is there already, and the corroboration's own ends go on stopping later
  * default ends, which a take over it would hide. With nothing left it stays in a take's K with no
  * interval, so that no same-valued candidate stands in for the write taken.
@@ -310,9 +312,9 @@ function kOf(
   const recorded = new Set((r.decided ?? []).map((x) => contributionKey(x.event, x.target)));
   const counts = (x: Item): IntervalSet => {
     const only = repeated(x.event, x.target);
-    if (r.kind !== "take_candidate") return minus(x.valid, only);
-    const since = coveredSinceWritten(state, x, r.op);
-    return x.status === "corroborated" ? minus(since, only) : minus(x.valid, meet(only, since));
+    const { since, said } = sinceWritten(state, x, r.op, repeated);
+    if (r.kind !== "take_candidate") return minus(x.valid, minus(only, minus(since, said)));
+    return minus(x.status === "corroborated" ? since : x.valid, meet(only, said));
   };
   /** `x` on `valid`, with who states each day it now begins or ends at that is no end of its own. */
   const cutTo = (x: Item, valid: IntervalSet): Item => {
@@ -388,18 +390,24 @@ function kOf(
   return k;
 }
 
-/** Where a write in effect after `x` and before operation `n` covers it. */
-function coveredSinceWritten(state: RowState, x: Item, n: Item["op"]): IntervalSet {
-  return canonical(
-    state.items.flatMap((y) =>
+/**
+ * Where a write in effect after `x` and before operation `n` covers it (`since`), and the part of it
+ * such a write spoke of itself (`said`).
+ */
+function sinceWritten(state: RowState, x: Item, n: Item["op"], repeated: Repeated) {
+  const over = state.items.filter(
+    (y) =>
       y.status === "applied" &&
       y.op > x.op &&
       y.op < n &&
-      (y.target === x.target || y.target === "existence")
-        ? meet(y.valid, x.valid)
-        : [],
-    ),
+      (y.target === x.target || y.target === "existence"),
   );
+  const on = (days: (y: Item) => IntervalSet) =>
+    canonical(over.flatMap((y) => meet(days(y), x.valid)));
+  return {
+    since: on((y) => y.valid),
+    said: on((y) => meet(y.valid, repeated.spoken(y.event, y.target))),
+  };
 }
 
 /**

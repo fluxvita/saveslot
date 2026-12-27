@@ -34,6 +34,12 @@ interface Written {
 export interface Repeated {
   (event: number, target: Target): IntervalSet;
   /**
+   * The days (event, target) spoke of when written, whatever became of it, and those that cannot be
+   * told from them any more, by the same rule. Days it covers in a replay beyond these it reaches
+   * only because of a deletion.
+   */
+  spoken(event: number, target: Target): IntervalSet;
+  /**
    * The contributions standing that state day `p` where a stretch of (event, target) was cut when
    * written, as its record names them: what a decision that stops there rests on (09 §3.5).
    */
@@ -75,25 +81,34 @@ export function repeatedWhenWritten(
   };
   const itemsOf = (event: number, target: Target) =>
     [...written.values()].filter((x) => x.op.event === event && x.item.target === target);
-  const repeated = (event: number, target: Target): IntervalSet => {
-    const own = itemsOf(event, target);
-    const candidate = canonical(
-      own.filter((x) => x.item.status === "candidate").flatMap((x) => x.item.valid),
-    );
-    if (isNothing(candidate)) return NOTHING;
+  /** Each cell the record of `own` cuts the time line in, and whether it is reached from `start`. */
+  const reach = (own: readonly Written[], start: IntervalSet) => {
     const days = cutPoints(own.map((x) => x.item.valid));
     const cells = cut(days);
     const lost = days.map((p) => {
       const by = own.filter((x) => bounds(x.item.valid, p)).map((x) => statedBy(x, p));
       return !by.includes("standing") && by.includes("deleted");
     });
-    const reached = cells.map((c) => !isNothing(meet([c], candidate)));
+    const reached = cells.map((c) => !isNothing(meet([c], start)));
     for (const [i, across] of lost.entries()) if (across && reached[i]) reached[i + 1] = true;
     for (let i = lost.length - 1; i >= 0; i--)
       if (lost[i] === true && reached[i + 1]) reached[i] = true;
-    return canonical(cells.filter((_, i) => reached[i] !== true));
+    return cells.map((cell, i) => ({ cell, reached: reached[i] === true }));
+  };
+  const repeated = (event: number, target: Target): IntervalSet => {
+    const own = itemsOf(event, target);
+    const candidate = canonical(
+      own.filter((x) => x.item.status === "candidate").flatMap((x) => x.item.valid),
+    );
+    if (isNothing(candidate)) return NOTHING;
+    return canonical(reach(own, candidate).flatMap((x) => (x.reached ? [] : [x.cell])));
   };
   return Object.assign(repeated, {
+    spoken: (event: number, target: Target) => {
+      const own = itemsOf(event, target);
+      const said = canonical(own.flatMap((x) => x.item.valid));
+      return canonical(reach(own, said).flatMap((x) => (x.reached ? [x.cell] : [])));
+    },
     statedAt: (event: number, target: Target, p: BizPoint) =>
       itemsOf(event, target)
         .filter((x) => bounds(x.item.valid, p))

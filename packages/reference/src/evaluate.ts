@@ -1440,6 +1440,10 @@ class Replay {
       if (now === null) return;
       const nowSegs = this.segments([now.valid]).filter((s) => covers(now.valid, s));
       const eqNow = normalize(nowSegs.filter((s) => this.vis(f, s, cur) === v));
+      if (!this.rec.judged.has(n)) {
+        const parts = [eqNow, subtract(now.valid, eqNow)];
+        this.rec.lines.set(key, this.linesOf(o, f, parts, now, cur, cur));
+      }
       corroborate(eqNow, now.explicitEnds, out);
       for (const piece of pieces(subtract(now.valid, eqNow))) {
         out.push({
@@ -1453,10 +1457,25 @@ class Replay {
       }
       return;
     }
-    // Its ends are read from the version it saw: a default end is who stated the day there.
-    if (!this.rec.judged.has(n))
-      this.rec.lines.set(key, this.linesOf(o, f, [res.valid], res, seen, seen));
-    this.ordinary(o, f, input, res.valid, res.defaultEnd, res.from, true, seen, cur, out);
+    const mine: Item[] = [];
+    this.ordinary(o, f, input, res.valid, res.defaultEnd, res.from, true, seen, cur, mine);
+    // A default end is who stated the day in the version the interval was read from: the one it saw,
+    // or, for a write that took effect beside others', the current one.
+    if (!this.rec.judged.has(n)) {
+      const at = mine.some((x) => x.status === "candidate") ? seen : cur;
+      this.rec.lines.set(
+        key,
+        this.linesOf(
+          o,
+          f,
+          mine.map((x) => x.valid),
+          res,
+          at,
+          at,
+        ),
+      );
+    }
+    out.push(...mine);
   }
 
   /** See `Recorded.lines`: `parts`, the stretches `o` was split into on field `f`. */
@@ -1520,15 +1539,29 @@ class Replay {
   repeatedOnly(event: Seq, target: Target): IvSet {
     const key = etKey(event, target);
     const base = this.rec.writeTime.get(key) ?? [];
-    let taken = union(...base.filter((b) => b.status === "candidate").map((b) => b.valid));
-    if (isEmpty(taken)) return [];
+    const taken = union(...base.filter((b) => b.status === "candidate").map((b) => b.valid));
+    return isEmpty(taken) ? [] : subtract([ALL], this.joinedTo(key, taken));
+  }
+
+  /**
+   * What write (event, target) spoke of itself, with what a line nobody gives any more joins to it;
+   * the rest of what it covers it reaches only because of a deletion.
+   */
+  spokenBy(x: Item): IvSet {
+    const key = etKey(x.event, x.target);
+    const base = this.rec.writeTime.get(key);
+    if (base === undefined) return x.valid;
+    return intersect(x.valid, this.joinedTo(key, union(...base.map((b) => b.valid))));
+  }
+
+  /** `start`, of the days contribution `key` was written with, and what lost lines join to it. */
+  joinedTo(key: string, start: IvSet): IvSet {
+    const base = this.rec.writeTime.get(key) ?? [];
+    let taken = start;
     // What it did not reach then too: a line nobody gives any more lets it run on there, and it is
     // there as it is on this side of the line.
     const beyond = pieces(subtract([ALL], union(...base.map((b) => b.valid))));
-    let rest = [
-      ...base.filter((b) => b.status !== "candidate").flatMap((b) => pieces(b.valid)),
-      ...beyond,
-    ];
+    let rest = [...base.flatMap((b) => pieces(subtract(b.valid, start))), ...beyond];
     const joins = (x: IvSet, y: IvSet) =>
       [...x].some((a) =>
         [...y].some(
@@ -1544,7 +1577,7 @@ class Replay {
       rest = rest.filter((x) => !next.includes(x));
       taken = union(taken, ...next);
     }
-    return union(...rest);
+    return taken;
   }
 
   ordinary(
@@ -1903,30 +1936,25 @@ class Replay {
       );
       return mine.flatMap((x) => {
         const only = this.repeatedOnly(x.event, x.target);
-        if (!taking) {
-          const valid = subtract(x.valid, only);
-          return isEmpty(valid) ? [] : [{ ...x, valid }];
-        }
         // A take again. Where a write it took only repeats the value there, nothing is taken, the
         // corroboration says it and keeps its ends; but on what was written over it since, the
         // value taken has to be written. What it only repeated when written stays with what was
         // written there since.
-        const since = union(
-          ...this.items
-            .filter(
-              (y) =>
-                y.status === "applied" &&
-                y.op > x.op &&
-                y.op < at &&
-                (y.target === x.target || y.target === "existence"),
-            )
-            .map((y) => intersect(y.valid, x.valid)),
+        const over = this.items.filter(
+          (y) =>
+            y.status === "applied" &&
+            y.op > x.op &&
+            y.op < at &&
+            (y.target === x.target || y.target === "existence"),
         );
-        const valid =
-          x.status === "candidate"
-            ? subtract(x.valid, intersect(only, since))
-            : subtract(since, only);
-        return [{ ...x, valid }];
+        const since = union(...over.map((y) => intersect(y.valid, x.valid)));
+        const kept = intersect(only, union(...over.map((y) => this.spokenBy(y))));
+        if (!taking) {
+          // Nothing said there since: only what a deletion lets run on over it is taken back.
+          const valid = subtract(x.valid, union(subtract(only, since), kept));
+          return isEmpty(valid) ? [] : [{ ...x, valid }];
+        }
+        return [{ ...x, valid: subtract(x.status === "candidate" ? x.valid : since, kept) }];
       });
     }
     // Judged now: the item's candidates as they are, recorded for every replay. A candidate put

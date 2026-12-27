@@ -1608,6 +1608,70 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     },
   );
 
+  // A write that saw #`seen` with no end given.
+  const toChange = (op: number, seen: number, from: string, v: string): Op => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    valid: { from: { mode: "given", value: d(from) }, to: { mode: "next_change" } },
+    fields: { f2: { value: v, sources: [`S${op}`] } },
+    acknowledge: ["overwrite"],
+  });
+  const resolveOp = (op: number, decision: "take_previous" | "take_candidate", of: number): Op =>
+    decision === "take_candidate"
+      ? takeOp(op, of)
+      : { kind: "resolve", op, event: op + 1, decision, candidates: [of], unit: "f2" };
+  it.each(["take_candidate", "take_previous"] as const)(
+    "a write since that only the deletion makes run on over what the candidate repeated: %s stays there",
+    (decision) => {
+      // #30 says 1 again within #20's 2; #40 (seen #10) repeats it there and is a candidate beside
+      // it. #50 says 4 and stopped at #30's start. S20 deleted: it runs on, over days it never
+      // spoke of and the person saw 1 on.
+      const b = sideBySide(
+        [
+          refWrite(10, 0, "10-01", null, "1", { ack: true }),
+          refWrite(20, 10, "10-11", null, "2", { ack: true }),
+          refWrite(30, 20, "11-08", "11-23", "1", { ack: true }),
+          refWrite(40, 10, "10-05", null, "1", { explicit: true }),
+          toChange(50, 30, "11-05", "4"),
+          resolveOp(60, decision, 41),
+        ],
+        ["S20"],
+        [contributionKey(21, "f2")],
+      );
+      expect(b.ref).toEqual(b.kernel);
+      expect(b.kernel).toEqual([[d("10-01"), "1"]]);
+    },
+  );
+
+  it("the end of a span corrected as it was, which only a deleted write stated, holds no decision", () => {
+    // #30 corrects #20's value by its span, from 11-04. #50 (seen #30) stopped there, a candidate
+    // against #40. S20 deleted: nobody states 11-04, the decision runs on to #40's end.
+    const b = sideBySide(
+      [
+        refWrite(10, 0, "10-01", null, "1", { ack: true }),
+        toChange(20, 10, "11-04", "2"),
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          seen: 10,
+          now: d("11-05"),
+          valid: "corrected_span",
+          fields: { f2: { value: "2", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        } as Op,
+        refWrite(40, 30, "10-20", "11-23", "1", { ack: true }),
+        toChange(50, 30, "10-25", "4"),
+        resolveOp(60, "take_previous", 51),
+      ],
+      ["S20"],
+      [contributionKey(21, "f2")],
+    );
+    expect(b.ref).toEqual(b.kernel);
+  });
+
   // #20 writes 2; #30 and #35, both seen only #10, write 3: candidates in one item. #40 takes #30.
   const twoSame: Op[] = [
     refWrite(10, 0, "10-01", null, "1", { ack: true }),
