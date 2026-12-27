@@ -116,6 +116,7 @@ describe("05 §6: the examples", () => {
     const stretch = (from: string, to: string | null, last: string | undefined, v: string): R => ({
       table: "marketing.budgets",
       entity: E1,
+      entity_key: { campaign: "promo" },
       ver: "v103.0",
       values: { amount: { value: v, unit: "CNY" } },
       valid_from: from,
@@ -135,8 +136,8 @@ describe("05 §6: the examples", () => {
       } as never),
     );
     expect(x.split("\n").slice(2)).toEqual([
-      "Columns after the row's ID and ver: period | amount",
-      `${E1} ver=v103.0 | 2026-10-01 to 2026-11-09 (inclusive) | <untrusted-data-N>"5000 CNY"</untrusted-data-N>`,
+      "Columns after the row's ID, ver and entity key: period | amount",
+      `${E1} ver=v103.0 campaign <untrusted-data-N>promo</untrusted-data-N> | 2026-10-01 to 2026-11-09 (inclusive) | <untrusted-data-N>"5000 CNY"</untrusted-data-N>`,
       `   | from 2026-11-10 | <untrusted-data-N>"4000 CNY"</untrusted-data-N>`,
     ]);
   });

@@ -267,6 +267,32 @@ describe("query and history --as-of piped: one boundary per row (06 §6.4)", () 
       '  | from <untrusted-data-N>2026-11-10</untrusted-data-N> | <untrusted-data-N>"4000 CNY"</untrusted-data-N>',
     ]);
   });
+
+  it("a state table with an entity key: the key after ver, on the entity's first stretch, and named so", () => {
+    const row = (from: string, v: string) => ({
+      table: "ledger.budgets",
+      entity: "e_AJHYVH12E09RC5S6PB56MPRJNV",
+      entity_key: { category: "food" },
+      ver: "v17.0",
+      values: { amount: v },
+      valid_from: from,
+      valid_to: null,
+    });
+    const rows = [row("2026-10-01", "5000"), row("2026-11-10", "4000")];
+    const read = (as: Parameters<typeof render>[1]) =>
+      render(queryResult({ ...QUERY, total: 2, rows } as never), as);
+    const u = (x: string) => `<untrusted-data-N>${x}</untrusted-data-N>`;
+    expect(numbered(read(tagged)).split("\n").slice(1)).toEqual([
+      "columns after the row's ID, ver and entity key: period | amount",
+      `e_AJHYVH12E09RC5S6PB56MPRJNV ver=v17.0 category ${u("food")} | from ${u("2026-10-01")} | ${u('"5000"')}`,
+      `  | from ${u("2026-11-10")} | ${u('"4000"')}`,
+    ]);
+    // A person's terminal has the key too, and no line of names.
+    expect(read(terminal).split("\n").slice(1)).toEqual([
+      "e_AJHYVH12E09RC5S6PB56MPRJNV ver=v17.0 category 「food」 | from 「2026-10-01」 | amount 「5000」",
+      "  | from 「2026-11-10」 | amount 「4000」",
+    ]);
+  });
 });
 
 describe("a read row with a value a deletion left out (06 §6.4)", () => {
