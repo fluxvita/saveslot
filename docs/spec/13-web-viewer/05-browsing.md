@@ -2,7 +2,7 @@
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/05-browsing.md)
 
-What a web session reads when a person browses their slots and data, which of its calls write, and how the steps that need a person go: confirming, deciding conflicts, reverting, and a deletion's preview, confirmation and cancellation. Pages, navigation and visual design are not specified here ([`README.md`](README.md)); management and the operations that need re-verification are not in this file.
+What a web session reads when a person browses their slots and data, which of its calls write, and how the steps that need a person go: confirming, deciding conflicts, reverting, and a deletion's preview, confirmation and cancellation. Pages, navigation and visual design are not specified here ([`README.md`](README.md)); managing connections and slots is in §11, and how the service handles the operations that need confirmation is in [`08-reverification.md`](08-reverification.md).
 
 ## 1. What is read
 
@@ -101,6 +101,31 @@ A connection is revoked, renamed or narrowed from its row in the list of connect
 - **No button that is certain to be refused**: a connection that sees a single slot or none is not narrowed; a slot that has rows or open items now has no button to remove it. A slot with neither now may still have had records: the service judges it, and the page says what the refusal means.
 - **Narrowing** offers the slots in the range, for a connection with all slots every slot there is, and says that a slot created later is then not seen. It does not send an empty choice. It says that a slot waiting to be deleted is taken out as well, and names the command that gives it back.
 - **When a step is done** the page says so, moves the focus there, and reads the list again; after a slot is removed it goes to the list of slots, which says so.
+
+### Operations that need confirmation
+
+Issuing a connection and widening a slot range are asked for in the list of connections; changing a policy, on the page of that slot; exporting, in the list of slots, since it is of the whole account and not of one slot. The page can only ask: the service records the operation, and it is carried out once the person confirms it outside this page ([`08-reverification.md`](08-reverification.md)).
+
+- **Before asking**, a dialog says what is to be done, what follows from it, and that this step does not carry it out yet: it is confirmed elsewhere.
+  - **Issuing**: it begins by saying that this token is for a program of the person's own (a connector, a script), and that an existing agent is connected with `saveslot connect` or by authorizing it from there, not here. The person gives the name, the scopes and the slot range; no scope or range is chosen beforehand, and without a range it cannot be sent, since a request without `slots` means all. Each scope has a sentence on what it allows; "all" says that it includes slots created later. It says that the new token is shown once, where the operation is confirmed, and that this page does not get it.
+  - **Widening**: only the slots outside the range are offered to be added, and "all". One step does not both add and take away; taking away is narrowing. When slots are added, it says as narrowing does that a slot waiting to be deleted is taken out as well, and names the command that gives it back; with "all" it need not.
+  - **Changing a policy**: the present policy is shown, and only the keys that were changed are sent; without a change it cannot be sent. Each change says what then no longer passes a person, or what a person has to confirm from then on.
+  - **Exporting**: it says that the export has the data and the source data in full of every slot, without what waits to be deleted, Artifacts and the read records, and that it is carried out on the command line only. The page sends no parameters.
+- **Worked out from the latest state**: widening, narrowing and changing a policy each send the whole new value (`slots` is the full range, `auto_apply` the full set), and the service records the state at the moment of asking, so it cannot tell that the page showed an older one. The range or the policy is therefore read again when the dialog opens, and what is sent is worked out from that; when it cannot be read, nothing can be sent. Worked out from a list read earlier, it would leave out a slot the command line has just added, or undo a change of the policy made elsewhere.
+- **Narrowing may need confirmation too**: when the range has become smaller by the moment of the write, so that the new one widens it, the service records it and does not carry it out ([`08-reverification.md`](08-reverification.md) §3.1). The page shows it as waiting, as below, and not as an error. Narrowing therefore sends an `Idempotency-Key` too.
+- **What waits is shown on the page it was asked for on**, above the list or the policy, each on its own, with no notice across the site. Each says which operation it is, when it expires, and that after a reload it is no longer shown here but still waits until it expires, and where to go:
+  - When the answer has a `confirm_url`, a link the person opens, in a new tab; the page does not go there by itself and does not embed it. Beside the link it says first that confirming takes signing in once more. An export gets no such link.
+  - It always says that `saveslot approve` can be run in a terminal, and does not spell out a command with arguments.
+- **While it waits**, the page asks for the state every few seconds (`GET /web/confirmations/{id}`). It stops while it is not visible or the person is on another page, and asks at once when they are back; it stops at a final state. When asking fails it says that the state is not known, and does not take it as rejected or expired.
+- **What it says of each state**. A state changes by itself, not by what the person just did: it is written so that a screen reader announces it, and the focus is not moved.
+  - **Executing**: "Being carried out, no result yet"; it cannot be asked for again meanwhile.
+  - **Executed**: what was done, and the lists it concerns are read again. After issuing, it reminds the person that the token is where the operation was confirmed, and that one not saved is dealt with by revoking the connection and issuing another. An export counts as executed once its stream starts: "The export has started; the terminal shows whether it was written in full." It does not say that the export is done.
+  - **Failed**: "No successful result came back, but it may have taken effect. Look at the list of connections before asking again." For issuing it adds: when the connection is in the list and its token was not seen, revoke it and issue another. For a policy it names the present policy; an export has no list to look at: "Look at the file that was written". It says that the reason, if there is one, is where the operation was confirmed: the page does not get it, and an operation cut off while it was carried out has none.
+  - **Rejected, expired, voided**: that it was not carried out, and can be asked for again.
+  - **Not found** (`not_found`: the local service was restarted, or it is past the time it is kept): that the result is not known, and to look at the list, the present policy or the file that was written first. It is not taken as expired.
+- **It does not ask again by itself**: only when no answer came is the request retried, with the same `Idempotency-Key`. Once there was an answer, the person asking again uses a new key.
+- **Asking is answered `rate_limited` (`quota`)**: there may be too many requests, or too many operations waiting for confirmation, and the answer does not tell which. The page says both: to try again after `retry_after`, and that `saveslot approve` in a terminal lists the operations that wait, where confirming or refusing some of them makes room.
+- **Leaving the page** does not cancel it: on coming back in the same tab it is still shown. Signing out voids what still waits; what is being carried out goes on to its end. When there is such an operation, the page says so when signing out, each as it stands.
 
 ## 12. The time zone of what is shown
 
