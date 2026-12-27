@@ -1484,7 +1484,15 @@ class Replay {
     /** `any`: a revoke's, which ends by default where any field changes. */
     f: FieldId | "any",
     parts: readonly IvSet[],
-    res: { readonly from: Point | null; readonly explicitEnds: readonly Point[] },
+    res: {
+      readonly from: Point | null;
+      readonly explicitEnds: readonly Point[];
+      readonly valid: IvSet;
+    },
+    /**
+     * Its interval is as this version has it; one written since, up to `cur`, had a part in how it
+     * was split only where it lies on it.
+     */
     seen: number,
     cur: number,
   ): Map<Point, { own: boolean; by: Set<string> }> {
@@ -1501,6 +1509,7 @@ class Replay {
       const by = this.items.filter(
         (x) =>
           x.op <= cur &&
+          (x.op <= seen || (x.status === "applied" && !isEmpty(intersect(x.valid, res.valid)))) &&
           x.event !== o.event &&
           effective(x.status) &&
           endsAt(x, p) &&

@@ -1645,6 +1645,84 @@ describe("take_candidate, as recorded: merge base, O and filled from the record,
     },
   );
 
+  it("a day also ended at by a revoke the write had not seen is not told by it", () => {
+    // #50 repeats, by its span, the value #20 stopped at 09-18; the revoke #30, which it had not
+    // seen, ends there too. S20 deleted: nobody #50 came from states 09-18.
+    const b = sideBySide(
+      [
+        refWrite(10, 0, "01-01", null, "1", { ack: true }),
+        refWrite(20, 10, "05-06", "09-18", "2", { ack: true }),
+        {
+          kind: "revoke",
+          op: 30,
+          event: 31,
+          seen: 20,
+          valid: {
+            from: { mode: "given", value: d("06-20") },
+            to: { mode: "given", value: d("09-18") },
+          },
+          validSources: ["S30"],
+        } as Op,
+        refWrite(40, 30, "05-01", null, "2", { ack: true }),
+        {
+          kind: "write",
+          op: 50,
+          event: 51,
+          seen: 20,
+          now: d("11-05"),
+          valid: "corrected_span",
+          fields: { f2: { value: "1", sources: ["S50"], explicit: true } },
+        } as Op,
+        resolveOp(60, "take_previous", 51),
+      ],
+      ["S20"],
+      [contributionKey(21, "f2")],
+    );
+    expect(b.kernel).toEqual([[d("01-01"), "1"]]);
+    expect(b.ref).toEqual(b.kernel);
+  });
+
+  it("a day a write since ends at, on the days of a write with no end given, is told by it", () => {
+    // #40 (seen #20) stopped at the revoke #20's start, 09-08; #35, written since over a part of
+    // it, ends there too. S20 deleted: #35 states 09-08, the value put back stops there.
+    const b = sideBySide(
+      [
+        refWrite(10, 0, "01-01", "11-02", "1", { ack: true }),
+        {
+          kind: "revoke",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: d("09-08") },
+            to: { mode: "given", value: d("10-28") },
+          },
+          validSources: ["S20"],
+        } as Op,
+        toChange(30, 20, "04-01", "3"),
+        refWrite(35, 30, "08-24", "09-08", "2", { ack: true }),
+        {
+          kind: "write",
+          op: 40,
+          event: 41,
+          seen: 20,
+          valid: { from: { mode: "given", value: d("06-30") }, to: { mode: "next_change" } },
+          fields: { f2: { value: "1", sources: ["S40"], explicit: true } },
+        } as Op,
+        resolveOp(50, "take_previous", 41),
+      ],
+      ["S20"],
+      [contributionKey(21, "existence")],
+    );
+    expect(b.kernel).toEqual([
+      [d("01-01"), "1"],
+      [d("04-01"), "3"],
+      [d("06-30"), "1"],
+      [d("09-08"), "3"],
+    ]);
+    expect(b.ref).toEqual(b.kernel);
+  });
+
   it("the end of a span corrected as it was, which only a deleted write stated, holds no decision", () => {
     // #30 corrects #20's value by its span, from 11-04. #50 (seen #30) stopped there, a candidate
     // against #40. S20 deleted: nobody states 11-04, the decision runs on to #40's end.
