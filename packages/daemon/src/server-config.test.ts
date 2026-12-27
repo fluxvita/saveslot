@@ -175,6 +175,11 @@ describe("the server mode's configuration", () => {
       "http:// is taken on a loopback host only; give https://",
     ],
     [
+      "SAVESLOT_HOST_RETURN_URL",
+      "http://app.example.com/",
+      "http:// is taken on a loopback host only; give https://",
+    ],
+    [
       "SAVESLOT_WEB_HELP_URL",
       "http://help.example.com/",
       "http:// is taken on a loopback host only; give https://",
@@ -748,6 +753,12 @@ describe("the server mode's configuration", () => {
       homeUrl: "https://app.example.com/",
     });
     expect(on.artifactUrl).toBe("https://app.example.com/artifacts/{id}");
+    expect(on.hostReturnUrl).toBeUndefined();
+    // Of the deployer's front end, so with the viewer off as well.
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_HOST_RETURN_URL: "https://app.example.com/agents" })
+        .hostReturnUrl,
+    ).toBe("https://app.example.com/agents");
     // A front end that routes by the fragment.
     expect(
       readServerConfig({

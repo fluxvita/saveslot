@@ -58,6 +58,7 @@ describe("the fingerprint of a process's settings", () => {
       [{ ...BASE, viewerUrl: "https://app.example.com/view" }, "viewer_url"],
       [{ ...BASE, webHelpUrl: "https://help.example.com/" }, "web_help_url"],
       [{ ...BASE, webHomeUrl: "https://app.example.com/" }, "web_home_url"],
+      [{ ...BASE, hostReturnUrl: "https://app.example.com/" }, "host_return_url"],
     ];
     for (const [input, item] of changed) {
       expect(differences(base, fingerprintOf(input))).toEqual([{ item }]);

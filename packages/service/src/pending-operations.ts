@@ -1,6 +1,6 @@
 // Operations waiting for a person's confirmation outside the front end that asked for them
-// (docs/spec/13-web-viewer/08-reverification.md «Pending operations»). A web session that asks for
-// one of `PENDING_KINDS` has it recorded here, with its parameters, and refused
+// (docs/spec/13-web-viewer/08-reverification.md «Pending operations»). A front end in a browser, the
+// web viewer or the deployer's own, that asks for one of `PENDING_KINDS` has it recorded here, with its parameters, and refused
 // (`reverification_required`); a person confirms the recorded one elsewhere.
 //
 // Server mode keeps them in the control database (`pending_operations`, in the remote authorization
@@ -44,13 +44,23 @@ export type PendingStatus =
 /** What is recorded: JSON with a version, names already resolved to IDs. */
 export type PendingParams = { readonly v: 1 } & Readonly<Record<string, unknown>>;
 
+/** Who asked for one: a front end in a browser, by what ends with its login. */
+export type Asker =
+  /** The web viewer: the web session by its token's hash (local mode: the short-lived token's). */
+  | { readonly from: "viewer"; readonly session: string }
+  /**
+   * The deployer's front end: the console session's grant, and the platform session it came from.
+   * What it asked for ends with the platform session, not with the grant, which is replaced every
+   * fifteen minutes.
+   */
+  | { readonly from: "console"; readonly grant: string; readonly sid: string };
+
 export interface PendingOperation {
   /** `cf_…`: names it, and is no credential. */
   readonly id: string;
   readonly user: UserId;
   readonly tenant: TenantId;
-  /** The web session that asked for it, by its token's hash (local mode: the short-lived token's). */
-  readonly session: string;
+  readonly asker: Asker;
   readonly kind: PendingKind;
   readonly params: PendingParams;
   readonly paramsHash: string;
@@ -64,7 +74,7 @@ export interface PendingOperation {
 export interface NewPending {
   readonly user: UserId;
   readonly tenant: TenantId;
-  readonly session: string;
+  readonly asker: Asker;
   readonly kind: PendingKind;
   readonly params: PendingParams;
   /** The request's idempotency key, and the fingerprint of what it asked for. */
@@ -87,7 +97,7 @@ export class PendingRefused extends Error {
 /** Where they are kept. Each method that names a user finds that user's only. */
 export interface PendingOperations {
   /**
-   * Records one, or gives back the one the same session asked for under the same key while it waits.
+   * Records one, or gives back the one the same login asked for under the same key while it waits.
    * `PendingRefused`: the session has ended, the key was used for something else, or too many wait.
    */
   begin(o: NewPending): Promise<PendingOperation>;
@@ -100,7 +110,7 @@ export interface PendingOperations {
   settle(id: string, to: "executed" | "failed"): Promise<boolean>;
   /**
    * Back from executing to waiting, its time running on: nothing was done, and the same may be
-   * confirmed again (the tenant was not to be had). Voided if its web session has ended meanwhile.
+   * confirmed again (the tenant was not to be had). Voided if its login has ended meanwhile.
    */
   release(id: string): Promise<boolean>;
   reject(user: UserId, id: string): Promise<PendingOperation | undefined>;
@@ -162,14 +172,18 @@ function statusAt(
  * `idem_key`: unique while a row waits only, so that the key makes another once it has ended; an
  * expired row still says `waiting`, which `begin` takes out of the way first. `login`: the signing
  * in under which its page carried it out (`claimOnPage`), none when the command line did. `relogin_failed`: a
- * sign-in asked for on its page came back no newer, so the page asks for none again.
+ * sign-in asked for on its page came back no newer, so the page asks for none again. Who asked is
+ * the web session, or the console session's grant with its platform session (`Asker`); the grant is
+ * no reference, since it may be cleared away before the row is.
  */
 export const PENDING_TABLES: readonly string[] = [
   `CREATE TABLE pending_operations (
   id text PRIMARY KEY,
   user_id text NOT NULL,
   tenant text NOT NULL REFERENCES tenants (id),
-  web_session text NOT NULL,
+  web_session text,
+  console_grant text,
+  login_sid text,
   kind text NOT NULL,
   params text NOT NULL,
   params_hash text NOT NULL,
@@ -181,12 +195,17 @@ export const PENDING_TABLES: readonly string[] = [
   idem_key text,
   idem_fingerprint text,
   login text,
-  relogin_failed boolean NOT NULL DEFAULT false
+  relogin_failed boolean NOT NULL DEFAULT false,
+  CHECK (
+    (web_session IS NOT NULL AND console_grant IS NULL AND login_sid IS NULL)
+    OR (web_session IS NULL AND console_grant IS NOT NULL AND login_sid IS NOT NULL)
+  )
 )`,
   // One sign-in carries out one operation: held by the database, whatever two tabs send at once.
   "CREATE UNIQUE INDEX pending_operations_login ON pending_operations (login) WHERE login IS NOT NULL",
   "CREATE INDEX pending_operations_user ON pending_operations (user_id) WHERE state = 'waiting'",
   "CREATE INDEX pending_operations_session ON pending_operations (web_session) WHERE state = 'waiting'",
+  "CREATE INDEX pending_operations_sid ON pending_operations (user_id, login_sid) WHERE login_sid IS NOT NULL",
   "CREATE INDEX pending_operations_tenant ON pending_operations (tenant)",
 ];
 
@@ -194,7 +213,9 @@ interface Row {
   id: string;
   user_id: string;
   tenant: string;
-  web_session: string;
+  web_session: string | null;
+  console_grant: string | null;
+  login_sid: string | null;
   kind: string;
   params: string;
   params_hash: string;
@@ -207,14 +228,26 @@ interface Row {
   now: string;
 }
 
-const COLUMNS = `id, user_id, tenant, web_session, kind, params, params_hash, created_at, expires_at,
-  state, started_at, idem_fingerprint, relogin_failed, ${DATABASE_NOW} AS now`;
+const COLUMNS = `id, user_id, tenant, web_session, console_grant, login_sid, kind, params,
+  params_hash, created_at, expires_at, state, started_at, idem_fingerprint, relogin_failed, ${DATABASE_NOW} AS now`;
+
+/** The row's asker; the table's CHECK has exactly one of the two. */
+const askerOf = (r: Row): Asker =>
+  r.web_session !== null
+    ? { from: "viewer", session: r.web_session }
+    : { from: "console", grant: r.console_grant as string, sid: r.login_sid as string };
+
+/** Whether two requests came from the same login, within which an idempotency key holds. */
+const sameLogin = (a: Asker, b: Asker): boolean =>
+  a.from === "viewer"
+    ? b.from === "viewer" && a.session === b.session
+    : b.from === "console" && a.sid === b.sid;
 
 const entry = (r: Row): PendingOperation => ({
   id: r.id,
   user: r.user_id as UserId,
   tenant: r.tenant as TenantId,
-  session: r.web_session,
+  asker: askerOf(r),
   kind: r.kind as PendingKind,
   params: JSON.parse(r.params) as PendingParams,
   paramsHash: r.params_hash,
@@ -243,13 +276,20 @@ export class ControlPendingOperations implements PendingOperations {
 
   begin(o: NewPending): Promise<PendingOperation> {
     return this.#db.write(async (tx) => {
-      // The session's row first, shared: a sign-out deletes it and voids what it asked for after,
-      // so either this sees it gone, or the sign-out sees this one. Its expiry was judged as the
+      // The row of the session, or of the console session's grant, first, shared: a sign-out ends it
+      // and voids what was asked for after, so either this sees it ended, or the sign-out sees this one. Its expiry was judged as the
       // request was authenticated, by the clock that wrote it, not by the database's.
-      const live = await tx.query(
-        "SELECT 1 FROM web_sessions WHERE token_hash = $1 AND user_id = $2 FOR SHARE",
-        [o.session, o.user],
-      );
+      const live =
+        o.asker.from === "viewer"
+          ? await tx.query(
+              "SELECT 1 FROM web_sessions WHERE token_hash = $1 AND user_id = $2 FOR SHARE",
+              [o.asker.session, o.user],
+            )
+          : await tx.query(
+              `SELECT 1 FROM oauth_grants
+                 WHERE id = $1 AND principal = $2 AND login_sid = $3 AND voided_at IS NULL FOR SHARE`,
+              [o.asker.grant, o.user, o.asker.sid],
+            );
       if (live.rows.length === 0) throw new PendingRefused("session_ended");
       // One recording of a user's at a time: the count, and the key, hold for this one.
       await tx.query("SELECT pg_advisory_xact_lock($1::int4, hashtext($2))", [USER_LOCK, o.user]);
@@ -262,7 +302,7 @@ export class ControlPendingOperations implements PendingOperations {
         )
       ).rows;
       if (o.key !== undefined) {
-        const same = open.find((r) => r.web_session === o.session && r.idem_key === o.key?.key);
+        const same = open.find((r) => sameLogin(askerOf(r), o.asker) && r.idem_key === o.key?.key);
         if (same !== undefined) {
           if (same.idem_fingerprint !== o.key.fingerprint) throw new PendingRefused("key_reuse");
           return entry(same);
@@ -275,21 +315,24 @@ export class ControlPendingOperations implements PendingOperations {
       // above, and a sign-in finished meanwhile must not count as made after it.
       const r = await tx.query<Row>(
         `INSERT INTO pending_operations (id, user_id, tenant, web_session, kind, params,
-             params_hash, created_at, expires_at, state, idem_key, idem_fingerprint)
-           SELECT $1, $2, $3, $4, $5, $6, $7, ${sqlInstant("c.t")},
-             ${sqlInstant(`c.t + interval '${PENDING_SECONDS} seconds'`)}, 'waiting', $8, $9
+             params_hash, idem_key, idem_fingerprint, console_grant, login_sid, created_at,
+             expires_at, state)
+           SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, ${sqlInstant("c.t")},
+             ${sqlInstant(`c.t + interval '${PENDING_SECONDS} seconds'`)}, 'waiting'
              FROM (SELECT clock_timestamp() AS t) c
            RETURNING ${COLUMNS}`,
         [
           newId(),
           o.user,
           o.tenant,
-          o.session,
+          o.asker.from === "viewer" ? o.asker.session : null,
           o.kind,
           JSON.stringify(canonical(o.params)),
           canonicalHash(o.params),
           o.key?.key ?? null,
           o.key?.fingerprint ?? null,
+          o.asker.from === "console" ? o.asker.grant : null,
+          o.asker.from === "console" ? o.asker.sid : null,
         ],
       );
       return entry(r.rows[0] as Row);
@@ -477,6 +520,25 @@ export async function voidPendingOf(tx: Tx, sessions: readonly string[]): Promis
   return voided(r.rows);
 }
 
+/**
+ * Those waiting that the deployer's front end asked for under `user`'s platform session `sid`, or
+ * under any of them, voided as `voidPendingOf` does; how many. By what the row itself records, since
+ * the grant may be gone by now. In the transaction that voids the grants, after it has: see `begin`.
+ */
+export async function voidConsolePending(
+  tx: Tx,
+  user: UserId,
+  sid: string | undefined,
+): Promise<number> {
+  const r = await tx.query<{ state: Stored }>(
+    `UPDATE pending_operations SET ${VOID}
+       WHERE state IN ('waiting', 'executing') AND user_id = $1
+         AND ${sid === undefined ? "login_sid IS NOT NULL" : "login_sid = $2"} RETURNING state`,
+    sid === undefined ? [user] : [user, sid],
+  );
+  return voided(r.rows);
+}
+
 /** Every one waiting, voided (`saveslot server web revoke-all`); how many. */
 export async function voidAllPending(tx: Tx): Promise<number> {
   // The remote authorization group may not be there: a control database made only in part.
@@ -502,7 +564,7 @@ interface Kept {
 export class LocalPendingOperations implements PendingOperations {
   readonly #all = new Map<string, Kept>();
   readonly #now: () => string;
-  readonly #live: (session: string, now: string) => boolean;
+  readonly #live: (asker: Asker, now: string) => boolean;
 
   /** `live`: whether the short-lived token of that hash is still good. */
   constructor(o: {
@@ -510,16 +572,17 @@ export class LocalPendingOperations implements PendingOperations {
     readonly live: (session: string, now: string) => boolean;
   }) {
     this.#now = o.now;
-    this.#live = o.live;
+    // Local mode has no console sessions: they come from an external login.
+    this.#live = (a, now) => a.from === "viewer" && o.live(a.session, now);
   }
 
   async begin(o: NewPending): Promise<PendingOperation> {
     const now = this.#now();
     this.#clear(now);
-    if (!this.#live(o.session, now)) throw new PendingRefused("session_ended");
+    if (!this.#live(o.asker, now)) throw new PendingRefused("session_ended");
     const open = this.#waiting(o.user, now);
     if (o.key !== undefined) {
-      const same = open.find((k) => k.o.session === o.session && k.key?.key === o.key?.key);
+      const same = open.find((k) => sameLogin(k.o.asker, o.asker) && k.key?.key === o.key?.key);
       if (same !== undefined) {
         if (same.key?.fingerprint !== o.key.fingerprint) throw new PendingRefused("key_reuse");
         return this.#out(same, now);
@@ -533,7 +596,7 @@ export class LocalPendingOperations implements PendingOperations {
         id: newId(),
         user: o.user,
         tenant: o.tenant,
-        session: o.session,
+        asker: o.asker,
         kind: o.kind,
         params: o.params,
         paramsHash: canonicalHash(o.params),
@@ -620,7 +683,7 @@ export class LocalPendingOperations implements PendingOperations {
       { state: k.state, startedAt: k.startedAt, expiresAt: k.o.expiresAt },
       now,
     );
-    if (status === "waiting" && !this.#live(k.o.session, now)) {
+    if (status === "waiting" && !this.#live(k.o.asker, now)) {
       k.state = "voided";
       return { ...k.o, status: "voided" };
     }

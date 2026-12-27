@@ -25,6 +25,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { type ImportResult, SCOPES } from "@fluxvita/saveslot-contract";
 import {
   type ActivityWaits,
+  type Asker,
   type AuthFailure,
   CALL_HEADER,
   type CallEffect,
@@ -58,6 +59,7 @@ import {
   runOperation,
   type ServedTenant,
   type TenantRateLimiter,
+  tokenHash,
   type UserId,
   WEB_OPERATIONS,
   waiterOf,
@@ -65,7 +67,7 @@ import {
 import { activityParams, longPoll, waitMsOf } from "./activity-http.ts";
 import {
   approve,
-  askInWeb,
+  askElsewhere,
   confirmationOf,
   isPendingKind,
   rejectAll,
@@ -193,11 +195,17 @@ export interface ApiContext {
    */
   readonly confirmUrl?: ConfirmUrlOf;
   /**
-   * The operations web sessions asked for that wait for a person's confirmation
+   * The operations web and console sessions asked for that wait for a person's confirmation
    * (13-web-viewer/08-reverification): `/v1/confirmations…`, and what `/web` may start. Absent:
    * neither.
    */
   readonly pending?: PendingOperations;
+  /**
+   * The server mode: the console session (the deployer's front end) a caller's `grant` is, which
+   * starts those operations and does not confirm them; undefined for one signed in from the command
+   * line, `ended` when it is voided meanwhile.
+   */
+  readonly consoleSession?: (grant: string) => Promise<Asker | undefined | "ended">;
   /** The address of the page that confirms one of them (server mode). */
   readonly pendingPage?: (p: PendingOperation) => Promise<string>;
 }
@@ -826,6 +834,17 @@ export function sendUnauthenticated(
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
+ * The console session `grant` is, if it is one. A service that could not tell, or not hold what one
+ * asks for, answers an internal error: never as the command line's session, which runs it.
+ */
+async function consoleOf(ctx: ApiContext, grant: string): Promise<Asker | undefined | "ended"> {
+  if (ctx.consoleSession === undefined || ctx.pending === undefined) {
+    throw new Error("a session of a grant, and no way to hold what a console session asks for");
+  }
+  return await ctx.consoleSession(grant);
+}
+
+/**
  * A header whose value is text, `X-Task-Id` or `Idempotency-Key` (05-surfaces §13): its bytes are
  * UTF-8. Node reads a header's bytes one character each (Latin-1); they are taken back as bytes
  * and decoded, and bytes that are not well-formed UTF-8 are refused. The contract's checks of the
@@ -1164,10 +1183,18 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       // the request, its idempotency record looked up included (02-sessions §3).
       const allowed = viewer?.operations ?? WEB_OPERATIONS;
       const pending = ctx.pending;
-      // What a web session may start, to be confirmed elsewhere, or run where that is not needed.
-      const asks =
-        web && pending !== undefined && r.operation !== undefined && isPendingKind(r.operation);
-      if (asks && r.name === "export" && req.method === "GET") {
+      // A front end in a browser starts these, to be confirmed elsewhere, or run where that is not
+      // needed: a web session, and a console session, asked of its grant only where it matters.
+      const kind = r.operation !== undefined && isPendingKind(r.operation);
+      const viaGrant =
+        !web && (kind || r.confirmations === "approve") && caller.grant !== undefined
+          ? await consoleOf(ctx, caller.grant)
+          : undefined;
+      if (viaGrant === "ended") throw new SessionEnded();
+      const asker: Asker | undefined =
+        web && kind ? { from: "viewer", session: tokenHash(webToken as string) } : viaGrant;
+      const asks = pending !== undefined && kind && asker !== undefined;
+      if (web && asks && r.name === "export" && req.method === "GET") {
         res.setHeader("allow", "POST");
         finish(sendWebError(req, res, 405, "method_not_allowed", "an export is asked for by POST"));
         return;
@@ -1185,6 +1212,14 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           throw new ContractError("insufficient_scope", "only the user session does this", {
             required_scope: "user_session",
           });
+        }
+        // A script in the front end that asked would confirm it by itself, and read the result.
+        if (asker !== undefined && r.confirmations === "approve") {
+          throw new ContractError(
+            "insufficient_scope",
+            "only a session signed in from the command line confirms this",
+            { required_scope: "cli_session" },
+          );
         }
         if (url.search !== "" || (await readBytes(req)).length > 0) {
           throw new ContractError("invalid_argument", "it takes no parameters", {
@@ -1364,7 +1399,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             operation,
             body: params,
             ...(task !== undefined ? { task } : {}),
-            // Of what a web session asks for it is the recording's (./confirmations.ts).
+            // Of what is asked for to be confirmed it is the recording's (./confirmations.ts).
             ...(idempotencyKey !== undefined && !asks ? { idempotencyKey } : {}),
             now,
             windows: ctx.windows,
@@ -1372,15 +1407,16 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           });
           for (let again = 2; ; again--) {
             // Recorded and refused, unless it may be run now (13-web-viewer/08-reverification).
-            const asked = asks && pending !== undefined && isPendingKind(operation);
+            const asked =
+              asks && asker !== undefined && pending !== undefined && isPendingKind(operation);
             if (asked) {
-              await askInWeb({
+              await askElsewhere({
                 pending,
                 tenant,
                 operation,
                 call,
                 user: who.actor as UserId,
-                token: webToken as string,
+                asker,
                 key: label({ idempotency_key: idempotencyKey }, "idempotency_key"),
                 ...(ctx.pendingPage !== undefined ? { pageOf: ctx.pendingPage } : {}),
                 warn: ctx.warn,
@@ -1405,6 +1441,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                 // The web viewer's session, by the credential resolved, not the path (decision record
                 // web-session-reads): its reads are not recorded.
                 ...(webCaller !== undefined ? { web: true as const } : {}),
+                ...(asked && webCaller === undefined ? { narrowOnly: true as const } : {}),
                 ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
                 ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
               });

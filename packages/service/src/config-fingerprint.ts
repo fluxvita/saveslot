@@ -30,6 +30,7 @@ export const FINGERPRINT_ITEMS = [
   "viewer_url",
   "web_help_url",
   "web_home_url",
+  "host_return_url",
 ] as const;
 
 export type FingerprintItem = (typeof FINGERPRINT_ITEMS)[number];
@@ -68,6 +69,8 @@ export interface FingerprintInput {
   /** `SAVESLOT_WEB_HELP_URL`; absent: not set. */
   readonly webHelpUrl?: string;
   readonly webHomeUrl?: string;
+  /** `SAVESLOT_HOST_RETURN_URL`; absent: not set. */
+  readonly hostReturnUrl?: string;
 }
 
 export interface ConfigFingerprint {
@@ -103,6 +106,7 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
       viewer_url: sha256(c.viewerUrl ?? null),
       web_help_url: sha256(c.webHelpUrl ?? null),
       web_home_url: sha256(c.webHomeUrl ?? null),
+      host_return_url: sha256(c.hostReturnUrl ?? null),
     },
   };
 }
@@ -151,6 +155,7 @@ export function parseFingerprint(text: string): ConfigFingerprint | undefined {
   if (!("viewer_url" in it)) it = { ...it, viewer_url: sha256(null) };
   if (!("web_help_url" in it)) it = { ...it, web_help_url: sha256(null) };
   if (!("web_home_url" in it)) it = { ...it, web_home_url: sha256(null) };
+  if (!("host_return_url" in it)) it = { ...it, host_return_url: sha256(null) };
   if (Object.keys(it).sort().join(",") !== [...FINGERPRINT_ITEMS].sort().join(",")) {
     return undefined;
   }

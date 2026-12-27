@@ -51,6 +51,10 @@ const KINDS: ReadonlyMap<string, Static> = new Map([
 ]);
 const kindOf = (w: { readonly kind: string }) => words(KINDS.get(w.kind) ?? TEXTS.approveUnknown);
 
+/** Which front end asked for it; a server that does not say has the viewer's only. */
+const fromOf = (w: WaitingConfirmation) =>
+  words(w.from === "console" ? TEXTS.approveFromConsole : TEXTS.approveFrom);
+
 /** Recorded slots, by the names they had. */
 const slotsLine = (x: unknown): Line =>
   x === "all"
@@ -93,7 +97,7 @@ function policyChange(p: Record<string, unknown>): Line[] {
 function shown(w: WaitingConfirmation): Line[] {
   const p = w.params;
   const named = t`  ${words(TEXTS.approveName)} ${untrusted(String(p["name"]))}`;
-  const head = t`${kindOf(w)} (${id(w.id)}), ${words(TEXTS.approveFrom)} ${time(w.created_at)}`;
+  const head = t`${kindOf(w)} (${id(w.id)}), ${fromOf(w)} ${time(w.created_at)}`;
   switch (w.kind) {
     case "connections.issue":
       return [
@@ -172,7 +176,7 @@ export async function approve(
                     typeof w.params["name"] === "string"
                       ? t`  ${words(TEXTS.approveName)} ${untrusted(w.params["name"])}`
                       : []
-                  }  ${time(w.created_at)}`,
+                  }  ${fromOf(w)} ${time(w.created_at)}`,
               ),
               [words(TEXTS.approveNext)],
             ],

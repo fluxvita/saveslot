@@ -878,6 +878,7 @@
 | 凭证 | 谁持有 | 能做什么 |
 |---|---|---|
 | 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录 | 一切，包括签发与吊销连接实例、审计、导出 |
+| 工作台会话 | 人，在部署方自己的前端里：凭身份声明换来的 15 分钟的用户会话（[`05-surfaces.md`](05-surfaces.md) 第 15 节） | 同用户会话，只是签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，也不能批准它们（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)） |
 | 连接实例 | 一个 Agent 或脚本（本地：写进 MCP 配置的令牌；远程：一次 OAuth 授权，或用户会话签发的静态令牌——给走不了 OAuth 的脚本） | 按 scope 与 slot 范围 |
 | 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)、[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)） |
 
@@ -988,8 +989,8 @@
 | `code` | 什么时候 |
 |---|---|
 | `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；服务器模式下租户属主的账户已停用（`account_disabled`） |
-| `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
-| `reverification_required` | 网页会话发起要确认的操作：记下了，没有执行；给出它的 ID 与过期时刻（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.4） |
+| `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；工作台会话批准待确认的操作（`required_scope: "cli_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
+| `reverification_required` | 网页会话或工作台会话发起要确认的操作：记下了，没有执行；给出它的 ID 与过期时刻（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.4） |
 | `rate_limited` | 限流或配额（`quota`）；同一租户已有一次对拍或导入在跑，或服务器模式下这个租户在这个进程里在途的使用已到上限（[`02-architecture.md`](02-architecture.md) §5「限流与配额」）（`busy`；服务器模式下包括在另一个进程里跑的导入）；`activity` 的长轮询等待数到了某一道上限（`busy`，surfaces 第 14 节） |
 | `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`；`activity` 的位置同此，明细带 `current`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、不带范围的位置） |
 | `not_in_this_version` | 调用了第一版不实现、或这一版尚未提供的参数、取值或操作。`reason` 说明是哪一种，附是哪个；schema 草稿里只对从未被写入的表放开的改动用在写入过的表上时，`reason` 是 `table_written` |

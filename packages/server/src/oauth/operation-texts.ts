@@ -3,7 +3,7 @@
 // operation says, and what each operation says of itself. Names and values are passed in; the page
 // escapes them where it is made.
 
-import type { PendingKind } from "@fluxvita/saveslot-service";
+import type { Asker, PendingKind } from "@fluxvita/saveslot-service";
 import type { Lang } from "./texts.ts";
 
 /** What one operation says of itself. */
@@ -13,8 +13,17 @@ export interface OperationWords {
   readonly consequence: string;
 }
 
+interface Started {
+  readonly ago: number;
+  readonly left: number;
+  readonly at: string;
+}
+
 export interface OperationTexts {
-  readonly started: (o: { ago: number; left: number; at: string }) => string;
+  /** By the front end that asked. */
+  readonly started: Readonly<Record<Asker["from"], (o: Started) => string>>;
+  /** The link back to it. */
+  readonly back: Readonly<Record<Asker["from"], string>>;
   readonly refuse: string;
   readonly refused: string;
   readonly gone: string;
@@ -48,20 +57,28 @@ export interface OperationTexts {
 
 const min = (n: number) => `${n} ${n === 1 ? "minute" : "minutes"}`;
 
+const startedEn = (where: string, o: Started) =>
+  `Started from ${where} about ${min(o.ago)} ago; expires in about ${min(o.left)} (${o.at}). If you did not start it, refuse it.`;
+const startedZh = (where: string, o: Started) =>
+  `由${where}在约 ${o.ago} 分钟前发起，约 ${o.left} 分钟后过期（${o.at}）。不是你刚才发起的，就拒绝。`;
+
 const EN: OperationTexts = {
-  started: (o) =>
-    `Started from the web viewer about ${min(o.ago)} ago; expires in about ${min(o.left)} (${o.at}). If you did not start it, refuse it.`,
+  started: {
+    viewer: (o) => startedEn("the web viewer", o),
+    console: (o) => startedEn("your provider's web app", o),
+  },
+  back: { viewer: "Back to the web viewer", console: "Back to your provider's web app" },
   refuse: "Refuse",
   refused: "Refused. This request is closed and nothing was done.",
-  gone: "This link is not valid. Start again from the viewer.",
+  gone: "This link is not valid. Go back to where you started and start again.",
   again: "Sign in again before this is done, so that no other page can do it for you.",
   signInAgain: "Sign in again to continue",
   commandLine: (id) =>
     `This can only be done on the command line here. Run: saveslot approve ${id}. You can still refuse it on this page.`,
   unsure:
-    "No result came back; it may have been done. Check the list in the viewer before you start again.",
+    "No result came back; it may have been done. Go back to where you started and check the list before you start again.",
   changed:
-    "This changed after you started, so nothing was done. Look at it in the viewer, then start again.",
+    "This changed after you started, so nothing was done. Go back to where you started, look at it as it is now, then start again.",
   closed: "This request is no longer waiting. Nothing more was done.",
   notNow: "Your SaveSlot could not be reached just now, so nothing was done. You can try again.",
   exportTitle: "Export all of your data",
@@ -104,17 +121,20 @@ const EN: OperationTexts = {
 };
 
 const ZH: OperationTexts = {
-  started: (o) =>
-    `由网页查看界面在约 ${o.ago} 分钟前发起，约 ${o.left} 分钟后过期（${o.at}）。不是你刚才发起的，就拒绝。`,
+  started: {
+    viewer: (o) => startedZh("网页查看界面", o),
+    console: (o) => startedZh("服务提供方的网页", o),
+  },
+  back: { viewer: "回到网页查看界面", console: "回到服务提供方的网页" },
   refuse: "拒绝",
   refused: "已拒绝，这一项作废。什么也没做。",
-  gone: "这个链接无效。请回到查看界面重新发起。",
+  gone: "这个链接无效。请回到发起的地方重新发起。",
   again: "执行之前要重新登录一次，防止别的页面替你点。",
   signInAgain: "重新登录后继续",
   commandLine: (id) =>
     `这里只能在命令行执行这项操作。请运行：saveslot approve ${id}。在这一页上仍然可以拒绝。`,
-  unsure: "没有收到结果，可能已经执行了。先回查看界面看列表，再决定要不要重新发起。",
-  changed: "发起之后这里变了，所以什么也没做。请回查看界面看现在的样子，再重新发起。",
+  unsure: "没有收到结果，可能已经执行了。先回到发起的地方看列表，再决定要不要重新发起。",
+  changed: "发起之后这里变了，所以什么也没做。请回到发起的地方看现在的样子，再重新发起。",
   closed: "这一项已经不在等待。没有再做什么。",
   notNow: "刚才没能打开你的 SaveSlot，所以什么也没做。可以再试一次。",
   exportTitle: "导出你的全部数据",

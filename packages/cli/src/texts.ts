@@ -378,7 +378,7 @@ export const TEXTS = {
     "saveslot approve takes at most one ID: saveslot approve [<cf_…>] [--reject] | --reject-all",
   ),
   approveNone: s("nothing waits for confirmation"),
-  approveWaiting: s("waiting for confirmation, asked for in the web viewer:"),
+  approveWaiting: s("waiting for confirmation:"),
   approveNext: s(
     "Look at one and confirm it with saveslot approve <cf_…>, or refuse it with --reject",
   ),
@@ -388,6 +388,7 @@ export const TEXTS = {
   approveExport: s("export the whole log"),
   approveUnknown: s("an operation this SaveSlot does not know; update it"),
   approveFrom: s("asked for in the web viewer"),
+  approveFromConsole: s("asked for in your provider's web app"),
   approveName: s("name:"),
   approveScopes: s("scope:"),
   approveSlots: s("slots:"),
