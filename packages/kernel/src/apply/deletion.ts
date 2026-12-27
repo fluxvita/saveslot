@@ -31,7 +31,6 @@
 // cancelled deletion's blocks. Not here: the tombstone.
 
 import {
-  type BizPoint,
   type CompiledBaseTable,
   canonicalize,
   type FieldId,
@@ -40,20 +39,12 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { SqlValue } from "../store/ports.ts";
-import {
-  canonical,
-  type Interval,
-  type IntervalSet,
-  meet,
-  type ValidParam,
-  WHOLE,
-} from "../time/index.ts";
+import { canonical, type Interval, type IntervalSet, meet, WHOLE } from "../time/index.ts";
 import { keyedTable } from "./key-fields.ts";
 import { ApplyError, type Change, type PhysicalTable } from "./model.ts";
 import { type Cell, registrations, type SettleContent, type SettleItem } from "./settle.ts";
 import {
   BASE_SOURCE_COLUMNS,
-  corroborationEnds,
   type OpenCell,
   regsJson,
   settleRowChanges,
@@ -66,7 +57,6 @@ type Obj = Readonly<Record<string, JsonValue>>;
 export interface StoredItem {
   readonly status: "applied" | "corroborated";
   readonly valid: IntervalSet;
-  readonly corroborationEnds: string | null;
   readonly schemaConst: boolean;
 }
 
@@ -111,8 +101,6 @@ export interface DeletionRow {
   readonly count: number;
   /** `row_origins`: the write that first created it, if one did. */
   readonly origin: Seq | null;
-  /** State tables: a write's interval as written and "now", by event (corroboration ends). */
-  readonly written: ReadonlyMap<Seq, { valid: ValidParam | undefined; now: BizPoint } | undefined>;
   /**
    * Where each item's content is when a deletion's restatement last gave it one (a carried item's
    * value, `no_value`, `uncovered`), by item: read from the log, the deletion events' blocks only
@@ -274,7 +262,6 @@ function itemsAfter(
       let content: SettleContent;
       let sources: readonly Obj[] | undefined;
       let given: { seq: Seq; path: string } | null;
-      let ends: string | null;
       if (r !== undefined) {
         const st = r.block["status"] as string;
         if (!effective(st)) continue;
@@ -318,13 +305,6 @@ function itemsAfter(
           : before === undefined
             ? null
             : { seq: before.seq, path: before.path };
-        const w = row.written.get(ev.seq);
-        ends =
-          isState && status === "corroborated"
-            ? canonicalize(
-                (w === undefined ? [] : corroborationEnds(valid, w.valid, w.now)) as never,
-              )
-            : null;
       } else {
         if (stored === undefined) continue; // not in effect, and the deletion leaves it so
         const mine =
@@ -359,7 +339,6 @@ function itemsAfter(
           sources = "value" in last ? (last["sources"] as Obj[]) : NO_SOURCES;
         const before = row.contentGiven.get(k);
         given = before === undefined ? null : { seq: before.seq, path: before.path };
-        ends = stored.corroborationEnds;
       }
       const x: SettleItem = { event: ev.seq, target, k: idx, status, valid, content, reverted: [] };
       items.push(x);
@@ -373,7 +352,6 @@ function itemsAfter(
                 Object.entries(ev.blocks).filter(([p]) => p !== `sources/${x.target}/${x.k}`),
               )
             : ev.blocks,
-          ends,
           {
             ...(sources !== undefined && sources !== NO_SOURCES ? { sources } : {}),
             reverted,

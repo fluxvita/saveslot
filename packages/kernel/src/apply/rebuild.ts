@@ -446,9 +446,15 @@ export async function planRebuildRow(
             table: "base_sources",
             columns: BASE_SOURCE_COLUMNS,
             rows: consts.flatMap((x) =>
-              sourceRows(spec.switchSeq, rowId, x, {}, null, {
-                sources: [{ kind: "schema_const", sv: spec.sv, field: x.target }],
-              }),
+              sourceRows(
+                spec.switchSeq,
+                rowId,
+                x,
+                {},
+                {
+                  sources: [{ kind: "schema_const", sv: spec.sv, field: x.target }],
+                },
+              ),
             ),
           },
         ];

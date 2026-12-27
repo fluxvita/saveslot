@@ -23,7 +23,6 @@
 // deletion.
 
 import {
-  type BizPoint,
   type CompiledBaseTable,
   type CompiledSchema,
   canonicalize,
@@ -56,7 +55,6 @@ import {
   tableActivityOf,
 } from "../store/table-activity.ts";
 import { lastVerSql } from "../store/version-ops.ts";
-import { nowOf, type ValidParam } from "../time/index.ts";
 import { confirmationHash, confirmedChecksums } from "./confirmation.ts";
 import {
   type CancellationInput,
@@ -123,13 +121,7 @@ import {
 } from "./schema.ts";
 import type { SettleItem } from "./settle.ts";
 import { itemsInShape, lastTable, slotVersions, versionAt } from "./shapes.ts";
-import {
-  corroborationEnds as endsOf,
-  type OpenCell,
-  planWriteBase,
-  storedValid,
-  type WriteBaseInput,
-} from "./write-base.ts";
+import { type OpenCell, planWriteBase, storedValid, type WriteBaseInput } from "./write-base.ts";
 
 export type { ItemInput } from "./items.ts";
 export * from "./model.ts";
@@ -1029,9 +1021,8 @@ async function readDeletion(
       status: "applied" | "corroborated";
       valid_from: string | null;
       valid_to: string | null;
-      corroboration_ends: string | null;
     }>(
-      `SELECT event_seq, field_id, k, source_kind, status, valid_from, valid_to, corroboration_ends
+      `SELECT event_seq, field_id, k, source_kind, status, valid_from, valid_to
        FROM base_sources WHERE row_id = $1 AND n = 0`,
       [rowId],
     );
@@ -1040,7 +1031,6 @@ async function readDeletion(
       items.set(`${Number(x.event_seq)}/${x.field_id}/${x.k}`, {
         status: x.status,
         valid: storedValid(x.valid_from, x.valid_to),
-        corroborationEnds: x.corroboration_ends,
         schemaConst: x.source_kind === "schema_const",
       });
     }
@@ -1060,18 +1050,6 @@ async function readDeletion(
       "SELECT origin_seq FROM row_origins WHERE row_id = $1",
       [rowId],
     );
-    const written = new Map<Seq, Awaited<ReturnType<typeof writtenInterval>>>();
-    if (table.time.type === "state") {
-      for (const x of evs.rows) {
-        const seq = Number(x.seq);
-        const present = bySeq.get(seq) ?? {};
-        const be: ApplyEvent = { seq, header: { op: Number(x.op) }, blocks: new Map() };
-        written.set(
-          seq,
-          await writtenInterval(tx, be, { type: "write.base", present, paths: [] }, table),
-        );
-      }
-    }
     if (cancel !== undefined) {
       for (const [k, x] of await lastGiven(
         tx,
@@ -1080,7 +1058,6 @@ async function readDeletion(
         cancel.seq,
         evs.rows,
         bySeq,
-        written,
         goneBySeq,
         listed,
       ))
@@ -1147,7 +1124,6 @@ async function readDeletion(
       openCells,
       count,
       origin: origin.rows[0] === undefined ? null : Number(origin.rows[0].origin_seq),
-      written,
     });
   }
   return cancel === undefined ? { rows } : { rows, listed };
@@ -1501,7 +1477,6 @@ async function lastGiven(
   cancelled: Seq,
   events: readonly { seq: unknown }[],
   bySeq: ReadonlyMap<number, Record<string, JsonValue>>,
-  written: ReadonlyMap<Seq, { valid: ValidParam | undefined; now: BizPoint } | undefined>,
   goneBySeq: ReadonlyMap<number, readonly string[]>,
   listed: ReadonlySet<string>,
 ): Promise<Map<string, StoredItem>> {
@@ -1572,14 +1547,9 @@ async function lastGiven(
       }
       if (status !== "applied" && status !== "corroborated") continue;
       if (target === "existence" && !isState) valid = storedValid(null, null);
-      const w = written.get(seq);
       out.set(k, {
         status,
         valid,
-        corroborationEnds:
-          isState && status === "corroborated"
-            ? canonicalize((w === undefined ? [] : endsOf(valid, w.valid, w.now)) as JsonValue)
-            : null,
         // A schema constant's item is refused before this (`not_implemented`, «on a schema
         // constant»), so no item here is one.
         schemaConst: false,
@@ -1694,7 +1664,6 @@ async function readRow(
         `${rowId} is marked fresh, but its first event does not create it`,
       );
     }
-    const written = await writtenInterval(tx, ev, p, table);
     return {
       table,
       items: [],
@@ -1704,7 +1673,6 @@ async function readRow(
       knownSv,
       rowTable: null,
       fresh: true,
-      ...(written !== undefined ? { written } : {}),
     };
   }
   // Each item in the current version's shape: one written before a schema switch is converted
@@ -1729,7 +1697,6 @@ async function readRow(
     "SELECT table_id FROM row_origins WHERE row_id = $1",
     [rowId],
   );
-  const written = await writtenInterval(tx, ev, p, table);
   const keyFrom = await keyFromOf(tx, ev, p, table);
   return {
     table,
@@ -1739,7 +1706,6 @@ async function readRow(
     sv,
     knownSv,
     rowTable: origin.rows[0]?.table_id ?? null,
-    ...(written !== undefined ? { written } : {}),
     ...(keyFrom !== undefined ? { keyFrom } : {}),
   };
 }
@@ -1796,50 +1762,6 @@ async function headEventOf(
   return entry;
 }
 const headOf = async (tx: ReadTx, op: number) => (await headEventOf(tx, op)).head;
-
-/**
- * A caller's write or revoke on a state table (05-time «Corroboration endpoint»): its interval as written (the
- * head's `ops/<i>/valid`) and "now" (its `ctx`, `today` or `now` by the table's granularity), as
- * judge reads them. Undefined for any other `write.base`: a revert's write-backs (it has
- * `revert`), a decision's write (its head is no `write.head`), or a table without time; and when
- * the block is not there to read: no explicit ends then, never "now" in their place.
- *
- * The head is read and parsed as apply reads any event: a block present, or removed by a
- * tombstone. A caller's write on a state table always has the block (09 §5.7; the write pipeline
- * checks it when encoding); it is not there when a deletion removed it, or, on import, when it is
- * a pending deletion's placeholder. A revoke without bounds has none, and is read as judge reads it.
- */
-async function writtenInterval(
-  tx: ReadTx,
-  ev: ApplyEvent,
-  p: Parsed,
-  table: CompiledBaseTable,
-): Promise<{ valid: ValidParam | undefined; now: BizPoint } | undefined> {
-  // The conditions are judge's (judge/state.ts, the items of a record: explicit ends only for a
-  // write or a revoke). In this version they decide nothing: only a caller's write gives a
-  // corroboration (a revert's write-backs and a decision's items never are one), so mutating
-  // them changes no row; they are kept so that both read the log the same way.
-  if (table.time.type !== "state" || p.present["revert"] !== undefined) return undefined;
-  const index = (p.present["target"] as Obj)["op_index"];
-  if (typeof index !== "number") return undefined;
-  const { head, stored } = await headEventOf(tx, Number(ev.header["op"]));
-  if (head === undefined || stored === undefined) return undefined;
-  const ctx = head.present["ctx"] as { now: string; today: string };
-  const path = `ops/${index}/valid`;
-  const block = stored.blocks.get(path);
-  if (block === undefined) {
-    const t = head.present[`ops/${index}/target`] as Obj | undefined;
-    return t?.["intent"] === "revoke" ? { valid: undefined, now: nowOf(table, ctx) } : undefined;
-  }
-  if (block.state !== "present") return undefined;
-  const raw = block.value as { from: { mode: string }; to: { mode: string } };
-  // `corrected_span` is written with both ends' mode so (09 §5.7).
-  const valid =
-    raw.from.mode === "corrected_span"
-      ? ("corrected_span" as const)
-      : (raw as unknown as Exclude<ValidParam, "corrected_span">);
-  return { valid, now: nowOf(table, ctx) };
-}
 
 // --- writing -----------------------------------------------------------------------------------
 

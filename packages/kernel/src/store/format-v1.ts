@@ -31,8 +31,8 @@
  * key index `entity_keys`, and the log's tables `log_events` and `log_content` in place of `events` and `content`, hashes and
  * checksums stored as bytes (../upgrade/log-tables.ts). 7: `read_log.origin`, the read origin the
  * service gives a read made for an Artifact (../upgrade/format-7.ts). 8: what `activity` reads
- * (../upgrade/format-8.ts). 9: no table changes; it keeps out the releases that do not know a
- * `page_action` (../upgrade/format-9.ts). A store of format 5 or later
+ * (../upgrade/format-8.ts). 9: `base_sources` without the column `corroboration_ends`; it
+ * also keeps out the releases that do not know a `page_action` (../upgrade/format-9.ts). A store of format 5 or later
  * is upgraded in place (../upgrade); an older one is refused, not migrated.
  */
 export const STORAGE_FORMAT_VERSION = 9;
@@ -299,7 +299,6 @@ ${LOG_EVENTS_HEAD_INDEXES.join("\n")}`,
   valid_from ${T},                  -- state tables: resolved interval; content
   valid_to ${T},
   corroborated BOOLEAN NOT NULL DEFAULT FALSE,
-  corroboration_ends ${T},          -- JCS: explicit corroboration endpoints; content
   reverted ${T},                    -- JCS: [{op, intervals}] registered by undo / take_previous
   given_seq BIGINT,                 -- the deletion event whose restated/<k> last gave the item's
   given_path ${T},                  -- content (a value, no_value, uncovered); NULL: its own block

@@ -733,22 +733,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         if (state.regs.size > 0) sample.add("registered");
         seen.steps++;
       }
-      // The corroboration ends apply wrote (02 §8 `base_sources.corroboration_ends`) are judge's
-      // `explicitEnds` of the item, judge reading the same log as the write pipeline does (not
-      // apply's reading): on a state table a corroboration's start and explicit end that bound
-      // it, the same on every source's row; null for any other item, and on a table without time.
+      // The corroborations apply marked (02 §8 `base_sources.corroborated`) are judge's, judge
+      // reading the same log as the write pipeline does (not apply's reading): the same on every
+      // source's row.
       {
         const id = isState ? ENTITY : ROW;
         const fromLog = await store.read((tx) => judgeStateFromLog(tx, ctx));
         const want = new Map(
-          fromLog.items.map((x) => [
-            `${x.event}/${x.target}/${x.k}`,
-            isState && x.status === "corroborated" ? JSON.stringify(x.explicitEnds) : null,
-          ]),
+          fromLog.items.map((x) => [`${x.event}/${x.target}/${x.k}`, x.status === "corroborated"]),
         );
         const rows = await store.read((tx) =>
-          tx.query<{ event_seq: unknown; field_id: string; k: number; ends: string | null }>(
-            `SELECT event_seq, field_id, k, corroboration_ends AS ends FROM base_sources
+          tx.query<{ event_seq: unknown; field_id: string; k: number; corroborated: boolean }>(
+            `SELECT event_seq, field_id, k, corroborated FROM base_sources
              WHERE row_id = $1 ORDER BY event_seq, field_id COLLATE "C", k, n`,
             [id],
           ),
@@ -757,10 +753,9 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         for (const r of rows.rows) {
           const key = `${Number(r.event_seq)}/${r.field_id}/${r.k}`;
           stored.add(key);
-          expect({ key, judged: want.has(key), ends: r.ends }).toEqual({
+          expect({ key, corroborated: r.corroborated }).toEqual({
             key,
-            judged: true,
-            ends: want.get(key),
+            corroborated: want.get(key),
           });
         }
         for (const x of fromLog.items.filter((y) => y.status === "corroborated")) {

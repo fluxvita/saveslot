@@ -59,7 +59,6 @@ const write = (seq: number, value: string, source: number, from: string, to?: st
 const stored = (from: string, to?: string) => ({
   status: "applied" as const,
   valid: iv(from, to),
-  corroborationEnds: null,
   schemaConst: false,
 });
 const cell = (from: string, to: string | null, event: number, rec: number): OpenCell => ({
@@ -103,7 +102,6 @@ const ROW_IN: DeletionRow = {
   ],
   count: 3,
   origin: 12,
-  written: new Map(),
   contentGiven: new Map(),
 };
 const INPUT: DeletionInput = { rows: [ROW_IN] };
