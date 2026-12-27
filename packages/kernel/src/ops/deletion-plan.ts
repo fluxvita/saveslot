@@ -86,6 +86,7 @@ import { type Interval as Stretch, startOf, within } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
+import { heldToSource } from "../write/pipeline.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
@@ -95,6 +96,7 @@ import {
   refIn,
   type StoredEvent,
 } from "../write/record.ts";
+import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
@@ -149,6 +151,8 @@ export interface RowPlan {
   readonly removes: ReadonlySet<number>;
   /** What a connection did that removes another principal's stretches only after the deletion. */
   readonly removesOthersNow: readonly RemovesOthersNow[];
+  /** What stands and a person's choice covers only after the deletion. */
+  readonly overridden: readonly NowOverridden[];
 }
 
 /**
@@ -1053,7 +1057,6 @@ export async function planDeletionOf(
             new Set(),
             inputs.keptEffective,
             undefined,
-            undefined,
             replayOthers,
           ).state
         : stateFromRecord(shape, records);
@@ -1088,7 +1091,6 @@ export async function planDeletionOf(
               new Set(),
               inputs.keptEffective,
               undefined,
-              undefined,
               replayOthers,
             ).restated,
             new Set(),
@@ -1105,7 +1107,6 @@ export async function planDeletionOf(
               baseline,
               new Set(),
               inputs.keptEffective,
-              undefined,
               undefined,
               replayOthers,
             ).restated
@@ -1180,6 +1181,9 @@ export async function planDeletionOf(
       }
       throw e;
     }
+    // Judged against the row as the pending deletions leave it: held to what is stored, which one
+    // an earlier version confirmed may have left otherwise.
+    if (inputs.pendingBefore.size > 0) await heldToSource(tx, ctx, id, events, state, "sources");
     // An item index a restatement gives that the (event, target) did not have.
     for (const r of result.replay.restated) {
       const had = result.before.items.some(
@@ -1230,7 +1234,6 @@ export async function planDeletionOf(
         new Set(),
         then.keptEffective,
         undefined,
-        undefined,
         replayOthers,
       ).state;
     };
@@ -1279,6 +1282,13 @@ export async function planDeletionOf(
       removesOthersNow: everOthers
         ? await removesOthersNowOf(tx, records, result.before, result.replay.state, events)
         : [],
+      overridden: nowOverridden(
+        records,
+        table.fields.map((f) => f.id),
+        result.before,
+        result.replay.state,
+        deleted,
+      ),
     });
   }
 

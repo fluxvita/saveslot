@@ -125,6 +125,22 @@ export interface NowRemovesOthers {
   writers: Actor[];
 }
 
+/**
+ * 04-contract-types §4.7 one entry of `now_overridden`: a stretch of one field where what stands
+ * (`before`, by the write `seq`; null: that write took the value away) is covered only after the deletion by a choice a
+ * person made in a conflict (`by`, its resolution), and the value it gets (`after`; null: none).
+ */
+export interface NowOverridden {
+  by: Seq;
+  decision: "take_candidate" | "take_previous";
+  seq: Seq;
+  target: TargetRef;
+  field: FieldName;
+  valid?: Interval;
+  before: Value | null;
+  after: Value | null;
+}
+
 /** 04-contract-types §4.7 `DeletionPreviewResult`. */
 export interface DeletionPreviewResult extends CommonResult, PageResult {
   confirm: DeleteConfirm;
@@ -153,6 +169,8 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
   /** Absent when none; at most 50, with the total. */
   now_removes_others?: NowRemovesOthers[];
   now_removes_others_total?: number;
+  /** Absent when none; never cut short. */
+  now_overridden?: NowOverridden[];
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
   group_keys_cleared?: Array<{ table: TableName; count: number }>;
@@ -238,6 +256,7 @@ export interface DeleteResult extends CommonResult {
   now_awaiting_total: number;
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
+  now_overridden?: DeletionPreviewResult["now_overridden"];
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];

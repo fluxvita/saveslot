@@ -334,6 +334,22 @@ const regained = (
   return now.size > was.length && was.every((t) => now.has(t));
 };
 
+/**
+ * Whether two candidate's blocks say the same. `deps` names what the intervals come from, as a set:
+ * the order it was worked out in on another state of the row says nothing.
+ */
+const sameCandidate = (
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>,
+): boolean => {
+  const said = (x: Readonly<Record<string, unknown>>) =>
+    canonicalJson({
+      ...x,
+      deps: ((x["deps"] as readonly unknown[] | undefined) ?? []).map(canonicalJson).sort(),
+    });
+  return said(a) === said(b);
+};
+
 const hadOf = (x: LogItem, k: number): ReadonlySet<Target> => x.candidateHad.get(k) ?? new Set();
 
 /**
@@ -701,7 +717,7 @@ export function cancellationItemEventsOf(input: {
       // More of it than its block has: the deletion that took the rest was cancelled while the item
       // was superseded, when nothing could give it again. The refresh below does.
       if (again !== undefined && regained(block, again)) continue;
-      if (again === undefined || canonicalJson(again) !== canonicalJson(block)) {
+      if (again === undefined || !sameCandidate(again, block)) {
         throw notCancelled("restoring an item whose candidates are not as they were", {
           kind: "items_restored",
           item: id,

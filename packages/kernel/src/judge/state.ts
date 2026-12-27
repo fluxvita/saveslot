@@ -57,6 +57,11 @@ export interface Item {
    * Its `deps` are what cuts its interval.
    */
   readonly shadow?: true;
+  /**
+   * In a resolution's K in a replay: the days its interval was cut at because the write only
+   * repeated the value beyond (./repeated.ts), each with who states it.
+   */
+  readonly cuts?: readonly { readonly at: BizPoint; readonly by: readonly ItemRef[] }[];
   /** Given by a write by external key (a sync contribution, ./sync.ts). */
   readonly sync?: true;
   /**

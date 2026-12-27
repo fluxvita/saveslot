@@ -332,6 +332,37 @@ describe("now_removes_others (05 §6, 06 §5.3)", () => {
   });
 });
 
+describe("now_overridden (05 §6, 06 §5.3)", () => {
+  const covers = {
+    now_overridden: [
+      {
+        by: 30,
+        decision: "take_candidate",
+        seq: 29,
+        target: { table: "health.weight", entity: ENTITY },
+        field: "kg",
+        valid: { valid_from: "2026-04-01", valid_to: "2026-06-01" },
+        before: "72",
+        after: "70",
+      },
+    ],
+  };
+  it("the preview and the receipt list each stretch, its value before and after", () => {
+    const text = render(deletionPreview(preview(1, covers) as never, { handle: false }), terminal);
+    expect(text).toContain("A choice made in a conflict will cover what stands here now:");
+    const line = text.split("\n").find((l) => l.startsWith(`  #29 health.weight ${ENTITY}: `));
+    expect(line).toMatch(/72.*→.*70.*2026-04-01.*2026-06-01.*#30 take_candidate$/);
+    expect(render(deleteReceipt(receipt(covers) as never), terminal)).toContain(
+      "A choice made in a conflict now covers what stood here:",
+    );
+  });
+  it("the confirmation prompt repeats their count", () => {
+    expect(render([deletionScale(preview(1, covers) as never, 3)], terminal)).toBe(
+      "1 stretch of what stands will be covered by a choice made in a conflict",
+    );
+  });
+});
+
 describe("the receipt's states (05 §6 deletion_apply)", () => {
   it("each place's state, as saveslot deletion status writes it", () => {
     const lines = render(

@@ -1717,6 +1717,18 @@ export function buildMockPrivacyDeletionPreview(
             },
           ],
           now_removes_others_total: 1,
+          now_overridden: [
+            {
+              by: 95,
+              decision: "take_candidate",
+              seq: 94,
+              target: { table: "ledger.budgets", entity: padId("e", 3) as EntityId },
+              field: "amount",
+              valid: { valid_from: "2026-04-01", valid_to: "2026-06-01" },
+              before: "2500",
+              after: "1000",
+            },
+          ],
           group_keys_cleared: [{ table: "ledger.monthly_summary", count: 3 }],
         }
       : {}),

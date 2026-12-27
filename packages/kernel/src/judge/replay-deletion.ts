@@ -36,9 +36,8 @@
 // a table that may be referred to, an awaiting revoke whose item lists no referrer that would take
 // effect (`revoke_awaiting_now_effective`).
 
-import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
-import { givenEnds } from "../time/given-ends.ts";
-import { canonical, type IntervalSet, isNothing, meet } from "../time/index.ts";
+import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import { bounds, canonical, type IntervalSet, isNothing, meet, minus } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
 import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
@@ -61,10 +60,11 @@ import {
   type WriteRecord,
 } from "./model.ts";
 import { removedByRecord, writersOf } from "./others.ts";
+import { type Repeated, repeatedWhenWritten } from "./repeated.ts";
 import { givenByRecords, type LatestGiven, renumber, restatements } from "./restate.ts";
 import { ALL_TIME, type Outcome, outcomeOf, type RowResult, rowResult } from "./results.ts";
 import { judgeRevertOf } from "./revert.ts";
-import { type Item, RowState } from "./state.ts";
+import { type Item, RowState, refOf } from "./state.ts";
 import { judgeTakeCandidate } from "./take.ts";
 import { judgeRevoke, judgeWrite, type ReplayOptions, type Shadow } from "./write.ts";
 
@@ -203,7 +203,7 @@ function revertAgain(
   r: RevertRecord,
   deleted: (event: number, target: Target) => boolean,
   decided: boolean,
-  candidateWhenWritten: (event: number, target: Target, valid: IntervalSet) => boolean,
+  repeated: Repeated,
   shadows: readonly Shadow[],
   records: readonly OpRecord[],
   latest: LatestGiven,
@@ -218,7 +218,7 @@ function revertAgain(
         op: r.op,
       });
     }
-    const k = kOf(state, r, deleted, candidateWhenWritten, shadows, records, latest);
+    const k = kOf(state, r, deleted, repeated, shadows, records, latest);
     const out = judgeRevertOf(state, r, r.revert.entries, { asOf: mergeBase }, k, false);
     return { ...r, items: out.items };
   }
@@ -289,26 +289,66 @@ function revertAgain(
  * only being deleted takes one out. A recorded one stays a candidate whether or not its conflict
  * is still there (`resolved`, judgeWrite); one not deleted with no such item is a same value
  * without evidence pointed at, which leaves no item: not opened here.
+ *
+ * Of each, less what the write only repeated when written (`repeated`): the resolution decided
+ * nothing there, and what was said there since stays. Said is what a write since spoke of itself
+ * (`Repeated.spoken`): where it only runs on to in the replay, nobody said its value and the
+ * resolution counts. A take leaves out only what was said since: elsewhere, a candidate in the
+ * replay there, the value taken is not there without the take. And for a take a corroboration
+ * counts only on what a write since covers:
+ * elsewhere the value taken is there already, and the corroboration's own ends go on stopping later
+ * default ends, which a take over it would hide. With nothing left it stays in a take's K with no
+ * interval, so that no same-valued candidate stands in for the write taken.
  */
 function kOf(
   state: RowState,
   r: RevertRecord | TakeCandidateRecord,
   deleted: (event: number, target: Target) => boolean,
-  candidateWhenWritten: (event: number, target: Target, valid: IntervalSet) => boolean,
+  repeated: Repeated,
   shadows: readonly Shadow[],
   records: readonly OpRecord[],
   latest: LatestGiven,
 ): Item[] {
   const recorded = new Set((r.decided ?? []).map((x) => contributionKey(x.event, x.target)));
-  const k: Item[] = state.items.filter(
-    (x) =>
-      recorded.has(contributionKey(x.event, x.target)) &&
-      (x.status === "candidate" ||
-        (x.status === "corroborated" && candidateWhenWritten(x.event, x.target, x.valid))),
+  const counts = (x: Item): IntervalSet => {
+    const only = repeated(x.event, x.target);
+    const { since, said } = sinceWritten(state, x, r.op, repeated);
+    if (r.kind !== "take_candidate") return minus(x.valid, minus(only, minus(since, said)));
+    return minus(x.status === "corroborated" ? since : x.valid, meet(only, said));
+  };
+  /** `x` on `valid`, with who states each day it now begins or ends at that is no end of its own. */
+  const cutTo = (x: Item, valid: IntervalSet): Item => {
+    const cuts = valid
+      .flatMap((v) => [v.from, v.to])
+      .filter((p) => p !== null && !bounds(x.valid, p))
+      .flatMap((p) => {
+        const at = p as NonNullable<typeof p>;
+        const by = repeated.statedAt(x.event, x.target, at).flatMap((d) => {
+          const own = state.items.filter((y) => y.event === d.event && y.target === d.target);
+          const there = own.filter((y) => bounds(y.valid, at));
+          // With no item in the replay (it says what is there already), as the record names it: the
+          // day is still its own, and has to go with it.
+          return own.length === 0 ? [d] : (there.length > 0 ? there : own).map(refOf);
+        });
+        return by.length > 0 ? [{ at, by }] : [];
+      });
+    return { ...x, valid, ...(cuts.length > 0 ? { cuts } : {}) };
+  };
+  const k: Item[] = state.items.flatMap((x) => {
+    if (!recorded.has(contributionKey(x.event, x.target))) return [];
+    if (x.status !== "candidate" && x.status !== "corroborated") return [];
+    const valid = counts(x);
+    return r.kind === "take_candidate" || !isNothing(valid) ? [cutTo(x, valid)] : [];
+  });
+  /** Those with an item in the replay: what is left out of it above is not a shadow's to give. */
+  const inReplay = new Set(
+    state.items
+      .filter((x) => x.status === "candidate" || x.status === "corroborated")
+      .map((x) => contributionKey(x.event, x.target)),
   );
   for (const d of r.decided ?? []) {
     if (deleted(d.event, d.target)) continue;
-    if (k.some((x) => x.event === d.event && x.target === d.target)) continue;
+    if (inReplay.has(contributionKey(d.event, d.target))) continue;
     // The same as its seen version now with no evidence pointed at: no item, its shadow counts
     // (03-deletion «The authoritative definition of reverting» step 2: "a c that became the same value in the replay (no
     // longer a change) still counts").
@@ -346,10 +386,30 @@ function kOf(
         explicitEnds: [],
         defaultEnd: sh.defaultEnd,
       };
-      k.push(item);
+      k.push(cutTo(item, counts(item)));
     }
   }
   return k;
+}
+
+/**
+ * Where a write in effect after `x` and before operation `n` covers it (`since`), and the part of it
+ * such a write spoke of itself (`said`).
+ */
+function sinceWritten(state: RowState, x: Item, n: Item["op"], repeated: Repeated) {
+  const over = state.items.filter(
+    (y) =>
+      y.status === "applied" &&
+      y.op > x.op &&
+      y.op < n &&
+      (y.target === x.target || y.target === "existence"),
+  );
+  const on = (days: (y: Item) => IntervalSet) =>
+    canonical(over.flatMap((y) => meet(days(y), x.valid)));
+  return {
+    since: on((y) => y.valid),
+    said: on((y) => meet(y.valid, repeated.spoken(y.event, y.target))),
+  };
 }
 
 /**
@@ -363,11 +423,11 @@ function takeAgain(
   r: TakeCandidateRecord,
   records: readonly OpRecord[],
   deleted: (event: number, target: Target) => boolean,
-  candidateWhenWritten: (event: number, target: Target, valid: IntervalSet) => boolean,
+  repeated: Repeated,
   shadows: readonly Shadow[],
   latest: LatestGiven,
 ): TakeCandidateRecord {
-  const k = kOf(state, r, deleted, candidateWhenWritten, shadows, records, latest);
+  const k = kOf(state, r, deleted, repeated, shadows, records, latest);
   // The taken write's value on each field it gave in the item, as written: the fields the
   // resolution recorded as decided for the taken write (from the record, not from the replay's
   // state, where a deleted contribution has no item to say which item it was in).
@@ -548,20 +608,6 @@ function replayIn(
   keptEffective: ReadonlySet<string> = new Set(),
   /** Blocks this deletion's own list of positions clears besides (`restatements`). */
   cleared?: Parameters<typeof restatements>[5],
-  /**
-   * For tests and diagnosis only, never in a receipt, an event or a result: filled with the
-   * (event, target) whose write-time interval had an end lost in this replay, so that whether it
-   * was a candidate when written was read from the block last given (`contributionKey`). Where
-   * none is, the state does not depend on `latest`.
-   */
-  probe?: {
-    readonly readLastGiven: Set<string>;
-    /**
-     * The (event, target) whose write-time block has a deleted contribution in its `deps` while
-     * no end of it is lost: where reading by the deps instead would read the block last given.
-     */
-    readonly depsDeletedEndsKept?: Set<string>;
-  },
   /** For `other_writer` (`ReplayOthers`); without it, as before the policy key. */
   others?: ReplayOthers,
 ): {
@@ -596,56 +642,7 @@ function replayIn(
   const shadows: Shadow[] = [];
   const decisions = decisionsOf(records);
   const resolutions = resolvedOf(records);
-  // Whether a stretch of a write's items on a target was a candidate when written: it meets one
-  // of its candidate items as recorded (a stretch meeting a candidate and an effective item counts
-  // as the candidate's, as the reference's write-time status of a stretch does). A stretch meeting
-  // none of its items as recorded — the part a deletion extended (a default end whose blocking
-  // point is gone) — takes the write's status on the target: an extension of a candidate still
-  // belongs to its item (03-deletion «The authoritative definition of reverting» step 2).
-  // An item's interval is read from its write-time block while every end of it is still given in
-  // this replay: by the write itself, or by another item of the replay that may give it (its
-  // target, existence, a required field). Only an end lost that way makes it read from the last
-  // block that gave it an interval: the reference evaluator's threshold (approximated by ends).
-  // Which ends count as the write's own is not yet the same on both sides: here the ends its given
-  // interval resolves to; the reference evaluator takes its items' starts and explicit ends in the
-  // replay. Whether the deps of a block are deleted is not the test: the last block given may be
-  // an earlier deletion's, and the state would follow the order of deletions. The decision
-  // protection-unit-after-execution, item 6, is about indices only: the interval last given is for
-  // numbering, not for the status.
-  const endsOf = (v: IntervalSet): BizPoint[] =>
-    v.flatMap((x) => [x.from, x.to]).filter((q): q is BizPoint => q !== null);
-  const mayGiveEnd = (x: { target: Target }, target: Target): boolean =>
-    x.target === target ||
-    x.target === "existence" ||
-    target === "existence" ||
-    table.required.includes(x.target as FieldId);
-  const candidateWhenWritten = (event: number, target: Target, valid: IntervalSet): boolean => {
-    const w = records.find((x) => x.event === event && (x.kind === "write" || x.kind === "revoke"));
-    if (w === undefined || (w.kind !== "write" && w.kind !== "revoke")) return false;
-    const given = latest.get(contributionKey(event, target)) ?? [];
-    const ownEnds = new Set(w.validGone === true ? [] : givenEnds(w.valid, w.now));
-    const others = [...state.items, ...shadows].filter(
-      (x) => !(x.event === event && x.target === target) && mayGiveEnd(x, target),
-    );
-    const lost = (v: IntervalSet) =>
-      endsOf(v).some((q) => !ownEnds.has(q) && !others.some((x) => endsOf(x.valid).includes(q)));
-    const own = w.items
-      .filter((x) => x.target === target)
-      .map((x) => {
-        const endLost = lost(x.valid);
-        if (endLost) probe?.readLastGiven.add(contributionKey(event, target));
-        else if (x.deps.some((d) => deleted.has(contributionKey(d.event, d.target))))
-          probe?.depsDeletedEndsKept?.add(contributionKey(event, target));
-        if (!endLost) return x;
-        // The last block that gave it an interval: a restatement as dropped gives none.
-        const last = given.find((b) => b.k === x.k);
-        const v =
-          last?.landing ?? (last !== undefined && last.valid.length > 0 ? last.valid : x.valid);
-        return { ...x, valid: v };
-      });
-    const hit = own.filter((x) => !isNothing(meet(x.valid, valid)));
-    return (hit.length > 0 ? hit : own).some((x) => x.status === "candidate");
-  };
+  const repeated = repeatedWhenWritten(records, deleted);
   for (const r of records) {
     if (
       r.kind !== "write" &&
@@ -689,7 +686,7 @@ function replayIn(
         r,
         (e, t) => deleted.has(contributionKey(e, t)),
         decided,
-        candidateWhenWritten,
+        repeated,
         shadows,
         records,
         latest,
@@ -706,7 +703,7 @@ function replayIn(
         r,
         records,
         (e, t) => deleted.has(contributionKey(e, t)),
-        candidateWhenWritten,
+        repeated,
         shadows,
         latest,
       );
@@ -971,7 +968,6 @@ export function deletionResult(
           new Set(),
           keptEffective,
           undefined,
-          undefined,
           others,
         ).state
       : new RowState(table, records);
@@ -984,7 +980,6 @@ export function deletionResult(
     new Set(),
     keptEffective,
     cleared,
-    undefined,
     others,
   );
   const changed = [...deleted].filter((k) => !pendingBefore.has(k));
@@ -1121,6 +1116,8 @@ export function cancellationResult(
   external: ExternalFor,
   log: CancellationLog,
   replayOthers?: ReplayOthers,
+  /** The row as stored, where that is not the replay with the deletion: what the results change. */
+  stored?: RowState,
 ) {
   const pendingBefore = new Set([...others, ...cancelled]);
   const kept0 = log.keptEffective;
@@ -1133,7 +1130,6 @@ export function cancellationResult(
     new Set(),
     kept0,
     undefined,
-    undefined,
     replayOthers,
   ).state;
   const without = replayDeletion(
@@ -1144,7 +1140,6 @@ export function cancellationResult(
     latest,
     fromCancelled,
     kept0,
-    undefined,
     undefined,
     replayOthers,
   );
@@ -1199,7 +1194,6 @@ export function cancellationResult(
           fromCancelled,
           new Set([...kept0, ...keptEffective.map((x) => contributionKey(x.event, x.target))]),
           undefined,
-          undefined,
           replayOthers,
         );
   const changed = [...cancelled].filter((k) => !others.has(k));
@@ -1221,7 +1215,7 @@ export function cancellationResult(
     )
     .map((x) => ({ event: x.event, target: x.target, k: x.k }));
   return {
-    ...resultOf(table, records, before, replay, changed, items, latest, back),
+    ...resultOf(table, records, stored ?? before, replay, changed, items, latest, back),
     keptEffective,
   };
 }

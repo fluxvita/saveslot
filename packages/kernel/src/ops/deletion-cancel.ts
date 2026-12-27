@@ -42,7 +42,7 @@ import { encodeCancellation } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { Restatement } from "../judge/index.ts";
-import { stateFromRecord } from "../judge/index.ts";
+import { type RowState, stateFromRecord } from "../judge/index.ts";
 import { cancellationResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
@@ -54,6 +54,7 @@ import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
+import { canonical } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
@@ -64,6 +65,7 @@ import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
 import type { RowContext, StoredEvent } from "../write/record.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { ResolveReceipt } from "../write/resolve.ts";
+import { recordsAsGiven } from "../write/row-as-given.ts";
 import type { OpsContext } from "./context.ts";
 import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
 import { refreshDerivedAround } from "./deletion-derived.ts";
@@ -562,6 +564,57 @@ function lastOnRow(
 }
 
 /**
+ * The row as the log last gave it, where its items in effect are not those of `replayed`, the
+ * replay with the pending deletions (`events`: with every block, those listed too): an earlier version confirmed one of them by the rules it had.
+ * What the cancellation changes is then told from what is stored, or applying it is refused.
+ * Undefined too for a row this reading does not take (an item a deletion refreshed or opened, a
+ * restatement of one): the replay stands, as it does for a row this version recorded.
+ */
+function storedOtherwise(
+  ctx: RowContext,
+  id: string,
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+  replayed: RowState,
+): RowState | undefined {
+  // The blocks the deletions of `prior` list are not read, as at the time `prior` is of: a deletion
+  // confirmed since (`leftInNoItem` looks back) hides none.
+  const cancelled = new Set(
+    prior.deletions.filter((x) => x.state === "cancelled").map((x) => x.seq),
+  );
+  const listed = new Set<string>();
+  for (const e of prior.events) {
+    if (cancelled.has(e.header.seq as Seq) || !Array.isArray(e.blocks["positions"])) continue;
+    for (const x of e.blocks["positions"] as { seq: unknown; path: unknown }[])
+      listed.add(`${x.seq} ${x.path}`);
+  }
+  const own = events.map((e) => ({
+    header: e.header,
+    blocks: Object.fromEntries(
+      Object.entries(e.blocks).filter(([path]) => !listed.has(`${e.header.seq} ${path}`)),
+    ),
+  }));
+  let given: ReturnType<typeof recordsAsGiven>;
+  try {
+    given = recordsAsGiven(ctx, id, own, prior);
+  } catch (e) {
+    if (e instanceof WriteError && e.detail?.["reason"] === "not_implemented") return undefined;
+    throw e;
+  }
+  if (given.unknown !== undefined) return undefined;
+  const stored = stateFromRecord(ctx.shape, given.records);
+  const inEffect = (st: RowState) =>
+    JSON.stringify(
+      st.items
+        .filter((x) => x.status === "applied" || x.status === "corroborated")
+        .map((x) => [x.event, x.target, x.k, x.status, canonical([...x.valid])])
+        .map((x) => JSON.stringify(x))
+        .sort(),
+    );
+  return inEffect(stored) === inEffect(replayed) ? undefined : stored;
+}
+
+/**
  * One row's cancellation of `d` worked out on the row's events and the slot's deletions as given:
  * the replays with it and without it, the items as the log has them, judge's result. Undefined
  * when the deletion is not one the row reads (`rowInputs`). Refuses (`WriteError`) a row this
@@ -611,7 +664,6 @@ async function rowCancellation(
       new Set(),
       withIt.keptEffective,
       undefined,
-      undefined,
       replayOthers,
     ).state;
     logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
@@ -633,6 +685,7 @@ async function rowCancellation(
         effectiveSince: () => 0,
       },
       replayOthers,
+      storedOtherwise(ctx, id, events, prior, before),
     );
   } catch (e) {
     if (e instanceof JudgeError && e.reason === "not_implemented") {
