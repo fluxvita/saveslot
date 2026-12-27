@@ -137,17 +137,16 @@ describe("a chart over dates", () => {
     expect(b.x + b.width - a.x).toBeLessThanOrEqual(day + 0.01);
   });
 
-  it("the name of a band is over the lines, once", () => {
+  it("the name of a band is not in the chart, where it could cover a value", () => {
     const data = rows(["2026-12-01", 1], ["2026-12-09", 9]).map((r) => ({ ...r, lo: r.v }));
     for (const band of [
       { from_value: 2, to_value: 5, label: "Budget" },
       { from_column: "lo", label: "Budget" },
+      { from_column: "lo", to_column: "v", label: "Budget" },
     ])
-      for (const kind of ["line", "scatter"] as const) {
-        const { texts, series } = draw(kind, data, { block: { band } });
-        expect(texts.filter((t) => t === "Budget")).toHaveLength(1);
-        expect(series.at(-1)).toMatchObject({ name: "__ss_band_name__", z: 5 });
-      }
+      for (const kind of ["line", "bar", "scatter"] as const)
+        for (const type of ["date", "text"] as const)
+          expect(draw(kind, data, { type, block: { band } }).svg).not.toContain("Budget");
   });
 
   it("evenly spaced bars are in the order of time too", () => {

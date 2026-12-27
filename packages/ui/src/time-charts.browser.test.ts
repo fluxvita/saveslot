@@ -74,13 +74,19 @@ afterAll(async () => {
 async function chart(
   kind: string,
   dates: readonly string[],
-  o: { readonly width?: number; readonly type?: string; readonly two?: boolean } = {},
+  o: {
+    readonly width?: number;
+    readonly type?: string;
+    readonly two?: boolean;
+    readonly band?: string;
+  } = {},
 ): Promise<Page> {
   const page = await (browser as Browser).newPage({
     viewport: { width: o.width ?? 900, height: 600 },
   });
   const asked = new URLSearchParams({ kind, dates: dates.join(","), type: o.type ?? "date" });
   if (o.two === true) asked.set("two", "");
+  if (o.band !== undefined) asked.set("band", o.band);
   await page.goto(`${origin}/?${asked}`);
   await page.locator(".ss-chart-box canvas, .ss-empty-compact").first().waitFor();
   return page;
@@ -159,6 +165,27 @@ it(
       expect(await notes(page), kind).toEqual([]);
       await page.close();
     }
+  },
+  T,
+);
+
+it(
+  "the name of a band is above the chart, all of it on a narrow one too; a band without a name has none",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const dates = ["2026-12-01", "2026-12-09"];
+    const long = "The range agreed with the clinic for the first half of the year";
+    const page = await chart("line", dates, { width: 390, band: long });
+    const name = page.locator(".ss-chart-band");
+    expect(await name.textContent()).toBe(long);
+    const [above, canvas] = [await name.boundingBox(), await page.locator("canvas").boundingBox()];
+    if (above === null || canvas === null) throw new Error("not drawn");
+    expect(above.x + above.width).toBeLessThanOrEqual(390);
+    expect(above.y + above.height).toBeLessThanOrEqual(canvas.y);
+    await page.close();
+    const unnamed = await chart("line", dates, { band: "" });
+    expect(await unnamed.locator(".ss-chart-band").count()).toBe(0);
+    await unnamed.close();
   },
   T,
 );

@@ -232,6 +232,11 @@ function isDateless(
   return time !== undefined && drawn.length === 0;
 }
 
+const bandColors = (mode: ThemeMode) =>
+  mode === "dark"
+    ? { fill: "rgba(111,183,157,0.12)", stroke: "rgba(111,183,157,0.52)" }
+    : { fill: "rgba(82,139,119,0.10)", stroke: "rgba(82,139,119,0.48)" };
+
 /** About what the labels of the vertical axis take of a chart's width, in pixels. */
 const AXIS_ROOM = 60;
 /** About how wide a label of the horizontal axis is, in pixels. */
@@ -274,77 +279,21 @@ export function cartesianOption({
   const highlightCol = block.highlight_column;
   const sep = locale === "en" ? ": " : "：";
 
-  const bandFill = mode === "dark" ? "rgba(111,183,157,0.12)" : "rgba(82,139,119,0.10)";
-  const bandStroke = mode === "dark" ? "rgba(111,183,157,0.52)" : "rgba(82,139,119,0.48)";
-  const bandLabelColor = mode === "dark" ? "#9DA2AE" : "#525666";
+  const { fill: bandFill, stroke: bandStroke } = bandColors(mode);
   const resolvedBand = resolveBand(block.band, rows);
-  // By real distance the lines go to the end of the axis, over a name written there: the band's name
-  // is then a series of its own above them.
-  const nameAbove = time !== undefined && !even && resolvedBand.kind !== "none";
-
   const constantMarkArea =
     resolvedBand.kind === "constant"
       ? {
           silent: true,
           itemStyle: { color: bandFill },
-          label: {
-            show: resolvedBand.label !== "" && !nameAbove,
-            position: "insideTopRight",
-            fontSize: 10.5,
-            color: bandLabelColor,
-            formatter: () => escapeRichText(resolvedBand.label),
-          },
           data: [
             [
-              {
-                ...(resolvedBand.from !== undefined ? { yAxis: resolvedBand.from } : {}),
-                name: escapeRichText(resolvedBand.label),
-              },
-              {
-                ...(resolvedBand.to !== undefined ? { yAxis: resolvedBand.to } : {}),
-              },
+              resolvedBand.from !== undefined ? { yAxis: resolvedBand.from } : {},
+              resolvedBand.to !== undefined ? { yAxis: resolvedBand.to } : {},
             ],
           ],
         }
       : undefined;
-
-  const nameSeries: Record<string, unknown>[] = [];
-  if (nameAbove && resolvedBand.kind !== "none" && resolvedBand.label !== "") {
-    const label = {
-      show: true,
-      color: bandLabelColor,
-      fontSize: 10.5,
-      textBorderColor: surfaceBg,
-      textBorderWidth: 3,
-      formatter: () => escapeRichText(resolvedBand.label),
-    };
-    const top =
-      resolvedBand.kind === "varying"
-        ? resolvedBand.hasTo
-          ? resolvedBand.toValues
-          : resolvedBand.fromValues
-        : [];
-    nameSeries.push({
-      name: "__ss_band_name__",
-      type: "line",
-      silent: true,
-      symbol: "none",
-      tooltip: { show: false },
-      lineStyle: { opacity: 0 },
-      z: 5,
-      data: top.map((v, i) => [time?.places[i] ?? null, v]),
-      ...(constantMarkArea !== undefined
-        ? {
-            markArea: {
-              ...constantMarkArea,
-              z: 5,
-              itemStyle: { color: "transparent" },
-              label: { ...label, position: "insideTopRight" },
-            },
-          }
-        : { endLabel: { ...label, align: "right", verticalAlign: "bottom", distance: 0 } }),
-    });
-  }
 
   const hasLegend = ySpecs.length > 1;
   const legendConfig = hasLegend
@@ -457,7 +406,6 @@ export function cartesianOption({
         name: string,
         vals: ReadonlyArray<number | null>,
         origin?: "start" | "end",
-        showLabel = false,
       ) => {
         const pts: Array<[number, number] | null> = [];
         for (let i = 0; i < rows.length; i++) {
@@ -484,35 +432,19 @@ export function cartesianOption({
           tooltip: { show: false },
           lineStyle: { width: 1, type: "dashed", color: bandStroke },
           ...(origin !== undefined ? { areaStyle: { color: bandFill, origin } } : {}),
-          ...(showLabel && resolvedBand.label !== "" && !nameAbove
-            ? {
-                endLabel: {
-                  show: true,
-                  color: bandLabelColor,
-                  fontSize: 10.5,
-                  formatter: () => escapeRichText(resolvedBand.label),
-                },
-              }
-            : {}),
           data: pts,
         };
       };
 
       if (resolvedBand.hasFrom && !resolvedBand.hasTo) {
         scatterSeries.push(
-          buildScatterBandLine("__ss_band_from__", resolvedBand.fromValues, "end", true),
+          buildScatterBandLine("__ss_band_from__", resolvedBand.fromValues, "end"),
         );
       } else if (!resolvedBand.hasFrom && resolvedBand.hasTo) {
-        scatterSeries.push(
-          buildScatterBandLine("__ss_band_to__", resolvedBand.toValues, "start", true),
-        );
+        scatterSeries.push(buildScatterBandLine("__ss_band_to__", resolvedBand.toValues, "start"));
       } else {
-        scatterSeries.push(
-          buildScatterBandLine("__ss_band_from__", resolvedBand.fromValues, undefined, false),
-        );
-        scatterSeries.push(
-          buildScatterBandLine("__ss_band_to__", resolvedBand.toValues, undefined, true),
-        );
+        scatterSeries.push(buildScatterBandLine("__ss_band_from__", resolvedBand.fromValues));
+        scatterSeries.push(buildScatterBandLine("__ss_band_to__", resolvedBand.toValues));
       }
     }
 
@@ -567,7 +499,7 @@ export function cartesianOption({
         nameTextStyle: { align: "left", padding: [0, 0, 6, 0] },
         axisLabel: { formatter: (v: number) => escapeRichText(yAxisFmt(v)) },
       },
-      series: [...scatterSeries, ...nameSeries],
+      series: scatterSeries,
     };
   } else {
     const isLineOrArea = kind === "line" || kind === "area";
@@ -678,18 +610,6 @@ export function cartesianOption({
     // Per-row varying column-based reference band.
     const bandSeries: Record<string, unknown>[] = [];
     if (resolvedBand.kind === "varying") {
-      const bandEndLabel =
-        resolvedBand.label !== "" && !nameAbove
-          ? {
-              endLabel: {
-                show: true,
-                color: bandLabelColor,
-                fontSize: 10.5,
-                formatter: () => escapeRichText(resolvedBand.label),
-              },
-            }
-          : {};
-
       if (resolvedBand.hasFrom && !resolvedBand.hasTo) {
         bandSeries.push({
           name: "__ss_band_from__",
@@ -701,7 +621,6 @@ export function cartesianOption({
           tooltip: { show: false },
           lineStyle: { width: 1, type: "dashed", color: bandStroke },
           areaStyle: { color: bandFill, origin: "end" },
-          ...bandEndLabel,
           data: resolvedBand.fromValues,
         });
       } else if (!resolvedBand.hasFrom && resolvedBand.hasTo) {
@@ -715,7 +634,6 @@ export function cartesianOption({
           tooltip: { show: false },
           lineStyle: { width: 1, type: "dashed", color: bandStroke },
           areaStyle: { color: bandFill, origin: "start" },
-          ...bandEndLabel,
           data: resolvedBand.toValues,
         });
       } else {
@@ -763,7 +681,6 @@ export function cartesianOption({
               tooltip: { show: false },
               lineStyle: { width: 1, type: "dashed", color: bandStroke },
               areaStyle: { color: bandFill },
-              ...bandEndLabel,
               data: spanData,
             },
           );
@@ -789,7 +706,6 @@ export function cartesianOption({
               z: 1,
               tooltip: { show: false },
               lineStyle: { width: 1, type: "dashed", color: bandStroke },
-              ...bandEndLabel,
               data: resolvedBand.toValues,
             },
           );
@@ -872,7 +788,6 @@ export function cartesianOption({
         })),
         ...dataSeries,
         ...pointSeries,
-        ...nameSeries,
       ],
     };
   }
@@ -990,6 +905,9 @@ function CartesianChartBox({
   }, [block, plot, colMap, isNarrow, mode, locale, timedWidth]);
 
   const s = getStrings(locale);
+  const resolved = resolveBand(block.band, plot.rows);
+  const bandName = resolved.kind === "none" ? "" : resolved.label.trim();
+  const band = bandColors(mode);
   const minHeight = isNarrow && block.y.length > 1 ? 255 : 228;
   const notes = [
     ...(plot.time !== undefined && plot.time.undated > 0
@@ -999,6 +917,17 @@ function CartesianChartBox({
   ];
   return (
     <>
+      {/* The band's name is above the chart, where no value can be under it. Not in the chart's own
+          legend, which makes no room for a long name and lets a click turn an entry off. */}
+      {bandName !== "" && (
+        <div className={`ss-chart-band ${isNarrow ? "is-narrow" : ""}`}>
+          <span
+            className="ss-chart-band-key"
+            style={{ background: band.fill, borderColor: band.stroke }}
+          />
+          <span>{bandName}</span>
+        </div>
+      )}
       <div ref={ref} className="ss-chart-box" style={{ minHeight }} />
       {notes.map((note) => (
         <p key={note} className="ss-note-foot">

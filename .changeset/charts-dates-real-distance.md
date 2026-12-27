@@ -12,6 +12,7 @@ What changes on saved pages, without a change to them:
 - A row without a date is not drawn, and a note says how many there are. When no row has one, the chart shows "No record yet".
 - On an axis of instants the ticks are at midnights or whole hours in the slot's time zone, in a `scatter` too.
 - A line over time with more than 60 rows shows its highlighted points, and those with no line on either side.
+- The name of a reference band (`band`) is above the chart, beside a small swatch of its color, no longer in the chart, where it could cover a value. This is so for every chart, over time or not.
 - Where several rows of a line have the same time, hovering lists each of them.
 
 For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `chartUndatedRows` and `chartEvenBars` are new.
