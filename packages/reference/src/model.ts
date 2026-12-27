@@ -57,12 +57,31 @@ import type {
   Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { IvSet } from "./interval.ts";
-import type { Conversion } from "./switch.ts";
 
 /** A source datum, standing for the `seq` of its `source.recorded` event. */
 export type SourceKey = string;
 
 export type TableKind = "state" | "event" | "timeless";
+
+export type Rounding = "half_up" | "half_even";
+
+/** A number's shape: its unit's factor to the dimension's base unit (a quantity), its precision. */
+export interface NumberShape {
+  /** The unit code (a quantity); absent for a decimal or an integer. */
+  readonly unit?: string;
+  /** The unit's factor to its dimension's base unit, as exact decimal text. */
+  readonly factor?: string;
+  readonly scale: number;
+  readonly rounding: Rounding;
+}
+
+/** How one field's values cross the switch. */
+export type Conversion =
+  | { readonly kind: "identity" }
+  /** A unit of the same dimension or a precision changed: converted, then rounded (10 «Precision and rounding»). */
+  | { readonly kind: "number"; readonly from: NumberShape; readonly to: NumberShape }
+  /** The field is gone: its items and segments too. */
+  | { readonly kind: "drop" };
 
 export interface TableSchema {
   readonly kind: TableKind;
