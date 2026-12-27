@@ -12,7 +12,10 @@ import type { ControlDb } from "./server-control-plane.ts";
 /** `SAVESLOT_RECENT_LOGIN_SECONDS` when it is not set. */
 export const RECENT_LOGIN_SECONDS = 600;
 
-/** How many connections one signing in is good for, whichever console sessions ask. */
+/**
+ * How many connections one signing in is good for. One is told by the user and its instant alone,
+ * as the confirmation page tells it: a platform session more with the same instant gives no more.
+ */
 export const RECENT_LOGIN_LIMIT = 3;
 
 /** The most a connection issued this way may do: the scopes given when none are asked for. */
@@ -43,12 +46,11 @@ export const RECENT_LOGIN_TABLES: readonly string[] = [
   tenant text NOT NULL,
   connection text NOT NULL,
   user_id text NOT NULL,
-  login_sid text NOT NULL,
   auth_time text NOT NULL,
   issued_at text NOT NULL,
   PRIMARY KEY (tenant, connection)
 )`,
-  "CREATE INDEX recent_login_issues_login ON recent_login_issues (user_id, login_sid, auth_time)",
+  "CREATE INDEX recent_login_issues_login ON recent_login_issues (user_id, auth_time)",
 ];
 
 /**
@@ -80,13 +82,13 @@ export function markRecentLogin(
     if (row.auth_time === null || o.seconds <= 0) return undefined;
     await tx.query("SELECT pg_advisory_xact_lock($1::int4, hashtext($2))", [USER_LOCK, o.user]);
     const r = await tx.query(
-      `INSERT INTO recent_login_issues (tenant, connection, user_id, login_sid, auth_time, issued_at)
-         SELECT $1, $2, $3, $4, $5::text, ${sqlInstant("c.t")} FROM (SELECT clock_timestamp() AS t) c
-           WHERE ($5::text)::timestamptz >= c.t - make_interval(secs => $6)
+      `INSERT INTO recent_login_issues (tenant, connection, user_id, auth_time, issued_at)
+         SELECT $1, $2, $3, $4::text, ${sqlInstant("c.t")} FROM (SELECT clock_timestamp() AS t) c
+           WHERE ($4::text)::timestamptz >= c.t - make_interval(secs => $5)
              AND (SELECT count(*) FROM recent_login_issues
-                    WHERE user_id = $3 AND login_sid = $4 AND auth_time = $5::text) < $7
+                    WHERE user_id = $3 AND auth_time = $4::text) < $6
          RETURNING 1`,
-      [o.tenant, connection, o.user, o.asker.sid, row.auth_time, o.seconds, RECENT_LOGIN_LIMIT],
+      [o.tenant, connection, o.user, row.auth_time, o.seconds, RECENT_LOGIN_LIMIT],
     );
     return r.rows.length > 0 ? connection : undefined;
   });

@@ -478,7 +478,7 @@ writeFromPage<T>(store, ctx, {
   | `web_forms` | 授权页表单的一次性令牌的哈希 → 它所属的登录与显示这一页的那次请求（授权请求的查询串的哈希）、过期时刻。提交一次即删，对不上也删：别的登录、别的请求都用不了它 |
   | `confirmations` | 本人确认页的令牌（surfaces §15）：令牌的哈希 → 这一行的随机 ID（`id`，令牌用 `key_id` 指的密钥由它推出，令牌本身不存）、登录后回来的那个句柄的哈希（`return_hash`）、账户、种类、对象 ID 与版本（不透明，由种类定义）、签发的连接实例、签发与页面显示的时刻、用掉的时刻、作废的时刻（`voided_at`）、过期时刻（10 分钟）。用一次，或同一连接实例为同一对象签发新的时作废；过期的定期清掉 |
   | `pending_operations` | 网页会话或工作台会话发起的、等待确认的操作（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.2）：ID（`cf_…`）、用户、租户、发起方（两种恰有一种，约束：网页会话令牌的哈希，或工作台会话的授权 ID 与它的平台会话 ID `login_sid`）、种类、参数（连同发起时的策略或范围）与参数哈希、建立、过期（10 分钟）、开始与结束的时刻、状态、发起时的幂等键与请求内容的指纹、在确认页上执行它时用的是人的哪一次登录、重新登录无效过没有。按用户、网页会话、（用户，平台会话 ID）、租户各建索引；这次登录唯一（一次登录只执行一项）。格式 6 起，不论查看界面开没开都有。终态的行保留一天后删掉 |
-  | `recent_login_issues` | 工作台会话在刚登录过时直接签发的连接实例（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §2.1）：租户、连接实例 ID、用户、平台会话 ID、`auth_time`、写下标记的时刻。签发之前写下；按（用户，平台会话 ID，`auth_time`）建索引，按它计数。格式 6 起。与租户同在 |
+  | `recent_login_issues` | 工作台会话在刚登录过时直接签发的连接实例（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §2.1）：租户、连接实例 ID、用户、`auth_time`、写下标记的时刻。签发之前写下；按（用户，`auth_time`）建索引，按它计数。格式 6 起。与租户同在 |
 
   远程授权的九张表（`oauth_clients`、`oauth_grants`、`oauth_codes`、`oauth_refresh_tokens`、`oauth_device_codes`、`web_forms`、本人确认页的令牌 `confirmations`（surfaces §15），以及重新验证的 `pending_operations` 与 `recent_login_issues`）另有自己的格式版本（`control_meta` 的 `oauth_format`），与控制面自己那几张表的格式各自核对，各自按 §8「控制面库的升级」升级。
 

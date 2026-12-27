@@ -38,7 +38,7 @@ Connecting a new Agent is an everyday thing in a deployer's front end, and the c
 - **A recent sign-in**: the assertion the session came from had `auth_time`, and that is no more than `SAVESLOT_RECENT_LOGIN_SECONDS` ago ([`../06-cli.md`](../06-cli.md) §4.1; 600 when not set, 0 for never), by the control database's clock. `auth_time` is when the person last signed in **interactively** in this platform session; a refresh, a silent sign-in and a single sign-on that passed without the person do not move it ([`../02-architecture.md`](../02-architecture.md) §12 "The identity assertion").
 - **The scopes are among the default ones** of `connections.issue`: `saveslot.read`, `saveslot.write`, `saveslot.schema`. Neither `saveslot.delete` nor `saveslot.artifact`.
 - **The slot range is a list of slots**, not "all".
-- **At most 3 for one signing in**, counted by (user, platform session, `auth_time`), whichever console sessions ask.
+- **At most 3 for one signing in**, counted by (user, `auth_time`), whichever console sessions ask. The platform session is not part of it: one more with the same `auth_time` is the same signing in, as it is for the confirmation page.
 
 When one of them does not hold, the operation is confirmed like the others (§3). What the operation itself would refuse is refused first (§3.1). An `Idempotency-Key` is not looked at when it is carried out directly: sent again, it is refused because the name is taken.
 

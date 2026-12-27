@@ -1064,8 +1064,8 @@ describe("what the deployer's front end asks for, server mode", () => {
     const viaOf = async (name: string) =>
       (await connections()).find((c) => c.name === name)?.issued_via;
 
-    it("issues three, across its sessions, marked in the list; the fourth is held", async () => {
-      const [one, two] = [await host.signIn("ps_r", 60), await host.signIn("ps_r", 60)];
+    it("issues three, whichever platform session asks, marked in the list; the fourth is held", async () => {
+      const [one, two] = [await host.signIn("ps_r", 60), await host.signIn("ps_r2", 60)];
       const made = [
         await one.call("POST", "/v1/connections", within("quick 1")),
         await two.call("POST", "/v1/connections", within("quick 2", { scopes: ["saveslot.read"] })),
@@ -1088,7 +1088,7 @@ describe("what the deployer's front end asks for, server mode", () => {
     });
 
     it("of five asked for at once, three are issued", async () => {
-      const { call } = await host.signIn("ps_five", 60);
+      const { call } = await host.signIn("ps_five", 90);
       const all = await Promise.all(
         [1, 2, 3, 4, 5].map((i) => call("POST", "/v1/connections", within(`at once ${i}`))),
       );
@@ -1098,9 +1098,10 @@ describe("what the deployer's front end asks for, server mode", () => {
     it.each([
       ["no sign-in time in the assertion", undefined, {}],
       ["signed in longer ago", 700, {}],
-      ["every slot", 60, { slots: undefined }],
-      ["a scope beyond the default ones", 60, { scopes: ["saveslot.read", "saveslot.delete"] }],
-      ["Artifacts", 60, { scopes: ["saveslot.read", "saveslot.artifact"] }],
+      // An instant of their own, none issued for it: held for what each asks, not for the limit.
+      ["every slot", 120, { slots: undefined }],
+      ["a scope beyond the default ones", 120, { scopes: ["saveslot.read", "saveslot.delete"] }],
+      ["Artifacts", 120, { scopes: ["saveslot.read", "saveslot.artifact"] }],
     ] as const)("held: %s", async (what, ago, o) => {
       const { call } = await host.signIn(`ps_${what.length}`, ago);
       held(await call("POST", "/v1/connections", within(`held ${what}`, o)));
@@ -1109,7 +1110,7 @@ describe("what the deployer's front end asks for, server mode", () => {
     });
 
     it("the other operations are held all the same, and what it would refuse is refused", async () => {
-      const { call } = await host.signIn("ps_other", 60);
+      const { call } = await host.signIn("ps_other", 150);
       held(await call("GET", "/v1/export"));
       const twice = await call("POST", "/v1/connections", within("kept"));
       expect([twice.status, twice.json.error.code]).toEqual([400, "invalid_argument"]);

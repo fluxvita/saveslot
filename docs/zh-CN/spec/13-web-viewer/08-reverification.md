@@ -38,7 +38,7 @@
 - **刚登录过**：这个会话所来自的身份声明带 `auth_time`，按控制面库的时钟，它距现在不超过 `SAVESLOT_RECENT_LOGIN_SECONDS`（[`../06-cli.md`](../06-cli.md) §4.1；不设是 600，0 表示从不）。`auth_time` 是人在这次平台会话里最后一次**交互式**登录的时刻；刷新、静默登录、不经人就通过的单点登录都不改变它（[`../02-architecture.md`](../02-architecture.md) §12「身份声明」）。
 - **scope 在缺省的几项之内**：`connections.issue` 缺省的 `saveslot.read`、`saveslot.write`、`saveslot.schema`；不含 `saveslot.delete` 与 `saveslot.artifact`。
 - **slot 范围是一个列表**，不是「全部」。
-- **一次登录至多 3 个**，按（用户，平台会话，`auth_time`）计数，不论是哪几个工作台会话发起的。
+- **一次登录至多 3 个**，按（用户，`auth_time`）计数，不论是哪几个工作台会话发起的。平台会话不算在内：`auth_time` 相同的另一个平台会话是同一次登录，与确认页的认法一致。
 
 有一条不满足，就与别的操作一样要确认（§3）。操作本身会拒绝的，先拒绝（§3.1）。直接执行时不理会 `Idempotency-Key`：重发会因为名字已被占用而被拒绝。
 

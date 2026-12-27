@@ -1702,7 +1702,7 @@ describe("carrying it out", () => {
              VALUES ($1, $2, $3, $4, 'ps', 'export', '{"v":1}', 'p', $5, $5, 'waiting')`,
           [`cf_c_${a.tenant}`, o, a.tenant, `g_${a.tenant}`, NOW],
         );
-        await tx.query("INSERT INTO recent_login_issues VALUES ($1, 'ci_m', $2, 'ps', $3, $3)", [
+        await tx.query("INSERT INTO recent_login_issues VALUES ($1, 'ci_m', $2, $3, $3)", [
           a.tenant,
           o,
           NOW,

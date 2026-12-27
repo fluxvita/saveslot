@@ -70,9 +70,10 @@ describe("a connection issued soon after the person signed in", () => {
     const [x, y] = [await session("f", at), await session("f", at)];
     const got = await Promise.all([x, y, x, y, x, y].map((s) => mark(s)));
     expect(got.filter((i) => i !== undefined)).toHaveLength(RECENT_LOGIN_LIMIT);
-    // Another signing in of the same platform session, and another platform session.
+    // Another platform session with that instant is of the same signing in.
+    expect(await mark(await session("g", at))).toBeUndefined();
+    // Another signing in, of the same platform session.
     expect(await mark(await session("f", ago(30)))).toBeDefined();
-    expect(await mark(await session("g", at))).toBeDefined();
   });
 
   it("not for a grant voided, of another user, or of another platform session", async () => {
