@@ -1013,13 +1013,39 @@ export class RowState {
     return [...ops].sort((a, b) => a - b);
   }
 
-  /** Where operation `m` changed field `f` (state tables), or whether it did (others: WHOLE). */
+  /**
+   * Where operation `m` changed field `f` (state tables), or whether it did (others: WHOLE). State
+   * tables: looked at only where `m` has an item, nothing else of it being seen (what a revert
+   * registers lies within its write-backs, `registrationsOf`); and there on the pieces the fields'
+   * last items as of the two limits lie on, a token being the same all over one. Not on every piece
+   * of the timeline, which has as many as there are writes: a judgement asks this of every
+   * operation it did not see.
+   */
   changedBy(m: OpNumber, f: FieldId): IntervalSet {
     const before: Limit = { upTo: m - 1 };
     const after: Limit = { upTo: m };
-    return canonical(
-      this.pieces().filter((s) => this.token(f, s, before) !== this.token(f, s, after)),
-    );
+    const differs = (s: Interval) => this.token(f, s, before) !== this.token(f, s, after);
+    if (!this.isState) return canonical(this.pieces().filter(differs));
+    const touched = canonical(this.items.filter((x) => x.op === m).flatMap((x) => x.valid));
+    if (touched.length === 0) return touched;
+    const read = [...new Set([f, ...this.table.fields, ...this.goneFields()])];
+    const ends = read.flatMap((g) => [before, after].map((at) => this.lastOn(g, at).points));
+    const out: Interval[] = [];
+    for (const v of touched) {
+      const inside = new Set<BizPoint>();
+      for (const ps of ends) {
+        const to = v.to === null ? ps.length : upTo(ps, v.to);
+        for (let i = v.from === null ? 0 : upTo(ps, v.from); i < to; i++)
+          if (ps[i] !== v.to) inside.add(ps[i] as BizPoint);
+      }
+      let from = v.from;
+      for (const to of [...[...inside].sort(), v.to]) {
+        work.items++;
+        if (differs({ from, to })) out.push({ from, to });
+        from = to;
+      }
+    }
+    return canonical(out);
   }
 
   /**
