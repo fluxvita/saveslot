@@ -137,6 +137,19 @@ describe("a chart over dates", () => {
     expect(b.x + b.width - a.x).toBeLessThanOrEqual(day + 0.01);
   });
 
+  it("the name of a band is over the lines, once", () => {
+    const data = rows(["2026-12-01", 1], ["2026-12-09", 9]).map((r) => ({ ...r, lo: r.v }));
+    for (const band of [
+      { from_value: 2, to_value: 5, label: "Budget" },
+      { from_column: "lo", label: "Budget" },
+    ])
+      for (const kind of ["line", "scatter"] as const) {
+        const { texts, series } = draw(kind, data, { block: { band } });
+        expect(texts.filter((t) => t === "Budget")).toHaveLength(1);
+        expect(series.at(-1)).toMatchObject({ name: "__ss_band_name__", z: 5 });
+      }
+  });
+
   it("evenly spaced bars are in the order of time too", () => {
     const { option, texts } = draw("bar", rows(["2026-12-09", 9], ["2026-12-01", 1]), {
       even: true,

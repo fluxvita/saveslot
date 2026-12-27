@@ -278,18 +278,9 @@ export function cartesianOption({
   const bandStroke = mode === "dark" ? "rgba(111,183,157,0.52)" : "rgba(82,139,119,0.48)";
   const bandLabelColor = mode === "dark" ? "#9DA2AE" : "#525666";
   const resolvedBand = resolveBand(block.band, rows);
-  // Over time the last point is at the end of the axis, with no room beside it: above the line's end.
-  const bandLabelPlace =
-    time !== undefined && !even
-      ? {
-          align: "right",
-          verticalAlign: "bottom",
-          distance: 0,
-          // Read over the lines that cross it.
-          textBorderColor: surfaceBg,
-          textBorderWidth: 3,
-        }
-      : {};
+  // By real distance the lines go to the end of the axis, over a name written there: the band's name
+  // is then a series of its own above them.
+  const nameAbove = time !== undefined && !even && resolvedBand.kind !== "none";
 
   const constantMarkArea =
     resolvedBand.kind === "constant"
@@ -297,7 +288,7 @@ export function cartesianOption({
           silent: true,
           itemStyle: { color: bandFill },
           label: {
-            show: resolvedBand.label !== "",
+            show: resolvedBand.label !== "" && !nameAbove,
             position: "insideTopRight",
             fontSize: 10.5,
             color: bandLabelColor,
@@ -316,6 +307,44 @@ export function cartesianOption({
           ],
         }
       : undefined;
+
+  const nameSeries: Record<string, unknown>[] = [];
+  if (nameAbove && resolvedBand.kind !== "none" && resolvedBand.label !== "") {
+    const label = {
+      show: true,
+      color: bandLabelColor,
+      fontSize: 10.5,
+      textBorderColor: surfaceBg,
+      textBorderWidth: 3,
+      formatter: () => escapeRichText(resolvedBand.label),
+    };
+    const top =
+      resolvedBand.kind === "varying"
+        ? resolvedBand.hasTo
+          ? resolvedBand.toValues
+          : resolvedBand.fromValues
+        : [];
+    nameSeries.push({
+      name: "__ss_band_name__",
+      type: "line",
+      silent: true,
+      symbol: "none",
+      tooltip: { show: false },
+      lineStyle: { opacity: 0 },
+      z: 5,
+      data: top.map((v, i) => [time?.places[i] ?? null, v]),
+      ...(constantMarkArea !== undefined
+        ? {
+            markArea: {
+              ...constantMarkArea,
+              z: 5,
+              itemStyle: { color: "transparent" },
+              label: { ...label, position: "insideTopRight" },
+            },
+          }
+        : { endLabel: { ...label, align: "right", verticalAlign: "bottom", distance: 0 } }),
+    });
+  }
 
   const hasLegend = ySpecs.length > 1;
   const legendConfig = hasLegend
@@ -455,11 +484,10 @@ export function cartesianOption({
           tooltip: { show: false },
           lineStyle: { width: 1, type: "dashed", color: bandStroke },
           ...(origin !== undefined ? { areaStyle: { color: bandFill, origin } } : {}),
-          ...(showLabel && resolvedBand.label !== ""
+          ...(showLabel && resolvedBand.label !== "" && !nameAbove
             ? {
                 endLabel: {
                   show: true,
-                  ...bandLabelPlace,
                   color: bandLabelColor,
                   fontSize: 10.5,
                   formatter: () => escapeRichText(resolvedBand.label),
@@ -539,7 +567,7 @@ export function cartesianOption({
         nameTextStyle: { align: "left", padding: [0, 0, 6, 0] },
         axisLabel: { formatter: (v: number) => escapeRichText(yAxisFmt(v)) },
       },
-      series: scatterSeries,
+      series: [...scatterSeries, ...nameSeries],
     };
   } else {
     const isLineOrArea = kind === "line" || kind === "area";
@@ -651,11 +679,10 @@ export function cartesianOption({
     const bandSeries: Record<string, unknown>[] = [];
     if (resolvedBand.kind === "varying") {
       const bandEndLabel =
-        resolvedBand.label !== ""
+        resolvedBand.label !== "" && !nameAbove
           ? {
               endLabel: {
                 show: true,
-                ...bandLabelPlace,
                 color: bandLabelColor,
                 fontSize: 10.5,
                 formatter: () => escapeRichText(resolvedBand.label),
@@ -845,6 +872,7 @@ export function cartesianOption({
         })),
         ...dataSeries,
         ...pointSeries,
+        ...nameSeries,
       ],
     };
   }
