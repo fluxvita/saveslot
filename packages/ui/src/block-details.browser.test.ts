@@ -95,8 +95,28 @@ it(
       }, part);
     // At first at its end, with the latest week.
     await expect.poll(sides).toEqual([true, false]);
+    const at = () =>
+      page
+        .locator(".ss-cal-cols-wrap")
+        .evaluate((e) => Math.round((e as unknown as { scrollLeft: number }).scrollLeft));
+    /** The phone turned, where the whole year has room, and turned back. */
+    const turn = async () => {
+      await page.setViewportSize({ width: 844, height: 900 });
+      await expect.poll(sides).toEqual([false, false]);
+      await page.setViewportSize({ width: 390, height: 900 });
+      await page.waitForTimeout(300);
+    };
+    // Never scrolled: at the latest week again.
+    const end = await at();
+    await turn();
+    expect(await at()).toBe(end);
+    expect(await sides()).toEqual([true, false]);
     await scrollTo(0.3);
     await expect.poll(sides).toEqual([true, true]);
+    // Scrolled: where the reader left it.
+    const left = await at();
+    await turn();
+    expect(await at()).toBe(left);
     // Where the reader went stays when the width changes, as when a phone is turned.
     await page.setViewportSize({ width: 360, height: 900 });
     await page.waitForTimeout(300);

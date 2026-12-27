@@ -692,8 +692,9 @@ export function CalendarBlockView({
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (el === null || weekCount === 0) return;
-    /** Where this last put it. */
-    let put: number | undefined;
+    /** Where it is to be: at the latest week, until the reader scrolls; then where they left it. */
+    let atEnd = true;
+    let place = 0;
     const look = () => {
       const before = el.scrollLeft > 1;
       const after = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
@@ -701,10 +702,16 @@ export function CalendarBlockView({
     };
     const sync = () => {
       if (el.clientWidth > 0) setWrapWidth(Math.round(el.clientWidth));
-      // To the latest week, until the reader scrolls: then it stays where they went.
-      if (put === undefined || Math.abs(el.scrollLeft - put) <= 1) {
-        el.scrollLeft = el.scrollWidth;
-        put = el.scrollLeft;
+      el.scrollLeft = atEnd ? el.scrollWidth : place;
+      if (atEnd) place = el.scrollLeft;
+      look();
+    };
+    const onScroll = () => {
+      // A wider box moves it back by itself, as far as it still goes: that is not the reader.
+      const furthest = el.scrollWidth - el.clientWidth;
+      if (Math.abs(el.scrollLeft - Math.min(place, furthest)) > 1) {
+        place = el.scrollLeft;
+        atEnd = place >= furthest - 1;
       }
       look();
     };
@@ -712,11 +719,11 @@ export function CalendarBlockView({
     const raf = requestAnimationFrame(sync);
     const ro = new ResizeObserver(sync);
     ro.observe(el);
-    el.addEventListener("scroll", look, { passive: true });
+    el.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      el.removeEventListener("scroll", look);
+      el.removeEventListener("scroll", onScroll);
     };
   }, [weekCount]);
 
