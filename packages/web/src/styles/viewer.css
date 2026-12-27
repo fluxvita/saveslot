@@ -1959,6 +1959,12 @@ textarea {
   gap: 6px;
 }
 
+.wv-connection-note {
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--ssui-ink);
+}
+
 .wv-pending-summary {
   font-size: 13px;
   color: var(--ssui-ink);

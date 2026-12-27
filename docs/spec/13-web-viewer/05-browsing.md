@@ -19,7 +19,7 @@ Every page reads through the operations of the "What it does" table in [`README.
 | Pending items: the list | `pending` (list, `summary: true`) |
 | Pending items: one item | `pending` (details) |
 | The read audit | `reads.list` |
-| The connections, with their scope, slot range and last use | `connections.list` (what is done with one: §11) |
+| The connections, with their scope, slot range and last use; one issued soon after the person signed in, without a confirmation (`issued_via`, [`08-reverification.md`](08-reverification.md) §2.1), says so, and to revoke it when it is not recognized | `connections.list` (what is done with one: §11) |
 
 A page reads only what it shows; a list does not fetch each item's details to fill itself.
 
