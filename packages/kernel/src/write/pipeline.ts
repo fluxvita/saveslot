@@ -844,8 +844,9 @@ function proposedOf(state: RowState, t: TrackedItem) {
  * the revert as of now from the same operation (`undoEntries` of the record's `before`, which the
  * undo resolved when written), and the write-backs depend on the entries and that numbering alone.
  *
- * `shows`: as the item lists it, a revoke's gap only where a value comes back (`removedByUndo`).
- * Without it all the revoke holds: whose it is, and whether there is anything left to undo.
+ * `shows`: as the item lists it, a revoke's gap only where a value comes back (`removedByUndo`); so
+ * is judged whether anything is left to undo. Without it all the revoke holds: whose write the undo
+ * takes away does not depend on what comes back.
  */
 function awaitingImpactNow(state: RowState, t: TrackedItem, at: Limit, shows = false) {
   if (!isUndoProposal(state, t)) {
@@ -1763,7 +1764,8 @@ export async function confirmIsUsersOnly(
  * table of §2, as a write judges it (`removedBy`): with `registered` (a confirmation), an undo of a
  * revert `n` whose registrations are still in effect counts `n` as the writer of what it only
  * registered, though the impact does not list it (§3). Without it (the mark a refresh records, 09
- * §5.8 `target.other_writer`), what the impact lists only, as the item shows (§2.2).
+ * §5.8 `target.other_writer`), the stretches of the impact only (§2.2); of an undo of a revoke, all
+ * the revoke holds, those the item does not list for no value coming back there included.
  */
 async function removesOthers(
   tx: Tx,
@@ -1837,7 +1839,7 @@ function nothingToRevert(state: RowState, t: TrackedItem, upTo: OpNumber): boole
     now !== undefined &&
     now.record.kind === "confirm" &&
     now.record.items.length === 0 &&
-    awaitingImpactNow(state, t, { upTo }).length === 0
+    awaitingImpactNow(state, t, { upTo }, true).length === 0
   );
 }
 

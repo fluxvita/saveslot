@@ -1189,6 +1189,31 @@ describe("user_confirms: an undo of another writer's revoke of a whole entity", 
     },
     T,
   );
+
+  it.each([
+    ["one field", { b: "x" }],
+    ["both fields", { b: "x", c: "y" }],
+  ])(
+    "another write takes the place of all the days revoked, with %s: nothing is left to undo, closed",
+    async (_, set) => {
+      const e = await w([give(undefined, { b: "b0", c: "c0" }, "2026-12-01")], A);
+      const entity = e.ops[0].target.entity as string;
+      const days = { valid_from: "2026-12-01", valid_to: "2026-12-20" };
+      const r = await w([{ intent: "revoke", table: "entities", entity, ver: ver(e), ...days }], B);
+      await confirming();
+      const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
+      const item = itemOf(u) as string;
+      expect((await detail(item)).status).toBe("open");
+      const f = await w([give(entity, set, days.valid_from, days.valid_to, ver(r))], C);
+      expect(f.status).toBe("saved");
+      expect(await lastOf("item.superseded")).toMatchObject({
+        target: { item, reason: "nothing_to_revert" },
+      });
+      expect((await detail(item)).status).toBe("superseded");
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
 });
 
 describe("user_confirms: an undo of what a confirmation put in effect (§2.1)", () => {
