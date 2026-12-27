@@ -18,7 +18,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const count = vi.hoisted(() => ({ replays: 0 }));
-// Each replay of a row starts from an empty state, those within `deletionResult` too.
+// Each replay of a row starts from an empty state, those within `deletionSteps` too.
 vi.mock("../../kernel/src/judge/judge.ts", async (importOriginal) => {
   const m = await importOriginal<{ emptyState: (...args: unknown[]) => unknown }>();
   return {

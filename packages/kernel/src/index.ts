@@ -113,6 +113,7 @@ export {
 } from "./store/restore-point.ts";
 export { mergedSegments, type SegmentColumns, segmentColumns } from "./store/segments.ts";
 export * from "./store/session-role.ts";
+export { countOthersAtWork, takingTurns } from "./store/turns.ts";
 export * from "./store/upgrade.ts";
 export * from "./time/index.ts";
 export * from "./upgrade/index.ts";

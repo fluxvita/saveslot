@@ -26,6 +26,7 @@ import { view } from "./judge.ts";
 import type { ItemRef, Restatement } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
 import { EVERYTHING, type RowState, refKey, refOf } from "./state.ts";
+import { allAtOnce, type Steps } from "./steps.ts";
 
 /** One stretch of a field after the replay (`results/<k>/fields/<f>/<j>`), without the row. */
 export interface Stretch {
@@ -183,12 +184,12 @@ export function gapGivers(state: RowState, gaps: IntervalSet): ItemRef[] {
  * write-backs that only register restated, before and after (their union); with any, the row is
  * listed and, on a state table, every stretch meeting them.
  */
-export function rowResult(
+export function* rowResultSteps(
   before: RowState,
   after: RowState,
   restated: readonly Restatement[],
   existenceTouched: IntervalSet | undefined,
-): RowResult {
+): Steps<RowResult> {
   const vb = view(before, [], true);
   // Every field the row had before, also one no item gives any more (empty after).
   const va = view(after, Object.keys(vb.fields) as FieldId[], true);
@@ -211,7 +212,8 @@ export function rowResult(
   if (va.exists) {
     for (const f of fields) {
       const now = va.fields[f] ?? [];
-      now.forEach((x, j) => {
+      for (const [j, x] of now.entries()) {
+        yield;
         const changed = after.isState
           ? after
               // Cut where either state changes, so that a boundary only one has is seen.
@@ -226,7 +228,7 @@ export function rowResult(
         const touched =
           existenceTouched !== undefined &&
           (!after.isState || !isNothing(meet(x.valid, existenceTouched)));
-        if (!(changed || fromRestated || touched || creatorChanged)) return;
+        if (!(changed || fromRestated || touched || creatorChanged)) continue;
         const carried = x.by !== undefined ? [x.by] : [];
         stretches.push({
           field: f,
@@ -244,7 +246,7 @@ export function rowResult(
               }
             : { deps: [] }),
         });
-      });
+      }
     }
   }
   // State tables: a stretch that became a gap, or a gap that got a value, has no stretch of its
@@ -318,6 +320,10 @@ export function rowResult(
     recreated,
   };
 }
+
+/** `rowResultSteps` in one go. */
+export const rowResult = (...args: Parameters<typeof rowResultSteps>): RowResult =>
+  allAtOnce(rowResultSteps(...args));
 
 /** The whole time, for an event or timeless table's existence touched. */
 export const ALL_TIME: IntervalSet = canonical([WHOLE]);

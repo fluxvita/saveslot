@@ -4,11 +4,13 @@
 export { catalog as blockCatalog } from "@fluxvita/saveslot-artifact";
 export {
   byPrincipalKind,
+  countOthersAtWork,
   hasSlotIdShape,
   isJsonNumber,
   keepNumberText,
   type LinkedProviders,
   linkedProviders,
+  takingTurns,
 } from "@fluxvita/saveslot-kernel";
 export * from "./activity-waits.ts";
 export * from "./admission.ts";

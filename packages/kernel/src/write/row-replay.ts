@@ -22,9 +22,10 @@ import { referableIn } from "../apply/cut-off.ts";
 import { slotVersions } from "../apply/shapes.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { OpRecord } from "../judge/index.ts";
-import { type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
+import { type ReplayOthers, replaySteps } from "../judge/replay-deletion.ts";
 import { readPendingTargets } from "../pending/pending-targets.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { takingTurns } from "../store/turns.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
 import { everConfirmsOthers, rowEvents } from "./reads.ts";
@@ -137,16 +138,18 @@ export async function rowRecords(
     const others: ReplayOthers = everOthers
       ? await othersOf(tx, inputs.records, events, id)
       : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
-    const replay = replayDeletion(
-      { ...ctx.shape, referable },
-      inputs.records,
-      inputs.pendingBefore,
-      [],
-      inputs.latest,
-      new Set(),
-      inputs.keptEffective,
-      undefined,
-      others,
+    const replay = await takingTurns(
+      replaySteps(
+        { ...ctx.shape, referable },
+        inputs.records,
+        inputs.pendingBefore,
+        [],
+        inputs.latest,
+        new Set(),
+        inputs.keptEffective,
+        undefined,
+        others,
+      ),
     );
     return { records: replay.records, own, items: events };
   } catch (e) {
