@@ -361,6 +361,11 @@ export interface RecordedItem {
    * (`schema_const`, 09 §5.7), not a carried contribution.
    */
   readonly constSource?: { readonly sv: number; readonly field: FieldId };
+  /**
+   * The event in whose version `content` is, where that is not the record's own: a deletion's or a
+   * cancellation's that gave it since (09 §5.9 `restated/<k>`), or the switch a replay took it through.
+   */
+  readonly contentAt?: Seq;
 }
 
 interface RecordBase {
@@ -370,6 +375,12 @@ interface RecordBase {
   readonly ruleset: number;
   /** The policy version it was judged under, when known (see `JudgeInputBase.policy`). */
   readonly policy?: number;
+  /**
+   * Written before a switch that rebuilt the table (`SwitchRecord.across`): its items with the
+   * content as written, `items` having it as the current version does. A deletion's replay judges
+   * it on these (03-deletion «Replay rules»).
+   */
+  readonly asWritten?: readonly RecordedItem[];
 }
 
 export interface WriteRecord extends RecordBase, SeenVersion {
@@ -496,6 +507,27 @@ export type OpRecord =
 export interface SwitchRecord extends RecordBase {
   readonly kind: "schema_switch";
   readonly items: readonly RecordedItem[];
+  /** A switch that rebuilt the table, for a deletion's replay: what comes before it is in `from`. */
+  readonly across?: Crossing;
+  /** The candidates and the awaiting writes it superseded on the row (09 §6.6 `schema_switched`). */
+  readonly decided?: readonly DecidedItem[];
+  readonly closedAwaiting?: readonly DecidedItem[];
+}
+
+/** A switch that rebuilt a table, as a replay goes through it. */
+export interface Crossing {
+  readonly from: TableShape;
+  readonly to: TableShape;
+  /** Content of `target` in the version switched to; that of a field it removed, as it was. */
+  readonly convert: (target: Target, content: ItemContent) => ItemContent;
+  /** The fields removed or changed incompatibly: an open item on one is superseded. */
+  readonly closes: ReadonlySet<FieldId>;
+}
+
+/** A switch a row's replay goes through, and its event. */
+export interface RowCrossing extends Crossing {
+  readonly op: OpNumber;
+  readonly event: Seq;
 }
 
 // ---------------------------------------------------------------------------------------------

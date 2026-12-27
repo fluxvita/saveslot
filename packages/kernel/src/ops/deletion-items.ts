@@ -11,12 +11,13 @@
 import {
   canonicalize,
   type FieldId,
+  type FieldValue,
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { candidateSources } from "../judge/ends.ts";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
-import type { ItemRef, OpRecord, Target, Unit } from "../judge/index.ts";
+import type { ItemRef, OpRecord, RowCrossing, Target, Unit } from "../judge/index.ts";
 import { uniqueRefs } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { type RowState, refOf } from "../judge/state.ts";
@@ -121,6 +122,8 @@ export function itemsFromLog(
    * says; its operation is their version, as apply records it.
    */
   deletionEvents: readonly StoredEvent[] = [],
+  /** The switches the row crosses: a candidate given before one has its values in that version. */
+  crossings: readonly RowCrossing[] = [],
 ): {
   readonly given: ItemsGiven;
   readonly items: ReadonlyMap<string, LogItem>;
@@ -147,6 +150,9 @@ export function itemsFromLog(
   /** Awaiting items a deletion opened where a conflict was cleared (09 §5.8 `item.created`). */
   const clearedConflict = new Set<string>();
   const cancellations = deletionEvents.filter((e) => e.header.type === "deletion.cancelled");
+  const asWritten = new Set(
+    cancellations.filter((e) => e.header.v === 1).map((e) => e.header.op ?? e.header.seq),
+  );
   for (const e of [...events, ...cancellations].sort((a, b) => a.header.seq - b.header.seq)) {
     if (e.header.type === "deletion.cancelled") {
       const op = e.header.op ?? e.header.seq;
@@ -188,7 +194,11 @@ export function itemsFromLog(
       const m = /^candidates\/(\d+)$/.exec(p);
       if (m !== null) {
         const k = Number(m[1]);
-        const block = b as Record<string, unknown>;
+        // As a release that did not convert gave it (`givenIn`), a candidate is as its write has it.
+        const at = asWritten.has(op) ? (b as { event: Seq }).event : e.header.seq;
+        const block = crossings
+          .filter((c) => c.event > at)
+          .reduce(candidateThrough, b as Record<string, unknown>);
         // Another write's candidate under the same index (logs from before 0.5.0) starts anew.
         const same = x.candidates.get(k)?.["event"] === block["event"];
         const had = same ? x.candidateHad.get(k) : undefined;
@@ -351,6 +361,22 @@ const sameCandidate = (
 };
 
 const hadOf = (x: LogItem, k: number): ReadonlySet<Target> => x.candidateHad.get(k) ?? new Set();
+
+/** A candidate's block with its values as a switch converts them. */
+function candidateThrough(
+  block: Readonly<Record<string, unknown>>,
+  x: RowCrossing,
+): Record<string, unknown> {
+  const items = (block["items"] ?? []) as readonly { field?: FieldId; value?: FieldValue }[];
+  return {
+    ...block,
+    items: items.map((i) => {
+      if (i.field === undefined || i.value === undefined || i.value === null) return i;
+      const c = x.convert(i.field, { kind: "value", value: i.value });
+      return c.kind === "value" ? { ...i, value: c.value } : i;
+    }),
+  };
+}
 
 /**
  * A candidate's block re-given on the state after: its items there on `targets` (every one the

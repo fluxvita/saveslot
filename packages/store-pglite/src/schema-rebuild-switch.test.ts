@@ -1169,7 +1169,7 @@ describe("a switch rebuilding tables", () => {
       T,
     );
   it(
-    "a privacy deletion on a row written before a switch that rebuilt its table: refused, not worked out on old shapes",
+    "a privacy deletion on a row written before a switch that rebuilt its table: worked out through it",
     async () => {
       const r1 = await w({ table: "notes", intent: "insert", set: { a: "kept", b: "only-b" } });
       const said = `said ${n}`;
@@ -1190,12 +1190,8 @@ describe("a switch rebuilding tables", () => {
             )
           ).rows[0].source_id as string,
       );
-      const e = await previewDeletion(s.store, { sources: [source] }).catch((x: Any) => x);
-      expect({ code: e.code, reason: e.detail?.reason, kind: e.detail?.kind }).toEqual({
-        code: "internal",
-        reason: "not_implemented",
-        kind: "schema_switch",
-      });
+      const p: Any = await previewDeletion(s.store, { sources: [source] });
+      expect(p.preview.rows.map((x: Any) => x.target)).toEqual([{ table: "notes", row: id1 }]);
     },
     T,
   );

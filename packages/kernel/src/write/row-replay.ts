@@ -21,7 +21,7 @@
 import { referableIn } from "../apply/cut-off.ts";
 import { slotVersions } from "../apply/shapes.ts";
 import { JudgeError } from "../judge/errors.ts";
-import type { OpRecord } from "../judge/index.ts";
+import type { OpRecord, RowCrossing } from "../judge/index.ts";
 import { type ReplayOthers, replaySteps } from "../judge/replay-deletion.ts";
 import { readPendingTargets } from "../pending/pending-targets.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -30,6 +30,7 @@ import { othersOf, type PriorLog, priorDeletions, rowInputs } from "./deletion-r
 import { WriteError } from "./errors.ts";
 import { everConfirmsOthers, rowEvents } from "./reads.ts";
 import type { RowContext, StoredEvent } from "./record.ts";
+import { crossingsOf } from "./switched.ts";
 
 /** The row's records as the pending deletions' replay judged them. */
 export interface RowRecords {
@@ -43,14 +44,14 @@ export interface RowRecords {
 /** What a transaction reads once for all the rows it judges: the slot's deletions and versions. */
 interface TxCache {
   prior: Map<string, PriorLog>;
-  referable: Map<string, boolean>;
+  shapes: Map<string, { readonly referable: boolean; readonly crossings: readonly RowCrossing[] }>;
   others: Map<string, boolean>;
 }
 const perTx = new WeakMap<ReadTx, TxCache>();
 const cacheOf = (tx: ReadTx): TxCache => {
   let c = perTx.get(tx);
   if (c === undefined) {
-    c = { prior: new Map(), referable: new Map(), others: new Map() };
+    c = { prior: new Map(), shapes: new Map(), others: new Map() };
     perTx.set(tx, c);
   }
   return c;
@@ -70,6 +71,22 @@ async function slotOf(tx: ReadTx, events: readonly StoredEvent[]): Promise<strin
 let asWrittenForTests = false;
 export function judgeAsWrittenForTests(on: boolean): void {
   asWrittenForTests = on;
+}
+
+/** A replay's records as the row's own: without the switches, each content marked as in the last one's version. */
+function takenThrough(
+  records: readonly OpRecord[],
+  crossings: readonly RowCrossing[],
+): readonly OpRecord[] {
+  const last = crossings.at(-1);
+  if (last === undefined) return records;
+  return records
+    .filter((r) => r.kind !== "schema_switch")
+    .map((r) =>
+      "items" in r && r.event < last.event
+        ? ({ ...r, items: r.items.map((x) => ({ ...x, contentAt: last.event })) } as OpRecord)
+        : r,
+    );
 }
 
 const notImplemented = (e: unknown): boolean =>
@@ -115,20 +132,23 @@ export async function rowRecords(
       prior = await priorDeletions(tx, slot);
       cache.prior.set(slot, prior);
     }
-    const inputs = rowInputs(ctx, events, prior);
+    let shapes = cache.shapes.get(`${slot}\u0000${ctx.table}`);
+    if (shapes === undefined) {
+      const versions = await slotVersions(tx, slot);
+      const referable = referableIn(
+        versions.map((v) => v.compiled),
+        ctx.table,
+      );
+      shapes = { referable, crossings: crossingsOf(versions, ctx.table, referable) };
+      cache.shapes.set(`${slot}\u0000${ctx.table}`, shapes);
+    }
+    const { referable, crossings } = shapes;
+    const inputs = rowInputs({ ...ctx, crossings }, events, prior);
     if ("kind" in inputs) return plain();
     const deletionOps = new Set(prior.events.map((e) => e.header.seq as number));
     const own = events.filter((e) => !deletionOps.has((e.header.op ?? e.header.seq) as number));
     if (inputs.pendingBefore.size === 0 && inputs.keptEffective.size === 0) {
-      return { records: inputs.records, own, items: events };
-    }
-    let referable = cache.referable.get(`${slot}\u0000${ctx.table}`);
-    if (referable === undefined) {
-      referable = referableIn(
-        (await slotVersions(tx, slot)).map((v) => v.compiled),
-        ctx.table,
-      );
-      cache.referable.set(`${slot}\u0000${ctx.table}`, referable);
+      return { records: takenThrough(inputs.records, crossings), own, items: events };
     }
     let everOthers = cache.others.get(slot);
     if (everOthers === undefined) {
@@ -151,7 +171,7 @@ export async function rowRecords(
         others,
       ),
     );
-    return { records: replay.records, own, items: events };
+    return { records: takenThrough(replay.records, crossings), own, items: events };
   } catch (e) {
     if (notImplemented(e)) return plain();
     throw e;

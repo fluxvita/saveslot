@@ -27,6 +27,7 @@ import {
   within,
 } from "../time/index.ts";
 import type {
+  DecidedItem,
   ItemContent,
   ItemRef,
   ItemStatus,
@@ -1064,7 +1065,8 @@ export class RowState {
       if (
         (r.kind === "keep_effective" ||
           r.kind === "take_candidate" ||
-          r.kind === "take_previous") &&
+          r.kind === "take_previous" ||
+          r.kind === "schema_switch") &&
         r.decided !== undefined
       ) {
         return r.decided.some((d) => d.event === event && d.target === target);
@@ -1099,8 +1101,40 @@ export class RowState {
 
   resolvedAwaiting(event: Seq): boolean {
     return this.records.some(
-      (r) => (r.kind === "confirm" || r.kind === "reject") && r.target === event,
+      (r) =>
+        ((r.kind === "confirm" || r.kind === "reject") && r.target === event) ||
+        (r.kind === "schema_switch" && r.closedAwaiting?.some((x) => x.event === event) === true),
     );
+  }
+
+  /**
+   * The candidates and the awaiting items open on a unit with one of `fields`: what a switch that
+   * removes or incompatibly changes them supersedes (09 §6.6 `schema_switched`). An item on
+   * existence is on no field.
+   */
+  openOn(fields: ReadonlySet<FieldId>): {
+    readonly decided: readonly DecidedItem[];
+    readonly closedAwaiting: readonly DecidedItem[];
+  } {
+    if (fields.size === 0) return { decided: [], closedAwaiting: [] };
+    const on = (t: Target) =>
+      t !== "existence" && (this.unitOf.get(t) ?? [t]).some((f) => fields.has(f));
+    const decided = this.items.filter(
+      (x) =>
+        x.status === "candidate" &&
+        on(x.target) &&
+        x.onExistence !== true &&
+        !this.closedCandidate(x.event, x.target),
+    );
+    const waiting = this.items.filter(
+      (x) => x.status === "awaiting" && !this.resolvedAwaiting(x.event),
+    );
+    const closing = new Set(waiting.filter((x) => on(x.target)).map((x) => x.event));
+    const only = (x: Item): DecidedItem => ({ event: x.event, target: x.target });
+    return {
+      decided: decided.map(only),
+      closedAwaiting: waiting.filter((x) => closing.has(x.event)).map(only),
+    };
   }
 
   /** Where the items of a set lie, as one set. */

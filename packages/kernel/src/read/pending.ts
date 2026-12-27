@@ -1316,7 +1316,7 @@ async function schemaChangeOf(tx: ReadTx, item: ItemId, draft: ItemDraft, open: 
       derived_changed: [] as never[],
       ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
       // As it stands now: writes go on while it waits. A closed item says nothing of it.
-      ...(open ? await sourceDeletionLost(tx, earlier, compiled) : {}),
+      ...(open ? await sourceDeletionLost(tx, earlier, compiled, changes) : {}),
     },
     ...(m === "started" || m === "failed"
       ? {

@@ -6,7 +6,7 @@
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import { CONTRIBUTION } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { slotVersions } from "./shapes.ts";
+import { rebuildsOf, type SlotVersion, slotVersions } from "./shapes.ts";
 
 type Blocks = Readonly<Record<string, JsonValue>>;
 const RESULT_TARGET = /^results\/\d+\/target$/;
@@ -23,31 +23,68 @@ export async function deletionMetadata(tx: ReadTx, seq: Seq): Promise<Blocks> {
 
 /**
  * The `v` of a deletion or a cancellation of `slot` before it is applied. `events`: its blocks, and
- * for a cancellation those of the deletion it cancels.
+ * for a cancellation those of the deletion it cancels. `rebuilt`: higher only because a row touched
+ * was written before a switch that rebuilt its table (the second case).
  */
 export async function deletionVersion(
   tx: ReadTx,
   type: "deletion.confirmed" | "deletion.cancelled",
   slot: string,
   events: readonly Blocks[],
-): Promise<number> {
+): Promise<{ readonly v: number; readonly rebuilt: boolean }> {
   const tables = new Set<string>();
+  /** The rows and entities touched, by ID, each with its table. */
+  const rows = new Map<string, string>();
   const seqs = new Set<Seq>();
   for (const blocks of events) {
     for (const x of (blocks["positions"] ?? []) as unknown as readonly { seq: Seq; path: string }[])
       if (CONTRIBUTION.test(x.path)) seqs.add(x.seq);
     for (const [path, t] of Object.entries(blocks))
-      if (RESULT_TARGET.test(path)) tables.add((t as unknown as { table: string }).table);
+      if (RESULT_TARGET.test(path)) {
+        const x = t as unknown as { table: string; row?: string; entity?: string };
+        tables.add(x.table);
+        rows.set((x.row ?? x.entity) as string, x.table);
+      }
   }
   if (seqs.size > 0) {
-    const r = await tx.query<{ target_table: string }>(
-      `SELECT DISTINCT target_table FROM log_events WHERE type = 'write.base' AND seq = ANY($1)`,
+    const r = await tx.query<{ target_table: string; target_row: string }>(
+      `SELECT DISTINCT target_table, target_row FROM log_events WHERE type = 'write.base' AND seq = ANY($1)`,
       [[...seqs]] as never,
     );
-    for (const x of r.rows) tables.add(x.target_table);
+    for (const x of r.rows) {
+      tables.add(x.target_table);
+      rows.set(x.target_row, x.target_table);
+    }
   }
-  const current = (await slotVersions(tx, slot)).at(-1)?.compiled.tables ?? [];
+  const versions = await slotVersions(tx, slot);
+  const current = versions.at(-1)?.compiled.tables ?? [];
   const base = new Set<string>(current.filter((t) => t.kind === "base").map((t) => t.id));
-  const later = [...tables].some((t) => !base.has(t));
-  return type === "deletion.confirmed" ? (later ? 3 : 1) : later ? 2 : 1;
+  const dropped = [...tables].some((t) => !base.has(t));
+  const rebuilt = !dropped && (await writtenBeforeRebuild(tx, versions, tables, rows));
+  const higher = type === "deletion.confirmed" ? 3 : 2;
+  return { v: dropped || rebuilt ? higher : 1, rebuilt };
+}
+
+/**
+ * Whether one of `rows` has a `write.base` before the last switch that rebuilt its table: by the
+ * log, not the source table, which a deletion still pending may have emptied of all of them.
+ */
+async function writtenBeforeRebuild(
+  tx: ReadTx,
+  versions: readonly SlotVersion[],
+  tables: ReadonlySet<string>,
+  rows: ReadonlyMap<string, string>,
+): Promise<boolean> {
+  for (const table of tables) {
+    const last = rebuildsOf(versions, table).at(-1)?.at.switchedSeq;
+    const ids = [...rows].filter(([, t]) => t === table).map(([id]) => id);
+    if (last === undefined || ids.length === 0) continue;
+    const r = await tx.query(
+      `SELECT 1 FROM log_events WHERE type = 'write.base' AND target_table = $1
+         AND target_row = ANY($2) AND seq < $3 LIMIT 1`,
+      [table, ids, last] as never,
+    );
+    if (r.rows.length > 0) return true;
+  }
+  return false;
 }

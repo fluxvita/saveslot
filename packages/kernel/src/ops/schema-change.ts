@@ -220,7 +220,7 @@ async function receiptOf(
       rows_affected: 0,
       derived_changed: derivedChanged,
       ...(seconds !== undefined ? { estimated_seconds: seconds } : {}),
-      ...(item !== undefined ? await sourceDeletionLost(tx, before, compiled, op) : {}),
+      ...(item !== undefined ? await sourceDeletionLost(tx, before, compiled, changes, op) : {}),
     },
     ...(item !== undefined
       ? {

@@ -74,6 +74,7 @@ import type { RowContext, StoredEvent } from "../write/record.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { ResolveReceipt } from "../write/resolve.ts";
 import { recordsAsGiven } from "../write/row-as-given.ts";
+import { crossingsOf } from "../write/switched.ts";
 import type { OpsContext } from "./context.ts";
 import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
 import { refreshDerivedAround } from "./deletion-derived.ts";
@@ -254,7 +255,8 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     });
   }
   const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
-  const versions = (await slotVersions(tx, d.slot)).map((v) => v.compiled);
+  const slotShapes = await slotVersions(tx, d.slot);
+  const versions = slotShapes.map((v) => v.compiled);
   // As the deletion's plan: a slot that ever had `undo_revoke_others` at `user_confirms` judges
   // `other_writer` again in both replays (decision record undo-of-another-writer-by-policy.md §4).
   const everOthers = await everConfirmsOthers(tx, d.slot);
@@ -267,11 +269,12 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         reason: "inconsistent",
       });
     }
-    await refuseRowShapes(tx, d.slot, table, id);
+    await refuseRowShapes(tx, table, id);
     const shape = replayShape(table, versions);
     const isState = shape.kind === "state";
     const ctx: RowContext = {
       ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),
+      crossings: crossingsOf(slotShapes, table.id, shape.referable),
       table: table.id,
       target: isState ? { entity: id as never } : { row: id as never },
       shape,
@@ -687,7 +690,13 @@ async function rowCancellation(
         ),
       )
     ).state;
-    logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
+    logItems = itemsFromLog(
+      events,
+      before,
+      stateFromRecord(shape, records),
+      prior.events,
+      ctx.crossings,
+    );
     result = await takingTurns(
       cancellationSteps(
         shape,
@@ -802,7 +811,7 @@ export async function appendCancellation(
       keptEffective: [],
     }),
   };
-  const v = await deletionVersion(tx, "deletion.cancelled", plan.slot, [
+  const { v } = await deletionVersion(tx, "deletion.cancelled", plan.slot, [
     await deletionMetadata(tx, plan.deletion.confirmed),
     blocks,
   ]);

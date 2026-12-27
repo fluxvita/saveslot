@@ -8,6 +8,7 @@ import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-
 import { evaluateLog, type LogEntry, type Op, timeline } from "@fluxvita/saveslot-reference";
 import { EVENT as EVENT_SCHEMA, STATE as STATE_SCHEMA } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
+import { acrossSwitches } from "./across.ts";
 import { JudgeError } from "./errors.ts";
 import { itemsByRecords } from "./fates.ts";
 import { overlay } from "./given.fixture.ts";
@@ -2133,5 +2134,33 @@ describe("a stretch rests on the write its giver's own end came from, of another
       valid: [{ from: "2026-02-13", to: null }],
     });
     same(one.replay.state, [...all, { kind: "cancel", op: 200, id: "pi_30" }]);
+  });
+});
+
+describe("through a schema switch", () => {
+  it("each operation after it is recorded once", () => {
+    const { records } = run([
+      write(10, { f2: "a" }),
+      write(20, { f2: "b" }),
+      write(30, { f3: "x" }),
+      write(40, { f2: "c" }),
+    ]);
+    const shape = { ...STATE, referable: false };
+    const crossing = {
+      op: 25,
+      event: 25 as never,
+      from: shape,
+      to: shape,
+      convert: (_: unknown, c: never) => c,
+      closes: new Set<FieldId>(),
+    };
+    const through = acrossSwitches([crossing as never], records);
+    const { state, records: again } = replayDeletion(
+      shape,
+      through,
+      new Set([contributionKey(11, "f2")]),
+    );
+    expect(again.map((r) => r.op)).toEqual([20, 25, 30, 40]);
+    expect(state.items.map((x) => `${x.event}/${x.target}`)).toEqual(["21/f2", "31/f3", "41/f2"]);
   });
 });

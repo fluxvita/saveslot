@@ -7,9 +7,9 @@
 // The shape is a row whose only cells are a schema switch's (they give no version) and a deletion
 // that changed it. In this version no operation reaches it: a schema switch's cells come only from
 // a constant `backfill`, and a deletion's confirmation or cancellation is refused on a row holding
-// a schema constant and on a row written before a switch that rebuilt its table (the deletion
-// plan's `refuseRowShapes`). So the shape is made here in the materialized state directly: the
-// row's cells marked as the switch's, a deletion version added. Fictional data.
+// a schema constant (the deletion plan's `refuseRowShapes`). So the shape is made here in the
+// materialized state directly: the row's cells marked as the switch's, a deletion version added.
+// Fictional data.
 
 import {
   createOpsContext,

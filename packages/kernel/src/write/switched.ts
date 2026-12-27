@@ -5,22 +5,37 @@
 // before a switch is converted through every switch since. An item of a field dropped since stays
 // as it is: it still decides whether the row exists, and gives no value.
 
-import type { FieldId, FieldValue, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompiledBaseTable,
+  FieldId,
+  FieldValue,
+  OpNumber,
+  Seq,
+} from "@fluxvita/saveslot-contract-core";
 import type { TableMap } from "../apply/convert.ts";
 import { constsOf } from "../apply/row-items.ts";
 import type { SettleContent } from "../apply/settle.ts";
 import {
   contentThrough,
   mapsBetween,
+  rebuildsOf,
   type SlotVersion,
   slotVersions,
   versionAt,
 } from "../apply/shapes.ts";
 import { storedValid } from "../apply/write-base.ts";
-import type { ItemContent, OpRecord, RecordedItem, SwitchRecord } from "../judge/index.ts";
+import type {
+  ItemContent,
+  OpRecord,
+  RecordedItem,
+  RowCrossing,
+  SwitchRecord,
+  TableShape,
+} from "../judge/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { WriteError } from "./errors.ts";
+import { tableShape } from "./plan.ts";
 
 /**
  * What one transaction has read for this file, so that a write judging several rows of a slot that
@@ -106,10 +121,10 @@ export async function recordsInShape(
   const now = (v.versions.at(-1) as SlotVersion).sv;
   const shaped = records.map((r): OpRecord => {
     if (!("items" in r)) return r;
-    const sv = versionAt(v.versions, r.event);
-    if (sv === now) return r;
-    const maps = mapsBetween(v.versions, table, sv, now);
-    const items = r.items.map((x): RecordedItem => {
+    const items = r.items.map(({ contentAt, ...x }): RecordedItem => {
+      const sv = versionAt(v.versions, contentAt ?? r.event);
+      if (sv === now) return x;
+      const maps = mapsBetween(v.versions, table, sv, now);
       const c = convertedOrInconsistent(
         maps,
         x.target,
@@ -266,4 +281,45 @@ export async function heldInShape(
     );
     return c !== null && c.kind === "value" ? c.value : value;
   };
+}
+
+/**
+ * The switches that rebuilt `table` otherwise than by adding optional fields, in order, as a
+ * deletion's replay of a row goes through them (03-deletion «Replay rules»). `referable`: of the
+ * table by every version (`replayShape`), the same on either side.
+ */
+export function crossingsOf(
+  versions: readonly SlotVersion[],
+  table: string,
+  referable: boolean | undefined,
+): RowCrossing[] {
+  const shape = (v: SlotVersion): TableShape => ({
+    ...tableShape(v.compiled.tables.find((t) => t.id === table) as CompiledBaseTable),
+    ...(referable !== undefined ? { referable } : {}),
+  });
+  return rebuildsOf(versions, table).map(({ at, from }) => {
+    const maps = mapsBetween(versions, table, from.sv, at.sv);
+    return {
+      op: at.switchedSeq as OpNumber,
+      event: at.switchedSeq,
+      from: shape(from),
+      to: shape(at),
+      convert: (target, content) =>
+        (convertedOrInconsistent(
+          maps,
+          target,
+          content as SettleContent,
+          `an item of ${target} before switch ${at.switchedSeq}`,
+        ) as ItemContent | null) ?? content,
+      closes: new Set(
+        at.changes.flatMap((c) =>
+          c.compatible_with_old_writes === false &&
+          c.target["table"] === table &&
+          typeof c.target["field"] === "string"
+            ? [c.target["field"] as FieldId]
+            : [],
+        ),
+      ),
+    };
+  });
 }

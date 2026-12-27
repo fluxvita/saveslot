@@ -205,9 +205,11 @@ export function* rowResultSteps(
           ...(vb.created !== undefined ? [{ event: vb.created, created: false }] : []),
           ...(va.created !== undefined ? [{ event: va.created, created: true }] : []),
         ];
-  const fields = [
-    ...new Set([...Object.keys(vb.fields), ...Object.keys(va.fields)]),
-  ].sort() as FieldId[];
+  // Not one a schema switch removed: its items count for existence only, and give no value.
+  const gone = new Set<string>([...before.goneFields(), ...after.goneFields()]);
+  const fields = [...new Set([...Object.keys(vb.fields), ...Object.keys(va.fields)])]
+    .filter((f) => !gone.has(f))
+    .sort() as FieldId[];
   const stretches: Stretch[] = [];
   if (va.exists) {
     for (const f of fields) {

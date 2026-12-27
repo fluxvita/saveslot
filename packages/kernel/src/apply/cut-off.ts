@@ -2,13 +2,13 @@
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
-import { addsOptionalFieldsOnly } from "./convert.ts";
+import { addsOptionalFieldsOnly, tableMapOf, tightenedOf } from "./convert.ts";
 import { slotVersions } from "./shapes.ts";
 
 /**
  * The base tables a switch from `before` to `after` gives a new physical table otherwise than by
- * adding optional fields: a row written there before can no longer be deleted by its source, nor
- * such a deletion be cancelled (07-scope-v1 «7. Deletion»). Whether they were ever written is not
+ * adding optional fields: a deletion of a row written there before is replayed through the switch
+ * (03-deletion «Replay rules»). Whether they were ever written is not
  * looked at. A table dropped is not one (03-deletion «Rows of a table dropped since»).
  */
 export function tablesRebuilt(before: CompiledSchema, after: CompiledSchema): string[] {
@@ -21,7 +21,24 @@ export function tablesRebuilt(before: CompiledSchema, after: CompiledSchema): st
   });
 }
 
-/** Those, and the base tables it drops: a deletion in its grace period holds such a switch up. */
+/**
+ * The base tables a switch from `before` to `after` gives a constant `backfill` for: on a row it
+ * fills one into, what was written before can no longer be deleted by its source (07-scope-v1
+ * «7. Deletion»). `changes`: the switch's. Whether they were ever written is not looked at.
+ */
+export function tablesFilled(
+  before: CompiledSchema,
+  after: CompiledSchema,
+  changes: Parameters<typeof tightenedOf>[0],
+): string[] {
+  return tablesRebuilt(before, after).filter((id) => {
+    const of = (c: CompiledSchema) => c.tables.find((t) => t.id === id) as CompiledBaseTable;
+    const m = tableMapOf(of(before), of(after), tightenedOf(changes, id));
+    return m.tightened.length > 0 || m.added.some((x) => x.backfill !== undefined);
+  });
+}
+
+/** The tables rebuilt, and the base tables it drops: a deletion in its grace period holds such a switch up. */
 export function tablesCutOff(before: CompiledSchema, after: CompiledSchema): string[] {
   const dropped = before.tables
     .filter(

@@ -1291,7 +1291,7 @@ export async function appendDeletion(
       superseded: items.flatMap((x) => x.superseded).sort(),
     }),
   };
-  const v = await deletionVersion(tx, "deletion.confirmed", plan.slot, [blocks]);
+  const { v } = await deletionVersion(tx, "deletion.confirmed", plan.slot, [blocks]);
   let seq: Seq | undefined;
   // The derived writes after the deletion and its items (09 §4.4), for every partition an
   // affected row falls in before or after (./deletion-derived.ts).

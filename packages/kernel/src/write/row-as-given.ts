@@ -17,7 +17,7 @@ import { executedTouching } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { canonical, type IntervalSet, unionOf } from "../time/index.ts";
-import { type PriorLog, priorDeletions } from "./deletion-row.ts";
+import { givenIn, type PriorLog, priorDeletions } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
 import {
   decodeDeletionRecords,
@@ -100,7 +100,7 @@ export function recordsAsGiven(
       (r.kind === "deletion" && r.positions.some((p) => rowSeqs.has(p.seq)));
     if (lists) touchedBy.push(r.event);
     if (r.kind === "deletion" && cancelled(r.id)) continue;
-    if (on.length > 0) given = overlay(given, on, new Set(), records);
+    if (on.length > 0) given = overlay(given, on, new Set(), records, (x) => givenIn(e, x));
   }
   let rejudged = false;
   let unknown: string | undefined;
@@ -154,6 +154,7 @@ export function recordsAsGiven(
           status: b.status,
           valid: b.valid,
           content: b.content,
+          ...(b.contentAt !== undefined ? { contentAt: b.contentAt } : {}),
           ...(b.carried !== undefined ? { carried: b.carried } : {}),
           deps: b.deps,
           ...(own?.onExistence === true && b.status === "candidate"
