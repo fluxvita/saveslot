@@ -1,16 +1,24 @@
 // The write that created a row or entity is not undone but revoked (03-data-model/04-write-and-read.md
 // «Undoing a write (undo)», «What write n is»), and a schema change since does not alter which write
 // that was: on each kind of table, after a required field was added with a constant, an optional
-// field was made required with one, and the only field the insertion gave was dropped.
+// field was made required with one, and the only field the insertion gave was dropped. Deleting the
+// insertion passes the creation on to the write that stays, whatever fields a switch filled.
 // Fictional values.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  confirmDeletion,
   createOpsContext,
   createTenant,
+  previewDeletion,
+  query,
   resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -187,6 +195,61 @@ describe.each(Object.keys(TIME) as Kind[])("a table of kind %s", (kind) => {
       // Accepted: in effect, or on the state table awaiting confirmation (it erases a change point).
       expect(back.ops[0].undo.of).toBe(seqOf(later.ver));
       await expect(undo(on, ver)).rejects.toMatchObject(REFUSED);
+    },
+    T,
+  );
+
+  it(
+    "the insertion deleted, one made after the constant: the row takes writes as before",
+    async () => {
+      const c = CHANGES["a required field added with a constant"] as (typeof CHANGES)[string];
+      await s.reset();
+      sv = 0;
+      await createTenant(s.store, ctx());
+      await schema(kind, c.from);
+      await schema(kind, c.to);
+      const { on, ver } = await insert(kind, { x: "one", y: "more", z: "own" });
+      const source = `words ${n}`;
+      const change = async (ver: string, set: Field) =>
+        (
+          await op({
+            ...on,
+            ver,
+            intent: kind === "state" ? "update" : "correct",
+            ...(kind === "state" ? { valid_from: "2026-01-04" } : {}),
+            set,
+          })
+        ).ops[0];
+      // Gives every field but `z`, the one with the constant.
+      await change(ver, {
+        x: "two",
+        ...(kind === "event" ? { on: "2026-02-04" } : {}),
+      });
+      const ids = await s.store.read((tx) =>
+        tx.query<{ source_id: string }>(
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+           WHERE c.path = 'text' AND c.body LIKE $1`,
+          [`%${source}%`],
+        ),
+      );
+      expect(ids.rows).toHaveLength(1);
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-undo-creation-"));
+      try {
+        const { binding } = await previewDeletion(s.store, {
+          sources: [ids.rows[0]?.source_id as string],
+        });
+        await confirmDeletion(s.store, openFileAnchorStore(join(dir, "anchor.json")), ctx(), {
+          binding,
+          handle: "dc_1",
+        } as never);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      const read = (await query(s.store, ctx(), { table: "plans" } as never)) as Any;
+      expect(read.rows).toHaveLength(1);
+      expect(read.rows[0].values.x).toBe("two");
+      const again = await change(read.rows[0].ver, { y: "again" });
+      expect([again.fields.y].flat()[0].result).toBe("applied");
     },
     T,
   );
