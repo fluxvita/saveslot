@@ -25,6 +25,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { removalBlocksAsBefore } from "./testing/earlier-removal-blocks.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -276,7 +277,7 @@ async function awaiting(old: boolean, note = false, from = "2026-09-15") {
         "E from mid october",
       )
     : b;
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   try {
     const d = await w(
       D,
@@ -457,7 +458,7 @@ for (const old of [false, true])
         ],
         "B from october",
       );
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       try {
         const d = await w(
           D,

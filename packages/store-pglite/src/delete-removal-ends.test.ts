@@ -27,6 +27,7 @@ import {
   writeBackRegistrarsOffForTests,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { removalBlocksAsBefore } from "./testing/earlier-removal-blocks.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -171,7 +172,7 @@ const fmt = (old: boolean) => (old ? "earlier-version blocks" : "this version's 
 // another field says nothing about where a title stretch ends. Deleting the revoke lists them.
 async function h1(old: boolean) {
   await base(["title", "notes"]);
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   const a = await w(
     A,
     {
@@ -256,7 +257,7 @@ for (const old of formats)
     `H2, ${fmt(old)}: a cut where the undone operation goes on underneath is C's`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -325,7 +326,7 @@ for (const old of formats)
     `H3, ${fmt(old)}: a later write that keeps a taken item out of the scope is its source`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -392,7 +393,7 @@ for (const old of formats)
     `H4b, ${fmt(old)}: the write-backs of the revert that registers a coverer are the scope's sources`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -465,7 +466,7 @@ for (const old of formats)
     `H5, ${fmt(old)}: a cover wholly inside the scope is not its source`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -533,7 +534,7 @@ for (const old of formats)
     `H6, ${fmt(old)}: a candidate starting on a cut is not its source`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -622,7 +623,7 @@ for (const old of formats)
     `H7b, ${fmt(old)}: an earlier write ending on a cut is not its source`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -706,7 +707,7 @@ for (const old of formats)
 const D = `ci_${"5".repeat(26)}`;
 async function refreshed() {
   await base(["title", "notes"]);
-  removalOwnDepsOnlyForTests(true);
+  removalBlocksAsBefore(true);
   const a = await w(
     A,
     {
@@ -852,7 +853,7 @@ for (const old of formats)
         `N6, ${fmt(old)}, ${order}: deleting the ${del === "src-t" ? "title" : "notes"} cut lists only that field's entries`,
         async () => {
           await base(["title", "notes"]);
-          removalOwnDepsOnlyForTests(old);
+          removalBlocksAsBefore(old);
           const a = await w(
             A,
             {
@@ -941,7 +942,7 @@ for (const old of formats)
     `K2, ${fmt(old)}: a write earlier than the taken item is no source of the scope`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -1026,7 +1027,7 @@ for (const old of formats)
     `K4, ${fmt(old)}: a cover outside a later entry's domain is no source of the scope`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       const a = await w(
         A,
         {
@@ -1180,7 +1181,7 @@ for (const old of formats)
       `H4, ${fmt(old)}, ${closed ? "closed" : "open"}: an undo's write-back names the write-backs that bound a covering revoke`,
       async () => {
         await base(["title", "notes"]);
-        removalOwnDepsOnlyForTests(old);
+        removalBlocksAsBefore(old);
         writeBackRegistrarsOffForTests(old);
         const a = await w(
           A,
@@ -1321,7 +1322,7 @@ const spansOf = async (ev: number) =>
 /** H4's history up to the undo of g; `extra` runs between. */
 async function h4(old: boolean, opts: { uug?: boolean; notesE?: boolean } = {}) {
   await base(["title", "notes"]);
-  removalOwnDepsOnlyForTests(old);
+  removalBlocksAsBefore(old);
   writeBackRegistrarsOffForTests(old);
   const a = await w(
     A,
@@ -1480,7 +1481,7 @@ for (const old of formats)
     `R6, ${fmt(old)}: a write-back stretch no registration meets is not listed`,
     async () => {
       await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
+      removalBlocksAsBefore(old);
       writeBackRegistrarsOffForTests(old);
       const a = await w(
         A,
@@ -1593,7 +1594,7 @@ it(
   "R7: a write-back an earlier version's pending deletion restated is cleared by a later deletion",
   async () => {
     await base(["title", "notes"]);
-    removalOwnDepsOnlyForTests(true);
+    removalBlocksAsBefore(true);
     writeBackRegistrarsOffForTests(true);
     const a = await w(
       A,
