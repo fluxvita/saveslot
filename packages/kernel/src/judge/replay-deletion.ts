@@ -62,9 +62,10 @@ import {
 import { removedByRecord, writersOf } from "./others.ts";
 import { type Repeated, repeatedWhenWritten } from "./repeated.ts";
 import { givenByRecords, type LatestGiven, renumber, restatements } from "./restate.ts";
-import { ALL_TIME, type Outcome, outcomeOf, type RowResult, rowResult } from "./results.ts";
+import { ALL_TIME, type Outcome, outcomeOf, type RowResult, rowResultSteps } from "./results.ts";
 import { judgeRevertOf } from "./revert.ts";
 import { type Item, RowState, refOf } from "./state.ts";
+import { allAtOnce, type Steps } from "./steps.ts";
 import { judgeTakeCandidate } from "./take.ts";
 import { judgeRevoke, judgeWrite, type ReplayOptions, type Shadow } from "./write.ts";
 
@@ -573,13 +574,13 @@ const refusedRevokes = (blocked: readonly Blocked[]) =>
  * `event`. Where another shape stops the replay before one, that one stands: the first refusal is
  * the earliest; after one, the revokes' refusal stands.
  */
-export function replayDeletion(
+export function* replaySteps(
   ...args: Parameters<typeof replayIn> extends [unknown, ...infer R] ? R : never
-): ReturnType<typeof replayIn> {
+): Steps<DeletionReplay> {
   const blocked: Blocked[] = [];
-  let out: ReturnType<typeof replayIn>;
+  let out: DeletionReplay;
   try {
-    out = replayIn(blocked, ...args);
+    out = yield* replayIn(blocked, ...args);
   } catch (e) {
     // Once a revoke is refused, whatever stops the replay after it gives way to that refusal, an
     // internal error included: the deletion is refused for it already, and its reason is known.
@@ -590,7 +591,18 @@ export function replayDeletion(
   return out;
 }
 
-function replayIn(
+/** `replaySteps` in one go. */
+export const replayDeletion = (...args: Parameters<typeof replaySteps>): DeletionReplay =>
+  allAtOnce(replaySteps(...args));
+
+/** What a deletion's replay gives. */
+export interface DeletionReplay {
+  readonly state: RowState;
+  readonly records: readonly OpRecord[];
+  readonly restated: readonly Restatement[];
+}
+
+function* replayIn(
   /** Filled with the awaiting revokes refused (`replayDeletion`). */
   blocked: Blocked[],
   table: TableShape,
@@ -610,11 +622,7 @@ function replayIn(
   cleared?: Parameters<typeof restatements>[5],
   /** For `other_writer` (`ReplayOthers`); without it, as before the policy key. */
   others?: ReplayOthers,
-): {
-  readonly state: RowState;
-  readonly records: readonly OpRecord[];
-  readonly restated: readonly Restatement[];
-} {
+): Steps<DeletionReplay> {
   let state = emptyState(table);
   const out: OpRecord[] = [];
   // Each record the replay produces, its items numbered against the blocks last given, into the
@@ -644,6 +652,7 @@ function replayIn(
   const resolutions = resolvedOf(records);
   const repeated = repeatedWhenWritten(records, deleted);
   for (const r of records) {
+    yield;
     if (
       r.kind !== "write" &&
       r.kind !== "revoke" &&
@@ -927,7 +936,7 @@ export type ExternalFor = (deleted: ReadonlySet<string>) => readonly ExternalCha
  * pending is in and how each item stands, from the log's item events (fates.ts); the item layer
  * comes back as `items`. `latest`: as for `replayDeletion`.
  */
-export function deletionResult(
+export function* deletionSteps(
   table: TableShape,
   records: readonly OpRecord[],
   deleted: ReadonlySet<string>,
@@ -948,18 +957,15 @@ export function deletionResult(
   cleared?: Parameters<typeof restatements>[5],
   /** For `other_writer` (`replayDeletion`). */
   others?: ReplayOthers,
-): {
-  readonly replay: ReturnType<typeof replayDeletion>;
-  readonly before: RowState;
-  readonly result: RowResult;
-  readonly outcome?: Outcome;
-  readonly items: ItemsResult;
-} {
+  /** The state before this deletion, where the caller has worked it out from the same. */
+  given?: RowState,
+): Steps<DeletionResult> {
   // The state before it: the records as written, unless a pending deletion or a cancellation's
   // keeping in effect makes it otherwise.
   const before =
-    pendingBefore.size > 0 || keptEffective.size > 0
-      ? replayDeletion(
+    given ??
+    (pendingBefore.size > 0 || keptEffective.size > 0
+      ? (yield* replaySteps(
           table,
           records,
           pendingBefore,
@@ -969,9 +975,9 @@ export function deletionResult(
           keptEffective,
           undefined,
           others,
-        ).state
-      : new RowState(table, records);
-  const replay = replayDeletion(
+        )).state
+      : new RowState(table, records));
+  const replay = yield* replaySteps(
     table,
     records,
     deleted,
@@ -983,7 +989,20 @@ export function deletionResult(
     others,
   );
   const changed = [...deleted].filter((k) => !pendingBefore.has(k));
-  return resultOf(table, records, before, replay, changed, items, latest);
+  return yield* resultOf(table, records, before, replay, changed, items, latest);
+}
+
+/** `deletionSteps` in one go. */
+export const deletionResult = (...args: Parameters<typeof deletionSteps>): DeletionResult =>
+  allAtOnce(deletionSteps(...args));
+
+/** What a deletion's event says of a row or entity, with its replay and the state before it. */
+export interface DeletionResult {
+  readonly replay: DeletionReplay;
+  readonly before: RowState;
+  readonly result: RowResult;
+  readonly outcome?: Outcome;
+  readonly items: ItemsResult;
 }
 
 /**
@@ -992,17 +1011,17 @@ export function deletionResult(
  * their existence items, with the existence items and write-backs that only register restated,
  * touch the row (09 §5.9 «Which to list»).
  */
-function resultOf(
+function* resultOf(
   table: TableShape,
   records: readonly OpRecord[],
   before: RowState,
-  replay: ReturnType<typeof replayDeletion>,
+  replay: DeletionReplay,
   changed: readonly string[],
   items: ItemsGiven,
   latest: LatestGiven,
   /** Items put back that no contribution put back gives and the event does not restate. */
   back: readonly ItemRef[] = [],
-) {
+): Steps<DeletionResult> {
   // The intervals of existence items deleted, put back or restated, and of write-backs that only
   // register restated, before (as last given) and after.
   const touched: IntervalSet[] = [];
@@ -1035,7 +1054,9 @@ function resultOf(
     : table.kind === "state"
       ? canonical(touched.flat())
       : ALL_TIME;
-  const result = rowResult(before, replay.state, replay.restated, existenceTouched);
+  yield;
+  const result = yield* rowResultSteps(before, replay.state, replay.restated, existenceTouched);
+  yield;
   return {
     replay,
     before,
@@ -1105,7 +1126,7 @@ export interface KeptEffective {
  * principal's stretches stays awaiting, and a no-op revoke the cancellation would put in effect
  * removing them is refused (`revoke_noop_other_writer`).
  */
-export function cancellationResult(
+export function* cancellationSteps(
   table: TableShape,
   records: readonly OpRecord[],
   others: ReadonlySet<string>,
@@ -1118,10 +1139,10 @@ export function cancellationResult(
   replayOthers?: ReplayOthers,
   /** The row as stored, where that is not the replay with the deletion: what the results change. */
   stored?: RowState,
-) {
+): Steps<CancellationResult> {
   const pendingBefore = new Set([...others, ...cancelled]);
   const kept0 = log.keptEffective;
-  const before = replayDeletion(
+  const before = (yield* replaySteps(
     table,
     records,
     pendingBefore,
@@ -1131,8 +1152,8 @@ export function cancellationResult(
     kept0,
     undefined,
     replayOthers,
-  ).state;
-  const without = replayDeletion(
+  )).state;
+  const without = yield* replaySteps(
     table,
     records,
     others,
@@ -1185,7 +1206,7 @@ export function cancellationResult(
   const replay =
     keptEffective.length === 0
       ? without
-      : replayDeletion(
+      : yield* replaySteps(
           table,
           records,
           others,
@@ -1215,10 +1236,20 @@ export function cancellationResult(
     )
     .map((x) => ({ event: x.event, target: x.target, k: x.k }));
   return {
-    ...resultOf(table, records, stored ?? before, replay, changed, items, latest, back),
+    ...(yield* resultOf(table, records, stored ?? before, replay, changed, items, latest, back)),
     keptEffective,
   };
 }
+
+/** What a cancellation's event says of a row or entity, as a deletion's, and what it keeps in effect. */
+export interface CancellationResult extends DeletionResult {
+  readonly keptEffective: readonly KeptEffective[];
+}
+
+/** `cancellationSteps` in one go. */
+export const cancellationResult = (
+  ...args: Parameters<typeof cancellationSteps>
+): CancellationResult => allAtOnce(cancellationSteps(...args));
 
 /** The version an operation saw: its own `seen`, or, without one, the state just before it. */
 function seenOfRecord(y: OpRecord): number {

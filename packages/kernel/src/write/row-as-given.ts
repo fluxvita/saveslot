@@ -104,13 +104,20 @@ export function recordsAsGiven(
   }
   let rejudged = false;
   let unknown: string | undefined;
+  // The targets given for each event, listed once: the row has as many as it has writes.
+  const givenFor = new Map<number, string[]>();
+  for (const et of given.keys()) {
+    const [ev, t] = et.split("/") as [string, string];
+    const of = givenFor.get(Number(ev));
+    if (of === undefined) givenFor.set(Number(ev), [t]);
+    else of.push(t);
+  }
   const out = records.map((r): OpRecord => {
     if (!("items" in r)) return r;
-    const targets = new Set<string>(r.items.map((x) => x.target));
-    for (const et of given.keys()) {
-      const [ev, t] = et.split("/") as [string, string];
-      if (Number(ev) === r.event) targets.add(t);
-    }
+    const targets = new Set<string>([
+      ...r.items.map((x) => x.target),
+      ...(givenFor.get(r.event) ?? []),
+    ]);
     const items: RecordedItem[] = [];
     for (const t of [...targets].sort()) {
       for (const b of given.get(`${r.event}/${t}`) ?? []) {

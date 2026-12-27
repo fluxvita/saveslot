@@ -43,7 +43,12 @@ import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { Restatement } from "../judge/index.ts";
 import { type RowState, stateFromRecord } from "../judge/index.ts";
-import { cancellationResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
+import {
+  type CancellationResult,
+  cancellationSteps,
+  type ReplayOthers,
+  replaySteps,
+} from "../judge/replay-deletion.ts";
 import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
@@ -54,6 +59,7 @@ import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
+import { takingTurns } from "../store/turns.ts";
 import { canonical } from "../time/index.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
@@ -207,7 +213,7 @@ interface CancelRow {
   readonly table: { readonly id: string; readonly name: string };
   readonly id: string;
   readonly isState: boolean;
-  readonly result: ReturnType<typeof cancellationResult>;
+  readonly result: CancellationResult;
   readonly items: CancellationItemsOut;
 }
 
@@ -652,40 +658,46 @@ async function rowCancellation(
     ? await othersOf(tx, records, events, id)
     : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
   let logItems: ReturnType<typeof itemsFromLog>;
-  let result: ReturnType<typeof cancellationResult>;
+  let result: CancellationResult;
   // Both replays inside: a replay's refusal (`JudgeError`, `not_implemented`) is the contract's.
   try {
-    const before = replayDeletion(
-      shape,
-      records,
-      withIt.pendingBefore,
-      [],
-      withIt.latest,
-      new Set(),
-      withIt.keptEffective,
-      undefined,
-      replayOthers,
+    const before = (
+      await takingTurns(
+        replaySteps(
+          shape,
+          records,
+          withIt.pendingBefore,
+          [],
+          withIt.latest,
+          new Set(),
+          withIt.keptEffective,
+          undefined,
+          replayOthers,
+        ),
+      )
     ).state;
     logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
-    result = cancellationResult(
-      shape,
-      records,
-      without.pendingBefore,
-      deleted,
-      logItems.given,
-      onlyCancelledGave(without.latest, cancelling.cancelledGave),
-      new Set([...cancelling.fromCancelled, ...cancelling.returning]),
-      () => [],
-      {
-        cancelledOp: d.confirmed,
-        // No operation on the row after its earliest deletion event (`rowInputs`): none while it
-        // was covered, whatever the bound.
-        coveredSince: d.confirmed,
-        keptEffective: without.keptEffective,
-        effectiveSince: () => 0,
-      },
-      replayOthers,
-      storedOtherwise(ctx, id, events, prior, before),
+    result = await takingTurns(
+      cancellationSteps(
+        shape,
+        records,
+        without.pendingBefore,
+        deleted,
+        logItems.given,
+        onlyCancelledGave(without.latest, cancelling.cancelledGave),
+        new Set([...cancelling.fromCancelled, ...cancelling.returning]),
+        () => [],
+        {
+          cancelledOp: d.confirmed,
+          // No operation on the row after its earliest deletion event (`rowInputs`): none while it
+          // was covered, whatever the bound.
+          coveredSince: d.confirmed,
+          keptEffective: without.keptEffective,
+          effectiveSince: () => 0,
+        },
+        replayOthers,
+        storedOtherwise(ctx, id, events, prior, before),
+      ),
     );
   } catch (e) {
     if (e instanceof JudgeError && e.reason === "not_implemented") {

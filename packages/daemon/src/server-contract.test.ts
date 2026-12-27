@@ -9,6 +9,7 @@
 // this file on PostgreSQL). Fictional names.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,6 +26,7 @@ import {
   type LocalAccounts,
   type ServerControlPlane,
   type TenantPoolOptions,
+  takingTurns,
   type UserId,
   writeUserSession,
 } from "@fluxvita/saveslot-service";
@@ -303,6 +305,64 @@ for (const shape of SHAPES) {
         });
         // Still there for its own tenant.
         expect(JSON.stringify(result(await http(b.session, "catalog", {})))).toContain(slotId);
+      },
+      T,
+    );
+
+    it(
+      "a long computation gives turns that last while another request is worked on, not for a long poll that waits",
+      async () => {
+        const u = await s.user();
+        result(await http(u.session, "schema_draft", { document: LEDGER }));
+        const COMPUTED = 300;
+        /** How long others had after `COMPUTED` ms of computing in one stretch. */
+        const given = async () => {
+          const t0 = performance.now();
+          let t1 = t0;
+          await takingTurns(
+            (function* () {
+              while (t1 - t0 < COMPUTED) t1 = performance.now();
+              yield;
+            })(),
+          );
+          return performance.now() - t1;
+        };
+        /** A request whose body has not all come: in progress until it is dropped. */
+        const unfinished = async () => {
+          const { host, port } = s.at();
+          const req = request({
+            host,
+            port,
+            method: "POST",
+            path: "/v1/query",
+            headers: {
+              authorization: `Bearer ${u.session}`,
+              "content-length": 10,
+              "content-type": "application/json",
+            },
+          });
+          req.on("error", () => {});
+          await new Promise<void>((sent) => req.write("{", () => sent()));
+          return req;
+        };
+        const end = result(await http(u.session, "activity", { after: "end" }))["next_position"];
+        const waiting = http(u.session, "activity", { after: end, wait_ms: 20_000 });
+        // The one computing, as the server counts it, and the long poll.
+        const own = await unfinished();
+        await expect.poll(() => s.waits.parked).toBe(1);
+        await expect.poll(given, { timeout: 5_000 }).toBeLessThan(COMPUTED / 2);
+        const other = await unfinished();
+        await expect.poll(given, { timeout: 5_000 }).toBeGreaterThanOrEqual(COMPUTED - 1);
+        other.destroy();
+        await expect.poll(given, { timeout: 5_000 }).toBeLessThan(COMPUTED / 2);
+        own.destroy();
+        result(
+          await http(u.session, "write", {
+            sv: 1,
+            ops: [{ intent: "insert", table: "expenses", set: { date: "2026-12-01", note: "x" } }],
+          }),
+        );
+        result(await waiting);
       },
       T,
     );

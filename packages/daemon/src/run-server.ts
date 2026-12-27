@@ -90,6 +90,7 @@ import {
   checkTableFormats,
   controlImportHolders,
   controlResidueLock,
+  countOthersAtWork,
   DCR_KEY_PURPOSE,
   DEFAULT_APP_ROLE,
   DEFAULT_DELETION_GRACE_S,
@@ -1534,6 +1535,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         resolve();
       });
     });
+    // A long computation of one request lets the others go on (02-architecture §7): how many there
+    // are besides it, the long polls waiting to be woken left out.
+    server.once(
+      "close",
+      countOthersAtWork(() => inFlight.size - activityWaits.parked - 1),
+    );
     // Started once the server listens: a start that fails leaves no timer behind.
     const sweep = setInterval(() => {
       o.testing?.onSweep?.();
