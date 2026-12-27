@@ -28,6 +28,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
@@ -214,6 +215,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "saveslot-delete-dropped-anchor-"));
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
+  await registerActors(s.store, [A, B]);
 }, T);
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
