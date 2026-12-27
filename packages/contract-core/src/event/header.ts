@@ -354,7 +354,8 @@ export const HEADER_RULES = {
  * at 2 (a type added after 0.3.x starts at its event format version, EVENT_FORMAT_VERSIONS);
  * `slot.policy_set`, `schema.compiled` and
  * `principal.revoked` also at 2, `schema.compiled` at 3, 4 and 5 too; `slot.policy_set` at 3
- * (`undo_revoke_others`) and 4 (`user_session_only`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`).
+ * (`undo_revoke_others`) and 4 (`user_session_only`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`);
+ * `write.head` at 2 (`origin`) and `source.recorded` at 2 (`page_action`).
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
   "tenant.genesis": [1],
@@ -374,8 +375,8 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "schema.migration_started": [1],
   "schema.switched": [1],
   "schema.migration_failed": [1],
-  "source.recorded": [1],
-  "write.head": [1],
+  "source.recorded": [1, 2],
+  "write.head": [1, 2],
   "write.base": [1],
   "write.derived": [1],
   "item.created": [1, 2],
@@ -455,6 +456,12 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
   // 4: what 0.6.0 adds: a table's or a field's display name, `label` (§5.5, §7).
   {
     "schema.compiled": [5],
+  },
+  // 5: what 0.7.0 reads: a write made on the page of an Artifact, its `origin` (§5.7) and its
+  // sources of kind `page_action` (§5.6).
+  {
+    "source.recorded": [2],
+    "write.head": [2],
   },
 ];
 

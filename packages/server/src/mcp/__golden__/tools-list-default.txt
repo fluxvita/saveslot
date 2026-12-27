@@ -410,9 +410,10 @@
             "agent_note",
             "tool_result",
             "file_ref",
-            "api_call"
+            "api_call",
+            "page_action"
           ],
-          "description": "Only this kind. `api_call`: a request kept as its own source."
+          "description": "Only this kind. `api_call`, `page_action`: a request kept as its own source."
         },
         "from": {
           "type": "string",

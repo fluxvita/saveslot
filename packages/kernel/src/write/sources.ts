@@ -52,7 +52,8 @@ export interface PlacedSegment {
  * gets no event (04-contract §3). `seqsFrom(first)` numbers them once the operation is known, the
  * new segments from `first` on. Refused: a source that is not there or not visible
  * (`not_found`, `source`); one of another visible slot (`invalid_argument`, `cross_slot`); one the
- * system recorded for a call without evidence (`api_call`, `invalid_argument`, `malformed`): it
+ * system recorded for a call without evidence or a write made on a page (`api_call`,
+ * `page_action`, `invalid_argument`, `malformed`): it
  * holds a request, not an original to support a value with; one in a pending deletion
  * (`invalid_argument`, `pending_deletion_source`).
  */
@@ -112,7 +113,7 @@ export async function placeEvidence(
         param: at,
       });
     }
-    if (row.kind === "api_call") {
+    if (row.kind === "api_call" || row.kind === "page_action") {
       throw new WriteError(
         "invalid_argument",
         "this source is the system's record of a call, not evidence to refer to",

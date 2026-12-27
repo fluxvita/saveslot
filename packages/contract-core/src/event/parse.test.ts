@@ -259,6 +259,7 @@ describe("parseEvent: valid events", () => {
         "ValidParam",
         "WriteBaseTarget",
         "WriteCtx",
+        "WriteOrigin",
         "WriteRequest",
       ].sort(),
     );
@@ -885,7 +886,8 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(parse(withHeader(scopeChanged, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
     // The types with a version 2 (principal.registered for a connection with saveslot.artifact;
     // principal.scope_changed from its start; principal.revoked for a
-    // restore's revocation; for the two deletion events, a whole slot's deletion form, §5.9): the
+    // restore's revocation; for the two deletion events, a whole slot's deletion form, §5.9; for `write.head` and
+    // `source.recorded`, a write made on a page, §5.6): the
     // table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
@@ -897,6 +899,8 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       "principal.revoked",
       "slot.policy_set",
       "schema.compiled",
+      "source.recorded",
+      "write.head",
       "item.created",
       "item.refreshed",
       "deletion.confirmed",

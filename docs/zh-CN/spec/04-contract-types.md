@@ -280,7 +280,7 @@ interface FileRefSegment {
 
 interface SourceRefSegment {
   kind: "source_ref";
-  id: SourceId;                    // 同一 slot 里已有的、调用方交来的源数据；api_call 类的与宽限期内待删除的不能引用
+  id: SourceId;                    // 同一 slot 里已有的、调用方交来的源数据；api_call、page_action 类的与宽限期内待删除的不能引用
 }
 ```
 
@@ -301,10 +301,10 @@ interface EvidenceOnOp {
 }
 ```
 
-源数据的种类比证据多一种 `api_call`（没带证据时的请求本身），少一种 `source_ref`（引用不产生新的源数据）。“纠错”不是种类，是由写入意图得出的标注：一条源数据被某次 `intent: correct` 的写入用作值来源时，读结果里带 `correction: true`。
+源数据的种类比证据多两种：`api_call`（没带证据时的请求本身）与 `page_action`（人在 Artifact 的页面上做的写入的请求）；少一种 `source_ref`（引用不产生新的源数据）。“纠错”不是种类，是由写入意图得出的标注：一条源数据被某次 `intent: correct` 的写入用作值来源时，读结果里带 `correction: true`。
 
 ```ts
-type SourceKind = "user_message" | "agent_note" | "tool_result" | "file_ref" | "api_call";
+type SourceKind = "user_message" | "agent_note" | "tool_result" | "file_ref" | "api_call" | "page_action";
 ```
 
 ---
@@ -411,7 +411,7 @@ interface RowDetail {
   recorded_at: Instant;
   fields: Record<FieldName, {
     field_id: string;
-    level?: SourceLevel;         // 仍在的值来源里字面命中的最高声明级别；一段都没命中时不给
+    level?: SourceLevel;         // 仍在的值来源里字面命中的与 page_action 的各段里最高的声明级别；两样都没有时不给
     literal: "hit" | "miss" | "na";   // 字面命中
     ref?: { values: Values };    // ref 字段：被引用行的摘要
   }>;

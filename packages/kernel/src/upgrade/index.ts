@@ -5,13 +5,19 @@ import { type SqlUpgradeStep, sqlStep, type UpgradeStep } from "../store/upgrade
 import { STEP_5_TO_6, step5To6 } from "./format-6.ts";
 import { STEP_6_TO_7 } from "./format-7.ts";
 import { STEP_7_TO_8 } from "./format-8.ts";
+import { STEP_8_TO_9 } from "./format-9.ts";
 import type { LogTablesFault } from "./log-tables.ts";
 
 export { physicalDefinitions } from "./format-6.ts";
 export type { LogProofClass, LogTablesFault } from "./log-tables.ts";
 
 /** The steps, one from each format from OLDEST_UPGRADABLE_FORMAT to the kernel's. */
-export const UPGRADE_STEPS: readonly UpgradeStep[] = [STEP_5_TO_6, STEP_6_TO_7, STEP_7_TO_8];
+export const UPGRADE_STEPS: readonly UpgradeStep[] = [
+  STEP_5_TO_6,
+  STEP_6_TO_7,
+  STEP_7_TO_8,
+  STEP_8_TO_9,
+];
 
 /**
  * A step a test gives a backend in place of the kernel's, as data (it crosses to the local mode's

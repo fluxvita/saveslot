@@ -146,6 +146,7 @@ export const SOURCE_KINDS = [
   "tool_result",
   "file_ref",
   "api_call",
+  "page_action",
 ] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 

@@ -80,11 +80,12 @@ export interface PositionIndex {
   /** Each `source.recorded` of the operations citing the sources, by operation. */
   readonly operationSources: ReadonlyMap<Seq, readonly Seq[]>;
   /**
-   * The evidence of an operation not tied to one op (`source.recorded` other than an `api_call`):
+   * The evidence of an operation not tied to one op (`source.recorded` other than an `api_call`
+   * or a `page_action`):
    * the request's evidence and the ops' inline evidence, which the log does not tell apart.
    */
   readonly requestEvidence: ReadonlyMap<Seq, readonly Seq[]>;
-  /** The `api_call` sources of a write's op (`target.op_index`), by `"<op>/<i>"`. */
+  /** The `api_call` or `page_action` sources of a write's op (`target.op_index`), by `"<op>/<i>"`. */
   readonly apiCalls: ReadonlyMap<string, readonly Seq[]>;
   /** The base writes of the operations citing the sources (with every other base write the caller read). */
   readonly bases: readonly BaseCitations[];
@@ -440,7 +441,8 @@ export async function readPositionIndex(
     )
   ).rows.map((r) => {
     const t = r.body === null ? undefined : (JSON.parse(r.body) as Obj);
-    const api = t?.["kind"] === "api_call";
+    // An op's own request, whole (`api_call`) or in its parts (`page_action`, at most two).
+    const api = t?.["kind"] === "api_call" || t?.["kind"] === "page_action";
     return { op: Number(r.op), seq: Number(r.seq), api, index: t?.["op_index"] };
   });
   const operationSources = group(recorded.map((r) => [r.op, r.seq] as const));

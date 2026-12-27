@@ -255,9 +255,10 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
     check(oneOf(SOURCE_KINDS, v["kind"]), at, "kind", issues);
     check(oneOf(SOURCE_LEVELS, v["level"]), at, "level", issues);
     if ("op_index" in v) {
-      check(v["kind"] === "api_call", at, "op_index only on api_call", issues);
+      const tied = v["kind"] === "api_call" || v["kind"] === "page_action";
+      check(tied, at, "op_index only on api_call or page_action", issues);
       check(int(v["op_index"]), at, "op_index", issues);
-    }
+    } else check(v["kind"] !== "page_action", at, "op_index required on page_action", issues);
   },
   SourceText(v, at, issues) {
     if (!keys(v, at, ["text"], [], issues)) return;
@@ -286,6 +287,11 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
     check(int(v["sv"]), at, "sv", issues);
     check(oneOf(SV_BASES, v["sv_basis"]), at, "sv_basis", issues);
     check(int(v["op_count"]) && (v["op_count"] as number) >= 1, at, "op_count", issues);
+  },
+  WriteOrigin(v, at, issues) {
+    if (!keys(v, at, ["artifact", "rev"], [], issues)) return;
+    check(id("artifact", v["artifact"]), at, "artifact", issues);
+    check(int(v["rev"]) && (v["rev"] as number) >= 1, at, "rev", issues);
   },
   OpTarget(v, at, issues) {
     const opt = ["row", "entity", "by_entity_key", "by_external_key", "key_from", "created", "ver"];
@@ -1192,6 +1198,45 @@ function existenceImpacts(blocks: Readonly<Record<string, Json>>): string[] {
     .map(([k]) => k);
 }
 
+/** The intents a write made on a page may have: an undo or a revoke of it is an `api_call`. */
+const PAGE_INTENTS = ["insert", "update", "correct"] as const;
+
+/**
+ * §5.6: the `request` of a `page_action`, one part of an op: what says which row it is on, and the
+ * fields of this part only. Nothing else, unlike an `api_call`'s: a key added later belongs to one
+ * of the two parts, and needs a new `v`.
+ */
+function pageRequest(v: Json, at: string, issues: Issues): void {
+  if (!isObject(v)) return; // Said by its shape.
+  if (!keys(v, at, ["intent", "table"], ["row", "entity", "ver", "set", "noop"], issues)) return;
+  check(oneOf(PAGE_INTENTS, v["intent"]), at, "intent", issues);
+  check(str(v["table"]) && v["table"] !== "", at, "table", issues);
+  if ("ver" in v) check(str(v["ver"]) && v["ver"] !== "", at, "ver", issues);
+  if ("row" in v) check(id("row", v["row"]), at, "row", issues);
+  if ("entity" in v) check(id("entity", v["entity"]), at, "entity", issues);
+  check(!("row" in v && "entity" in v), at, "not both row and entity", issues);
+  const set = v["set"];
+  const noop = v["noop"];
+  if ("set" in v) check(isObject(set), at, "set", issues);
+  if ("noop" in v)
+    check(
+      Array.isArray(noop) &&
+        noop.length > 0 &&
+        noop.every(str) &&
+        new Set(noop).size === noop.length &&
+        !(isObject(set) && noop.some((f) => Object.hasOwn(set, f as string))),
+      at,
+      "noop",
+      issues,
+    );
+  check(
+    (isObject(set) && Object.keys(set).length > 0) || "noop" in v,
+    at,
+    "no field in set or noop",
+    issues,
+  );
+}
+
 export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
   // §5.7: an emptied partition has no result, so neither a key nor a checksum; a partition with a
   // row has the checksum of its result.
@@ -1213,7 +1258,10 @@ export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
     const kind = isObject(t) ? t["kind"] : undefined;
     if (paths.has("text")) check(oneOf(TEXT_KINDS, kind), "text", "kind", issues);
     if (paths.has("file")) check(kind === "file_ref", "file", "kind", issues);
-    if (paths.has("request")) check(kind === "api_call", "request", "kind", issues);
+    if (paths.has("request"))
+      check(kind === "api_call" || kind === "page_action", "request", "kind", issues);
+    if (kind === "page_action" && "request" in blocks)
+      pageRequest(blocks["request"] as Json, "request", issues);
   },
   // §5.7: the ops of the request are 0 .. op_count − 1. A declaration's business time is there
   // exactly when its range is `row_time` or `given`; an op that clears has no declarations, and
