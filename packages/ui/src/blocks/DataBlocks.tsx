@@ -692,6 +692,8 @@ export function CalendarBlockView({
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (el === null || weekCount === 0) return;
+    /** Where this last put it. */
+    let put: number | undefined;
     const look = () => {
       const before = el.scrollLeft > 1;
       const after = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
@@ -699,7 +701,11 @@ export function CalendarBlockView({
     };
     const sync = () => {
       if (el.clientWidth > 0) setWrapWidth(Math.round(el.clientWidth));
-      el.scrollLeft = el.scrollWidth;
+      // To the latest week, until the reader scrolls: then it stays where they went.
+      if (put === undefined || Math.abs(el.scrollLeft - put) <= 1) {
+        el.scrollLeft = el.scrollWidth;
+        put = el.scrollLeft;
+      }
       look();
     };
     sync();

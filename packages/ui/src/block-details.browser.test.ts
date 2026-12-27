@@ -97,6 +97,10 @@ it(
     await expect.poll(sides).toEqual([true, false]);
     await scrollTo(0.3);
     await expect.poll(sides).toEqual([true, true]);
+    // Where the reader went stays when the width changes, as when a phone is turned.
+    await page.setViewportSize({ width: 360, height: 900 });
+    await page.waitForTimeout(300);
+    expect(await sides()).toEqual([true, true]);
     await scrollTo(0);
     await expect.poll(sides).toEqual([false, true]);
     await page.close();
