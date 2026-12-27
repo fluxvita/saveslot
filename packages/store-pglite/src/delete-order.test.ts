@@ -90,6 +90,8 @@ const verOf = async () => {
 let then = false;
 /** Of the cases of a write between the candidate and its take. */
 let covered = false;
+/** Of the case of a write within the candidate, saying its value with no evidence pointed at. */
+let within = false;
 async function history() {
   await s.reset();
   second = 0;
@@ -140,6 +142,48 @@ async function history() {
       valid_from: "2026-03-17",
       set: { amount: "6" },
     });
+    return;
+  }
+  if (within) {
+    const b = (await said("B", { ...over, ver: a.ver, valid_from: "2026-01-11" })).ops[0];
+    const c = (
+      await said("C", {
+        ...over,
+        ver: b.ver,
+        valid_from: "2026-09-08",
+        valid_to: "2026-10-23",
+        set: { amount: "1" },
+      })
+    ).ops[0];
+    await said("D", {
+      entity,
+      intent: "update",
+      ver: a.ver,
+      valid_from: "2026-01-05",
+      valid_to: "open",
+      set: { amount: "1" },
+      evidence_by_field: { amount: [0] },
+    });
+    // By someone who has not read the conflict: it stays open.
+    await said(
+      "E",
+      {
+        ...over,
+        ver: c.ver,
+        valid_from: "2026-09-01",
+        valid_to: "2026-10-30",
+        set: { amount: "5" },
+      },
+      "2",
+    );
+    const [open] = await rowsOf("SELECT id FROM pending_items WHERE state = 'open'");
+    const { item_ver } = (await pending(s.store, ctx(), { id: open.id })) as Any;
+    await resolve(s.store, ctx(), {
+      id: open.id,
+      item_ver,
+      decision: "take_candidate",
+      candidate: 0,
+    } as never);
     return;
   }
   if (covered) {
@@ -336,6 +380,43 @@ describe("a value taken where a write after it was said covers a part", () => {
         ).toHaveLength(1);
       for (const id of ids.values())
         await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
+      expect(await left(DAYS, ids.keys())).toEqual([]);
+      expect(await sound()).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("a value taken stops where a write left with no item in the replay did", () => {
+  // B over A; C says A's value again within B, with no evidence pointed at; D, on A's version, says
+  // it too: a candidate where B is, outside C. E over a part of both. D taken. With B gone C says
+  // what is there already and leaves no item, yet the take stops at the days C stated.
+  const DAYS = {
+    B: ["2026-01-11"],
+    C: ["2026-09-08", "2026-10-23"],
+    D: ["2026-01-05"],
+    E: ["2026-09-01", "2026-10-30"],
+  };
+  beforeAll(() => {
+    within = true;
+  });
+  afterAll(() => {
+    within = false;
+  });
+  it.each(["-B", "-B -C", "-C -B", "-B -C +B -B", "-B -C -E"])(
+    "%s, carried out: no day only the deleted words state is left",
+    async (steps) => {
+      const ids = await go(steps);
+      const pendingNow = await values();
+      if (steps === "-B")
+        expect(pendingNow).toEqual([
+          ["2026-01-01", "1"],
+          ["2026-09-08", "5"],
+          ["2026-10-23", "1"],
+        ]);
+      for (const id of ids.values())
+        await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
+      expect(await values()).toEqual(pendingNow);
       expect(await left(DAYS, ids.keys())).toEqual([]);
       expect(await sound()).toEqual([]);
     },

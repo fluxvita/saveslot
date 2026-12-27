@@ -323,12 +323,14 @@ function kOf(
       .filter((p) => p !== null && !bounds(x.valid, p))
       .flatMap((p) => {
         const at = p as NonNullable<typeof p>;
-        const by = repeated.statedAt(x.event, x.target, at);
-        const items = state.items.filter(
-          (y) =>
-            by.some((d) => d.event === y.event && d.target === y.target) && bounds(y.valid, at),
-        );
-        return items.length > 0 ? [{ at, by: items.map(refOf) }] : [];
+        const by = repeated.statedAt(x.event, x.target, at).flatMap((d) => {
+          const own = state.items.filter((y) => y.event === d.event && y.target === d.target);
+          const there = own.filter((y) => bounds(y.valid, at));
+          // With no item in the replay (it says what is there already), as the record names it: the
+          // day is still its own, and has to go with it.
+          return own.length === 0 ? [d] : (there.length > 0 ? there : own).map(refOf);
+        });
+        return by.length > 0 ? [{ at, by }] : [];
       });
     return { ...x, valid, ...(cuts.length > 0 ? { cuts } : {}) };
   };

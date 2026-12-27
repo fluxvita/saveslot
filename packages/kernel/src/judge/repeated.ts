@@ -16,7 +16,13 @@ import {
   meet,
   NOTHING,
 } from "../time/index.ts";
-import { contributionKey, type OpRecord, type RecordedItem, type Target } from "./model.ts";
+import {
+  contributionKey,
+  type ItemRef,
+  type OpRecord,
+  type RecordedItem,
+  type Target,
+} from "./model.ts";
 
 interface Written {
   readonly op: OpRecord;
@@ -43,11 +49,7 @@ export interface Repeated {
    * The contributions standing that state day `p` where a stretch of (event, target) was cut when
    * written, as its record names them: what a decision that stops there rests on (09 §3.5).
    */
-  statedAt(
-    event: number,
-    target: Target,
-    p: BizPoint,
-  ): readonly { readonly event: number; readonly target: Target }[];
+  statedAt(event: number, target: Target, p: BizPoint): readonly ItemRef[];
 }
 
 export function repeatedWhenWritten(
