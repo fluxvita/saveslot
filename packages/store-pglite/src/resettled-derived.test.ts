@@ -15,6 +15,8 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { slotVersions } from "../../kernel/src/apply/shapes.ts";
+import { wrongPartitions } from "../../kernel/src/ops/wrong-partitions.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -205,3 +207,69 @@ it(
 it("stops on an event that lists no row and is followed by no derived write", async () => {
   await expect(settle([])).rejects.toThrow("it settles nothing");
 });
+
+it(
+  "the check finds a value wrong, a row too many, a row missing, and nothing else",
+  async () => {
+    const wrong = () =>
+      s.store.read(async (tx) => {
+        const slot = (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as string;
+        const now = (await slotVersions(tx, slot)).at(-1);
+        return wrongPartitions(tx, now?.compiled as never);
+      });
+    const insert = (date: string, km?: number) =>
+      w({ intent: "insert", table: "runs", set: { date, ...(km === undefined ? {} : { km }) } });
+    await insert("2026-11-01", 5);
+    const gone = await insert("2026-11-02", 7);
+    await insert("2026-11-03", 9);
+    await insert("2026-11-04", 11);
+    // A day whose total is null: a stored row with nothing outside its key.
+    await insert("2026-11-05");
+    await w({
+      intent: "revoke",
+      table: "runs",
+      row: gone.ops[0].target.row,
+      ver: gone.ops[0].ver,
+    });
+    expect(await wrong()).toEqual([]);
+
+    const at = await partitions();
+    const id = (d: string) => at.get(d)?.target.partition as string;
+    const table = (
+      await sql("SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'd\\_t%'")
+    )[0].table_name;
+    const cols = (
+      await sql("SELECT column_name FROM information_schema.columns WHERE table_name = $1", [table])
+    ).map((c) => c.column_name as string);
+    await s.store.write(async (tx) => {
+      await tx.query(`UPDATE "${table}" SET f_f2 = 50 WHERE partition_id = $1`, [id("2026-11-01")]);
+      // The row of 11-03 becomes one of 11-02, the day that has none: one too many, one missing.
+      await tx.query(
+        `INSERT INTO "${table}" SELECT ${cols
+          .map((c) =>
+            c === "partition_id" ? "$2" : c === "f_f1" ? "'2026-11-02'::date" : `"${c}"`,
+          )
+          .join(", ")} FROM "${table}" WHERE partition_id = $1`,
+        [id("2026-11-03"), id("2026-11-02")],
+      );
+      await tx.query(`DELETE FROM "${table}" WHERE partition_id = $1`, [id("2026-11-03")]);
+    });
+    const found = (await wrong()).map((x) => [x.groupKey[0], x.kind, x.partition]);
+    expect(found.sort()).toEqual([
+      ["2026-11-01", "value", id("2026-11-01")],
+      ["2026-11-02", "extra", id("2026-11-02")],
+      ["2026-11-03", "missing", id("2026-11-03")],
+    ]);
+    // Settled again, nothing is left to find.
+    await settle(["2026-11-01", "2026-11-02", "2026-11-03"]);
+    expect(await wrong()).toEqual([]);
+    // A null stored where the rule gives a value is a value wrong, not a row missing.
+    await s.store.write(async (tx) => {
+      await tx.query(`UPDATE "${table}" SET f_f2 = NULL WHERE partition_id = $1`, [
+        id("2026-11-04"),
+      ]);
+    });
+    expect((await wrong()).map((x) => [x.groupKey[0], x.kind])).toEqual([["2026-11-04", "value"]]);
+  },
+  T,
+);
