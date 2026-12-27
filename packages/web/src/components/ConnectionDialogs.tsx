@@ -164,6 +164,7 @@ function WidenDialog({ client, connection: c, onDone, place, ...p }: DialogProps
       {...p}
       title={t.widen}
       confirm={t.submit}
+      note={t.notYet}
       ready={range !== undefined && (all || added.size > 0)}
       noAnswer={t.noAnswer}
       refusal={askRefusal(p.locale)}
@@ -207,7 +208,6 @@ function WidenDialog({ client, connection: c, onDone, place, ...p }: DialogProps
           </>
         )}
       </Fresh>
-      <p className="wv-ask-note">{t.notYet}</p>
     </ActionDialog>
   );
 }

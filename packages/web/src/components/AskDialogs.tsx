@@ -153,6 +153,7 @@ export function IssueDialog({ client, onDone, ...p }: AskDialogProps & { place: 
       {...p}
       title={t.issue}
       confirm={t.submit}
+      note={t.notYet}
       ready={name !== "" && scopes.has("saveslot.read") && ranged}
       noAnswer={t.noAnswer}
       refusal={askRefusal(p.locale)}
@@ -206,7 +207,6 @@ export function IssueDialog({ client, onDone, ...p }: AskDialogProps & { place: 
       )}
       {!ranged && <p className="wv-hint-text">{t.issueNoRange}</p>}
       <p className="wv-hint-text">{t.issueToken}</p>
-      <p className="wv-ask-note">{t.notYet}</p>
     </ActionDialog>
   );
 }
@@ -243,6 +243,7 @@ export function PolicyDialog({
       {...p}
       title={t.policyChange}
       confirm={t.submit}
+      note={t.notYet}
       ready={change !== undefined && Object.keys(change).length > 0}
       noAnswer={t.noAnswer}
       refusal={askRefusal(p.locale)}
@@ -322,7 +323,6 @@ export function PolicyDialog({
                 </ul>
               )}
             </div>
-            <p className="wv-ask-note">{t.notYet}</p>
           </>
         )}
       </Fresh>
@@ -362,6 +362,7 @@ export function ExportDialog({ client, onDone, ...p }: AskDialogProps & { place:
       {...p}
       title={t.export}
       confirm={t.submit}
+      note={t.notYet}
       noAnswer={t.noAnswer}
       refusal={askRefusal(p.locale)}
       run={async () => {
@@ -373,7 +374,6 @@ export function ExportDialog({ client, onDone, ...p }: AskDialogProps & { place:
       <p className="wv-hint-text">
         <Words text={t.exportWhere} />
       </p>
-      <p className="wv-ask-note">{t.notYet}</p>
     </ActionDialog>
   );
 }

@@ -17,6 +17,7 @@ export function ActionDialog({
   run,
   refusal,
   noAnswer,
+  note,
   locale,
   onClose,
   onUnauthorized,
@@ -35,6 +36,8 @@ export function ActionDialog({
   readonly refusal?: ((e: WebError) => string | undefined) | undefined;
   /** The words for no answer, when it may have been received all the same. */
   readonly noAnswer?: string;
+  /** What has to be read before the button is pressed: above it, and never scrolled away. */
+  readonly note?: string;
   readonly locale: ViewerLocale;
   readonly onClose: () => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
@@ -84,6 +87,7 @@ export function ActionDialog({
             </div>
           )}
         </div>
+        {note !== undefined && <p className="wv-ask-note">{note}</p>}
         <div className="wv-drawer-foot">
           <button type="button" className="wv-btn" disabled={sending} onClick={close}>
             {s.cancel}

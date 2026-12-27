@@ -410,6 +410,7 @@ it.for([
     await button(page, name).click();
     const last = dialogOf(page).getByText(t.notYet);
     await last.waitFor();
+    if (path !== "/connections") await dialogOf(page).getByText(t.policyNoChange).waitFor();
     if (path === "/connections") {
       await dialogOf(page).getByLabel(t.issueSome).check();
       await dialogOf(page).getByLabel("scratch").waitFor();
@@ -421,15 +422,12 @@ it.for([
         return Number(scrollHeight) > Number(clientHeight);
       }),
     ).toBe(true);
-    for (const words of [s.cancel, t.submit]) {
-      const box = await send(page, words).boundingBox();
+    // What says that nothing is done yet is there too, without scrolling.
+    for (const x of [last, send(page, s.cancel), send(page, t.submit)]) {
+      const box = await x.boundingBox();
       expect(box).not.toBeNull();
       expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(667);
     }
-    await last.scrollIntoViewIfNeeded();
-    const foot = await dialogOf(page).locator(".wv-drawer-foot").boundingBox();
-    const box = await last.boundingBox();
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(foot?.y ?? 0);
     await page.context().close();
   },
 );
