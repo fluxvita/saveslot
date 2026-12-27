@@ -3,6 +3,7 @@
 // their own.
 
 import type {
+  Asker,
   Confirmations,
   ControlPendingOperations,
   CursorKeys,
@@ -26,8 +27,10 @@ export interface ConfirmPageContext extends ConsentContext {
   /** What the kinds read and execute run with the signed-in user's session. */
   readonly userCaller?: UserCallerOf;
   readonly cursors?: CursorKeys;
-  /** What web sessions asked for (`operation`); absent, there is no such page. */
+  /** What web and console sessions asked for (`operation`); absent, there is no such page. */
   readonly pending?: ControlPendingOperations;
+  /** Where a page of `operation` links back to, by the front end that asked; absent: no link. */
+  readonly returnTo?: { readonly [from in Asker["from"]]?: string };
   readonly windows?: { readonly requestKey: number; readonly idempotencyKey: number };
   /** Tests only: the kinds, in place of this version's. */
   readonly kinds?: ReadonlyMap<string, ConfirmationKindHandler>;

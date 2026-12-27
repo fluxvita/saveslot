@@ -1083,7 +1083,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 |---|---|
 | `invalid_argument` | 400 |
 | `unauthenticated` | 401，带 `WWW-Authenticate`（见下） |
-| `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`all_slots`）时不带 `scope` |
+| `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`cli_session`、`all_slots`）时不带 `scope` |
 | `reverification_required` | 403，不带 `WWW-Authenticate`；[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.4 |
 | `unknown_table` / `unknown_field`、`not_found` | 404 |
 | `derived_readonly`、`revoked`、`read_first`、`schema_incompatible`、`draft_outdated`、`confirmation_mismatch`、`partially_shown`、`item_closed`、`preview_outdated`、`referenced`、`artifact_outdated`、`action_refused` | 409 |
@@ -1263,7 +1263,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
   - 验证页：没有登录、或 `GET` 带 `prompt=login` 时经身份提供者登录，回到这一页（连同 `user_code`，去掉 `prompt`）；登录剩下的时间不到一个授权码的有效期（60 秒）时也一样，GET 与提交答复都这样，批准记下的是这次登录。页面明说这是在登录 SaveSlot 命令行、能完全访问用户的 SaveSlot，只有自己运行了 `saveslot login --device`、而且代码与终端上的一致时才批准；用户码一栏（带 `user_code` 打开时预填）、"登录"与"拒绝"两个按钮，以及右上角账户菜单里的"切换账户"（`decision=switch`，结束这次登录、保留 `user_code` 并带 `prompt=login` 重新登录，不计入错误码次数，见上「换一个账户」）。换一个账户时填的用户码随之进了页面地址，所以会留在浏览器历史、反向代理的访问日志，以及外部登录等平台回来时记下的返回地址里（至多 10 分钟）；它不进 Referer（去平台登录地址的跳转不带来源，页面只对同源发来源），也不带给平台的登录地址（那里只有 `state`、`prompt` 与 `login_hint`）。泄露的用户码仍要一个已登录的浏览器加一次性的表单令牌才能答复，只能批给持有它的人自己的账户，与发起时给出的带 `user_code` 的完整地址相同。用户码不分大小写，横线与空格不计。表单令牌与授权页的一样一次有效，绑在身份提供者的这次登录与这个验证页上：授权页的令牌在这里用不了，反之亦然。令牌失效时与授权页一样重新给一张表单（400），用户码一栏留空；点击之后不再提交、不填回也与授权页一样。页面不缓存、不能被嵌入。
   - 错误的用户码（形状不对、不认得、已过期、已答复过）在进程内计数：15 分钟内同一次登录满 5 次，或同一来源满 20 次（与登录失败的计数同一口径：IPv6 地址按它所在的 /64 计），或同一个 IPv6 /48 满 100 次（不分 /64），拒绝到这个窗口结束，报 429，正确的代码也不收。一次尝试在等待任何结果之前就记入计数，同时发来的尝试不能越过上限；代码正确时这一次不计。各张计数表都有条目上限：满了先清到期的，仍满就把新来的当作已到上限拒绝，不为腾地方删掉还在窗口里的计数。
 
-**本人确认页**（服务器模式；本机模式没有这一页，本机给的是命令）。凡是要由用户本人在浏览器里确认的操作都用这一套机制；被确认的东西分**种类**，这一版有两种：`operation` 是网页查看界面发起、要重新验证的操作（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §8）；`pending_item` 是只能由用户本人确认的事项（`user_session_only`，contract 第 6 节），事项详情与回执带它的地址（`confirm_url`，types「待处理事项」），由 Agent 交给用户。别的种类（例如公开）由定义它们的请求经下面的扩展点加进来。
+**本人确认页**（服务器模式；本机模式没有这一页，本机给的是命令）。凡是要由用户本人在浏览器里确认的操作都用这一套机制；被确认的东西分**种类**，这一版有两种：`operation` 是网页查看界面或工作台会话发起、要重新验证的操作（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §8）；`pending_item` 是只能由用户本人确认的事项（`user_session_only`，contract 第 6 节），事项详情与回执带它的地址（`confirm_url`，types「待处理事项」），由 Agent 交给用户。别的种类（例如公开）由定义它们的请求经下面的扩展点加进来。
 
 | 端点 | 做什么 |
 |---|---|

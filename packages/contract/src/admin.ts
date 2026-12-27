@@ -369,5 +369,7 @@ export interface ConfirmationStatus {
 /** One waiting to be confirmed, with what it would do: `params` as recorded, by its `kind`. */
 export interface WaitingConfirmation extends ConfirmationStatus {
   created_at: Instant;
+  /** The front end that asked: the web viewer, or the deployer's own with a console session. */
+  from: "viewer" | "console";
   params: Record<string, unknown>;
 }

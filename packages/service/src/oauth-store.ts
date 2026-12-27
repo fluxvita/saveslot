@@ -15,7 +15,13 @@ import type { Tx } from "@fluxvita/saveslot-kernel";
 import type { Scope } from "./auth.ts";
 import type { CredentialEntry, PrincipalId, TenantId, UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat, type UpgradeStep } from "./control-tables.ts";
-import { PENDING_KEPT_SECONDS, PENDING_TABLES } from "./pending-operations.ts";
+import { CONSOLE_CLIENT_ID } from "./oauth-client.ts";
+import {
+  type Asker,
+  PENDING_KEPT_SECONDS,
+  PENDING_TABLES,
+  voidConsolePending,
+} from "./pending-operations.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
 
@@ -567,7 +573,8 @@ export type EndedLogins =
  * What a sign-out voids, in the caller's transaction (02-architecture «Signing out»): of `user`'s, the
  * codes not yet redeemed, the device codes not yet taken and the viewer's one-time codes that came
  * from the logins `ended`, then the user session grants not voided that came from them, with their
- * credentials and refresh tokens, then the viewer's web sessions; how many grants were voided, how
+ * credentials and refresh tokens, then the viewer's web sessions, and with them what they and the
+ * deployer's front end asked for that still waits to be confirmed; how many grants were voided, how
  * many credentials and web sessions deleted. The codes go first: a code
  * taken while this runs has its grant committed by the time their deletion is through, and the
  * voiding after it finds that grant; the other way round, a grant made between the two would be
@@ -600,10 +607,16 @@ export async function voidLoginGrants(
        RETURNING id`,
     [...params, at],
   );
-  if (voided.rows.length === 0) {
-    // The web sessions after the grants, as the order «Signing out» gives, grants or not.
-    return { grants: 0, credentials: 0, webSessions: await deleteWebSessions(tx, user, ended) };
-  }
+  // The web sessions after the grants, and what waits to be confirmed after both, as the order
+  // «Signing out» gives, whether or not there was a grant to void: a console session's may have been
+  // cleared away, and what it asked for still waits.
+  const after = async (): Promise<number> => {
+    const webSessions = await deleteWebSessions(tx, user, ended);
+    if (!("login" in ended))
+      await voidConsolePending(tx, user, "sid" in ended ? ended.sid : undefined);
+    return webSessions;
+  };
+  if (voided.rows.length === 0) return { grants: 0, credentials: 0, webSessions: await after() };
   // Two statements for all of them, however many (a parameter is not an array here: the IDs go as
   // a JSON array). After the marking, so that a credential whose write it waited for is seen.
   const ids = JSON.stringify(voided.rows.map((r) => r.id));
@@ -614,7 +627,7 @@ export async function voidLoginGrants(
        SELECT count(*)::int AS n FROM gone`,
     [ids],
   );
-  const webSessions = await deleteWebSessions(tx, user, ended);
+  const webSessions = await after();
   return { grants: voided.rows.length, credentials: Number(gone.rows[0]?.n ?? 0), webSessions };
 }
 
@@ -699,6 +712,19 @@ export class OAuthStore {
 
   async grant(id: string): Promise<Grant | undefined> {
     return this.#grantWhere("id", id);
+  }
+
+  /**
+   * The console session a user session's credential of grant `id` is, as what it asks for is recorded
+   * (13-web-viewer/08-reverification); undefined for one signed in from the command line, `ended`
+   * once the grant is voided or gone.
+   */
+  async consoleSession(id: string): Promise<Asker | undefined | "ended"> {
+    const g = await this.grant(id);
+    if (g === undefined || g.voidedAt !== undefined) return "ended";
+    if (g.clientId !== CONSOLE_CLIENT_ID) return undefined;
+    if (g.loginSid === undefined) throw new Error("a console session's grant has no login_sid");
+    return { from: "console", grant: g.id, sid: g.loginSid };
   }
 
   /** The grant a code was redeemed for. */

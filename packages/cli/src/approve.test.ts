@@ -25,12 +25,13 @@ const AT = "2026-12-14T09:00:00.000Z";
 const slot = (n: number, name: string) => ({ id: `sl_${String(n).padStart(16, "0")}`, name });
 const CI = `ci_${"0".repeat(26)}`;
 const TOKEN = `slt_${"T".repeat(43)}`;
-const waiting = (id: string, kind: string, params: unknown) => ({
+const waiting = (id: string, kind: string, params: unknown, from?: string) => ({
   id,
   kind,
   status: "waiting",
   created_at: AT,
   expires_at: "2026-12-14T09:10:00.000Z",
+  ...(from !== undefined ? { from } : {}),
   params,
 });
 const LIST = [
@@ -40,12 +41,17 @@ const LIST = [
     scopes: ["saveslot.read", "saveslot.write"],
     slots: "all",
   }),
-  waiting(RANGE, "connections.update", {
-    id: CI,
-    name: "laptop",
-    from: [slot(1, "ledger")],
-    slots: [slot(1, "ledger"), slot(2, "health")],
-  }),
+  waiting(
+    RANGE,
+    "connections.update",
+    {
+      id: CI,
+      name: "laptop",
+      from: [slot(1, "ledger")],
+      slots: [slot(1, "ledger"), slot(2, "health")],
+    },
+    "viewer",
+  ),
   waiting(POLICY, "policy.set", {
     slot: slot(1, "ledger"),
     set: { auto_apply: ["new_table"], undo_revoke_others: "apply" },
@@ -55,7 +61,7 @@ const LIST = [
       user_session_only: [],
     },
   }),
-  waiting(EXPORT, "export", { after_seq: 1, include_pending_deletion: true }),
+  waiting(EXPORT, "export", { after_seq: 1, include_pending_deletion: true }, "console"),
 ];
 const CONNECTION = { id: CI, name: "phone", scopes: ["saveslot.read"], created_at: AT };
 const LOG = `${JSON.stringify({
@@ -142,6 +148,22 @@ describe("saveslot approve", () => {
     for (const id of [ISSUE, RANGE, POLICY, EXPORT]) expect(r.out).toContain(id);
     expect(r.out).not.toContain("\u001b");
     expect(JSON.parse((await cli(["--json"])).out)).toEqual({ confirmations: LIST });
+    expect(posted).toEqual([]);
+  });
+
+  it("says which front end asked, in the list and when asked about; a server that does not say is the viewer's", async () => {
+    const line = (out: string, id: string) => out.split("\n").find((l) => l.includes(id));
+    const { out } = await cli([]);
+    for (const [id, from] of [
+      [ISSUE, TEXTS.approveFrom],
+      [RANGE, TEXTS.approveFrom],
+      [EXPORT, TEXTS.approveFromConsole],
+    ] as const) {
+      expect(line(out, id)).toContain(from);
+      // An export is shown once it has a file to go to.
+      const argv = id === EXPORT ? [id, "-o", join(root, "shown.jsonl")] : [id];
+      expect(line((await cli(argv)).err, id)).toContain(from);
+    }
     expect(posted).toEqual([]);
   });
 

@@ -1110,6 +1110,11 @@ export type RunOperation = {
    */
   readonly web?: true;
   /**
+   * The caller is another front end in a browser (a console session): as the web viewer's, it only
+   * narrows a connection's slot range by itself (13-web-viewer/08-reverification).
+   */
+  readonly narrowOnly?: true;
+  /**
    * What a surface gives an operation besides its parameters, which no caller can set: for
    * `artifact.create` and `artifact.update`, the Spec's text as the request's body held it, stored
    * as it is (01-spec-format §1); for `artifact.get`, the Artifact's parameters of its query string
@@ -1613,8 +1618,9 @@ async function operate(o: RunOperation): Promise<unknown> {
               { id: p.id as ConnectionId, slots: p.slots },
               {
                 onHighWaterError: highWaterNotAdvanced,
-                // The web viewer's session only narrows by itself (13-web-viewer/02-sessions §3).
-                ...(o.web === true ? { widerRefused: outsideWebSet } : {}),
+                // A front end in a browser only narrows by itself: the web viewer's session
+                // (13-web-viewer/02-sessions §3), and a console session.
+                ...(o.web === true || o.narrowOnly === true ? { widerRefused: outsideWebSet } : {}),
                 ...(recorded !== undefined ? { from: recordedIds(recorded.from) } : {}),
               },
             ),

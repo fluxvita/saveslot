@@ -15,6 +15,7 @@ import {
   voidLoginGrants,
 } from "./oauth-store.ts";
 import {
+  type Asker,
   ControlPendingOperations,
   claimOnPage,
   EXECUTING_SECONDS,
@@ -38,10 +39,11 @@ const USER = `u_${"7".repeat(26)}` as const;
 const OTHER = `u_${"8".repeat(26)}` as const;
 const FAR = "2099-01-01T00:00:00.000Z";
 
+const viewer = (session: string): Asker => ({ from: "viewer", session });
 const asked = (o: Partial<NewPending> = {}): NewPending => ({
   user: USER,
   tenant: TENANT,
-  session: "s1",
+  asker: viewer("s1"),
   kind: "connections.issue",
   params: { v: 1, name: "phone", scopes: ["saveslot.read"] },
   ...o,
@@ -209,7 +211,7 @@ describe.each([
   it("rejects one, or every one waiting", async () => {
     const [p, q, r] = [
       await b.ops.begin(asked()),
-      await b.ops.begin(asked({ session: "s2" })),
+      await b.ops.begin(asked({ asker: viewer("s2") })),
       await b.ops.begin(asked()),
     ];
     expect((await b.ops.reject(USER, p.id))?.status).toBe("rejected");
@@ -221,14 +223,14 @@ describe.each([
     const first = await b.ops.begin(asked());
     await b.pass(60);
     for (let i = 1; i < PENDING_LIMIT; i++)
-      await b.ops.begin(asked({ session: i % 2 === 0 ? "s1" : "s2" }));
+      await b.ops.begin(asked({ asker: viewer(i % 2 === 0 ? "s1" : "s2") }));
     const e = await b.ops.begin(asked()).catch((x: unknown) => x);
     expect(e).toEqual(refused("limit"));
     const after = (e as { retryAfter: number }).retryAfter;
     expect(after).toBeGreaterThan(PENDING_SECONDS - 60 - 30);
     expect(after).toBeLessThanOrEqual(PENDING_SECONDS - 60);
     // Another user's own are not counted, and one ended makes room.
-    await b.ops.begin(asked({ user: OTHER, session: "s3" }));
+    await b.ops.begin(asked({ user: OTHER, asker: viewer("s3") }));
     await b.ops.reject(USER, first.id);
     await b.ops.begin(asked());
   });
@@ -241,7 +243,7 @@ describe.each([
       refused("key_reuse"),
     );
     // The key is the session's: another's makes its own; no key, one each time.
-    expect((await b.ops.begin(asked({ key, session: "s2" }))).id).not.toBe(p.id);
+    expect((await b.ops.begin(asked({ key, asker: viewer("s2") }))).id).not.toBe(p.id);
     expect((await b.ops.begin(asked())).id).not.toBe((await b.ops.begin(asked())).id);
     // It has ended: the key makes another, whatever it is for.
     await b.ops.reject(USER, p.id);
@@ -267,7 +269,7 @@ describe.each([
     const mine = await b.ops.begin(asked());
     const running = await b.ops.begin(asked());
     await b.ops.claim(USER, running.id);
-    const others = await b.ops.begin(asked({ session: "s2" }));
+    const others = await b.ops.begin(asked({ asker: viewer("s2") }));
     await b.end("s1");
     expect((await b.ops.get(USER, mine.id))?.status).toBe("voided");
     expect((await b.ops.get(USER, running.id))?.status).toBe("executing");
@@ -328,7 +330,9 @@ describe("in the control database only", () => {
   });
 
   it("a session of another user records nothing; its expiry is not judged here, by another clock than wrote it", async () => {
-    await expect(b.ops.begin(asked({ session: "s3" }))).rejects.toEqual(refused("session_ended"));
+    await expect(b.ops.begin(asked({ asker: viewer("s3") }))).rejects.toEqual(
+      refused("session_ended"),
+    );
     // Authentication judges it on every request, by the service's clock (server-auth.ts).
     await db.write((tx) =>
       tx.query("UPDATE web_sessions SET expires_at = $1", ["2026-11-21T08:00:00.000Z"]),
@@ -340,7 +344,7 @@ describe("in the control database only", () => {
     ["by the platform's session", { sid: "p1" }, ["voided", "waiting"]],
     ["of every login", { all: true }, ["voided", "voided"]],
   ] as const)("a sign-out %s voids what it covers", async (_, ended, want) => {
-    const ids = [await b.ops.begin(asked()), await b.ops.begin(asked({ session: "s2" }))];
+    const ids = [await b.ops.begin(asked()), await b.ops.begin(asked({ asker: viewer("s2") }))];
     await db.write((tx) => voidLoginGrants(tx, USER, ended, new Date().toISOString()));
     const now = await Promise.all(ids.map((p) => b.ops.get(USER, p.id)));
     expect(now.map((p) => p?.status)).toEqual(want);
@@ -356,7 +360,7 @@ describe("in the control database only", () => {
         ),
       );
       const [made] = await Promise.allSettled([
-        b.ops.begin(asked({ session: `r${i}` })),
+        b.ops.begin(asked({ asker: viewer(`r${i}`) })),
         db.write((tx) => voidLoginGrants(tx, USER, { login: `r${i}` }, new Date().toISOString())),
       ]);
       if (made?.status === "rejected") expect(made.reason).toEqual(refused("session_ended"));
@@ -366,7 +370,7 @@ describe("in the control database only", () => {
 
   it("revoke-all voids every one waiting, with the web tables or without them", async () => {
     await b.ops.begin(asked());
-    await b.ops.begin(asked({ user: OTHER, session: "s3" }));
+    await b.ops.begin(asked({ user: OTHER, asker: viewer("s3") }));
     expect(await revokeAllWebSessions(db)).toEqual({ sessions: 3, codes: 0, pending: 2 });
     await db.write(async (tx) => {
       await tx.query("UPDATE pending_operations SET state = 'waiting', ended_at = NULL");
@@ -410,6 +414,108 @@ describe("in the control database only", () => {
     await b.pass(PENDING_SECONDS);
     await sweep();
     expect(await left()).toEqual([]);
+  });
+
+  describe("asked for by a console session", () => {
+    const GRANT = "og_1";
+    const console = (grant = GRANT, sid = "p1"): Asker => ({ from: "console", grant, sid });
+    const grant = (id: string, o: { user?: string; sid?: string } = {}) =>
+      db.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login_sid) VALUES ($1, 'session', $2, $3, 'saveslot-console', 'r', $4, $5)`,
+          [id, o.user ?? USER, TENANT, "2026-11-21T08:00:00.000Z", o.sid ?? "p1"],
+        ),
+      );
+    const signOut = (ended: Parameters<typeof voidLoginGrants>[2]) =>
+      db.write((tx) => voidLoginGrants(tx, USER, ended, new Date().toISOString()));
+    const statusOf = async (id: string) => (await b.ops.get(USER, id))?.status;
+    beforeEach(() => grant(GRANT));
+
+    it("is recorded with its grant and its platform session, and nothing of a web session", async () => {
+      const p = await b.ops.begin(asked({ asker: console() }));
+      expect(p.asker).toEqual(console());
+      expect((await b.ops.get(USER, p.id))?.asker).toEqual(console());
+    });
+
+    it("not for a grant voided, gone, of another user, or of another platform session", async () => {
+      await grant("og_other", { user: OTHER });
+      for (const asker of [console("og_none"), console("og_other"), console(GRANT, "p2")])
+        await expect(b.ops.begin(asked({ asker }))).rejects.toEqual(refused("session_ended"));
+      await oauth.voidGrant(GRANT, new Date().toISOString());
+      await expect(b.ops.begin(asked({ asker: console() }))).rejects.toEqual(
+        refused("session_ended"),
+      );
+    });
+
+    it("the key holds within the platform session, whichever console session sends it", async () => {
+      const key = { key: "k-1", fingerprint: "f-1" };
+      const p = await b.ops.begin(asked({ asker: console(), key }));
+      await grant("og_2");
+      expect((await b.ops.begin(asked({ asker: console("og_2"), key }))).id).toBe(p.id);
+      await grant("og_3", { sid: "p2" });
+      expect((await b.ops.begin(asked({ asker: console("og_3", "p2"), key }))).id).not.toBe(p.id);
+      expect((await b.ops.begin(asked({ key }))).id).not.toBe(p.id);
+    });
+
+    it("outlives the console session, and ends with the platform session, its grant cleared away or not", async () => {
+      await grant("og_2", { sid: "p2" });
+      const p = await b.ops.begin(asked({ asker: console() }));
+      const q = await b.ops.begin(asked({ asker: console("og_2", "p2") }));
+      await oauth.voidGrant(GRANT, new Date().toISOString());
+      expect(await statusOf(p.id)).toBe("waiting");
+      await db.write((tx) => tx.query("DELETE FROM oauth_grants WHERE id = $1", [GRANT]));
+      expect(await statusOf(p.id)).toBe("waiting");
+      await signOut({ login: "l1" });
+      expect(await statusOf(p.id)).toBe("waiting");
+      expect(await signOut({ sid: "p1" })).toMatchObject({ grants: 0 });
+      expect([await statusOf(p.id), await statusOf(q.id)]).toEqual(["voided", "waiting"]);
+      await signOut({ all: true });
+      expect(await statusOf(q.id)).toBe("voided");
+    });
+
+    it("another user's of the same platform session's name is left", async () => {
+      await grant("og_other", { user: OTHER });
+      const p = await b.ops.begin(asked({ user: OTHER, asker: console("og_other") }));
+      await signOut({ sid: "p1" });
+      expect((await b.ops.get(OTHER, p.id))?.status).toBe("waiting");
+    });
+
+    it("one executing at the sign-out is voided if it is released", async () => {
+      const p = await b.ops.begin(asked({ asker: console() }));
+      await b.ops.claim(USER, p.id);
+      await signOut({ sid: "p1" });
+      expect(await statusOf(p.id)).toBe("executing");
+      await b.ops.release(p.id);
+      expect(await statusOf(p.id)).toBe("voided");
+    });
+
+    it("a sign-out and a request at once leave nothing waiting", async () => {
+      for (let i = 0; i < 5; i++) {
+        await grant(`og_r${i}`, { sid: `r${i}` });
+        const [made] = await Promise.allSettled([
+          b.ops.begin(asked({ asker: console(`og_r${i}`, `r${i}`) })),
+          signOut({ sid: `r${i}` }),
+        ]);
+        if (made?.status === "rejected") expect(made.reason).toEqual(refused("session_ended"));
+        expect(await b.ops.waiting(USER)).toEqual([]);
+      }
+    });
+
+    it("whose grant a credential is of: a console session, the command line's, or one ended", async () => {
+      expect(await oauth.consoleSession(GRANT)).toEqual(console());
+      await db.write((tx) =>
+        tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login, login_sid) VALUES ('og_cli', 'session', $1, $2, 'saveslot-cli', 'r', $3, 'l1', 'p1')`,
+          [USER, TENANT, "2026-11-21T08:00:00.000Z"],
+        ),
+      );
+      expect(await oauth.consoleSession("og_cli")).toBeUndefined();
+      await oauth.voidGrant(GRANT, new Date().toISOString());
+      expect(await oauth.consoleSession(GRANT)).toBe("ended");
+      expect(await oauth.consoleSession("og_none")).toBe("ended");
+    });
   });
 
   describe("carried out from its page", () => {

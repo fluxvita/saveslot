@@ -1,8 +1,10 @@
-// The operations a web session asks for and a person confirms elsewhere, over HTTP (docs/spec/
-// 13-web-viewer/08-reverification.md «Endpoints»): recording one, listing and rejecting them, and
-// running one that is approved. Its result goes to whoever approves it, never to the web session.
+// The operations a front end in a browser (a web session, or the deployer's front end with a console
+// session) asks for and a person confirms elsewhere, over HTTP (docs/spec/13-web-viewer/
+// 08-reverification.md «Endpoints»): recording one, listing and rejecting them, and running one that
+// is approved. Its result goes to whoever approves it, never to the session that asked.
 
 import {
+  type Asker,
   askedOperation,
   ContractError,
   canonicalHash,
@@ -15,7 +17,6 @@ import {
   type PendingOperations,
   PendingRefused,
   type ServedTenant,
-  tokenHash,
   type UserId,
 } from "@fluxvita/saveslot-service";
 
@@ -24,23 +25,22 @@ type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
 export const isPendingKind = (o: Operation): o is PendingKind =>
   (PENDING_KINDS as readonly string[]).includes(o);
 
-/** The web session a recording is made for has ended meanwhile: answered as any ended session. */
+/** The session a recording is made for has ended meanwhile: answered as any ended session. */
 export class SessionEnded extends Error {
   override readonly name = "SessionEnded";
 }
 
 /**
- * A web session's call of one of `PENDING_KINDS`: returns when it may be run now; otherwise it is
- * recorded and refused, `reverification_required`.
+ * A web or console session's call of one of `PENDING_KINDS`: returns when it may be run now;
+ * otherwise it is recorded and refused, `reverification_required`.
  */
-export async function askInWeb(o: {
+export async function askElsewhere(o: {
   readonly pending: PendingOperations;
   readonly tenant: ServedTenant;
   readonly operation: PendingKind;
   readonly call: KernelCall;
   readonly user: UserId;
-  /** The web session's token. */
-  readonly token: string;
+  readonly asker: Asker;
   readonly key: string | undefined;
   /** The address of its confirmation page (server mode); one not to be had is told by `warn`. */
   readonly pageOf?: (p: PendingOperation) => Promise<string>;
@@ -52,7 +52,7 @@ export async function askInWeb(o: {
     .begin({
       user: o.user,
       tenant: o.tenant.tenant,
-      session: tokenHash(o.token),
+      asker: o.asker,
       kind: o.operation,
       params: asked.params,
       ...(o.key !== undefined
@@ -118,7 +118,7 @@ export const statusOut = (p: PendingOperation) => ({
 /** One in the list, for the person to judge it by. */
 export const waitingOut = (p: PendingOperation) => {
   const { v: _, ...params } = p.params;
-  return { ...statusOut(p), created_at: p.createdAt, params };
+  return { ...statusOut(p), created_at: p.createdAt, from: p.asker.from, params };
 };
 
 /** One no longer waiting, told as a closed item is (04-contract-types «Errors»). */
@@ -147,8 +147,8 @@ function resolved(
     confirmation: p.id,
     operation: p.kind,
     tenant: p.tenant,
-    from: "viewer",
-    session: p.session,
+    from: p.asker.from,
+    session: p.asker.from === "viewer" ? p.asker.session : p.asker.grant,
     by,
     result,
   });

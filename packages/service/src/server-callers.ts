@@ -309,6 +309,7 @@ export function serverCallers(o: {
     principal: caller.principal,
     tenant: caller.tenant,
     ...(caller.source !== undefined ? { source: caller.source } : {}),
+    ...(caller.grant !== undefined ? { grant: caller.grant } : {}),
     use: async (fn) => {
       const lend = (retryOnLost: boolean) =>
         serving(() =>

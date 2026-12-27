@@ -245,7 +245,7 @@ export interface ErrorDetails {
   // insufficient_scope
   /** `user_session`: only the user's own session; `all_slots`: a credential whose range is every
    * slot (creating a slot). */
-  required_scope?: Scope | "user_session" | "all_slots";
+  required_scope?: Scope | "user_session" | "cli_session" | "all_slots";
 
   // handle_expired; invalid_argument (name_pending_deletion)
   /**

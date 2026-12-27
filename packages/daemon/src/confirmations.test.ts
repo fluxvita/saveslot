@@ -1,4 +1,4 @@
-// The operations a web session asks for and a person confirms on the command line, end to end over
+// The operations a web or console session asks for and a person confirms elsewhere, end to end over
 // HTTP in both modes (13-web-viewer/08-reverification): recorded and refused, `/v1/confirmations`,
 // the result given to the approver only. The clock is the real one, as the control database's is.
 // Fictional names.
@@ -17,11 +17,12 @@ import {
   initOAuthTables,
   initWebTables,
   sessionFile,
+  voidLoginGrants,
   writeUserSession,
 } from "@fluxvita/saveslot-service";
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { httpRequest } from "./http-driver.fixture.ts";
 import { runServer } from "./run-server.ts";
@@ -58,6 +59,19 @@ interface Deployment {
   rows(): Promise<unknown>;
   /** The browser at the service's own origin (server mode). */
   readonly browser?: Browser;
+  /** The deployer's front end (server mode). */
+  readonly host?: Host;
+}
+interface Host {
+  /**
+   * A console session of the platform session `sid`: its calls, and its end, which leaves the
+   * platform session. As an identity assertion makes one (service/src/oauth-assertion.ts).
+   */
+  signIn(sid?: string): Promise<{ call: Call; end(): Promise<void> }>;
+  /** The platform's logout notice: of `sid`, or of every session of the user. */
+  signOut(sid?: string): Promise<void>;
+  /** What waits, as if this much time had passed. */
+  pass(ms: number): Promise<void>;
 }
 interface Browser {
   /**
@@ -140,6 +154,8 @@ async function local(): Promise<Deployment> {
   };
 }
 
+const HOST_RETURN = "https://app.saveslot.example/agents";
+
 async function server(at_ = "server"): Promise<Deployment> {
   const root = join(tmp.root, at_);
   mkdirSync(root);
@@ -199,6 +215,7 @@ async function server(at_ = "server"): Promise<Deployment> {
         tenants: { maxOpen: 50, idleSeconds: 300 },
         residueRewriteLimitMb: 64,
         web: { origin: VIEWER },
+        hostReturnUrl: HOST_RETURN,
       },
       version: "0.0.0-test",
       openControl: async () => ({
@@ -298,9 +315,57 @@ async function server(at_ = "server"): Promise<Deployment> {
       );
     },
   };
+  const tenant = (await control.tenantOf(user))?.id as string;
+  const host_: Host = {
+    signIn: async (sid = "ps_1") => {
+      const grant = `og_${randomBytes(13).toString("hex")}`;
+      const token = await store.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at,
+               login_sid) VALUES ($1, 'session', $2, $3, 'saveslot-console', $4, $5, $6)`,
+          [grant, user, tenant, PUBLIC, new Date().toISOString(), sid],
+        );
+        return writeUserSession(tx, user, { grant, expiresAt: "2099-01-01T00:00:00.000Z" });
+      });
+      return {
+        call: async (method, path, o = {}) =>
+          answer(await at(method, path, o, { host: own, authorization: `Bearer ${token}` })),
+        // As the sweep leaves it once its fifteen minutes are over.
+        end: () =>
+          store.write(async (tx) => {
+            await tx.query("DELETE FROM credentials WHERE grant_id = $1", [grant]);
+            await tx.query("DELETE FROM oauth_grants WHERE id = $1", [grant]);
+          }),
+      };
+    },
+    signOut: async (sid) => {
+      await store.write((tx) =>
+        voidLoginGrants(
+          tx,
+          user,
+          sid === undefined ? { all: true } : { sid },
+          new Date().toISOString(),
+        ),
+      );
+    },
+    pass: async (ms) => {
+      await store.write(async (tx) => {
+        const r = await tx.query<{ id: string; created_at: string; expires_at: string }>(
+          "SELECT id, created_at, expires_at FROM pending_operations",
+        );
+        const back = (x: string) => new Date(Date.parse(x) - ms).toISOString();
+        for (const p of r.rows)
+          await tx.query(
+            "UPDATE pending_operations SET created_at = $2, expires_at = $3 WHERE id = $1",
+            [p.id, back(p.created_at), back(p.expires_at)],
+          );
+      });
+    },
+  };
   return {
     log,
     browser,
+    host: host_,
     rows: () =>
       store.read(async (tx) => {
         const of = async (table: string) =>
@@ -439,6 +504,7 @@ describe.each([
           status: "waiting",
           created_at: expect.any(String),
           expires_at: expect.any(String),
+          from: "viewer",
           params: {
             name: "phone",
             scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
@@ -894,5 +960,181 @@ describe("the page that confirms it, server mode", () => {
     expect(shown.text).toContain(`saveslot approve ${r.json.error.pending}`);
     expect(shown.text).not.toContain('value="do"');
     expect((await press(page, cookie, "decline")).status).toBe(200);
+  });
+});
+
+describe("what the deployer's front end asks for, server mode", () => {
+  let d: Deployment;
+  let host: Host;
+  let b: Browser;
+  let n = 0;
+  beforeAll(async () => {
+    d = await server("host");
+    host = d.host as Host;
+    b = d.browser as Browser;
+    await makeSlot(d.v1, "ledger");
+    await makeSlot(d.v1, "diary");
+  }, T);
+  // Each case has the ten places to itself.
+  beforeEach(async () => {
+    await d.v1("POST", "/v1/confirmations/reject");
+  });
+
+  const connections = async (): Promise<Any[]> =>
+    (await d.v1("GET", "/v1/connections")).json.connections;
+  const policy = async (): Promise<Any> =>
+    (await d.v1("GET", "/v1/slots")).json.slots.find((s: Any) => s.name === "ledger");
+  const statusOf = async (id: string) =>
+    (await d.v1("GET", `/v1/confirmations/${id}`)).json.status as string;
+  const held = (r: Answer): string => {
+    expect([r.status, r.json.error?.code], r.text).toEqual([403, "reverification_required"]);
+    expect(Object.keys(r.json.error).sort()).toEqual([
+      "code",
+      "confirm_url",
+      "expires_at",
+      "message",
+      "pending",
+    ]);
+    return r.json.error.pending;
+  };
+  const issue = async (call: Call, o: Sent = {}) =>
+    call("POST", "/v1/connections", { body: { name: `agent ${++n}` }, ...o });
+
+  it("each of the four is held, none is done, and each ends after ten minutes by itself", async () => {
+    const { call } = await host.signIn();
+    const made = (
+      await d.v1("POST", "/v1/connections", { body: { name: "kept", slots: ["ledger"] } })
+    ).json;
+    const before = [await connections(), await policy()];
+    const ids = [
+      await issue(call),
+      await call("PATCH", `/v1/connections/${made.id}`, { body: { slots: "all" } }),
+      await call("PUT", "/v1/slots/ledger/policy", {
+        body: { undo_revoke_others: "user_confirms" },
+      }),
+      await call("GET", "/v1/export"),
+    ].map(held);
+    expect([await connections(), await policy()]).toEqual(before);
+    const listed = (await call("GET", "/v1/confirmations")).json.confirmations;
+    expect(listed.map((c: Any) => [c.id, c.kind, c.from])).toEqual([
+      [ids[0], "connections.issue", "console"],
+      [ids[1], "connections.update", "console"],
+      [ids[2], "policy.set", "console"],
+      [ids[3], "export", "console"],
+    ]);
+    await host.pass(10 * 60_000 + 1000);
+    expect(await Promise.all(ids.map(statusOf))).toEqual(ids.map(() => "expired"));
+    expect([await connections(), await policy()]).toEqual(before);
+  });
+
+  it("a rename, a narrower range and reading are done at once", async () => {
+    const { call } = await host.signIn();
+    const made = (await d.v1("POST", "/v1/connections", { body: { name: "wide" } })).json;
+    const at = `/v1/connections/${made.id}`;
+    expect((await call("PATCH", at, { body: { name: "wide 2" } })).status).toBe(200);
+    expect((await call("PATCH", at, { body: { slots: ["ledger"] } })).status).toBe(200);
+    expect((await call("GET", "/v1/slots")).status).toBe(200);
+    held(await call("PATCH", at, { body: { slots: ["ledger", "diary"] } }));
+  });
+
+  it("a session signed in from the command line does them at once, and approves what it asked for", async () => {
+    const { call } = await host.signIn();
+    expect((await issue(d.v1)).status).toBe(200);
+    const id = held(await issue(call));
+    const r = await d.v1("POST", `/v1/confirmations/${id}/approve`);
+    expect([r.status, typeof r.json.token]).toEqual([200, "string"]);
+    expect(await statusOf(id)).toBe("executed");
+    expect((await call("GET", `/v1/confirmations/${id}`)).text).not.toContain(r.json.token);
+  });
+
+  it("cannot approve: its own, by another console session, nor what the viewer asked for", async () => {
+    const [one, two, away] = [
+      await host.signIn(),
+      await host.signIn(),
+      await host.signIn("ps_another"),
+    ];
+    const { web } = await d.signIn();
+    const own = held(await issue(one.call));
+    const viewers = (await web("POST", "/web/connections", { body: { name: `agent ${++n}` } })).json
+      .error.pending as string;
+    const before = await connections();
+    for (const id of [own, viewers])
+      for (const { call } of [one, two, away]) {
+        const r = await call("POST", `/v1/confirmations/${id}/approve`);
+        expect([r.status, r.json.error.code, r.json.error.required_scope]).toEqual([
+          403,
+          "insufficient_scope",
+          "cli_session",
+        ]);
+      }
+    expect([await statusOf(own), await statusOf(viewers)]).toEqual(["waiting", "waiting"]);
+    expect(await connections()).toEqual(before);
+    // It may refuse them.
+    expect((await one.call("POST", `/v1/confirmations/${own}/reject`)).json.status).toBe(
+      "rejected",
+    );
+    expect((await one.call("POST", "/v1/confirmations/reject")).json).toEqual({ rejected: 1 });
+  });
+
+  it("sent again with its key, by the next console session too: the same one; the export too", async () => {
+    const [one, two, away] = [await host.signIn(), await host.signIn(), await host.signIn("ps_2")];
+    const o = { body: { name: "with a key" }, key: "k-1" };
+    const id = held(await issue(one.call, o));
+    expect(held(await issue(two.call, o))).toBe(id);
+    expect(held(await issue(away.call, o))).not.toBe(id);
+    const e = held(await one.call("GET", "/v1/export", { key: "k-2" }));
+    expect(held(await two.call("GET", "/v1/export", { key: "k-2" }))).toBe(e);
+  });
+
+  it("outlives its console session, and ends with the platform's, once that one is long gone", async () => {
+    const [one, away] = [await host.signIn("ps_a"), await host.signIn("ps_b")];
+    const [p, q] = [held(await issue(one.call)), held(await issue(away.call))];
+    await one.end();
+    expect((await issue(one.call)).status).toBe(401);
+    expect(await statusOf(p)).toBe("waiting");
+    await host.signOut("ps_a");
+    expect([await statusOf(p), await statusOf(q)]).toEqual(["voided", "waiting"]);
+    expect((await d.v1("POST", `/v1/confirmations/${p}/approve`)).json.error).toMatchObject({
+      code: "item_closed",
+      reason: "expired",
+    });
+    await host.signOut();
+    expect(await statusOf(q)).toBe("voided");
+    expect((await issue(away.call)).status).toBe(401);
+  });
+
+  it("its page says where it was asked for, carries it out, and links back there", async () => {
+    const { call } = await host.signIn();
+    const { web } = await d.signIn();
+    for (const [r, says, link] of [
+      [await issue(call), "Started from your provider's web app", HOST_RETURN],
+      [
+        await web("POST", "/web/connections", { body: { name: `agent ${++n}` } }),
+        "Started from the web viewer",
+        "https://view.saveslot.example",
+      ],
+    ] as const) {
+      const page = new URL(r.json.error.confirm_url).pathname;
+      const cookie = await b.login();
+      const shown = await b.get(page, cookie);
+      expect(shown.text).toContain(says.replace("'", "&#39;"));
+      expect(shown.text).not.toContain(link);
+      const field = (name: string) =>
+        new RegExp(`name="${name}" value="([^"]*)"`).exec(shown.text)?.[1] ?? "";
+      const form = { form_token: field("form_token"), offered: field("offered"), choice: "do" };
+      await b.read();
+      const done = await b.post(page, cookie, form);
+      expect([done.status, done.text.includes(`<a href="${link}">`)]).toEqual([200, true]);
+      expect(await statusOf(r.json.error.pending)).toBe("executed");
+    }
+  });
+
+  it("the log says which front end asked, and nothing of the platform's session", async () => {
+    const { call } = await host.signIn("ps_logged");
+    const id = held(await issue(call));
+    await d.v1("POST", `/v1/confirmations/${id}/reject`);
+    const line = d.log.find((l) => l.includes("confirmation_resolved") && l.includes(id));
+    expect(JSON.parse(line as string)).toMatchObject({ from: "console" });
+    expect(d.log.join("\n")).not.toContain("ps_logged");
   });
 });

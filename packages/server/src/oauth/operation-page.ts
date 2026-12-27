@@ -1,6 +1,6 @@
 // The kind `operation` of the confirmation page for the user in person (docs/spec/13-web-viewer/
-// 08-reverification.md «The confirmation page»): what a web session asked for, shown to the user it
-// is of, refused by them, or carried out under a sign-in newer than it, one sign-in for one
+// 08-reverification.md «The confirmation page»): what a front end in a browser asked for, shown to
+// the user it is of, refused by them, or carried out under a sign-in newer than it, one sign-in for one
 // operation. confirm-page.ts has checked the link, the user and the tenant, and a `POST`'s origin.
 //
 // A sign-in not new enough is shown the operation and may refuse it; signing in again is a link and
@@ -78,7 +78,14 @@ export async function operationPage(o: OperationPage): Promise<number> {
   // An export's page only sends to the command line: its file is not given here.
   const words = p.kind === "export" ? undefined : w.of[p.kind];
   const heading = words?.title ?? w.exportTitle;
-  const tell = (status: number, message: string) => say(t, res, status, message, heading);
+  // Where the user came from, by the deployment's settings, never by the request.
+  const from = ctx.returnTo?.[p.asker.from];
+  const backTo =
+    from === undefined
+      ? ""
+      : `<p><a href="${escapeHtml(from)}">${escapeHtml(w.back[p.asker.from])}</a></p>`;
+  const tell = (status: number, message: string) =>
+    send(res, status, page(t, `<p role="alert">${escapeHtml(message)}</p>${backTo}`, heading));
   if (p.status !== "waiting") return tell(410, w.closed);
 
   const newer = signedInSince(who, p.createdAt);
@@ -127,7 +134,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
     const para = (s: string) => `<p>${escapeHtml(s)}</p>`;
     const button = (value: string, label: string) =>
       `<p><button type="submit" name="choice" value="${value}">${escapeHtml(label)}</button></p>`;
-    const started = w.started({
+    const started = w.started[p.asker.from]({
       ago: minutes(Date.parse(now) - Date.parse(p.createdAt)),
       left: minutes(Date.parse(p.expiresAt) - Date.parse(now)),
       at: utc(p.expiresAt),
@@ -252,12 +259,12 @@ export async function operationPage(o: OperationPage): Promise<number> {
         });
       },
     );
-    return send(res, 200, page(t, operationResult(w, p, result), heading));
+    return send(res, 200, page(t, `${operationResult(w, p, result)}${backTo}`, heading));
   } catch (e) {
     if (!begun) {
       // The tenant was not to be had: it waits again, and its link was used. A new one.
       ctx.warn("confirmation_released", { confirmation: p.id });
-      // Voided instead, when the web session ended meanwhile.
+      // Voided instead, when the login it was asked for under ended meanwhile.
       if ((await pending.get(who.user, p.id))?.status !== "waiting") return tell(410, w.closed);
       const again = await confirmations.issueEntry(
         {

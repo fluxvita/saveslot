@@ -4,7 +4,7 @@ English · [简体中文](../../zh-CN/spec/13-web-viewer/08-reverification.md)
 
 ## 1. What it guards against
 
-The viewer shows what Agents wrote: the titles and text of Artifacts, query results, the names of slots and connections. Even with a content security policy ([`01-origins.md`](01-origins.md) §3), a page has to be assumed to be open to an injected script, which calls `/web/…` with the page's web session ([`02-sessions.md`](02-sessions.md)).
+The viewer shows what Agents wrote: the titles and text of Artifacts, query results, the names of slots and connections. Even with a content security policy ([`01-origins.md`](01-origins.md) §3), a page has to be assumed to be open to an injected script, which calls `/web/…` with the page's web session ([`02-sessions.md`](02-sessions.md)). A deployer's own front end shows the same content, and is open to the same: it calls `/v1/…` with a user session it exchanged an identity assertion for ([`../02-architecture.md`](../02-architecture.md) §12 "Identity assertion"), a **console session** below.
 
 Re-verification guards against three things:
 
@@ -18,18 +18,18 @@ The idea is that of kernel invariant K14, a confirmation is bound to its content
 - the confirmation takes place outside the page, out of reach of its scripts;
 - the result is given only where it was confirmed, and does not go back to the page.
 
-It can be confirmed on the command line (§4) in both modes; server mode also has a confirmation page on the service's origin (§8). Later: the user session a deployer's own front end holds by an identity assertion ([`../02-architecture.md`](../02-architecture.md) §12 "Identity assertion") needs the confirmation for these operations too. Until then such a session runs them directly, as any user session (§7).
+It can be confirmed on the command line (§4) in both modes; server mode also has a confirmation page on the service's origin (§8). A console session exists in server mode only.
 
 ## 2. Which operations need it
 
-| Operation | Asked for by a web session | Why |
+| Operation | Asked for by a web or console session | Why |
 |---|---|---|
 | `connections.issue` | Confirmed | Whoever can issue credentials can give itself any scope ([`../06-cli.md`](../06-cli.md) 8.3) |
 | `connections.update` that widens the slot range | Confirmed | Whoever can widen a range can extend an Agent's own connection to every slot (as above). A new range that goes nowhere beyond the present one, from "all" to a list included, is narrower and is carried out directly; so is a rename |
 | `export` | Confirmed | It takes all the data and the text of the source data at once |
 | `policy.set` | Confirmed | Changing which changes take effect without confirmation is changing the confirmation rules themselves |
 
-"Confirmed" means all of §3 onwards: the operation is recorded as pending, and a person confirms it outside the page. A user session signed in on the command line does these operations directly, without any of it.
+"Confirmed" means all of §3 onwards: the operation is recorded as pending, and a person confirms it outside the page. A user session signed in on the command line does these operations directly, without any of it. Which one a user session is, is told by the client its authorization is of: `saveslot-console` for a console session.
 
 **The steps that are the person's have no re-verification**: confirming, deciding conflicts, reverting and confirming deletions are what the viewer is for. An injected page can click to confirm in the person's place; a deletion can still be cancelled in its 24-hour grace period ([`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)).
 
@@ -37,15 +37,15 @@ It can be confirmed on the command line (§4) in both modes; server mode also ha
 
 ### 3.1 Initiating
 
-When a web session asks for an operation of the table in §2 that needs confirmation, the service does not carry it out. It records a **pending operation** and answers 403 `reverification_required` (§3.4).
+When a web or console session asks for an operation of the table in §2 that needs confirmation, the service does not carry it out. It records a **pending operation** and answers 403 `reverification_required` (§3.4).
 
 - **Judged first as the operation itself would be**: what would be refused at this moment (a name taken, a slot that does not exist, a revoked connection, parameters not of their form) is refused at once by the contract, and nothing is recorded.
-- **Not by GET**: on `/web` all of these use a method that changes state, and `Origin` and the CSRF token are checked by the rules of web sessions ([`02-sessions.md`](02-sessions.md) §2). The export is `GET /v1/export` on `/v1`; on `/web` it is `POST /web/export`, its parameters in the request body, and `GET /web/export` answers 405. Otherwise another page of the same site, or a prefetch by the browser, could have a pending export made with a GET that carries the cookie.
+- **Not by GET**: on `/web` all of these use a method that changes state, and `Origin` and the CSRF token are checked by the rules of web sessions ([`02-sessions.md`](02-sessions.md) §2). The export is `GET /v1/export` on `/v1`; on `/web` it is `POST /web/export`, its parameters in the request body, and `GET /web/export` answers 405. Otherwise another page of the same site, or a prefetch by the browser, could have a pending export made with a GET that carries the cookie. A console session asks on `/v1` by the endpoints any user session calls, `GET /v1/export` included: its token is in a header, which no other page and no prefetch sends.
 - **Names are resolved to IDs when it is asked for**: the slot names in the parameters (`slots` of `connections.issue` and `connections.update`, `slot` of `policy.set`) are resolved to a `slot_id` then, and recorded with the names; it is carried out by ID, and the names are only for showing. So if the slot is removed afterwards and another of the same name is created, it does not reach the new one, but reports `not_found` by the contract.
 - **A change of policy records the policy at that time**: if the slot's policy when it is carried out differs from the one recorded, nothing is done and it reports `confirmation_mismatch` (`changed`), so that approving an old one does not silently take back another change made in between.
 - **A wider range records the range at that time**: if the connection's range when it is carried out differs from the one recorded, nothing is done either, and it reports `confirmation_mismatch` (`changed`); a connection revoked meanwhile is reported by the contract.
 - **A narrower range is judged in the write transaction**: if by the moment of writing the range has become smaller, so that the new one would widen it, it is not carried out but recorded as a pending operation.
-- **Together with a sign-out**: recording takes a shared lock on the row of the web session that asks and checks that it is still there; if it has been voided, nothing is recorded and the answer is 401, as for any ended session. So a sign-out and a request at the same moment leave no operation that was not voided.
+- **Together with a sign-out**: recording takes a shared lock on the row of the web session that asks, or of the console session's authorization, and checks that it is still there and not voided; if it has been voided, nothing is recorded and the answer is 401, as for any ended session. So a sign-out and a request at the same moment leave no operation that was not voided.
 
 ### 3.2 What is recorded
 
@@ -53,7 +53,7 @@ When a web session asks for an operation of the table in §2 that needs confirma
 |---|---|
 | ID | `cf_` and 16 random characters (Crockford base32). Only to look up the state and to name it on the command line; it is no credential |
 | User and tenant | Those of the session that asked. It is carried out in this tenant only: approved through another, it reports `not_found` and still waits |
-| Initiator | That web session, by the hash of its token (in local mode, the hash of the short-lived token) |
+| Initiator | Exactly one of two: the web session, by the hash of its token (in local mode, the hash of the short-lived token); or the console session, by its authorization and the ID of the platform session it came from (the assertion's `sid`) |
 | Kind | The name of the contract operation, such as `connections.issue` |
 | Parameters | JSON with a version (`{"v": 1, …}`); its shapes are in §5 |
 | Hash of the parameters | SHA-256 of the canonical JSON of the parameters |
@@ -65,6 +65,7 @@ When a web session asks for an operation of the table in §2 that needs confirma
 - A user has at most 10 waiting at a time; asking for another reports `rate_limited` (`quota`), with `retry_after` the seconds until the earliest one expires.
 - **Voiding**:
   - With the web session that asked for it: signing out, the platform's logout notice, the session being replaced ([`02-sessions.md`](02-sessions.md) §2.3). When a user finds something wrong with a page and signs out, what was recorded while it was injected does not stay in the command line's list for someone to approve by mistake.
+  - One a console session asked for ends with the **platform session**: the platform's logout notice of that session, or of every session of the user. It does not end with the console session, which is replaced every 15 minutes while the person goes on working, nor when its authorization has been cleared away: what it is found by is the platform session recorded on the operation. So a front end that has the person sign in again must do so within the same platform session; signing out first voids what was asked for.
   - `saveslot server web revoke-all`, run after the control database is restored from a backup, also voids every operation waiting ([`../06-cli.md`](../06-cli.md) 4.1): otherwise one carried out before the restore could be waiting again.
   - A web session reaching its 12 hours does not void what it asked for in server mode. In local mode an operation is voided whenever the short-lived token that asked for it is no longer good, its expiry included.
   - One executing when it is voided is carried out all the same; one that has not begun and would go back to waiting (§3.3) becomes voided instead.
@@ -104,18 +105,18 @@ Carrying it out counts as a call by the user principal: the events are the same 
 }
 ```
 
-- HTTP 403, without a `WWW-Authenticate` challenge. `reverification_required` is an error code of the contract ([`../04-contract-types.md`](../04-contract-types.md) "Errors") and appears only when a web session asks for an operation of §2; a connection cannot do these operations and a user session does them directly, so no other caller sees it.
+- HTTP 403, without a `WWW-Authenticate` challenge. `reverification_required` is an error code of the contract ([`../04-contract-types.md`](../04-contract-types.md) "Errors") and appears only when a web or console session asks for an operation of §2; a connection cannot do these operations and a user session signed in on the command line does them directly, so no other caller sees it.
 - `confirm_url` is the address of the confirmation page (§8), in server mode only. When it cannot be issued the answer goes without it and the service log records `confirm_url_failed`; the operation is recorded all the same, and can be confirmed on the command line.
 - The answer **gives no command to run**: the page may be injected, and a command it shows may have been changed (with `--yes` added, for example). The page only says "run `saveslot approve` in a terminal"; the list and the parameters the user sees on the command line come from the service.
-- The page then looks up the state with `GET /web/confirmations/{id}` (§5) and reads the data again; it gets no result.
-- **Idempotency**: repeated requests are recognised by the pending operation, the key being scoped to (user, web session, key), and **do not enter the contract's idempotency storage**. So a command line that runs the same operation directly with the same key does not get this 403 replayed, and the page cannot reach the receipt of one carried out. The request is judged again each time (§3.1), before the key is looked up, so one that would be refused by then gets that refusal. With an `Idempotency-Key`, the same session sending it again while the operation waits gets the same 403 for the same operation, and no other is recorded; once it no longer waits, using the key again records another. The same key with different content reports `invalid_argument` (`idempotency_key_reuse`, [`../04-contract.md`](../04-contract.md) §14). Without a key every request records one (within the limit of 10). A narrowing or a rename, carried out directly, does not look at the key: doing it again gives the same result.
+- The page then looks up the state with `GET /web/confirmations/{id}`, a deployer's front end with `GET /v1/confirmations/{id}` (§5), and reads the data again; it gets no result.
+- **Idempotency**: repeated requests are recognised by the pending operation, the key being scoped to (user, web session, key), for a console session to (user, platform session, key), so that the console session that replaces it finds the same one, and **do not enter the contract's idempotency storage**. So a command line that runs the same operation directly with the same key does not get this 403 replayed, and the page cannot reach the receipt of one carried out. The request is judged again each time (§3.1), before the key is looked up, so one that would be refused by then gets that refusal. `GET /v1/export` takes an `Idempotency-Key` from a console session for this only. With an `Idempotency-Key`, the same session sending it again while the operation waits gets the same 403 for the same operation, and no other is recorded; once it no longer waits, using the key again records another. The same key with different content reports `invalid_argument` (`idempotency_key_reuse`, [`../04-contract.md`](../04-contract.md) §14). Without a key every request records one (within the limit of 10). A narrowing or a rename, carried out directly, does not look at the key: doing it again gives the same result.
 
 ## 4. Approval on the command line
 
 ```
 $ saveslot approve
-waiting for confirmation, asked for in the web viewer:
-  cf_7QM2XV9PKH4D0RAB  issue a connection  name: 「Cursor bookkeeping」  2026-12-08T10:10:00.000Z
+waiting for confirmation:
+  cf_7QM2XV9PKH4D0RAB  issue a connection  name: 「Cursor bookkeeping」  asked for in the web viewer 2026-12-08T10:10:00.000Z
 Look at one and confirm it with saveslot approve <cf_…>, or refuse it with --reject
 $ saveslot approve cf_7QM2XV9PKH4D0RAB
 issue a connection (cf_7QM2XV9PKH4D0RAB), asked for in the web viewer 2026-12-08T10:10:00.000Z
@@ -126,6 +127,7 @@ Do it? [y/N] y
 ```
 
 - `saveslot approve` lists the user's operations waiting; `saveslot approve <id>` shows the parameters, asks once and then carries it out; `<id> --reject` rejects it; `--reject-all` rejects every one waiting (for when a page was injected and the limit is used up).
+- Each says where it was asked for: in the web viewer, or in the provider's web app (a console session).
 - **The parameters are written out**:
   - text written by a page or an Agent (the names of connections and slots) stands where it is marked as a name, shown as [`../06-cli.md`](../06-cli.md) 6.4 says, control characters not output as they are;
   - a slot range of "all" says that it includes slots created later; a wider range says which are added;
@@ -133,25 +135,26 @@ Do it? [y/N] y
   - an export says when it includes content waiting to be deleted (`include_pending_deletion`), and after which position it starts when it has `after_seq`;
   - a kind this version of the command line does not know is not carried out; it says to update.
 - **When stdin is a terminal it always shows and asks**, with `--yes` too (an exception to [`../06-cli.md`](../06-cli.md) 5.4): this guards against an injected page having someone copy a command with `--yes`. Without a terminal `--yes` has to be given; otherwise it shows the parameters, does nothing and exits with 8.
-- Only with a user session signed in on the command line; refused when `SAVESLOT_TOKEN` is set, as for `connect` ([`../06-cli.md`](../06-cli.md) 8.2).
+- Only with a user session signed in on the command line, and a console session is refused by the service (§5); refused when `SAVESLOT_TOKEN` is set, as for `connect` ([`../06-cli.md`](../06-cli.md) 8.2).
 - **The command line gives the result**: a token is printed once, as for `connect`; an export has to be given `-o <file>` (without it, a usage error with exit code 2, nothing is done and the operation still waits), and takes `--force`, `--encrypt` and `--passphrase-file` as `saveslot export` does ([`../06-cli.md`](../06-cli.md) 4.8).
 - **Errors**: one that does not exist or is another user's reports `not_found`; one that does not wait reports `item_closed` (`reason` is `resolved` when it is executed, failed, rejected or executing, `expired` when it expired or was voided). `saveslot approve <id>` of one that does not wait says which state it is in, with exit code 3.
 - **The command line does not ask for a recent sign-in**: in server mode a sign-in on the command line can be renewed for a long time. This is acceptable: the command line is outside the page's scripts, and an injected page cannot reach it.
 
 ## 5. Endpoints
 
-In both modes. In server mode, whether or not the viewer is on (`SAVESLOT_WEB`); with no web session nobody asks for anything, and the list is empty.
+In both modes. In server mode, whether or not the viewer is on (`SAVESLOT_WEB`); with neither a web nor a console session nobody asks for anything, and the list is empty.
 
 | Endpoint | Credential | What it does |
 |---|---|---|
 | `GET /web/confirmations/{id}` | Web session | The state of this one |
 | `GET /v1/confirmations` | User session | Lists the user's operations waiting, with their parameters, the earliest first: `{"confirmations": [WaitingConfirmation, …]}` |
 | `GET /v1/confirmations/{id}` | User session | The state of this one, also in a final state until it is deleted |
-| `POST /v1/confirmations/{id}/approve` | User session | Carries it out; the result (the token, the export stream) is in this response, in the shape of calling the operation directly |
+| `POST /v1/confirmations/{id}/approve` | User session signed in on the command line | Carries it out; the result (the token, the export stream) is in this response, in the shape of calling the operation directly |
 | `POST /v1/confirmations/{id}/reject` | User session | Rejects it, and gives its state |
 | `POST /v1/confirmations/reject` | User session | Rejects every one waiting, and answers `{"rejected": n}` |
 
 - Each sees only the operations of the credential's user; one that does not exist and one that is another's both answer 404 `not_found`.
+- **A console session cannot approve**: neither what it asked for, nor what another session did; it is refused with `insufficient_scope`, `required_scope: "cli_session"`, whatever the ID. Otherwise a script injected into the deployer's front end would approve what it had asked for and read the result. It can list, look up and reject.
 - A web session can do none of `/v1/…` ([`02-sessions.md`](02-sessions.md) §1) and can only look up the state: otherwise an injected script could approve what it had asked for. A connection can do none of them (`insufficient_scope`, `required_scope: "user_session"`).
 - They take no parameters and no request body, and do not look at `Idempotency-Key`: an operation is carried out at most once, which its state ensures.
 
@@ -165,6 +168,7 @@ interface ConfirmationStatus {
 
 interface WaitingConfirmation extends ConfirmationStatus {
   created_at: Instant;
+  from: "viewer" | "console";         // asked for by a web session, or by a console session
   params: Record<string, unknown>;     // the parameters recorded, without v; by kind, see the table
 }
 ```
@@ -187,17 +191,19 @@ Local mode has no control database: pending operations are only in the service p
 ## 7. Residual risks
 
 - **A program that can run `saveslot`**: an Agent with a shell that can read `~/.saveslot/` can run `saveslot approve` itself, in local mode and in server mode alike (the command line's sign-in of server mode is stored on the machine too). There is no guarding against such a program; the limit is the one [`../06-cli.md`](../06-cli.md) 8.3 states.
-- **A deployer's own front end**: it holds a user session, which in this version does the operations of §2 directly, and can approve what a web session asked for. When it is injected, the script can do as much as the user session.
-- **Using up the limit**: while a page is open, an injected script can keep the 10 places taken, and the person cannot ask for anything else from the page; `saveslot approve --reject-all` clears them, and so does signing out, which voids what the session asked for.
+- **A deployer's own front end**: when it is injected, the script can do whatever a user session does other than the operations of §2 and approving them, deletions and the revoking of connections included; it can also reject what waits.
+- **Using up the limit**: while a page is open, an injected script can keep the 10 places taken, and the person cannot ask for anything else from the page; `saveslot approve --reject-all` clears them, and so does signing out, of the platform for a console session, which voids what the session asked for.
 - **Tricking someone into approving a device code**: an injected page can start a device code login of its own and lead the person to approve it on the device verification page, which gives it a user session of the command line's kind to approve with. The page says which client it is and that it asks for a command line login with full rights; the person is what stops it.
 - **Renaming first, then widening**: renaming a connection needs no confirmation. An injected page can give a connection a name the person trusts, then ask to widen it, and the command line shows the new name. The connection's ID is beside it, for the person to compare.
 - **The person does not read the parameters**: the command line can write them out and mark what was written elsewhere as names; it cannot stop someone who answers `y` without reading.
 
 ## 8. The confirmation page
 
-In server mode only. It is the kind `operation` of the confirmation page for the user in person ([`../05-surfaces.md`](../05-surfaces.md) section 15): the object is the pending operation (`cf_…`), the version the hash of its parameters, the issuer the viewer. The link, the account, the tenant, `Origin`, the form token and the 1-second rule are as that section has them; what follows is this kind's own.
+In server mode only. It is the kind `operation` of the confirmation page for the user in person ([`../05-surfaces.md`](../05-surfaces.md) section 15): the object is the pending operation (`cf_…`), the version the hash of its parameters, the issuer the viewer, for a console session too. The link, the account, the tenant, `Origin`, the form token and the 1-second rule are as that section has them; what follows is this kind's own.
 
 **What it can do**: `connections.issue`, `connections.update` and `policy.set` can be carried out on this page. `export` is carried out on the command line only (§4): the page says so, and it can still be refused there.
+
+**Where it was asked for**: the page says whether the operation was started from the web viewer or from the provider's web app. Once it is over (carried out, refused, or no longer possible) the page links back there: to the viewer's origin, or to the address the deployer set as `SAVESLOT_HOST_RETURN_URL` ([`../06-cli.md`](../06-cli.md) §4.1); without that setting there is no link. The address is never taken from the request.
 
 **A fresh login**: carrying one out requires a login that **began after the operation was recorded**. Both of these have to hold, and a login without either instant is not fresh:
 

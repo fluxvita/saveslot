@@ -94,6 +94,8 @@ export interface ResolvedCaller {
   readonly release?: () => void;
   /** The server mode: how its credential came to be, for its call records. */
   readonly source?: CallerSource;
+  /** The server mode: the authorization its credential came from (`consoleSession`). */
+  readonly grant?: string;
 }
 
 /**

@@ -18,7 +18,7 @@ it("approved through another tenant: refused, nothing runs, and it still waits",
   const { id } = await pending.begin({
     user: USER,
     tenant: OWN,
-    session: "s1",
+    asker: { from: "viewer", session: "s1" },
     kind: "export",
     params: { v: 1 },
   });

@@ -50,6 +50,8 @@ export interface Caller {
   readonly entry?: TenantEntry;
   /** How its credential came to be, for its call records. */
   readonly source?: CallerSource;
+  /** The authorization its credential came from, when it came from one. */
+  readonly grant?: string;
 }
 
 /**
@@ -90,7 +92,8 @@ export async function authenticateServer(o: {
   if (o.checkCredential !== undefined && (await o.checkCredential(entry)) !== "ok") {
     return { code: "unauthenticated", reason: "invalid" };
   }
-  return callerOf(o, entry);
+  const c = await callerOf(o, entry);
+  return "code" in c || entry.grant === undefined ? c : { ...c, grant: entry.grant };
 }
 
 /**

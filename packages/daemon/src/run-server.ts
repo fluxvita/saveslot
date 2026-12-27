@@ -945,6 +945,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(config.viewerUrl !== undefined ? { viewerUrl: config.viewerUrl } : {}),
       ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
       ...(config.web?.homeUrl !== undefined ? { webHomeUrl: config.web.homeUrl } : {}),
+      ...(config.hostReturnUrl !== undefined ? { hostReturnUrl: config.hostReturnUrl } : {}),
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
     // a change is refused, and so is a deployment with none recorded.
@@ -1124,6 +1125,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     const ctx: ApiContext = {
       activityWaits,
       pending,
+      consoleSession: (grant) => oauth.consoleSession(grant),
       pendingPage: (p) =>
         confirmations.issue(
           {
@@ -1132,6 +1134,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             kind: "operation",
             object: p.id,
             version: p.paramsHash,
+            // Neither front end is a connection.
             issuer: WEB_ISSUER,
           },
           now(),
@@ -1506,6 +1509,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             : {}),
           confirmations,
           pending,
+          returnTo: {
+            ...(config.web !== undefined ? { viewer: config.web.origin } : {}),
+            ...(config.hostReturnUrl !== undefined ? { console: config.hostReturnUrl } : {}),
+          },
           userCaller: (tenant: TenantId, user: UserId) =>
             serverUserCaller({
               control,

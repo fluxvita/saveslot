@@ -148,7 +148,7 @@ const ask = async (name: string) => {
   const p = await pending.begin({
     user: USER,
     tenant: TENANT,
-    session: `s${n}`,
+    asker: { from: "viewer", session: `s${n}` },
     kind: "connections.issue",
     params: { v: 1, name, scopes: ["saveslot.read"], slots: "all" },
   });

@@ -1695,6 +1695,13 @@ describe("carrying it out", () => {
              VALUES ($1, $2, $3, $4, 'export', '{"v":1}', 'p', $5, $5, 'waiting')`,
           [`cf_${a.tenant}`, o, a.tenant, `s_${a.tenant}`, NOW],
         );
+        // One the deployer's front end asked for, by its grant and its platform session.
+        await tx.query(
+          `INSERT INTO pending_operations (id, user_id, tenant, console_grant, login_sid, kind,
+             params, params_hash, created_at, expires_at, state)
+             VALUES ($1, $2, $3, $4, 'ps', 'export', '{"v":1}', 'p', $5, $5, 'waiting')`,
+          [`cf_c_${a.tenant}`, o, a.tenant, `g_${a.tenant}`, NOW],
+        );
         // A web login, the page form bound to it, and the marker of a sign-in asked for again,
         // bound to its hash; the same of a login that is not this tenant's, which stay.
         await tx.query(

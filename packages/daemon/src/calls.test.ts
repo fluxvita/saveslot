@@ -64,6 +64,8 @@ async function call(
     server?: boolean;
     /** As `/web` runs it: the web viewer's session. */
     web?: boolean;
+    /** As a console session's call runs it. */
+    narrowOnly?: boolean;
     idempotencyKey?: string;
     /** The refusal whole: its code, message and detail. */
     whole?: boolean;
@@ -92,6 +94,7 @@ async function call(
       call: c,
       warn: (e) => warnings.push(e),
       ...(o.web === true ? { web: true as const } : {}),
+      ...(o.narrowOnly === true ? { narrowOnly: true as const } : {}),
       ...(o.onlyType !== undefined ? { onlyType: o.onlyType } : {}),
     })) as Record<string, unknown>;
   } catch (e) {
@@ -287,6 +290,23 @@ describe("connections in the contract's shape, and who may call what", () => {
     });
     expect(await refusal([`sl_${"0".repeat(16)}`])).toEqual(byName);
     expect(await refusal([id.toLowerCase()])).toEqual(byName);
+  });
+
+  it("a front end in a browser only narrows a range by itself, judged as it is written", async () => {
+    const issued = await call(user, "connections.issue", {
+      name: "porch sensor",
+      slots: ["Ledger"],
+    });
+    const id = issued["id"];
+    for (const o of [{ web: true }, { narrowOnly: true }]) {
+      expect(await call(user, "connections.update", { id, slots: "all" }, o)).toMatchObject({
+        refused: "insufficient_scope",
+      });
+      expect(await call(user, "connections.update", { id, slots: ["Ledger"] }, o)).toMatchObject({
+        id,
+      });
+    }
+    expect(await call(user, "connections.update", { id, slots: "all" })).toMatchObject({ id });
   });
 
   it('connections.update takes the name or the slots, one a call; slots by name, by ID or "all"', async () => {
