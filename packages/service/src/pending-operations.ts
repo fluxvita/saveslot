@@ -160,8 +160,8 @@ function statusAt(
 /**
  * The table, the same statements where the OAuth group is made and where it upgrades to format 6.
  * `idem_key`: unique while a row waits only, so that the key makes another once it has ended; an
- * expired row still says `waiting`, which `begin` takes out of the way first. `login`: the sign-in
- * whose page carried it out (`claimOnPage`), none when the command line did. `relogin_failed`: a
+ * expired row still says `waiting`, which `begin` takes out of the way first. `login`: the signing
+ * in under which its page carried it out (`claimOnPage`), none when the command line did. `relogin_failed`: a
  * sign-in asked for on its page came back no newer, so the page asks for none again.
  */
 export const PENDING_TABLES: readonly string[] = [
@@ -329,7 +329,7 @@ export class ControlPendingOperations implements PendingOperations {
     );
   }
 
-  /** Whether the sign-in `login` has carried one out already. */
+  /** Whether the signing in `login` (as `claimOnPage` was given it) has carried one out already. */
   async loginUsed(login: string): Promise<boolean> {
     return this.#db.write(async (tx) => {
       const r = await tx.query("SELECT 1 FROM pending_operations WHERE login = $1", [login]);
@@ -399,9 +399,9 @@ export class PageClaimRefused extends Error {
 
 /**
  * Takes the operation `id` from waiting to executing for its confirmation page, and uses the page's
- * form and its link up, all or nothing: in the transaction `tx`, which holds the sign-in `login`
+ * form and its link up, all or nothing: in the transaction `tx`, which holds the login
  * (`IdentityProvider.inLogin`), so that none of it stands once that has ended. The operation first:
- * a sign-in that carried out another one is told by the index of `login`. `PageClaimRefused` for
+ * a signing in that carried out another one is told by the index of `login`. `PageClaimRefused` for
  * the caller to roll back on.
  */
 export async function claimOnPage(
@@ -409,6 +409,7 @@ export async function claimOnPage(
   o: {
     readonly user: UserId;
     readonly id: string;
+    /** What tells this signing in from another: not always the login's ID. */
     readonly login: string;
     /** The page's form token, by its hash, and what it was bound to. */
     readonly form: { readonly hash: string; readonly boundTo: string };

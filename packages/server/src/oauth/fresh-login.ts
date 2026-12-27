@@ -22,3 +22,17 @@ export function signedInSince(
     Date.parse(who.authenticatedAt) >= asked - PLATFORM_CLOCK_SECONDS * 1000
   );
 }
+
+/**
+ * What one signing in is told from another by, for "one login carries out one operation". The local
+ * accounts': the login, whose every row is a password checked. The external login's: the person and
+ * when they signed in, not its row, since a platform that does not ask again gives a new row of the
+ * same signing in for every assertion it signs. Neither form can be taken for the other: a login's
+ * ID has no space.
+ */
+export const signInOf = (
+  who: Pick<CurrentUser, "user" | "session" | "sid" | "authenticatedAt">,
+): string =>
+  who.sid !== undefined && who.authenticatedAt !== undefined
+    ? `${who.user} ${who.authenticatedAt}`
+    : who.session;

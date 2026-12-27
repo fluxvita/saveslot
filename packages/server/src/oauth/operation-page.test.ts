@@ -1,0 +1,267 @@
+// The confirmation page of an operation where the real server's tests do not reach
+// (packages/daemon/src/confirmations.test.ts has the rest; 13-web-viewer/08-reverification «The
+// confirmation page»): an external login whose platform does not ask the person again, a tenant not
+// to be had, and an error that leaves it unknown whether it was done. Over HTTP on a real control
+// database and tenant; the sign-in is the test's own. Fictional IDs and names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  CONFIRM_KEY_PURPOSE,
+  Confirmations,
+  ControlPendingOperations,
+  type CurrentUser,
+  CursorKeys,
+  DEFAULT_APP_ROLE,
+  type IdentityProvider,
+  initWebTables,
+  type ServedTenant,
+  serverUserCaller,
+  voidPendingOf,
+  WEB_ISSUER,
+} from "@fluxvita/saveslot-service";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
+import { testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { handleOAuth } from "./routes.ts";
+
+const T = 120_000;
+const root = mkdtempSync(join(tmpdir(), "saveslot-operation-page-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const EXT = "https://saveslot.example";
+const TENANT = `tn_${"5".repeat(26)}` as const;
+const USER = `u_${"4".repeat(26)}` as const;
+const FAR = "2099-01-01T00:00:00.000Z";
+const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+let bed: OAuthTestBed;
+let server: Server;
+let base: string;
+let confirmations: Confirmations;
+let pending: ControlPendingOperations;
+let who: CurrentUser;
+let told: string[] = [];
+/** What stands between the page and the tenant; none, the tenant as it is. */
+let lend: ((t: ServedTenant) => ServedTenant | Promise<ServedTenant>) | undefined;
+
+/** A login of the external provider: its row, and when the person signed in at the platform. */
+const external = (session: string, authenticatedAt: string): CurrentUser => ({
+  user: USER,
+  session,
+  name: "robin",
+  expiresAt: FAR,
+  sid: "p1",
+  createdAt: soon(1000),
+  authenticatedAt,
+});
+
+beforeAll(async () => {
+  bed = await oauthTestBed({
+    backend: testBackend(),
+    dir: root,
+    tenant: TENANT,
+    user: USER,
+    now: new Date().toISOString(),
+    external: EXT,
+    fetchClient: async () => {
+      throw new Error("no client document is fetched here");
+    },
+  });
+  await initWebTables(bed.control);
+  const keyFile = join(root, "handle-key");
+  await CursorKeys.createFile(keyFile);
+  const cursors = await CursorKeys.fromFile(keyFile);
+  confirmations = new Confirmations({
+    store: bed.oauth,
+    keys: cursors.derive(CONFIRM_KEY_PURPOSE),
+    external: EXT,
+  });
+  pending = new ControlPendingOperations(bed.control);
+  const identity = {
+    currentUser: async () => who,
+    userState: async () => "active",
+    beginLogin: async (_: unknown, returnTo: string) => ({ kind: "redirect", location: returnTo }),
+    inLogin: (_u: string, _l: string, _n: string, fn: (tx: never) => Promise<unknown>) =>
+      bed.control.write((tx) => fn(tx as never)),
+    paths: new Set<string>(),
+  } as unknown as IdentityProvider;
+  server = createServer((req, res) => {
+    void handleOAuth(req, res, {
+      deps: bed.deps,
+      identity,
+      remote: () => "192.0.2.7",
+      now: () => new Date().toISOString(),
+      log: () => {},
+      warn: (event) => told.push(event),
+      confirmations,
+      pending,
+      userCaller: (tenant, user) => {
+        const caller = serverUserCaller({
+          control: bed.cp,
+          appRole: DEFAULT_APP_ROLE,
+          pool: bed.deps.pool,
+          tenant,
+          user,
+        });
+        return {
+          use: async (fn) => {
+            if (lend === undefined) return caller.use(fn);
+            const between = lend;
+            return caller.use(async (t, principal) => {
+              const given = await between(t);
+              return fn(given, principal);
+            });
+          },
+        };
+      },
+      cursors,
+      windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}, T);
+afterAll(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+  await bed?.close();
+}, T);
+
+let n = 0;
+beforeEach(async () => {
+  lend = undefined;
+  told = [];
+  n++;
+  await bed.control.write((tx) =>
+    tx.query(
+      `INSERT INTO web_sessions (token_hash, user_id, login, login_sid, name, code_hash,
+           established_at, expires_at) VALUES ($1, $2, $1, 'p1', 'robin', $1, $3, $4)`,
+      [`s${n}`, USER, new Date().toISOString(), FAR],
+    ),
+  );
+});
+
+/** One asked for: its ID, its name and its page. */
+const ask = async (name: string) => {
+  const p = await pending.begin({
+    user: USER,
+    tenant: TENANT,
+    session: `s${n}`,
+    kind: "connections.issue",
+    params: { v: 1, name, scopes: ["saveslot.read"], slots: "all" },
+  });
+  const url = await confirmations.issue(
+    {
+      tenant: TENANT,
+      account: USER,
+      kind: "operation",
+      object: p.id,
+      version: p.paramsHash,
+      issuer: WEB_ISSUER,
+    },
+    new Date().toISOString(),
+  );
+  return { id: p.id, page: new URL(url).pathname };
+};
+const get = async (path: string) => {
+  const r = await fetch(`${base}${path}`, { redirect: "manual" });
+  return { status: r.status, text: await r.text(), to: r.headers.get("location") ?? "" };
+};
+/** Presses `choice` on a page read long enough ago. */
+const press = async (html: string, choice: string) => {
+  const field = (re: RegExp) => re.exec(html)?.[1] ?? "";
+  await bed.control.write((tx) =>
+    tx.query("UPDATE confirmations SET shown_at = $1 WHERE shown_at IS NOT NULL", [soon(-5000)]),
+  );
+  const r = await fetch(`${base}${field(/<form method="post" action="([^"]+)"/)}`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: EXT },
+    body: new URLSearchParams({
+      form_token: field(/name="form_token" value="([^"]+)"/),
+      offered: field(/name="offered" value="([^"]+)"/),
+      choice,
+    }).toString(),
+  });
+  return { status: r.status, text: await r.text() };
+};
+const statusOf = async (id: string) => (await pending.get(USER, id))?.status;
+const DO = 'value="do"';
+
+it("a platform that does not ask again: its new login is the same signing in, and carries out no second one", async () => {
+  const [x, y] = [await ask("phone"), await ask("tablet")];
+  const signedIn = soon(500);
+  who = external("l1", signedIn);
+  expect((await press((await get(x.page)).text, "do")).status).toBe(200);
+  // Asked to sign in again, the platform signs another assertion of the same signing in.
+  const link = /<a href="([^"]+)">/.exec((await get(y.page)).text)?.[1] as string;
+  const back = (await get(link)).to;
+  who = external("l2", signedIn);
+  expect((await get(back)).to).toBe(y.page);
+  const page = (await get(y.page)).text;
+  expect(page).not.toContain(DO);
+  // Nor is the link given for ever: the command line instead.
+  expect(page).not.toContain("<a href");
+  expect(page).toContain(`saveslot approve ${y.id}`);
+  expect(await statusOf(y.id)).toBe("waiting");
+  // Signed in for it after all.
+  who = external("l3", soon(900));
+  expect((await press((await get(y.page)).text, "do")).status).toBe(200);
+  expect(await statusOf(y.id)).toBe("executed");
+});
+
+it("the tenant not to be had: nothing is done, it waits again, and the page there can do it", async () => {
+  const { id, page } = await ask("watch");
+  who = external("l4", soon(1100));
+  const shown = (await get(page)).text;
+  lend = () => {
+    throw new Error("unreachable");
+  };
+  const r = await press(shown, "do");
+  lend = undefined;
+  expect([r.status, r.text.includes("nothing was done. You can try again")]).toEqual([503, true]);
+  expect(told).toContain("confirmation_released");
+  expect(await statusOf(id)).toBe("waiting");
+  // The link was used: a new one, under the same signing in, which has carried out nothing.
+  expect((await get(page)).status).toBe(410);
+  expect((await press(r.text, "do")).status).toBe(200);
+  expect(await statusOf(id)).toBe("executed");
+});
+
+it("the web session signed out while the tenant was not to be had: it no longer waits", async () => {
+  const { id, page } = await ask("glasses");
+  who = external("l5", soon(1300));
+  const shown = (await get(page)).text;
+  lend = async () => {
+    await bed.control.write((tx) => voidPendingOf(tx, [`s${n}`]));
+    throw new Error("unreachable");
+  };
+  const r = await press(shown, "do");
+  expect([r.status, r.text.includes("no longer waiting"), r.text.includes("<form")]).toEqual([
+    410,
+    true,
+    false,
+  ]);
+  expect(await statusOf(id)).toBe("voided");
+});
+
+it("an error that is not the contract's once it had begun: it may have been done", async () => {
+  const { id, page } = await ask("clock");
+  who = external("l6", soon(1500));
+  const shown = (await get(page)).text;
+  lend = (t) => ({
+    ...t,
+    connections: {
+      ...t.connections,
+      issue: async () => {
+        throw new Error("the connection to the database was lost");
+      },
+    },
+  });
+  const r = await press(shown, "do");
+  expect([r.status, r.text.includes("it may have been done")]).toEqual([500, true]);
+  expect(r.text).not.toContain("Nothing was changed");
+  expect(told).toContain("confirmation_unsure");
+  expect(await statusOf(id)).toBe("failed");
+});

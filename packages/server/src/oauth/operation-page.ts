@@ -37,7 +37,7 @@ import type { ConfirmPageContext } from "./confirm-context.ts";
 import { DECLINE, formBinding, page, say, send } from "./confirm-html.ts";
 import type { ConfirmTexts } from "./confirm-texts.ts";
 import { FORM_SECONDS, identityResponse, redirect } from "./consent.ts";
-import { signedInSince } from "./fresh-login.ts";
+import { signedInSince, signInOf } from "./fresh-login.ts";
 import { operationTexts } from "./operation-texts.ts";
 import { operationParams, operationResult } from "./operation-view.ts";
 import { type Lang, oauthTexts } from "./texts.ts";
@@ -82,7 +82,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
   if (p.status !== "waiting") return tell(410, w.closed);
 
   const newer = signedInSince(who, p.createdAt);
-  const usable = async () => newer && !(await pending.loginUsed(who.session));
+  const signIn = signInOf(who);
+  const usable = async () => newer && !(await pending.loginUsed(signIn));
 
   if (o.isReturn) {
     const back = confirmations.returnOf(o.entry);
@@ -100,7 +101,10 @@ export async function operationPage(o: OperationPage): Promise<number> {
         oauthTexts(o.lang),
       );
     }
-    if (o.ident.query.get(AGAIN) === mark && !newer) await pending.reloginFailed(who.user, p.id);
+    // Not newer, or the same signing in that carried out another: asking once more would not help.
+    if (o.ident.query.get(AGAIN) === mark && !(await usable())) {
+      await pending.reloginFailed(who.user, p.id);
+    }
     return redirect(res, `${CONFIRM_PATH}${token}`);
   }
 
@@ -202,7 +206,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
       claimOnPage(tx, {
         user: who.user,
         id: p.id,
-        login: who.session,
+        login: signIn,
         form: { hash: formHash, boundTo },
         link: o.entry.hash,
         now,
@@ -253,6 +257,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
     if (!begun) {
       // The tenant was not to be had: it waits again, and its link was used. A new one.
       ctx.warn("confirmation_released", { confirmation: p.id });
+      // Voided instead, when the web session ended meanwhile.
+      if ((await pending.get(who.user, p.id))?.status !== "waiting") return tell(410, w.closed);
       const again = await confirmations.issueEntry(
         {
           tenant: o.entry.tenant,

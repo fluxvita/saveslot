@@ -204,13 +204,13 @@ In server mode only. It is the kind `operation` of the confirmation page for the
 - the login was made (by the control database's clock) after the operation was recorded;
 - the person finished signing in no earlier than 30 seconds before it was recorded. For a local account that is when the login was made; for an external login it is the assertion's `auth_time` ([`../02-architecture.md`](../02-architecture.md) §12), and the 30 seconds allow for the platform's clock. The first alone is not enough: a platform can reuse its own login state and sign a new assertion without the person signing in again.
 
-**One login carries out one operation**: which login was used is recorded on the operation, and a unique constraint of the database holds it, so that of two tabs submitting at once only one operation is carried out; the other still waits, and can be confirmed after signing in again. One that goes back to waiting because it had not begun (§3.3) has not used the login.
+**One login carries out one operation**: which signing in was used is recorded on the operation, for a local account the login, for an external login the user with the assertion's `auth_time`. A platform that does not ask the person again signs a new assertion of the same signing in, and the login made from it is no other one. A unique constraint of the database holds this, so that of two tabs submitting at once only one operation is carried out; the other still waits, and can be confirmed after signing in again. One that goes back to waiting because it had not begun (§3.3) has not used the login.
 
 **Signing in again**: when the login is not fresh, or has carried one out already, the page shows the operation all the same, with "sign in again to continue" and refusing, and does not send the person away by itself.
 
 - It is a link and not a form: a browser checks the redirects after a form's answer against `form-action`, and the platform's login page may be elsewhere. It only starts a login, one that asks the person to sign in again (`promptLogin`).
 - After the login the page is **shown again**, and only then has the button that carries the operation out; signing in carries out nothing by itself.
-- When such a login comes back and is still not fresh (the platform did not ask the person to sign in again, or the assertion has no `auth_time`), that is recorded on the operation: the link is not offered again, and the page says to approve it on the command line. The way back carries a mark only this service can make, so no other visit records it.
+- When such a login comes back and is still not fresh, or has carried one out already (the platform did not ask the person to sign in again, or the assertion has no `auth_time`), that is recorded on the operation: the link is not offered again, and the page says to approve it on the command line. The way back carries a mark only this service can make, so no other visit records it.
 
 **Refusing** does not need a fresh login: the user the operation is of can refuse it at any time, which closes it, and nothing is done.
 
