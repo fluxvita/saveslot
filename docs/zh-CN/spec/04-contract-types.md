@@ -3268,6 +3268,7 @@ interface ArtifactEvaluation {
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
   tables?: TableId[];                             // 这次求值执行成功的各条查询读到的表：分析时绑定的表 ID，外部只读表也算，去重（12-artifacts/03-evaluation §5）
+  tables_changed_at?: Instant;                    // tables 里的表最近一次变化的时刻，在执行第一条查询之前取；外部只读表不在内；只给能经 activity 读到这些表的调用方（12-artifacts/03-evaluation §5）
   /** insight 区块的撰写时刻；stale 只给所有者本人的用户会话（12-artifacts/03-evaluation §5）。 */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
   actions?: Record<string, ActionView>;           // 操作区块此刻的视图，只给网页会话（12-artifacts/05-actions §5）

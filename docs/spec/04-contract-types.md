@@ -3268,6 +3268,7 @@ interface ArtifactEvaluation {
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
   tables?: TableId[];                             // the tables the queries that succeeded read: the table IDs the analysis bound, linked tables included, each once (12-artifacts/03-evaluation §5)
+  tables_changed_at?: Instant;                    // when a table in tables last changed, taken before the first query runs; linked tables are not in it; given only to a caller that can read these tables through activity (12-artifacts/03-evaluation §5)
   /** When each insight block was written; stale is given only to the owner's own user session (12-artifacts/03-evaluation §5). */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
   actions?: Record<string, ActionView>;           // the views of the action blocks now, for a web session only (12-artifacts/05-actions §5)
