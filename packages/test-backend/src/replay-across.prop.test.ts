@@ -1134,15 +1134,14 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
       (r) => JSON.parse(r) as { yielded_row: string | null },
     );
     expect(keys.filter((e) => e.yielded_row !== null).length).toBe(1);
-    // A corroboration with its explicit ends is among the source table's rows: one item, with a
-    // row for each of its sources (its value's and its interval's), every row the same ends.
+    // A corroboration is among the source table's rows: one item, with a row for each of its
+    // sources (its value's and its interval's).
     type Row = {
       event_seq: number;
       row_id: string;
       field_id: string;
       k: number;
       corroborated: boolean;
-      corroboration_ends: string | null;
     };
     const corroborations = (want.get("base_sources")?.rows ?? [])
       .map((r) => JSON.parse(r) as Row)
@@ -1151,9 +1150,7 @@ describe.skipIf(cell === undefined)("a log replayed on the other backend", () =>
       corroborations.map((r) => JSON.stringify([r.event_seq, r.row_id, r.field_id, r.k])),
     );
     expect(items.size).toBe(1);
-    expect([...new Set(corroborations.map((r) => r.corroboration_ends))]).toEqual([
-      '["2026-11-15","2026-11-16"]',
-    ]);
+    expect(corroborations.length).toBe(2);
   };
 
   it("every kind of step, written on PGlite and replayed on PostgreSQL", async () => {

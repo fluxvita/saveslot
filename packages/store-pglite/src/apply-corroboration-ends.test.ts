@@ -1,9 +1,10 @@
-// The explicit ends apply writes for a corroboration (02-architecture §8 `base_sources`
-// `corroboration_ends`; 09-event-format §5.7 «Corroboration endpoints»; 05-time «Corroboration endpoint»), wired request by
-// request: each op its own `ops/<i>/valid`, `today` or `now` by the table's granularity, an end
-// given without a start, a correction's span, every source's row, and none on a table without
-// business time. Requests are judged by judge and encoded by the record mapping, one write.head
-// per request (several ops in one), then applied on storage. A write cut into several items (which
+// A corroboration's explicit ends (09-event-format §5.7 «Corroboration endpoints»; 05-time
+// «Corroboration endpoint»), wired request by request: each op its own `ops/<i>/valid`, `today` or
+// `now` by the table's granularity, an end given without a start, a correction's span, and none on
+// a table without business time; and the source table marking each source's row of a corroboration
+// (02-architecture §8 `base_sources`). Requests are judged by judge and encoded by the record
+// mapping, one write.head per request (several ops in one), then applied on storage; the ends are
+// read back from the log, as the write pipeline reads them. A write cut into several items (which
 // takes a conflict): apply-corroboration.test.ts.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -230,25 +231,29 @@ async function requests(
   return { store, judgements };
 }
 
-/** The source table's rows of an event: its items, each source's row, and their ends. */
-const rowsOf = async (store: PgliteTenantStore, event: number) =>
-  (
-    await store.read((tx) =>
-      tx.query<{
-        field_id: string;
-        k: number;
-        n: number;
-        corroborated: boolean;
-        corroboration_ends: string | null;
-      }>(
-        `SELECT field_id, k, n, corroborated, corroboration_ends FROM base_sources
-         WHERE event_seq = $1 AND source_kind = 'value' ORDER BY field_id COLLATE "C", k, n`,
-        [event],
-      ),
-    )
-  ).rows;
+/**
+ * The source table's rows of an event's values: its items, a row for each source, and the explicit
+ * ends the log gives the item (null for one that is no corroboration).
+ */
+const rowsOf = async (store: PgliteTenantStore, t: Table, event: number) =>
+  store.read(async (tx) => {
+    const { rows } = await tx.query<{
+      field_id: string;
+      k: number;
+      n: number;
+      corroborated: boolean;
+    }>(
+      `SELECT field_id, k, n, corroborated FROM base_sources
+       WHERE event_seq = $1 AND source_kind = 'value' ORDER BY field_id COLLATE "C", k, n`,
+      [event],
+    );
+    const { items } = await judgeStateFromLog(tx, ctxOf(t));
+    return rows.map((r) => {
+      const x = items.find((i) => i.event === event && i.target === r.field_id && i.k === r.k);
+      return { ...r, ends: x?.status === "corroborated" ? x.explicitEnds : null };
+    });
+  });
 
-const ends = (...ps: string[]) => JSON.stringify(ps);
 /** The items of the `n`th op as judge recorded them. */
 const itemsOf = (js: readonly { record: unknown }[], n: number) =>
   (js[n]?.record as { items?: { status: string; valid: unknown }[] } | undefined)?.items ?? [];
@@ -291,22 +296,22 @@ describe("each op, each source: its own ends", () => {
           ],
         },
       ]);
-      expect(await rowsOf(store, 21)).toEqual([
+      expect(await rowsOf(store, "t2", 21)).toEqual([
         {
           field_id: "f2",
           k: 0,
           n: 0,
           corroborated: true,
-          corroboration_ends: ends(d("11-01"), d("11-10")),
+          ends: [d("11-01"), d("11-10")],
         },
       ]);
-      expect(await rowsOf(store, 22)).toEqual([
+      expect(await rowsOf(store, "t2", 22)).toEqual([
         {
           field_id: "f3",
           k: 0,
           n: 0,
           corroborated: true,
-          corroboration_ends: ends(d("11-03"), d("11-15")),
+          ends: [d("11-03"), d("11-15")],
         },
       ]);
     },
@@ -314,7 +319,7 @@ describe("each op, each source: its own ends", () => {
   );
 
   it(
-    "an item with two sources: every source's row has the same ends",
+    "an item with two sources: every source's row is marked, and the item has its ends",
     async () => {
       const { store } = await requests("t2", [
         {
@@ -337,23 +342,23 @@ describe("each op, each source: its own ends", () => {
           sources: [3, 4],
         },
       ]);
-      const both = ends(d("11-01"), d("11-10"));
-      expect(await rowsOf(store, 21)).toEqual([
-        { field_id: "f2", k: 0, n: 0, corroborated: true, corroboration_ends: both },
-        { field_id: "f2", k: 0, n: 1, corroborated: true, corroboration_ends: both },
+      const both = [d("11-01"), d("11-10")];
+      expect(await rowsOf(store, "t2", 21)).toEqual([
+        { field_id: "f2", k: 0, n: 0, corroborated: true, ends: both },
+        { field_id: "f2", k: 0, n: 1, corroborated: true, ends: both },
       ]);
       // The interval's sources (the same two, the interval given and not mapped) are rows of the
-      // same item: they carry the same ends.
+      // same item, marked the same.
       const all = await store.read((tx) =>
-        tx.query<{ n: number; source_kind: string; corroboration_ends: string | null }>(
-          "SELECT n, source_kind, corroboration_ends FROM base_sources WHERE event_seq = 21 ORDER BY n",
+        tx.query<{ n: number; source_kind: string; corroborated: boolean }>(
+          "SELECT n, source_kind, corroborated FROM base_sources WHERE event_seq = 21 ORDER BY n",
         ),
       );
-      expect(all.rows.map((r) => [r.n, r.source_kind, r.corroboration_ends])).toEqual([
-        [0, "value", both],
-        [1, "value", both],
-        [2, "interval", both],
-        [3, "interval", both],
+      expect(all.rows.map((r) => [r.n, r.source_kind, r.corroborated])).toEqual([
+        [0, "value", true],
+        [1, "value", true],
+        [2, "interval", true],
+        [3, "interval", true],
       ]);
     },
     T,
@@ -384,13 +389,13 @@ describe("the interval as written", () => {
           ],
         },
       ]);
-      expect((await rowsOf(store, 21))[0]?.corroboration_ends).toBe(ends(d("11-10"), d("11-20")));
+      expect((await rowsOf(store, "t2", 21))[0]?.ends).toEqual([d("11-10"), d("11-20")]);
     },
     T,
   );
 
   it(
-    "a correction's span (no interval given) starting today: no ends, an empty list",
+    "a correction's span (no interval given) starting today: no ends",
     async () => {
       // b: 5000 from 10-01, 6000 from 11-10 (today). The span containing now is [11-10, ∞): a
       // correction restating 6000 there corroborates it, and its interval was not given.
@@ -412,13 +417,13 @@ describe("the interval as written", () => {
       expect(itemsOf(judgements, 2)).toMatchObject([
         { status: "corroborated", valid: [{ from: d("11-10"), to: null }] },
       ]);
-      expect((await rowsOf(store, 31))[0]?.corroboration_ends).toBe("[]");
+      expect((await rowsOf(store, "t2", 31))[0]?.ends).toEqual([]);
     },
     T,
   );
 
   it(
-    "the head's ops/<i>/valid not there to read: no ends, on apply's side and on judge's",
+    "the head's ops/<i>/valid not there to read: no ends",
     async () => {
       endsMayBeUnnamed("the block that states the day is left out of the head on purpose");
       // The same corroboration as with an end given without a start, its interval block left out
@@ -441,8 +446,8 @@ describe("the interval as written", () => {
           without: ["ops/0/valid"],
         },
       ]);
-      expect(await rowsOf(store, 21)).toMatchObject([
-        { field_id: "f2", corroborated: true, corroboration_ends: "[]" },
+      expect(await rowsOf(store, "t2", 21)).toMatchObject([
+        { field_id: "f2", corroborated: true, ends: [] },
       ]);
       const state = await store.read((tx) => judgeStateFromLog(tx, ctxOf("t2")));
       expect(state.items.find((x) => x.event === 21)).toMatchObject({
@@ -498,18 +503,17 @@ describe("the interval as written", () => {
           ],
         },
       ]);
-      expect((await rowsOf(store, 21))[0]?.corroboration_ends).toBe(
-        ends(at("11-05T08:30:00"), at("11-08T00:00:00")),
-      );
-      expect((await rowsOf(store, 31))[0]?.corroboration_ends).toBe(
-        ends(NOW, at("11-20T00:00:00")),
-      );
+      expect((await rowsOf(store, "t3", 21))[0]?.ends).toEqual([
+        at("11-05T08:30:00"),
+        at("11-08T00:00:00"),
+      ]);
+      expect((await rowsOf(store, "t3", 31))[0]?.ends).toEqual([NOW, at("11-20T00:00:00")]);
     },
     T,
   );
 });
 
-describe("a table without business time: a corroboration, with no ends (null)", () => {
+describe("a table without business time: a corroboration with no ends", () => {
   it.each([
     ["an event table", "t4", { f1: d("11-05"), f2: "5000" }],
     ["a timeless table", "t5", { f2: "5000" }],
@@ -521,8 +525,8 @@ describe("a table without business time: a corroboration, with no ends (null)", 
         { ops: [write(20, { f2: "5000" }, { seen: 10, explicit: ["f2"] })] },
       ]);
       expect(itemsOf(judgements, 1).map((x) => x.status)).toEqual(["corroborated"]);
-      expect(await rowsOf(store, 21)).toEqual([
-        { field_id: "f2", k: 0, n: 0, corroborated: true, corroboration_ends: null },
+      expect(await rowsOf(store, t, 21)).toEqual([
+        { field_id: "f2", k: 0, n: 0, corroborated: true, ends: [] },
       ]);
     },
     T,

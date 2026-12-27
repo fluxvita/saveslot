@@ -1,9 +1,9 @@
 // Corroborations on a state table, applied (05-time «Writing with the same value», «Corroboration endpoint»; 02-architecture §8
-// `base_sources`): a corroboration's explicit ends are written once in `corroboration_ends`, the
-// default end not among them; they are blocking points while they count, so a later interval
+// `base_sources`): the source table marks them; a corroboration's explicit ends are read back from
+// the log, the default end not among them; they are blocking points while they count, so a later interval
 // resolved with a default end stops there and records the corroboration among its deps; a write
 // covering the point, or a revert taking the corroboration back, stops it counting, and a revert
-// of the covering write makes it count again. The column is never changed after it is written.
+// of the covering write makes it count again.
 //
 // The corroborations come from the record mapping's events (the write pipeline takes
 // `evidence_by_field` later); the writes after them go through the pipeline.
@@ -30,6 +30,7 @@ import {
   createSlotEvents,
   eventsOfSteps,
   judged,
+  judgeStateFromLog,
   type LoggedEvent,
   SLOT,
   shape,
@@ -167,13 +168,7 @@ async function applied(ops: LogEntry[]) {
   );
   await run(createSlotEvents({ compiled: COMPILED as never, changes: CHANGES as never }));
   const { steps } = judged(STATE, (ops as never[]).map(asWritten), []);
-  const ctx = {
-    table: "t2" as never,
-    target: { entity: ENTITY as never },
-    shape: shape(STATE),
-    granularity: "date" as const,
-  };
-  const perStep: LoggedEvent[][] = eventsOfSteps(ctx, steps, (after, n) => after + 1 + n);
+  const perStep: LoggedEvent[][] = eventsOfSteps(CTX, steps, (after, n) => after + 1 + n);
   for (const evs of perStep) {
     const head = evs[0]?.seq as number;
     for (let tail = (await store.read(readTail))?.seq ?? 0; tail < head - 1; tail++)
@@ -222,30 +217,41 @@ const update = (ver: number, from: string, b: string, more: Record<string, unkno
   ],
 });
 
+/** The row as judge reads it back from the log, as the write pipeline does. */
+const CTX = {
+  table: "t2" as never,
+  target: { entity: ENTITY as never },
+  shape: shape(STATE),
+  granularity: "date" as const,
+};
+
 /**
- * A corroboration's row in the source table: whether it is one and its explicit ends. One row an
- * item (its first, n = 0): every row of an item has the same ends (apply-corroboration-ends).
+ * An event's items on a field in the source table: whether each is a corroboration there, and its
+ * explicit ends as the log gives them (null for an item that is none).
  */
 const endsOf = async (store: PgliteTenantStore, event: number, field = "f2") =>
+  store.read(async (tx) => {
+    const { rows } = await tx.query<{ k: number; corroborated: boolean }>(
+      `SELECT k, corroborated FROM base_sources
+       WHERE event_seq = $1 AND field_id = $2 AND n = 0 ORDER BY k`,
+      [event, field],
+    );
+    const { items } = await judgeStateFromLog(tx, CTX);
+    return rows.map((r) => {
+      const x = items.find((i) => i.event === event && i.target === field && i.k === r.k);
+      return { ...r, ends: x?.status === "corroborated" ? x.explicitEnds : null };
+    });
+  });
+/** Whether each item an event wrote in the source table is a corroboration, whatever the field. */
+const corroboratedOf = async (store: PgliteTenantStore, event: number) =>
   (
     await store.read((tx) =>
-      tx.query<{ k: number; corroborated: boolean; corroboration_ends: string | null }>(
-        `SELECT k, corroborated, corroboration_ends FROM base_sources
-         WHERE event_seq = $1 AND field_id = $2 AND n = 0 ORDER BY k`,
-        [event, field],
-      ),
-    )
-  ).rows;
-/** The explicit ends of every item an event wrote in the source table, whatever the field. */
-const endsOfEvent = async (store: PgliteTenantStore, event: number) =>
-  (
-    await store.read((tx) =>
-      tx.query<{ corroboration_ends: string | null }>(
-        `SELECT corroboration_ends FROM base_sources WHERE event_seq = $1 AND n = 0 ORDER BY field_id, k`,
+      tx.query<{ corroborated: boolean }>(
+        "SELECT corroborated FROM base_sources WHERE event_seq = $1 AND n = 0 ORDER BY field_id, k",
         [event],
       ),
     )
-  ).rows.map((r) => r.corroboration_ends);
+  ).rows.map((r) => r.corroborated);
 /** A block of the `write.base` of an operation. */
 const baseBlock = async (store: PgliteTenantStore, op: number, path: string) =>
   store.read(async (tx) => {
@@ -278,7 +284,7 @@ const verNow = async (store: PgliteTenantStore) =>
 
 const BASE = write(10, "5000", "10-01", "open");
 
-describe("a corroboration's explicit ends are written once (05-time «Corroboration endpoint»)", () => {
+describe("a corroboration's explicit ends (05-time «Corroboration endpoint»)", () => {
   it(
     "the start and an explicit end; a default end, stopping at a real change, is not one",
     async () => {
@@ -293,11 +299,9 @@ describe("a corroboration's explicit ends are written once (05-time «Corroborat
       expect(await baseBlock(store, 30, "span/f2/0")).toMatchObject({
         valid: { from: "2026-11-05", to: "2026-11-15" },
       });
-      expect(await endsOf(store, 31)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-05"]' },
-      ]);
+      expect(await endsOf(store, 31)).toEqual([{ k: 0, corroborated: true, ends: ["2026-11-05"] }]);
       expect(await endsOf(store, 41)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-05","2026-11-10"]' },
+        { k: 0, corroborated: true, ends: ["2026-11-05", "2026-11-10"] },
       ]);
       // No interval given: the pipeline writes "from now, to the next change"; now is the head's
       // `today`, the table being by day. The start is an end all the same.
@@ -312,13 +316,9 @@ describe("a corroboration's explicit ends are written once (05-time «Corroborat
         return ctx?.state === "present" ? (ctx.value as { today: string }).today : undefined;
       });
       expect(today).toMatch(/^2026-/);
-      expect(await endsOf(store2, 41)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: JSON.stringify([today]) },
-      ]);
+      expect(await endsOf(store2, 41)).toEqual([{ k: 0, corroborated: true, ends: [today] }]);
       // A write's own items: not a corroboration, no ends.
-      expect(await endsOf(store, 11)).toEqual([
-        { k: 0, corroborated: false, corroboration_ends: null },
-      ]);
+      expect(await endsOf(store, 11)).toEqual([{ k: 0, corroborated: false, ends: null }]);
     },
     T,
   );
@@ -336,15 +336,15 @@ describe("a corroboration's explicit ends are written once (05-time «Corroborat
       ]);
       // The candidate (k 1) is not in effect: it has no row in the source table.
       expect(await endsOf(store, 31)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-05"]' },
-        { k: 2, corroborated: true, corroboration_ends: '["2026-11-20"]' },
+        { k: 0, corroborated: true, ends: ["2026-11-05"] },
+        { k: 2, corroborated: true, ends: ["2026-11-20"] },
       ]);
     },
     T,
   );
 
   it(
-    "a corroboration in the middle of a write: neither end bounds it, so an empty list",
+    "a corroboration in the middle of a write: neither end bounds it, so none",
     async () => {
       // b: 5000 from 10-01; 3000 over [11-01, 11-08) (#20) and over [11-12, 11-25) (#30). #40,
       // seeing #10, restates 5000 over [11-05, 11-20): candidates on either side, 5000 still over
@@ -356,9 +356,7 @@ describe("a corroboration's explicit ends are written once (05-time «Corroborat
         write(40, "5000", "11-05", "11-20", { seen: 10, explicit: true }),
       ]);
       // The candidates (k 0, 2) are not in effect: no rows.
-      expect(await endsOf(store, 41)).toEqual([
-        { k: 1, corroborated: true, corroboration_ends: "[]" },
-      ]);
+      expect(await endsOf(store, 41)).toEqual([{ k: 1, corroborated: true, ends: [] }]);
     },
     T,
   );
@@ -379,14 +377,14 @@ describe("a corroboration never awaits: no decision carries one out", () => {
         { kind: "confirm", op: 40, event: 41, target: 31 } as never,
       ]);
       expect(await endsOf(store, 31, "f3")).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-01","2026-11-20"]' },
+        { k: 0, corroborated: true, ends: ["2026-11-01", "2026-11-20"] },
       ]);
       expect(await endsOf(store, 41, "f3")).toEqual([]);
-      // A decision's items have no ends (apply gives none: no raw interval). Null today because
-      // none is a corroboration; pinned so that this turns red if one ever becomes one.
-      const confirmed = await endsOfEvent(store, 41);
+      // None of a decision's items is a corroboration; pinned so that this turns red if one ever
+      // becomes one (it has no raw interval, so no explicit ends).
+      const confirmed = await corroboratedOf(store, 41);
       expect(confirmed.length).toBeGreaterThan(0);
-      expect(confirmed.every((e) => e === null)).toBe(true);
+      expect(confirmed).not.toContain(true);
     },
     T,
   );
@@ -465,9 +463,7 @@ describe("when an end stops counting, and counts again", () => {
       expect(parts(b)).toEqual([
         { result: "applied", after: "7000", valid: span("11-19", "11-25", "11-24") },
       ]);
-      expect(await endsOf(store, 21)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-20"]' },
-      ]);
+      expect(await endsOf(store, 21)).toEqual([{ k: 0, corroborated: true, ends: ["2026-11-20"] }]);
     },
     T,
   );
@@ -528,9 +524,7 @@ describe("when an end stops counting, and counts again", () => {
       ]);
       const deps = ((await baseBlock(store, b.seq, "span/f2/0")) as { deps?: unknown[] }).deps;
       expect(deps).toContainEqual({ event: 21, field: "f2", k: 0 });
-      expect(await endsOf(store, 21)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-20"]' },
-      ]);
+      expect(await endsOf(store, 21)).toEqual([{ k: 0, corroborated: true, ends: ["2026-11-20"] }]);
     },
     T,
   );
@@ -599,14 +593,11 @@ describe("when an end stops counting, and counts again", () => {
       ]);
       const b = await send(store, update(await verNow(store), "11-02", "3000"));
       expect(parts(b)).toEqual([{ result: "applied", after: "3000", valid: span("11-02", null) }]);
-      expect(await endsOf(store, 21)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-20"]' },
-      ]);
-      // A revert's write-backs have no ends either (only a caller's write or revoke has them);
-      // likewise pinned for when a write-back can be a corroboration.
-      const undone = await endsOfEvent(store, 31);
+      expect(await endsOf(store, 21)).toEqual([{ k: 0, corroborated: true, ends: ["2026-11-20"] }]);
+      // None of a revert's write-backs is a corroboration either; likewise pinned.
+      const undone = await corroboratedOf(store, 31);
       expect(undone.length).toBeGreaterThan(0);
-      expect(undone.every((e) => e === null)).toBe(true);
+      expect(undone).not.toContain(true);
     },
     T,
   );
@@ -691,9 +682,7 @@ describe("replayed from an empty storage (K12)", () => {
     async () => {
       const store = await applied(HISTORY);
       await send(store, update(await verNow(store), "11-19", "7000"));
-      expect(await endsOf(store, 21)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-20"]' },
-      ]);
+      expect(await endsOf(store, 21)).toEqual([{ k: 0, corroborated: true, ends: ["2026-11-20"] }]);
       const replica = await replayed(store);
       expect(await replica.read(everything)).toEqual(await store.read(everything));
     },
@@ -701,25 +690,20 @@ describe("replayed from an empty storage (K12)", () => {
   );
 
   it(
-    "the head's interval removed by a deletion: no ends (an empty list), never now; the rest the same",
+    "the head's interval removed by a deletion: no ends, never now; the tables the same",
     async () => {
       // The corroboration starts today (the heads' `today`, 11-05): were "now" put in for the
-      // removed interval, it would bound the item and be written.
+      // removed interval, it would bound the item and be an end.
       const store = await applied([
         BASE,
         write(20, "5000", "11-05", "11-20", { seen: 10, explicit: true }),
       ]);
       expect(await endsOf(store, 21)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: '["2026-11-05","2026-11-20"]' },
+        { k: 0, corroborated: true, ends: ["2026-11-05", "2026-11-20"] },
       ]);
       const replica = await replayed(store, [[20, "ops/0/valid"]]);
-      expect(await endsOf(replica, 21)).toEqual([
-        { k: 0, corroborated: true, corroboration_ends: "[]" },
-      ]);
-      const { base_sources: a, ...restA } = await replica.read(everything);
-      const { base_sources: b, ...restB } = await store.read(everything);
-      expect(restA).toEqual(restB);
-      expect(a?.length).toBe(b?.length);
+      expect(await endsOf(replica, 21)).toEqual([{ k: 0, corroborated: true, ends: [] }]);
+      expect(await replica.read(everything)).toEqual(await store.read(everything));
     },
     T,
   );
