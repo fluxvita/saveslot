@@ -1780,11 +1780,12 @@ describe.each(both)("%s table", (_, schema, state) => {
     hits.check();
   });
 
-  it("taking a candidate changes no value a write outside its cover set gives", () => {
+  it("taking a candidate changes no value a write outside its cover set gives on the days it spoke of itself", () => {
     // 01-objects «Execution semantics of each decision» take_candidate; 03-deletion «Carried values»: a take_candidate
     // records its merge base and cover set O; a write in effect after the merge base and before
     // the resolution, not in O and not a candidate of the item, keeps giving its value where it
-    // gives one, under any deletions. Checked against the same log with the resolution replaced
+    // gives one on the days it spoke of itself, under any deletions; days it runs on to only
+    // because of a deletion are the take's. Checked against the same log with the resolution replaced
     // by one of the same operation number that writes nothing: a keep_effective listing the same
     // candidates, which stay the candidates it closed, so the writes between them and the
     // resolution are judged as with it (the later operations keep the versions they saw):
@@ -1891,6 +1892,35 @@ describe.each(both)("%s table", (_, schema, state) => {
             );
             return z !== undefined && fromCandidate(z, seen);
           });
+        // What an item had when it was written; undefined where nothing of it took effect then.
+        const recorded = (x: { readonly event: number; readonly target: string; op: number }) => {
+          const own = evaluate(
+            schema,
+            log.filter((e) => e.op <= x.op),
+          ).final.items.filter((y) => y.event === x.event && y.target === x.target);
+          return own.some((y) => y.status === "applied" || y.status === "corroborated")
+            ? union(...own.map((y) => y.valid))
+            : undefined;
+        };
+        // The days it spoke of itself: of the pieces of its interval between the days the items
+        // written before the take begin or end at, those wholly within that.
+        const ownDays = (x: {
+          readonly event: number;
+          readonly target: string;
+          readonly valid: IvSet;
+          op: number;
+        }): IvSet => {
+          const then = state ? recorded(x) : undefined;
+          if (then === undefined) return x.valid;
+          const there = run.final.items
+            .filter((y) => y.op < tc.op && (y.target === x.target || y.target === "existence"))
+            .map((y) => y.valid);
+          return union(
+            ...elementarySegments(endpoints([x.valid, ...there]))
+              .filter((g) => covers(x.valid, g) && covers(then, g))
+              .map((g) => [g]),
+          );
+        };
         for (const [f, segs] of Object.entries(without.fields)) {
           for (const seg of segs ?? []) {
             if (seg.by === undefined) continue;
@@ -1922,9 +1952,10 @@ describe.each(both)("%s table", (_, schema, state) => {
             // operations may be judged otherwise without the resolution, so the values there are
             // not compared, only who gives them.)
             const now = run.final.fields[f as FieldId] ?? [];
-            const ends = endpoints([seg.valid, back, ...now.map((g) => g.valid)]);
+            const own = ownDays(x);
+            const ends = endpoints([seg.valid, back, own, ...now.map((g) => g.valid)]);
             for (const g of state ? elementarySegments(ends) : [{ from: null, to: null }]) {
-              if (!covers(seg.valid, g) || covers(back, g)) continue;
+              if (!covers(seg.valid, g) || covers(back, g) || !covers(own, g)) continue;
               const giver = now.find((h2) => covers(h2.valid, g))?.by?.event;
               expect({ f, at: g, x: x.event, takeGives: giver === resolve.event }).toEqual({
                 f,
@@ -1989,7 +2020,9 @@ describe.each(both)("%s table", (_, schema, state) => {
               x.op < tc.op &&
               !resolve.candidates.includes(x.event) &&
               !cover.has(`${x.event}/${x.target}`);
-            if (outsideO) continue;
+            // Where it runs on to only because of a deletion, the take gives the value.
+            const then = state && outsideO ? recorded(x) : undefined;
+            if (outsideO && (then === undefined || !isEmpty(intersect(then, [g])))) continue;
             if (state && giver === undefined && x === undefined) continue;
             // An event row the deletions removed whole (no required field left): no field gives.
             if (!state && !run.final.exists) continue;
@@ -2486,7 +2519,12 @@ describe.each(both)("%s table", (_, schema, state) => {
       ];
       check({ hit() {} }, extended);
       const g2 = evaluateLog(schema, extended).final.fields["f2"] ?? [];
-      expect(g2.map((x) => [x.value, x.by?.event])).toEqual([["2", 41]]);
+      // #41 stopped at 11-07 when written: it runs on around the take, not over it.
+      expect(g2.map((x) => [x.value, x.by?.event])).toEqual([
+        ["2", 41],
+        ["3", 91],
+        ["2", 41],
+      ]);
     }
   });
 

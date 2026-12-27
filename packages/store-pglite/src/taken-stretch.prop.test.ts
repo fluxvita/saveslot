@@ -213,10 +213,10 @@ it(
         const at = (xs: readonly string[], d: string) =>
           xs.filter((x) => x.slice(0, 5) <= d).at(-1);
         const now = await amounts(true);
-        const taken = before.filter(
-          (x) => x.includes(`: ${chosen[2]} by `) && x.slice(0, 5) >= chosen[3],
-        );
-        expect(taken.length).toBeGreaterThan(0);
+        // The days the choice gave, not others that say the same: B is on D's first day.
+        const giver = at(before, chosen[3])?.split(" by ")[1];
+        const taken = before.filter((x) => x.split(" by ")[1] === giver);
+        expect(taken[0]).toContain(`: ${chosen[2]} by `);
         for (const d of new Set([...before, ...now].map((x) => x.slice(0, 5)))) {
           const was = at(before, d);
           if (was === undefined || !taken.includes(was)) continue;
