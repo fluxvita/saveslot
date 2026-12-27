@@ -2951,7 +2951,7 @@ interface ValidationDetail {
   code: ValidationDetailCode;
   line?: number;                 // 规则 SQL 的行
   valid?: Interval;              // required_in_gap：缺字段的那段区间
-  revoked_by?: Seq;              // 决定引起的 required_in_gap：造成这段没有值的、当前生效的那次撤销；不是撤销造成的不给。不同撤销造成的区间逐段分开列
+  revoked_by?: Seq;              // 决定引起的 required_in_gap：造成这段没有值的、当前生效的那次撤销，只给编号；不是撤销造成的不给，这个调用方现在撤回它不能直接生效的也不给（会被拒，或要等确认：undo_revoke_others 下撤回别的主体做的撤销要等用户确认）。不同撤销造成的区间逐段分开列
   // table：写入的明细都给（这个 op 的表），写法同回执的 slot.table
   allowed_units?: string[]; allowed_values?: string[]; min?: string; max?: string;
   example?: Value;               // type_mismatch：这个字段类型的一个合法取值，照 ops 的 set 里的写法。与这次给的值无关；针对这次的值算出的改法是 suggestion，两者可以同时出现

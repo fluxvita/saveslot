@@ -2951,7 +2951,7 @@ interface ValidationDetail {
   code: ValidationDetailCode;
   line?: number;                 // the line of the rule SQL
   valid?: Interval;              // required_in_gap: the interval in which the field is missing
-  revoked_by?: Seq;              // required_in_gap of a decision: the revoke in effect that left this interval without a value; not given where no revoke did. Intervals left by different revokes are listed one by one
+  revoked_by?: Seq;              // required_in_gap of a decision: the revoke in effect that left this interval without a value, its number only; not given where no revoke did, nor where an undo of it by this caller would not take effect as it is written (it is refused, or waits for a confirmation: under undo_revoke_others, another principal's revoke waits for the user). Intervals left by different revokes are listed one by one
   // table: write details always give it (this op's table), written the same way as the receipt's slot.table
   allowed_units?: string[]; allowed_values?: string[]; min?: string; max?: string;
   example?: Value;               // type_mismatch: a valid value for this field's type, written as in the set of ops. Unrelated to the value given this time; the correction computed for this value is suggestion, and the two may appear together
