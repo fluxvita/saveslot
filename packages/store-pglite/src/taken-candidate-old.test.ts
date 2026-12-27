@@ -235,15 +235,21 @@ describe.each(releases)("%s", (release) => {
     expect(await sound()).toEqual([]);
   });
 
-  it("every deletion pending at the upgrade can be cancelled, in every order", async () => {
-    for (const [l, x] of samples.filter(([l]) => l.startsWith(`${release}, `))) {
-      const ids = Object.values(x.deletions);
-      for (const order of permutations(ids)) {
-        await load(x);
-        for (const id of order) await cancel(id);
-        expect([l, await sound()]).toEqual([l, []]);
-        await writeTo(x);
+  // Every order loads its store again: 7 to 26 s measured on a developer's machine under load, once
+  // over the default 30 s.
+  it(
+    "every deletion pending at the upgrade can be cancelled, in every order",
+    async () => {
+      for (const [l, x] of samples.filter(([l]) => l.startsWith(`${release}, `))) {
+        const ids = Object.values(x.deletions);
+        for (const order of permutations(ids)) {
+          await load(x);
+          for (const id of order) await cancel(id);
+          expect([l, await sound()]).toEqual([l, []]);
+          await writeTo(x);
+        }
       }
-    }
-  });
+    },
+    T,
+  );
 });
