@@ -14,6 +14,7 @@ import type { ReadTx, ResidueMode } from "../store/ports.ts";
 import {
   type ResidueNotDone,
   type ResiduePlaceState,
+  residueDatabaseOf,
   residueProgressOf,
   residueStateOf,
 } from "./purge-residue.ts";
@@ -76,6 +77,7 @@ export async function deletionStatesOf(
     confirmedAt,
     executed,
     progress: await residueProgressOf(tx),
+    onDatabase: await residueDatabaseOf(tx),
     ...(o.residueMode !== undefined ? { residueMode: o.residueMode } : {}),
     ...(o.notDone !== undefined ? { notDone: o.notDone } : {}),
   });

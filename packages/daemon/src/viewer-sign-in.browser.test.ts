@@ -113,6 +113,7 @@ describe.skipIf(!RUN)("the first sign-in to the viewer, in a browser", () => {
           allowedOrigins: [],
           shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
           tenants: { maxOpen: 50, idleSeconds: 300 },
+          residueRewriteLimitMb: 64,
           web: { origin: viewer },
         },
         version: "0.0.0-test",

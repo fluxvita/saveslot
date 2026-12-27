@@ -4,6 +4,7 @@
 > 涉及：`spec/02-architecture.md` §7「残留清理的做法」「残留清理在 PostgreSQL 上需要的权限」、§8 `task_cursors` 一行、§9「服务日志」；`spec/03-data-model/03-deletion.md`「明文残留清单」；`spec/04-contract-types.md` §4.8 `DeletionState`；`spec/06-cli.md`（`status`、`doctor`、`deletion status`）；自部署指南（`guide/13-self-hosting.md`）。以上中英两版。
 > 改的是一类部署上对用户的删除保证。不改事件格式、不改存储格式、不改内核不变量；回执只加一个可选字段，已有字段的含义不变。
 > 取代 [`residue-cleanup-managed-postgres.md`](residue-cleanup-managed-postgres.md) 文首补记里「第一版不做原地清理」这一句。那一稿的同实例新库重建仍是候选，不受影响。
+> 补记（2026-12-27）：实现时加了一条本稿没有的限制。实测剩 240 MB 空闲时，接连重写三张 58 MB 的表，预写日志写满磁盘，整个实例停机。所以缺实例级授权时，一个进程在一次检查点过去之前自动重写的量有上限（缺省 64 MB，`SAVESLOT_RESIDUE_REWRITE_LIMIT_MB`）；表更大的用户要运维调大它才清理。规则与所需的空闲空间在 `spec/02-architecture.md` §7，实测的做法见 `experiments/exp7/disk.sh`。
 > 依据：实验 7 的候选 C′（[`../experiments/exp-7-residue-cleanup.md`](../experiments/exp-7-residue-cleanup.md)）。
 
 ## 1. 问题
