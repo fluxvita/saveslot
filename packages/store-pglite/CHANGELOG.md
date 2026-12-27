@@ -1,5 +1,38 @@
 # @fluxvita/saveslot-store-pglite
 
+## 0.6.2
+
+### Patch Changes
+
+- 3b63573: `saveslot mcp`, the process each MCP host starts, takes less than half the memory it took and answers sooner: it loads only what it needs to forward to the local service and to start it, no longer the whole command line with the kernel and the storage.
+- 14f3d80: **The product is written SaveSlot where people read it.** The command line's output and help, its errors, the MCP texts (the instructions, tool descriptions, receipts and refusals, the prompts, the rules a host's agent is given), the authorization and sign-in pages, and the web viewer's title now write SaveSlot. What is typed or matched stays lowercase: the command `saveslot`, the packages, `~/.saveslot` and its files, `SAVESLOT_*`, the scopes `saveslot.*`, the host entry named `saveslot` and the `## saveslot` section, and the `saveslot …:` tags of log lines.
+- Updated dependencies [6d4407b]
+- Updated dependencies [bdd71af]
+- Updated dependencies [a147dba]
+- Updated dependencies [ea5b253]
+- Updated dependencies [9255fbc]
+- Updated dependencies [f8310b3]
+- Updated dependencies [ecef95a]
+- Updated dependencies [9261335]
+- Updated dependencies [c36def6]
+- Updated dependencies [da0d301]
+- Updated dependencies [3d7a867]
+- Updated dependencies [c79532c]
+- Updated dependencies [cf3c191]
+- Updated dependencies [f30cf53]
+- Updated dependencies [14f3d80]
+- Updated dependencies [05a8a00]
+- Updated dependencies [ee8ac7e]
+- Updated dependencies [0143fdd]
+- Updated dependencies [b4c6daf]
+- Updated dependencies [8b12372]
+- Updated dependencies [f4d3e52]
+- Updated dependencies [dd6030d]
+- Updated dependencies [5f48d8e]
+- Updated dependencies [ce01dd0]
+- Updated dependencies [2df4be3]
+  - @fluxvita/saveslot-kernel@0.6.2
+
 ## 0.6.1
 
 ### Patch Changes

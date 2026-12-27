@@ -1,5 +1,26 @@
 # @fluxvita/saveslot-client
 
+## 0.6.2
+
+### Patch Changes
+
+- 14f3d80: **The product is written SaveSlot where people read it.** The command line's output and help, its errors, the MCP texts (the instructions, tool descriptions, receipts and refusals, the prompts, the rules a host's agent is given), the authorization and sign-in pages, and the web viewer's title now write SaveSlot. What is typed or matched stays lowercase: the command `saveslot`, the packages, `~/.saveslot` and its files, `SAVESLOT_*`, the scopes `saveslot.*`, the host entry named `saveslot` and the `## saveslot` section, and the `saveslot …:` tags of log lines.
+- 6d85a98: `saveslot import` of a larger file no longer prints a `MaxListenersExceededWarning` in the middle of its receipt. The import itself was whole.
+- Updated dependencies [0143fdd]
+- Updated dependencies [c36def6]
+- Updated dependencies [38ffdd4]
+- Updated dependencies [cf3c191]
+- Updated dependencies [acd8637]
+- Updated dependencies [14f3d80]
+- Updated dependencies [05a8a00]
+- Updated dependencies [a360904]
+- Updated dependencies [b5d8bb4]
+- Updated dependencies [9d02edb]
+- Updated dependencies [96cc9e8]
+- Updated dependencies [8b12372]
+- Updated dependencies [f4d3e52]
+  - @fluxvita/saveslot-contract@0.6.2
+
 ## 0.6.1
 
 ### Patch Changes

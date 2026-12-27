@@ -1,5 +1,43 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.6.2
+
+### Patch Changes
+
+- 3b63573: `saveslot mcp`, the process each MCP host starts, takes less than half the memory it took and answers sooner: it loads only what it needs to forward to the local service and to start it, no longer the whole command line with the kernel and the storage.
+- 14f3d80: **The product is written SaveSlot where people read it.** The command line's output and help, its errors, the MCP texts (the instructions, tool descriptions, receipts and refusals, the prompts, the rules a host's agent is given), the authorization and sign-in pages, and the web viewer's title now write SaveSlot. What is typed or matched stays lowercase: the command `saveslot`, the packages, `~/.saveslot` and its files, `SAVESLOT_*`, the scopes `saveslot.*`, the host entry named `saveslot` and the `## saveslot` section, and the `saveslot …:` tags of log lines.
+- 0143fdd: Server mode on a PostgreSQL that does not give out `pg_checkpoint`, `pg_switch_wal()` or `wal_recycle = off`, as managed services often do not: the text of a deletion carried out is now removed from the files of the user's own database (tables, indexes and statistics). Before, nothing was cleaned there. It stays in the server's write-ahead log until the server overwrites it, and the clean-up is still reported as not done, with what is missing and what is left; its log archives, standbys and backups may keep it longer. `pg_maintain` is no longer needed where SaveSlot made the users' databases itself.
+  
+  For operators, before upgrading: keep disk free on the server for the write-ahead log to grow to `max_wal_size`, and at least 200 MB more, for each server process. The log in ordinary use is not enough to go by: after tables are written over, the next checkpoint takes longer, and what everybody writes meanwhile stays in the log until it is done. The first time each user's database is opened after the upgrade, the tables that deletions touched are written over once, for the deletions already carried out too. That takes the size of the tables again, and up to twice it in the write-ahead log. A log that fills the disk stops the whole server, for every user. So that it does not, at most 64 MB of tables are written over before the server's next checkpoint, and a user whose tables are larger is left as before until you set `SAVESLOT_RESIDUE_REWRITE_LIMIT_MB` (the service log's `rewrite_too_large` names the size and the setting); `0` turns it off. With all grants there, nothing is bounded, as before: keep room for the largest table with its indexes and for the log up to `max_wal_size`.
+  
+  That user's requests to a table wait while it is written. When the disk is full (`disk_full`) or the connection ends during it (`rewrite_cut_off`), nothing is written over on that server for 24 hours, or until a restart.
+- Updated dependencies [6d4407b]
+- Updated dependencies [bdd71af]
+- Updated dependencies [a147dba]
+- Updated dependencies [ea5b253]
+- Updated dependencies [9255fbc]
+- Updated dependencies [f8310b3]
+- Updated dependencies [ecef95a]
+- Updated dependencies [9261335]
+- Updated dependencies [c36def6]
+- Updated dependencies [da0d301]
+- Updated dependencies [3d7a867]
+- Updated dependencies [c79532c]
+- Updated dependencies [cf3c191]
+- Updated dependencies [f30cf53]
+- Updated dependencies [14f3d80]
+- Updated dependencies [05a8a00]
+- Updated dependencies [ee8ac7e]
+- Updated dependencies [0143fdd]
+- Updated dependencies [b4c6daf]
+- Updated dependencies [8b12372]
+- Updated dependencies [f4d3e52]
+- Updated dependencies [dd6030d]
+- Updated dependencies [5f48d8e]
+- Updated dependencies [ce01dd0]
+- Updated dependencies [2df4be3]
+  - @fluxvita/saveslot-kernel@0.6.2
+
 ## 0.6.1
 
 ### Patch Changes

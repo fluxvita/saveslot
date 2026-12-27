@@ -1,5 +1,69 @@
 # @fluxvita/saveslot-service
 
+## 0.6.2
+
+### Patch Changes
+
+- bdd71af: Deleting what was said now also removes a date it gave from two more places in the record of a pending item. One is the current value shown for an undo that waits for a confirmation, where what the undo covers ends at a write of another field and the value itself goes on. The other is what the item would overwrite, where one request changed the same field twice and the second change cut the first. After the write that gave the date was deleted and the deletion carried out, the date could stay in the log and in exports, without the words or the value. A deletion made from this version on also covers what earlier versions wrote. What a deletion already carried out left behind is not removed, and one confirmed before the upgrade and not yet carried out still removes only what it listed then.
+- ea5b253: Server mode with more than one process: when removing a slot and a read of the same slot wait for each other, and PostgreSQL ends one of them for the deadlock, that call is now answered `unavailable` (`busy`, try again after 1 second) instead of `internal`. Nothing was changed by it, and sending it again works. A whole slot's deletion that falls due and is ended this way stays pending and is tried again. The service log has a new event for such a call, `deadlock`.
+- 9255fbc: Deleting a source no longer lets an older value take the place of the one a person chose in a conflict. Before, where a value written before the choice had been given no end and stopped at the deleted write, the deletion let it run on over the days of the choice, and the chosen value, or the previous value put back, was lost there without being listed. Now the choice keeps its days, and the older value goes on after them. A value already lost to a deletion that was carried out does not come back.
+- 9261335: `deletion_preview` over MCP now gives what the command line already did: the stretch a field goes back over, what confirming a write that becomes awaiting would change, and the local service's deferred erasure. A deletion's confirmation that expired, or that a restore voided, says to preview again with `deletion_preview` rather than to read from a first page, and one confirmed already names its deletion; the refusal names `confirm` as its parameter. `deletion_apply` with no `confirm` is refused as `missing`, not `malformed`. A receipt says the metadata kept once, on its own line, on MCP and on the command line, and a receipt shortened to fit may also cut its derived values, saying `derived` in `omitted` and counting the rest; it keeps whole the boards, cleared group keys and what is not deleted, which have no total to count by, and a cut `premise_affected` no longer also says `lists`.
+- 3b63573: `saveslot mcp`, the process each MCP host starts, takes less than half the memory it took and answers sooner: it loads only what it needs to forward to the local service and to start it, no longer the whole command line with the kernel and the storage.
+- 14f3d80: **The product is written SaveSlot where people read it.** The command line's output and help, its errors, the MCP texts (the instructions, tool descriptions, receipts and refusals, the prompts, the rules a host's agent is given), the authorization and sign-in pages, and the web viewer's title now write SaveSlot. What is typed or matched stays lowercase: the command `saveslot`, the packages, `~/.saveslot` and its files, `SAVESLOT_*`, the scopes `saveslot.*`, the host entry named `saveslot` and the `## saveslot` section, and the `saveslot …:` tags of log lines.
+- ee8ac7e: A write to an entity already changed many times is faster: it reads the entity's history once, no longer a second time for its receipt. The receipt does not change, and neither does a resend's.
+- 0143fdd: Server mode on a PostgreSQL that does not give out `pg_checkpoint`, `pg_switch_wal()` or `wal_recycle = off`, as managed services often do not: the text of a deletion carried out is now removed from the files of the user's own database (tables, indexes and statistics). Before, nothing was cleaned there. It stays in the server's write-ahead log until the server overwrites it, and the clean-up is still reported as not done, with what is missing and what is left; its log archives, standbys and backups may keep it longer. `pg_maintain` is no longer needed where SaveSlot made the users' databases itself.
+  
+  For operators, before upgrading: keep disk free on the server for the write-ahead log to grow to `max_wal_size`, and at least 200 MB more, for each server process. The log in ordinary use is not enough to go by: after tables are written over, the next checkpoint takes longer, and what everybody writes meanwhile stays in the log until it is done. The first time each user's database is opened after the upgrade, the tables that deletions touched are written over once, for the deletions already carried out too. That takes the size of the tables again, and up to twice it in the write-ahead log. A log that fills the disk stops the whole server, for every user. So that it does not, at most 64 MB of tables are written over before the server's next checkpoint, and a user whose tables are larger is left as before until you set `SAVESLOT_RESIDUE_REWRITE_LIMIT_MB` (the service log's `rewrite_too_large` names the size and the setting); `0` turns it off. With all grants there, nothing is bounded, as before: keep room for the largest table with its indexes and for the log up to `max_wal_size`.
+  
+  That user's requests to a table wait while it is written. When the disk is full (`disk_full`) or the connection ends during it (`rewrite_cut_off`), nothing is written over on that server for 24 hours, or until a restart.
+- b4c6daf: A write to an entity already changed many times is faster: working out its current state no longer takes time with the square of its changes, during which the process answered nothing else. What is stored does not change.
+- bb0497f: The sign-in page and the confirmation page carry the SaveSlot mark as the tab's icon, written in the page; Firefox no longer reports a blocked `/favicon.ico`. Their content security policy allows `img-src data:` for it, and nothing else that it did not.
+- 8b12372: Deleting sources and cancelling some of those deletions now gives the same state whatever order it was done in. Before, where a conflict had been settled by taking a candidate that partly repeated the value already there, the order could change which write a day was recorded as coming from, and later writes to that row could be refused with an internal error.
+  
+  Where the value chosen in a conflict reaches further once a source is deleted, over a value somebody gave there later or over days somebody revoked, the preview and the receipt now list each such stretch with the value before (`null` for revoked days) and after (`now_overridden`), on the command line, over MCP and in the viewer. A deletion that put a pending write in effect could be impossible to cancel only because the sources of that write came out in another order; it can be cancelled now.
+  
+  **When upgrading:** a deletion confirmed before the upgrade and still pending can make such a row wait. A write to it, or another deletion that touches it, is refused with `pending_deletion_target`, which names the deletion and says when it is due. Nothing has to be done: the row takes writes again once the deletion is carried out, at most 24 hours after it was confirmed, or once it is cancelled. Other rows are not affected. After a backup from before the upgrade is restored, a deletion the restore confirms again has seven days from then.
+- f4d3e52: After a schema change dropped a field, a write that had given it a value could not be undone: the undo failed with `internal`, and nothing was written. Going back to the state before a conflict about a whole record (`take_previous`), and confirming an undo that was waiting when the field was dropped, failed the same way, and the details of such an item could not be opened. The other fields are now written back, and the ones left out are named in a new optional member, `dropped_fields`, of the receipt, the item's details and the decision's receipt. A write whose only changes were on fields dropped since is refused as `undo_target`, with the reason and the fields. Undos that failed before can be sent again.
+- 8d7e763: MCP: `record_upsert`'s receipts, notes and errors name a record as "record n", its index in `records`, the number its error path gives; `record_write` keeps "op n", and `saveslot record upsert` says the same. `record_undo` and `record_upsert` take a table given as `slot` and a `table` without its slot, as the read tools do; given only `slot`, they refuse it as a missing `table` and name that slot's tables.
+- ce01dd0: A deleted value that 0.6.0 left in the database is now removed. When 0.6.0 carried out a deletion confirmed by 0.6.1, on a row written before an optional field was added to its table, the value stayed in the tables of the version before the field. No read and no export gave it, but it was in the database and in backups made since. It is found and removed when the store is opened; nothing needs to be done. Backups already made keep it. What cannot be removed is reported in the service's log as `row_not_repaired`, and the store opens all the same. An empty cell that 0.6.0 could add to the record of a row, when it cancelled a deletion after a field had been added, is put right too; it held nothing and no read showed it.
+- Updated dependencies [6d4407b]
+- Updated dependencies [bdd71af]
+- Updated dependencies [a147dba]
+- Updated dependencies [ea5b253]
+- Updated dependencies [9255fbc]
+- Updated dependencies [f8310b3]
+- Updated dependencies [ecef95a]
+- Updated dependencies [0143fdd]
+- Updated dependencies [9261335]
+- Updated dependencies [c36def6]
+- Updated dependencies [da0d301]
+- Updated dependencies [38ffdd4]
+- Updated dependencies [3d7a867]
+- Updated dependencies [c79532c]
+- Updated dependencies [cf3c191]
+- Updated dependencies [acd8637]
+- Updated dependencies [f30cf53]
+- Updated dependencies [14f3d80]
+- Updated dependencies [05a8a00]
+- Updated dependencies [ee8ac7e]
+- Updated dependencies [a360904]
+- Updated dependencies [0143fdd]
+- Updated dependencies [b4c6daf]
+- Updated dependencies [b5d8bb4]
+- Updated dependencies [9d02edb]
+- Updated dependencies [96cc9e8]
+- Updated dependencies [66d6885]
+- Updated dependencies [8b12372]
+- Updated dependencies [f4d3e52]
+- Updated dependencies [dd6030d]
+- Updated dependencies [5f48d8e]
+- Updated dependencies [ce01dd0]
+- Updated dependencies [2df4be3]
+  - @fluxvita/saveslot-kernel@0.6.2
+  - @fluxvita/saveslot-contract@0.6.2
+  - @fluxvita/saveslot-artifact@0.6.2
+  - @fluxvita/saveslot-contract-core@0.6.2
+
 ## 0.6.1
 
 ### Patch Changes
