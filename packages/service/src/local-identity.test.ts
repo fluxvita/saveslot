@@ -207,7 +207,7 @@ describe("the local accounts' login", () => {
           ["cache-control", "no-store"],
         ]),
       );
-      expect(en?.kind === "page" && en.html).toContain("Sign in to saveslot");
+      expect(en?.kind === "page" && en.html).toContain("Sign in to SaveSlot");
       // Its icon is in the page: the browser asks for none, which the policy would refuse.
       expect(en?.kind === "page" && en.html).toContain(
         '<link rel="icon" href="data:image/svg+xml,',
@@ -219,7 +219,7 @@ describe("the local accounts' login", () => {
           headers: new Map([["accept-language", "zh-CN"]]),
         }),
       );
-      expect(zh?.kind === "page" && zh.html).toContain("登录 saveslot");
+      expect(zh?.kind === "page" && zh.html).toContain("登录 SaveSlot");
       expect(
         await p.handle(
           request({ path: "/account/login", query: new Map([["return_to", "//x/"]]) }),

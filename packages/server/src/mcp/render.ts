@@ -2709,12 +2709,12 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
               : t` · in its grace period (pending_show ${idOf(x["id"])} shows until when)`
             : open && takes !== undefined && !mayDecide(x["type"], who)
               ? t` · this connection cannot decide on it (needs ${codeIn(DECISION_SCOPE.get(String(x["type"])), SCOPES)})`
-            : open && takes !== undefined
-              ? t` · decide with ${join(
-                  takes.map((d) => [codeIn(d, DECISIONS)]),
-                  t` / `,
-                )}`
-              : [];
+              : open && takes !== undefined
+                ? t` · decide with ${join(
+                    takes.map((d) => [codeIn(d, DECISIONS)]),
+                    t` / `,
+                  )}`
+                : [];
     out.push(
       t`${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)} · ${itemWhere(x)}${itemReason(x)}${status} · opened ${openFor(x["opened_at"], now)} ago${x["overdue"] === true ? t` · overdue, not yet deleted; will be retried` : []}${decide}`,
     );

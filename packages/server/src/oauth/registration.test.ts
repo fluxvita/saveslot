@@ -391,9 +391,9 @@ describe("the authorization page for a dynamically registered client", () => {
       expect(r.status).toBe(200);
       const html = await r.text();
       expect(html).toContain(
-        "An app calling itself “Example &lt;Agent&gt;” wants access to your saveslot. It returns to <strong>agent.example</strong>.",
+        "An app calling itself “Example &lt;Agent&gt;” wants access to your SaveSlot. It returns to <strong>agent.example</strong>.",
       );
-      expect(html).toContain("saveslot hasn&#39;t checked its name");
+      expect(html).toContain("SaveSlot hasn&#39;t checked its name");
       expect(html).toContain('<input type="hidden" name="scope" value="saveslot.read">');
       expect(html).toContain('name="scope" value="saveslot.write" checked');
       expect(html).not.toContain('<img src="http');
@@ -429,12 +429,12 @@ describe("the authorization page for a dynamically registered client", () => {
       const app = "cursor://anysphere.cursor-mcp/oauth/callback";
       const id = await registered({ redirect_uris: [loop, app] });
       const en = await (await page(query(id, loop.replace("8787", "50123")))).text();
-      expect(en).toContain("An unnamed app, on this computer, wants access to your saveslot.");
+      expect(en).toContain("An unnamed app, on this computer, wants access to your SaveSlot.");
       const zh = await (await page(query(id, app), "zh-CN")).text();
       expect(zh).toContain(
-        "这台设备上用 <strong>cursor:</strong> 打开的一个未命名的应用请求访问你的 saveslot。",
+        "这台设备上用 <strong>cursor:</strong> 打开的一个未命名的应用请求访问你的 SaveSlot。",
       );
-      expect(zh).toContain("这个应用是自己登记的，saveslot 没有核实它的名称。");
+      expect(zh).toContain("这个应用是自己登记的，SaveSlot 没有核实它的名称。");
     },
     T,
   );
@@ -449,20 +449,20 @@ describe("the authorization page for a dynamically registered client", () => {
         const id = await registered({ client_name: "Other <Name>", redirect_uris: [REDIRECT] });
         const html = await (await page(query(id))).text();
         expect(html).toContain(
-          `<p class="sub app"><img src="${LISTED_ICON}" alt="" width="32" height="32"><span><strong>Listed Agent</strong> wants access to your saveslot.</span></p>`,
+          `<p class="sub app"><img src="${LISTED_ICON}" alt="" width="32" height="32"><span><strong>Listed Agent</strong> wants access to your SaveSlot.</span></p>`,
         );
         expect(html).not.toContain("calling itself");
         expect(html).not.toContain("Other &lt;Name&gt;");
-        expect(html).not.toContain("saveslot hasn&#39;t checked its name");
+        expect(html).not.toContain("SaveSlot hasn&#39;t checked its name");
         expect(html).toMatch(/name="name"[^>]*value="Listed Agent( \d+)?"/);
         const zh = await (await page(query(id), "zh-CN")).text();
-        expect(zh).toContain("<strong>Listed Agent</strong> 请求访问你的 saveslot。");
+        expect(zh).toContain("<strong>Listed Agent</strong> 请求访问你的 SaveSlot。");
         // Loopback and an app's scheme are never known, whatever is listed.
         const loop = "http://127.0.0.1:8787/callback";
         const app = "agent.example://oauth/callback";
         const other = await registered({ client_name: "Listed Agent", redirect_uris: [loop, app] });
         expect(await (await page(query(other, loop))).text()).toContain(
-          "An app calling itself “Listed Agent”, on this computer, wants access to your saveslot.",
+          "An app calling itself “Listed Agent”, on this computer, wants access to your SaveSlot.",
         );
         expect(await (await page(query(other, app))).text()).not.toContain(LISTED_ICON);
         // A host not on the list: the page as before.
@@ -535,7 +535,7 @@ describe("the authorization page for a dynamically registered client", () => {
         const html = await (await page(query(id, unlisted))).text();
         expect(html).toContain("calling itself");
         expect(html).toContain("unlisted.example");
-        expect(html).toContain("saveslot hasn&#39;t checked its name");
+        expect(html).toContain("SaveSlot hasn&#39;t checked its name");
         expect(html).not.toContain(LISTED_ICON);
         // Authorizing the same client with its listed redirect still shows the listed app.
         const listedHtml = await (await page(query(id, REDIRECT))).text();
@@ -604,7 +604,7 @@ describe("once the key it was signed with is gone", () => {
         expect((await page(query(authorized))).status).toBe(200);
         const r = await page(query(never));
         expect(r.status).toBe(400);
-        expect(await r.text()).toContain("Remove saveslot in the app, then add it again.");
+        expect(await r.text()).toContain("Remove SaveSlot in the app, then add it again.");
       } finally {
         keys = was;
       }

@@ -252,7 +252,7 @@ export function page(
   return `<!doctype html>
 <html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}${head}<title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
-</head><body><header>${PAGE_MARK}saveslot</header>
+</head><body><header>${PAGE_MARK}SaveSlot</header>
 <main><div class="card"><img class="handheld" src="${HANDHELD_IMAGE}" alt="">${screen === "" ? "" : `<span class="screen" aria-hidden="true">${escapeHtml(screen)}</span>`}
 ${body}
 </div></main><script>${PAGE_SCRIPT}</script></body></html>`;
