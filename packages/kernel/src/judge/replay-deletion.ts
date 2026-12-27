@@ -36,8 +36,16 @@
 // a table that may be referred to, an awaiting revoke whose item lists no referrer that would take
 // effect (`revoke_awaiting_now_effective`).
 
-import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
-import { bounds, canonical, type IntervalSet, isNothing, meet, minus } from "../time/index.ts";
+import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import {
+  bounds,
+  canonical,
+  cutPoints,
+  type IntervalSet,
+  isNothing,
+  meet,
+  minus,
+} from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
 import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
@@ -64,7 +72,7 @@ import { type Repeated, repeatedWhenWritten } from "./repeated.ts";
 import { givenByRecords, type LatestGiven, renumber, restatements } from "./restate.ts";
 import { ALL_TIME, type Outcome, outcomeOf, type RowResult, rowResultSteps } from "./results.ts";
 import { judgeRevertOf } from "./revert.ts";
-import { type Item, RowState, refOf } from "./state.ts";
+import { type Item, type OlderWrites, RowState, refOf } from "./state.ts";
 import { allAtOnce, type Steps } from "./steps.ts";
 import { judgeTakeCandidate } from "./take.ts";
 import { judgeRevoke, judgeWrite, type ReplayOptions, type Shadow } from "./write.ts";
@@ -220,7 +228,17 @@ function revertAgain(
       });
     }
     const k = kOf(state, r, deleted, repeated, shadows, records, latest);
-    const out = judgeRevertOf(state, r, r.revert.entries, { asOf: mergeBase }, k, false);
+    const older = olderThan(state, r.op, repeated, shadows);
+    const out = judgeRevertOf(
+      state,
+      r,
+      r.revert.entries,
+      { asOf: mergeBase },
+      k,
+      false,
+      false,
+      older,
+    );
     return { ...r, items: out.items };
   }
   const before = r.revert.before;
@@ -311,9 +329,10 @@ function kOf(
   latest: LatestGiven,
 ): Item[] {
   const recorded = new Set((r.decided ?? []).map((x) => contributionKey(x.event, x.target)));
+  const older = olderThan(state, r.op, repeated, shadows);
   const counts = (x: Item): IntervalSet => {
     const only = repeated(x.event, x.target);
-    const { since, said } = sinceWritten(state, x, r.op, repeated);
+    const { since, said } = sinceWritten(state, x, r.op, older);
     if (r.kind !== "take_candidate") return minus(x.valid, minus(only, minus(since, said)));
     return minus(x.status === "corroborated" ? since : x.valid, meet(only, said));
   };
@@ -331,7 +350,8 @@ function kOf(
           // day is still its own, and has to go with it.
           return own.length === 0 ? [d] : (there.length > 0 ? there : own).map(refOf);
         });
-        return by.length > 0 ? [{ at, by }] : [];
+        const stating = by.length > 0 ? by : older.stating(x.target, at);
+        return stating.length > 0 ? [{ at, by: stating }] : [];
       });
     return { ...x, valid, ...(cuts.length > 0 ? { cuts } : {}) };
   };
@@ -394,10 +414,46 @@ function kOf(
 }
 
 /**
+ * The writes older than operation `n` in the replay. A day somebody who stands states is an end of
+ * an item the replay has by then on the target or on existence, whatever its status, a shadow
+ * included.
+ */
+function olderThan(
+  state: RowState,
+  n: Item["op"],
+  repeated: Repeated,
+  shadows: readonly Shadow[],
+): OlderWrites {
+  const on = (target: Target, t: Target) =>
+    target === "existence" || t === target || t === "existence";
+  const itemsOn = (target: Target) => state.items.filter((y) => y.op < n && on(target, y.target));
+  const shadowsOn = (target: Target) => shadows.filter((y) => on(target, y.target));
+  const ends = new Map<Target, readonly BizPoint[]>();
+  const statedOn = (target: Target) => {
+    let days = ends.get(target);
+    if (days === undefined) {
+      days = cutPoints([...itemsOn(target), ...shadowsOn(target)].map((y) => y.valid));
+      ends.set(target, days);
+    }
+    return days;
+  };
+  return {
+    spoken: (x) => repeated.spoken(x, () => statedOn(x.target)),
+    stating: (target, p) => {
+      const items = itemsOn(target).filter((y) => bounds(y.valid, p));
+      if (items.length > 0) return items.map(refOf);
+      return shadowsOn(target)
+        .filter((y) => bounds(y.valid, p))
+        .flatMap((y) => repeated.recorded(y.event, y.target));
+    },
+  };
+}
+
+/**
  * Where a write in effect after `x` and before operation `n` covers it (`since`), and the part of it
  * such a write spoke of itself (`said`).
  */
-function sinceWritten(state: RowState, x: Item, n: Item["op"], repeated: Repeated) {
+function sinceWritten(state: RowState, x: Item, n: Item["op"], older: OlderWrites) {
   const over = state.items.filter(
     (y) =>
       y.status === "applied" &&
@@ -409,7 +465,7 @@ function sinceWritten(state: RowState, x: Item, n: Item["op"], repeated: Repeate
     canonical(over.flatMap((y) => meet(days(y), x.valid)));
   return {
     since: on((y) => y.valid),
-    said: on((y) => meet(y.valid, repeated.spoken(y.event, y.target))),
+    said: on((y) => older.spoken(y)),
   };
 }
 
@@ -454,7 +510,14 @@ function takeAgain(
       candidates: r.candidates,
       take: r.take,
     },
-    { k, mergeBase: r.mergeBase, cover: r.cover, filled: r.filled, values },
+    {
+      k,
+      mergeBase: r.mergeBase,
+      cover: r.cover,
+      filled: r.filled,
+      values,
+      older: olderThan(state, r.op, repeated, shadows),
+    },
   );
   return { ...r, items: out.items };
 }

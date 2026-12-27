@@ -31,6 +31,7 @@ import { candidatesOf, coveredSince, mergeBaseOf, withoutConstants } from "./rev
 import {
   type Item,
   type Limit,
+  type OlderWrites,
   type RowState,
   refKey,
   refOf,
@@ -65,6 +66,7 @@ export interface TakeReplay {
    * the resolution's recorded `decided`), also on a field whose contribution the deletion took.
    */
   readonly values: ReadonlyMap<FieldId, FieldValue>;
+  readonly older: OlderWrites;
 }
 
 export function judgeTakeCandidate(
@@ -99,7 +101,7 @@ export function judgeTakeCandidate(
         content: { kind: "revoke" },
         deps: uniqueRefs([
           ...revokes.map(refOf),
-          ...cutsOf(state, "existence", revokes, k, part, cur),
+          ...cutsOf(state, "existence", revokes, k, part, cur, replay?.older),
         ]),
       });
     }
@@ -141,7 +143,7 @@ export function judgeTakeCandidate(
         valid: part,
         content: { kind: "value", value },
         carried,
-        deps: uniqueRefs([...deps, ...cutsOf(state, f, giving, k, part, cur)]),
+        deps: uniqueRefs([...deps, ...cutsOf(state, f, giving, k, part, cur, replay?.older)]),
       });
     }
   }
@@ -190,6 +192,7 @@ function cutsOf(
   k: readonly Item[],
   part: IntervalSet,
   cur: Limit,
+  older: OlderWrites | undefined,
 ): ItemRef[] {
   const refs = new Set(carried.map(refKey));
   // Their own intervals: `k` has them cut already. A shadow is no item of the state.
@@ -204,16 +207,18 @@ function cutsOf(
   );
   const cuts = ends
     .filter((p) => p !== null && !own.some((x) => bounds(x.valid, p)))
-    .flatMap((p) =>
-      state.items.filter(
+    .flatMap((p) => {
+      const at = p as NonNullable<typeof p>;
+      const by = state.items.filter(
         (x) =>
           state.sees(x, cur) &&
           x.status === "applied" &&
           (target === "existence" || x.target === target || x.target === "existence") &&
-          bounds(x.valid, p as NonNullable<typeof p>),
-      ),
-    )
-    .map(refOf);
+          bounds(x.valid, at),
+      );
+      // Where what an older write spoke of itself ends, one not in effect may be all that states it.
+      return by.length > 0 ? by.map(refOf) : (older?.stating(target, at) ?? []);
+    });
   return [...repeated, ...cuts];
 }
 
@@ -254,9 +259,10 @@ function landing(
  * Where writes outside the cover set O cover a taken item in a replay (03-deletion «Carried values»):
  * an item in effect after the merge base and before the take, not in O, that supersedes the taken
  * item (step 3), less where an earlier revert registered it and where a later item in O
- * supersedes it in turn. Revokes and field items: on a state table a revoke covers a taken field
- * item wholly unless the take filled it (listed in `filled`), judged by the revoke, not by an
- * interval; on an event or timeless table a revoke covers no field item, and a field write covers
+ * supersedes it in turn. Only on the days it spoke of itself (`OlderWrites.spoken`): elsewhere it is there only
+ * because of the deletion, and the value chosen stays. Revokes and field items: on a state table a
+ * revoke covers a taken field item unless the take filled it (listed in `filled`), judged by the
+ * revoke, not by an interval; on an event or timeless table a revoke covers no field item, and a field write covers
  * no taken revoke (only a restore outside O does).
  */
 export function coveredOutsideO(
@@ -265,6 +271,7 @@ export function coveredOutsideO(
     readonly mergeBase: OpNumber;
     readonly cover: readonly RevertEntry[];
     readonly filled: readonly Seq[];
+    readonly older?: OlderWrites;
   },
   n: OpNumber,
   taken: Item,
@@ -297,7 +304,7 @@ export function coveredOutsideO(
     );
     out.push(
       minus(
-        meet(minus(x.valid, state.registeredSet(x, at)), taken.valid),
+        meet(minus(rec.older?.spoken(x) ?? x.valid, state.registeredSet(x, at)), taken.valid),
         canonical(underO.flatMap((y) => minus(y.valid, state.registeredSet(y, at)))),
       ),
     );

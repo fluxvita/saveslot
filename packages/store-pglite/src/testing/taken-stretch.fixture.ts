@@ -79,8 +79,11 @@ export type Said = readonly [
   to?: string | null,
   other?: "other",
 ];
-/** The step that takes the write of these words from its open conflict. */
-export type Step = Said | { readonly take: string };
+/**
+ * The step that takes the write of these words from its open conflict; `previous`: that puts back
+ * the value from before the conflict instead.
+ */
+export type Step = Said | { readonly take: string; readonly previous?: true };
 
 const day = (d: string) => `2026-${d}`;
 /** Makes it. False, and nothing more is done, where no conflict is open to take from. */
@@ -121,8 +124,9 @@ export async function history(steps: readonly Step[]) {
       await resolve(s.store, ctx(), {
         id: open.id,
         item_ver: item.item_ver,
-        decision: "take_candidate",
-        candidate: Math.max(0, candidate),
+        ...(x.previous
+          ? { decision: "take_previous" }
+          : { decision: "take_candidate", candidate: Math.max(0, candidate) }),
       } as never);
       continue;
     }
