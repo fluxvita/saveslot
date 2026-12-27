@@ -7,11 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   activity,
+  confirmDeletion,
   createOpsContext,
   issueConnection,
   type LinkedProvider,
   type LinkedReadAnswer,
   linkedProviders,
+  previewDeletion,
   removeSlot,
   type StorageBackend,
   schemaDraft,
@@ -1518,3 +1520,219 @@ it(
   },
   T,
 );
+
+describe("tables_changed_at: when the tables read last changed (12-artifacts/03-evaluation §5, §7)", () => {
+  const field = { name: "note", type: "text", description: "what" };
+  const base = (name: string) => ({
+    name,
+    kind: "base",
+    description: name,
+    time: { type: "none" },
+    fields: [field, { name: "day", type: "date", description: "when" }],
+  });
+  let log: string;
+  /** Minutes passed: each write is at a time of its own. */
+  let minutes = 0;
+  const next = () => new Date(Date.parse(NOW) + ++minutes * 60_000).toISOString();
+  const add = async (table: string) => {
+    const at = next();
+    // Its own each time: the same row again would change nothing.
+    const text = `written at ${at}`;
+    await write(t.store, localUserContext(t, { now: at }), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text }],
+      ops: [{ table: `diary.${table}`, intent: "insert", set: { note: text, day: "2026-12-10" } }],
+    } as never);
+    return at;
+  };
+  const artifact = async (letter: string, sql: string, baselines?: unknown) => {
+    const id = `ar_${letter.repeat(16)}`;
+    await put(
+      id,
+      log,
+      {
+        spec_version: 1,
+        title: "Diary",
+        queries: { q: { sql } },
+        blocks: [
+          { id: "n", type: "stats", query: "q", items: [{ label: "N", column: "n" }] },
+          { id: "say", type: "insight", body: "Notes.", based_on: ["q"] },
+        ],
+      },
+      baselines === undefined ? {} : { baselines },
+    );
+    return id;
+  };
+  const run = async (
+    params: Record<string, unknown>,
+    o: Parameters<typeof call>[1] = {},
+  ): Promise<Loose> => await artifactEvaluate(call(params, o));
+
+  beforeAll(async () => {
+    log = (
+      (await schemaDraft(t.store, localUserContext(t, { now: NOW }), {
+        document: {
+          slot: "diary",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            base("notes"),
+            base("dreams"),
+            {
+              name: "past",
+              kind: "derived",
+              description: "notes up to today",
+              rule: {
+                sql: "SELECT note AS note, count(*) AS n FROM notes WHERE day <= saveslot_today() GROUP BY note",
+                time_dependency: "now",
+              },
+              fields: [
+                { name: "note", description: "what" },
+                { name: "n", description: "how many" },
+              ],
+            },
+          ],
+        },
+      } as never)) as unknown as { slot_id: string }
+    ).slot_id;
+  }, T);
+
+  it(
+    "the latest of the tables read, and of no other table, to the owner, the viewer and a connection",
+    async () => {
+      const one = await artifact("a", "SELECT count(*) AS n FROM notes");
+      const both = await artifact(
+        "b",
+        "SELECT (SELECT count(*) FROM notes) + (SELECT count(*) FROM dreams) AS n",
+      );
+      const notes = await add("notes");
+      const dreams = await add("dreams");
+      for (const o of [{}, { web: true as const }, { as: "connection" as const }]) {
+        expect((await run({ artifact: one }, o)).tables_changed_at).toBe(notes);
+        expect((await run({ artifact: both }, o)).tables_changed_at).toBe(dreams);
+      }
+    },
+    T,
+  );
+
+  it(
+    "through a derived table computed when read: when the base table of its rule changed",
+    async () => {
+      const id = await artifact("c", "SELECT count(*) AS n FROM past");
+      const at = await add("notes");
+      expect((await run({ artifact: id })).tables_changed_at).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "confirming a deletion is a change of its table",
+    async () => {
+      const id = await artifact("d", "SELECT count(*) AS n FROM dreams");
+      const said = await add("dreams");
+      expect((await run({ artifact: id })).tables_changed_at).toBe(said);
+      const source = await t.store.read(
+        async (tx) =>
+          (
+            await tx.query<{ source_id: string }>(
+              "SELECT source_id FROM sources ORDER BY seq DESC LIMIT 1",
+            )
+          ).rows[0]?.source_id as string,
+      );
+      const { binding } = await previewDeletion(t.store, { sources: [source] });
+      const at = next();
+      await confirmDeletion(t.store, t.anchor, localUserContext(t, { now: at }), {
+        binding,
+        handle: "dc_dream",
+      });
+      expect((await run({ artifact: id })).tables_changed_at).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "a linked table has none: not given when only linked tables are read",
+    async () => {
+      const id = `ar_${"e".repeat(16)}`;
+      const slot = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'watch'")).rows[0]
+            ?.id as string,
+      );
+      await put(id, slot, {
+        spec_version: 1,
+        title: "Steps",
+        queries: { q: { sql: "SELECT day, steps FROM steps" } },
+        blocks: [{ id: "l", type: "list", query: "q", column: "steps" }],
+      });
+      const e = await run({ artifact: id }, { tenant: { ...served(), linked: providers } });
+      expect(e.queries.q.status).toBe("ok");
+      expect(e.tables).toHaveLength(1);
+      expect(e).not.toHaveProperty("tables_changed_at");
+    },
+    T,
+  );
+
+  it.each(["user", "connection"] as const)(
+    "a table changed and the results did not, to a %s: evaluated again, the insight not outdated",
+    async (as) => {
+      // `now()` in it: the owner's etag is the result's too.
+      const sql = "SELECT count(*) AS n FROM notes WHERE note = 'never' AND now() IS NOT NULL";
+      const letter = as === "user" ? "f" : "g";
+      const results = new Map([
+        ["q", (await run({ artifact: await artifact(`${letter}`, sql) })).queries.q],
+      ]);
+      const id = await artifact(as === "user" ? "h" : "j", sql, {
+        say: {
+          written_at: NOW,
+          hash: keyedHash(keys.derive(BASELINE_PURPOSE), resultsValue(["q"], results)),
+          seq: 1,
+        },
+      });
+      const first = await run({ artifact: id }, { as });
+      expect(await run({ artifact: id, if_none_match: first.etag }, { as })).toEqual({
+        not_modified: true,
+        etag: first.etag,
+      });
+      const at = await add("notes");
+      const again = await run({ artifact: id, if_none_match: first.etag }, { as });
+      expect(again.queries.q.rows).toEqual(first.queries.q.rows);
+      expect(again.tables_changed_at).toBe(at);
+      expect(again.blocks_meta).toEqual({ say: { written_at: NOW } });
+    },
+    T,
+  );
+
+  it.each(["user", "connection"] as const)(
+    "a write between any two reads of an evaluation by a %s: the next check has its time",
+    async (as) => {
+      const id = await artifact(as === "user" ? "k" : "m", "SELECT count(*) AS n FROM notes");
+      let reads = 0;
+      let after = 0;
+      let written: string | undefined;
+      const store = new Proxy(t.store, {
+        get(target, key) {
+          const v = Reflect.get(target, key, target) as unknown;
+          if (typeof v !== "function") return v;
+          if (key !== "read") return v.bind(target);
+          return async (...args: unknown[]) => {
+            const out = await v.apply(target, args);
+            if (++reads === after) written = await add("notes");
+            return out;
+          };
+        },
+      });
+      for (after = 1; ; after++) {
+        reads = 0;
+        written = undefined;
+        const first = await run({ artifact: id }, { as, tenant: { ...served(), store } });
+        if (written === undefined) break;
+        const check = await run({ artifact: id, if_none_match: first.etag }, { as });
+        const shown = check.not_modified === true ? first : check;
+        expect(shown.tables_changed_at, `written after read ${after}`).toBe(written);
+      }
+      expect(after).toBeGreaterThan(3);
+    },
+    T,
+  );
+});

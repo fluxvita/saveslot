@@ -338,9 +338,30 @@ export function ParamsBar({
   );
 }
 
+/** When the tables the page uses last changed, with its year when that is not the evaluation's. */
+function TablesChanged({
+  evaluation,
+  locale,
+}: {
+  readonly evaluation: ArtifactEvaluation;
+  readonly locale: ViewerLocale;
+}) {
+  const at = evaluation.tables_changed_at;
+  if (at === undefined) return null;
+  const linked = Object.values(evaluation.queries).some(
+    (q) => q.status === "ok" && q.linked !== undefined,
+  );
+  const includeYear = new Date(at).getFullYear() !== new Date(evaluation.at).getFullYear();
+  return (
+    <span title={formatInstantFull(at, locale)}>
+      {getStrings(locale).tablesChanged(formatInstantShort(at, locale, { includeYear }), linked)}
+    </span>
+  );
+}
+
 /**
  * The instant the evaluation shown was made, or that a refresh found nothing new (`unchangedAt`),
- * and a refresh button, which emits `onRefresh`.
+ * when the tables it read last changed, and a refresh button, which emits `onRefresh`.
  */
 export function Freshness({
   evaluation,
@@ -375,6 +396,7 @@ export function Freshness({
             {s.dataAsOf(formatInstantShort(evaluation.at, locale))}
           </span>
         ) : null}
+        {evaluation !== null ? <TablesChanged evaluation={evaluation} locale={locale} /> : null}
       </span>
 
       <button

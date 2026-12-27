@@ -7,6 +7,7 @@ export {
   type ActivityPosition,
   type ActivityTablesResult,
   activityInTx,
+  tablesChangedAt,
 } from "./activity.ts";
 export {
   type CatalogInput,

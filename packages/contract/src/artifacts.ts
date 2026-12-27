@@ -272,6 +272,12 @@ export interface ArtifactEvaluation {
    * `activity` concerns the Artifact; absent when no query ran.
    */
   tables?: TableId[];
+  /**
+   * When a table in `tables` last changed, as `activity` gives it, taken before the first query ran.
+   * Linked tables are not in it. Absent when none of them has a time, and to a caller that cannot
+   * read these tables through `activity` (12-artifacts/03-evaluation «Results»).
+   */
+  tables_changed_at?: Instant;
   /** When each insight block was written; `stale` only to the owner's own user session. */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
 }
