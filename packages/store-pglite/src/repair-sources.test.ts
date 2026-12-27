@@ -110,7 +110,12 @@ async function load(x: Sample) {
     await applyEvents(tx, await readEvents(tx, 1 as never, end as never));
     for (const [t, rows] of Object.entries(left)) {
       await tx.query(`DELETE FROM ${t}`);
-      await insertRows(tx, t, rows);
+      // Without the column the step to format 9 drops (kernel upgrade/format-9.ts).
+      await insertRows(
+        tx,
+        t,
+        rows.map(({ corroboration_ends: _, ...r }) => r),
+      );
     }
   });
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
