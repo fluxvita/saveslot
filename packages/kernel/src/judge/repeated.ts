@@ -57,32 +57,71 @@ export function repeatedWhenWritten(
   deleted: ReadonlySet<string>,
 ): Repeated {
   const written = new Map<string, Written>();
+  const byTarget = new Map<string, Written[]>();
+  /** By each day an item as written begins or ends at. */
+  const byDay = new Map<BizPoint, Written[]>();
+  const add = <K>(to: Map<K, Written[]>, key: K, x: Written) => {
+    const xs = to.get(key);
+    if (xs === undefined) to.set(key, [x]);
+    else xs.push(x);
+  };
   for (const op of records)
-    for (const item of "items" in op ? op.items : [])
-      written.set(`${op.event}/${item.target}/${item.k}`, { op, item });
+    for (const item of "items" in op ? op.items : []) {
+      const x = { op, item };
+      written.set(`${op.event}/${item.target}/${item.k}`, x);
+      add(byTarget, contributionKey(op.event, item.target), x);
+      for (const p of cutPoints([item.valid])) add(byDay, p, x);
+    }
   const gone = (x: { readonly event: number; readonly target: Target }) =>
     deleted.has(contributionKey(x.event, x.target));
-  /** Who states the end `p` of an item as written: one who stands, only deleted ones, or not told. */
-  const statedBy = ({ op, item }: Written, p: BizPoint): "standing" | "deleted" | "unknown" => {
-    if ((op.kind === "write" || op.kind === "revoke") && op.validGone !== true)
-      if (givenEnds(op.valid, op.now).includes(p)) return "standing";
-    let found: "deleted" | "unknown" = "unknown";
-    for (const d of item.deps) {
-      const from = written.get(`${d.event}/${d.target}/${d.k}`);
-      if (from === undefined || from.op.event >= op.event || !bounds(from.item.valid, p)) continue;
-      if (gone(d)) {
-        found = "deleted";
-        continue;
+  /** Who states an end of an item as written: one who stands, only deleted ones, or not told. */
+  type By = "standing" | "deleted" | "unknown";
+  const days = new Map<BizPoint, ReadonlyMap<Written, By>>();
+  /**
+   * That of every item that ends at `p`, worked out once. An item rests on earlier ones only, so
+   * in the order of the events each finds its own there already: many writes can stop at one day,
+   * each naming those before it.
+   */
+  const statedOn = (p: BizPoint): ReadonlyMap<Written, By> => {
+    const known = days.get(p);
+    if (known !== undefined) return known;
+    const out = new Map<Written, By>();
+    const of = ({ op, item }: Written): By => {
+      if ((op.kind === "write" || op.kind === "revoke") && op.validGone !== true)
+        if (givenEnds(op.valid, op.now).includes(p)) return "standing";
+      let found: "deleted" | "unknown" = "unknown";
+      for (const d of item.deps) {
+        const from = written.get(`${d.event}/${d.target}/${d.k}`);
+        if (from === undefined || from.op.event >= op.event || !bounds(from.item.valid, p))
+          continue;
+        const by = gone(d) ? "deleted" : out.get(from);
+        if (by === "standing") return by;
+        if (by === "deleted") found = by;
       }
-      const by = statedBy(from, p);
-      if (by === "standing") return by;
-      if (by === "deleted") found = by;
-    }
-    // None of what it rests on has the day as an end: told only while all of that stands.
-    return found === "unknown" && item.deps.some(gone) ? "deleted" : found;
+      // None of what it rests on has the day as an end: told only while all of that stands.
+      return found === "unknown" && item.deps.some(gone) ? "deleted" : found;
+    };
+    const there = [...(byDay.get(p) ?? [])].sort((a, b) => a.op.event - b.op.event);
+    for (const x of there) out.set(x, of(x));
+    days.set(p, out);
+    return out;
   };
+  const statedBy = (x: Written, p: BizPoint): By => statedOn(p).get(x) ?? "unknown";
   const itemsOf = (event: number, target: Target) =>
-    [...written.values()].filter((x) => x.op.event === event && x.item.target === target);
+    byTarget.get(contributionKey(event, target)) ?? [];
+  /** `f`, worked out once for each (event, target). */
+  const once = (f: (event: number, target: Target) => IntervalSet) => {
+    const known = new Map<string, IntervalSet>();
+    return (event: number, target: Target): IntervalSet => {
+      const key = contributionKey(event, target);
+      let x = known.get(key);
+      if (x === undefined) {
+        x = f(event, target);
+        known.set(key, x);
+      }
+      return x;
+    };
+  };
   /** Each cell the record of `own` cuts the time line in, and whether it is reached from `start`. */
   const reach = (own: readonly Written[], start: IntervalSet) => {
     const days = cutPoints(own.map((x) => x.item.valid));
@@ -97,20 +136,20 @@ export function repeatedWhenWritten(
       if (lost[i] === true && reached[i + 1]) reached[i] = true;
     return cells.map((cell, i) => ({ cell, reached: reached[i] === true }));
   };
-  const repeated = (event: number, target: Target): IntervalSet => {
+  const repeated = once((event, target) => {
     const own = itemsOf(event, target);
     const candidate = canonical(
       own.filter((x) => x.item.status === "candidate").flatMap((x) => x.item.valid),
     );
     if (isNothing(candidate)) return NOTHING;
     return canonical(reach(own, candidate).flatMap((x) => (x.reached ? [] : [x.cell])));
-  };
+  });
   return Object.assign(repeated, {
-    spoken: (event: number, target: Target) => {
+    spoken: once((event, target) => {
       const own = itemsOf(event, target);
       const said = canonical(own.flatMap((x) => x.item.valid));
       return canonical(reach(own, said).flatMap((x) => (x.reached ? [x.cell] : [])));
-    },
+    }),
     statedAt: (event: number, target: Target, p: BizPoint) =>
       itemsOf(event, target)
         .filter((x) => bounds(x.item.valid, p))
