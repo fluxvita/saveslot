@@ -56,6 +56,7 @@ export const VERSION_INTENTS = [
   "deletion",
   "deletion_cancelled",
   "schema_switch",
+  "values_repair",
 ] as const;
 export type VersionIntent = (typeof VERSION_INTENTS)[number];
 

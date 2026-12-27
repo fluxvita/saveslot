@@ -368,6 +368,16 @@ export type Change =
       readonly k: number;
       readonly reverted: string;
     }
+  /** Where an item's content is from now on (`given_seq`, `given_path`): a restatement gave it. */
+  | {
+      readonly kind: "base_sources_given";
+      readonly row_id: string;
+      readonly event: Seq;
+      readonly field: string;
+      readonly k: number;
+      readonly given_seq: Seq;
+      readonly given_path: string;
+    }
   /**
    * A row's or entity's items in the source table, replaced (a deletion event rebuilds the rows it
    * touches): every row of it but a schema constant's.

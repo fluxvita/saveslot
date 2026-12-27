@@ -110,6 +110,7 @@ import {
   tableChecksum,
 } from "./rebuild.ts";
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
+import { planResettled, type ResettledRow, readResettled } from "./resettle.ts";
 import { constsOf, givesContent, rowItems } from "./row-items.ts";
 import {
   dropAllVersions,
@@ -172,6 +173,8 @@ export interface PlanInputs {
   readonly execution?: ExecutionInput;
   /** A whole slot's tombstone: the slot's tables and their drops (09 §5.9 «Deleting a whole slot»). */
   readonly slotTombstone?: SlotTombstoneInput;
+  /** A `values.resettled`: the rows it lists. */
+  readonly resettled?: readonly ResettledRow[];
 }
 
 /** The events of an operation just appended, for apply in the same transaction. */
@@ -286,6 +289,7 @@ export function planEvent(ev: ApplyEvent, inputs: PlanInputs = {}): Change[] {
             })(),
         )
       : undefined) ??
+    (type === "values.resettled" ? planResettled(ev.seq, inputs.resettled ?? []) : undefined) ??
     planOther(type, ev.seq, op, slot, ev.header["actor"] as string, block, present, inputs);
   if (changes === undefined) {
     throw new ApplyError("not_implemented", ev.seq, `apply of ${type} is not implemented yet`);
@@ -708,6 +712,10 @@ async function readInputs(
     const derived = await readDerived(tx, ev, p, opts);
     return derived === undefined ? {} : { derived };
   }
+  if (p.type === "values.resettled")
+    return {
+      resettled: await readResettled(tx, ev.seq, ev.header["slot"] as string, p.present, cellsOf),
+    };
   if (UPDATES_ITEM.has(p.type)) {
     const id = (p.present["target"] as Obj)["item"] as string;
     const r = await tx.query<{ state: string; next: unknown }>(
@@ -876,6 +884,14 @@ async function readDerived(
     heldPending,
     deferred,
     rowUnknown: at === "ending",
+    resettled:
+      target["emptied"] === true &&
+      !exists &&
+      (
+        await tx.query("SELECT 1 FROM log_events WHERE seq = $1 AND type = 'values.resettled'", [
+          ev.header["op"] as Seq,
+        ])
+      ).rows.length > 0,
   };
 }
 
@@ -2247,6 +2263,13 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.reverted, c.event, c.row_id, c.field, c.k],
       );
       return;
+    case "base_sources_given":
+      await tx.query(
+        `UPDATE base_sources SET given_seq = $1, given_path = $2
+         WHERE event_seq = $3 AND row_id = $4 AND field_id = $5 AND k = $6`,
+        [c.given_seq, c.given_path, c.event, c.row_id, c.field, c.k],
+      );
+      return;
     case "base_sources_row":
       await tx.query(
         "DELETE FROM base_sources WHERE row_id = $1 AND source_kind <> 'schema_const'",
@@ -2769,6 +2792,7 @@ const COUNT_FREE: ReadonlySet<Change["kind"]> = new Set<Change["kind"]>([
   "cells",
   "base_sources_row",
   "base_sources_reverted",
+  "base_sources_given",
   "row_origin",
   "last_ver",
   "entity_key",

@@ -330,6 +330,8 @@ export function settleRowChanges(
    * identity being what it covers and who gives it, not the value.
    */
   renewed: ReadonlySet<string> = new Set(),
+  /** Fields whose every cell closes and opens anew, whatever it held (./resettle.ts). */
+  renewedFields: ReadonlySet<string> = new Set(),
 ): { settled: Settled; changes: Change[] } {
   // Items on fields the table no longer has (a schema switch dropped them): they still decide
   // whether the row or entity exists, on every path that settles it (`SettleTable.gone`).
@@ -366,10 +368,13 @@ export function settleRowChanges(
   // a current cell not open yet is opened at this operation.
   const now = new Map(settled.cells.map((c) => [cellKey(c), c]));
   const open = new Map(openCells.map((c) => [cellKey(c), c]));
-  const renew = (src: ItemKey | null) =>
-    src !== null && renewed.has(`${src.event}/${src.target}/${src.k}`);
-  const close = [...open].filter(([k, c]) => !now.has(k) || renew(c.src)).map(([, c]) => c);
-  const added = [...now].filter(([k, c]) => !open.has(k) || renew(c.by)).map(([, c]) => c);
+  const renew = (field: string, src: ItemKey | null) =>
+    renewedFields.has(field) ||
+    (src !== null && renewed.has(`${src.event}/${src.target}/${src.k}`));
+  const close = [...open]
+    .filter(([k, c]) => !now.has(k) || renew(c.field, c.src))
+    .map(([, c]) => c);
+  const added = [...now].filter(([k, c]) => !open.has(k) || renew(c.field, c.by)).map(([, c]) => c);
   changes.push({
     kind: "cells",
     table: `${physical}__ver`,
