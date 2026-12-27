@@ -88,7 +88,7 @@ The server, in one write transaction ([`../02-architecture.md`](../02-architectu
 - **When the row has changed**: the person saw "no row" and there is one now: refused, with the new view. When they picked a row, it is written as long as it still meets `match`, whatever other row has appeared; an old `ver` goes by the conflict rules.
 - **Clearing** an optional field is the value `null`; a required field cannot be cleared.
 - **The page makes the idempotency key when the control becomes usable**, and a new one only after a definite result. The key given to the kernel is computed by the server from the principal, the Artifact, the block and the page's key. When no answer came, the page locks the input and retries with the same key; after 24 hours it no longer retries with it.
-- **The source**: the head event records the Artifact and the revision. Values the person filled in, picked or cleared are recorded as given by them; `const`, `today`, `now` and a default date not touched, as preset ([`../09-event-format.md`](../09-event-format.md)).
+- **The source**: the `origin` of `write.head` records the Artifact and the revision. Values the person filled in, picked or cleared are recorded as given by them; `const`, `today`, `now` and a default date not touched, as preset ([`../09-event-format.md`](../09-event-format.md) §5.6, §5.7).
 
 **A request that is itself wrong** is `invalid_argument`, and nothing is written: `values` has a field that is not `input`, or a field of `match`; `row` is given without `match`, or not given with it; a date that has to be sent is missing; a date that comes from `today` has `touched: true`; an existing row is changed with no field changed, or without `was_empty`.
 

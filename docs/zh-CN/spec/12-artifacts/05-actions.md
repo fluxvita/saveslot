@@ -88,7 +88,7 @@ type RecordField =
 - **行变了**：人看到「没有行」而此刻有了，拒绝并给回新视图。人选定了一行的，只要它仍符合 `match` 就写，不管又多了哪一行；`ver` 旧了走冲突规则。
 - **清空**一个可选字段，值写成 `null`；必填字段不能清空。
 - **幂等键由页面在可以点的时候生成**，拿到确定的结果才换新的。交给内核的键由服务端从主体、Artifact、区块与页面的键算出。应答没收到时用同一个键重试，页面锁住输入；过了 24 小时不再用它重试。
-- **来源**：事件头记下 Artifact 与修订。人填的、选的、清空的值记为本人给的，`const`、`today`、`now` 与没动过的默认日期记为预设（[`../09-event-format.md`](../09-event-format.md)）。
+- **来源**：`write.head` 的 `origin` 记下 Artifact 与修订。人填的、选的、清空的值记为本人给的，`const`、`today`、`now` 与没动过的默认日期记为预设（[`../09-event-format.md`](../09-event-format.md) §5.6、§5.7）。
 
 **请求本身不对的**，报 `invalid_argument`，不写：`values` 里有不是 `input` 的字段或 `match` 的字段；没有 `match` 却带了 `row`，或有 `match` 而没带；该带的日期没带；取自 `today` 的日期带了 `touched: true`；改已有的行，却一个字段都没改，或缺 `was_empty`。
 
