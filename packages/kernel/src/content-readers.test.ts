@@ -534,8 +534,10 @@ describe("the kernel reads the log's content through the one definition that hid
       });
     const found: string[] = [];
     for (const f of files) {
-      const c = code(readFileSync(f, "utf8"));
-      if (f === import.meta.filename) continue;
+      const text = readFileSync(f, "utf8");
+      // Few files name the option: stripping the comments of every other one took most of the time.
+      if (f === import.meta.filename || !text.includes("includePendingDeletionBlocks")) continue;
+      const c = code(text);
       // A test case counts as a declaration here, named by its title.
       const decls = [...c.matchAll(DECL), ...c.matchAll(/^\s*it\(\s*"([^"]+)"/gm)]
         .map((m) => ({ at: m.index, name: m[1] ?? m[2] ?? "" }))
