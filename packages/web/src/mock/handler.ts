@@ -159,6 +159,7 @@ export function appendMockActivity(
       if (art.summary.slot === entry.slot_id && art.evaluation !== undefined) {
         art.evaluation.etag = `${art.evaluation.etag.replace(/~\d+$/, "")}~${entry.seq}`;
         art.evaluation.at = entry.at;
+        art.evaluation.tables_changed_at = entry.at;
       }
   for (const w of [...a.wake]) w();
   return entry;

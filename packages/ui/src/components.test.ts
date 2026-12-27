@@ -174,6 +174,28 @@ describe("what the components render from their data", () => {
     expect(unchanged).toContain("wv-spin");
   });
 
+  it("when the tables used last changed: beside either; the words on linked tables only with one read; nothing without the time", () => {
+    const shown = (evaluation: object, more: object = {}) =>
+      render(ui.Freshness, {
+        evaluation: { ...EVALUATION, at: "2026-12-18T07:00:00Z", ...evaluation },
+        refreshing: false,
+        locale: "en",
+        onRefresh: noop,
+        ...more,
+      });
+    const words = "Tables used last changed";
+    const at = { tables_changed_at: "2026-12-17T12:00:00Z" };
+    expect(shown({})).not.toContain(words);
+    expect(shown(at)).toMatch(/Tables used last changed Dec 1[78], \d\d:\d\d</);
+    expect(shown(at, { unchangedAt: new Date("2026-12-18T07:00:00Z") })).toContain(words);
+    expect(shown({ tables_changed_at: "2025-06-17T12:00:00Z" })).toMatch(/Jun 1[78], 2025/);
+    const linked = { status: "ok", columns: [], rows: [], linked: [] };
+    expect(shown({ ...at, queries: { q: linked } })).toContain("(linked tables not included)");
+    expect(shown({ ...at, queries: { q: linked } }, { locale: "zh-CN" })).toMatch(
+      /所用的表最近变动于 .*（不含外部只读表）/,
+    );
+  });
+
   it("shows the provider window and omissions even for an empty result, without its free text", () => {
     const evaluation = {
       ...EVALUATION,

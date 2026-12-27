@@ -66,6 +66,7 @@ export {
   slotState,
   sourcesInTx,
   type TimelineResult,
+  tablesChangedAt,
   taskOf,
   type VisibleSlot,
   visibleSlots,

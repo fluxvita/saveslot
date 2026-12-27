@@ -250,10 +250,15 @@
   color: var(--ssui-ink-4);
 }
 
+.wv-freshness-row .wv-icon-btn {
+  flex: none;
+}
+
 .wv-freshness-meta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
 }
 
 .wv-uptodate-pill {

@@ -546,6 +546,22 @@ async function isWholeSlotConfirmation(tx: ReadTx, h: Head): Promise<boolean> {
   return r.rows[0]?.kind === "slot";
 }
 
+/**
+ * When each table of `slot` last changed, by table ID: the `last_at` that the `tables` mode gives
+ * (12-artifacts/03-evaluation «Results», `tables_changed_at`). A table that never changed, and a
+ * linked one, has none. The caller has checked that the slot may be read.
+ */
+export async function tablesChangedAt(
+  tx: ReadTx,
+  slot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const { rows } = await tx.query<{ table_id: string; at: string }>(
+    "SELECT table_id, at FROM table_activity WHERE slot_id = $1",
+    [slot],
+  );
+  return new Map(rows.map((r) => [r.table_id, r.at]));
+}
+
 /** `activity` as `actor`, seeing `visibility` (04-contract section 10). */
 export async function activityInTx(
   tx: ReadTx,

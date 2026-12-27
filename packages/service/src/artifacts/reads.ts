@@ -40,6 +40,7 @@ import {
   readTail,
   type SlotState,
   slotState,
+  tablesChangedAt,
   type VisibleSlot,
   visibleSlots,
 } from "@fluxvita/saveslot-kernel";
@@ -562,9 +563,15 @@ async function followsTheLog(c: ArtifactCall, found: Seen, spec: ArtifactSpec): 
   return true;
 }
 
-/** The log's end now: read before the first query, so a write after it moves the etag. */
-const logEndOf = (c: ArtifactCall): Promise<number> =>
-  c.tenant.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
+/**
+ * Who is given when the tables read last changed (12-artifacts/03-evaluation «Results»,
+ * `tables_changed_at`): a caller that can read them through `activity`. A kind of caller added
+ * later is decided here; a viewer of a shared Artifact or of a public link is not given it.
+ */
+const GIVEN_TABLE_TIMES: Readonly<Record<ArtifactCall["principal"], boolean>> = {
+  user: true,
+  connection: true,
+};
 
 /**
  * What the owner's etag from the write position covers (12-artifacts/03-evaluation §7): the
@@ -614,12 +621,41 @@ const canonical = (params: Record<string, ResolvedParam>): [string, ResolvedPara
     .sort()
     .map((k) => [k, params[k] as ResolvedParam]);
 
-/** For the owner, before any query runs: whether the etag follows the log, and the log's end. */
-type Position = { readonly follows: boolean; readonly end: number };
-async function positionOf(c: ArtifactCall, found: Seen, spec: ArtifactSpec): Promise<Position> {
-  const end = await logEndOf(c);
-  return { follows: await followsTheLog(c, found, spec), end };
+/**
+ * What is read before any query runs, so that a write after it moves the etag: for the owner,
+ * whether the etag follows the log, and the log's end; when each table of the slot last changed.
+ * The end and the times are of one transaction: a write in the etag and not in the times would
+ * leave the page at the old time, every later check answered "not modified".
+ */
+type Position = {
+  readonly follows: boolean;
+  readonly end: number;
+  readonly changed: ReadonlyMap<string, string>;
+};
+async function positionOf(
+  c: ArtifactCall,
+  found: Seen,
+  slot: string,
+  spec: ArtifactSpec,
+): Promise<Position> {
+  const { end, changed } = await c.tenant.store.read(async (tx) => ({
+    end: (await readTail(tx))?.seq ?? 0,
+    changed: GIVEN_TABLE_TIMES[c.principal]
+      ? await tablesChangedAt(tx, slot)
+      : new Map<string, string>(),
+  }));
+  return { follows: c.principal === "user" && (await followsTheLog(c, found, spec)), end, changed };
 }
+
+/** The latest of the times of `tables`; undefined when none of them has one. */
+const latestOf = (
+  tables: readonly string[],
+  changed: ReadonlyMap<string, string>,
+): string | undefined =>
+  tables.reduce<string | undefined>((latest, id) => {
+    const at = changed.get(id);
+    return at !== undefined && (latest === undefined || at > latest) ? at : latest;
+  }, undefined);
 
 const localDay = (at: string, timezone: string): string =>
   new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(at));
@@ -636,19 +672,22 @@ const withoutRanges = (q: QueryOutcome): QueryOutcome =>
 
 /**
  * The etag from the result, but for the ranges read from linked tables: a connection's always
- * (12-artifacts/03-evaluation §7).
+ * (12-artifacts/03-evaluation §7). `changedAt` is in it, so that the page's time does not stay at the
+ * old one when a table changed and the results did not.
  */
 const resultEtag = (
   c: ArtifactCall,
   id: string,
   rev: number,
   queries: Record<string, QueryOutcome>,
+  changedAt: string | undefined,
 ) =>
   keyedHash(c.cursors.derive(ETAG_PURPOSE), [
     "result",
     id,
     rev,
     Object.fromEntries(Object.entries(queries).map(([name, q]) => [name, withoutRanges(q)])),
+    changedAt ?? null,
   ]);
 
 /**
@@ -749,10 +788,10 @@ async function evaluation(
   pre?: Position,
 ): Promise<{ result: ArtifactEvaluation; health?: StoredHealth }> {
   const { spec } = specOf(revision.spec);
-  // The owner's position, before the first query (a write after it moves the etag).
+  // Before the first query (a write after it moves the etag).
   const position =
-    c.principal === "user" && found.slot !== undefined
-      ? (pre ?? (await positionOf(c, found, spec)))
+    found.slot !== undefined
+      ? (pre ?? (await positionOf(c, found, found.slot.slot, spec)))
       : undefined;
   const r = await evaluateAs(c, s, found, revision.rev, spec, given);
   const defaults = atDefaults(spec, r.params);
@@ -761,11 +800,13 @@ async function evaluation(
     Object.fromEntries(
       Object.keys(spec.queries).map((q) => [q, { status: "source_removed" as const }]),
     );
+  const changedAt =
+    position !== undefined ? latestOf(r.evaluated?.tables ?? [], position.changed) : undefined;
   const etag =
     // A retry may complete even without a write. Only a full evaluation can skip the next read.
     position?.follows === true && Object.values(queries).every((q) => q.status === "ok")
       ? positionEtag(c, found, revision.rev, r.params, restores, position.end)
-      : resultEtag(c, found.artifact.id, revision.rev, queries);
+      : resultEtag(c, found.artifact.id, revision.rev, queries, changedAt);
   const meta =
     r.evaluated === undefined || found.slot === undefined
       ? undefined
@@ -782,6 +823,7 @@ async function evaluation(
     ...(r.evaluated !== undefined && r.evaluated.tables.length > 0
       ? { tables: [...r.evaluated.tables] }
       : {}),
+    ...(changedAt !== undefined ? { tables_changed_at: changedAt } : {}),
     ...(meta !== undefined ? { blocks_meta: meta } : {}),
   };
   // Health is written by an evaluation of the current revision at the defaults, within the budget.
@@ -833,7 +875,7 @@ async function evaluateOnce(c: ArtifactCall, again: boolean): Promise<unknown> {
       });
     // The owner: nothing run when the write position says nothing changed.
     if (c.principal === "user" && found.slot !== undefined) {
-      pre = await positionOf(c, found, spec);
+      pre = await positionOf(c, found, found.slot.slot, spec);
       if (pre.follows) {
         const etag = positionEtag(c, found, found.artifact.rev, p.params, restores, pre.end);
         if (etag === ifNoneMatch) return { not_modified: true, etag };

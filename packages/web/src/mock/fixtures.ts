@@ -176,6 +176,7 @@ const spending: MockArtifact = {
     sv: 2,
     timezone: "Asia/Shanghai",
     etag: "e-spending-1",
+    tables_changed_at: "2026-12-13T18:00:00.000Z",
     blocks_meta: {
       summary_note: { written_at: "2026-12-13T18:00:00.000Z", stale: true },
     },

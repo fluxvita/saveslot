@@ -172,6 +172,8 @@ export interface UiStrings {
   saving: string;
   /** When the queries ran: not when the data was last written, nor when it was last checked. */
   dataAsOf: (time: string) => string;
+  /** When the tables the page uses last changed; `linked`: linked tables are read too. */
+  tablesChanged: (time: string, linked: boolean) => string;
   unchangedBadge: string;
   refreshNow: string;
   paramsAria: string;
@@ -283,6 +285,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     save: "保存布局",
     saving: "保存中…",
     dataAsOf: (time) => `查询于 ${time}`,
+    tablesChanged: (time, linked) =>
+      `所用的表最近变动于 ${time}${linked ? "（不含外部只读表）" : ""}`,
     unchangedBadge: "已是最新",
     refreshNow: "立即刷新",
     paramsAria: "页面筛选参数",
@@ -396,6 +400,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     save: "Save layout",
     saving: "Saving…",
     dataAsOf: (time) => `Queried ${time}`,
+    tablesChanged: (time, linked) =>
+      `Tables used last changed ${time}${linked ? " (linked tables not included)" : ""}`,
     unchangedBadge: "Up to date",
     refreshNow: "Refresh",
     paramsAria: "Artifact parameters",
