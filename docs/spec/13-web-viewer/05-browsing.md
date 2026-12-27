@@ -124,7 +124,7 @@ Issuing a connection and widening a slot range are asked for in the list of conn
   - **Rejected, expired, voided**: that it was not carried out, and can be asked for again.
   - **Not found** (`not_found`: the local service was restarted, or it is past the time it is kept): that the result is not known, and to look at the list, the present policy or the file that was written first. It is not taken as expired.
 - **It does not ask again by itself**: only when no answer came is the request retried, with the same `Idempotency-Key`. Once there was an answer, the person asking again uses a new key.
-- **Asking is answered `rate_limited` (`quota`)**: there may be too many requests, or too many operations waiting for confirmation, and the answer does not tell which. The page says both: to try again after `retry_after`, and that `saveslot approve` in a terminal lists the operations that wait.
+- **Asking is answered `rate_limited` (`quota`)**: there may be too many requests, or too many operations waiting for confirmation, and the answer does not tell which. The page says both: to try again after `retry_after`, and that `saveslot approve` in a terminal lists the operations that wait, where confirming or refusing some of them makes room.
 - **Leaving the page** does not cancel it: on coming back in the same tab it is still shown. Signing out voids what still waits; what is being carried out goes on to its end. When there is such an operation, the page says so when signing out, each as it stands.
 
 ## 12. The time zone of what is shown
