@@ -340,6 +340,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
       confirmation: p.id,
       error: e instanceof Error ? e.name : "unknown",
     });
-    return tell(500, w.unsure);
+    // An export throws only before its first line; after it, the connection is cut instead.
+    return tell(500, p.kind === "export" ? w.noFile : w.unsure);
   }
 }

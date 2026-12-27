@@ -5,7 +5,7 @@
 // database and tenant; the sign-in is the test's own. Fictional IDs and names.
 
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ import {
   voidPendingOf,
   WEB_ISSUER,
 } from "@fluxvita/saveslot-service";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { handleOAuth } from "./routes.ts";
@@ -46,6 +46,8 @@ let who: CurrentUser;
 let told: string[] = [];
 /** What stands between the page and the tenant; none, the tenant as it is. */
 let lend: ((t: ServedTenant) => ServedTenant | Promise<ServedTenant>) | undefined;
+/** Given each response before the page writes to it. */
+let answering: ((res: ServerResponse) => void) | undefined;
 
 /** A login of the external provider: its row, and when the person signed in at the platform. */
 const external = (session: string, authenticatedAt: string): CurrentUser => ({
@@ -89,6 +91,7 @@ beforeAll(async () => {
     paths: new Set<string>(),
   } as unknown as IdentityProvider;
   server = createServer((req, res) => {
+    answering?.(res);
     void handleOAuth(req, res, {
       deps: bed.deps,
       identity,
@@ -132,6 +135,7 @@ afterAll(async () => {
 let n = 0;
 beforeEach(async () => {
   lend = undefined;
+  answering = undefined;
   told = [];
   n++;
   await bed.control.write((tx) =>
@@ -144,13 +148,17 @@ beforeEach(async () => {
 });
 
 /** One asked for: its ID, its name and its page. */
-const ask = async (name: string) => {
+const ask = async (name: string, exported = false) => {
   const p = await pending.begin({
     user: USER,
     tenant: TENANT,
     asker: { from: "viewer", session: `s${n}` },
-    kind: "connections.issue",
-    params: { v: 1, name, scopes: ["saveslot.read"], slots: "all" },
+    ...(exported
+      ? { kind: "export", params: { v: 1 } }
+      : {
+          kind: "connections.issue",
+          params: { v: 1, name, scopes: ["saveslot.read"], slots: "all" },
+        }),
   });
   const url = await confirmations.issue(
     {
@@ -169,13 +177,13 @@ const get = async (path: string) => {
   const r = await fetch(`${base}${path}`, { redirect: "manual" });
   return { status: r.status, text: await r.text(), to: r.headers.get("location") ?? "" };
 };
-/** Presses `choice` on a page read long enough ago. */
-const press = async (html: string, choice: string) => {
+/** The answer to `choice` pressed on a page read long enough ago, its body not read. */
+const submit = async (html: string, choice: string) => {
   const field = (re: RegExp) => re.exec(html)?.[1] ?? "";
   await bed.control.write((tx) =>
     tx.query("UPDATE confirmations SET shown_at = $1 WHERE shown_at IS NOT NULL", [soon(-5000)]),
   );
-  const r = await fetch(`${base}${field(/<form method="post" action="([^"]+)"/)}`, {
+  return fetch(`${base}${field(/<form method="post" action="([^"]+)"/)}`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", origin: EXT },
     body: new URLSearchParams({
@@ -184,6 +192,9 @@ const press = async (html: string, choice: string) => {
       choice,
     }).toString(),
   });
+};
+const press = async (html: string, choice: string) => {
+  const r = await submit(html, choice);
   return { status: r.status, text: await r.text() };
 };
 const statusOf = async (id: string) => (await pending.get(USER, id))?.status;
@@ -264,4 +275,105 @@ it("an error that is not the contract's once it had begun: it may have been done
   expect(r.text).not.toContain("Nothing was changed");
   expect(told).toContain("confirmation_unsure");
   expect(await statusOf(id)).toBe("failed");
+});
+
+describe("an export", () => {
+  /** The tenant with `before` run ahead of each of the export's reads, counted from 1. */
+  const reads = (before: (nth: number) => Promise<void>) => {
+    let nth = 0;
+    lend = (t) => ({
+      ...t,
+      store: new Proxy(t.store, {
+        get(store, key) {
+          if (key === "read")
+            return async (fn: never) => {
+              await before(++nth);
+              return store.read(fn);
+            };
+          const v = Reflect.get(store, key, store);
+          return typeof v === "function" ? v.bind(store) : v;
+        },
+      }),
+    });
+  };
+  const lost = new Error("the connection to the database was lost");
+
+  it("the tenant not to be had: no file, it waits again, and the page there downloads it", async () => {
+    const { id, page } = await ask("", true);
+    who = external("e1", soon(1700));
+    const shown = (await get(page)).text;
+    lend = () => {
+      throw new Error("unreachable");
+    };
+    const r = await press(shown, "do");
+    lend = undefined;
+    expect([r.status, r.text.includes("nothing was done. You can try again")]).toEqual([503, true]);
+    expect(await statusOf(id)).toBe("waiting");
+    const file = await press(r.text, "do");
+    expect([file.status, JSON.parse(file.text.split("\n")[0] as string)]).toEqual([
+      200,
+      expect.any(Object),
+    ]);
+    expect(await statusOf(id)).toBe("executed");
+  });
+
+  it("failed before its first line: the page says that no file was given", async () => {
+    const { id, page } = await ask("", true);
+    who = external("e2", soon(1900));
+    const shown = (await get(page)).text;
+    reads(async () => {
+      throw lost;
+    });
+    const r = await submit(shown, "do");
+    expect([r.status, r.headers.get("content-disposition")]).toEqual([500, null]);
+    expect(await r.text()).toContain("no file was given");
+    expect(await statusOf(id)).toBe("failed");
+  });
+
+  it("is executed once the download has begun; cut off after that, its answer has no end", async () => {
+    const { id, page } = await ask("", true);
+    who = external("e3", soon(2100));
+    const shown = (await get(page)).text;
+    let fail!: () => void;
+    const gate = new Promise<void>((r) => {
+      fail = r;
+    });
+    reads(async (nth) => {
+      if (nth === 1) return;
+      await gate;
+      throw lost;
+    });
+    const r = await submit(shown, "do");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-disposition")).toContain("attachment");
+    await vi.waitFor(async () => expect(await statusOf(id)).toBe("executed"));
+    fail();
+    await expect(r.text()).rejects.toThrow();
+    expect(await statusOf(id)).toBe("executed");
+    expect((await get(page)).text).toContain("The download was started from here before");
+  });
+
+  it("waits 5 minutes for a browser that takes nothing: it may be asking where to save the file", async () => {
+    const { page } = await ask("", true);
+    who = external("e4", soon(2300));
+    const shown = (await get(page)).text;
+    // Every write is one the browser has not taken yet, and takes in a moment.
+    answering = (res) => {
+      const write = res.write.bind(res);
+      res.write = ((chunk: Buffer) => {
+        write(chunk);
+        setImmediate(() => res.emit("drain"));
+        return false;
+      }) as typeof res.write;
+    };
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      expect((await press(shown, "do")).status).toBe(200);
+      const waits = timers.mock.calls.map((c) => c[1]);
+      expect(waits).toContain(5 * 60_000);
+      expect(waits).not.toContain(30_000);
+    } finally {
+      timers.mockRestore();
+    }
+  });
 });

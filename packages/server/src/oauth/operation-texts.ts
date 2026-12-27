@@ -31,6 +31,8 @@ export interface OperationTexts {
   readonly signInAgain: string;
   readonly commandLine: (id: string) => string;
   readonly unsure: string;
+  /** An export that failed before its first line: no file was given. */
+  readonly noFile: string;
   readonly changed: string;
   readonly closed: string;
   readonly notNow: string;
@@ -81,6 +83,8 @@ const EN: OperationTexts = {
     `This can only be done on the command line here. Run: saveslot approve ${id}. You can still refuse it on this page.`,
   unsure:
     "No result came back; it may have been done. Go back to where you started and check the list before you start again.",
+  noFile:
+    "The download could not begin, so no file was given. Go back to where you started and start again.",
   changed:
     "This changed after you started, so nothing was done. Go back to where you started, look at it as it is now, then start again.",
   closed: "This request is no longer waiting. Nothing more was done.",
@@ -149,6 +153,7 @@ const ZH: OperationTexts = {
   commandLine: (id) =>
     `这里只能在命令行执行这项操作。请运行：saveslot approve ${id}。在这一页上仍然可以拒绝。`,
   unsure: "没有收到结果，可能已经执行了。先回到发起的地方看列表，再决定要不要重新发起。",
+  noFile: "下载没能开始，没有给出文件。回到发起的地方重新发起。",
   changed: "发起之后这里变了，所以什么也没做。请回到发起的地方看现在的样子，再重新发起。",
   closed: "这一项已经不在等待。没有再做什么。",
   notNow: "刚才没能打开你的 SaveSlot，所以什么也没做。可以再试一次。",
