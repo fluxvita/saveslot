@@ -563,6 +563,7 @@ interface PendingOp {
   readonly ver: { op: number; restoreCount: number } | undefined;
   readonly set: [CompiledBaseField, string, unknown][] | undefined;
   readonly valid: ValidParam | undefined;
+  readonly validDefault?: true;
   readonly undo: { target: number; includeLater: boolean } | undefined;
   readonly acknowledge: Acknowledgement[];
   readonly evidenceRefs: number[] | undefined;
@@ -772,6 +773,7 @@ function normalize(input: NormalizeWriteInput): NormalizeWriteResult {
       kind: p.kind,
       ...(fields !== undefined ? { fields } : {}),
       ...(p.valid !== undefined ? { valid: p.valid } : {}),
+      ...(p.validDefault === true ? { validDefault: true as const } : {}),
       ...(p.undo !== undefined ? { undo: p.undo } : {}),
       acknowledge: p.acknowledge,
       ...(p.evidenceRefs !== undefined ? { evidenceRefs: p.evidenceRefs } : {}),
@@ -1059,6 +1061,7 @@ function readOp(
 
   // Business time.
   let valid: ValidParam | undefined;
+  let validDefault = false;
   const hasFrom = has(o, "valid_from");
   const hasTo = has(o, "valid_to");
   if ((hasFrom || hasTo) && !state)
@@ -1073,8 +1076,10 @@ function readOp(
     if (!hasFrom && !hasTo) {
       if (intent === "correct") valid = "corrected_span";
       // A restatement or a clearing (no `set`) without an interval has none: from now on.
-      else if (kind === "write" && has(o, "set"))
+      else if (kind === "write" && has(o, "set")) {
         valid = { from: { mode: "now" }, to: { mode: "next_change" } };
+        validDefault = true;
+      }
     } else {
       const from: FromParam = hasFrom
         ? { mode: "given", value: bizPoint(get(o, "valid_from"), `${at}/valid_from`, c) }
@@ -1207,6 +1212,7 @@ function readOp(
     ver,
     set,
     valid,
+    ...(validDefault ? { validDefault: true as const } : {}),
     undo,
     acknowledge,
     evidenceRefs,

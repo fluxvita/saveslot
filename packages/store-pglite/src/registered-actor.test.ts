@@ -238,6 +238,25 @@ describe("a log release 0.6.0's kernel wrote for principals never registered", (
   );
 
   it(
+    "101 of them: 100 are listed, the most events first, and all are counted",
+    async () => {
+      await live.reset();
+      await createTenant(live.store, ctx(USER));
+      const id = (n: number) => `ci_${String(n).padStart(26, "0")}`;
+      // The last has the most events; the first, with the fewest, is the one left out.
+      const tally = new Map(Array.from({ length: 101 }, (_, n) => [id(n), n + 1]));
+      const r = await live.store.read((tx) =>
+        unregisteredOf(tx, new Map([...tally, [USER, 500], ["system", 500]])),
+      );
+      expect(r.unregistered_actors_total).toBe(101);
+      expect(r.unregistered_actors).toEqual(
+        Array.from({ length: 100 }, (_, i) => ({ principal: id(100 - i), events: 101 - i })),
+      );
+    },
+    T,
+  );
+
+  it(
     "is read with each named by its ID and told by the ID's form",
     async () => {
       await load(sampleLines());

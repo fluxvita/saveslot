@@ -3585,7 +3585,7 @@ async function writeIn(
           }
         : {}),
       // The interval's sources (`valid_sources`, 09 §5.7), on every write or revoke given an
-      // interval (a state table's; `corrected_span` is not given by the caller): the evidence
+      // interval (a state table's; `corrected_span` and the default interval are not given by the caller): the evidence
       // `evidence_by_field` maps its `valid` key to, otherwise all the op's evidence (or its
       // api_call), so that the interval can be traced to the words it came from when they are
       // deleted (`base_sources` has a row for each, 02-architecture §8).
@@ -3595,7 +3595,8 @@ async function writeIn(
             ? mappedTo(o, o.evidenceByField.valid)
             : (o.kind === "revoke" || o.kind === "write") &&
                 o.valid !== undefined &&
-                o.valid !== "corrected_span"
+                o.valid !== "corrected_span" &&
+                o.validDefault !== true
               ? sourcesOf(o)
               : undefined;
         // The operation's sources (09 §5.7 `op_sources`): an undo writes back no value of its
