@@ -8,7 +8,7 @@ import type { Op } from "@fluxvita/saveslot-reference";
 import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { type Interval, within } from "../time/index.ts";
+import { canonical, type Interval, within } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
 import { judgeOp } from "./judge.ts";
 import type { Judgement, OpRecord, TableShape } from "./model.ts";
@@ -279,6 +279,16 @@ function sameAsAnew(on: RowState, anew: RowState): void {
   expect(on.pieces()).toEqual(pieces);
   for (const x of anew.items) {
     expect(on.piecesIn(x.valid)).toEqual(pieces.filter((s) => within(s, x.valid)));
+  }
+  // What each operation changed: on every piece, the tokens before it against those after.
+  for (const m of new Set(anew.records.map((r) => r.op))) {
+    for (const f of FIELDS) {
+      const changed = canonical(
+        pieces.filter((s) => anew.token(f, s, { upTo: m - 1 }) !== anew.token(f, s, { upTo: m })),
+      );
+      expect(on.changedBy(m, f)).toEqual(changed);
+      expect(anew.changedBy(m, f)).toEqual(changed);
+    }
   }
   const limits = limitsOf(anew.items);
   for (const at of limits) {
