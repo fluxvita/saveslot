@@ -546,7 +546,6 @@ async function isWholeSlotConfirmation(tx: ReadTx, h: Head): Promise<boolean> {
   return r.rows[0]?.kind === "slot";
 }
 
-/** `activity` as `actor`, seeing `visibility` (04-contract section 10). */
 /**
  * When each table of `slot` last changed, by table ID: the `last_at` that the `tables` mode gives
  * (12-artifacts/03-evaluation «Results», `tables_changed_at`). A table that never changed, and a
@@ -563,6 +562,7 @@ export async function tablesChangedAt(
   return new Map(rows.map((r) => [r.table_id, r.at]));
 }
 
+/** `activity` as `actor`, seeing `visibility` (04-contract section 10). */
 export async function activityInTx(
   tx: ReadTx,
   input: {
