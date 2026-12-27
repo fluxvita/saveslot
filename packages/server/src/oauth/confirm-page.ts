@@ -7,7 +7,8 @@
 // One mechanism for every kind. What a kind defines (`ConfirmationKindHandler`): what the page shows
 // of the object, what a choice executes and what happens when the object's version no longer
 // matches, how the result is shown after the `POST`, and whether it needs a fresh login. This
-// version has one kind, `pending_item` (`PENDING_ITEM`). The kind is read from the token's record,
+// version has `pending_item` (`PENDING_ITEM`) here, and `operation`, whose page is its own
+// (operation-page.ts) once the link, the user and the tenant are checked. The kind is read from the token's record,
 // never from the request.
 //
 // Signing in is the identity provider's, as on the authorization page (consent.ts), and so are the
@@ -28,28 +29,21 @@ import {
   CONFIRM_PATH,
   CONFIRM_RETURN_PATH,
   type ConfirmationEntry,
-  type Confirmations,
   ContractError,
-  type ControlPendingOperations,
-  type CursorKeys,
   confirmationLive,
   escapeHtml,
   type IdentityRequest,
   kernelCall,
   type Operation,
-  type Principal,
   runOperation,
-  type ServedTenant,
-  type TenantId,
   tokenHash,
-  type UserId,
 } from "@fluxvita/saveslot-service";
 import { requestUrl } from "../request-host.ts";
+import type { ConfirmPageContext } from "./confirm-context.ts";
 import { DECLINE, formBinding, page, say, send } from "./confirm-html.ts";
 import type { ConfirmationKindHandler, KindCall, KindOutcome } from "./confirm-kinds.ts";
 import { type ConfirmTexts, confirmTexts } from "./confirm-texts.ts";
 import {
-  type ConsentContext,
   cookiesOf,
   FORM_SECONDS,
   fieldsOf,
@@ -62,25 +56,6 @@ import { operationPage } from "./operation-page.ts";
 import { originGuard } from "./origin.ts";
 import { PENDING_ITEM } from "./pending-item-kind.ts";
 import { langOf, oauthTexts } from "./texts.ts";
-
-/** A user of a tenant, as a caller with a user session's rights (`serverUserCaller`). */
-export type UserCallerOf = (
-  tenant: TenantId,
-  user: UserId,
-) => { use<T>(fn: (t: ServedTenant, principal: Principal) => Promise<T>): Promise<T> };
-
-export interface ConfirmPageContext extends ConsentContext {
-  /** The tokens; absent, the routes are not there. */
-  readonly confirmations?: Confirmations;
-  /** What the kinds read and execute run with the signed-in user's session. */
-  readonly userCaller?: UserCallerOf;
-  readonly cursors?: CursorKeys;
-  /** What web sessions asked for (`operation`); absent, there is no such page. */
-  readonly pending?: ControlPendingOperations;
-  readonly windows?: { readonly requestKey: number; readonly idempotencyKey: number };
-  /** Tests only: the kinds, in place of this version's. */
-  readonly kinds?: ReadonlyMap<string, ConfirmationKindHandler>;
-}
 
 /** The kinds this version has, by name. */
 export const CONFIRMATION_KIND_HANDLERS: ReadonlyMap<string, ConfirmationKindHandler> = new Map([
@@ -184,10 +159,8 @@ export async function handleConfirm(
   // A kind this version does not have: an error not handled, answered 500.
   if (kind === undefined) throw new Error("a confirmation of a kind this version does not have");
   if (kind.needsFreshLogin === true) {
-    // TODO: a kind that needs a fresh login is to be confirmed only under a login that began after
-    // its object was made, one login one object (05-surfaces «Confirmation page for the user in
-    // person»). The identity provider does not say when a login began, so this cannot be checked
-    // yet: such a kind is refused, never let through.
+    // `operation` has it, and checks it on a page of its own (operation-page.ts). Here nothing
+    // does: such a kind is refused, never let through.
     return say(t, res, 403, t.freshLogin);
   }
   const userCaller = ctx.userCaller;

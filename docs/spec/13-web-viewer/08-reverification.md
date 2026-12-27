@@ -18,7 +18,7 @@ The idea is that of kernel invariant K14, a confirmation is bound to its content
 - the confirmation takes place outside the page, out of reach of its scripts;
 - the result is given only where it was confirmed, and does not go back to the page.
 
-In this version it is confirmed on the command line (§4), in both modes. Later: server mode also has a confirmation page on the service's origin, and the user session a deployer's own front end holds by an identity assertion ([`../02-architecture.md`](../02-architecture.md) §12 "Identity assertion") needs the confirmation for these operations too. Until then such a session runs them directly, as any user session (§7).
+It can be confirmed on the command line (§4) in both modes; server mode also has a confirmation page on the service's origin (§8). Later: the user session a deployer's own front end holds by an identity assertion ([`../02-architecture.md`](../02-architecture.md) §12 "Identity assertion") needs the confirmation for these operations too. Until then such a session runs them directly, as any user session (§7).
 
 ## 2. Which operations need it
 
@@ -77,8 +77,8 @@ When a web session asks for an operation of the table in §2 that needs confirma
 | Waiting (`waiting`) | Just recorded; it can be carried out or rejected |
 | Executing (`executing`) | It has begun. The change from waiting to executing is a conditional update: of two that confirm it at once only one succeeds. After more than 5 minutes (the process carrying it out stopped partway) it counts as failed |
 | Executed (`executed`) | It was carried out. An export counts from when its stream begins (the response headers sent) |
-| Failed (`failed`) | It reported an error of the contract when carried out (for example, the slot is gone when the connection is issued), which is shown on the command line; to do it, ask for it again |
-| Rejected (`rejected`) | A person rejected it on the command line |
+| Failed (`failed`) | It reported an error of the contract when carried out (for example, the slot is gone when the connection is issued), which is shown where it was confirmed; to do it, ask for it again |
+| Rejected (`rejected`) | A person rejected it on the command line or on the confirmation page |
 | Voided (`voided`) | §3.2 "Voiding" |
 | Expired (`expired`) | Not carried out within 10 minutes |
 
@@ -98,12 +98,14 @@ Carrying it out counts as a call by the user principal: the events are the same 
     "code": "reverification_required",
     "message": "this operation needs confirmation outside this page",
     "pending": "cf_7QM2XV9PKH4D0RAB",
-    "expires_at": "2026-12-08T10:20:00.000Z"
+    "expires_at": "2026-12-08T10:20:00.000Z",
+    "confirm_url": "https://saveslot.example/confirm/Zk3vT8qLw1RyN5uXcB7dMg"
   }
 }
 ```
 
 - HTTP 403, without a `WWW-Authenticate` challenge. `reverification_required` is an error code of the contract ([`../04-contract-types.md`](../04-contract-types.md) "Errors") and appears only when a web session asks for an operation of §2; a connection cannot do these operations and a user session does them directly, so no other caller sees it.
+- `confirm_url` is the address of the confirmation page (§8), in server mode only. When it cannot be issued the answer goes without it and the service log records `confirm_url_failed`; the operation is recorded all the same, and can be confirmed on the command line.
 - The answer **gives no command to run**: the page may be injected, and a command it shows may have been changed (with `--yes` added, for example). The page only says "run `saveslot approve` in a terminal"; the list and the parameters the user sees on the command line come from the service.
 - The page then looks up the state with `GET /web/confirmations/{id}` (§5) and reads the data again; it gets no result.
 - **Idempotency**: repeated requests are recognised by the pending operation, the key being scoped to (user, web session, key), and **do not enter the contract's idempotency storage**. So a command line that runs the same operation directly with the same key does not get this 403 replayed, and the page cannot reach the receipt of one carried out. The request is judged again each time (§3.1), before the key is looked up, so one that would be refused by then gets that refusal. With an `Idempotency-Key`, the same session sending it again while the operation waits gets the same 403 for the same operation, and no other is recorded; once it no longer waits, using the key again records another. The same key with different content reports `invalid_argument` (`idempotency_key_reuse`, [`../04-contract.md`](../04-contract.md) §14). Without a key every request records one (within the limit of 10). A narrowing or a rename, carried out directly, does not look at the key: doing it again gives the same result.
@@ -190,3 +192,42 @@ Local mode has no control database: pending operations are only in the service p
 - **Tricking someone into approving a device code**: an injected page can start a device code login of its own and lead the person to approve it on the device verification page, which gives it a user session of the command line's kind to approve with. The page says which client it is and that it asks for a command line login with full rights; the person is what stops it.
 - **Renaming first, then widening**: renaming a connection needs no confirmation. An injected page can give a connection a name the person trusts, then ask to widen it, and the command line shows the new name. The connection's ID is beside it, for the person to compare.
 - **The person does not read the parameters**: the command line can write them out and mark what was written elsewhere as names; it cannot stop someone who answers `y` without reading.
+
+## 8. The confirmation page
+
+In server mode only. It is the kind `operation` of the confirmation page for the user in person ([`../05-surfaces.md`](../05-surfaces.md) section 15): the object is the pending operation (`cf_…`), the version the hash of its parameters, the issuer the viewer. The link, the account, the tenant, `Origin`, the form token and the 1-second rule are as that section has them; what follows is this kind's own.
+
+**What it can do**: `connections.issue`, `connections.update` and `policy.set` can be carried out on this page. `export` is carried out on the command line only (§4): the page says so, and it can still be refused there.
+
+**A fresh login**: carrying one out requires a login that **began after the operation was recorded**. Both of these have to hold, and a login without either instant is not fresh:
+
+- the login was made (by the control database's clock) after the operation was recorded;
+- the person finished signing in no earlier than 30 seconds before it was recorded. For a local account that is when the login was made; for an external login it is the assertion's `auth_time` ([`../02-architecture.md`](../02-architecture.md) §12), and the 30 seconds allow for the platform's clock. The first alone is not enough: a platform can reuse its own login state and sign a new assertion without the person signing in again.
+
+**One login carries out one operation**: which login was used is recorded on the operation, and a unique constraint of the database holds it, so that of two tabs submitting at once only one operation is carried out; the other still waits, and can be confirmed after signing in again. One that goes back to waiting because it had not begun (§3.3) has not used the login.
+
+**Signing in again**: when the login is not fresh, or has carried one out already, the page shows the operation all the same, with "sign in again to continue" and refusing, and does not send the person away by itself.
+
+- It is a link and not a form: a browser checks the redirects after a form's answer against `form-action`, and the platform's login page may be elsewhere. It only starts a login, one that asks the person to sign in again (`promptLogin`).
+- After the login the page is **shown again**, and only then has the button that carries the operation out; signing in carries out nothing by itself.
+- When such a login comes back and is still not fresh (the platform did not ask the person to sign in again, or the assertion has no `auth_time`), that is recorded on the operation: the link is not offered again, and the page says to approve it on the command line. The way back carries a mark only this service can make, so no other visit records it.
+
+**Refusing** does not need a fresh login: the user the operation is of can refuse it at any time, which closes it, and nothing is done.
+
+**What the page says**, in this order:
+
+1. which operation it is;
+2. where it was started, how long ago and when it expires, and to refuse it if one did not start it. Instants are given as relative times, the expiry in UTC as well;
+3. which account is logged in;
+4. the parameters, by the rules of §4 "The parameters are written out". A name typed elsewhere is marked as not written by SaveSlot; line breaks and control characters become spaces, characters that change the direction of text or are invisible are left out, its direction is isolated from the page's own words, and a long one is cut, which is said;
+5. what follows once it is carried out;
+6. the buttons.
+
+**Carrying it out**: one transaction of the control database checks that the login still holds, takes the operation from waiting to executing with the login recorded, and uses up the form token and the page's token; if any of these fails nothing changes, and the link is still good. The operation then runs as this user, with the parameters recorded.
+
+**The result** is only on the page after the submission:
+
+- a new token is shown once, saying that if it was not kept, the connection is to be revoked and another issued;
+- changed since it was asked for (`confirmation_mismatch`): the page says that nothing was done and to start again;
+- the tenant is not to be had: the operation goes back to waiting (§3.3), and the page issues a new link and shows it again;
+- when it is not known whether it was carried out: the page says it may have been, and to look at the list before starting again; it does not say that nothing changed.

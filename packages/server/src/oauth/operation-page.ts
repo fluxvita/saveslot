@@ -33,8 +33,8 @@ import {
   UserSessionError,
 } from "@fluxvita/saveslot-service";
 import { carryOut, rejectOne } from "../confirmations.ts";
+import type { ConfirmPageContext } from "./confirm-context.ts";
 import { DECLINE, formBinding, page, say, send } from "./confirm-html.ts";
-import type { ConfirmPageContext } from "./confirm-page.ts";
 import type { ConfirmTexts } from "./confirm-texts.ts";
 import { FORM_SECONDS, identityResponse, redirect } from "./consent.ts";
 import { signedInSince } from "./fresh-login.ts";

@@ -799,6 +799,8 @@ describe("the page that confirms it, server mode", () => {
     ) as string;
     expect(back).toMatch(/^\/oauth\/confirm\/[\w-]{22}\?again=[\w-]{22}$/);
     expect(back).not.toContain(page.split("/").at(-1));
+    const form = await b.get(login.headers["location"] as string, old);
+    expect(form.text).toContain("Something waits for you to confirm it.");
     const fresh = await b.login();
     expect((await b.get(back, fresh)).headers["location"]).toBe(page);
     expect((await press(page, fresh, "do")).status).toBe(200);

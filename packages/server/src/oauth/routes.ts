@@ -51,7 +51,8 @@ import {
 } from "@fluxvita/saveslot-service";
 import { requestField } from "../api.ts";
 import { requestUrl } from "../request-host.ts";
-import { type ConfirmPageContext, handleConfirm } from "./confirm-page.ts";
+import type { ConfirmPageContext } from "./confirm-context.ts";
+import { handleConfirm } from "./confirm-page.ts";
 import { type ConsentContext, handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
 import type { KnownApps } from "./known-apps.ts";
