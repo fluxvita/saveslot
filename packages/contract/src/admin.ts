@@ -356,3 +356,18 @@ export interface ImportResult {
   /** How many there are. Not given when none. */
   unregistered_actors_total?: number;
 }
+
+/** The state of an operation a web session asked for (13-web-viewer/08-reverification «Endpoints»). */
+export interface ConfirmationStatus {
+  /** `cf_…` */
+  id: string;
+  /** The contract operation, such as `connections.issue`. */
+  kind: string;
+  status: "waiting" | "executing" | "executed" | "failed" | "rejected" | "voided" | "expired";
+  expires_at: Instant;
+}
+/** One waiting to be confirmed, with what it would do: `params` as recorded, by its `kind`. */
+export interface WaitingConfirmation extends ConfirmationStatus {
+  created_at: Instant;
+  params: Record<string, unknown>;
+}

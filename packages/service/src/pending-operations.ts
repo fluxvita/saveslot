@@ -1,0 +1,536 @@
+// Operations waiting for a person's confirmation outside the front end that asked for them
+// (docs/spec/13-web-viewer/08-reverification.md «Pending operations»). A web session that asks for
+// one of `PENDING_KINDS` has it recorded here, with its parameters, and refused
+// (`reverification_required`); a person confirms the recorded one elsewhere.
+//
+// Server mode keeps them in the control database (`pending_operations`, in the remote authorization
+// group, so that a deployment without the viewer has the table too); local mode in the service's
+// memory, gone when it stops. Every instant is of one clock: the control database's, or the local
+// process's. `expired`, and `failed` of one left executing, are worked out when read, never stored:
+// there is no moment at which a row has to be changed for them to hold.
+
+import { createHash } from "node:crypto";
+import { randomCrockford, type Tx } from "@fluxvita/saveslot-kernel";
+import type { TenantId, UserId } from "./control-plane.ts";
+import { DATABASE_NOW, sqlInstant } from "./control-tables.ts";
+
+/** The contract operations that are recorded and confirmed. */
+export const PENDING_KINDS = [
+  "connections.issue",
+  "connections.update",
+  "export",
+  "policy.set",
+] as const;
+export type PendingKind = (typeof PENDING_KINDS)[number];
+
+/** How long one waits to be confirmed. */
+export const PENDING_SECONDS = 10 * 60;
+/** How long one may be executing before it counts as failed (its process stopped partway). */
+export const EXECUTING_SECONDS = 5 * 60;
+/** How many of a user's may wait at once. */
+export const PENDING_LIMIT = 10;
+/** How long one is kept once it has ended. */
+export const PENDING_KEPT_SECONDS = 24 * 60 * 60;
+
+export type PendingStatus =
+  | "waiting"
+  | "executing"
+  | "executed"
+  | "failed"
+  | "rejected"
+  | "voided"
+  | "expired";
+
+/** What is recorded: JSON with a version, names already resolved to IDs. */
+export type PendingParams = { readonly v: 1 } & Readonly<Record<string, unknown>>;
+
+export interface PendingOperation {
+  /** `cf_…`: names it, and is no credential. */
+  readonly id: string;
+  readonly user: UserId;
+  readonly tenant: TenantId;
+  /** The web session that asked for it, by its token's hash (local mode: the short-lived token's). */
+  readonly session: string;
+  readonly kind: PendingKind;
+  readonly params: PendingParams;
+  readonly paramsHash: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly status: PendingStatus;
+}
+
+export interface NewPending {
+  readonly user: UserId;
+  readonly tenant: TenantId;
+  readonly session: string;
+  readonly kind: PendingKind;
+  readonly params: PendingParams;
+  /** The request's idempotency key, and the fingerprint of what it asked for. */
+  readonly key?: { readonly key: string; readonly fingerprint: string };
+}
+
+/** Why one was not recorded. */
+export class PendingRefused extends Error {
+  override readonly name = "PendingRefused";
+  readonly why: "session_ended" | "key_reuse" | "limit";
+  /** `limit`: seconds until the earliest one waiting expires. */
+  readonly retryAfter: number | undefined;
+  constructor(why: "session_ended" | "key_reuse" | "limit", retryAfter?: number) {
+    super(why);
+    this.why = why;
+    this.retryAfter = retryAfter;
+  }
+}
+
+/** Where they are kept. Each method that names a user finds that user's only. */
+export interface PendingOperations {
+  /**
+   * Records one, or gives back the one the same session asked for under the same key while it waits.
+   * `PendingRefused`: the session has ended, the key was used for something else, or too many wait.
+   */
+  begin(o: NewPending): Promise<PendingOperation>;
+  get(user: UserId, id: string): Promise<PendingOperation | undefined>;
+  /** Those waiting, the earliest first. */
+  waiting(user: UserId): Promise<readonly PendingOperation[]>;
+  /** From waiting to executing: the operation, for the one caller that made the change. */
+  claim(user: UserId, id: string): Promise<PendingOperation | undefined>;
+  /** From executing to how it ended; whether this made the change. */
+  settle(id: string, to: "executed" | "failed"): Promise<boolean>;
+  /**
+   * Back from executing to waiting, its time running on: nothing was done, and the same may be
+   * confirmed again (the tenant was not to be had). Voided if its web session has ended meanwhile.
+   */
+  release(id: string): Promise<boolean>;
+  reject(user: UserId, id: string): Promise<PendingOperation | undefined>;
+  rejectAll(user: UserId): Promise<readonly PendingOperation[]>;
+}
+
+/** Keys in order at every level: the same parameters are the same bytes. */
+function canonical(x: unknown): unknown {
+  if (Array.isArray(x)) return x.map(canonical);
+  if (x === null || typeof x !== "object") return x;
+  const o = x as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(o)
+      .sort()
+      .map((k) => [k, canonical(o[k])]),
+  );
+}
+
+/** The SHA-256 of a value's canonical JSON. */
+export const canonicalHash = (x: unknown): string =>
+  createHash("sha256")
+    .update(JSON.stringify(canonical(x)), "utf8")
+    .digest("hex");
+
+const newId = (): string => `cf_${randomCrockford(16)}`;
+/** An ID as written; anything else names none, and is not looked up. */
+export const PENDING_ID = /^cf_[0-9A-HJKMNP-TV-Z]{16}$/;
+
+const plus = (at: string, seconds: number): string =>
+  new Date(Date.parse(at) + seconds * 1000).toISOString();
+const secondsUntil = (at: string, now: string): number =>
+  Math.max(1, Math.ceil((Date.parse(at) - Date.parse(now)) / 1000));
+
+type Stored = Exclude<PendingStatus, "expired">;
+
+/** What the stored state is at `now`. */
+function statusAt(
+  s: {
+    readonly state: Stored;
+    readonly startedAt: string | undefined;
+    readonly expiresAt: string;
+  },
+  now: string,
+): PendingStatus {
+  if (s.state === "waiting" && s.expiresAt <= now) return "expired";
+  if (
+    s.state === "executing" &&
+    s.startedAt !== undefined &&
+    plus(s.startedAt, EXECUTING_SECONDS) <= now
+  )
+    return "failed";
+  return s.state;
+}
+
+// ---- the control database (server mode) ----------------------------------------------------------
+
+/**
+ * The table, the same statements where the OAuth group is made and where it upgrades to format 6.
+ * `idem_key`: unique while a row waits only, so that the key makes another once it has ended; an
+ * expired row still says `waiting`, which `begin` takes out of the way first.
+ */
+export const PENDING_TABLES: readonly string[] = [
+  `CREATE TABLE pending_operations (
+  id text PRIMARY KEY,
+  user_id text NOT NULL,
+  tenant text NOT NULL REFERENCES tenants (id),
+  web_session text NOT NULL,
+  kind text NOT NULL,
+  params text NOT NULL,
+  params_hash text NOT NULL,
+  created_at text NOT NULL,
+  expires_at text NOT NULL,
+  state text NOT NULL CHECK (state IN ('waiting', 'executing', 'executed', 'failed', 'rejected', 'voided')),
+  started_at text,
+  ended_at text,
+  idem_key text,
+  idem_fingerprint text
+)`,
+  "CREATE INDEX pending_operations_user ON pending_operations (user_id) WHERE state = 'waiting'",
+  "CREATE INDEX pending_operations_session ON pending_operations (web_session) WHERE state = 'waiting'",
+  "CREATE INDEX pending_operations_tenant ON pending_operations (tenant)",
+];
+
+interface Row {
+  id: string;
+  user_id: string;
+  tenant: string;
+  web_session: string;
+  kind: string;
+  params: string;
+  params_hash: string;
+  created_at: string;
+  expires_at: string;
+  state: Stored;
+  started_at: string | null;
+  idem_fingerprint: string | null;
+  now: string;
+}
+
+const COLUMNS = `id, user_id, tenant, web_session, kind, params, params_hash, created_at, expires_at,
+  state, started_at, idem_fingerprint, ${DATABASE_NOW} AS now`;
+
+const entry = (r: Row): PendingOperation => ({
+  id: r.id,
+  user: r.user_id as UserId,
+  tenant: r.tenant as TenantId,
+  session: r.web_session,
+  kind: r.kind as PendingKind,
+  params: JSON.parse(r.params) as PendingParams,
+  paramsHash: r.params_hash,
+  createdAt: r.created_at,
+  expiresAt: r.expires_at,
+  status: statusAt(
+    { state: r.state, startedAt: r.started_at ?? undefined, expiresAt: r.expires_at },
+    r.now,
+  ),
+});
+
+/** The advisory lock class of a user's recording (two integers, as `CONFIRM_LOCK`): "SPen". */
+const USER_LOCK = 0x5350_656e;
+
+/** The control database as this needs it. */
+interface Db {
+  write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+}
+
+export class ControlPendingOperations implements PendingOperations {
+  readonly #db: Db;
+  constructor(db: Db) {
+    this.#db = db;
+  }
+
+  begin(o: NewPending): Promise<PendingOperation> {
+    return this.#db.write(async (tx) => {
+      // The session's row first, shared: a sign-out deletes it and voids what it asked for after,
+      // so either this sees it gone, or the sign-out sees this one. Its expiry was judged as the
+      // request was authenticated, by the clock that wrote it, not by the database's.
+      const live = await tx.query(
+        "SELECT 1 FROM web_sessions WHERE token_hash = $1 AND user_id = $2 FOR SHARE",
+        [o.session, o.user],
+      );
+      if (live.rows.length === 0) throw new PendingRefused("session_ended");
+      // One recording of a user's at a time: the count, and the key, hold for this one.
+      await tx.query("SELECT pg_advisory_xact_lock($1::int4, hashtext($2))", [USER_LOCK, o.user]);
+      const open = (
+        await tx.query<Row & { idem_key: string | null }>(
+          `SELECT ${COLUMNS}, idem_key FROM pending_operations
+             WHERE user_id = $1 AND state = 'waiting' AND expires_at > ${DATABASE_NOW}
+             ORDER BY created_at, id`,
+          [o.user],
+        )
+      ).rows;
+      if (o.key !== undefined) {
+        const same = open.find((r) => r.web_session === o.session && r.idem_key === o.key?.key);
+        if (same !== undefined) {
+          if (same.idem_fingerprint !== o.key.fingerprint) throw new PendingRefused("key_reuse");
+          return entry(same);
+        }
+      }
+      const first = open[0];
+      if (first !== undefined && open.length >= PENDING_LIMIT)
+        throw new PendingRefused("limit", secondsUntil(first.expires_at, first.now));
+      // Dated as it is written, not by the transaction's `now()`: this one has waited for the locks
+      // above, and a sign-in finished meanwhile must not count as made after it.
+      const r = await tx.query<Row>(
+        `INSERT INTO pending_operations (id, user_id, tenant, web_session, kind, params,
+             params_hash, created_at, expires_at, state, idem_key, idem_fingerprint)
+           SELECT $1, $2, $3, $4, $5, $6, $7, ${sqlInstant("c.t")},
+             ${sqlInstant(`c.t + interval '${PENDING_SECONDS} seconds'`)}, 'waiting', $8, $9
+             FROM (SELECT clock_timestamp() AS t) c
+           RETURNING ${COLUMNS}`,
+        [
+          newId(),
+          o.user,
+          o.tenant,
+          o.session,
+          o.kind,
+          JSON.stringify(canonical(o.params)),
+          canonicalHash(o.params),
+          o.key?.key ?? null,
+          o.key?.fingerprint ?? null,
+        ],
+      );
+      return entry(r.rows[0] as Row);
+    });
+  }
+
+  async get(user: UserId, id: string): Promise<PendingOperation | undefined> {
+    return (await this.#select("id = $2", [user, id]))[0];
+  }
+
+  waiting(user: UserId): Promise<readonly PendingOperation[]> {
+    return this.#select(`state = 'waiting' AND expires_at > ${DATABASE_NOW}`, [user]);
+  }
+
+  async claim(user: UserId, id: string): Promise<PendingOperation | undefined> {
+    return (await this.#move("executing", "started_at", user, id))[0];
+  }
+
+  async reject(user: UserId, id: string): Promise<PendingOperation | undefined> {
+    return (await this.#move("rejected", "ended_at", user, id))[0];
+  }
+
+  rejectAll(user: UserId): Promise<readonly PendingOperation[]> {
+    return this.#move("rejected", "ended_at", user);
+  }
+
+  settle(id: string, to: "executed" | "failed"): Promise<boolean> {
+    return this.#fromExecuting(id, `state = '${to}', ended_at = ${DATABASE_NOW}`);
+  }
+
+  release(id: string): Promise<boolean> {
+    // Voided while it was executing (`VOID`): there is no waiting for it to go back to.
+    return this.#fromExecuting(
+      id,
+      `state = CASE WHEN ended_at IS NULL THEN 'waiting' ELSE 'voided' END, started_at = NULL`,
+    );
+  }
+
+  #select(where: string, params: string[]): Promise<PendingOperation[]> {
+    return this.#db.write(async (tx) => {
+      const r = await tx.query<Row>(
+        `SELECT ${COLUMNS} FROM pending_operations WHERE user_id = $1 AND ${where}
+           ORDER BY created_at, id`,
+        params,
+      );
+      return r.rows.map(entry);
+    });
+  }
+
+  /** From waiting, unexpired, to `to`: a conditional update, so that one of two callers makes it. */
+  #move(
+    to: "executing" | "rejected",
+    at: "started_at" | "ended_at",
+    user: UserId,
+    id?: string,
+  ): Promise<PendingOperation[]> {
+    return this.#db.write(async (tx) => {
+      const r = await tx.query<Row>(
+        `UPDATE pending_operations SET state = '${to}', ${at} = ${DATABASE_NOW}
+           WHERE user_id = $1 AND state = 'waiting' AND expires_at > ${DATABASE_NOW}
+             ${id === undefined ? "" : "AND id = $2"} RETURNING ${COLUMNS}`,
+        id === undefined ? [user] : [user, id],
+      );
+      return r.rows.map(entry).sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+    });
+  }
+
+  #fromExecuting(id: string, set: string): Promise<boolean> {
+    return this.#db.write(async (tx) => {
+      const r = await tx.query(
+        `UPDATE pending_operations SET ${set} WHERE id = $1 AND state = 'executing' RETURNING 1`,
+        [id],
+      );
+      return r.rows.length > 0;
+    });
+  }
+}
+
+/**
+ * What voiding does to a row. One waiting is voided. One executing goes on, as it cannot be stopped,
+ * and is marked by an `ended_at`, which one executing has not otherwise: `settle` writes over it,
+ * `release` voids it. The session's row being gone would not say so: one past its 12 hours is swept.
+ */
+const VOID = `state = CASE state WHEN 'waiting' THEN 'voided' ELSE state END, ended_at = ${DATABASE_NOW}`;
+
+/** Of the rows `VOID` changed, those it voided. */
+const voided = (rows: readonly { readonly state: Stored }[]): number =>
+  rows.filter((r) => r.state === "voided").length;
+
+/**
+ * Those waiting that the web sessions `sessions` (their tokens' hashes) asked for, voided; how many
+ * (one executing is, if it is released: `VOID`). In the transaction that deletes the sessions, after it has: see `begin`.
+ */
+export async function voidPendingOf(tx: Tx, sessions: readonly string[]): Promise<number> {
+  if (sessions.length === 0) return 0;
+  const r = await tx.query<{ state: Stored }>(
+    `UPDATE pending_operations SET ${VOID}
+       WHERE state IN ('waiting', 'executing')
+         AND web_session = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) RETURNING state`,
+    [JSON.stringify(sessions)],
+  );
+  return voided(r.rows);
+}
+
+/** Every one waiting, voided (`saveslot server web revoke-all`); how many. */
+export async function voidAllPending(tx: Tx): Promise<number> {
+  // The remote authorization group may not be there: a control database made only in part.
+  const has = await tx.query<{ there: boolean }>(
+    "SELECT to_regclass('pending_operations') IS NOT NULL AS there",
+  );
+  if (has.rows[0]?.there !== true) return 0;
+  const r = await tx.query<{ state: Stored }>(
+    `UPDATE pending_operations SET ${VOID} WHERE state IN ('waiting', 'executing') RETURNING state`,
+  );
+  return voided(r.rows);
+}
+
+// ---- memory (local mode) -------------------------------------------------------------------------
+
+interface Kept {
+  readonly o: Omit<PendingOperation, "status">;
+  readonly key: NewPending["key"];
+  state: Stored;
+  startedAt?: string;
+}
+
+export class LocalPendingOperations implements PendingOperations {
+  readonly #all = new Map<string, Kept>();
+  readonly #now: () => string;
+  readonly #live: (session: string, now: string) => boolean;
+
+  /** `live`: whether the short-lived token of that hash is still good. */
+  constructor(o: {
+    readonly now: () => string;
+    readonly live: (session: string, now: string) => boolean;
+  }) {
+    this.#now = o.now;
+    this.#live = o.live;
+  }
+
+  async begin(o: NewPending): Promise<PendingOperation> {
+    const now = this.#now();
+    this.#clear(now);
+    if (!this.#live(o.session, now)) throw new PendingRefused("session_ended");
+    const open = this.#waiting(o.user, now);
+    if (o.key !== undefined) {
+      const same = open.find((k) => k.o.session === o.session && k.key?.key === o.key?.key);
+      if (same !== undefined) {
+        if (same.key?.fingerprint !== o.key.fingerprint) throw new PendingRefused("key_reuse");
+        return this.#out(same, now);
+      }
+    }
+    const first = open[0];
+    if (first !== undefined && open.length >= PENDING_LIMIT)
+      throw new PendingRefused("limit", secondsUntil(first.o.expiresAt, now));
+    const k: Kept = {
+      o: {
+        id: newId(),
+        user: o.user,
+        tenant: o.tenant,
+        session: o.session,
+        kind: o.kind,
+        params: o.params,
+        paramsHash: canonicalHash(o.params),
+        createdAt: now,
+        expiresAt: plus(now, PENDING_SECONDS),
+      },
+      key: o.key,
+      state: "waiting",
+    };
+    this.#all.set(k.o.id, k);
+    return this.#out(k, now);
+  }
+
+  /** Those a day past their expiry, gone. */
+  #clear(now: string): void {
+    for (const [id, k] of this.#all)
+      if (plus(k.o.expiresAt, PENDING_KEPT_SECONDS) <= now) this.#all.delete(id);
+  }
+
+  async get(user: UserId, id: string): Promise<PendingOperation | undefined> {
+    const now = this.#now();
+    this.#clear(now);
+    const k = this.#all.get(id);
+    return k === undefined || k.o.user !== user ? undefined : this.#out(k, now);
+  }
+
+  async waiting(user: UserId): Promise<readonly PendingOperation[]> {
+    const now = this.#now();
+    return this.#waiting(user, now).map((k) => this.#out(k, now));
+  }
+
+  async claim(user: UserId, id: string): Promise<PendingOperation | undefined> {
+    const now = this.#now();
+    const k = this.#waiting(user, now).find((x) => x.o.id === id);
+    if (k === undefined) return undefined;
+    k.state = "executing";
+    k.startedAt = now;
+    return this.#out(k, now);
+  }
+
+  async settle(id: string, to: "executed" | "failed"): Promise<boolean> {
+    const k = this.#all.get(id);
+    if (k?.state !== "executing") return false;
+    k.state = to;
+    return true;
+  }
+
+  async release(id: string): Promise<boolean> {
+    const k = this.#all.get(id);
+    if (k?.state !== "executing") return false;
+    k.state = "waiting";
+    delete k.startedAt;
+    return true;
+  }
+
+  async reject(user: UserId, id: string): Promise<PendingOperation | undefined> {
+    return this.#reject(user, (k) => k.o.id === id)[0];
+  }
+
+  async rejectAll(user: UserId): Promise<readonly PendingOperation[]> {
+    return this.#reject(user, () => true);
+  }
+
+  #reject(user: UserId, which: (k: Kept) => boolean): PendingOperation[] {
+    const now = this.#now();
+    return this.#waiting(user, now)
+      .filter(which)
+      .map((k) => {
+        k.state = "rejected";
+        return this.#out(k, now);
+      });
+  }
+
+  /** In the order they were made: a map keeps it. */
+  #waiting(user: UserId, now: string): Kept[] {
+    return [...this.#all.values()].filter(
+      (k) => k.o.user === user && this.#out(k, now).status === "waiting",
+    );
+  }
+
+  /** As it is at `now`; one whose session has ended while it waited is voided. */
+  #out(k: Kept, now: string): PendingOperation {
+    const status = statusAt(
+      { state: k.state, startedAt: k.startedAt, expiresAt: k.o.expiresAt },
+      now,
+    );
+    if (status === "waiting" && !this.#live(k.o.session, now)) {
+      k.state = "voided";
+      return { ...k.o, status: "voided" };
+    }
+    return { ...k.o, status };
+  }
+}

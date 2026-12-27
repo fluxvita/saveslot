@@ -38,6 +38,7 @@ import {
 import { RULESET_VERSION } from "../rules/version.ts";
 import type { AnchorStore, PrincipalEntry, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { WriteError } from "../write/errors.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 import { type AfterCommit, advanceTo } from "./high-water.ts";
@@ -262,12 +263,65 @@ export async function issueConnection(
   });
 }
 
+/**
+ * What `issueConnection` would refuse now, judged without issuing: for one recorded to be confirmed
+ * later (13-web-viewer/08-reverification «Initiating»). The scopes and slots it would be given.
+ */
+export async function checkIssue(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: Pick<IssueConnectionParams, "name" | "scopes" | "slots">,
+): Promise<{ readonly scopes: readonly Scope[]; readonly slots: readonly SlotId[] | "all" }> {
+  return store.read(async (tx) => {
+    const scopes = scopesOf(params.scopes);
+    const slots = await slotsOf(tx, ctx, params.slots);
+    if (await nameTaken(tx, params.name)) throw duplicateName();
+    return { scopes, slots: slots ?? "all" };
+  });
+}
+
 async function connection(tx: ReadTx, id: string): Promise<Row> {
   const row = await principal(tx, id);
   if (row?.kind !== "connection") {
     throw new OpsError("not_found", `no connection ${id}`, { reason: "connection", param: "id" });
   }
   return row;
+}
+
+const sameRange = (a: readonly SlotId[] | "all", b: readonly SlotId[] | "all") =>
+  a === "all" || b === "all" ? a === b : a.length === b.length && a.every((x) => b.includes(x));
+
+const inactive = (row: Row): OpsError =>
+  new OpsError("invalid_argument", `connection ${row.id} is ${row.state}`, {
+    reason: "connection_inactive",
+    param: "id",
+  });
+
+/**
+ * What `changeConnectionSlots` would refuse now, judged without changing: the connection as it is,
+ * the new range, and whether it takes in a slot the current one does not (all slots takes in those
+ * created later, so it is wider than any list). `connection.slots` is what `from` is given.
+ */
+export async function checkConnectionSlots(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
+): Promise<{
+  readonly connection: ConnectionRecord;
+  readonly slots: readonly SlotId[] | "all";
+  readonly widens: boolean;
+}> {
+  return store.read(async (tx) => {
+    const row = await connection(tx, params.id);
+    if (row.state !== "active") throw inactive(row);
+    const slots =
+      params.slots === "all" ? "all" : ((await slotsOf(tx, ctx, params.slots)) as SlotId[]);
+    const now = record(row);
+    const from = now.slots;
+    const widens =
+      from !== undefined && (slots === "all" || slots.some((slot) => !from.includes(slot)));
+    return { connection: now, slots, widens };
+  });
 }
 
 /**
@@ -309,22 +363,29 @@ export async function renameConnection(
  * refused with what it gives, and nothing is written. Judged here, in the write transaction, so that
  * another change of the range cannot come between. A list is never as wide as all, whatever it
  * lists: all includes the slots created later.
+ *
+ * `o.from`: the range a person confirmed the change from (13-web-viewer/08-reverification), as
+ * `checkConnectionSlots` gave it. A stored range other than it is `confirmation_mismatch`
+ * (`changed`), judged in the write transaction too.
  */
 export async function changeConnectionSlots(
   store: TenantStore,
   anchor: AnchorStore,
   ctx: OpsContext,
   params: { readonly id: ConnectionId; readonly slots: readonly SlotId[] | "all" },
-  o: AfterCommit & { readonly widerRefused?: () => Error } = {},
+  o: AfterCommit & {
+    readonly widerRefused?: () => Error;
+    readonly from?: readonly SlotId[] | "all";
+  } = {},
 ): Promise<ConnectionRecord> {
   let committed: Seq | undefined;
   const out = await store.write(async (tx) => {
     const actor = await begin(tx, ctx);
     const row = await connection(tx, params.id);
-    if (row.state !== "active") {
-      throw new OpsError("invalid_argument", `connection ${params.id} is ${row.state}`, {
-        reason: "connection_inactive",
-        param: "id",
+    if (row.state !== "active") throw inactive(row);
+    if (o.from !== undefined && !sameRange(record(row).slots ?? "all", o.from)) {
+      throw new WriteError("confirmation_mismatch", "the range changed since this was asked for", {
+        reason: "changed",
       });
     }
     const slots = params.slots === "all" ? undefined : await slotsOf(tx, ctx, params.slots);

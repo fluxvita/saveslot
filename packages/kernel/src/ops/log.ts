@@ -97,38 +97,10 @@ export async function exportLog(
   params: Readonly<Record<string, unknown>>,
   sink: (line: string) => Promise<void>,
 ): Promise<ExportSummary> {
-  for (const k of Object.keys(params)) {
-    if (k !== "after_seq" && k !== "include_pending_deletion") {
-      throw new OpsError("invalid_argument", `unknown parameter ${k}`, {
-        reason: "malformed",
-        param: k,
-      });
-    }
-  }
-  const afterSeq = countParam(params["after_seq"], "after_seq");
-  const includePendingDeletion = flagParam(
-    params["include_pending_deletion"],
-    "include_pending_deletion",
-  );
   // One short read transaction per step (the manifest, then each batch); the sink is awaited
   // between them, outside any transaction, so a slow reader holds no transaction and the
   // tenant's other reads and writes go on (on PGlite they share one queue with this).
-  const refusal = (e: unknown): never => {
-    if (!(e instanceof ExportError)) throw e;
-    if (e.code === "invalid_after_seq") {
-      throw new OpsError("invalid_argument", e.message, {
-        reason: "malformed",
-        param: "after_seq",
-      });
-    }
-    throw e;
-  };
-  const start = await store
-    .read(async (tx) => {
-      await begin(tx, ctx);
-      return exportStart(tx, { afterSeq, includePendingDeletion, exportedAt: ctx.now });
-    })
-    .catch(refusal);
+  const start = await exportOpening(store, ctx, params);
   await sink(start.line);
   for (let from: number | undefined = start.after; from !== undefined; ) {
     const at = from;
@@ -143,4 +115,38 @@ export async function exportLog(
     events: start.events,
     pendingDeletions: start.included ? "included" : "placeholder",
   };
+}
+
+const refusal = (e: unknown): never => {
+  if (e instanceof ExportError && e.code === "invalid_after_seq") {
+    throw new OpsError("invalid_argument", e.message, { reason: "malformed", param: "after_seq" });
+  }
+  throw e;
+};
+
+/** `exportLog`'s first step, every refusal of its parameters in it: alone, it exports nothing. */
+export async function exportOpening(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: Readonly<Record<string, unknown>>,
+): Promise<Awaited<ReturnType<typeof exportStart>>> {
+  for (const k of Object.keys(params)) {
+    if (k !== "after_seq" && k !== "include_pending_deletion") {
+      throw new OpsError("invalid_argument", `unknown parameter ${k}`, {
+        reason: "malformed",
+        param: k,
+      });
+    }
+  }
+  const afterSeq = countParam(params["after_seq"], "after_seq");
+  const includePendingDeletion = flagParam(
+    params["include_pending_deletion"],
+    "include_pending_deletion",
+  );
+  return store
+    .read(async (tx) => {
+      await begin(tx, ctx);
+      return exportStart(tx, { afterSeq, includePendingDeletion, exportedAt: ctx.now });
+    })
+    .catch(refusal);
 }

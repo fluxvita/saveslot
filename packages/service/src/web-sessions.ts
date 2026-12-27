@@ -18,6 +18,7 @@ import type { UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat } from "./control-tables.ts";
 import type { DerivedKeys } from "./cursor.ts";
 import type { IdentityProvider } from "./identity.ts";
+import { voidAllPending, voidPendingOf } from "./pending-operations.ts";
 import { type ControlDb, ControlPlaneError, isInstant } from "./server-control-plane.ts";
 import { tokenHash } from "./tokens.ts";
 
@@ -144,12 +145,24 @@ export async function deleteWebSessions(
 ): Promise<number> {
   if (!(await hasWebTables(tx))) return 0;
   const [which, params] = whichOf(user, ended);
-  const r = await tx.query<{ n: number }>(
-    `WITH gone AS (DELETE FROM web_sessions WHERE user_id = $1${which} RETURNING 1)
-       SELECT count(*)::int AS n FROM gone`,
+  return endSessions(tx, `user_id = $1${which}`, params);
+}
+
+/**
+ * Deletes web sessions before their time, and voids what they asked for that still waits to be
+ * confirmed (13-web-viewer/08-reverification «What is recorded»); how many sessions. The sweep of
+ * expired ones does not come here: what waits lasts ten minutes at most.
+ */
+async function endSessions(tx: Tx, where: string, params: string[]): Promise<number> {
+  const r = await tx.query<{ token_hash: string }>(
+    `DELETE FROM web_sessions WHERE ${where} RETURNING token_hash`,
     params,
   );
-  return Number(r.rows[0]?.n ?? 0);
+  await voidPendingOf(
+    tx,
+    r.rows.map((x) => x.token_hash),
+  );
+  return r.rows.length;
 }
 
 /** A one-time code's or a session token's random part: 32 bytes, base64url, 43 characters. */
@@ -306,9 +319,7 @@ export class WebSessions {
     // login is still there (an external login's lasts 10 minutes, a session 12 hours). Takes no
     // login's lock: it only deletes.
     if (row.used) {
-      await this.#db.write((tx) =>
-        tx.query("DELETE FROM web_sessions WHERE code_hash = $1", [hash]),
-      );
+      await this.#db.write((tx) => endSessions(tx, "code_hash = $1", [hash]));
       throw new WebCodeError("code_used");
     }
     const user = row.user_id as UserId;
@@ -327,7 +338,7 @@ export class WebSessions {
         // Deleted meanwhile (a sign-out): as unknown.
         if (code === undefined) return { refused: new WebCodeError("code_invalid", "unknown") };
         if (code.used) {
-          await tx.query("DELETE FROM web_sessions WHERE code_hash = $1", [hash]);
+          await endSessions(tx, "code_hash = $1", [hash]);
           return { refused: new WebCodeError("code_used") };
         }
         // Expired: refused as expired, again on every try; it is not marked used (02-sessions §5).
@@ -355,7 +366,7 @@ export class WebSessions {
           ],
         );
         if (o.replaces !== undefined) {
-          await tx.query("DELETE FROM web_sessions WHERE token_hash = $1", [tokenHash(o.replaces)]);
+          await endSessions(tx, "token_hash = $1", [tokenHash(o.replaces)]);
         }
         return {
           token,
@@ -478,15 +489,16 @@ export async function openWebSessions(
 const CHECKED = Symbol("web tables checked");
 
 /**
- * `saveslot server web revoke-all` (06-cli 4.1): every web session and one-time code voided, after
- * the control database is restored from a backup; how many of each. None when the group is not
- * there.
+ * `saveslot server web revoke-all` (06-cli 4.1): every web session, one-time code and operation
+ * waiting to be confirmed voided, after the control database is restored from a backup; how many of
+ * each. The last also where the web group is not there.
  */
 export async function revokeAllWebSessions(
   db: ControlDb,
-): Promise<{ readonly sessions: number; readonly codes: number }> {
+): Promise<{ readonly sessions: number; readonly codes: number; readonly pending: number }> {
   return db.write(async (tx) => {
-    if (!(await hasWebTables(tx))) return { sessions: 0, codes: 0 };
+    if (!(await hasWebTables(tx)))
+      return { sessions: 0, codes: 0, pending: await voidAllPending(tx) };
     // The codes first, as a sign-out deletes them: none is redeemed into a session after.
     const c = await tx.query<{ n: number }>(
       "WITH gone AS (DELETE FROM web_codes RETURNING 1) SELECT count(*)::int AS n FROM gone",
@@ -494,6 +506,11 @@ export async function revokeAllWebSessions(
     const s = await tx.query<{ n: number }>(
       "WITH gone AS (DELETE FROM web_sessions RETURNING 1) SELECT count(*)::int AS n FROM gone",
     );
-    return { codes: Number(c.rows[0]?.n ?? 0), sessions: Number(s.rows[0]?.n ?? 0) };
+    return {
+      codes: Number(c.rows[0]?.n ?? 0),
+      sessions: Number(s.rows[0]?.n ?? 0),
+      // After the sessions, as a sign-out has it.
+      pending: await voidAllPending(tx),
+    };
   });
 }

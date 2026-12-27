@@ -31,7 +31,7 @@ import {
 import { arr, obj, str } from "./values.ts";
 
 const SCOPE_SET: ReadonlySet<string> = new Set<string>(SCOPES);
-const scopesOf = (x: unknown) =>
+export const scopesOf = (x: unknown) =>
   join(
     arr(x).map((s) => [code(String(s), SCOPE_SET)]),
     t` `,

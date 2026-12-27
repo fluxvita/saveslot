@@ -860,9 +860,9 @@
 | `sql_timeout` | 受限 SQL 执行超时 |
 | `draft_outdated` | 草稿的 `base_version` 不是当前版本，或迁移进行中；确认时草稿所改结构的那张表已被写入（`table_written`），`migrate` 对试跑之后的新写入求值失败（`migrate_failed`），草稿要改成的 slot 名已被另一个 slot 用着（`name_taken`），草稿收紧的约束被其间写入的值违反而没给 `backfill`（`backfill_required`），或切换要填的派生表在当前数据上求值出错（`rule_eval_failed`） |
 | `field_unmatched` | 草稿里有已有字段没匹配到、也没列入删除 |
-| `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver` |
+| `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver`；执行待确认的 `policy.set` 或 `connections.update` 时，策略或范围已不是记下的（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.1） |
 | `partially_shown` | 写入用来自调用的值替换一个超过外化面显示上限的 `text` 值，而 op 没带 `acknowledge: ["discard_unseen"]`（5.1） |
-| `item_closed` | 事项已用不同处理方式解决、已被取代，`deletion` 的宽限期已过，或整个 slot 的删除已撤回而日志里没有这次撤回（同一处理方式重发是重放，不报错） |
+| `item_closed` | 事项已用不同处理方式解决、已被取代，`deletion` 的宽限期已过，或整个 slot 的删除已撤回而日志里没有这次撤回（同一处理方式重发是重放，不报错）；待确认的操作已不在等待（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §4） |
 | `preview_outdated` | `dc_` 绑定的影响范围内有晚于预览的写入 |
 | `referenced`、`lease_expired`（后续） | 删除证据被引用挡住；抽取租约失效 |
 
@@ -878,7 +878,7 @@
 |---|---|---|
 | 用户会话 | 人：本地由 `saveslot init` 生成，服务器模式经 CLI 登录 | 一切，包括签发与吊销连接实例、审计、导出 |
 | 连接实例 | 一个 Agent 或脚本（本地：写进 MCP 配置的令牌；远程：一次 OAuth 授权，或用户会话签发的静态令牌——给走不了 OAuth 的脚本） | 按 scope 与 slot 范围 |
-| 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合，不含签发连接实例、放宽 slot 范围、改 slot 策略、导出（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)） |
+| 网页会话 | 人，在网页查看界面里：服务器模式经服务来源的登录换得，本机经 `saveslot open` | 主体是用户，只对 `/web/…` 有效；操作是一个收窄的集合；签发连接实例、放宽 slot 范围、改 slot 策略、导出只能发起，确认之后才执行（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)、[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)） |
 
 - actor 一律由凭证得出，请求里不能填。确认与数据真实性委托给调用方，见 architecture §3。
 - **scope**（签发连接实例时选）：
@@ -988,6 +988,7 @@
 |---|---|
 | `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；服务器模式下租户属主的账户已停用（`account_disabled`） |
 | `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
+| `reverification_required` | 网页会话发起要确认的操作：记下了，没有执行；给出它的 ID 与过期时刻（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.4） |
 | `rate_limited` | 限流或配额（`quota`）；同一租户已有一次对拍或导入在跑，或服务器模式下这个租户在这个进程里在途的使用已到上限（[`02-architecture.md`](02-architecture.md) §5「限流与配额」）（`busy`；服务器模式下包括在另一个进程里跑的导入）；`activity` 的长轮询等待数到了某一道上限（`busy`，surfaces 第 14 节） |
 | `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`；`activity` 的位置同此，明细带 `current`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、不带范围的位置） |
 | `not_in_this_version` | 调用了第一版不实现、或这一版尚未提供的参数、取值或操作。`reason` 说明是哪一种，附是哪个；schema 草稿里只对从未被写入的表放开的改动用在写入过的表上时，`reason` 是 `table_written` |

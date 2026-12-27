@@ -141,6 +141,8 @@ export const TEXTS = {
       "  verify                    check the log: chain, checksums, index, gaps",
       "  export [-o file [--force]] [--after-seq n] [--include-pending-deletion [--yes]] [--encrypt [--passphrase-file p]]",
       "                            the whole log as NDJSON; --encrypt: an age file under a passphrase",
+      "  approve [<cf_…> [--reject] [--yes] [-o file [--force] [--encrypt [--passphrase-file p]]]] | --reject-all",
+      "                                   what the web viewer asked for that waits for you: list it, do one, or refuse it",
       "  import <file>… [--passphrase-file p] [--yes]",
       "                            an export, loaded into an empty SaveSlot",
       "  setup [--template t]… [--host claude-code|codex|antigravity]… [--scope …] [--timezone z] [--yes]",
@@ -370,6 +372,58 @@ export const TEXTS = {
   ),
   openOpened: s(
     "Opening the viewer in your browser. If it does not open, run saveslot open --print and paste the address.",
+  ),
+  // approve
+  approveArgs: s(
+    "saveslot approve takes at most one ID: saveslot approve [<cf_…>] [--reject] | --reject-all",
+  ),
+  approveNone: s("nothing waits for confirmation"),
+  approveWaiting: s("waiting for confirmation, asked for in the web viewer:"),
+  approveNext: s(
+    "Look at one and confirm it with saveslot approve <cf_…>, or refuse it with --reject",
+  ),
+  approveIssue: s("issue a connection"),
+  approveRange: s("widen a connection's slot range"),
+  approvePolicy: s("change a slot's policy"),
+  approveExport: s("export the whole log"),
+  approveUnknown: s("an operation this SaveSlot does not know; update it"),
+  approveFrom: s("asked for in the web viewer"),
+  approveName: s("name:"),
+  approveScopes: s("scope:"),
+  approveSlots: s("slots:"),
+  approveSlot: s("slot:"),
+  approveAllSlots: s("all slots, including ones created later"),
+  approveAdded: s("added:"),
+  approveAfterSeq: s("starting after position:"),
+  approveWithPending: s("includes content waiting to be deleted"),
+  approveAutoAdded: s("would take effect without confirmation:"),
+  approveAutoRemoved: s("would need confirmation again:"),
+  approveUndoConfirms: s(
+    "an Agent undoing or revoking what others wrote: would need the user's own confirmation",
+  ),
+  approveUndoApplies: s(
+    "an Agent undoing or revoking what others wrote: would take effect at once",
+  ),
+  approveInPerson: s(
+    "a schema change that takes something away or changes it: only the user could confirm it, in person",
+  ),
+  approveAnyone: s(
+    "a schema change that takes something away or changes it: any connection with saveslot.schema could confirm it",
+  ),
+  approveNoChange: s("the same as now"),
+  approveAsk: s("Do it?"),
+  approveNoTerminal: s(
+    "not done: stdin is no terminal to ask on. Read what it would do with saveslot approve --json, then run this again with --yes",
+  ),
+  approveNeedsFile: s(
+    "an export is written to a file: give -o <file> (nothing was done; it still waits)",
+  ),
+  approveFileOnly: s("-o, --encrypt, --passphrase-file and --force are for approving an export"),
+  approveNotWaiting: s("not done: it no longer waits for confirmation; it is"),
+  approveRejected: s("refused:"),
+  approveRejectedAll: s("refused, of those waiting:"),
+  approveBroken: s(
+    "whether it was done is not known: saveslot connection list, saveslot policy show, or the file say",
   ),
   logoutArgs: s("saveslot logout takes no arguments: saveslot logout [--profile <name>]"),
   loginServerNeedsProfile: s(

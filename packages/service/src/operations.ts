@@ -3,6 +3,7 @@
 // The connection operations take and give slots by name, as the contract does; the kernel's are
 // by ID.
 
+import type { SlotId } from "@fluxvita/saveslot-contract";
 import {
   type AfterCommit,
   activity,
@@ -99,9 +100,12 @@ import {
   RetryOnLostConnection,
   slotTableGone,
 } from "./contract-error.ts";
+import type { ConnectionId } from "./control-plane.ts";
 import type { CursorKeys } from "./cursor.ts";
 import { deletionDeferredLines } from "./deletion-deferred.ts";
 import { label } from "./label.ts";
+import type { PendingKind, PendingParams } from "./pending-operations.ts";
+import { type RecordedParams, recordedIds } from "./recorded-operations.ts";
 import { mismatchesOf } from "./registry-mismatch.ts";
 import { skills } from "./skills.ts";
 import { SLOT_DELETION_KERNEL, type SlotDeletionKernel } from "./slot-deletions.ts";
@@ -109,7 +113,7 @@ import { SLOT_DELETION_KERNEL, type SlotDeletionKernel } from "./slot-deletions.
 type Obj = Readonly<Record<string, unknown>>;
 
 /** The slots' names by ID, and IDs by name. */
-async function slotNames(
+export async function slotNames(
   t: Pick<ServedTenant, "store">,
 ): Promise<{ name: Map<string, string>; id: Map<string, string> }> {
   const r = await t.store.read((tx) =>
@@ -993,6 +997,93 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "activity",
 ]);
 
+/** Slots given by name or ID, as IDs; `missing` says what one that names no slot becomes. */
+async function slotIds(
+  tenant: ServedTenant,
+  given: unknown,
+  o: { readonly expected: string; readonly missing: (given: string) => string },
+): Promise<SlotId[]> {
+  if (!Array.isArray(given) || given.some((x) => typeof x !== "string")) {
+    throw new ContractError("invalid_argument", o.expected, {
+      reason: "malformed",
+      param: "slots",
+    });
+  }
+  // Each a slot's ID or its name (04-contract «Administrative operations»), names without ASCII
+  // case as they are unique.
+  const known = await slotNames(tenant);
+  const byName = new Map([...known.id].map(([name, id]) => [foldAscii(name), id]));
+  return given.map(
+    (n: string) => (known.name.has(n) ? n : (byName.get(foldAscii(n)) ?? o.missing(n))) as SlotId,
+  );
+}
+
+/** The parameters of `connections.issue`, of their form, the slots as IDs. */
+export async function issueParams(
+  tenant: ServedTenant,
+  params: Obj,
+): Promise<{ readonly name: string; readonly scopes?: Scope[]; readonly slots?: SlotId[] }> {
+  keysOnly(params, ["name", "scopes", "slots"]);
+  text(params, "name");
+  // A slot given twice is listed once. Whatever names no slot, an ID or a name, gets the one answer.
+  const slots =
+    params["slots"] === undefined
+      ? undefined
+      : [
+          ...new Set(
+            await slotIds(tenant, params["slots"], {
+              expected: "slots are slot names",
+              missing: () => {
+                throw new ContractError("not_found", "no such slot", {
+                  reason: "slot",
+                  param: "slots",
+                });
+              },
+            }),
+          ),
+        ];
+  return {
+    name: params["name"] as string,
+    ...(params["scopes"] !== undefined ? { scopes: params["scopes"] as Scope[] } : {}),
+    ...(slots !== undefined ? { slots } : {}),
+  };
+}
+
+/** The parameters of `connections.update`, one change a call: the name, or the range (04-contract §17). */
+export async function connectionUpdateParams(
+  tenant: ServedTenant,
+  params: Obj,
+): Promise<{ readonly id: string; readonly slots?: readonly SlotId[] | "all" }> {
+  keysOnly(params, ["id", "name", "slots"]);
+  text(params, "id");
+  const id = params["id"] as string;
+  const given = params["slots"];
+  if (params["name"] !== undefined && given !== undefined) {
+    throw new ContractError("invalid_argument", "give name or slots, not both", {
+      reason: "mutually_exclusive",
+      param: "slots",
+    });
+  }
+  if (given === undefined) {
+    if (params["name"] === undefined) {
+      throw new ContractError("invalid_argument", "give name or slots", {
+        reason: "missing",
+        param: "name",
+      });
+    }
+    text(params, "name");
+    return { id };
+  }
+  if (given === "all") return { id, slots: "all" };
+  // A name that names no slot is passed on as it is, for the kernel to answer `not_found` (`slot`)
+  // in its order, after the connection and its state are checked.
+  const slots = await slotIds(tenant, given, {
+    expected: 'slots are slot names, or "all"',
+    missing: (n) => n,
+  });
+  return { id, slots };
+}
+
 /** What `runOperation` is given. */
 export type RunOperation = {
   /** The caller's tenant, lent for this call. */
@@ -1035,7 +1126,17 @@ export type RunOperation = {
   readonly onlyType?: string;
   /** The kernel's whole-slot deletion operations: tests give their own (./slot-deletions.ts). */
   readonly slotDeletions?: SlotDeletionKernel;
+  /**
+   * An operation recorded and confirmed since (13-web-viewer/08-reverification): run from what was
+   * recorded, `call`'s parameters not read.
+   */
+  readonly recorded?: PendingParams;
 };
+
+const recordedOf = <K extends PendingKind>(
+  o: Pick<RunOperation, "recorded">,
+  _kind: K,
+): RecordedParams[K] | undefined => o.recorded as RecordedParams[K] | undefined;
 
 /**
  * The operations whose every durable effect goes through their tenant store's write
@@ -1476,42 +1577,18 @@ async function operate(o: RunOperation): Promise<unknown> {
           };
         }
         case "connections.issue": {
-          keysOnly(params, ["name", "scopes", "slots"]);
-          text(params, "name");
-          const given = params["slots"];
-          let slots: string[] | undefined;
-          if (given !== undefined) {
-            if (!Array.isArray(given) || given.some((x) => typeof x !== "string")) {
-              throw new ContractError("invalid_argument", "slots are slot names", {
-                reason: "malformed",
-                param: "slots",
-              });
-            }
-            // Each a slot's ID or its name (04-contract «Administrative operations»), names without ASCII case as
-            // they are unique; a slot given twice is listed once. Whatever names no slot, an ID or
-            // a name, gets the one answer.
-            const known = await slotNames(o.tenant);
-            const byName = new Map([...known.id].map(([name, id]) => [foldAscii(name), id]));
-            slots = [
-              ...new Set(
-                given.map((n: string) => {
-                  const id = known.name.has(n) ? n : byName.get(foldAscii(n));
-                  if (id === undefined) {
-                    throw new ContractError("not_found", "no such slot", {
-                      reason: "slot",
-                      param: "slots",
-                    });
-                  }
-                  return id;
-                }),
-              ),
-            ];
-          }
-          const r = await o.tenant.connections.issue(ctx, {
-            name: params["name"] as string,
-            ...(params["scopes"] !== undefined ? { scopes: params["scopes"] as never } : {}),
-            ...(slots !== undefined ? { slots: slots as never } : {}),
-          });
+          const recorded = recordedOf(o, "connections.issue");
+          const p =
+            recorded === undefined
+              ? await issueParams(o.tenant, params)
+              : {
+                  name: recorded.name,
+                  scopes: recorded.scopes as Scope[],
+                  ...(recorded.slots !== "all"
+                    ? { slots: recordedIds(recorded.slots) as SlotId[] }
+                    : {}),
+                };
+          const r = await o.tenant.connections.issue(ctx, p);
           noted(r.connection);
           return {
             ...connectionOut(r.connection, (await slotNames(o.tenant)).name),
@@ -1519,54 +1596,26 @@ async function operate(o: RunOperation): Promise<unknown> {
           };
         }
         case "connections.update": {
-          // One change a call: the name, or the slot range (04-contract §17).
-          keysOnly(params, ["id", "name", "slots"]);
-          text(params, "id");
-          if (params["name"] !== undefined && params["slots"] !== undefined) {
-            throw new ContractError("invalid_argument", "give name or slots, not both", {
-              reason: "mutually_exclusive",
-              param: "slots",
-            });
-          }
-          if (params["slots"] === undefined) {
-            if (params["name"] === undefined) {
-              throw new ContractError("invalid_argument", "give name or slots", {
-                reason: "missing",
-                param: "name",
-              });
-            }
-            text(params, "name");
+          const recorded = recordedOf(o, "connections.update");
+          const p =
+            recorded === undefined
+              ? await connectionUpdateParams(o.tenant, params)
+              : { id: recorded.id, slots: recordedIds(recorded.slots) };
+          if (p.slots === undefined) {
             const c = noted(await renameConnection(store, ctx, params as never));
             return connectionOut(c, (await slotNames(o.tenant)).name);
-          }
-          const given = params["slots"];
-          let slots: string[] | "all";
-          if (given === "all") slots = "all";
-          else if (!Array.isArray(given) || given.some((x) => typeof x !== "string")) {
-            throw new ContractError("invalid_argument", 'slots are slot names, or "all"', {
-              reason: "malformed",
-              param: "slots",
-            });
-          } else {
-            // As `connections.issue` takes them: a slot's ID or its name, names without ASCII
-            // case. A name that names no slot is passed on as it is, for the kernel to answer
-            // `not_found` (`slot`) in its order, after the connection and its state are checked.
-            const known = await slotNames(o.tenant);
-            const byName = new Map([...known.id].map(([name, id]) => [foldAscii(name), id]));
-            slots = given.map((n: string) =>
-              known.name.has(n) ? n : (byName.get(foldAscii(n)) ?? n),
-            );
           }
           const c = noted(
             await changeConnectionSlots(
               store,
               o.tenant.anchor,
               ctx,
-              { id: params["id"] as never, slots: slots as never },
+              { id: p.id as ConnectionId, slots: p.slots },
               {
                 onHighWaterError: highWaterNotAdvanced,
-                // The web viewer's session only narrows (13-web-viewer/02-sessions §3).
+                // The web viewer's session only narrows by itself (13-web-viewer/02-sessions §3).
                 ...(o.web === true ? { widerRefused: outsideWebSet } : {}),
+                ...(recorded !== undefined ? { from: recordedIds(recorded.from) } : {}),
               },
             ),
           );
@@ -1615,7 +1664,14 @@ async function operate(o: RunOperation): Promise<unknown> {
         // The policy keys this version does not change pass on, for the kernel to answer
         // `not_in_this_version` (04-contract §17); anything else, such as an idempotency key, is
         // refused here as for `slots.remove`.
-        case "policy.set":
+        case "policy.set": {
+          const recorded = recordedOf(o, "policy.set");
+          if (recorded !== undefined) {
+            const { slot, set, policy } = recorded;
+            return noted(
+              await policySet(store, ctx, { ...set, slot: slot.name }, { slot: slot.id, policy }),
+            );
+          }
           keysOnly(params, [
             "slot",
             "auto_apply",
@@ -1626,6 +1682,7 @@ async function operate(o: RunOperation): Promise<unknown> {
             "user_session_only",
           ]);
           return noted(await policySet(store, ctx, params));
+        }
         case "connections.revoke": {
           keysOnly(params, ["id"]);
           text(params, "id");

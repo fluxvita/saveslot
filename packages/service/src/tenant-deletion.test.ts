@@ -1688,6 +1688,13 @@ describe("carrying it out", () => {
              VALUES ($1, $2, 'l1', $3, $4, $5, $5)`,
           [`s_${a.tenant}`, o, a.name, `c_${a.tenant}`, NOW],
         );
+        // An operation it asked for, waiting to be confirmed (13-web-viewer/08-reverification).
+        await tx.query(
+          `INSERT INTO pending_operations (id, user_id, tenant, web_session, kind, params,
+             params_hash, created_at, expires_at, state)
+             VALUES ($1, $2, $3, $4, 'export', '{"v":1}', 'p', $5, $5, 'waiting')`,
+          [`cf_${a.tenant}`, o, a.tenant, `s_${a.tenant}`, NOW],
+        );
         // A web login, the page form bound to it, and the marker of a sign-in asked for again,
         // bound to its hash; the same of a login that is not this tenant's, which stay.
         await tx.query(
@@ -1737,6 +1744,7 @@ describe("carrying it out", () => {
           ["anchor_artifacts", "tenant", a.tenant],
           ["anchor_artifact_deletions", "tenant", a.tenant],
           ["confirmations", "tenant", a.tenant],
+          ["pending_operations", "tenant", a.tenant],
           ["credentials", "tenant", a.tenant],
           ["web_codes", "user_id", o],
           ["web_sessions", "user_id", o],

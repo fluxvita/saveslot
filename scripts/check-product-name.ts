@@ -56,6 +56,7 @@ export const DEBT: Readonly<Record<string, number>> = JSON.parse(
 
 /** Top-level commands that are never anything else after "saveslot". */
 const COMMANDS = new Set([
+  "approve",
   "init",
   "start",
   "stop",

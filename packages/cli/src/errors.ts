@@ -67,6 +67,8 @@ export const EXIT_BY_CODE: ReadonlyMap<ErrorCode, number> = new Map<ErrorCode, n
   ["rate_limited", 5],
   ["unauthenticated", 6],
   ["insufficient_scope", 6],
+  // Only a web session is answered this; the CLI, a login of its own, runs the operation.
+  ["reverification_required", 6],
   ["unavailable", 7],
 ]);
 

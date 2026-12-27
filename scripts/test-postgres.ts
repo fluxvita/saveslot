@@ -71,6 +71,8 @@ export const TESTED = [
   "packages/service/src/tenant-deletion.test.ts",
   // The web viewer's sessions: a redemption and a voiding on two connections at once.
   "packages/service/src/web-sessions.test.ts",
+  // What web sessions ask for that waits for confirmation: its table, then both ends of it.
+  "packages/service/src/pending-operations.test.ts",
   // Two processes' stores of one tenant reaching the same due deletion: carried out once.
   "packages/service/src/due-deletions-processes.test.ts",
   // The residue clean-up's lock across server processes: an advisory lock on the control database.
@@ -89,6 +91,7 @@ export const TESTED = [
   "packages/daemon/src/slot-deletion-hosts.test.ts",
   // The web viewer's routes in server mode: its reads, unrecorded, against a tenant on PostgreSQL.
   "packages/daemon/src/server-web.test.ts",
+  "packages/daemon/src/confirmations.test.ts",
   // The external login from the authorization request to the code, and "use another account".
   "packages/daemon/src/server-external-sign-in.test.ts",
   // Two processes of one build on one tenant, the newer upgrading its storage format, over HTTP.
