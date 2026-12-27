@@ -38,6 +38,7 @@ import {
 import { EVENT, STATE } from "@fluxvita/saveslot-reference/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
+import { asGivenSeen } from "./testing/as-given.fixture.ts";
 import {
   bySourceOfOp,
   CHANGES,
@@ -1778,6 +1779,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
       // (03-deletion «Cancelling a deletion and the grace period»). A write with #10's version is
       // judged as on any revoked row.
       const before = seen.staleGonePending;
+      const replayedBefore = asGivenSeen.replayed;
       const sent = await checkSample(
         [
           {
@@ -1812,6 +1814,8 @@ describe.each(both)("%s table", (_, schema, isState) => {
         { ver: 10, results: { f2: ["noop"] } },
       ]);
       expect(seen.staleGonePending).toBe(before);
+      // The row pending deletions touch was held to their replay, whatever the random samples reach.
+      expect(asGivenSeen.replayed).toBeGreaterThan(replayedBefore);
     },
   );
 
