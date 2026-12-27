@@ -2,7 +2,7 @@
 # platform. See docs/zh-CN/spec/02-architecture.md §11.
 #
 #   pull request:      title, dco, forbidden-terms, secrets; `pnpm check` as three jobs on the
-#                      pinned Node (test:unit's run in three shards and test:prop's in two, see below);
+#                      pinned Node (test:unit's run in four shards and test:prop's in three, see below);
 #                      age-interop when the
 #                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file;
 #                      test-postgres-connector-core when it changes packages/connector-core/,
@@ -40,7 +40,7 @@
 #
 # `pnpm check` runs as three jobs of the same scripts (check:static, test:unit, test:prop), each
 # with a timeout of its own, so one part running out of time does not take the others' results
-# with it. test:unit runs in three shards and test:prop in two, on runners of their own, and one job
+# with it. test:unit runs in four shards and test:prop in three, on runners of their own, and one job
 # under each name passes only when all of its shards did (`check-unit`, `check-prop` below). Locally
 # each stays one command. test:prop also runs the few slow tests that are not property tests
 # (`*.slow.test.ts`), so that test:unit, which every pull request waits for, stays quick; the
@@ -257,15 +257,14 @@ jobs:
       - run: pnpm --silent ci:resources
       - run: pnpm ${{ matrix.script }}
 
-  # test:unit in three shards, each on a runner of its own. The whole of it takes about 68 minutes on
-  # a runner of the mean speed, and the slowest seen took 1.28 times that: two shards, even split
-  # evenly, came to 43 of the 45 minutes there. Vitest splits the files by the hash of their path, the
-  # same number in each, not by their times: of three, the longest takes about 26 minutes, 34 on the
-  # slowest runner. A shard more costs its install, about half a minute. On a pull request that changes
-  # documents only, just the tests that read documents run, here and in test:prop; when everything
-  # runs, the others cannot read them (scripts/doc-tests.ts).
+  # test:unit in four shards, each on a runner of its own. Vitest splits the files by the hash of
+  # their path, the same number in each, not by their times: of three, the longest took 28 to 30
+  # minutes, and every pull request waits for the longest. The timeout leaves room for a slow runner.
+  # A shard more costs its install, about half a minute. On a pull request that changes documents
+  # only, just the tests that read documents run, here and in test:prop; when everything runs, the
+  # others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
-    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
+    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/4)
     if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-unit-shard-${{ matrix.node }}-${{ matrix.shard }}
@@ -276,7 +275,7 @@ jobs:
       fail-fast: false
       matrix:
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,7 +288,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/3
+      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/4
 
   # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
   # content security policy with Trusted Types (packages/ui, decision record
@@ -319,14 +318,13 @@ jobs:
         env:
           SAVESLOT_TEST_BROWSER_REQUIRED: "1"
 
-  # test:prop in two shards, as test:unit is in three, for the same reason: on a slower runner the whole of it
-  # came to its 25 minutes. Vitest's `--shard` splits the files by the hash of their path, so which
-  # shard a file is in does not change from run to run; one file can still take most of a shard
-  # (delete-log.prop.test.ts, the longest, takes most of its shard's time on its own). The timeout
-  # is the shard's wall clock, not the tests' budget: the slower shard took 20 minutes on a slow
-  # runner, its longest property cut short there, about 21 had it finished; 30 leaves about 40%.
+  # test:prop in three shards, as test:unit is in four, for the same reason: of two, the longer took
+  # up to 24 minutes, where its properties are stopped (`PROP_TIME`, scripts/doc-tests.ts). Which
+  # shard a file is in does not change from run to run; one file can still take most of a shard, so
+  # the longest properties are in files of their own (delete-log-*.prop.test.ts). The timeout is the
+  # shard's wall clock, not the tests' budget.
   check-prop-shard:
-    name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
     if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-prop-shard-${{ matrix.node }}-${{ matrix.shard }}
@@ -337,7 +335,7 @@ jobs:
       fail-fast: false
       matrix:
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -350,7 +348,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: node scripts/doc-tests.ts prop --shard=${{ matrix.shard }}/2
+      - run: node scripts/doc-tests.ts prop --shard=${{ matrix.shard }}/3
 
   # The required check `check-prop (Node …)`, as `check-unit` below: it passes only when every
   # shard of test:prop passed, a shard failed, cancelled (as at its timeout) or skipped failing it.
@@ -412,12 +410,12 @@ jobs:
   # against the 18 server, which refuses a server newer than itself, so the 18 client is installed
   # from apt.postgresql.org (key pinned by SHA-256).
   #
-  # In three shards, each on a runner and a server of its own, as test:unit, and one job under the
+  # In three shards, each on a runner and a server of its own, and one job under the
   # name `test-postgres` that passes only when all did. In two, a shard took 17 to 28 minutes and
   # was cut at its 30 on a slow runner, no test failing. Split by Vitest's `--shard` (the files by
   # the hash of their path), the longest of three takes about 17 minutes on a mean runner and 24 on
   # the one that was cut, half as slow again. The deletion property tests take the most
-  # (delete-log.prop.test.ts alone 9 minutes). When a shard goes past 25, look at how the files are
+  # (delete-log-*.prop.test.ts). When a shard goes past 25, look at how the files are
   # spread before raising the timeout.
   test-postgres-shard:
     name: test-postgres (shard ${{ matrix.shard }}/3)
