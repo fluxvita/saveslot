@@ -875,7 +875,7 @@
 | `ops/<i>/set/<字段ID>` | 数 | 这个字段的**原始值**（§1.3）。只对不是无操作的字段记。来源键的键字段只在得到键的那次写入里记（按来源键新增，或补键） | 该字段在这个 op 里引用的全部证据（同时需要）；键字段：这个 op 的全部证据 |
 | `ops/<i>/noop` | 元 | 这个 op 里无操作的字段 ID 列表：`["f4"]`。按来源键命中已有行时，键字段也列在这里。没有无操作字段时不出现 | — |
 | `ops/<i>/explicit` | 元 | 这个 op 里按字段显式指向了证据的字段 ID 列表（`evidence_by_field` 的键，不含 `valid`；按表的字段顺序）：`["f2"]`。只用于同值判断：其中与所见版本同值的字段是佐证，不是无操作；重放与删除重放按它恢复判定的输入。没有显式字段时不出现 | — |
-| `ops/<i>/valid` | 数 | 区间参数的原始写法，见下 | `evidence_by_field` 的 `valid` 映射到的证据；没映射就是这个 op 的全部证据 |
+| `ops/<i>/valid` | 数 | 区间参数的原始写法，见下 | `evidence_by_field` 的 `valid` 映射到的证据；没映射就是这个 op 的全部证据。起止都没给的没有来源，见下 |
 | `ops/<i>/revert` | 元 | `{"undo_op": <操作号>, "include_later": <布尔>}` | — |
 | `ops/<i>/acknowledge` | 元 | `["overwrite"]` | — |
 | `ops/<i>/named_fields` | 元 | 这个 op 里按名字引用的字段 ID 列表，供改名预览统计 | — |
@@ -927,6 +927,8 @@
 
 `corrected_span` 是意图为 `correct` 而起止都没传时的写法：区间取该字段包含"现在"、以挡点为界的那一段。`next_change` 与 `corrected_span` 解析出的端点是机械判定的结果，删除重放时按删除后的状态重新解析。但端点本身是由别的贡献求得的值（停在谁给出的挡点上），所以解析结果记在 `write.base` 的 `span/<字段ID>/<k>` 块里并带 `deps`（§3.5；给出挡点的贡献两侧都算）；给出挡点的贡献被删、或解析结果被删除重放改掉时，旧块清除，由删除事件的 `restated/<k>` 给出新值（§5.9）。
 
+**起止都没给的，这一块没有来源**：它记的是补上的默认写法，不是谁说的话，隐私删除不列它（§9.4）。两条都满足才算：两端是 `now` 与 `next_change`，或都是 `corrected_span`；这个 op 有 `write.base`，其中没有 `valid_sources`。调用方自己写明 `next_change` 的有 `valid_sources`，照旧按来源列。没有 `write.base` 的 op（全部字段都是无操作）看不出起止是不是调用方给的，按这个 op 的全部证据列；没有哪一项贡献要用它，清掉不影响重放。
+
 `ops/<i>/baseline`：按来源键写入时，判定用的所见版本按字段取，每个字段取它自己的同步基线位置（[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「按来源键写入」）。这一块只含字段 ID 与操作号，是写入时的日志位置，删除重放照记录用它，与兜底取得的 `ver` 同样处理。
 
 **前提**（[`03-data-model/02-integrity-and-records.md`](03-data-model/02-integrity-and-records.md)「写入的前提」）：调用方在 op 里声明这次写入以哪些已读到的值为前提。声明是原始传参，记在写入头里：重申与清除没有基础写入，候选与待确认的写入也要记下声明。按来源键的 op 与带 `revert` 的 op、撤销不能带前提，所以 `ops/<i>/baseline` 与前提块不会出现在同一个 op 上。一条声明的身份 =（声明所在的操作号，op 下标 `i`，声明下标 `j`）。
@@ -956,8 +958,8 @@
 
 | `range` | 内容 | 来源 |
 |---|---|---|
-| `given` | 调用方给的 `valid_at` / `valid_during` | 这个 op 的全部证据（与没映射时的 `ops/<i>/valid` 相同） |
-| `row_time`，出自这个 op 自己写下的时间字段或区间 | 依赖行这次写下的时间值（不论这一部分生效、成了候选还是进了待确认） | 与那一块相同（`ops/<i>/set/<字段ID>` 或 `ops/<i>/valid`） |
+| `given` | 调用方给的 `valid_at` / `valid_during` | 这个 op 的全部证据 |
+| `row_time`，出自这个 op 自己写下的时间字段或区间 | 依赖行这次写下的时间值（不论这一部分生效、成了候选还是进了待确认） | 与那一块相同（`ops/<i>/set/<字段ID>` 或 `ops/<i>/valid`）；那一块没有来源的，这一块也没有 |
 | `row_time`，出自别的贡献（这个 op 没写时间字段，或区间端点按 `next_change` / `corrected_span` 解析而来） | 依赖行在 op 之后的时间值 | 块里带 `deps`，指向给出它的贡献（§3.5） |
 
 取自依赖行的范围在声明时定下，之后依赖行的时间被改，这条声明的范围不跟着变。这一块被某次删除确认列入位置列表起（不等到墓碑），这条声明的范围按整条时间线处理（宁可多报），并在那次删除的检测里按整条时间线重判一次，变化写进同一操作的 `premise.changed`；撤回那次删除时范围恢复（仍被别的待执行删除列出的除外），同样重判一次（[`03-data-model/02-integrity-and-records.md`](03-data-model/02-integrity-and-records.md)「写入的前提」的「检测」）。墓碑只清空 `premise_decls` 里业务时间的副本。
@@ -1620,7 +1622,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 |---|---|
 | 被删的源数据 | `text` / `file` / `request` / `stated_at` |
 | 这些来源的贡献 | `write.base` 的 `fields/*/*`、`sources/*/*`、`literal/*/*`、`span/*/*`、带区间撤销的 `span/existence/*` |
-| 原始传参与操作标识 | `write.head` 的 `ops/<i>/set/*`、`ops/<i>/valid`、`ops/<i>/refs`，以及来源与它们相同的 `ops/<i>/premise_valid/*`；相关操作的 `task`、`request_key`、`idempotency` |
+| 原始传参与操作标识 | `write.head` 的 `ops/<i>/set/*`、`ops/<i>/valid`（起止都没给的不列，§5.7）、`ops/<i>/refs`，以及来源与它们相同的 `ops/<i>/premise_valid/*`；相关操作的 `task`、`request_key`、`idempotency` |
 | `deps` 里有被删或被重述的贡献的块（§3.5） | 别的写入的 `span/*/*`、`span/existence/*`、`ack/*`、`duplicate`；带 `deps` 的 `ops/<i>/premise_valid/*`；事项的条目块与 `scope_valid`；更早的删除事件的 `results/*/fields/*/*`、`results/*/existence`、`restated/*` |
 | `deps` 里有被删的贡献的补值段（被重述不算，§3.5 规则 1 的例外） | `schema.switched` 的 `backfill/*/*/*` |
 | `carried` 指向被删或被重述为 `dropped` 的贡献的项 | 搬运项的 `fields/*/*`、`sources/*/*`（搬运项没有 `literal` 块；它的 `span` 已在上一行） |
@@ -2189,6 +2191,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | schema 草稿与编译结果里的文字（表名、字段名、说明（含 slot 的说明）、别名、展示名、枚举值、`migrate` 与 `backfill` 里的常量） | `schema.draft_submitted`、`schema.compiled` 的块（§5.5、§7） | schema 作者写的文字，不记来源；外部只读表的 `link.target`（可能带用户选的筛选值）与提供方给的字段名、说明也在这些块里，同样不清除。其中 `backfill` 的常量经切换补进业务表与版本表之后同样不清除，之后引用它的写回项与删除结果里也照抄这个值 | 同上；第一版只能不在 schema 里写用户原话 |
 | 没有任何源数据的操作自报的任务标识、请求键、显式幂等键与指纹 | `deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、既没带证据、也没带 `note`、又不触发写入的 `item.resolved` 的 `task`、`request_key`、`idempotency`（§5.1） | 这些操作没有证据，三个块没有来源可沿着删 | 任务标识不要包含用户内容（工具描述里写明）；请求键过了幂等窗口后可以由一次新增的清理动作清空，第一版不做 |
 | 别的请求的请求键与幂等键指纹 | 见 §9.5 | 它们只随自己那次请求的证据删除 | 见 §9.5 |
+| 起止都没给时，区间的写法 | `write.head` 的 `ops/<i>/valid`（§5.7） | 补上的默认写法，只有 `mode`，不含日期，也不含用户的话；预览不列它 | 不必去掉：其中没有内容 |
 | 另一句话里重复的内容 | 别的 `source.recorded` 的 `text` 等 | 用户在另一句话里说了同样的内容，那是另一条源数据，不在这次删除的范围内 | 把那条源数据也列为删除目标 |
 
 "存在"项 `existence/<k>` 是元数据块（只有状态与范围，没有内容），照 §9.2 留下：看得出某一行被撤销过。
