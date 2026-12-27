@@ -695,6 +695,8 @@ export function CalendarBlockView({
     /** Where it is to be: at the latest week, until the reader scrolls; then where they left it. */
     let atEnd = true;
     let place = 0;
+    /** Where it was when last looked at. */
+    let seen = 0;
     const look = () => {
       const before = el.scrollLeft > 1;
       const after = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
@@ -703,14 +705,18 @@ export function CalendarBlockView({
     const sync = () => {
       if (el.clientWidth > 0) setWrapWidth(Math.round(el.clientWidth));
       el.scrollLeft = atEnd ? el.scrollWidth : place;
-      if (atEnd) place = el.scrollLeft;
+      seen = el.scrollLeft;
+      if (atEnd) place = seen;
       look();
     };
     const onScroll = () => {
-      // A wider box moves it back by itself, as far as it still goes: that is not the reader.
+      // A wider box moves it back by itself, as far as it still goes: that is not the reader. It may
+      // be told of only once the box is narrow again, and is then where it was last seen.
       const furthest = el.scrollWidth - el.clientWidth;
-      if (Math.abs(el.scrollLeft - Math.min(place, furthest)) > 1) {
-        place = el.scrollLeft;
+      const moved = el.scrollLeft !== seen;
+      seen = el.scrollLeft;
+      if (moved && Math.abs(seen - Math.min(place, furthest)) > 1) {
+        place = seen;
         atEnd = place >= furthest - 1;
       }
       look();
