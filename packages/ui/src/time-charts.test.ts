@@ -7,7 +7,7 @@ import { GridComponent, LegendComponent, MarkAreaComponent } from "echarts/compo
 import * as echarts from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
 import { describe, expect, it } from "vitest";
-import { cartesianOption, plotted } from "./blocks/cartesian-option.ts";
+import { cartesianOption, plotted, tooFewPoints } from "./blocks/cartesian-option.ts";
 import type { QueryRow } from "./blocks/outcome.ts";
 import type { ShownColumn } from "./i18n.ts";
 
@@ -228,4 +228,24 @@ it("a chart over text is as it was: a step for each row, in the order given", ()
   expect(plot.time).toBeUndefined();
   expect(option["xAxis"]).toMatchObject({ type: "category", data: ["b", "a"] });
   expect(series[0]?.data).toEqual([2, 1]);
+});
+
+it("a line needs two points with a value in one series; bars and points do not", () => {
+  const block = (kind: string, more: object = {}) =>
+    ({ type: "chart", id: "c", query: "q", kind, x: "d", y: ["v", "w"], ...more }) as never;
+  const col = new Map([["d", { name: "d", type: "date" }]]) as never;
+  const few = (kind: string, data: readonly object[]) =>
+    tooFewPoints(block(kind), plotted(block(kind), data as never, col));
+  const one = [
+    { d: "2026-12-02", v: "1", w: null },
+    { d: "2026-12-01", v: null, w: "2" },
+    { d: "2026-12-03", v: null, w: null },
+    { d: null, v: "3", w: "4" },
+  ];
+  // In order of time; the row without a value and the one without a date are not among them.
+  expect(few("line", one)).toEqual([0, 1]);
+  expect(few("area", one)).toEqual([0, 1]);
+  for (const kind of ["bar", "stacked_bar", "scatter"]) expect(few(kind, one)).toBeUndefined();
+  expect(few("line", [...one, { d: "2026-12-04", v: "0", w: null }])).toBeUndefined();
+  expect(few("line", [{ d: "2026-12-01", v: null, w: null }])).toEqual([]);
 });

@@ -16,8 +16,11 @@ import {
   cartesianOption,
   isDateless,
   normalizeYSpec,
+  type Plotted,
   plotted,
+  tooFewPoints,
 } from "./cartesian-option.ts";
+import { highlightColor, toFiniteNumber } from "./chart-theme.ts";
 import {
   buildEChartsTheme,
   echarts,
@@ -322,6 +325,95 @@ function CartesianChartBox({
   );
 }
 
+/** The points of a chart that has no line to draw (`tooFewPoints`), written out. */
+function FewPoints({
+  block,
+  plot,
+  points,
+  colMap,
+  mode,
+  locale,
+}: {
+  readonly block: ChartBlockType;
+  readonly plot: Plotted;
+  readonly points: readonly number[];
+  readonly colMap: ReadonlyMap<string, ShownColumn>;
+  readonly mode: ThemeMode;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  const series = block.y.map(normalizeYSpec);
+  const unitOf = colMap.get(series[0]?.column ?? "");
+  const band = resolveBand(block.band, plot.rows);
+  const colors = bandColors(mode);
+  const bandText = (i: number): string | undefined => {
+    if (band.kind === "none") return undefined;
+    const from = band.kind === "constant" ? band.from : band.fromValues[i];
+    const to = band.kind === "constant" ? band.to : band.toValues[i];
+    const text = (v: number) => formatValue(v, unitOf, { compact: false, locale });
+    const [a, b] = [from ?? undefined, to ?? undefined];
+    if (a !== undefined && b !== undefined) return `${text(a)} – ${text(b)}`;
+    return a !== undefined ? `≥ ${text(a)}` : b !== undefined ? `≤ ${text(b)}` : undefined;
+  };
+  const bandRow = (i: number) => {
+    const range = bandText(i);
+    if (band.kind === "none" || range === undefined) return null;
+    return (
+      <div className="ss-few-row">
+        <span
+          className="ss-chart-band-key"
+          style={{ background: colors.fill, borderColor: colors.stroke }}
+        />
+        <span className="ss-few-name">{band.label.trim() !== "" ? band.label : s.chartBand}</span>
+        <span className="num">{range}</span>
+      </div>
+    );
+  };
+  const undated = plot.time?.undated ?? 0;
+  return (
+    <>
+      <ul className="ss-few">
+        {points.map((i) => {
+          const r = plot.rows[i] as QueryRow;
+          const marked = block.highlight_column !== undefined && Boolean(r[block.highlight_column]);
+          return (
+            <li key={i} className="ss-few-point">
+              <div className="ss-few-at num">
+                {labelText(r[block.x], colMap.get(block.x), "—", locale)}
+              </div>
+              {series.map((y, k) =>
+                toFiniteNumber(r[y.column]) === null ? null : (
+                  <div key={y.column} className="ss-few-row">
+                    <span
+                      className="ss-few-key"
+                      style={{
+                        background:
+                          marked && k === 0 ? highlightColor(mode) : paletteColor(mode, k),
+                      }}
+                    />
+                    <span className="ss-few-name">{y.label}</span>
+                    <span className="ss-few-val num">
+                      {formatValue(r[y.column], colMap.get(y.column), { compact: false, locale })}
+                    </span>
+                  </div>
+                ),
+              )}
+              {band.kind === "varying" && bandRow(i)}
+            </li>
+          );
+        })}
+        {/* The same for every point: once, after them. */}
+        {band.kind === "constant" && <li>{bandRow(0)}</li>}
+      </ul>
+      {[s.chartTooFew, ...(undated > 0 ? [s.chartUndatedRows(undated)] : [])].map((note) => (
+        <p key={note} className="ss-note-foot">
+          {note}
+        </p>
+      ))}
+    </>
+  );
+}
+
 export default function EChartsBlockView({
   block,
   rows,
@@ -352,6 +444,21 @@ export default function EChartsBlockView({
   // Every row is without a date: there is no place to draw one at.
   if (rows.length > 0 && isDateless(block, rows, colMap))
     return <div className="ss-empty-compact">{getStrings(locale).noRecords}</div>;
+  const plot = plotted(block, rows, colMap);
+  const few = tooFewPoints(block, plot);
+  if (few !== undefined && few.length === 0)
+    return <div className="ss-empty-compact">{getStrings(locale).noRecords}</div>;
+  if (few !== undefined)
+    return (
+      <FewPoints
+        block={block}
+        plot={plot}
+        points={few}
+        colMap={colMap}
+        mode={mode}
+        locale={locale}
+      />
+    );
   return (
     <CartesianChartBox block={block} rows={rows} colMap={colMap} mode={mode} locale={locale} />
   );
