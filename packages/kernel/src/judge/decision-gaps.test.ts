@@ -113,11 +113,12 @@ function last(schema: TableSchema, ops: readonly Op[]) {
     },
   };
 }
-const REFUSED = {
+/** Refused by both: by the reference evaluator for `why`, which the kernel's code does not tell. */
+const refusedFor = (why: "missing_required" | "required_in_gap") => ({
   entered: true,
   kernel: "refused validation_failed",
-  reference: expect.stringMatching(/^refused (missing_required|required_in_gap)$/),
-};
+  reference: `refused ${why}`,
+});
 const both = (items: string[]) => ({ entered: true, kernel: items, reference: items });
 
 describe("what a candidate's taking puts into effect: only what became a candidate", () => {
@@ -174,7 +175,7 @@ describe("a decision where the entity has no value: the required fields come wit
       hole,
       take(35, 20),
     ]);
-    expect(x).toMatchObject(REFUSED);
+    expect(x).toMatchObject(refusedFor("missing_required"));
     expect(x.gaps()).toEqual(["f2 10-20..10-25"]);
   });
 
@@ -186,7 +187,7 @@ describe("a decision where the entity has no value: the required fields come wit
       revoke(30, 20, ["10-20", "10-25"]),
       take(35, 20),
     ]);
-    expect(x).toMatchObject(REFUSED);
+    expect(x).toMatchObject(refusedFor("missing_required"));
     expect(x.gaps()).toEqual(["f2 10-20..10-25"]);
   });
 
@@ -199,7 +200,7 @@ describe("a decision where the entity has no value: the required fields come wit
       revoke(30, 15, ["10-20", "10-25"]),
       confirm(35, 20),
     ]);
-    expect(x).toMatchObject(REFUSED);
+    expect(x).toMatchObject(refusedFor("required_in_gap"));
     expect(x.gaps()).toEqual(["f2 10-20..10-25"]);
   });
 
@@ -239,7 +240,7 @@ describe("a decision where the entity has no value: the required fields come wit
         revoke(30, 15, ["10-25", "10-30"]),
         take(35, 20, "existence"),
       ]);
-      expect(x).toMatchObject(REFUSED);
+      expect(x).toMatchObject(refusedFor("required_in_gap"));
       expect(x.gaps()).toEqual(["f2 10-25..10-30"]);
     });
 
