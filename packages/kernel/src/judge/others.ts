@@ -12,11 +12,12 @@
 //
 // A schema switch's constant (`schemaConst`) is no principal's contribution: never listed (§2.1).
 
-import type { OpNumber } from "@fluxvita/saveslot-contract-core";
-import { type IntervalSet, WHOLE } from "../time/index.ts";
-import { endSources } from "./ends.ts";
-import { awaitingImpact, type ImpactEntry, uniq } from "./items.ts";
+import type { BizPoint, OpNumber } from "@fluxvita/saveslot-contract-core";
+import { bounds, canonical, type Interval, type IntervalSet, WHOLE } from "../time/index.ts";
+import { edgeSources, endOrigins, endSources } from "./ends.ts";
+import { awaitingImpact, type ImpactEntry, scopeSources, uniq } from "./items.ts";
 import type { ItemRef, JudgeInput, Judgement, OpRecord } from "./model.ts";
+import { undoResult } from "./revert.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
@@ -137,12 +138,18 @@ export function opsOf(state: RowState, n: OpNumber): ReadonlySet<OpNumber> {
  * What an undo of `n` judged as `j` would remove: `n`'s stretches still in effect (values, and the
  * gaps a revoke `n` keeps), then the later writes whose result changes. `n`'s stretches include
  * those a confirmation of `n` put in effect (`opsOf`), each listed with that confirmation as writer.
+ *
+ * On a state table a gap is all the revoke holds on a field: whose revoke it is does not depend on
+ * what comes back. The item shows only where the field gets a value back (`shows`; 09 §5.8), so
+ * one that gets none has no entry, and each starts where the value does, though the revoke of a
+ * whole entity has no start.
  */
 export function removedByUndo(
   state: RowState,
   j: Pick<Judgement, "record">,
   n: OpNumber,
   at: Limit,
+  shows = false,
 ): ImpactEntry[] {
   const ops = opsOf(state, n);
   const own = state.items.filter((x) => ops.has(x.op) && effective(x.status) && state.sees(x, at));
@@ -181,12 +188,59 @@ export function removedByUndo(
     }
   }
   // Written piece by piece before 0.5.1 (the old-format switch keeps that, for tests).
-  const ended = (removalOwnDepsOnly ? gaps : merged(gaps)).map((e) => withEnds(state, at, e, null));
+  const ended = removalOwnDepsOnly
+    ? gaps
+    : shows && state.isState
+      ? merged(gaps).flatMap((e) => givenBack(state, j.record, e, at))
+      : merged(gaps).map((e) => withEnds(state, at, e, null));
   // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
   const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(
     (e) => e.kind === "reverted_write",
   );
   return [...values, ...ended, ...later];
+}
+
+/**
+ * Of a gap `e` an undo (`record`) would fill, the stretches its field gets a value back on, cleared
+ * to null included. An end that is the gap's own comes from what `withEnds` says. One inside it is
+ * where a value begins or ends once the undo is in effect: it comes from the contributions in
+ * effect then on either side that have the day as an end, and from those that keep a part of what
+ * is taken back out (`scopeSources`), each followed to the write that stated it.
+ */
+function givenBack(state: RowState, record: OpRecord, e: ImpactEntry, at: Limit): ImpactEntry[] {
+  if (e.kind !== "overwritten_segment" || e.valid === undefined || e.field === "existence")
+    return [e];
+  if (record.kind !== "undo" || record.revert.before === undefined) return [];
+  const { field, valid: gap } = e;
+  const { entries, before } = record.revert;
+  const { after, afterAt } = undoResult(state, record, { entries, before });
+  const shownBy = (seg: Interval): Item | undefined => {
+    const s = after.fieldState(field, seg, afterAt);
+    return s.kind === "none" ? after.noValueBy(field, seg, afterAt) : s.by;
+  };
+  const back = canonical(
+    after.piecesIn([gap]).filter((s) => after.fieldState(field, s, afterAt).kind === "value"),
+  );
+  // A write that fills a part of the gap keeps every field's old value out of it, its own or not.
+  const keepers = scopeSources(state, entries, back, at);
+  const kept = (points: readonly Interval["from"][]) => edgeSources(state, back, keepers, points);
+  return back.map((v) => {
+    const own = { from: v.from === gap.from ? v.from : null, to: v.to === gap.to ? v.to : null };
+    const named = withEnds(state, at, { ...e, valid: own }, null);
+    const inner = [v.from, v.to].filter((p) => p !== null && !bounds([own], p));
+    const givers = inner.flatMap((p) =>
+      after
+        .pieces()
+        .filter((s) => bounds([s], p as BizPoint))
+        .map(shownBy)
+        .filter((x): x is Item => x !== undefined && bounds(x.valid, p as BizPoint)),
+    );
+    // The undo's own write-backs are in no event yet: what gave them the day is named besides.
+    const ends = endOrigins(after, [...givers.map(refOf), ...kept(inner)], inner).filter(
+      (r) => r.event !== record.event,
+    );
+    return { ...e, valid: v, deps: uniq([...(named.deps ?? []), ...ends]) };
+  });
 }
 
 /** The operations whose stretches `removed` lists (gaps by the revoke that left them). */

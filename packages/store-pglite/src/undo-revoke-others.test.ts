@@ -15,6 +15,7 @@ import {
   KERNEL_TABLES,
   pending,
   policyGet,
+  query,
   readEvents,
   resolve,
   write,
@@ -1016,7 +1017,7 @@ describe("user_confirms: an undo of another writer's revoke", () => {
       const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
       expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
       const d = await detail(itemOf(u) as string);
-      // One per field, each merged where adjacent.
+      // One per field that gets a value back, merged where adjacent: `c` never had one.
       const stretch = {
         valid: {
           valid_from: "2026-11-05",
@@ -1025,10 +1026,190 @@ describe("user_confirms: an undo of another writer's revoke", () => {
         },
         revoked_by: r.seq,
       };
-      expect(d.impact.filled_gaps).toEqual([
-        { field: "b", ...stretch },
-        { field: "c", ...stretch },
+      expect(d.impact.filled_gaps).toEqual([{ field: "b", ...stretch }]);
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+});
+
+describe("user_confirms: an undo of another writer's revoke of a whole entity", () => {
+  const give = (entity: string | undefined, set: Any, from: string, to?: string, v?: string) => ({
+    intent: entity === undefined ? "insert" : "update",
+    table: "entities",
+    ...(entity !== undefined ? { entity } : {}),
+    ...(v !== undefined ? { ver: v } : {}),
+    valid_from: from,
+    ...(to !== undefined ? { valid_to: to } : {}),
+    set,
+  });
+  const from = (d: string) => ({ valid: { valid_from: d, valid_to: null } });
+  /** The writers' operations each `impact/<k>` of the last event with one names, by its start. */
+  const impactDeps = async () =>
+    s.store.read(async (tx) => {
+      const rows = (
+        await tx.query<{ body: string }>(
+          `SELECT body FROM log_content WHERE path LIKE 'impact/%' AND seq =
+             (SELECT max(seq) FROM log_content WHERE path LIKE 'impact/%') ORDER BY path`,
+        )
+      ).rows.map((x) => JSON.parse(x.body));
+      const opOf = async (seq: number) =>
+        Number(
+          (
+            await tx.query<{ op: unknown }>(
+              "SELECT COALESCE(op, seq) AS op FROM log_events WHERE seq = $1",
+              [seq],
+            )
+          ).rows[0]?.op,
+        );
+      return Promise.all(
+        rows.map(async (b: Any) => ({
+          from: b.valid.from,
+          deps: [...new Set(await Promise.all(b.deps.map((d: Any) => opOf(d.event))))].sort(
+            (x: Any, y: Any) => x - y,
+          ),
+        })),
+      );
+    });
+
+  it(
+    "awaiting, the stretch each field gets a value back on, refreshed by a write, confirmed",
+    async () => {
+      const e = await w([give(undefined, { b: "b0" }, "2026-11-01")], A);
+      const entity = e.ops[0].target.entity as string;
+      const r = await w([{ intent: "revoke", table: "entities", entity, ver: ver(e) }], B);
+      await confirming();
+      const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const item = itemOf(u) as string;
+      // `c` never had a value: it gets none back.
+      expect((await detail(item)).impact.filled_gaps).toEqual([
+        { field: "b", ...from("2026-11-01"), revoked_by: r.seq },
       ]);
+      // The day is the insert's, the gap the revoke's.
+      expect(await impactDeps()).toEqual([{ from: "2026-11-01", deps: [e.seq, r.seq] }]);
+      // C fills a part of the gap: what is left of it, on both sides.
+      const f = await w([give(entity, { b: "x" }, "2026-11-10", "2026-11-20", ver(r))], C);
+      expect(f.status).toBe("saved");
+      expect(await lastOf("item.refreshed")).toMatchObject({ target: { item } });
+      expect((await detail(item)).impact.filled_gaps).toEqual([
+        expect.objectContaining({
+          field: "b",
+          valid: expect.objectContaining({ valid_from: "2026-11-01", valid_to: "2026-11-10" }),
+        }),
+        { field: "b", ...from("2026-11-20"), revoked_by: r.seq },
+      ]);
+      const now = await detail(item);
+      await resolve(s.store, ctx(USER), { id: item, decision: "confirm", item_ver: now.item_ver });
+      expect((await detail(item)).status).not.toBe("open");
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+
+  it(
+    "a field with two stretches and none between: an entry for each",
+    async () => {
+      const e = await w([give(undefined, { b: "b0" }, "2026-11-01")], A);
+      const entity = e.ops[0].target.entity as string;
+      const c1 = await w([give(entity, { c: "c1" }, "2026-11-03", "2026-11-05", ver(e))], A);
+      const c2 = await w([give(entity, { c: "c2" }, "2026-11-08", "2026-11-12", ver(c1))], A);
+      const r = await w([{ intent: "revoke", table: "entities", entity, ver: ver(c2) }], B);
+      await confirming();
+      const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
+      const gaps = (await detail(itemOf(u) as string)).impact.filled_gaps;
+      expect(gaps.map((g: Any) => [g.field, g.valid.valid_from, g.valid.valid_to])).toEqual([
+        ["b", "2026-11-01", null],
+        ["c", "2026-11-03", "2026-11-05"],
+        ["c", "2026-11-08", "2026-11-12"],
+      ]);
+      expect(await impactDeps()).toEqual([
+        { from: "2026-11-01", deps: [e.seq, r.seq] },
+        { from: "2026-11-03", deps: [c1.seq, r.seq] },
+        { from: "2026-11-08", deps: [c2.seq, r.seq] },
+      ]);
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+
+  it(
+    "another write fills a part of the gap on one field: the other gets nothing back there, as confirmed",
+    async () => {
+      const e = await w([give(undefined, { b: "b0", c: "c0" }, "2026-11-01")], A);
+      const entity = e.ops[0].target.entity as string;
+      const r = await w([{ intent: "revoke", table: "entities", entity, ver: ver(e) }], B);
+      await confirming();
+      const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
+      const f = await w([give(entity, { b: "x" }, "2026-11-10", "2026-11-20", ver(r))], C);
+      const d = await detail(itemOf(u) as string);
+      expect(
+        d.impact.filled_gaps.map((g: Any) => [g.field, g.valid.valid_from, g.valid.valid_to]),
+      ).toEqual([
+        ["b", "2026-11-01", "2026-11-10"],
+        ["b", "2026-11-20", null],
+        ["c", "2026-11-01", "2026-11-10"],
+        ["c", "2026-11-20", null],
+      ]);
+      // The two days are the fill's, on `c` too.
+      const [b1, b2, c1, c2] = await impactDeps();
+      expect([b1, c1].map((x) => x?.deps)).toEqual(Array(2).fill([e.seq, r.seq, f.seq]));
+      expect([b2, c2].map((x) => x?.deps)).toEqual(Array(2).fill([r.seq, f.seq]));
+      await resolve(s.store, ctx(USER), { id: d.id, decision: "confirm", item_ver: d.item_ver });
+      const on = async (day: string) => {
+        const read: Any = await query(s.store, ctx(), { table: "entities", valid_at: day });
+        const { values } = read.rows[0];
+        return [values.b ?? null, values.c ?? null];
+      };
+      expect(await on("2026-11-05")).toEqual(["b0", "c0"]);
+      expect(await on("2026-11-15")).toEqual(["x", null]);
+      expect(await on("2026-11-25")).toEqual(["b0", "c0"]);
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+
+  it(
+    "an entity with no value to get back: awaiting all the same, no stretch listed",
+    async () => {
+      const e = await w([give(undefined, { b: "b0" }, "2026-11-01")], A);
+      const entity = e.ops[0].target.entity as string;
+      const gone = { intent: "revoke", table: "entities", entity, valid_from: "2026-11-01" };
+      const none = await w([{ ...gone, ver: ver(e) }], A);
+      const r = await w([{ intent: "revoke", table: "entities", entity, ver: ver(none) }], B);
+      await confirming();
+      const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+      const d = await detail(itemOf(u) as string);
+      expect(d.status).toBe("open");
+      expect(d.impact?.filled_gaps).toBeUndefined();
+      expect(d.user_session_only).toEqual(["confirm"]);
+      expect(await failure(decide(u, "confirm", USER))).toBeUndefined();
+      expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
+    },
+    T,
+  );
+
+  it.each([
+    ["one field", { b: "x" }],
+    ["both fields", { b: "x", c: "y" }],
+  ])(
+    "another write takes the place of all the days revoked, with %s: nothing is left to undo, closed",
+    async (_, set) => {
+      const e = await w([give(undefined, { b: "b0", c: "c0" }, "2026-12-01")], A);
+      const entity = e.ops[0].target.entity as string;
+      const days = { valid_from: "2026-12-01", valid_to: "2026-12-20" };
+      const r = await w([{ intent: "revoke", table: "entities", entity, ver: ver(e), ...days }], B);
+      await confirming();
+      const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
+      const item = itemOf(u) as string;
+      expect((await detail(item)).status).toBe("open");
+      const f = await w([give(entity, set, days.valid_from, days.valid_to, ver(r))], C);
+      expect(f.status).toBe("saved");
+      expect(await lastOf("item.superseded")).toMatchObject({
+        target: { item, reason: "nothing_to_revert" },
+      });
+      expect((await detail(item)).status).toBe("superseded");
       expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },
     T,
