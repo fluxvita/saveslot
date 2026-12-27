@@ -4,8 +4,10 @@
 
 import type { PendingKind, PendingOperation } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
+import { confirmTexts } from "./confirm-texts.ts";
 import { operationTexts } from "./operation-texts.ts";
 import { NAME_SHOWN, operationParams, operationResult, typedName } from "./operation-view.ts";
+import { oauthTexts } from "./texts.ts";
 
 const t = operationTexts("en");
 const home = { id: "sl_0000000000000001", name: "home" };
@@ -85,4 +87,26 @@ it("a new token is on the result once, with what to do if it is lost", () => {
   const html = operationResult(t, p, { token: "slt_example" });
   expect(html.split("slt_example")).toHaveLength(2);
   for (const s of [t.once, t.lostToken, "<bdi>phone</bdi>"]) expect(html).toContain(s);
+});
+
+describe("the Chinese pages", () => {
+  /** Every text; of a function, its source without the parameters and what they fill in. */
+  const texts = (x: unknown): string[] =>
+    x !== null && typeof x === "object"
+      ? Object.values(x).flatMap(texts)
+      : [
+          String(x)
+            .replace(/^\([^)]*\) *=>/, "")
+            .replace(/\$\{[^}]*\}/g, ""),
+        ];
+
+  it("call a slot 数据空间, as the web viewer does; slot only in brackets after it", () => {
+    const all = [oauthTexts("zh"), confirmTexts("zh"), operationTexts("zh")].flatMap(texts);
+    expect(all.filter((s) => s.includes("数据空间")).length).toBeGreaterThan(4);
+    expect(
+      all.filter((s) =>
+        /slot/i.test(s.replaceAll("数据空间（slot）", "").replace(/saveslot/gi, "")),
+      ),
+    ).toEqual([]);
+  });
 });
