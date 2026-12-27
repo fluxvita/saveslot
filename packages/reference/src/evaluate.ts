@@ -293,6 +293,16 @@ function stateTok(s: FieldState): string {
   return s.kind;
 }
 
+/**
+ * The sources of a write's interval (09 §5.7 `valid_sources`): those given, or else all its
+ * evidence. A write given no interval has none: the default ends, and those of a correction
+ * (`corrected_span`), are nobody's words.
+ */
+export function intervalSources(o: WriteOp): readonly SourceKey[] {
+  if (o.valid === undefined || o.valid === "corrected_span") return [];
+  return o.validSources ?? [...new Set(Object.values(o.fields).flatMap((x) => x?.sources ?? []))];
+}
+
 class Replay {
   /** Set by `write` for the write being judged: where it makes the entity begin to exist. */
   creating: (s: Iv, at: number) => boolean = () => false;
@@ -1213,10 +1223,9 @@ class Replay {
 
   write(o: WriteOp): void {
     const n = o.op;
-    const evidence = [...new Set(Object.values(o.fields).flatMap((x) => x?.sources ?? []))];
     // The interval parameters are content: their sources gone, the write has no contribution on
     // the entity at all (03-deletion «Interval parameters»).
-    if (this.isState && this.isDeleted(o.validSources ?? evidence)) return;
+    if (this.isState && this.isDeleted(intervalSources(o))) return;
     const seen = o.seenCurrent ? n - 1 : (o.seen ?? n - 1);
     const cur = n - 1;
     const fresh: Item[] = [];
@@ -2820,8 +2829,7 @@ class Replay {
     const o = this.opsByEvent.get(event);
     if (o === undefined) return false;
     if (o.kind === "write") {
-      const evidence = Object.values(o.fields).flatMap((x) => x?.sources ?? []);
-      if (this.isState && this.isDeleted(o.validSources ?? evidence)) return true;
+      if (this.isState && this.isDeleted(intervalSources(o))) return true;
       const input = target === "existence" ? undefined : o.fields[target];
       return input !== undefined && this.isDeleted(input.sources);
     }

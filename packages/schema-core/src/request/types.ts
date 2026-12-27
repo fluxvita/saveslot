@@ -154,6 +154,11 @@ export interface NormalizedOp {
   readonly fields?: Readonly<Record<FieldId, NormalizedField>>;
   /** State tables only. `now` carries no value: the caller takes it from the input. */
   readonly valid?: ValidParam;
+  /**
+   * `valid` is the default of a write on a state table given neither a start nor an end (from now
+   * to the next change), not the caller's: it has no evidence (09 §5.7 `valid_sources`).
+   */
+  readonly validDefault?: true;
   readonly undo?: { readonly target: OpNumber; readonly includeLater: boolean };
   /** As the caller wrote it: the values given, each known, in the order given. */
   readonly acknowledge: readonly Acknowledgement[];
