@@ -1,7 +1,7 @@
 // Validation details of errors (docs/zh-CN/spec/04-contract-types.md §9 `ValidationDetail`).
 // Separate from errors.ts because schema results (`SchemaImpact.trial`) use the detail codes too.
 
-import type { FieldName, Interval, TableName, TargetRef, Value } from "./common.ts";
+import type { FieldName, Interval, Seq, TableName, TargetRef, Value } from "./common.ts";
 
 /** 04-contract-types §9 `ValidationDetailCode`. */
 export const VALIDATION_DETAIL_CODES = [
@@ -97,6 +97,11 @@ export interface ValidationDetail {
   line?: number;
   /** `required_in_gap`: the interval missing the field. */
   valid?: Interval;
+  /**
+   * `required_in_gap` of a decision (the error's `decision`): the revoke in effect that left this
+   * stretch without a value. None where no revoke did.
+   */
+  revoked_by?: Seq;
   allowed_units?: string[];
   allowed_values?: string[];
   /** `out_of_bounds`: the bounds that apply to the value at `path`. */

@@ -333,6 +333,8 @@ export interface WriteValidationDetail {
     readonly valid_to: string | null;
     readonly valid_to_inclusive?: DateStr;
   };
+  /** `required_in_gap` of a decision: the revoke in effect that left the stretch without a value. */
+  readonly revoked_by?: number;
   readonly allowed_units?: readonly string[];
   readonly allowed_values?: readonly string[];
   readonly min?: string;

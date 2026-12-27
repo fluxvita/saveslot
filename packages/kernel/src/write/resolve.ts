@@ -37,6 +37,8 @@ import { lastRead, type ReadId } from "../audit/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import {
   EVERYTHING,
+  type GapEntry,
+  gapsByRevoke,
   JudgeError,
   type JudgeInput,
   judgeOp,
@@ -64,7 +66,11 @@ import {
   revertedOut,
   undoneByItem,
 } from "../pending/index.ts";
-import { normalizeResolve, type ResolveDecision } from "../request/index.ts";
+import {
+  normalizeResolve,
+  type ResolveDecision,
+  type WriteValidationDetail,
+} from "../request/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { taskKnown, taskOfOperation } from "../store/readable-content.ts";
 import { restorePoint } from "../store/restore-point.ts";
@@ -73,6 +79,7 @@ import { WriteError } from "./errors.ts";
 import { settleFlagged } from "./flagged.ts";
 import {
   confirmIsUsersOnly,
+  gapDetails,
   judgeFailure,
   keyTransferred,
   liveCandidates,
@@ -592,6 +599,25 @@ function decisionInput(
   throw new Error(`not a conflict or awaiting decision: ${decision}`);
 }
 
+/**
+ * A candidate taken, or a write confirmed, that would leave a required field out where the entity
+ * has no value (05-time «Intervals without a value»), with the ways on; the item stays open.
+ */
+function decisionGap(
+  decision: "take_candidate" | "confirm",
+  details: readonly WriteValidationDetail[],
+): WriteError {
+  const undo = details.some((d) => d.revoked_by !== undefined)
+    ? "undo the revoke that left it without one (revoked_by) and decide again, "
+    : "";
+  const keep = decision === "confirm" ? "reject" : "keep_effective";
+  return new WriteError(
+    "validation_failed",
+    `the entity has no value there, and this decision does not give the required field; nothing was written: ${undo}keep the value in effect (${keep}), or write it anew with the field`,
+    { reason: "write", decision, details },
+  );
+}
+
 /** Resolves the pending item the request names, in `tx`; returns the decision's result. */
 export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveReceipt> {
   const { actor, now } = input;
@@ -858,7 +884,17 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     // this version: a taken candidate keeps the interval its write resolved, it is not resolved
     // again at "now", so a gap there is `required_in_gap`. judgeFailure gives its field by name.
     if (e instanceof JudgeError) {
-      throw judgeFailure(e, { slot: slot.name, table, id: item.row as string });
+      const at = { slot: slot.name, table, id: item.row as string };
+      const { gaps } = e.detail as { gaps?: readonly GapEntry[] };
+      if (
+        e.reason === "validation_failed" &&
+        gaps !== undefined &&
+        (req.decision === "take_candidate" || req.decision === "confirm")
+      ) {
+        const told = gapsByRevoke(work.state, gaps, { upTo: (op - 1) as OpNumber });
+        throw decisionGap(req.decision, gapDetails(told, at));
+      }
+      throw judgeFailure(e, at);
     }
     throw e;
   }

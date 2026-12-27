@@ -38,7 +38,7 @@ import {
   supersedes,
   valueToken,
 } from "./state.ts";
-import { checkGapsOf, type Draft, type GapEntry, numbered } from "./write.ts";
+import { checkGaps, type Draft, type GapEntry, missingOf, numbered } from "./write.ts";
 
 export interface TakeOutcome {
   readonly items: readonly RecordedItem[];
@@ -154,7 +154,7 @@ export function judgeTakeCandidate(
     if (!state.isState && state.revoked(cur)) {
       throw new JudgeError("revoked", "the row is revoked", { ops: state.revokedBy(cur) });
     }
-    if (state.isState) checkGapsOf(state, targets, drafts, cur);
+    if (state.isState) checkGaps(state, drafts, cur);
   }
 
   if (t.unit === "existence" && !state.isState && taken.length > 0 && state.revoked(cur)) {
@@ -168,7 +168,9 @@ export function judgeTakeCandidate(
     });
   }
   if (t.unit === "existence" && state.isState) {
-    drafts.push(...carriedRequired(state, taken, targets, mergeBase, cur, replay !== undefined));
+    drafts.push(
+      ...carriedRequired(state, taken, targets, drafts, mergeBase, cur, replay !== undefined),
+    );
   }
   return {
     items: numbered(drafts),
@@ -340,7 +342,8 @@ function filledBy(
 /**
  * State tables, a modification taken on existence: where the entity has no value inside the
  * candidate's interval, each required field the candidate does not give, carried from the merge
- * base; `validation_failed` (`required_in_gap`) where the merge base has no value either.
+ * base; `validation_failed` (`required_in_gap`) where the merge base has no value either, or where
+ * a required field the candidate gives on other days is not given.
  *
  * Its interval comes from other contributions, so it depends on: the taken write's candidate items
  * in the item; what makes the stretch have no value (the revokes over it, and at its ends the
@@ -351,6 +354,8 @@ function carriedRequired(
   state: RowState,
   taken: readonly Item[],
   targets: readonly FieldId[],
+  /** What the candidate itself puts into effect. */
+  own: readonly Draft[],
   mergeBase: OpNumber,
   cur: Limit,
   /** In a replay, executed as recorded: where the merge base has no value, nothing is carried. */
@@ -361,16 +366,22 @@ function carriedRequired(
   if (isNothing(gap)) return [];
   const at: Limit = { upTo: mergeBase };
   const out: Draft[] = [];
-  // Every required field and stretch without a value to carry, reported together.
+  // Every required field and stretch without a value to take or carry, reported together.
   const lacking: GapEntry[] = [];
-  for (const f of state.table.required.filter((r) => !targets.includes(r))) {
-    const none = state.piecesIn(gap).filter((s) => state.fieldState(f, s, at).kind !== "value");
-    if (none.length > 0) lacking.push({ field: f, valid: canonical(none) });
+  for (const f of state.table.required) {
+    const none = targets.includes(f)
+      ? missingOf(f, own, gap)
+      : canonical(state.piecesIn(gap).filter((s) => state.fieldState(f, s, at).kind !== "value"));
+    if (!isNothing(none)) lacking.push({ field: f, valid: none });
   }
   if (lacking.length > 0 && !replaying) {
-    throw new JudgeError("validation_failed", "a required field has no value to carry", {
-      gaps: lacking,
-    });
+    throw new JudgeError(
+      "validation_failed",
+      "a required field is missing where the entity has no value",
+      {
+        gaps: lacking,
+      },
+    );
   }
   for (const f of state.table.required.filter((r) => !targets.includes(r))) {
     let run: { valid: Interval[]; by: Item } | undefined;

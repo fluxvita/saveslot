@@ -5807,6 +5807,24 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
   // A whole slot's deletion previewed anew: the user confirms it, not this connection (05 §6).
   if (c === "preview_outdated" && isObj(error["preview"]) && error["preview"]["kind"] === "slot")
     return t`What the deletion would do has changed since the preview (the new preview is above): tell the user the new range. ${SLOT_DELETION_IN_PERSON}`;
+  // A decision whose values would leave a required field out where the entity has no value: not a
+  // value of the request to correct (05 §7 `required_in_gap`).
+  if (
+    c === "validation_failed" &&
+    (error["decision"] === "take_candidate" || error["decision"] === "confirm")
+  ) {
+    const revokes = [
+      ...new Set(arr(error["details"]).flatMap((d) => int(obj(d)["revoked_by"]) ?? [])),
+    ];
+    const keep = error["decision"] === "confirm" ? t`reject` : t`keep_effective`;
+    const others = t`keep the value in effect (${keep}), or write it anew with the fields named`;
+    return revokes.length > 0
+      ? t`Nothing was written, and the item is still open. Undo the revoke that left it without a value (record_undo, undo: ${join(
+          revokes.map((r) => [count(r)]),
+          t`, undo: `,
+        )}) and decide again, ${others}.`
+      : t`Nothing was written, and the item is still open: ${others}.`;
+  }
   // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
   if (c === "validation_failed" && reason === "schema") {
     // A new slot named as one there already (`duplicate_name` at `slot`): another name, or its

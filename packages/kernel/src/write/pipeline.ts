@@ -1080,7 +1080,7 @@ function premiseFailure(r: PremiseRefusal): WriteError {
 }
 
 /** One `required_in_gap` detail per field and stretch: the field's name, the stretch's interval. */
-function gapDetails(gaps: readonly GapEntry[], at: FailedAt): WriteValidationDetail[] {
+export function gapDetails(gaps: readonly GapEntry[], at: FailedAt): WriteValidationDetail[] {
   const t = at.table;
   const byDate = t.time.type === "state" && t.time.granularity === "date";
   const name = (f: string) => t.fields.find((x) => x.id === f)?.name ?? f;
@@ -1091,6 +1091,7 @@ function gapDetails(gaps: readonly GapEntry[], at: FailedAt): WriteValidationDet
       field: name(g.field),
       code: "required_in_gap" as const,
       valid: intervalOut(v, byDate),
+      ...(g.revokedBy !== undefined ? { revoked_by: g.revokedBy } : {}),
     })),
   );
 }

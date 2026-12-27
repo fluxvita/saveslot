@@ -163,6 +163,9 @@ export function describeError(
       if (typeof x["valid"] === "object" && x["valid"] !== null) {
         where.push(t`${words(TEXTS.detailValid)} ${periodOf(x["valid"])}`);
       }
+      if (typeof x["revoked_by"] === "number") {
+        where.push(t`${words(TEXTS.detailRevokedBy)} ${num(x["revoked_by"])}`);
+      }
       // The bound passed, as the MCP text gives it too.
       const n = (v: unknown) =>
         typeof v === "string" && /^(0|[1-9][0-9]{0,8})$/.test(v)
