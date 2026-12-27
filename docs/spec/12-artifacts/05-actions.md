@@ -4,7 +4,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/05-actions.md)
 
 > A person records data in the viewer directly, without an Agent relaying it. An action is written into the Spec by an Agent like any other block; it takes effect only once the person has enabled it, and writes as that person. Why it is done this way is in the decision record [`../../zh-CN/process/decisions/artifact-actions.md`](../../zh-CN/process/decisions/artifact-actions.md) (in Chinese).
 
-An **action block** is a block that can write data. This version has one, `record`.
+An **action block** is a block that can write data. There are two: `record` (record an entry, section 1) and `worklist` (change the state or the fields of rows in a list, section 6).
 
 - **It can be used in the viewer only**: the operations below exist on `/web` alone and are called by a web session. A user session and a connection on `/v1` do not have them; they can `write` directly as it is.
 - **The rules of the write are those of `write`**: version conflicts, awaiting confirmation and high impact apply as before ([`../04-contract.md`](../04-contract.md) section 5).
@@ -108,10 +108,10 @@ A value that breaks a rule of its field is `validation_failed`, as with `write`,
 
 ## 4. Records of actions, and undo
 
-**The records of actions** are in the application-layer storage (`artifact_actions`) and commit in the same transaction as the data. A record has: the Artifact, the block, the principal, the operation number, the restore count, the IDs of the table and the row, the instant, the result code of each field, item IDs, what became of an undo, and keyed hashes of the idempotency key and of the request's content. It also says whether a row was added or changed. **It has no value.**
+**The records of actions** are in the application-layer storage (`artifact_actions`) and commit in the same transaction as the data. A record has: the Artifact, the block, the principal, the operation number, the restore count, the ID of the table and that of the row (for a state table, of the entity), the instant, the result code of each field, item IDs, what became of an undo, and keyed hashes of the idempotency key and of the request's content. It also says whether a row was added or changed. **It has no value.**
 
 - The latest 20 are kept for each person and block; those within the idempotency window (25 hours) are not dropped for that limit. After the window, the hashes of the key and of the request are deleted.
-- The records and what was enabled go with the Artifact when it is deleted, and with the slot when it is removed or deleted whole. A privacy deletion of single data does not clear them: the row ID, operation number, instant and block ID stay until the record is pushed out, and the deletion preview lists this under what will not be deleted.
+- The records and what was enabled go with the Artifact when it is deleted, and with the slot when it is removed or deleted whole. A privacy deletion of single data does not clear them: the ID of the row or entity, operation number, instant and block ID stay until the record is pushed out, and the deletion preview lists this under what will not be deleted.
 - After a restore from a backup, records with another restore count cannot be undone, but those within the window still answer for their keys: the kernel's keys are restored with the log and do not look at the restore count, so if they were not recognized here, every retry with the same key would fail although the data had been written.
 
 **Each block lists the latest 3 the person wrote themselves**, also after a reload. The values are read from the rows, not from the records. The state follows from the record, the state of its item now and the history of the row:
@@ -126,7 +126,7 @@ A value that breaks a rule of its field is `validation_failed`, as with `write`,
 | Undone | What was written is undone, here or elsewhere, and was not brought back since |
 | Changed since | None of the fields written is still in effect; for a new row, the row was written again later; also when an undo was itself reverted elsewhere. Links to the history |
 
-**Comparing `ver` alone is not enough**: it also changes when other fields change, while what was written here is still in effect. So the state goes by which operation each field's present value comes from, in the history of the row.
+**Comparing `ver` alone is not enough**: it also changes when other fields change, while what was written here is still in effect. So the state goes by which operation each field's present value comes from, in the history of the row. For a state table it is whether any part of the interval written here still comes from it: when it was written up to a certain day, the present value comes from another operation after that day, though nobody changed it.
 
 **Whether it can be undone is given apart**, not inferred from the state. Only one that is written may be, and not in these cases, with the reason shown:
 
@@ -158,7 +158,10 @@ All on `/web` only ([`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sess
 | `artifact.action_undo` | `POST …/undo` | Undoes one record |
 
 ```ts
+type ActionView = RecordView | WorklistView;   // WorklistView: §6
+
 interface RecordView {
+  type: "record";
   block: BlockId;
   state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only: no permission to write; unavailable: a check of section 1 fails now, or the referenced slot was removed
   /** Only when unavailable. Apart from source_removed, the reasons of section 1, with the field when one is concerned. */
@@ -184,7 +187,7 @@ interface RecordView {
 
 interface ActionEntry {
   id: string; at: Instant; kind: "created" | "changed";
-  table: TableId; row?: RowId;         // the table written then, also when the block has another now
+  table: TableId; row?: RowId; entity?: EntityId;   // entity for a state table; the table written then, also when the block has another now
   state: "written" | "unchanged" | "waiting" | "conflict" | "not_applied" | "undo_waiting" | "undone" | "changed_since";
   undoable?: true;
   undo_blocked?: "confirmed_item" | "deleting" | "source_deleted" | "restored";
@@ -207,13 +210,13 @@ interface ActionEnableParams { hash: string }
 interface ActionUndoParams { entry: string; date?: DateStr }   // date: the day of the view in the result, today by default
 
 /** The result of view, enable and disable. */
-interface ActionViewResult extends CommonResult { view: RecordView }
+interface ActionViewResult extends CommonResult { view: ActionView }
 
 /** The result of run and undo. */
 interface ActionResult extends CommonResult {
   entry: ActionEntry;
   skipped?: FieldName[];               // undo: fields later changes had covered, not put back
-  view?: RecordView;                   // the view now, taken for the date of the request; absent when the block is gone
+  view?: ActionView;                   // the view now, taken for the date of the request; absent when the block is gone
   replayed?: true;
 }
 ```
@@ -221,6 +224,125 @@ interface ActionResult extends CommonResult {
 - **The idempotency key** is given as everywhere: `action_run` and `action_undo` must have the `Idempotency-Key` header; without it, `invalid_argument` (`missing`).
 - **Values are written** as in `query` and `write`, those with a unit as `Quantity`. `rows[].values` has only the fields in the block.
 - **An evaluation brings the views**: for a web session the result of `artifact.evaluate` has `actions`, the view of each action block shown, by block ID, and it is part of the `etag`. Other callers do not get it. It is always today's: once the person has picked another date, a refresh must not replace the view with it, and the page asks `artifact.action_view` for that day.
-- **They do not count towards the time and size budget of an evaluation**: the blocks, the rows and the records all have limits.
+- **A `record` does not count towards the time and size budget of an evaluation**: the blocks, the rows and the records all have limits.
 - **A refresh does not overwrite what is being filled in**: when the row below has changed the page says so, and saving goes by the `ver` the person saw and the conflict rules.
-- **The components only emit events** and call nothing themselves; when a host page does not take them, `record` is not shown ([`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)).
+- **The components only emit events** and call nothing themselves; when a host page does not take them, action blocks are not shown ([`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)).
+
+## 6. `worklist`
+
+A list of rows of one table, each with a few actions: change its state in one click, or edit some of its fields. Sections 2 to 5 hold for it as well; only what differs is here.
+
+```json
+{ "id": "todo", "type": "worklist", "title": "To do",
+  "table": "tasks",
+  "where": [{ "field": "status", "op": "!=", "value": "done" }],
+  "order": [{ "field": "due", "dir": "asc" }], "limit": 20,
+  "show": ["title", "status", "due"],
+  "actions": [
+    { "name": "finish", "kind": "set", "field": "status", "to": "done" },
+    { "name": "fix", "kind": "edit", "on_change": "correct", "fields": ["title", "due"] }
+  ] }
+```
+
+```ts
+interface WorklistBlock extends Omit<BlockBase, "note"> {
+  type: "worklist";
+  table: TableName;                    // a base table of the referenced slot, of any of the three time types
+  where?: Array<{ field: FieldName; op: WhereOp; value?: Value | Value[] | boolean }>;   // at most 8, all must hold; written as the where of query, without valid_from and valid_to
+  order?: Array<{ field: FieldName; dir: "asc" | "desc" }>;   // at most 3; equal ones go by the ID of the row or entity
+  limit?: number;                      // 1 to 50, 20 by default
+  show: FieldName[];                   // 1 to 8
+  actions: WorklistAction[];           // 1 to 3
+}
+
+type WorklistAction = { name: string } & (   // unique in the block, written like a block ID; not shown
+  | { kind: "set"; field: FieldName; to: Value }          // written in one click
+  | { kind: "set"; field: FieldName; choose: true }       // the person picks one of the field's values
+  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 to 6 fields; the default of on_change is below
+```
+
+- **The rows are read from the table, not taken from a query of the Spec.** A query could put another row's ID beside a row, and what the person clicks would not be what is changed. The price is that it can only filter and order one table; totals and charts cannot be changed.
+- **A row of a state table is an entity**, with the values in effect now. An entity with no stretch in effect now (a stretch was revoked, or it has not begun) is not listed, and a run on it answers `row_gone`.
+- **A write to a state table carries no interval** and follows the rules of `write` ([`../04-contract.md`](../04-contract.md) section 5): `update` holds from now until the next change already recorded; `correct` changes the whole stretch that contains now, from its start. So a control has to say how far it reaches, and for this the view gives the start and end of the present stretch of each field an action changes.
+- **The default of `on_change`** is `update` for a state table and `correct` for the others. With `correct` as the default there, changing a target set three months ago from A to B would turn the past three months into B as well.
+- **`set` is for `enum` and `boolean` fields only**, and its intent is always `update`.
+- **`edit`** writes only the fields the person changed, with the intent as in section 1: filling a field shown empty is an `update`, an existing value follows `on_change`.
+- **A field of `entity_key` cannot be changed**: that would change which one the row is.
+- **The text of a control is put together by the components from the view**, such as "Set status to done", not written by an Agent. Enum values have no display names and are shown as they are.
+- **The person sees every field written to an existing row**: `set` writes one field, and the control says which field and what it becomes; `edit` writes only what the person changed in the form. An action cannot be set up to write other fields along with a click, such as the date of completion: these values are recorded as given by the person, which one they did not see is not.
+- **When it is not enabled, or the person may not write, the list is shown all the same**, without the actions.
+
+**Checked on saving**, reported as `action_invalid` as in section 1; when one fails now, the block is `unavailable`:
+
+| `reason` | When |
+|---|---|
+| `table` | The table does not exist, or is a derived table or an external read-only one |
+| `field` | A field used does not exist; an action changes a source key field, a `ref` field or a field of `entity_key` |
+| `value` | The value of `to` is not one of the field's |
+| `where` | The field, comparison and value of a condition do not fit |
+| `show` | `show` has neither a required `text` or `date` field nor a field of `entity_key`: one cannot tell which row it is |
+| `action` | Two actions have the same name; `set` is used on another type |
+
+**Running** (section 3):
+
+- The page sends the hash seen, the name of the action, the target row and its `ver`; the value picked where the person chooses, and the fields changed for `edit`. There are no dates to send; for a state table, the start of the stretch shown goes with each field to change.
+- What step 4 checks is that the target row still meets `where`; otherwise `row_gone`. The order and `limit` are not checked: other rows coming and going do not affect this one.
+- **When the stretch has changed**: in a state table a value also changes as time passes, while `ver` does not. "done from the 20th" was recorded earlier, the page was opened on the 19th and shows todo, and the person clicks on the 20th: the write would land on another stretch. So when the present stretch of a field to change starts elsewhere than the page sent, the run is refused as `span_changed`, with the new view; what was filled in stays.
+- The refusals are `changed`, `not_enabled`, `unavailable`, `row_gone` and `span_changed` only.
+- **A request that is itself wrong** also covers: no action of that name; a value that has to be sent is missing, or one the action does not take is there; the value picked is not one of the field's; `edit` with no field changed; `date` given to `artifact.action_view` or to an undo, since a list is not of a day.
+- **The source**: the target value of `set` and the values changed by `edit` are recorded as given by the person, also when `to` was set by the Agent: clicking it is deciding on that value.
+
+**After a write**, the row stays where it is, even when it no longer meets `where`, with only undo beside it. An automatic refresh does not take it away (this very write sets one off); it goes when the person refreshes or opens the page again. If it went at once, a second click would land on another row.
+
+- Its undo uses the record in the result of the run, not the latest 3: after clicking several rows, 3 are not enough.
+- **The view in the result is read after the write has committed**, and is left out when reading it times out; what was written is not reported as failed for that.
+- **A wrong click is undone, not clicked back.** In a state table kept by day, changing the same field a second time on one day erases that day's change and needs confirmation; the page shows it as waiting for confirmation, and says this.
+
+**Reading the list scans a table**, so unlike `record` it counts towards the time budget of an evaluation ([`03-evaluation.md`](03-evaluation.md) §4); a block that runs out of it is `unavailable` (`timeout`), and the others are not affected. This is for the moment only: it stays enabled, and a run on a row already shown goes ahead, since it checks that row alone.
+
+**It also counts towards the size limit of the whole response** (4 MiB). Beyond it fewer rows are given, with `more_rows`; a single value is never cut: a cut value used to fill in the form would shorten the original on saving.
+
+```ts
+interface WorklistView {
+  type: "worklist";
+  block: BlockId;
+  state: "enabled" | "needs_enable" | "read_only" | "unavailable";
+  unavailable?: { reason: "source_removed" | "timeout" | "table" | "field" | "value" | "where" | "show" | "action"; field?: FieldName };
+  enabled_before?: true;
+  hash?: string;
+  table: { name: string; label?: Record<string, UntrustedText> };
+  fields: Array<{                      // every field that show, where and the actions use
+    field: FieldName; label?: Record<string, UntrustedText>;
+    type: FieldType; unit?: string; values?: string[]; required: boolean;
+    min?: string; max?: string; scale?: number;
+  }>;
+  show: FieldName[];
+  where: WorklistBlock["where"];
+  order: WorklistBlock["order"];
+  limit: number;
+  actions: WorklistAction[];
+  timezone: string;
+  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values;
+                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // entity and spans for a state table, row for the others; values has every field in fields, spans the present stretch of the fields an action changes, also when the field is empty
+  more_rows?: true;
+  recent: ActionEntry[];
+}
+
+interface WorklistRunParams {
+  hash: string;
+  action: string;                      // WorklistAction.name
+  target: { row?: RowId; entity?: EntityId; ver: Ver };   // only one of row and entity
+  spans?: Record<FieldName, { from?: string }>;   // required for a state table: for each field to change, the start of the stretch shown, as in the view
+  value?: Value;                       // required with choose, not accepted otherwise
+  values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // required with edit, not accepted otherwise
+}
+```
+
+## 7. What is not offered
+
+Action blocks do not offer the writes below, and the event format of a write from a page does not accept their keys ([`../09-event-format.md`](../09-event-format.md) §5.6). The reasons are in the decision records [`artifact-actions.md`](../../zh-CN/process/decisions/artifact-actions.md), section 10, and [`page-action-source.md`](../../zh-CN/process/decisions/page-action-source.md), section 4 (both in Chinese).
+
+- **A write with a start or an end**, such as "the target is B from next Monday": there is no place yet to record who gave the interval.
+- **A new entity of a state table**: it needs `entity_key`, which is content; with both segments of the source carrying it, deleting one would leave it in the other.
+- **A write by source key**: source keys are for syncing and carry no `ver`, so they would not catch what others changed since the page was opened.
+- **Two rows that refer to each other in one write**: this needs a temporary name. Adding a row under an existing one is not concerned, as the value of a `ref` is that row's ID; it is not offered yet either.

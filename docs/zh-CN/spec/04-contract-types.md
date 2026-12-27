@@ -3022,7 +3022,7 @@ type ValidationDetailCode =
   | "binding_column_missing"        // 区块绑定的列不在查询结果里；带 columns
   | "binding_type_mismatch"         // 列的类型或单位不合这个绑定；带 columns
   | "binding_shape"                 // 查询的形状不合这个区块（如标量绑定的试跑返回了多行）
-  | "action_invalid"                // 操作区块的表、字段或取值不合要求；reason 见 12-artifacts/05-actions §1
+  | "action_invalid"                // 操作区块的表、字段或取值不合要求；reason 见 12-artifacts/05-actions §1、§6
   | "missing_query"                 // 区块要数据而没写 query（如 hero 给了 value）
   | "template_query_not_based_on"   // insight 正文的 {{查询.列}} 引用了不在 based_on 里的查询
   | "trial_budget_exceeded"         // 试跑时整次求值的时间预算用完，有查询没执行到
@@ -3053,7 +3053,7 @@ type ValidationDetailCode =
 | `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`，其中不含 `confirm` 与 `confirm_expires_at`；这两项与 `preview` 并列，是新的 `dc_` 的。这次删除现在会被拒绝时，没有新预览，这三项都不给，改给 `preview_refused`：会得到的那个错误（`code`、`reason?` 与该错误自己的字段） |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
-| `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` | `view`（12-artifacts/05-actions §3） |
+| `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` / `span_changed` | `view`（12-artifacts/05-actions §3） |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `reverification_required` | — | `pending`（记下的那项操作的 ID，`cf_…`）、`expires_at`；13-web-viewer/08-reverification §3.4 |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限，或 `activity` 等待中的长轮询到了某一道上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
@@ -3264,7 +3264,7 @@ interface ArtifactEvaluation {
   tables?: TableId[];                             // 这次求值执行成功的各条查询读到的表：分析时绑定的表 ID，外部只读表也算，去重（12-artifacts/03-evaluation §5）
   /** insight 区块的撰写时刻；stale 只给所有者本人的用户会话（12-artifacts/03-evaluation §5）。 */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
-  actions?: Record<string, RecordView>;           // 操作区块此刻的视图，只给网页会话（12-artifacts/05-actions §5）
+  actions?: Record<string, ActionView>;           // 操作区块此刻的视图，只给网页会话（12-artifacts/05-actions §5）
 }
 
 type ResolvedParam =

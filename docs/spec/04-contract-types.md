@@ -3022,7 +3022,7 @@ type ValidationDetailCode =
   | "binding_column_missing"        // a column a block binds is not in the query result; carries columns
   | "binding_type_mismatch"         // the column's type or unit does not fit this binding; carries columns
   | "binding_shape"                 // the shape of the query does not fit this block (such as the trial run of a scalar binding returning several rows)
-  | "action_invalid"                // the table, a field or a value of an action block does not meet the requirements; reason: 12-artifacts/05-actions §1
+  | "action_invalid"                // the table, a field or a value of an action block does not meet the requirements; reason: 12-artifacts/05-actions §1, §6
   | "missing_query"                 // the block needs data and has no query (such as a hero given a value)
   | "template_query_not_based_on"   // a {{query.column}} in an insight's body references a query not in based_on
   | "trial_budget_exceeded"         // the time budget of the whole evaluation ran out in the trial run, and some query was not run
@@ -3053,7 +3053,7 @@ The accompanying fields of each error code:
 | `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`, without `confirm` and `confirm_expires_at`; these two are beside `preview`, of the new `dc_`. When the deletion would be refused now, there is no new preview and none of the three is given: `preview_refused` instead, the error it would be refused with (`code`, `reason?` and that error's own fields) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `artifact_outdated` | — | `current_rev`, `current_rev_token` (section 10) |
-| `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` | `view` (12-artifacts/05-actions §3) |
+| `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` / `span_changed` | `view` (12-artifacts/05-actions §3) |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `reverification_required` | — | `pending` (the ID of the operation recorded, `cf_…`), `expires_at`; 13-web-viewer/08-reverification §3.4 |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running, or, in server mode, its uses in flight in this process at their bound, or the waiting long polls of `activity` at one of their bounds) / `min_interval` (`artifact.evaluate` with `if_none_match`: the same caller, Artifact and parameters again within 30 seconds) | `retry_after` |
@@ -3264,7 +3264,7 @@ interface ArtifactEvaluation {
   tables?: TableId[];                             // the tables the queries that succeeded read: the table IDs the analysis bound, linked tables included, each once (12-artifacts/03-evaluation §5)
   /** When each insight block was written; stale is given only to the owner's own user session (12-artifacts/03-evaluation §5). */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
-  actions?: Record<string, RecordView>;           // the views of the action blocks now, for a web session only (12-artifacts/05-actions §5)
+  actions?: Record<string, ActionView>;           // the views of the action blocks now, for a web session only (12-artifacts/05-actions §5)
 }
 
 type ResolvedParam =

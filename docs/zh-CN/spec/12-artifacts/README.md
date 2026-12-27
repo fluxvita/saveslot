@@ -59,4 +59,4 @@
 | [`02-blocks.md`](02-blocks.md) | 区块的公共字段、绑定的列、绑定形状、共用的数据语义、各区块的字段、给 Agent 的写法指引、布局 |
 | [`03-evaluation.md`](03-evaluation.md) | 求值：以谁的身份、可见范围的收窄、参数、执行、结果、读取来源、新鲜度、限流、限额 |
 | [`04-lifecycle.md`](04-lifecycle.md) | 修订、删除、slot 被移除、隐私删除、schema 变化 |
-| [`05-actions.md`](05-actions.md) | 在页面上写数据：`record` 区块、启用、执行、操作记录与撤销 |
+| [`05-actions.md`](05-actions.md) | 在页面上写数据：`record` 与 `worklist` 区块、启用、执行、操作记录与撤销 |

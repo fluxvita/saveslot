@@ -4,7 +4,7 @@
 
 > 人在查看界面里直接记一条数据，不经 Agent 转述。操作像别的区块一样由 Agent 写进 Spec；人本人启用之后才生效，以本人的身份写。为什么这样做，见决定记录 [`../../process/decisions/artifact-actions.md`](../../process/decisions/artifact-actions.md)。
 
-**操作区块**是能写数据的区块，这一版只有 `record`（记一条）。
+**操作区块**是能写数据的区块，有两种：`record`（记一条，第 1 节）与 `worklist`（在一份清单上改状态、改字段，第 6 节）。
 
 - **只在查看界面里能点**：下面的操作只在 `/web` 上，由网页会话调用。`/v1` 上的用户会话与连接实例没有这几个操作，它们本来就能直接 `write`。
 - **写的规则都是 `write` 的**：版本冲突、待确认、高影响照旧（[`../04-contract.md`](../04-contract.md) 第 5 节）。
@@ -108,10 +108,10 @@ type RecordField =
 
 ## 4. 操作记录与撤销
 
-**操作记录**存在应用层存储里（`artifact_actions`），与数据在同一个事务里提交。它记：Artifact、区块、主体、操作号、恢复次数、表与行的 ID、时刻、每个字段的结果码、事项 ID、撤销的情况，以及幂等键与请求内容的带密钥哈希。它也记是新增还是改动。**不记任何值。**
+**操作记录**存在应用层存储里（`artifact_actions`），与数据在同一个事务里提交。它记：Artifact、区块、主体、操作号、恢复次数、表的 ID、行的 ID（状态类表是实体的）、时刻、每个字段的结果码、事项 ID、撤销的情况，以及幂等键与请求内容的带密钥哈希。它也记是新增还是改动。**不记任何值。**
 
 - 每人每区块保留最近 20 条；幂等窗口（25 小时）内的不因这个上限删。过了窗口，键与请求的哈希删掉。
-- 操作记录与启用都随 Artifact 删除、slot 移除或整个删除一起清掉。单条的隐私删除不清它：行 ID、操作号、时刻与区块 ID 会留到被挤出为止，删除预览的「不会删除」列出这一条。
+- 操作记录与启用都随 Artifact 删除、slot 移除或整个删除一起清掉。单条的隐私删除不清它：行或实体的 ID、操作号、时刻与区块 ID 会留到被挤出为止，删除预览的「不会删除」列出这一条。
 - 恢复备份之后，恢复次数不同的记录不能撤销，但窗口内的照样参加查重：内核的键随日志一起恢复，不看恢复次数，这里若不认，同一个键每次重试都会失败，而数据其实已经写过。
 
 **每个区块列出本人最近写的 3 条**，刷新后仍在。值按行现读，不来自操作记录。状态由操作记录、事项此刻的状态与这一行的历史得出：
@@ -126,7 +126,7 @@ type RecordField =
 | 已撤销 | 这次写的已撤销，在这里或在别处，此后没有恢复 |
 | 之后又改过 | 这次写的字段已没有一个仍生效；新增的，那一行后来又写过；撤销之后又在别处恢复的也算。链到历史 |
 
-**只比 `ver` 不够**：别的字段被改过，`ver` 也会变，而这次写的仍然生效。所以按这一行历史里每个字段现在的值出自哪次操作来定。
+**只比 `ver` 不够**：别的字段被改过，`ver` 也会变，而这次写的仍然生效。所以按这一行历史里每个字段现在的值出自哪次操作来定。状态类表看的是这次写下的区间里，还有没有仍由它给出的部分：只写到某一天为止的，过了那一天，现在的值出自别的操作，但没有人改过它。
 
 **能不能撤销另有一项**，不从状态推断。只有已写入的可能可以，其中下面几种不行，写明原因：
 
@@ -158,7 +158,10 @@ type RecordField =
 | `artifact.action_undo` | `POST …/undo` | 撤销一条记录 |
 
 ```ts
+type ActionView = RecordView | WorklistView;   // WorklistView: §6
+
 interface RecordView {
+  type: "record";
   block: BlockId;
   state: "enabled" | "needs_enable" | "read_only" | "unavailable";   // read_only：没有写权限；unavailable：第 1 节的检查此刻不过，或引用的 slot 已移除
   /** unavailable 时才有。除 source_removed 外同第 1 节的 reason；与某个字段有关的带上它。 */
@@ -184,7 +187,7 @@ interface RecordView {
 
 interface ActionEntry {
   id: string; at: Instant; kind: "created" | "changed";
-  table: TableId; row?: RowId;         // 区块后来改了表的，仍是当时写的那张
+  table: TableId; row?: RowId; entity?: EntityId;   // 状态类表给 entity；区块后来改了表的，仍是当时写的那张
   state: "written" | "unchanged" | "waiting" | "conflict" | "not_applied" | "undo_waiting" | "undone" | "changed_since";
   undoable?: true;
   undo_blocked?: "confirmed_item" | "deleting" | "source_deleted" | "restored";
@@ -207,13 +210,13 @@ interface ActionEnableParams { hash: string }
 interface ActionUndoParams { entry: string; date?: DateStr }   // date：结果里的视图取哪一天，默认今天
 
 /** view、enable、disable 的结果。 */
-interface ActionViewResult extends CommonResult { view: RecordView }
+interface ActionViewResult extends CommonResult { view: ActionView }
 
 /** run 与 undo 的结果。 */
 interface ActionResult extends CommonResult {
   entry: ActionEntry;
   skipped?: FieldName[];               // undo：已被后来的改动盖住、没有退回的字段
-  view?: RecordView;                   // 此刻的视图，按请求的那个日期取；区块已不在时没有
+  view?: ActionView;                   // 此刻的视图，按请求的那个日期取；区块已不在时没有
   replayed?: true;
 }
 ```
@@ -221,6 +224,125 @@ interface ActionResult extends CommonResult {
 - **幂等键**照现有的写法：`action_run` 与 `action_undo` 必须带 `Idempotency-Key` 头，没带报 `invalid_argument`（`missing`）。
 - **值的写法**与 `query`、`write` 相同，带单位的是 `Quantity`。`rows[].values` 只含区块里的字段。
 - **求值带上视图**：网页会话的 `artifact.evaluate` 结果多一项 `actions`，按区块 ID 给出每个显示着的操作区块的视图，进 `etag`。别的调用方没有这一项。它总是今天的：人选了别的日期之后，自动刷新不能拿它替换，页面另取那一天的 `artifact.action_view`。
-- **不计入求值的时间与大小预算**：区块数、行数与记录条数都有上限。
+- **`record` 不计入求值的时间与大小预算**：区块数、行数与记录条数都有上限。
 - **自动刷新不覆盖正在填的内容**：底下的行变了就提示，保存时按人所见的 `ver` 走冲突规则。
-- **渲染组件**只发出事件，不自己调用；宿主页面不接的，`record` 不显示（[`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)）。
+- **渲染组件**只发出事件，不自己调用；宿主页面不接的，操作区块不显示（[`../13-web-viewer/04-host-components.md`](../13-web-viewer/04-host-components.md)）。
+
+## 6. `worklist`
+
+一张表上的一份清单，每行带几个操作：把状态一点改掉，或改几个字段。第 2 至 5 节对它同样适用，这里只写不同的。
+
+```json
+{ "id": "todo", "type": "worklist", "title": "待办",
+  "table": "tasks",
+  "where": [{ "field": "status", "op": "!=", "value": "done" }],
+  "order": [{ "field": "due", "dir": "asc" }], "limit": 20,
+  "show": ["title", "status", "due"],
+  "actions": [
+    { "name": "finish", "kind": "set", "field": "status", "to": "done" },
+    { "name": "fix", "kind": "edit", "on_change": "correct", "fields": ["title", "due"] }
+  ] }
+```
+
+```ts
+interface WorklistBlock extends Omit<BlockBase, "note"> {
+  type: "worklist";
+  table: TableName;                    // 引用的 slot 里的一张基础表，三种时间类型都可以
+  where?: Array<{ field: FieldName; op: WhereOp; value?: Value | Value[] | boolean }>;   // 至多 8 条，同时成立；写法同 query 的 where，不收 valid_from、valid_to
+  order?: Array<{ field: FieldName; dir: "asc" | "desc" }>;   // 至多 3 个；相同的再按行或实体的 ID 排
+  limit?: number;                      // 1 到 50，默认 20
+  show: FieldName[];                   // 1 到 8 个
+  actions: WorklistAction[];           // 1 到 3 个
+}
+
+type WorklistAction = { name: string } & (   // 区块内唯一，写法同区块 ID；不显示
+  | { kind: "set"; field: FieldName; to: Value }          // 一点即写
+  | { kind: "set"; field: FieldName; choose: true }       // 由人从取值里选
+  | { kind: "edit"; fields: FieldName[]; on_change?: "correct" | "update" });   // 1 到 6 个字段；on_change 的默认值见下
+```
+
+- **行按表读，不取自 Spec 的查询。** 取自查询的话，一行里可以拼上另一行的 ID，人点的与改的就不是同一行。代价是只能是一张表上的筛选与排序，汇总与图表上不能改。
+- **状态类表的一行是一个实体**，取此刻生效的值。此刻没有生效的一段的实体（撤销了一段，或还没开始）不列，执行时按 `row_gone` 答。
+- **写状态类表不带区间**，照 `write` 的规则（[`../04-contract.md`](../04-contract.md) 第 5 节）：`update` 从现在起，到已记录的下一次变化为止；`correct` 改的是包含现在的那一整段，从那一段的起点算起。所以控件要说出管到哪里，视图为此给出操作用到的每个字段此刻那一段的起止。
+- **`on_change` 的默认值**：状态类表是 `update`，别的是 `correct`。状态类表上默认成 `correct` 的话，把三个月前定的目标从 A 改成 B，过去三个月也会一起变成 B。
+- **`set` 只用于 `enum` 与 `boolean` 字段**，意图一律是 `update`。
+- **`edit`** 只写人改过的字段，意图照第 1 节的规则：显示时是空的填上值是 `update`，已有值的照 `on_change`。
+- **`entity_key` 的字段不能改**：改它等于改这一行是谁。
+- **控件的文字由组件照视图拼**，如「状态改为 done」，不由 Agent 写。枚举值没有展示名，照原值显示。
+- **写进已有行的每个字段，人都看得到**：`set` 只写一个字段，控件上写明是哪个字段、改成什么；`edit` 只写人在表单里改过的。不能配成点一下时顺带写别的字段（如完成日期）：这些值都记为本人给的，人没看见的不能算。
+- **没启用、或没有写权限的，清单照样显示**，只是没有操作。
+
+**保存时的检查**，与第 1 节一样报 `action_invalid`，此刻有一条不过，区块就是 `unavailable`：
+
+| `reason` | 什么时候 |
+|---|---|
+| `table` | 表不存在，是派生表或外部只读表 |
+| `field` | 用到的字段不存在；操作要改的是来源键字段、`ref` 字段或 `entity_key` 的字段 |
+| `value` | `to` 的值不合字段的取值 |
+| `where` | 条件的字段、比较符与值对不上 |
+| `show` | `show` 里既没有必填的 `text` 或 `date` 字段，也没有 `entity_key` 的字段：认不出是哪一行 |
+| `action` | 操作的名字重复；`set` 用在了别的类型上 |
+
+**执行**（第 3 节）时：
+
+- 页面带回所见的哈希、操作的名字、目标行与它的 `ver`；由人选的带选中的值，`edit` 带改过的字段。没有日期要带；状态类表上，另带要改的每个字段显示时那一段的起点。
+- 第 4 步核对的是：目标行仍符合 `where`，不符合的报 `row_gone`。排序与 `limit` 不核对，别的行增减不影响这一行。
+- **段变了**：状态类表上，时间过去也会让值变，而 `ver` 不变。早先记下「从 20 日起 done」，页面在 19 日打开，显示 todo，人 20 日才点，写下的就落在另一段上。所以要改的字段此刻所在的段，起点与页面带回的不同就拒绝，报 `span_changed`，给回新视图，填的值留着。
+- 拒绝只有 `changed`、`not_enabled`、`unavailable`、`row_gone`、`span_changed` 五种。
+- **请求不对的**，另有：操作的名字不存在；该带的值没带，或带了这种操作不收的；选的值不在字段的取值里；`edit` 一个字段都没改；`artifact.action_view` 或撤销带了 `date`：清单没有「哪一天」。
+- **来源**：`set` 的目标值与 `edit` 改的值都记为本人给的，`to` 是 Agent 配的也一样：点它就是为了定下这个值。
+
+**写完之后**，那一行即使不再符合 `where`，也留在原位，只给撤销。自动刷新不移走它（这次写入自己就会触发一次），人主动刷新或重新打开才移走。立刻消失的话，第二下会点到别的行。
+
+- 它的撤销用执行结果里的那条记录，不靠「最近 3 条」：连点几行时，3 条装不下。
+- **结果里的视图在写入提交之后读**，读超时就不带；已经写成的，不因此报失败。
+- **点错了用撤销，不要再点回来。** 状态类表按日记的，同一天第二次改同一个字段会抹掉当天的那次变化，要确认；页面照「等待确认」显示，并这样提示。
+
+**读清单要扫表**，所以与 `record` 不同，它计入一次求值的时间预算（[`03-evaluation.md`](03-evaluation.md) §4），超时的区块是 `unavailable`（`timeout`），不影响别的区块。这是一时的：启用状态不变，对已显示的行执行也照常，因为执行只核对那一行。
+
+**也计入整个响应的大小上限**（4 MiB）。超出时少给行，标 `more_rows`；单个值从不截断：截过的值拿去预填，一保存就把原文盖短了。
+
+```ts
+interface WorklistView {
+  type: "worklist";
+  block: BlockId;
+  state: "enabled" | "needs_enable" | "read_only" | "unavailable";
+  unavailable?: { reason: "source_removed" | "timeout" | "table" | "field" | "value" | "where" | "show" | "action"; field?: FieldName };
+  enabled_before?: true;
+  hash?: string;
+  table: { name: string; label?: Record<string, UntrustedText> };
+  fields: Array<{                      // show、where 与操作用到的全部字段
+    field: FieldName; label?: Record<string, UntrustedText>;
+    type: FieldType; unit?: string; values?: string[]; required: boolean;
+    min?: string; max?: string; scale?: number;
+  }>;
+  show: FieldName[];
+  where: WorklistBlock["where"];
+  order: WorklistBlock["order"];
+  limit: number;
+  actions: WorklistAction[];
+  timezone: string;
+  rows: Array<{ row?: RowId; entity?: EntityId; ver: Ver; values: Values;
+                spans?: Record<FieldName, { from?: string; to?: string }> }>;   // 状态类表给 entity 与 spans，别的给 row；values 含 fields 里的全部字段，spans 是操作要改的字段此刻那一段，字段为空时也给
+  more_rows?: true;
+  recent: ActionEntry[];
+}
+
+interface WorklistRunParams {
+  hash: string;
+  action: string;                      // WorklistAction.name
+  target: { row?: RowId; entity?: EntityId; ver: Ver };   // row 与 entity 只给一个
+  spans?: Record<FieldName, { from?: string }>;   // 状态类表必填：要改的每个字段，显示时那一段的起点，照视图里的带回
+  value?: Value;                       // choose 时必填，别的不收
+  values?: Array<{ field: FieldName; value: unknown; was_empty: boolean }>;   // edit 时必填，别的不收
+}
+```
+
+## 7. 不做
+
+下面几种写入，操作区块不提供，页面写入的事件格式也不收它们的键（[`../09-event-format.md`](../09-event-format.md) §5.6）。理由见决定记录 [`artifact-actions.md`](../../process/decisions/artifact-actions.md) 第 10 节与 [`page-action-source.md`](../../process/decisions/page-action-source.md) 第 4 节。
+
+- **带起止时间的写入**，如「从下周一起目标改成 B」：区间是谁给的，还没有地方记。
+- **新建状态类表的实体**：要给 `entity_key`，它是内容，两段来源都带的话，删了一段还留在另一段里。
+- **按来源键写**：来源键给同步用，不带 `ver`，挡不住页面打开之后别人的改动。
+- **一次写下互相引用的两行**：要用临时名。在已有的行下新增一行不受此限，`ref` 的值就是那一行的 ID；它也还没有提供。
