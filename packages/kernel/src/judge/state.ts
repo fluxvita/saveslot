@@ -1091,3 +1091,14 @@ export class RowState {
     return meet(a, b);
   }
 }
+
+/** What a deletion's replay knows of the writes older than a person's decision (03-deletion «Carried values»). */
+export interface OlderWrites {
+  /**
+   * The days of `x` it spoke of itself, the only ones on which it covers the decision
+   * (`Repeated.spoken`).
+   */
+  spoken(x: Item): IntervalSet;
+  /** Who states day `p` on `target`: the items, in effect or not, that begin or end there. */
+  stating(target: Target, p: BizPoint): readonly ItemRef[];
+}

@@ -49,6 +49,77 @@ const CASES: readonly {
     after: ["01-01: 1", "04-01: 2", "06-01: 1"],
   },
   {
+    // E, before the conflict, has no end given: it stopped at B's first day, and the item did not
+    // list it. With B gone it runs on, but never spoke of the days chosen.
+    name: "a write older than the choice, not listed with it, runs on",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "08-29", "10-03"],
+      ["E", "B", "3", "07-25"],
+      ["D", "A", "9", "08-29", "10-03"],
+      { take: "D" },
+    ],
+    before: ["01-01: 1", "07-25: 3", "08-29: 9", "10-03: 1"],
+    gone: "B",
+    after: ["01-01: 1", "07-25: 3", "08-29: 9", "10-03: 3"],
+  },
+  {
+    name: "the same, the value chosen without an end",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "08-29", "10-03"],
+      ["E", "B", "3", "07-25"],
+      ["D", "A", "9", "08-29", "open"],
+      { take: "D" },
+    ],
+    before: ["01-01: 1", "07-25: 3", "08-29: 9"],
+    gone: "B",
+    after: ["01-01: 1", "07-25: 3", "08-29: 9"],
+  },
+  {
+    // D is a candidate up to 10-03, a day B alone stated, and a repetition after.
+    name: "the same, the value chosen a repetition from the deleted end on",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "08-29", "10-03"],
+      ["E", "B", "3", "07-25"],
+      ["D", "A", "1", "08-29", "open"],
+      { take: "D" },
+    ],
+    before: ["01-01: 1", "07-25: 3", "08-29: 1"],
+    gone: "B",
+    after: ["01-01: 1", "07-25: 3", "08-29: 1"],
+  },
+  {
+    // E did speak of 08-01 to 08-29, under C, which was said after it.
+    name: "the same, another write over the older one",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "08-29", "10-03"],
+      ["E", "B", "3", "07-25"],
+      ["C", "E", "1", "08-01", "08-29"],
+      ["D", "A", "1", "08-01", "10-03"],
+      { take: "D" },
+    ],
+    before: ["01-01: 1", "07-25: 3", "08-01: 1"],
+    gone: "B",
+    after: ["01-01: 1", "07-25: 3", "08-01: 1", "10-03: 3"],
+  },
+  {
+    // B, which A's value was put back over, is gone: E would be all there is on those days.
+    name: "a write older than the choice runs on over the value put back",
+    steps: [
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "08-29", "10-03"],
+      ["E", "B", "3", "07-25"],
+      ["D", "A", "9", "08-29", "10-03"],
+      { take: "D", previous: true },
+    ],
+    before: ["01-01: 1", "07-25: 3", "08-29: 1"],
+    gone: "B",
+    after: ["01-01: 1", "07-25: 3", "08-29: 1", "10-03: 3"],
+  },
+  {
     // D is a candidate from 06-20 on; what it repeated before that is E's.
     name: "the far end of the taken stretch is deleted",
     steps: [
@@ -158,6 +229,45 @@ it(
     const after = await amounts(true);
     expect(await amounts()).toEqual(["01-06: 3", "01-11: null"]);
     expect(await coveredBetween(before, after, "A")).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "where nobody states any more the day an older write stopped at, the choice runs on over it, listed",
+  async () => {
+    // E spoke of 07-25 to 08-29 only, and 08-29 is B's and C's day.
+    await history([
+      ["A", null, "1", "01-01"],
+      ["B", "A", "2", "08-29", "10-03"],
+      ["E", "B", "3", "07-25"],
+      ["C", "E", "1", "08-01", "08-29"],
+      ["D", "A", "1", "08-01", "10-03"],
+      { take: "D" },
+    ]);
+    const start = await amounts(true);
+    const after = ["01-01: 1", "07-25: 3", "08-01: 1", "10-03: 3"];
+    for (const order of [
+      ["B", "C"],
+      ["C", "B"],
+    ] as const) {
+      const ids: string[] = [];
+      for (const words of order) {
+        const before = await amounts(true);
+        const says = await overridden(words);
+        ids.push(await confirm(words));
+        expect(says).toEqual(await coveredBetween(before, await amounts(true), words));
+      }
+      expect(await amounts()).toEqual(after);
+      expect(await sound()).toEqual([]);
+      for (const id of ids) await cancel(id);
+      expect(await amounts(true)).toEqual(start);
+      expect(await sound()).toEqual([]);
+    }
+    const both = [await confirm("B"), await confirm("C")];
+    for (const id of both) await carryOut(id);
+    expect(await amounts()).toEqual(after);
+    expect(await sound()).toEqual([]);
   },
   T,
 );

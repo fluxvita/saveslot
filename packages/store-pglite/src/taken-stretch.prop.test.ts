@@ -176,6 +176,65 @@ it(
   LONG,
 );
 
+/** Someone's word before the choice, with no end given: it stopped at B's first day, unlisted. */
+const older = fc
+  .record({
+    line: fc.integer({ min: 12, max: 30 }),
+    long: fc.integer({ min: 2, max: 10 }),
+    e: fc.integer({ min: 1, max: 10 }),
+    d: fc.constantFrom("1", "9"),
+    from: fc.integer({ min: 0, max: 1 }),
+    past: fc.option(fc.integer({ min: 0, max: 12 })),
+    c: fc.boolean(),
+  })
+  .map(({ line, long, e, d, from, past, c }): Step[] => [
+    ["A", null, "1", "01-01"],
+    ["B", "A", "2", day(line), day(line + long)],
+    ["E", "B", "3", day(line - e)],
+    ...(c ? ([["C", "E", "1", day(line - 1), day(line)]] as const) : []),
+    ["D", "A", d, day(line + from), past === null ? "open" : day(line + long + past)],
+    { take: "D" },
+  ]);
+
+it(
+  "a value chosen stays on every day it was given, whatever was written before the choice",
+  async () => {
+    let done = 0;
+    await fc.assert(
+      fc.asyncProperty(older, fc.nat(), async (steps, pick) => {
+        fc.pre(await history(steps));
+        const others = words(steps).filter((w) => w !== "D");
+        const gone = pick % 3 === 0 ? (others[pick % others.length] as string) : "B";
+        const before = await amounts(true);
+        const chosen = steps.find((x): x is Said => !("take" in x) && x[0] === "D") as Said;
+        const id = await tried(() => confirm(gone));
+        if (id === undefined) return;
+        done++;
+        const at = (xs: readonly string[], d: string) =>
+          xs.filter((x) => x.slice(0, 5) <= d).at(-1);
+        const now = await amounts(true);
+        const taken = before.filter(
+          (x) => x.includes(`: ${chosen[2]} by `) && x.slice(0, 5) >= chosen[3],
+        );
+        expect(taken.length).toBeGreaterThan(0);
+        for (const d of new Set([...before, ...now].map((x) => x.slice(0, 5)))) {
+          const was = at(before, d);
+          if (was === undefined || !taken.includes(was)) continue;
+          expect(at(now, d)?.split(" by ")[0]?.split(": ")[1], `${d}, ${gone} deleted`).toBe(
+            chosen[2],
+          );
+        }
+        await cancel(id);
+        expect(await amounts(true)).toEqual(before);
+        expect(await sound()).toEqual([]);
+      }),
+      { numRuns: RUNS },
+    );
+    expect(done).toBeGreaterThan(RUNS / 2);
+  },
+  LONG,
+);
+
 it(
   "two deletions give the same values and givers in either order, and one cancelled leaves the other as if alone",
   async () => {

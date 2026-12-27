@@ -15,6 +15,7 @@ import {
   isNothing,
   meet,
   minus,
+  NOTHING,
   unionOf,
   WHOLE,
   within,
@@ -42,6 +43,7 @@ import {
   type Item,
   type Limit,
   later,
+  type OlderWrites,
   RowState,
   refOf,
   registrationsOf,
@@ -76,6 +78,8 @@ interface Revert {
   readonly pos: Position;
   /** `take_previous`: the candidate items of the pending item (K). */
   readonly k: readonly Item[] | null;
+  /** `take_previous` in a deletion's replay. */
+  readonly older?: OlderWrites | undefined;
 }
 
 /**
@@ -113,6 +117,7 @@ export function coverageOf(
   revertEntries: readonly RevertEntry[],
   cur: Limit,
   k: Revert["k"] = null,
+  older: Revert["older"] = undefined,
 ) {
   const entries = new Map(revertEntries.map((e) => [etKey(e.event, e.target), e]));
   const inR = (x: Item) => entries.has(etKey(x.event, x.target));
@@ -136,8 +141,9 @@ export function coverageOf(
   const takenRevoke = (x: Item) =>
     x.content.kind === "revoke" &&
     state.records.some((o) => o.kind === "take_candidate" && o.event === x.event);
-  /** What `x` still covers: its interval less where it is registered as reverted. */
-  const coverOf = (x: Item): IntervalSet => minus(x.valid, state.registeredSet(x, cur));
+  /** What `x` still covers: its interval (its own days) less where it is registered as reverted. */
+  const coverOf = (x: Item): IntervalSet =>
+    minus(older === undefined ? x.valid : older.spoken(x), state.registeredSet(x, cur));
   /** The later writes that would cover `y`, whether or not their registrations leave any cover. */
   const overOf = (y: Item) =>
     now.filter(
@@ -171,18 +177,54 @@ function compute(state: RowState, r: Revert) {
     r.entries,
     cur,
     r.k,
+    r.older,
   );
   const scope = new Map<Item, IntervalSet>();
   for (const y of zai) {
     const covered = unionOf(...coveringOf(y).map((x) => meet(coverOf(x), y.valid)));
     scope.set(y, meet(minus(y.valid, covered), domainOf(y)));
   }
-  const targets = [...new Set(zai.map((y) => y.target))].sort();
+  const posAt: Limit = "before" in r.pos ? { upTo: r.pos.before - 1 } : { upTo: r.pos.asOf };
+  /**
+   * `take_previous` in a replay: where a write older than it, not in R, runs on over the value put
+   * back only because of the deletion, with nobody's own word there. Only where there is a value to
+   * put back.
+   */
+  const ranOver = (t: Target): IntervalSet => {
+    const { k, older, pos } = r;
+    if (k === null || older === undefined || t === "existence" || !("asOf" in pos)) return NOTHING;
+    const over = state.items.filter(
+      (x) =>
+        state.sees(x, cur) &&
+        x.status === "applied" &&
+        !inR(x) &&
+        x.op > pos.asOf &&
+        x.schemaConst === undefined &&
+        ((x.target === t && x.content.kind !== "uncovered") || x.content.kind === "revoke"),
+    );
+    const reached = canonical(
+      over.flatMap((x) => minus(minus(x.valid, older.spoken(x)), state.registeredSet(x, cur))),
+    );
+    const there = minus(
+      meet(reached, canonical(k.flatMap((c) => c.valid))),
+      canonical(over.flatMap(coverOf)),
+    );
+    if (isNothing(there)) return NOTHING;
+    return canonical(
+      state.piecesIn(there).filter((s) => stateAt(state, t, s, posAt).content.kind === "value"),
+    );
+  };
+  const targets = [
+    ...new Set([
+      ...zai.map((y) => y.target),
+      ...(r.older === undefined ? [] : r.entries.map((e) => e.target)),
+    ]),
+  ].sort();
   const tOf = (t: Target) =>
-    unionOf(...zai.filter((y) => y.target === t).map((y) => scope.get(y) ?? []));
+    unionOf(...zai.filter((y) => y.target === t).map((y) => scope.get(y) ?? []), ranOver(t));
+  const rests = [...zai, ...(r.k ?? [])];
 
   // Step 6: the write-backs, from the state at the value position.
-  const posAt: Limit = "before" in r.pos ? { upTo: r.pos.before - 1 } : { upTo: r.pos.asOf };
   const drafts: Draft[] = [];
   for (const t of targets) {
     const T = tOf(t);
@@ -214,11 +256,19 @@ function compute(state: RowState, r: Revert) {
           : {}),
         deps: withoutConstants(
           state,
-          writeBackDeps(state, t, valid, run.by, zai, posAt, r.k, (y) => [
-            ...coveringOf(y),
-            ...(writeBackRegistrarsOff
+          uniqueRefs([
+            ...writeBackDeps(state, t, valid, run.by, zai, posAt, r.k, (y) => [
+              ...coveringOf(y),
+              ...(writeBackRegistrarsOff
+                ? []
+                : overOf(y).flatMap((x) => registrarsOf(x, meet(y.valid, valid)))),
+            ]),
+            // Where it begins or ends because an older write's own days do: who states the day.
+            ...(r.older === undefined
               ? []
-              : overOf(y).flatMap((x) => registrarsOf(x, meet(y.valid, valid)))),
+              : endsOf(valid)
+                  .filter((p) => p !== null && !rests.some((x) => bounds(x.valid, p)))
+                  .flatMap((p) => r.older?.stating(t, p as BizPoint) ?? [])),
           ]),
         ),
       });
@@ -642,8 +692,9 @@ export function judgeRevertOf(
    * awaiting undo's high impact again without it: the refusal is the request's, made once.
    */
   refuseRevoked: boolean = judged,
+  older: Revert["older"] = undefined,
 ): RevertOutcome {
-  const c = compute(state, { n: o.op, index: o.index, event: o.event, entries, pos, k });
+  const c = compute(state, { n: o.op, index: o.index, event: o.event, entries, pos, k, older });
   const lower = "before" in pos ? pos.before : pos.asOf;
   const afterAt: Limit = { upTo: o.op - 1, request: { op: o.op, below: o.index + 1 } };
 
