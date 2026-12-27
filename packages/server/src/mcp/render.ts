@@ -4772,8 +4772,13 @@ function artifactCatalog(r: R): Line[] {
   const patternNames: ReadonlySet<string> = new Set(all.patterns.map((p) => p.name));
   const said = (x: unknown): Part =>
     typeof x === "string" && words.has(x) ? ownWords(x, words) : untrusted(String(x ?? ""));
-  // The version as a Spec writes it (05 §6): an Agent copies the key, not a number alone (#1049).
-  const out: Line[] = [t`Spec: "spec_version": ${count(r["spec_version"])}. Blocks:`];
+  // The top level as a Spec writes it (05 §6): an Agent copies the keys, not a number alone (#1049),
+  // and does not take `queries` for an array, as `blocks` is one (#1157).
+  const out: Line[] = [
+    t`Spec: {"spec_version": ${count(r["spec_version"])}, "title": "...", "queries": {"by_day": {"sql": "SELECT ..."}}, "blocks": [{"id": "trend", "type": "chart", "query": "by_day", ...}]}`,
+    ...[...SPEC_SHAPES.values()].map((s) => t`- ${s}`),
+    t`Blocks:`,
+  ];
   for (const b of arr(r["blocks"]).map(obj)) {
     out.push(
       t`${codeIn(b["type"], types)} (${codeIn(b["shape"], BLOCK_SHAPES)}): ${said(b["summary"])}`,
@@ -5242,6 +5247,22 @@ const withinDocument = (path: unknown): string => String(path ?? "").replace(/^d
  * «schema_draft»): the values the service allows, a time field that is not required; and, in our
  * own words, that a derived field's type is usually left out. Nothing of the document is in them.
  */
+/** What the members of a Spec's top level take (12-artifacts/01-spec-format «Top level»). */
+const SPEC_SHAPES: ReadonlyMap<string, Line> = new Map([
+  [
+    "queries",
+    t`"queries" is an object keyed by query name, not an array: {"by_day": {"sql": "SELECT ...", "args": [...], "max_rows": 100}}; "args" (the values of $1, $2, ... in order: {"param": name}, {"param": name, "part": "from" or "to"}, or a constant) and "max_rows" are optional; 1-8 queries`,
+  ],
+  [
+    "params",
+    t`"params" (optional) is an object keyed by parameter name, not an array: {"period": {"kind": "date_range", "label": "...", "default": "last_30_days"}} or {"kind": {"kind": "choice", "label": "...", "value_type": "text", "options": [{"value": "...", "label": "..."}, ...], "default": "..."}}; at most 3`,
+  ],
+  [
+    "blocks",
+    t`"blocks" is an array, in the order of the page; each block has its own "id" and "type", and names its query by the key in "queries"; 1-24 blocks`,
+  ],
+]);
+
 function detailGuide(x: R): Line[] {
   const lines: Line[] = [];
   const allowed = arr(x["allowed_values"]);
@@ -5616,6 +5637,15 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
       SPEC_VERSION !== undefined
     ) {
       lines.push(t`    give "spec_version": ${num(SPEC_VERSION)} at the top of the Spec`);
+    }
+    // A member of the top level, one query or one parameter of another JSON type (05 §7, #1157).
+    if (error["reason"] === "artifact" && x["code"] === "malformed") {
+      const member = /^\/(queries|params|blocks)(?:$|\/)/.exec(String(x["path"] ?? ""))?.[1];
+      const deep = String(x["path"] ?? "").split("/").length - 1;
+      const shape = SPEC_SHAPES.get(member ?? "");
+      if (shape !== undefined && deep <= (member === "blocks" ? 1 : 2)) {
+        lines.push(t`    ${shape}`);
+      }
     }
   }
   if (details.length > DETAILS_SHOWN) {
