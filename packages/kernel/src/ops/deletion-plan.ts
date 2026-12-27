@@ -1044,7 +1044,7 @@ export async function planDeletionOf(
       ? await othersOf(tx, records, events, id)
       : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
     // The state before this deletion: the records', with the other pending deletions (and what
-    // cancellations kept in effect) replayed, as `deletionResult` takes it. An awaiting item an
+    // cancellations kept in effect) replayed, given to `deletionResult`. An awaiting item an
     // earlier deletion opened has its members there, not in the records as written.
     const state =
       inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0
@@ -1136,6 +1136,7 @@ export async function planDeletionOf(
             }
           : undefined,
         replayOthers,
+        state,
       );
       restatedAlone = alone ?? result.replay.restated;
     } catch (e) {

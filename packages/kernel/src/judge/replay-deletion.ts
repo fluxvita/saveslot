@@ -948,6 +948,8 @@ export function deletionResult(
   cleared?: Parameters<typeof restatements>[5],
   /** For `other_writer` (`replayDeletion`). */
   others?: ReplayOthers,
+  /** The state before this deletion, where the caller has worked it out from the same. */
+  given?: RowState,
 ): {
   readonly replay: ReturnType<typeof replayDeletion>;
   readonly before: RowState;
@@ -958,7 +960,8 @@ export function deletionResult(
   // The state before it: the records as written, unless a pending deletion or a cancellation's
   // keeping in effect makes it otherwise.
   const before =
-    pendingBefore.size > 0 || keptEffective.size > 0
+    given ??
+    (pendingBefore.size > 0 || keptEffective.size > 0
       ? replayDeletion(
           table,
           records,
@@ -970,7 +973,7 @@ export function deletionResult(
           undefined,
           others,
         ).state
-      : new RowState(table, records);
+      : new RowState(table, records));
   const replay = replayDeletion(
     table,
     records,

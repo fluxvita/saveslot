@@ -18,13 +18,14 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const count = vi.hoisted(() => ({ replays: 0 }));
-vi.mock("../../kernel/src/judge/replay-deletion.ts", async (importOriginal) => {
-  const m = await importOriginal<{ replayDeletion: (...args: unknown[]) => unknown }>();
+// Each replay of a row starts from an empty state, those within `deletionResult` too.
+vi.mock("../../kernel/src/judge/judge.ts", async (importOriginal) => {
+  const m = await importOriginal<{ emptyState: (...args: unknown[]) => unknown }>();
   return {
     ...m,
-    replayDeletion: (...args: unknown[]) => {
+    emptyState: (...args: unknown[]) => {
       count.replays += 1;
-      return m.replayDeletion(...args);
+      return m.emptyState(...args);
     },
   };
 });
@@ -128,7 +129,9 @@ it(
   "a deletion's preview replays the row no more often when more was written on it",
   async () => {
     const few = await replays(5);
-    expect(few).toBeGreaterThan(0);
+    // The row before this deletion, once; without any pending deletion; with this one alone; with all
+    // four; and as each of the three left it.
+    expect(few).toBe(4 + 3);
     expect(await replays(12)).toBe(few);
   },
   T,
