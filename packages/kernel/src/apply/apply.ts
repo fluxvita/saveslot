@@ -1779,8 +1779,15 @@ async function keyFromOf(
  * The operation's `write.head`, parsed, if its first event is one: read once an operation in a
  * transaction, however many of its `write.base` events ask (a request of N ops would otherwise read
  * and parse a head growing with N, N times). The last operation asked is kept, by transaction, for
- * one call of `applyEvents`: a head's blocks do not change while its own operation is applied.
+ * one call of `applyEvents`, and dropped after each deletion's event (its confirmation, its
+ * cancellation, its execution): those alone hold a head's blocks or give them back, so a head kept
+ * is the head as the log gives it.
  */
+const DELETION_EVENTS: ReadonlySet<string> = new Set([
+  "deletion.confirmed",
+  "deletion.cancelled",
+  "deletion.executed",
+]);
 const heads = new WeakMap<
   ReadTx,
   { op: number; head: Parsed | undefined; stored: ApplyEvent | undefined }
@@ -2887,6 +2894,9 @@ export async function applyEvents(
           opts.clearedStretches,
         ))
           await write(tx, ev.seq, c, opts);
+      // A deletion's event holds blocks or gives them back, a head's among them: the head kept
+      // so far is dropped once its changes are made, and the next event that asks reads it again.
+      if (DELETION_EVENTS.has(p.type)) heads.delete(tx);
       await activityWriter.add(activityEvent, await tableActivityOf(tx, activityEvent));
     }
     await flushCounts();
