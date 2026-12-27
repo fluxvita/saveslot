@@ -2089,6 +2089,10 @@ describe.skipIf(cell === undefined)("against a server", () => {
               expect(s.residueMode).toEqual(modeOf([...missing, ...wal]));
               const marker = `XOWNER_${process.pid}_${Math.floor(Math.random() * 1e6)}`;
               await s.write(async (tx) => {
+                // Autovacuum could take the deleted rows from a file before the case looks there.
+                await tx.exec(
+                  "ALTER TABLE notes SET (autovacuum_enabled = false, toast.autovacuum_enabled = false)",
+                );
                 await tx.exec("CREATE INDEX notes_body ON notes (body)");
                 await tx.exec(
                   `INSERT INTO notes (body) SELECT '${marker}' FROM generate_series(1, 300)`,
