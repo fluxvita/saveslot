@@ -57,6 +57,7 @@ import type {
   Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { IvSet } from "./interval.ts";
+import type { Conversion } from "./switch.ts";
 
 /** A source datum, standing for the `seq` of its `source.recorded` event. */
 export type SourceKey = string;
@@ -182,7 +183,25 @@ export interface ConfirmOp extends OpBase {
   readonly target: Seq;
 }
 
-export type Op = WriteOp | RevokeOp | UndoOp | ResolveOp | ConfirmOp;
+/**
+ * A schema switch that rebuilt the table (`schema.switched`, 09 §5.5), without a constant `backfill`
+ * (not modelled in a log). What was written before it is judged on the old version, its values are
+ * converted here, and what follows is judged on the converted ones (03-deletion «Replay rules»).
+ */
+export interface SwitchOp extends OpBase {
+  readonly kind: "switch";
+  /** The table as the new version defines it. */
+  readonly schema: TableSchema;
+  /** By field; absent: the identity. */
+  readonly conversions?: Readonly<Partial<Record<FieldId, Conversion>>>;
+  /**
+   * The fields changed incompatibly or removed: an open item whose unit has one is superseded
+   * (09 §6.6 `schema_switched`).
+   */
+  readonly closes?: readonly FieldId[];
+}
+
+export type Op = WriteOp | RevokeOp | UndoOp | ResolveOp | ConfirmOp | SwitchOp;
 
 /**
  * A privacy deletion confirmed (`deletion.confirmed`, 09 §5.9): from here on, until cancelled,

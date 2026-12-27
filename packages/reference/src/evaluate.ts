@@ -62,6 +62,7 @@ import type {
   RevertResult,
   RevokeOp,
   SourceKey,
+  SwitchOp,
   SyncFieldResult,
   SyncOutcome,
   TableSchema,
@@ -69,6 +70,7 @@ import type {
   ValidParam,
   WriteOp,
 } from "./model.ts";
+import { convertValue, switchItem } from "./switch.ts";
 import { stateWithoutIndices } from "./views.ts";
 
 type Target = FieldId | "existence";
@@ -202,6 +204,9 @@ interface Recorded {
    * cancellation, never in `LogStep.keptSupersededItems`.
    */
   readonly keptSuperseded: Set<string>;
+  /** What a schema switch closed: candidates by (event, target), awaiting writes by event. */
+  readonly switchClosed: Set<string>;
+  readonly switchClosedAwaiting: Set<Seq>;
   /** Candidates put back by a cancellation after their item was resolved, judged at that point. */
   readonly rejudged: Map<string, "dropped" | "corroborated" | "candidate">;
   /** The cancellation that judged each put-back candidate: its corroboration is judged as of it. */
@@ -265,6 +270,8 @@ function emptyRecorded(): Recorded {
     noops: new Set(),
     keptEffective: new Set(),
     keptSuperseded: new Set(),
+    switchClosed: new Set(),
+    switchClosedAwaiting: new Set(),
     rejudged: new Map(),
     rejudgedAt: new Map(),
     external: [],
@@ -348,7 +355,13 @@ class Replay {
   readonly resolvedAwaiting: Set<Seq>;
   readonly opsByEvent: Map<Seq, Op>;
 
-  readonly schema: TableSchema;
+  /** The table as of the operation being judged: a switch replaces it. */
+  schema: TableSchema;
+  /** The switches replayed so far, and the fields they removed. */
+  readonly switches: SwitchOp[] = [];
+  readonly removedFields = new Set<FieldId>();
+  /** Candidates a switch of this replay closed (`etKey`). */
+  readonly switchClosed = new Set<string>();
   readonly ops: readonly Op[];
   readonly deleted: ReadonlySet<SourceKey>;
   readonly rec: Recorded;
@@ -377,6 +390,7 @@ class Replay {
     this.resolvedAwaiting = new Set([
       ...ops.flatMap((o) => (o.kind === "confirm" || o.kind === "reject" ? [o.target] : [])),
       ...[...rec.keptSuperseded].map((k) => Number(k.slice(0, k.indexOf("/")))),
+      ...rec.switchClosedAwaiting,
     ]);
     this.opsByEvent = new Map(ops.map((o) => [o.event, o]));
   }
@@ -406,6 +420,8 @@ class Replay {
 
   closedCandidate(event: Seq, target: Target): boolean {
     if (
+      this.switchClosed.has(etKey(event, target)) ||
+      this.rec.switchClosed.has(etKey(event, target)) ||
       this.rec.keptSuperseded.has(etKey(event, target)) ||
       this.rec.keptSuperseded.has(`${event}/*`)
     )
@@ -2274,7 +2290,8 @@ class Replay {
         input !== undefined &&
         this.tookPart(n, take, x.target) &&
         x.content.kind === "value" &&
-        tok(x.content.value) === tok(input.value)
+        tok(x.content.value) ===
+          tok(this.givenValue(takenOp as WriteOp, x.target as FieldId) as FieldValue)
       );
     });
     const rec = {
@@ -2289,7 +2306,8 @@ class Replay {
       // corroboration) is taken, and no same-valued candidate stands in for it (03-deletion
       // «Carried values»: they stand in for the taken write's items, gone in a replay).
       if (!this.tookPart(n, take, f)) continue;
-      const v = tok(input.value);
+      const given = this.givenValue(takenOp as WriteOp, f) as FieldValue;
+      const v = tok(given);
       const same = k.filter(
         (x) => x.target === f && x.content.kind === "value" && tok(x.content.value) === v,
       );
@@ -2310,7 +2328,7 @@ class Replay {
           op: n,
           status: "applied",
           valid: part,
-          content: { kind: "value", value: input.value },
+          content: { kind: "value", value: given },
           carried: same.filter((x) => !isEmpty(x.valid)).map(refOf),
           explicitEnds: [],
           defaultEnd: false,
@@ -2398,7 +2416,8 @@ class Replay {
       if (input === undefined) continue;
       // As on a field unit (`takeCandidate`): no candidate of it when the take was judged.
       if (!this.tookPart(n, o.take, f)) continue;
-      const v = tok(input.value);
+      const given = this.givenValue(takenOp as WriteOp, f) as FieldValue;
+      const v = tok(given);
       const same = cands.filter(
         (x) => x.target === f && x.content.kind === "value" && tok(x.content.value) === v,
       );
@@ -2811,9 +2830,67 @@ class Replay {
       else if (o.kind === "revoke") this.revoke(o);
       else if (o.kind === "undo") this.undo(o);
       else if (o.kind === "resolve") this.resolveItem(o);
+      else if (o.kind === "switch") this.switchTo(o);
       else this.confirm(o);
     }
     this.settlePutBack();
+  }
+
+  /**
+   * The switch: every item keeps its status, interval and registrations, its value converted. An
+   * item of a removed field stays as it is: it still counts for the existence of the row. An open
+   * item on a field in `closes` is closed, also one that is open in this replay only.
+   */
+  switchTo(o: SwitchOp): void {
+    for (const key of this.openOn(o.closes ?? [])) {
+      if (key.awaiting) this.resolvedAwaiting.add(key.event);
+      else this.switchClosed.add(etKey(key.event, key.target));
+    }
+    const across = (x: Item): Item => switchItem(x, o) ?? x;
+    for (const [i, x] of this.items.entries()) {
+      const y = across(x);
+      if (y !== x) this.items[i] = y;
+    }
+    for (const [i, x] of this.shadows.entries()) this.shadows[i] = across(x);
+    for (const [op, xs] of this.awaitingWritten) this.awaitingWritten.set(op, xs.map(across));
+    for (const [f, c] of Object.entries(o.conversions ?? {}))
+      if (c?.kind === "drop") this.removedFields.add(f as FieldId);
+    this.switches.push(o);
+    this.schema = o.schema;
+  }
+
+  /** The candidates and awaiting items, by (event, target), open now on a unit with one of `fields`. */
+  openOn(fields: readonly FieldId[]): { event: Seq; target: Target; awaiting: boolean }[] {
+    if (fields.length === 0) return [];
+    const out: { event: Seq; target: Target; awaiting: boolean }[] = [];
+    const awaiting = (event: Seq, targets: readonly Target[]) => {
+      if (this.resolvedAwaiting.has(event)) return;
+      if (!targets.some((t) => t !== "existence" && fields.includes(t))) return;
+      for (const target of targets) out.push({ event, target, awaiting: true });
+    };
+    const waiting = new Map<Seq, Target[]>();
+    for (const x of this.items) {
+      if (x.status === "awaiting")
+        waiting.set(x.event, [...(waiting.get(x.event) ?? []), x.target]);
+      if (x.status !== "candidate" || x.target === "existence") continue;
+      if (this.closedCandidate(x.event, x.target) || this.onExistence(x.event, x.target)) continue;
+      if (this.unitOf(x.target).some((f) => fields.includes(f)))
+        out.push({ event: x.event, target: x.target, awaiting: false });
+    }
+    for (const [op, xs] of this.awaitingWritten)
+      if (this.revertStatus.get(op) === "awaiting")
+        for (const x of xs) waiting.set(x.event, [...(waiting.get(x.event) ?? []), x.target]);
+    for (const [event, targets] of waiting) awaiting(event, targets);
+    return out;
+  }
+
+  /** The value write `o` gave `f`, as the switches replayed since have it. */
+  givenValue(o: WriteOp, f: FieldId): FieldValue | undefined {
+    const input = o.fields[f];
+    if (input === undefined) return undefined;
+    return this.switches
+      .filter((x) => x.op > o.op)
+      .reduce((v, x) => convertValue(v, x.conversions?.[f] ?? { kind: "identity" }), input.value);
   }
 
   /**
@@ -3039,6 +3116,7 @@ class Replay {
         }
       }
     }
+    for (const f of this.removedFields) delete fields[f];
     return {
       kind: this.schema.kind,
       exists,
@@ -3743,6 +3821,8 @@ export function evaluateLog(
     return r;
   };
   let prev = replay(new Set());
+  // The table as of the entry being read: the last switch before it.
+  let now = schema;
   let prevState = prev.result();
   const fieldIds = (r: Replay) => r.fieldIds;
 
@@ -3760,7 +3840,7 @@ export function evaluateLog(
       const r = replay(deletedNow());
       const state = r.result();
       const change = externalChange(e.op, prevState, state, fieldIds(r));
-      externalDeps(r, change, prevState, state, schema.required);
+      externalDeps(r, change, prevState, state, now.required);
       const lengths = new Map([...rec.history].map(([k, h]) => [k, h.length]));
       r.recordLatest(e.id);
       // What its list of positions would remove when carried out, and (09 §5.9 «Which items are restated»
@@ -3775,7 +3855,7 @@ export function evaluateLog(
       for (const [key, hist] of rec.history) if (hist.some((h) => h.by === e.id)) affected.add(key);
       // To a fixed point (09 §3.5 rule 1 with §5.9 rule 2): an item restated as it is because its
       // block is on the list is restated, so a block resting on it is on the list too.
-      let removes = removedBy(rec, prev, affected, e.id, schema.required);
+      let removes = removedBy(rec, prev, affected, e.id, now.required);
       for (let round = 0; ; round++) {
         if (round > rec.history.size + 1) throw new Error("removal list: no fixed point");
         const going = new Set(removes.blocks);
@@ -3805,7 +3885,7 @@ export function evaluateLog(
           }
         }
         if (!grew) break;
-        removes = removedBy(rec, prev, affected, e.id, schema.required);
+        removes = removedBy(rec, prev, affected, e.id, now.required);
       }
       rec.external.push({ ...change, id: e.id });
       noteRestatements(e.op, lengths, change.restated, e.id);
@@ -3864,7 +3944,7 @@ export function evaluateLog(
       const r = replay(deletedNow());
       const state = r.result();
       const change = externalChange(e.op, prevState, state, fieldIds(r));
-      externalDeps(r, change, prevState, state, schema.required);
+      externalDeps(r, change, prevState, state, now.required);
       rec.external.push(change);
       const lengths = new Map([...rec.history].map(([k, h]) => [k, h.length]));
       r.recordLatest("cancel", e.id);
@@ -4112,6 +4192,14 @@ export function evaluateLog(
       ops.pop();
       steps.push({ entry: e, refused: true, rejected: rejected.reason, state: prevState });
       continue;
+    }
+    if (e.kind === "switch") {
+      // As the log has it: what this switch closed stays closed in every later replay.
+      for (const x of prev.openOn(e.closes ?? [])) {
+        if (x.awaiting) rec.switchClosedAwaiting.add(x.event);
+        else rec.switchClosed.add(etKey(x.event, x.target));
+      }
+      now = e.schema;
     }
     r.recordOp(e);
     if (restorable !== undefined && restorable.size > 0) rec.takeRestorable.set(e.op, restorable);

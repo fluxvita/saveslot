@@ -1,0 +1,212 @@
+// A schema switch inside a log with deletions (03-deletion «Replay rules», "Across a schema switch"):
+// one case for each rule. Fictional data.
+
+import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import { describe, expect, it } from "vitest";
+import { evaluateLog } from "./evaluate.ts";
+import type { Evaluation, LogEntry, SwitchOp, TableSchema, WriteOp } from "./model.ts";
+import { type Conversion, switchEvaluation } from "./switch.ts";
+
+const EVENT: TableSchema = { kind: "event", required: ["f1"] };
+const STATE: TableSchema = { kind: "state", required: ["f1"] };
+const kg = (value: string) => ({ value, unit: "kg" }) as FieldValue;
+const g = (value: string) => ({ value, unit: "g" }) as FieldValue;
+const KG_TO_G: Conversion = {
+  kind: "number",
+  from: { unit: "kg", factor: "1000", scale: 6, rounding: "half_up" },
+  to: { unit: "g", factor: "1", scale: 6, rounding: "half_up" },
+};
+const ONE_PLACE: Conversion = {
+  kind: "number",
+  from: { scale: 2, rounding: "half_up" },
+  to: { scale: 1, rounding: "half_up" },
+};
+
+function put(
+  op: number,
+  fields: Record<string, FieldValue>,
+  o: Partial<WriteOp> & { from?: string } = {},
+): WriteOp {
+  const { from, ...rest } = o;
+  return {
+    kind: "write",
+    op,
+    event: op,
+    ...(from !== undefined
+      ? {
+          valid: {
+            from: { mode: "given", value: `2026-${from}` as BizPoint },
+            to: { mode: "next_change" },
+          },
+        }
+      : {}),
+    fields: Object.fromEntries(
+      Object.entries(fields).map(([k, value]) => [
+        k,
+        { value, sources: [`S${op}`], explicit: true },
+      ]),
+    ),
+    ...rest,
+  } as WriteOp;
+}
+const change = (
+  op: number,
+  schema: TableSchema,
+  conversions: SwitchOp["conversions"],
+  closes: readonly string[] = [],
+): SwitchOp => ({
+  kind: "switch",
+  op,
+  event: op,
+  schema,
+  ...(conversions !== undefined ? { conversions } : {}),
+  closes: closes as FieldId[],
+});
+const del = (op: number, ...sources: string[]): LogEntry => ({
+  kind: "deletion",
+  op,
+  id: `d${op}`,
+  sources,
+});
+const cancel = (op: number, of: number): LogEntry => ({ kind: "cancel", op, id: `d${of}` });
+const shown = (ev: Evaluation) =>
+  ev.exists
+    ? Object.fromEntries(
+        Object.entries(ev.fields).map(([f, segs]) => [
+          f,
+          (segs ?? []).map((s) => [s.valid.map((x) => x.from?.slice(5) ?? "").join(), s.value]),
+        ]),
+      )
+    : "none";
+const status = (ev: Evaluation) =>
+  ev.items.map((x) => `${x.event}/${x.target} ${x.status}${x.closed ? " closed" : ""}`);
+
+describe("a deletion by source across a schema switch", () => {
+  for (const [kind, schema, from] of [
+    ["event", EVENT, [undefined, undefined, undefined]],
+    ["state", STATE, ["10-01", "10-01", "10-01"]],
+  ] as const) {
+    const at = (i: number) => (from[i] === undefined ? {} : { from: from[i] });
+
+    it(`${kind}: the earlier value shows converted, and a cancellation puts the later one back`, () => {
+      const log: LogEntry[] = [
+        put(1, { f1: kg("6") }, at(0)),
+        put(2, { f1: kg("5") }, at(1)),
+        change(3, schema, { f1: KG_TO_G }),
+        del(4, "S2"),
+        cancel(5, 4),
+      ];
+      const { steps } = evaluateLog(schema, log);
+      const f1 = (i: number) => steps[i]?.state.fields["f1" as FieldId]?.[0]?.value;
+      expect([f1(2), f1(3), f1(4)]).toEqual([g("5000"), g("6000"), g("5000")]);
+    });
+
+    it(`${kind}: judged on the values as written, not on those equal once converted`, () => {
+      const log: LogEntry[] = [
+        put(1, { f1: "1.24" }, at(0)),
+        put(2, { f1: "1.21" }, at(1)),
+        put(3, { f1: "1.21" }, at(2)),
+        change(4, schema, { f1: ONE_PLACE }),
+      ];
+      expect(status(evaluateLog(schema, log).final)).toContain("3/f1 corroborated");
+      const after = evaluateLog(schema, [...log, del(5, "S2")]).final;
+      expect(status(after).filter((x) => x.startsWith("3/"))).toEqual(["3/f1 applied"]);
+      // As had S2 never been written.
+      const never = evaluateLog(
+        schema,
+        log.filter((x) => x.op !== 2),
+      ).final;
+      expect(status(after)).toEqual(status(never));
+      expect(shown(after)).toEqual(shown(never));
+    });
+
+    it(`${kind}: what is written after the switch is judged on the converted values`, () => {
+      const log: LogEntry[] = [
+        put(1, { f1: kg("6") }, at(0)),
+        put(2, { f1: kg("5") }, at(1)),
+        change(3, schema, { f1: KG_TO_G }),
+        put(4, { f1: g("6000") }, at(2)),
+        del(5, "S2"),
+      ];
+      expect(status(evaluateLog(schema, log).final)).toContain("4/f1 corroborated");
+    });
+
+    it(`${kind}: a removed field has no value, and its items still count for existence`, () => {
+      const none: TableSchema = { ...schema, required: [] };
+      const log: LogEntry[] = [
+        put(1, { f1: "a", f2: "x" }, at(0)),
+        put(2, { f2: "y" }, at(1)),
+        change(3, none, { f2: { kind: "drop" } }, ["f2"]),
+      ];
+      const one = evaluateLog(none, [...log, del(4, "S1")]).final;
+      expect(one.exists).toBe(true);
+      expect(Object.keys(one.fields)).toEqual(["f1"]);
+      expect(evaluateLog(none, [...log, del(4, "S1", "S2")]).final.exists).toBe(false);
+    });
+
+    it(`${kind}: a candidate the switch closed stays closed; one on a unit stays open, converted`, () => {
+      const log = (closes: string[]): LogEntry[] => [
+        put(1, { f1: kg("6") }, at(0)),
+        put(2, { f1: kg("5") }, at(1)),
+        put(3, { f1: kg("4") }, { ...at(2), seen: 1 }),
+        change(4, schema, { f1: KG_TO_G }, closes),
+        del(5, "S2"),
+      ];
+      const closed = evaluateLog(schema, log(["f1"])).final;
+      expect(status(closed)).toContain("3/f1 candidate closed");
+      expect(closed.fields["f1" as FieldId]?.[0]?.value).toEqual(g("6000"));
+      const open = evaluateLog(schema, log([])).final;
+      expect(status(open)).toContain("3/f1 applied");
+      expect(open.fields["f1" as FieldId]?.[0]?.value).toEqual(g("4000"));
+    });
+
+    it(`${kind}: a candidate from before the switch is taken with its converted value`, () => {
+      const log: LogEntry[] = [
+        put(1, { f1: kg("6") }, at(0)),
+        put(2, { f1: kg("5") }, at(1)),
+        put(3, { f1: kg("4") }, { ...at(2), seen: 1 }),
+        change(4, schema, { f1: KG_TO_G }),
+        {
+          kind: "resolve",
+          op: 6,
+          event: 6,
+          decision: "take_candidate",
+          candidates: [3],
+          unit: "f1" as FieldId,
+          take: 3,
+        },
+      ];
+      const value = (x: LogEntry[]) =>
+        evaluateLog(schema, x).final.fields["f1" as FieldId]?.[0]?.value;
+      expect(value(log)).toEqual(g("4000"));
+      expect(value([...log, del(7, "S1")])).toEqual(g("4000"));
+    });
+
+    it(`${kind}: an undo from before the switch, through two switches`, () => {
+      const log: LogEntry[] = [
+        put(1, { f1: kg("6") }, at(0)),
+        put(2, { f1: kg("5") }, at(1)),
+        { kind: "undo", op: 3, event: 3, target: 2 } as LogEntry,
+        change(4, schema, { f1: KG_TO_G }),
+        change(5, schema, {
+          f1: { kind: "number", from: KG_TO_G.to, to: KG_TO_G.from } as Conversion,
+        }),
+      ];
+      const value = (x: LogEntry[]) =>
+        evaluateLog(schema, x).final.fields["f1" as FieldId]?.[0]?.value;
+      expect(value(log)).toEqual(kg("6"));
+      expect(value([...log, del(6, "S2")])).toEqual(kg("6"));
+    });
+  }
+
+  it("without a deletion, the log gives what the switch gives on its own", () => {
+    const before: LogEntry[] = [
+      put(1, { f1: "1.24", f2: "a" }, { from: "10-01" }),
+      put(2, { f1: "1.21" }, { from: "11-01" }),
+      put(3, { f2: "b" }, { from: "10-15" }),
+    ];
+    const s = change(4, STATE, { f1: ONE_PLACE, f2: { kind: "drop" } }, ["f1", "f2"]);
+    const alone = switchEvaluation(evaluateLog(STATE, before).final, s).evaluation;
+    expect(shown(evaluateLog(STATE, [...before, s]).final)).toEqual(shown(alone));
+  });
+});

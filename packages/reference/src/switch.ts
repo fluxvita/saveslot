@@ -161,7 +161,7 @@ function convertContent(content: ItemContent, c: Conversion): ItemContent {
  */
 export function switchItem<
   T extends { readonly target: FieldId | "existence"; readonly content: ItemContent },
->(item: T, spec: SwitchSpec): T | undefined {
+>(item: T, spec: Pick<SwitchSpec, "conversions">): T | undefined {
   if (item.target === "existence") return item;
   const c = spec.conversions?.[item.target] ?? { kind: "identity" };
   if (c.kind === "drop") return undefined;
