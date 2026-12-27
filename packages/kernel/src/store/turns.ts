@@ -8,8 +8,10 @@ let othersAtWork: (() => number) | undefined;
 
 /**
  * The host's word on how many others the process is at work for besides whoever is computing: the
- * requests it has not answered, those only waiting for something to happen left out. Until the
- * function returned is called.
+ * requests it has not answered, those only waiting for something to happen left out. Those of the
+ * computing one's own tenant count too, though they wait for it to end: with one of them queued,
+ * every turn lasts its longest and the computation takes about twice as long. Until the function
+ * returned is called.
  */
 export function countOthersAtWork(count: () => number): () => void {
   othersAtWork = count;
