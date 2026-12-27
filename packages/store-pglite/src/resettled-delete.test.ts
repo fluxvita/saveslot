@@ -1,0 +1,268 @@
+// A deletion by source after a `values.resettled` (09-event-format §5.14): the block the event
+// gave an item by is listed, hidden while the deletion is pending, and cleared with it, like the
+// `restated/<k>` of a deletion event. On each of the three kinds of table. Fictional data.
+//
+// The log: 5 ("one"), corrected to 7 ("mid"), corrected to 9 ("two"), and the last undone. The
+// deletion of "one" and "two" is confirmed, then that of "mid", and the first is cancelled: the
+// cancellation gives the write-back the value of "one" itself. The event gives it again; from then
+// on the value's only copy in effect is the event's.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  appendOperation,
+  applyEvents,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  eventsOf,
+  executeDeletion,
+  previewDeletion,
+  query,
+  reconcileLog,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+vi.setConfig({ testTimeout: 180_000 });
+const TENANT = `tn_${"6".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const KINDS = ["none", "event", "state"] as const;
+const TIME = {
+  none: { type: "none" },
+  event: { type: "event", field: "on" },
+  state: { type: "state", granularity: "date" },
+};
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: Any;
+let minute = 0;
+let handles = 0;
+const nextNow = () =>
+  new Date(Date.parse("2026-11-10T08:00:00.000Z") + ++minute * 60_000).toISOString();
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: nextNow(),
+    confirmation: null,
+  }) as never;
+const sql = async (q: string, params: unknown[] = []): Promise<Any[]> =>
+  (await s.store.read((tx) => tx.query(q, params as never))).rows as Any[];
+const w = (text: string, op: Any): Promise<Any> =>
+  write(s.store, ctx(), { sv: 1, evidence: [{ kind: "user_message", text }], ops: [op] } as never);
+
+/** Confirms the deletion of the sources whose words are `texts`; its ID. */
+async function remove(...texts: string[]): Promise<string> {
+  const sources: string[] = [];
+  for (const text of texts)
+    for (const x of await sql(
+      `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%"${text}"%`],
+    ))
+      sources.push(x.id);
+  expect(sources).toHaveLength(texts.length);
+  const { binding } = await previewDeletion(s.store, { sources } as never);
+  const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+    binding,
+    handle: `dc_${++handles}`,
+  } as never);
+  return d.deletion.id;
+}
+const cancel = (id: string) =>
+  cancelDeletion(s.store, anchor, ctx(), {
+    id,
+    request: { content: JSON.stringify({ id, decision: "cancel" }) },
+  } as never);
+const carryOut = (id: string) => {
+  minute += 400 * 24 * 60;
+  return executeDeletion(s.store, anchor, { tenant: TENANT, id, now: nextNow() } as never);
+};
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-resettled-delete-");
+  scratch = await openReusable("saveslot-resettled-delete-scratch-");
+}, 180_000);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, 180_000);
+beforeEach(async () => {
+  await s.reset();
+  await scratch.reset();
+  minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-delete-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: KINDS.map((kind) => ({
+        name: kind,
+        kind: "base",
+        description: kind,
+        time: TIME[kind],
+        fields: [
+          { name: "title", type: "text", required: true, description: "title" },
+          ...(kind === "event"
+            ? [{ name: "on", type: "date", required: true, description: "day" }]
+            : []),
+          { name: "word", type: "text", description: "a word" },
+        ],
+      })),
+    },
+  } as never);
+  return () => rmSync(dir, { recursive: true, force: true });
+}, 180_000);
+
+/**
+ * The log of this file's head on a table of `kind`, and the event, giving the write-back `value`:
+ * the operation of the event, the deletion of "mid" still pending, and what reads the row's word.
+ */
+async function settledAgain(
+  kind: (typeof KINDS)[number],
+  value = "quince",
+): Promise<{ op: number; mid: string; word: () => Promise<string | null> }> {
+  const from = kind === "state" ? { valid_from: "2026-01-04" } : {};
+  const first = await w("kept", {
+    table: kind,
+    intent: "insert",
+    ...from,
+    set: { title: "a", ...(kind === "event" ? { on: "2026-01-04" } : {}) },
+  });
+  const target = first.ops[0].target;
+  let ver = first.ops[0].ver;
+  const correct = async (text: string, word: string) => {
+    const r = await w(text, {
+      table: kind,
+      intent: "correct",
+      ...target,
+      ver,
+      ...from,
+      set: { word },
+    });
+    ver = r.ops[0].ver;
+    return r;
+  };
+  await correct("one", "quince");
+  await correct("mid", "medlar");
+  const two = await correct("two", "sorrel");
+  await w("three", { table: kind, ...target, ver, revert: { undo: two.seq } });
+
+  const both = await remove("two", "three");
+  const mid = await remove("mid");
+  await cancel(both);
+  const word = async () =>
+    ((await query(s.store, ctx(), { table: kind, ...target } as never)) as Any).rows[0]?.values
+      .word ?? null;
+  expect(await word()).toBe("quince");
+
+  // The event gives the write-back again, as the cancellation gave it.
+  const id = target.row ?? target.entity;
+  const table = (await sql("SELECT DISTINCT table_id FROM row_origins WHERE row_id = $1", [id]))[0]
+    .table_id;
+  const given = await sql(
+    `SELECT DISTINCT b.field_id, c.body FROM base_sources b
+     JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path WHERE b.row_id = $1`,
+    [id],
+  );
+  const blocks = given.map((x) => JSON.parse(x.body)).filter((b) => "value" in b);
+  expect(blocks.map((b) => b.value)).toEqual(["quince"]);
+  const op = await s.store.write(async (tx) => {
+    const now = nextNow();
+    const o = await appendOperation(tx, {
+      actor: USER as never,
+      now: now as never,
+      events: [
+        {
+          type: "values.resettled",
+          v: 5,
+          slot: (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as never,
+          blocks: {
+            ctx: { now, today: "2026-11-10", ruleset_version: 1, policy_version: 1 },
+            target: {},
+            "rows/0": {
+              table,
+              [kind === "state" ? "entity" : "row"]: id,
+              fields: [blocks[0].field],
+            },
+            "restated/0": { ...blocks[0], value },
+          },
+        } as never,
+      ],
+    });
+    await applyEvents(tx, eventsOf(o));
+    return o.op;
+  });
+  expect(await word()).toBe(value);
+  return { op, mid, word };
+}
+
+it.each(KINDS)("on a table of kind %s: listed, hidden, given back, and cleared", async (kind) => {
+  const { op, mid, word } = await settledAgain(kind);
+  const holds = () =>
+    sql("SELECT seq, path FROM log_content WHERE body LIKE '%quince%' ORDER BY seq, path");
+  expect((await holds()).map((x) => `${Number(x.seq)} ${x.path}`)).toContain(`${op} restated/0`);
+
+  // Deleted: hidden at once, and back when that is cancelled.
+  const again = await remove("one");
+  expect(await word()).toBeNull();
+  await cancel(again);
+  expect(await word()).toBe("quince");
+
+  // Deleted and carried out: no copy is left, in the log or in a table.
+  const last = await remove("one");
+  await carryOut(mid);
+  await carryOut(last);
+  // But for a known defect that has nothing to do with the event: on an event or timeless table, a
+  // cancellation's own `results/<k>/fields/*` names the write-back as its source and not what that
+  // took its value from, and is left. State tables, whose results have `deps`, are held in full.
+  const left = (await holds()).filter(
+    (x) => kind === "state" || !/^results\/\d+\/fields\//.test(x.path),
+  );
+  expect(left).toEqual([]);
+  for (const { table_name } of await sql(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = current_schema() AND table_name <> 'log_content'`,
+  ))
+    expect(
+      await sql(`SELECT 1 FROM "${table_name}" x WHERE x::text LIKE '%quince%' LIMIT 1`),
+      table_name,
+    ).toEqual([]);
+  expect(await word()).toBeNull();
+  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+  expect(r.mismatches).toEqual([]);
+  expect(r.mismatches_total).toBe(0);
+});
+
+it.each(KINDS)(
+  "on a table of kind %s: a later deletion on the row compares with what the event gave",
+  async (kind) => {
+    // Another value than the cancellation's, which `apply` does not judge, to tell the two apart.
+    await settledAgain(kind, "quince again");
+    await remove("kept");
+    // Its replay has the write-back take "quince": other than what was last given, so restated.
+    const restated = await sql(
+      `SELECT body FROM log_content WHERE path LIKE 'restated/%'
+         AND seq = (SELECT max(seq) FROM log_events WHERE type = 'deletion.confirmed')`,
+    );
+    expect(restated.map((x) => JSON.parse(x.body).value)).toContain("quince");
+  },
+);

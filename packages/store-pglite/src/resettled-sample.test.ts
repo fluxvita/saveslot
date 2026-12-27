@@ -207,7 +207,11 @@ const converted = (field: string, value: Any) =>
   field === "amount" ? { value: String(Number(value.value) * 1000), unit: "g" } : "2.3";
 
 /** Appends and applies the event for `rows`, with the items a cancellation gave a value itself. */
-async function resettle(rows: readonly Row[], restated: readonly Any[] = []): Promise<number> {
+async function resettle(
+  rows: readonly Row[],
+  restated: readonly Any[] = [],
+  fields?: readonly string[],
+): Promise<number> {
   return s.store.write(async (tx) => {
     const now = nextNow();
     const op = await appendOperation(tx, {
@@ -227,7 +231,7 @@ async function resettle(rows: readonly Row[], restated: readonly Any[] = []): Pr
                 {
                   table: r.table,
                   [r.kind === "state" ? "entity" : "row"]: r.id,
-                  fields: [r.fields["amount"], r.fields["rate"]],
+                  fields: fields ?? [r.fields["amount"], r.fields["rate"]],
                 },
               ]),
             ),
@@ -318,6 +322,58 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
       expect(q.rows[0].ver).toContain(String(op));
     }
     await replays();
+  });
+
+  it("stops on a row no write is on, and on a restatement that is not a copy of the one before it", async () => {
+    const wrong = rows.filter((r) => r.title !== "other");
+    const absent = `${wrong[0]?.kind === "state" ? "e" : "r"}_${"7".repeat(26)}`;
+    await expect(resettle([{ ...(wrong[0] as Row), id: absent }])).rejects.toThrow(
+      "rows/0: no write before this event is on",
+    );
+    const given = await givenValues(wrong);
+    if (given.length === 0) {
+      // An item no earlier event gave a value: its own write did.
+      const r = wrong.find((x) => x.title === "both") as Row;
+      const x = (
+        await sql(
+          `SELECT b.event_seq, b.field_id, b.k, b.status, b.valid_from::text AS valid_from FROM base_sources b
+           WHERE b.row_id = $1 AND b.field_id = $2 ORDER BY b.event_seq DESC LIMIT 1`,
+          [r.id, r.fields["amount"]],
+        )
+      )[0];
+      await expect(
+        resettle(
+          [r],
+          [
+            {
+              event: Number(x.event_seq),
+              field: x.field_id,
+              k: x.k,
+              status: x.status,
+              ...(r.kind === "state" ? { valid: { from: x.valid_from } } : {}),
+              value: { value: "5000", unit: "g" },
+              sources: [{ kind: "value", carried: { event: 5, field: x.field_id, k: 0 } }],
+              deps: [{ event: 5, field: x.field_id, k: 0 }],
+            },
+          ],
+        ),
+      ).rejects.toThrow("restated/0: no earlier event gave the item a value");
+      return;
+    }
+    for (const r of wrong.filter((x) => x.title === "undo")) {
+      const [b] = (await givenValues([r])) as [Any];
+      const other = { event: Number(b.event) - 1, field: b.field, k: 0 };
+      const listed = async (block: Any, only?: string) =>
+        resettle([r], [block], only === undefined ? undefined : [only]);
+      const not = r.fields[b.field === r.fields["amount"] ? "rate" : "amount"] as string;
+      await expect(listed(b, not)).rejects.toThrow("is not in the fields of rows/0");
+      await expect(listed({ ...b, deps: [...b.deps, other] })).rejects.toThrow(
+        "restated/0: not the deps of the block that gave the item",
+      );
+      await expect(
+        listed({ ...b, sources: [{ ...b.sources[0], carried: other }], deps: [other] }),
+      ).rejects.toThrow("restated/0: not the sources of the block that gave the item");
+    }
   });
 
   it("a later write goes by the values settled: the same is a noop, another field keeps them", async () => {

@@ -11,11 +11,12 @@
 // is not in the log, and a replay may never have had it, so comparing would leave a replay with
 // other cells than the store the log is of (K12).
 
-import type {
-  CompiledBaseTable,
-  CompiledSchema,
-  JsonValue,
-  Seq,
+import {
+  type CompiledBaseTable,
+  type CompiledSchema,
+  canonicalize,
+  type JsonValue,
+  type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import { canonical } from "../time/index.ts";
@@ -85,20 +86,34 @@ export async function readResettled(
     const fields = v["fields"] as readonly string[];
     for (const f of fields)
       if (!own.has(f)) throw inconsistent(seq, `rows/${n}: ${table.id} has no field ${f}`);
-    const origin = await tx.query<{ table_id: string }>(
-      "SELECT table_id FROM row_origins WHERE row_id = $1",
-      [rowId],
+    // By the log's metadata, which no deletion clears: `row_origins` may be without a row whose
+    // creation a deletion took, and a replay would then stop where the store did not.
+    const written = await tx.query(
+      `SELECT 1 FROM log_events
+       WHERE type = 'write.base' AND target_row = $1 AND target_table = $2 AND seq < $3 LIMIT 1`,
+      [rowId, table.id, seq],
     );
-    if (origin.rows[0] !== undefined && origin.rows[0].table_id !== table.id)
+    if (written.rows.length === 0)
       throw inconsistent(
         seq,
-        `rows/${n}: ${rowId} is a row of ${origin.rows[0].table_id}, not of ${table.id}`,
+        `rows/${n}: no write before this event is on ${rowId} of ${table.id}`,
       );
     const items = await rowItems(tx, table.id, rowId, constsOf(tx, slot), seq, restated);
+    const earlier = restated.size === 0 ? undefined : await givenEarlier(tx, rowId);
     const given = items.flatMap((item) => {
-      const r = restated.get(`${item.event}/${item.target}/${item.k}`);
+      const key = `${item.event}/${item.target}/${item.k}`;
+      const r = restated.get(key);
       if (r === undefined) return [];
       placed.add(r.path);
+      // The row would take the value and the field's open cell keep the one it has.
+      if (!fields.includes(item.target))
+        throw inconsistent(seq, `${r.path}: ${item.target} is not in the fields of rows/${n}`);
+      const was = earlier?.get(key);
+      if (was === undefined || !("value" in was))
+        throw inconsistent(seq, `${r.path}: no earlier event gave the item a value`);
+      for (const part of ["sources", "deps"])
+        if (canonicalize(was[part] ?? null) !== canonicalize(r.block[part] ?? null))
+          throw inconsistent(seq, `${r.path}: not the ${part} of the block that gave the item`);
       const iv = (r.block["valid"] ?? {}) as { from?: string; to?: string };
       const valid = storedValid(iv.from ?? null, iv.to ?? null);
       if (
@@ -127,6 +142,17 @@ export async function readResettled(
     if (!placed.has(r.path))
       throw inconsistent(seq, `${r.path}: not an item in effect of a row the event lists`);
   return rows;
+}
+
+/** The blocks earlier events gave the row's items by (`given_seq`, `given_path`), by item. */
+async function givenEarlier(tx: ReadTx, rowId: string): Promise<Map<string, Obj>> {
+  const r = await tx.query<{ item: string; body: string }>(
+    `SELECT b.event_seq || '/' || b.field_id || '/' || b.k AS item, g.body
+     FROM base_sources b JOIN log_content g ON g.seq = b.given_seq AND g.path = b.given_path
+     WHERE b.row_id = $1 AND b.n = 0 AND g.body IS NOT NULL`,
+    [rowId],
+  );
+  return new Map(r.rows.map((x) => [x.item, JSON.parse(x.body) as Obj]));
 }
 
 /** The changes of a `values.resettled`. Pure. */
