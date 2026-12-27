@@ -14,6 +14,8 @@ import {
   createTenant,
   history,
   previewDeletion,
+  query,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -296,6 +298,70 @@ describe("timeline: an item a deletion removed is `removed`, with `removed: true
         actor: USER,
         now: ctx().now,
       });
+      expect(await star()).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "a stretch brought back, which a deletion turns into a revoke: said as it is now; cancelled, as before",
+    async () => {
+      const a = await w("budget is 100 from november", [
+        { intent: "insert", table: "budget", valid_from: "2026-11-01", set: { amount: "100" } },
+      ]);
+      const entity = a.ops[0].target.entity as string;
+      const target = { table: "budget", entity };
+      const gap = { valid_from: "2026-11-03", valid_to: "2026-11-05" };
+      await w("none on the 3rd and 4th", [{ intent: "revoke", ...target, ...gap }]);
+      // It fills the hole: without it, the undo below has nothing to bring back there.
+      const filled = await w("DELETED-WORDS: 500 in the first week", [
+        {
+          intent: "update",
+          ...target,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-07",
+          set: { amount: "500" },
+        },
+      ]);
+      // Over a stretch revoked: it waits to be confirmed.
+      const [item] = filled.pending;
+      await resolve(s.store, ctx(), {
+        id: item.id,
+        decision: "confirm",
+        item_ver: item.item_ver,
+      });
+      const again = await w("none on the 3rd and 4th after all", [
+        { intent: "revoke", ...target, ...gap },
+      ]);
+      const undo = await w("they had one", [{ ...target, revert: { undo: again.seq } }]);
+      const star = async () =>
+        parts(await timeline("budget", { entity })).filter(
+          (x) => x.seq === undo.seq && x.field === "*",
+        );
+      /** What a read of a day of the stretch gives now. */
+      const amounts = async () => {
+        const r = (await query(s.store, ctx(), { table: "budget", valid_at: "2026-11-03" })) as Any;
+        return r.rows.map((x: Any) => x.values.amount);
+      };
+      const before = await star();
+      expect(before).toMatchObject([{ part: { result: "applied", exists: true } }]);
+      expect(await amounts()).toEqual(["500"]);
+
+      const del = await deleteSource("DELETED-WORDS");
+      expect(await amounts()).toEqual([]);
+      expect(await star()).toMatchObject([{ part: { result: "applied", exists: false } }]);
+
+      const compiled = await compiledOf("budget");
+      await cancelDeletion(s.store, {
+        slot: compiled.slot,
+        table: compiled.table,
+        row: entity,
+        sources: [(await sourceOf("DELETED-WORDS")).seq],
+        id: del.deletion.id,
+        actor: USER,
+        now: ctx().now,
+      });
+      expect(await amounts()).toEqual(["500"]);
       expect(await star()).toEqual(before);
     },
     T,

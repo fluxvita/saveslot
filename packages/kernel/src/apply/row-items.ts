@@ -13,6 +13,7 @@
 // converts to the version it settles for.
 
 import type { CompiledSchema, FieldValue, JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
+import { lastExistenceRestated } from "../store/existence-restated.ts";
 import type { ReadTx } from "../store/ports.ts";
 import type { SettleItem } from "./settle.ts";
 import { storedValid } from "./write-base.ts";
@@ -139,48 +140,6 @@ export async function rowItems(
     });
   }
   return items;
-}
-
-/**
- * The latest restatement of each existence item of events `events` (`<event>/<k>`) of slot `slot`,
- * of the deletion confirmations not cancelled and the cancellations before `before` (all, when
- * absent). A restatement of existence gives no content block (`given_seq` stays null), so the source
- * table does not say where it is.
- *
- * Read by the row's slot, as apply.ts reads a deletion's own restatements: the index
- * `log_events_slot (slot, seq)` does not hold the event type, so the read walks the slot's events
- * before `before` (all of them, when absent) and keeps its deletion confirmations and cancellations,
- * whose `restated/*` blocks it then reads and parses. Its cost grows with the slot's events and its
- * deletions' restatements, not with the other slots'. A deletion restates only items of its own
- * slot's events, so no other is missed.
- */
-async function lastExistenceRestated(
-  tx: ReadTx,
-  slot: string | null,
-  events: readonly number[],
-  before: Seq | undefined,
-): Promise<Map<string, Obj>> {
-  const out = new Map<string, Obj>();
-  if (events.length === 0 || slot === null) return out;
-  const r = await tx.query<{ body: string }>(
-    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
-       AND c.path LIKE 'restated/%' AND c.body IS NOT NULL
-       AND (c.body::jsonb ->> 'event')::bigint = ANY($2)
-       ${before === undefined ? "" : "AND e.seq < $3"}
-       AND NOT (e.type = 'deletion.confirmed'
-         AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
-     ORDER BY e.seq, c.path`,
-    (before === undefined
-      ? [slot, [...new Set(events)]]
-      : [slot, [...new Set(events)], before]) as never,
-  );
-  for (const x of r.rows) {
-    const b = JSON.parse(x.body) as Obj;
-    if (!("existence" in b)) continue;
-    out.set(`${b["event"] as number}/${b["existence"] as number}`, b);
-  }
-  return out;
 }
 
 /**

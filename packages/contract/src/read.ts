@@ -644,7 +644,8 @@ export interface TimelineField {
   uncovered?: true;
   /**
    * On an item of `"*"` only: `false`, the item revokes the record (on a state table, over its
-   * interval); `true`, it brings the record back. What the item does, in effect or not: see `result`.
+   * interval); `true`, it brings the record back. As the item is now, like
+   * `result`: a deletion can turn one into the other. In effect or not: see `result`.
    */
   exists?: boolean;
   before?: Value;
