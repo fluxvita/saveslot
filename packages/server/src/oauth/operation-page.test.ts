@@ -353,6 +353,49 @@ describe("an export", () => {
     expect((await get(page)).text).toContain("The download was started from here before");
   });
 
+  it("pressed twice: one file, and the other answer says that the download was started", async () => {
+    const { id, page } = await ask("", true);
+    who = external("e5", soon(2500));
+    const shown = (await get(page)).text;
+    // The first is held before its first line, claimed and not begun.
+    let go!: () => void;
+    const gate = new Promise<void>((r) => {
+      go = r;
+    });
+    let reached!: () => void;
+    const there = new Promise<void>((r) => {
+      reached = r;
+    });
+    reads(async (nth) => {
+      if (nth > 1) return;
+      reached();
+      await gate;
+    });
+    const first = press(shown, "do");
+    await there;
+    expect(await statusOf(id)).toBe("executing");
+    const second = await press(shown, "do");
+    go();
+    expect([second.status, second.text.includes("The download was started from here")]).toEqual([
+      410,
+      true,
+    ]);
+    expect((await first).status).toBe(200);
+  });
+
+  it("sent twice at once: the same, whichever is first", async () => {
+    for (let i = 0; i < 5; i++) {
+      const { page } = await ask("", true);
+      who = external(`f${i}`, soon(2700 + i * 200));
+      const shown = (await get(page)).text;
+      const both = await Promise.all([press(shown, "do"), press(shown, "do")]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 410]);
+      expect(both.find((r) => r.status === 410)?.text).toContain(
+        "The download was started from here",
+      );
+    }
+  });
+
   it("waits 5 minutes for a browser that takes nothing: it may be asking where to save the file", async () => {
     const { page } = await ask("", true);
     who = external("e4", soon(2300));

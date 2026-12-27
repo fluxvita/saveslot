@@ -65,6 +65,13 @@ const fileHeaders = (now: string) => ({
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 const utc = (at: string) => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
 
+/**
+ * Whether what is said of an operation is that its download began, not that the file is there. From
+ * its claim on: a button pressed twice asks again before the first answer has begun.
+ */
+const beganDownload = (p: Pick<PendingOperation, "kind" | "status"> | undefined) =>
+  p?.kind === "export" && (p.status === "executing" || p.status === "executed");
+
 /** For a link already used: that a download began from it. Undefined: nothing of its own to say. */
 export async function usedForDownload(
   pending: ControlPendingOperations,
@@ -74,9 +81,7 @@ export async function usedForDownload(
 ): Promise<string | undefined> {
   if (entry.kind !== "operation" || entry.usedAt === undefined) return undefined;
   const p = await pending.get(user, entry.object);
-  return p?.kind === "export" && p.status === "executed"
-    ? operationTexts(lang).downloadBegan
-    : undefined;
+  return beganDownload(p) ? operationTexts(lang).downloadBegan : undefined;
 }
 
 export interface OperationPage {
@@ -114,10 +119,9 @@ export async function operationPage(o: OperationPage): Promise<number> {
       : `<p><a href="${escapeHtml(from)}">${escapeHtml(w.back[p.asker.from])}</a></p>`;
   const tell = (status: number, message: string) =>
     send(res, status, page(t, `<p role="alert">${escapeHtml(message)}</p>${backTo}`, heading));
-  // An export is `executed` once its download began: said so, not that the file is there.
-  const closed = (s: PendingOperation["status"] | undefined) =>
-    tell(410, p.kind === "export" && s === "executed" ? w.downloadBegan : w.closed);
-  if (p.status !== "waiting") return closed(p.status);
+  const closed = (x: PendingOperation | undefined) =>
+    tell(410, beganDownload(x) ? w.downloadBegan : w.closed);
+  if (p.status !== "waiting") return closed(p);
 
   const newer = signedInSince(who, p.createdAt);
   const signIn = signInOf(who);
@@ -238,7 +242,11 @@ export async function operationPage(o: OperationPage): Promise<number> {
   }
 
   if (choice !== DO) return tell(400, t.form);
-  if (!(await usable())) return show(o.entry, 403, w.again);
+  if (!(await usable())) {
+    // The signing in may have been used by this very form, sent a moment before.
+    const at = await pending.get(who.user, p.id);
+    return at?.status === "waiting" ? show(o.entry, 403, w.again) : closed(at);
+  }
   let claimed: PendingOperation;
   try {
     claimed = await ctx.identity.inLogin(who.user, who.session, now, (tx) =>
@@ -259,7 +267,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
     if (e.why === "login_used") return show(o.entry, 403, w.again);
     if (e.why === "form") return show(o.entry, 400, t.formAgain);
     if (e.why === "link") return linkNotUsed();
-    return closed((await pending.get(who.user, p.id))?.status);
+    return closed(await pending.get(who.user, p.id));
   }
 
   const { userCaller, cursors, windows } = ctx;
