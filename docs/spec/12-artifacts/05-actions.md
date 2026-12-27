@@ -269,6 +269,7 @@ type WorklistAction = { name: string } & (   // unique in the block, written lik
 - **`edit`** writes only the fields the person changed, with the intent as in section 1: filling a field shown empty is an `update`, an existing value follows `on_change`.
 - **A field of `entity_key` cannot be changed**: that would change which one the row is.
 - **The text of a control is put together by the components from the view**, such as "Set status to done", not written by an Agent. Enum values have no display names and are shown as they are.
+- **The person sees every field written to an existing row**: `set` writes one field, and the control says which field and what it becomes; `edit` writes only what the person changed in the form. An action cannot be set up to write other fields along with a click, such as the date of completion: these values are recorded as given by the person, which one they did not see is not.
 - **When it is not enabled, or the person may not write, the list is shown all the same**, without the actions.
 
 **Checked on saving**, reported as `action_invalid` as in section 1; when one fails now, the block is `unavailable`:
