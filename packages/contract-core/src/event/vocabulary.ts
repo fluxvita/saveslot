@@ -242,6 +242,13 @@ export const VOCABULARY = {
   ],
   // §5.10
   "premise.changed": [{ path: "targets/<n>", kind: "meta", shape: "PremiseTarget" }],
+  // §5.14
+  "values.resettled": [
+    { path: "ctx", kind: "meta", shape: "SlotCtx", always: true },
+    { path: "target", kind: "meta", shape: "ResettledTarget", always: true },
+    { path: "rows/<n>", kind: "meta", shape: "ResettledRow" },
+    { path: "restated/<n>", kind: "data", shape: "Restated" },
+  ],
 } as const satisfies Record<EventType, readonly VocabularyEntry[]>;
 
 // =============================================================================================

@@ -176,6 +176,8 @@ export type DeletionExecutedHeader = SystemHead<
 > &
   InSlot;
 export type PremiseChangedHeader = Member<"premise.changed"> & InSlot;
+/** §5.14: a user has the values an older version left wrong put right; starts at `v` = 5. */
+export type ValuesResettledHeader = CallerHead<"values.resettled", UserId, 5> & InSlot;
 
 /** Header type per event type. */
 export interface EventHeaders {
@@ -209,6 +211,7 @@ export interface EventHeaders {
   "deletion.cancelled": DeletionCancelledHeader;
   "deletion.executed": DeletionExecutedHeader;
   "premise.changed": PremiseChangedHeader;
+  "values.resettled": ValuesResettledHeader;
 }
 
 /** Any event header. */
@@ -336,6 +339,7 @@ export const HEADER_RULES = {
     extra: [],
   },
   "premise.changed": { head: "member", actor: "any", slot: true, triggers: [], extra: [] },
+  "values.resettled": { head: "head", actor: "user", slot: true, triggers: [], extra: [] },
 } as const satisfies Record<
   keyof EventHeaders,
   {
@@ -388,6 +392,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "deletion.cancelled": [1, 2],
   "deletion.executed": [1, 2],
   "premise.changed": [1],
+  "values.resettled": [5],
 };
 
 /**
@@ -459,12 +464,13 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
   },
   // 5: what 0.7.0 reads: a write made on the page of an Artifact, its `origin` (§5.7) and its
   // sources of kind `page_action` (§5.6); and a deletion by source, or its cancellation, that takes
-  // that release's rules to replay (§5.9).
+  // that release's rules to replay (§5.9); and the values an older version left wrong, put right.
   {
     "source.recorded": [2],
     "write.head": [2],
     "deletion.confirmed": [3],
     "deletion.cancelled": [2],
+    "values.resettled": [5],
   },
 ];
 

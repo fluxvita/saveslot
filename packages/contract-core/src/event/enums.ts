@@ -42,6 +42,7 @@ export const EVENT_TYPES = [
   "deletion.cancelled",
   "deletion.executed",
   "premise.changed",
+  "values.resettled",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { type ParseResult, parseEvent } from "./parse.ts";
 
 const HASH = "a".repeat(64);
+const USER = `u_${"1".repeat(26)}`;
 const CONN = `ci_${"2".repeat(26)}`;
 const SLOT = `sl_${"4".repeat(16)}`;
 const ROW = `r_${"6".repeat(26)}`;
@@ -164,6 +165,26 @@ const SAMPLES: Record<string, Sample> = {
     blocks: {
       target: { deletion: ITEM, reason: "expiry" },
       positions: [{ seq: 27, path: "fields/f3/0" }],
+    },
+  },
+  // Values an older version left wrong, put right (§5.14): v = 5, by a user.
+  "values.resettled": {
+    header: { ...head("values.resettled", 80), v: 5, actor: USER },
+    blocks: {
+      ctx,
+      target: {},
+      "rows/0": { table: "t1", row: ROW, fields: ["f2"] },
+      "rows/1": { table: "t2", entity: ENTITY, fields: ["f2", "f3"] },
+      "restated/0": {
+        event: 32,
+        field: "f2",
+        k: 0,
+        status: "applied",
+        valid: { from: "2026-11-01" },
+        value: { value: "6000", unit: "g" },
+        sources: [{ kind: "value", carried: { event: 12, field: "f2", k: 0 } }],
+        deps: [{ event: 12, field: "f2", k: 0 }],
+      },
     },
   },
   // A whole slot's deletion (§5.9 «Deleting a whole slot»): v = 2, a position by `upto`, no list.
@@ -434,6 +455,16 @@ describe("parseEvent: a deletion event's blocks, value by value", () => {
     ],
     ["deletion.cancelled", "kept_superseded/0", { item: "x_1" }, "kept_superseded/0: item"],
     ["deletion.executed", "target", { reason: "expired" }, "target: reason"],
+    ["values.resettled", "target", { deletion: ITEM }, "target: unknown key deletion"],
+    ["values.resettled", "rows/0", { fields: [] }, "rows/0.fields: empty"],
+    ["values.resettled", "rows/0", { fields: ["f2", "f2"] }, "rows/0.fields: duplicate field"],
+    ["values.resettled", "restated/0", { event: 80 }, "restated/0: event not before this event"],
+    [
+      "values.resettled",
+      "restated/0",
+      { value: undefined, sources: undefined },
+      "restated/0: no value",
+    ],
   ];
   it.each(cases)("%s %s %j", (name, path, patch, issue) => {
     expect(issues(parse(patched(name, path, patch)))).toContain(issue);
@@ -485,6 +516,22 @@ describe("parseEvent: rules between the blocks of one deletion event", () => {
     );
     const r = withBlock(c, "results/0/fields/f2/3", c.blocks["results/0/fields/f2/0"]);
     expect(issues(parse(r))).toContain("results/0/f2: indices not from 0 without a gap");
+  });
+
+  it("values put right: a row once, an item once, no item without a row, by a user at v = 5 (§5.14)", () => {
+    const x = S("values.resettled");
+    expect(issues(parse(withBlock(x, "rows/2", x.blocks["rows/0"])))).toContain(
+      "rows/2: a row twice",
+    );
+    expect(issues(parse(withBlock(x, "restated/1", x.blocks["restated/0"])))).toContain(
+      "restated/1: an item twice",
+    );
+    const bare = without(without(x, "rows/0"), "rows/1");
+    expect(issues(parse(bare))).toContain("restated: no row");
+    // Only derived partitions to compute again: no row, no item.
+    expect(parse(without(bare, "restated/0")).ok).toBe(true);
+    expect(parse({ ...x, header: { ...x.header, actor: CONN } }).ok).toBe(false);
+    expect(parse({ ...x, header: { ...x.header, v: 1 } }).ok).toBe(false);
   });
 
   it("a result's blocks belong to a row with a target", () => {
