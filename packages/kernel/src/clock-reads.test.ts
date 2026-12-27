@@ -1,8 +1,11 @@
 // K7 (02-architecture §3): the kernel does not read the clock. "Now" comes in with the call and is
 // recorded in the event; replay uses only the times the events hold. This scans the kernel's
-// non-test source for a read of the clock. The two timing calls of the restricted SQL read
-// (`performance.now()` in read/sql.ts, a statement's run time against its limit, never recorded
-// and never in a result) are the allow-list; a new entry needs a reason in this file.
+// non-test source for a read of the clock. The allow-list has two files; a new entry needs a reason
+// in this file. Both time how long something ran, with `performance.now()`, never recorded and never
+// in a result:
+// - read/sql.ts, the restricted SQL read: a statement's run time against its limit;
+// - store/turns.ts, a long computation giving others their turn: how long it has gone on, and how
+//   long the turn lasts. The computation is told nothing of either (store/turns.test.ts).
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -45,6 +48,7 @@ const CLOCK_READS: readonly [string, RegExp][] = [
 /** The reads each file may have, by label: counted, so a third one is not let in with them. */
 const ALLOWED: Record<string, Record<string, number>> = {
   "read/sql.ts": { "performance.now": 2 },
+  "store/turns.ts": { "performance.now": 5 },
 };
 
 describe("K7: the kernel's non-test source does not read the clock", () => {

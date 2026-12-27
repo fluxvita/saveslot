@@ -53,6 +53,24 @@ it("gives none where it ends sooner", async () => {
   expect(await run(steps(10, TURN_MS / 11))).toEqual({ out: "done", turns: [] });
 });
 
+it("tells the computation nothing of the time or the turns", async () => {
+  const told: unknown[][] = [];
+  const watched = (ms: number): Iterator<undefined, string, undefined> => {
+    const s = steps(4, ms);
+    return {
+      next: (...args: unknown[]) => {
+        told.push(args);
+        return s.next();
+      },
+    };
+  };
+  const quick = await run(watched(0));
+  const slow = await run(watched(TURN_MS));
+  expect([quick.turns.length, slow.turns.length]).toEqual([0, 4]);
+  expect(slow.out).toBe(quick.out);
+  expect(told).toEqual(Array.from({ length: 10 }, () => []));
+});
+
 it("lets an error through", async () => {
   const broken = steps(3, TURN_MS, () => {
     throw new Error("refused");
