@@ -363,6 +363,7 @@ describe("a deletion's positions", () => {
         [0, "ops/0/valid"],
         [1, "ops/1/valid"],
       ]),
+      unsaid: new Set(),
     };
     const index: PositionIndex = {
       ...emptyIndex,
@@ -427,6 +428,41 @@ describe("a deletion's positions", () => {
       ]);
     });
 
+    it("an interval with neither end the caller's: listed by its sources if it has them, by all the evidence without a base write, else never", () => {
+      const listed = (valid: number[] | null, written: boolean, unsaid: boolean) =>
+        positionsOf({
+          sources: [22],
+          deleted: new Set(),
+          restated: [],
+          index: {
+            ...index,
+            bases: written
+              ? [
+                  base({
+                    event: 27,
+                    op: 21,
+                    opIndex: 0,
+                    targets: ["f2"],
+                    values: new Map([["f2", [22]]]),
+                    valid,
+                  }),
+                ]
+              : [],
+            heads: [{ ...head, unsaid: new Set(unsaid ? [0] : []) }],
+          },
+          self: SELF,
+        })
+          .map((p) => p.path)
+          .filter((p) => p === "ops/0/valid" || p === "ops/0/premise_valid/1");
+      // The row_time premise resting on the interval has its source, or its lack of one.
+      const both = ["ops/0/premise_valid/1", "ops/0/valid"];
+      expect(listed(null, true, true)).toEqual([]);
+      expect(listed([22], true, true)).toEqual(both);
+      expect(listed(null, false, true)).toEqual(both);
+      // An end given, and no interval sources recorded: never left uncleared.
+      expect(listed(null, true, false)).toEqual(both);
+    });
+
     it("another op's source: only that op's blocks, and the operation's identifiers", () => {
       expect(at([26], ["28/f2"])).toEqual([
         "21 ops/1/refs",
@@ -448,6 +484,7 @@ describe("a deletion's positions", () => {
           premiseRanges: new Map(),
           premiseDeps: new Set(),
           timeBlock: new Map(),
+          unsaid: new Set(),
         },
       ],
     };
@@ -467,6 +504,7 @@ describe("a deletion's positions", () => {
           premiseRanges: new Map(),
           premiseDeps: new Set(),
           timeBlock: new Map(),
+          unsaid: new Set(),
         },
       ],
     };
