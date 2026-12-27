@@ -266,6 +266,26 @@ export interface LogVerifyResult {
    * from 0.7.0; earlier services do not have it.
    */
   left_values?: { failed: true } | { left: LeftValue[]; untold: LeftValue[] };
+  /**
+   * Values that read as something other than what the log gives (decision record
+   * put-wrong-values-right.md), not problems of the log: at most 100, `wrong_total` counts all. One
+   * of `row`, `entity` and `partition`; none for a derived group never registered. `fields` is
+   * absent when a whole derived row is there too many or missing. `blocked`: not put right yet.
+   */
+  values?:
+    | { failed: true }
+    | {
+        wrong: Array<{
+          slot: string;
+          table: string;
+          row?: string;
+          entity?: string;
+          partition?: string;
+          fields?: string[];
+          blocked?: "pending_deletion" | "not_convertible";
+        }>;
+        wrong_total: number;
+      };
 }
 
 /** A block of `LogVerifyResult.left_values`, with what kind of copy it is. */

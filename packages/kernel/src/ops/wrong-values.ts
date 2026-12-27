@@ -1,0 +1,80 @@
+// The values that read as something other than what the log gives (04-contract §17 `log.verify`,
+// `values`; decision record put-wrong-values-right.md): base rows an old cancellation left in the
+// shape of before a switch (./wrong-rows.ts), and derived partitions an old import left
+// (./wrong-partitions.ts). Slots a whole-slot deletion froze are not looked at. Reads only.
+//
+// While a base row is wrong, the derived rows worked out from it agree with it and are not found:
+// putting the row right recomputes them.
+
+import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
+import type { WrongValueEntry } from "../log/verify.ts";
+import { type VisibleSlot, visibleSlots } from "../read/slots.ts";
+import type { ReadTx } from "../store/ports.ts";
+import { type WrongPartition, wrongPartitions } from "./wrong-partitions.ts";
+import { type WrongRow, wrongRows } from "./wrong-rows.ts";
+
+/** The most entries `log.verify` lists; `wrong_total` counts them all. */
+const LISTED_MAX = 100;
+
+export interface WrongInSlot {
+  readonly slot: VisibleSlot;
+  readonly rows: readonly WrongRow[];
+  readonly partitions: readonly WrongPartition[];
+}
+
+/** What is wrong, by slot; a slot with nothing wrong is left out. */
+export async function wrongValues(tx: ReadTx): Promise<WrongInSlot[]> {
+  const out: WrongInSlot[] = [];
+  for (const slot of await visibleSlots(tx, { kind: "all" })) {
+    const rows = await wrongRows(tx, slot.slot);
+    const partitions = await wrongPartitions(tx, slot.compiled);
+    if (rows.length > 0 || partitions.length > 0) out.push({ slot, rows, partitions });
+  }
+  return out;
+}
+
+const nameIn = (c: CompiledSchema, table: string) => {
+  const t = c.tables.find((x) => x.id === table);
+  if (t === undefined) throw new Error(`no table ${table} in the slot's current definition`);
+  return t;
+};
+
+/** `log.verify`'s `values`: names and IDs, never a value. */
+export function wrongEntries(found: readonly WrongInSlot[]): {
+  wrong: WrongValueEntry[];
+  wrong_total: number;
+} {
+  const all = found.flatMap(({ slot, rows, partitions }): WrongValueEntry[] => {
+    const named = (table: string, ids: readonly string[]) =>
+      nameIn(slot.compiled, table).fields.flatMap((f) => (ids.includes(f.id) ? [f.name] : []));
+    return [
+      ...rows.map((r): WrongValueEntry => {
+        const t = nameIn(slot.compiled, r.table);
+        const state = t.kind === "base" && t.time.type === "state";
+        return {
+          slot: slot.name,
+          table: t.name,
+          ...(state ? { entity: r.id } : { row: r.id }),
+          fields: named(r.table, r.fields),
+          ...(r.blocked !== undefined ? { blocked: r.blocked } : {}),
+        };
+      }),
+      ...partitions.map(
+        (p): WrongValueEntry => ({
+          slot: slot.name,
+          table: nameIn(slot.compiled, p.table).name,
+          ...(p.partition !== undefined ? { partition: p.partition } : {}),
+          ...(p.kind === "value"
+            ? {
+                fields: named(
+                  p.table,
+                  p.changes.map((c) => c.field),
+                ),
+              }
+            : {}),
+        }),
+      ),
+    ];
+  });
+  return { wrong: all.slice(0, LISTED_MAX), wrong_total: all.length };
+}

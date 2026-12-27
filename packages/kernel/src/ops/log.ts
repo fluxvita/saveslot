@@ -16,17 +16,20 @@ import type { ReadTx, TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 import { begin } from "./management.ts";
+import { wrongEntries, wrongValues } from "./wrong-values.ts";
 
 /** `log.verify` for a user session. */
 export async function logVerify(store: TenantStore, ctx: OpsContext): Promise<LogVerifyResult> {
   return store.read(async (tx) => {
     await begin(tx, ctx);
     const checked = await verifyLog(tx);
-    // What deletions carried out left behind: reported apart, not problems.
+    // Reported apart, not problems of the log: what deletions carried out left behind, and values
+    // that are not what the log gives.
     return {
       ...checked,
       left_in_entries: await orFailed(tx, entriesLeftBehind),
       left_values: await orFailed(tx, valuesLeftBehind),
+      values: await orFailed(tx, async (t) => wrongEntries(await wrongValues(t))),
     };
   });
 }

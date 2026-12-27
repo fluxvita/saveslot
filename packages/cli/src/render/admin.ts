@@ -165,6 +165,29 @@ export function logVerified(r: LogVerifyResult): Line[] {
     for (const c of untold)
       out.push(t`    cannot be told, the field was converted since: ${at(c)}`);
   }
+  // Values that are not what the log gives: not problems of the log (06 §4.8), by ID and name only.
+  const differing = obj(x["values"]);
+  if (differing["failed"] === true)
+    out.push(t`  values that differ from what the log gives: could not be worked out`);
+  const wrong = arr(differing["wrong"]).map(obj);
+  if (wrong.length > 0) {
+    const total = int(differing["wrong_total"]) ?? wrong.length;
+    out.push(t`  values that differ from what the log gives: ${num(total)}`);
+    for (const w of wrong) {
+      const id = w["row"] ?? w["entity"] ?? w["partition"];
+      const fields = arr(w["fields"]).map(String).join(", ");
+      const why =
+        w["blocked"] === "pending_deletion"
+          ? t`; a pending deletion touches it: check again once that is carried out or cancelled`
+          : w["blocked"] === "not_convertible"
+            ? t`; a value of it does not convert to the current definition`
+            : [];
+      out.push(
+        t`    ${untrusted(`${String(w["slot"] ?? "")}.${String(w["table"] ?? "")}`)}${id !== undefined ? t` ${untrusted(String(id))}` : []}: ${w["fields"] === undefined ? t`a derived row too many or missing` : untrusted(fields)}${why}`,
+      );
+    }
+    if (total > wrong.length) out.push(t`    and ${num(total - wrong.length)} more`);
+  }
   out.push(verifyFound(r) ? t`problems found` : t`no problems found`);
   return out;
 }

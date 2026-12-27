@@ -19,6 +19,7 @@ import {
   executeDeletion,
   history,
   importIntoStaging,
+  logVerify,
   pending,
   previewDeletion,
   query,
@@ -442,6 +443,21 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
         .sort(),
     ).toEqual([...held].sort());
     for (const x of first) if (x.blocked) expect([x.values, x.restate]).toEqual([[], []]);
+
+    // `log.verify` lists them by ID and name, never a value.
+    const { values } = (await logVerify(s.store, ctx())) as Any;
+    expect(values.wrong_total).toBe(9);
+    expect(values.wrong).toHaveLength(9);
+    for (const x of values.wrong) {
+      const r = rows.find((y) => y.id === (x.row ?? x.entity)) as Row;
+      expect(x).toEqual({
+        slot: "home",
+        table: r.kind,
+        ...targetOf(r),
+        fields: ["amount", "rate"],
+        ...(held.includes(`${r.kind} ${r.title}`) ? { blocked: "pending_deletion" } : {}),
+      });
+    }
 
     // Once they are carried out nothing is blocked.
     await end("carried out");

@@ -728,6 +728,39 @@ describe("verify (06 §4.8)", () => {
     ]);
     expect(verifyFound(both)).toBe(true);
   });
+  it("values that differ from what the log gives: by ID and name, not problems", () => {
+    const wrong: LogVerifyResult = {
+      ...VERIFY,
+      values: {
+        wrong: [
+          { slot: "home", table: "food", row: "r_1", fields: ["amount", "rate"] },
+          {
+            slot: "home",
+            table: "budget",
+            entity: "e_1",
+            fields: ["amount"],
+            blocked: "pending_deletion",
+          },
+          { slot: "home", table: "daily", partition: "p_1" },
+        ],
+        wrong_total: 5,
+      },
+    };
+    expect(render(logVerified(wrong), terminal).split("\n")).toEqual([
+      "120 events · chain intact",
+      "  content removed by deletions: 2",
+      "  values that differ from what the log gives: 5",
+      "    「home.food」 「r_1」: 「amount, rate」",
+      "    「home.budget」 「e_1」: 「amount」; a pending deletion touches it: check again once that is carried out or cancelled",
+      "    「home.daily」 「p_1」: a derived row too many or missing",
+      "    and 2 more",
+      "no problems found",
+    ]);
+    expect(verifyFound(wrong)).toBe(false);
+    expect(
+      render(logVerified({ ...VERIFY, values: { failed: true } }), terminal).split("\n"),
+    ).toContain("  values that differ from what the log gives: could not be worked out");
+  });
   it("entries deletions carried out before 0.5.0 left behind: listed by position, not problems", () => {
     const left: LogVerifyResult = {
       ...VERIFY,

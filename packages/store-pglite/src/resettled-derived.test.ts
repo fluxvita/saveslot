@@ -9,6 +9,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  logVerify,
   query,
   reconcileLog,
   schemaDraft,
@@ -260,6 +261,15 @@ it(
       ["2026-11-02", "extra", id("2026-11-02")],
       ["2026-11-03", "missing", id("2026-11-03")],
     ]);
+    const { values } = (await logVerify(s.store, ctx())) as Any;
+    expect(values.wrong_total).toBe(3);
+    expect(values.wrong).toEqual(
+      expect.arrayContaining([
+        { slot: "ledger", table: "daily", partition: id("2026-11-01"), fields: ["total"] },
+        { slot: "ledger", table: "daily", partition: id("2026-11-02") },
+        { slot: "ledger", table: "daily", partition: id("2026-11-03") },
+      ]),
+    );
     // Settled again, nothing is left to find.
     await settle(["2026-11-01", "2026-11-02", "2026-11-03"]);
     expect(await wrong()).toEqual([]);

@@ -40,6 +40,20 @@ import {
 import { targetIndex } from "./build.ts";
 import { decodeCanonical, sha256Hex } from "./encode.ts";
 
+/** A row or a derived partition with values that are not what the log gives: IDs and names only. */
+export interface WrongValueEntry {
+  readonly slot: string;
+  readonly table: string;
+  /** One of the three; none for a derived group that was never registered. */
+  readonly row?: string;
+  readonly entity?: string;
+  readonly partition?: string;
+  /** The fields that differ; absent when a whole derived row is there too many or missing. */
+  readonly fields?: readonly string[];
+  /** Not put right yet: a pending deletion touches the row, or an item of it does not convert. */
+  readonly blocked?: "pending_deletion" | "not_convertible";
+}
+
 export interface LogVerifyResult {
   readonly events: number;
   readonly chain: { readonly intact: true } | { readonly intact: false; readonly broken_at: Seq };
@@ -77,6 +91,13 @@ export interface LogVerifyResult {
   readonly left_values:
     | { readonly failed: true }
     | { readonly left: readonly LeftValue[]; readonly untold: readonly LeftValue[] };
+  /**
+   * Values that read as something other than what the log gives; not problems of the log. Worked out
+   * by `log.verify` (../ops/wrong-values.ts). `failed`: as for `left_in_entries`.
+   */
+  readonly values:
+    | { readonly failed: true }
+    | { readonly wrong: readonly WrongValueEntry[]; readonly wrong_total: number };
 }
 
 /** A copy of a deleted value: the block, and what kind of copy it is. */
@@ -86,8 +107,8 @@ export interface LeftValue {
   readonly copy: "carried" | "results" | "restated" | "entries";
 }
 
-/** What the pure verifier gives: the result without what was left behind, which needs the store. */
-export type LogCheckResult = Omit<LogVerifyResult, "left_in_entries" | "left_values">;
+/** What the pure verifier gives: the result without the parts that need the store. */
+export type LogCheckResult = Omit<LogVerifyResult, "left_in_entries" | "left_values" | "values">;
 
 /** One row of `log_events`, with the `target` block's stored text (null when absent or removed). */
 export interface StoredEventRow {
