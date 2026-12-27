@@ -452,7 +452,7 @@ export type ReceiptWarning =
   | ({ readonly code: "sv_fallback"; readonly sv: number } & FallbackOrigin)
   /** The entry's time was earlier than the log's end, which was recorded instead. */
   | { readonly code: "clock_behind_log"; readonly behind_seconds: number }
-  /** A row written to that a pending deletion affects: the deletion can no longer be cancelled. */
+  /** A pending deletion affects a row written to or named as a premise: it can no longer be cancelled. */
   | {
       readonly code: "pending_deletion_on_target";
       readonly op: number;

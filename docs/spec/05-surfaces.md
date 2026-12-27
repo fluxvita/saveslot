@@ -187,7 +187,7 @@ The text of `premise_changed` says only which premise, which field, and how it c
 | `renamed` | The old name and the new name |
 | `sql_rewritten` | Which line, the expression in the original text, and the form it was read as (with the computed moments and the time zone used); one line for each expression read as another form, not merged |
 | `overwrote_corroborated` | Which segment was overwritten, its value, and the ID of the source data that corroborated it |
-| `pending_deletion_on_target` | The row is affected by a deletion in its grace period: its item ID and when it is due are given, and that it can no longer be cancelled now that the row is written to. One line for each deletion, with the ops that wrote to a row it affects; different deletions are not merged |
+| `pending_deletion_on_target` | A row written to or named as a premise is affected by a deletion in its grace period: its item ID and when it is due are given, and that after this write it can no longer be cancelled. One line for each deletion, with the ops that wrote to a row it affects or named one as a premise; different deletions are not merged |
 | `clock_behind_log` | How far this machine's clock is behind the log's end; the time recorded is the log's end |
 | `evidence_unreferenced` | Which evidence segment is cited by no op: it is stored as source data, but no value comes from it |
 | `evidence_not_stored` | This request left no record, and which evidence segments it carried were not stored either |

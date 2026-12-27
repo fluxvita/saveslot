@@ -113,6 +113,42 @@ describe.each(KINDS)("on a table of time %s", (kind) => {
   );
 
   it(
+    "a write that names the affected row as a premise, on another row or a new one, is warned of: the deletion then cannot be cancelled",
+    async () => {
+      const table = `meals_${kind}`;
+      for (const create of [false, true]) {
+        const [r, other] = [await t.row(kind), await t.row(kind)];
+        const later = await t.send(table, place(r, "south"));
+        const id = await t.remove(later.words);
+        const seen: Any = await query(live.store, contextOf(now()), { table } as never);
+        const on = Object.values(r.on)[0];
+        const ver = seen.rows.find((x: Any) => (x.row ?? x.entity) === on).ver;
+        const premises = [{ table, ...r.on, ver }];
+        const op = create
+          ? {
+              table,
+              intent: "insert",
+              ...(kind === "state" ? { valid_from: "2026-10-01" } : {}),
+              set: {
+                name: "a new one",
+                amount: "5",
+                ...(kind === "event" ? { on: "2026-10-02" } : {}),
+              },
+              premises,
+            }
+          : { ...place(other, "west"), premises };
+        // Without the premise the write takes nothing away.
+        expect(await told(place(other, "east"))).toEqual([]);
+        expect(await told({ ...place(other, "up"), ver: undefined }, op)).toEqual([
+          { code: "pending_deletion_on_target", op: 1, item: id, expires_at: await dueOf(id) },
+        ]);
+        await expect(cancel(id)).rejects.toMatchObject({ detail: { kind: "premise" } });
+      }
+    },
+    T,
+  );
+
+  it(
     "each deletion on the row is given once; the mark names the one due last",
     async () => {
       const r = await t.row(kind);

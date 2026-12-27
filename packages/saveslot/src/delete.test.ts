@@ -241,7 +241,7 @@ describe("saveslot delete", () => {
     const said = `${w.out}${w.err}`.split("\n").filter((l) => l.includes(deletion.id));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain(
-      `op 1: the row is affected by a deletion in its grace period (${deletion.id}, due ${deletion.expires_at}): now that the row is written to, that deletion can no longer be cancelled`,
+      `op 1: a row written to or named as a premise is affected by a deletion in its grace period (${deletion.id}, due ${deletion.expires_at}): after this write, that deletion can no longer be cancelled`,
     );
     const cancel = await saveslot(["deletion", "cancel", deletion.id, "--yes", "--json"]);
     expect(cancel.code).not.toBe(0);

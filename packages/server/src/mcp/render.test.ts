@@ -2948,7 +2948,7 @@ describe("a write to a row a pending deletion affects (03-deletion «Cancelling 
       [second, "2026-11-11T14:00:00.000Z"],
     ])
       expect(got).toContain(
-        `the row is affected by a deletion in its grace period (${id}, due ${due}): now that the row is written to, that deletion can no longer be cancelled. Tell the user.`,
+        `a row written to or named as a premise is affected by a deletion in its grace period (${id}, due ${due}): after this write, that deletion can no longer be cancelled. Tell the user.`,
       );
   });
 
@@ -2967,7 +2967,7 @@ describe("a write to a row a pending deletion affects (03-deletion «Cancelling 
 
   it("is said without the instant when the receipt has none", () => {
     expect(text({ code: "pending_deletion_on_target", item: first })).toContain(
-      `(${first}): now that the row is written to`,
+      `(${first}): after this write`,
     );
   });
 });

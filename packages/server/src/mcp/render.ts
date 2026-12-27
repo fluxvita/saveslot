@@ -637,7 +637,7 @@ const warningsFor = (unit: Unit) =>
     renamed: () => t`a former name was used`,
     overwrote_corroborated: () => t`a value corroborated by other evidence was overwritten`,
     pending_deletion_on_target: () =>
-      t`a row written to is affected by a deletion in its grace period: that deletion can no longer be cancelled`,
+      t`a row written to or named as a premise is affected by a deletion in its grace period: after this write, that deletion can no longer be cancelled`,
     clock_behind_log: () =>
       t`this machine's clock is behind the log's end; the time recorded is the log's end`,
     evidence_unreferenced: () =>
@@ -715,7 +715,7 @@ function warningDetail(w: R, unit: Unit = OP): Part[] | undefined {
   if (c === "pending_deletion_on_target") {
     if (w["item"] === undefined) return undefined;
     const due = w["expires_at"] !== undefined ? t`, due ${timeOf(w["expires_at"])}` : [];
-    return t`the row is affected by a deletion in its grace period (${idOf(w["item"])}${due}): now that the row is written to, that deletion can no longer be cancelled. Tell the user.`;
+    return t`a row written to or named as a premise is affected by a deletion in its grace period (${idOf(w["item"])}${due}): after this write, that deletion can no longer be cancelled. Tell the user.`;
   }
   if (c === "renamed") {
     // A fact only, beside names that may be untrusted (05 §4.3); without both names, the code's
@@ -868,7 +868,7 @@ function remindersOf(r: R, now: Date, unit: Unit = OP): Line[] {
     // A renamed warning is about one name: each name its own (two renames are not one note). A
     // rewritten expression is about one expression, and a local time a change of time moved or
     // chose is about one value: each its own line. A pending deletion too, with every op that
-    // wrote to a row it affects.
+    // wrote to a row it affects or named one as a premise.
     const about =
       w["code"] === "renamed"
         ? [w["table"] ?? null, w["from"] ?? null, w["to"] ?? null]
