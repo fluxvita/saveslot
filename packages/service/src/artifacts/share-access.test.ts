@@ -418,6 +418,25 @@ describe("an Artifact shared by an invitation", () => {
   );
 
   it(
+    "the Artifact deleted between the two steps: refused, and no share is written",
+    async () => {
+      const id = await accepted();
+      before = async () => {
+        await app((a) => a.query(`DELETE FROM ${S}.artifacts WHERE id = $1`, [artifact]));
+      };
+      await expect(confirm(id)).rejects.toMatchObject({
+        code: "not_found",
+        detail: { reason: "artifact" },
+      });
+      const left = await app((a) =>
+        a.query(`SELECT 1 FROM ${S}.artifact_shares WHERE artifact_id = $1`, [artifact]),
+      );
+      expect(left.rows).toEqual([]);
+    },
+    T,
+  );
+
+  it(
     "refused at the first step, nothing written: the Artifact gone, a query that does not bind, too many",
     async () => {
       const nothing = async (id: string, why: string) => {
