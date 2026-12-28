@@ -15,6 +15,7 @@ import {
   createTenant,
   history,
   pending,
+  policySet,
   previewDeletion,
   query,
   readBufferOf,
@@ -23,7 +24,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { revokeItems } from "@fluxvita/saveslot-kernel/testing";
+import { registerActors, revokeItems } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cancelDeletion, confirmDeletion as confirmByFixture } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -31,6 +32,7 @@ import { openReusable, type ReusableStore } from "./testing/reusable-store.fixtu
 const T = 120_000;
 const TENANT = `tn_${"3".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
+const AGENT = `ci_${"2".repeat(26)}`;
 
 const BUDGET = {
   name: "budget",
@@ -47,10 +49,10 @@ let s: ReusableStore;
 let dir: string;
 let anchor: AnchorStore;
 let minute = 0;
-const ctx = () =>
+const ctx = (actor = USER) =>
   createOpsContext({
     tenant: TENANT,
-    actor: USER,
+    actor,
     trigger: null,
     task: "w",
     visibility: { kind: "all" },
@@ -63,8 +65,8 @@ const ctx = () =>
 type Any = any;
 let n = 0;
 /** A write of one op with the words given as its evidence (several: one source each). */
-const w = (words: string | string[], op: Record<string, unknown>): Promise<Any> =>
-  write(s.store, ctx(), {
+const w = (words: string | string[], op: Record<string, unknown>, actor = USER): Promise<Any> =>
+  write(s.store, ctx(actor), {
     sv: 1,
     evidence: (Array.isArray(words) ? words : [words]).map((text) => ({
       kind: "user_message",
@@ -1535,6 +1537,116 @@ describe("a field's no value a removed revoke caused (#651)", () => {
     },
     T,
   );
+  /** The operation that put a write in effect: its confirmation's, when it had to be confirmed. */
+  const opOf = (x: Any): number => (x.write?.seq ?? x.seq) as number;
+  /** The revokes the reads count on `entity`, each with the operation that recorded it. */
+  const revokesOn = async (entity: string, upTo: number) => {
+    const { table } = await compiledOf("budget");
+    const found = await s.store.read((tx) => revokeItems(tx, table.id, [entity], upTo));
+    return found.map((i) => [i.vf, i.vt, i.rec_from]);
+  };
+  const fill = async (entity: string, amount: string) =>
+    confirmFirst(
+      await w(`${amount} from 11-05 to 11-25`, {
+        intent: "update",
+        entity,
+        ver: await verNow(entity),
+        valid_from: "2026-11-05",
+        valid_to: "2026-11-25",
+        set: { amount },
+      }),
+    );
+
+  it(
+    "a revoke that had to be confirmed: its no value is not given either, the row marked",
+    async () => {
+      // A connection's revoke of what the user wrote awaits the user, who confirms it: the
+      // confirmation writes the revoke back, with a resolved interval.
+      await registerActors(s.store, [AGENT]);
+      await policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" });
+      const a = await w("5000 and a note from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000", note: "n" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w(
+        "DELETED none from 11-10 to 11-20",
+        {
+          intent: "revoke",
+          entity,
+          ver: a.ops[0].ver,
+          valid_from: "2026-11-10",
+          valid_to: "2026-11-20",
+        },
+        AGENT,
+      );
+      expect(r.pending?.map((x: Any) => x.type)).toEqual(["awaiting_confirmation"]);
+      const c = await confirmFirst(r);
+      const f = await fill(entity, "6000");
+      expect(await revokesOn(entity, opOf(f))).toEqual([["2026-11-10", "2026-11-20", opOf(c)]]);
+      const before = gapRows(await asOf(entity, opOf(f)));
+      expect(before.length).toBeGreaterThan(0);
+      for (const x of before) expect(x.values.note).toBeNull();
+      await deleteSource("DELETED none from 11-10 to 11-20");
+      const inGap = (await asOf(entity, opOf(f))).rows.filter(
+        (x: Any) => x.values.amount === "6000" && x.values.note !== "n",
+      );
+      expect(inGap.length).toBeGreaterThan(0);
+      for (const x of inGap) {
+        expect("note" in x.values).toBe(false);
+        expect(x.marks?.partially_deleted).toBe(true);
+      }
+    },
+    T,
+  );
+
+  it(
+    "an undone revoke: what the undo writes back is existence, not a revoke",
+    async () => {
+      const { entity } = await base();
+      const r = await w("none from 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver: await verNow(entity),
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
+      const u = await confirmFirst(
+        await w("undo the none", { entity, ver: await verNow(entity), revert: { undo: r.seq } }),
+      );
+      const recorded = (await revokesOn(entity, opOf(u))).map((x) => x[2]);
+      expect(recorded).toContain(opOf(r));
+      expect(recorded).not.toContain(opOf(u));
+    },
+    T,
+  );
+
+  it(
+    "an undone write that had filled a revoke's gap: the undo writes a revoke back, and it counts",
+    async () => {
+      // The gap 11-10..11-20 is the revoke's; 6000 over 11-05..11-25 filled it; that is undone.
+      const { entity, fSeq } = await setUp(false);
+      const u = await confirmFirst(
+        await w("undo the 6000", { entity, ver: await verNow(entity), revert: { undo: fSeq } }),
+      );
+      expect(await revokesOn(entity, opOf(u))).toContainEqual([
+        "2026-11-10",
+        "2026-11-20",
+        opOf(u),
+      ]);
+      // Filled again, with the revoke's words deleted: the note's no value is not given.
+      const again = await fill(entity, "7000");
+      await deleteSource("DELETED none from 11-10 to 11-20");
+      const inGap = (await asOf(entity, opOf(again))).rows.filter(
+        (x: Any) => x.values.amount === "7000" && x.values.note !== "n",
+      );
+      expect(inGap.length).toBeGreaterThan(0);
+      for (const x of inGap) expect("note" in x.values).toBe(false);
+    },
+    T,
+  );
+
   it(
     "the revoke kept, another entity's words deleted: its no value is given",
     async () => {

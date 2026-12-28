@@ -1036,8 +1036,9 @@ function giversOf(tx: ReadTx, day: string | null) {
    * replay, say). In effect: the latest giving of its `existence/<k>` up to `at` (its own
    * `span/existence/<k>`, or a deletion's or cancellation's restatement of it) is `applied`, and
    * its interval states the day on the side facing the cell (the cell ends where the gap starts,
-   * or starts where it ends). A revoke a resolution wrote back counts too, by the block recording
-   * its interval: it has no head parameter. Kept unless that block or the head's `ops/<i>/valid` is listed by a
+   * or starts where it ends). Any item on existence that does not bring it back is a
+   * revoke, a request's or one written back (by a resolution, an undo), whose interval has no head
+   * parameter: only the block recording it counts. Kept unless that block or the head's `ops/<i>/valid` is listed by a
    * deletion still pending confirmed after the giving. Only a cut of the revoke's: the cell's item
    * was recorded before the revoke.
    */
@@ -1054,25 +1055,26 @@ function giversOf(tx: ReadTx, day: string | null) {
       gseq: unknown;
       gpath: string;
       status: string | null;
+      restored: boolean;
       valid: string | null;
     }>(
       `WITH base AS (
            SELECT b.seq, b.op, (t.body::jsonb ->> 'op_index')::int AS i FROM log_events b
            JOIN log_content t ON t.seq = b.seq AND t.path = 'target' AND t.body IS NOT NULL
-             AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'cause' IN ('request', 'resolve')
            WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op <= $2
          )
          SELECT * FROM (
            SELECT b.seq AS event, split_part(x.path, '/', 2)::int AS k, b.op AS head, b.i,
                   b.op, b.seq AS gseq, 'span/' || x.path AS gpath,
-                  x.body::jsonb ->> 'status' AS status,
+                  x.body::jsonb ->> 'status' AS status, x.body::jsonb ? 'restored' AS restored,
                   (SELECT sp.body::jsonb -> 'valid' FROM log_content sp
                     WHERE sp.seq = b.seq AND sp.path = 'span/' || x.path)::text AS valid
            FROM base b JOIN log_content x ON x.seq = b.seq AND x.path ~ '^existence/[0-9]+$'
              AND x.body IS NOT NULL
            UNION ALL
            SELECT b.seq, (rc.body::jsonb ->> 'existence')::int, b.op, b.i, re.op, rc.seq, rc.path,
-                  rc.body::jsonb ->> 'status', (rc.body::jsonb -> 'valid')::text
+                  rc.body::jsonb ->> 'status', rc.body::jsonb ? 'restored',
+                  (rc.body::jsonb -> 'valid')::text
            FROM log_events re
            JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
              AND rc.body::jsonb ? 'existence'
@@ -1090,6 +1092,8 @@ function giversOf(tx: ReadTx, day: string | null) {
     for (const key of new Set(r.rows.map((x) => `${Number(x.event)}/${x.k}`))) {
       const last = r.rows.filter((x) => `${Number(x.event)}/${x.k}` === key).at(-1);
       if (last === undefined || last.status !== "applied" || last.valid === null) continue;
+      // An item that brings existence back is no revoke, whatever its event's intent.
+      if (last.restored) continue;
       const v = JSON.parse(last.valid) as { from?: string; to?: string };
       if (v[side] !== day) continue;
       // The revoke cut the cell only if the cell's item was recorded before it: a later write's
