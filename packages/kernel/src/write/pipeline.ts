@@ -2499,7 +2499,11 @@ async function writeIn(
       after: Limit,
       w: {
         readonly time?: unknown;
-        /** `time` is a no-op: where the value it is the same as is read. */
+        /**
+         * `time` is a no-op: where the value it is the same as is read, the version the write saw,
+         * by which it was judged to be one. (A write by external key is judged by its baseline
+         * instead, and takes no premises: 09 §5.7.)
+         */
         readonly sameAs?: Limit;
         /** Per field written (`any`: a restatement), its interval, the givers of its ends, where. */
         readonly spans?: readonly {

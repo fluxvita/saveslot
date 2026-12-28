@@ -1108,6 +1108,37 @@ describe("the depending row's own business time", () => {
   );
 
   it(
+    "an event row's time written again as an older version had it, changed since: deps to the older",
+    async () => {
+      const on = await aBudget();
+      const at = "2026-07-17T10:00:00Z[UTC]";
+      const first = await ok({ ops: [{ intent: "insert", table: "meetings", set: { at } }] });
+      const target = { table: "meetings", row: first.ops[0]?.target.row, ver: first.ops[0]?.ver };
+      const second = await ok({
+        ops: [{ intent: "correct", ...target, set: { at: "2026-08-20T10:00:00Z[UTC]" } }],
+      });
+      const w = await ok({
+        ops: [{ intent: "update", ...target, set: { at, title: "sync" }, premises: [on] }],
+      });
+      const baseOf = async (op: number) => {
+        const r = await s.store.read((tx) =>
+          tx.query<{ seq: unknown }>(
+            "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+            [op],
+          ),
+        );
+        return Number(r.rows[0]?.seq);
+      };
+      expect(await baseOf(second.seq)).toBeGreaterThan(await baseOf(first.seq));
+      expect((await premiseBlocks(w.seq))["ops/0/premise_valid/0"]).toEqual({
+        at: "2026-07-17",
+        deps: [{ event: await baseOf(first.seq), field: "f12", k: 0 }],
+      });
+    },
+    T,
+  );
+
+  it(
     "an event row's time field of zoned_datetime: its instant, a day on a date target",
     async () => {
       const on = await aBudget();
