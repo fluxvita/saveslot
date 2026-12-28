@@ -4981,7 +4981,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
           format: format.rows[0]?.value,
           generation: await serverGeneration(after),
         }).toEqual({
-          format: "6",
+          format: String(CONTROL_FORMAT),
           generation: 1n,
         });
       } finally {
