@@ -635,7 +635,7 @@ Neither tool takes a parameter that asks for less, so a result over the result b
 
 **The `artifact_delete` receipt**: says what was deleted (the Artifact and the number of revisions), that the data in the slot was not touched, and that this cannot be undone: to make it again, hand its Spec to `artifact_create`.
 
-**Artifacts in `deletion_preview` and `deletion_apply`**: when there are `affected_artifacts`, a separate paragraph: `These boards reference this slot; their content will not be deleted, and old revisions keep the original text; removing all revisions can only be done by deleting the board: ar_… (title)`, with the title inside a boundary.
+**Artifacts in `deletion_preview` and `deletion_apply`**: when there are `affected_artifacts`, a separate paragraph: `These boards reference this slot; their content will not be deleted, and old revisions keep the original text; removing all revisions can only be done by deleting the board: ar_… (title)`, with the title inside a boundary. One with `shared_with` is followed by the number: `ar_… (title), shared with 2 other accounts`.
 
 **`skill_read`**
 

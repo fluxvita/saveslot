@@ -4500,7 +4500,14 @@ function affectedArtifacts(x: unknown, lead: () => Part[]): Line[] {
   if (list.length === 0) return [];
   return [
     t`${lead()}: ${join(
-      list.map((a) => t`${idOf(a["id"])} (${untrusted(String(a["title"] ?? ""))})`),
+      list.map((a) => {
+        const n = a["shared_with"];
+        const shared =
+          n === undefined
+            ? []
+            : t`, shared with ${count(n)} ${n === 1 ? t`other account` : t`other accounts`}`;
+        return t`${idOf(a["id"])} (${untrusted(String(a["title"] ?? ""))})${shared}`;
+      }),
       t`, `,
     )}`,
   ];

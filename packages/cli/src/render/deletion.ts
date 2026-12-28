@@ -22,7 +22,7 @@ import {
   type SlotsListDeletionsResult,
 } from "@fluxvita/saveslot-client";
 import { TEXTS } from "../texts.ts";
-import { artifactsReferencing } from "./artifacts.ts";
+import { artifactsReferencing, sharedWith } from "./artifacts.ts";
 import { deletionStateLine, deletionsDue, impactOf, premiseAffectedLines } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
 import {
@@ -707,7 +707,9 @@ export function slotDeletionPreview(
   if (boards.length > 0)
     out.push(
       t`Boards that read it will show their source removed: ${join(
-        boards.map((b) => t`${untrusted(String(b["title"] ?? ""))} (${idOf(b["id"])})`),
+        boards.map(
+          (b) => t`${untrusted(String(b["title"] ?? ""))} (${idOf(b["id"])})${sharedWith(b)}`,
+        ),
         t`, `,
       )}`,
     );

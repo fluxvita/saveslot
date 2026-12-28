@@ -635,7 +635,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`artifact_delete` 回执**：写删掉了什么（Artifact 与修订数），写明 slot 里的数据没有动，并写明这撤不回：要重建，把它的 Spec 交给 `artifact_create`。
 
-**`deletion_preview` 与 `deletion_apply` 里的 Artifact**：有 `affected_artifacts` 时单列一段：`以下看板引用了这个 slot，它们的内容不会被删除，旧修订保留原文；要去掉全部修订只能删除看板：ar_…（标题）`，标题放在边界里。
+**`deletion_preview` 与 `deletion_apply` 里的 Artifact**：有 `affected_artifacts` 时单列一段：`以下看板引用了这个 slot，它们的内容不会被删除，旧修订保留原文；要去掉全部修订只能删除看板：ar_…（标题）`，标题放在边界里。带 `shared_with` 的在后面写明数目：`ar_…（标题），正分享给 2 个其他账户`。
 
 **`skill_read`**
 
