@@ -919,6 +919,14 @@ async function givenResting(
   return out;
 }
 
+/** The cancellations with an item event among `events`, the row's. */
+const cancellationsRefreshing = (prior: PriorLog, events: readonly StoredEvent[]): Seq[] => {
+  const ops = new Set(events.map((e) => e.header.op ?? e.header.seq));
+  return prior.events
+    .filter((e) => e.header.type === "deletion.cancelled" && ops.has(e.header.seq))
+    .map((e) => e.header.seq);
+};
+
 const itemRef = (x: ItemRef): string => `${x.event}/${x.target}/${x.k}`;
 
 /**
@@ -1283,7 +1291,9 @@ export async function planDeletionOf(
       if (alone !== undefined)
         given = await givenResting(
           tx,
-          inputs.touchedBy,
+          // Also a cancellation that gave entries of the row's items and nothing else on the row:
+          // `touchedBy` does not have it, as its own event does not name the row.
+          [...new Set([...inputs.touchedBy, ...cancellationsRefreshing(prior, events)])],
           rowSeqs,
           isState,
           deleted,

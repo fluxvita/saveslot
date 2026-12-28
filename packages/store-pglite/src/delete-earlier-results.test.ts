@@ -175,3 +175,34 @@ it.each(KINDS)(
   },
   T,
 );
+
+// The cancellation gives the open item's entries again and names no row in its own event: nothing on
+// the row changes with the candidate. What it gave of a value goes with the value's source.
+describe.each(KINDS)("a table of kind %s, entries a cancellation alone gave", (kind) => {
+  it.each(["carried out", "cancelled"])(
+    "the deletion they were given under is %s",
+    async (then) => {
+      const r = await row(kind);
+      const [quince, medlar] = await twoWords(r, 1);
+      const seen = r.ver();
+      await BACK.undo(r);
+      await r.set("stalex", { ver: seen, acknowledge: [] });
+      await r.set("latex", { ver: seen, acknowledge: [] });
+      const candidate = await remove(requests());
+      const first = await remove(medlar);
+      await cancel(candidate);
+      const last = (await holding("quince")).map((x) => x.at);
+      expect(last).toContain("item.refreshed current/0");
+      const second = await remove(quince);
+      expect(await readsGiving(r.on, "quince")).toEqual([]);
+      await replaysTheSame();
+      if (then === "cancelled") await cancel(first);
+      else await carryOut(first);
+      await carryOut(second);
+      expect(await holding("quince")).toEqual([]);
+      expect(await readsGiving(r.on, "quince")).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
