@@ -6,6 +6,7 @@
 // authenticateServer and the pool; fictional IDs.
 
 import type { OpsContext } from "@fluxvita/saveslot-kernel";
+import { actorsNow, type ReadTx } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "./auth.ts";
 import { ContractError } from "./contract-error.ts";
@@ -321,5 +322,29 @@ describe("the server mode's callers", () => {
       user: USER as never,
     });
     expect(await user.use(async (t) => t.artifacts?.role)).toBe(ROLE);
+  });
+
+  it("a page's user is lent the tenant with the name they filled in, for what it reads", async () => {
+    const USER = `u_${"3".repeat(26)}`;
+    const row = { id: USER, kind: "user", name: null, state: "active", scopes: null, slots: null };
+    const tx = { query: async () => ({ rows: [row] }) } as unknown as ReadTx;
+    const lending = {
+      use: async <T>(_: string, fn: (t: OpenTenant) => Promise<T>) =>
+        fn({ store: { read: (f: (t: ReadTx) => unknown) => f(tx) } } as unknown as OpenTenant),
+    };
+    const shown = async (userName?: string) => {
+      const names = { of: async () => (userName === undefined ? {} : { userName }) };
+      const user = serverUserCaller({
+        control: { names } as unknown as ControlPlane,
+        appRole: ROLE,
+        pool: lending,
+        tenant: TENANT,
+        user: USER as never,
+      });
+      const who = await user.use((t) => t.store.read((x) => actorsNow(x, [USER])));
+      return who.get(USER)?.name;
+    };
+    expect(await shown("Robin")).toBe("Robin");
+    expect(await shown()).toBe(USER);
   });
 });

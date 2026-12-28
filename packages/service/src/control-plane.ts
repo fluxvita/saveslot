@@ -20,6 +20,8 @@ export interface TenantEntry {
   readonly id: TenantId;
   /** The user who owns it (v1: a tenant is a user's). */
   readonly owner: UserId;
+  /** The name the owner filled in for themselves: given by `tenant` only, when there is one. */
+  readonly ownerName?: string;
   readonly ref: TenantRef;
   /**
    * `creating` until its storage holds the genesis; only an `active` tenant serves. Under a whole

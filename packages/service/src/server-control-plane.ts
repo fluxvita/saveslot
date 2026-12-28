@@ -517,6 +517,7 @@ export const TENANT_COLUMNS = `id, owner, cell, database, state, staging_databas
 export interface TenantRow {
   id: string;
   owner: string;
+  owner_name?: string | null;
   cell: string;
   database: string;
   state: "creating" | "active" | "deleting" | "purging" | "unconfirmed";
@@ -550,6 +551,7 @@ export const tenantEntry = (r: TenantRow): TenantEntry => {
   return {
     id: r.id as TenantId,
     owner: r.owner as UserId,
+    ...(r.owner_name == null ? {} : { ownerName: r.owner_name }),
     ref: { kind: "postgres", cell: r.cell, database: r.database },
     state: deleting
       ? (r.deletion_prior as "creating" | "active")
@@ -703,7 +705,12 @@ export class ServerControlPlane implements ServerControl {
 
   async tenant(id: TenantId): Promise<TenantEntry | undefined> {
     const r = await this.#db.read((tx) =>
-      tx.query<TenantRow>(`SELECT ${TENANT_COLUMNS} FROM tenants WHERE id = $1`, [id]),
+      tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS}, (SELECT p.name FROM principal_names p
+             WHERE p.tenant = tenants.id AND p.principal = tenants.owner) AS owner_name
+           FROM tenants WHERE id = $1`,
+        [id],
+      ),
     );
     return r.rows[0] === undefined ? undefined : tenantEntry(r.rows[0]);
   }

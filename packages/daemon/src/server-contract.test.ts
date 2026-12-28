@@ -343,6 +343,69 @@ for (const shape of SHAPES) {
     );
 
     it(
+      "Actor.name: what a read gives has the name the user filled in, as it is now; a write's receipt has the ID",
+      async () => {
+        const u = await s.user();
+        result(await http(u.session, "schema_draft", { document: LEDGER }));
+        const issued = result(
+          await http(u.session, "connections.issue", {
+            name: "writer",
+            scopes: ["saveslot.read", "saveslot.write"],
+          }),
+        );
+        const token = issued["token"] as string;
+        const saved = result(
+          await http(u.session, "write", {
+            sv: 1,
+            ops: [
+              { intent: "insert", table: "expenses", set: { date: "2026-12-01", note: "tea" } },
+            ],
+          }),
+        ) as { ops: { target: { row: string }; ver: string }[] };
+        const made = saved.ops[0] as (typeof saved.ops)[number];
+        const row = made.target.row;
+        const correct = (by: string, note: string, idempotencyKey?: string) =>
+          http(
+            by,
+            "write",
+            {
+              sv: 1,
+              ops: [{ intent: "correct", table: "expenses", row, ver: made.ver, set: { note } }],
+            },
+            idempotencyKey === undefined ? {} : { idempotencyKey },
+          );
+        /** The names a reader is given for the user, in the row's history. */
+        const named = async (by: string) => {
+          const r = result(await http(by, "history", { mode: "timeline", table: "expenses", row }));
+          const actors = (r["entries"] as { actor: { id: string; name: string } }[]).map(
+            (e) => e.actor,
+          );
+          return [...new Set(actors.filter((x) => x.id === u.user).map((x) => x.name))];
+        };
+        expect(await named(u.session)).toEqual([u.user]);
+        result(await http(u.session, "tenants.rename", { user_name: "Robin" }));
+        expect(await named(u.session)).toEqual(["Robin"]);
+        // Whoever sees the record sees the name, a connection included.
+        expect(await named(token)).toEqual(["Robin"]);
+        result(await correct(u.session, "green tea"));
+        // On a version since replaced: the receipt names whose write replaced it, by the ID, and is
+        // the same when it is given again after another name.
+        const stale = () => correct(token, "black tea", "names-1");
+        const receipt = result(await stale());
+        expect(JSON.stringify(receipt)).toContain(`"name":"${u.user}"`);
+        expect(JSON.stringify(receipt)).not.toContain("Robin");
+        result(await http(u.session, "tenants.rename", { user_name: "Sam" }));
+        const again = result(await stale());
+        expect(JSON.stringify(again)).toContain(`"name":"${u.user}"`);
+        expect(JSON.stringify(again)).not.toMatch(/Robin|Sam/);
+        expect(await named(token)).toEqual(["Sam"]);
+        result(await http(u.session, "tenants.rename", { user_name: null }));
+        expect(await named(token)).toEqual([u.user]);
+      },
+      T,
+    );
+
+    it(
       "a long computation gives turns that last while another request is worked on, not for a long poll that waits",
       async () => {
         const u = await s.user();

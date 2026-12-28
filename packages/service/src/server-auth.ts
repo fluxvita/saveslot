@@ -12,6 +12,7 @@
 // (tenant, principal) is safe, authorization being the log's, but forgetting a credential would
 // then have to reach it in every process.
 
+import type { UserName } from "@fluxvita/saveslot-kernel";
 import { type AuthFailure, type Principal, principalFromRow, principalRow } from "./auth.ts";
 import { type CallerSource, connectionSource, SESSION_SOURCE } from "./caller-source.ts";
 import { LostConnectionOf, lostConnectionOf } from "./contract-error.ts";
@@ -48,6 +49,8 @@ export interface Caller {
    * it with what is open (TenantPool `use`), so that the request reads it once.
    */
   readonly entry?: TenantEntry;
+  /** The tenant's user and the name they filled in, when there is one (04-contract-types §1.6). */
+  readonly user?: UserName;
   /** How its credential came to be, for its call records. */
   readonly source?: CallerSource;
   /** The authorization its credential came from, when it came from one. */
@@ -146,6 +149,9 @@ async function callerOf(
         principal,
         release,
         source,
+        ...(tenant?.ownerName !== undefined
+          ? { user: { id: tenant.owner, name: tenant.ownerName } }
+          : {}),
         // The row as read before the use: given on only when it named no import's holder. One
         // that did was finished in that use (its mark cleared), and the operation's use reads the
         // row afresh rather than finish it a second time.
