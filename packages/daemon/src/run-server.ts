@@ -100,6 +100,7 @@ import {
   type FingerprintDifference,
   fingerprintOf,
   HOLD_KEEPALIVE,
+  Invitations,
   importServerRequest,
   inOrder,
   LOGIN_FORM_PURPOSE,
@@ -854,6 +855,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         throw e;
       },
     );
+    // The page for accepting an invitation is there on every deployment; no kind of access is defined
+    // yet, so no link opens (02-architecture §9 «Inviting and confirming»).
+    const invitations = { service: new Invitations(db, {}), gives: {} };
     // An Artifact's `link` (13-web-viewer/01-origins §2): the deployment's own template, else the
     // viewer origin's address when the viewer is on; neither, none.
     const artifactLink: ((id: string) => string) | undefined =
@@ -1512,6 +1516,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ...(web !== undefined && config.web !== undefined
             ? { web: { origin: config.web.origin, sessions: web } }
             : {}),
+          invitations,
           confirmations,
           pending,
           returnTo: {

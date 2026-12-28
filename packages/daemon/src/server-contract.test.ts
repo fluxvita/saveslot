@@ -406,6 +406,23 @@ for (const shape of SHAPES) {
     );
 
     it(
+      "the page for accepting an invitation is there; with no login it moves on to one, whatever the link",
+      async () => {
+        const at = `http://127.0.0.1:${s.at().port}/invite`;
+        const get = await fetch(at);
+        expect(get.status).toBe(200);
+        expect(get.headers.get("content-type")).toContain("text/html");
+        const post = await fetch(at, {
+          method: "POST",
+          body: new URLSearchParams({ token: "x".repeat(43) }),
+        });
+        expect(post.status).toBe(200);
+        expect(await post.text()).toContain('http-equiv="refresh"');
+      },
+      T,
+    );
+
+    it(
       "a long computation gives turns that last while another request is worked on, not for a long poll that waits",
       async () => {
         const u = await s.user();

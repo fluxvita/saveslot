@@ -55,6 +55,12 @@ import type { ConfirmPageContext } from "./confirm-context.ts";
 import { handleConfirm } from "./confirm-page.ts";
 import { type ConsentContext, handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
+import {
+  handleInvite,
+  INVITE_PATH,
+  INVITE_RETURN_PATH,
+  type InvitePageDeps,
+} from "./invite-page.ts";
 import type { KnownApps } from "./known-apps.ts";
 import { originGuard } from "./origin.ts";
 import { handleWebLogin, WEB_LOGIN_PATH, type WebLoginDeps } from "./web-page.ts";
@@ -144,6 +150,8 @@ export interface OAuthRoutesContext extends Omit<ConfirmPageContext, keyof Conse
   readonly registrations?: ClientFetchLimits;
   /** The apps the deployment knows (`SAVESLOT_KNOWN_APPS`), shown on the authorization page. */
   readonly knownApps?: KnownApps;
+  /** The invitations to other accounts: the page for accepting one is answered; absent: 404. */
+  readonly invitations?: InvitePageDeps;
   /** The web viewer, when it is turned on: its login entry (`/oauth/web`) is answered. */
   readonly web?: WebLoginDeps;
 }
@@ -260,6 +268,16 @@ export async function handleOAuth(
       name = "oauth.web";
       status = await pageOrError(res, ctx, "oauth.web_failed", () =>
         handleWebLogin(req, res, { ...ctx, web }),
+      );
+      break;
+    }
+    case INVITE_PATH:
+    case INVITE_RETURN_PATH: {
+      const invitations = ctx.invitations;
+      if (invitations === undefined) return false;
+      name = path === INVITE_PATH ? "invite.page" : "invite.return";
+      status = await pageOrError(res, ctx, "server_request_failed", () =>
+        handleInvite(req, res, { ...ctx, invitations }),
       );
       break;
     }
