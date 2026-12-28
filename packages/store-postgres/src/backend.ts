@@ -605,22 +605,27 @@ export class PostgresBackend implements StorageBackend {
     }
   }
 
+  /** Connects to the tenant's database; with `create`, makes the database first when there is none. */
+  #connect(cell: PostgresCell, database: string, create: boolean): Promise<Connection> {
+    return this.withRoom(() => connectOrCreate(cell, database, create, this.#make));
+  }
+
   /**
-   * Connects to the tenant's database; with `create`, makes the database first when there is none.
-   * Refused as too many (53300) while the process holds idle read-only connections, those are
-   * closed and the connection tried again (02-architecture §7 «Connection»): a closed connection's
-   * place on the server comes free only once its server process has ended, so again after a wait
-   * from `TOO_MANY_FIRST_WAIT_MS`, doubled each time, for at most `TOO_MANY_RETRY_MS`; then refused
-   * as at first. With none to close, refused at once.
+   * `open`, a connection a request waits for: a tenant database's (`#connect`), or a control
+   * database connection holding a tenant (02-architecture §7 «Connection»). Refused as too many
+   * (53300) while the process holds idle read-only connections, those are closed and `open` tried
+   * again: a closed connection's place on the server comes free only once its server process has
+   * ended, so again after a wait from `TOO_MANY_FIRST_WAIT_MS`, doubled each time, for at most
+   * `TOO_MANY_RETRY_MS`; then refused as at first. With none to close, refused at once.
    */
-  async #connect(cell: PostgresCell, database: string, create: boolean): Promise<Connection> {
+  async withRoom<T>(open: () => Promise<T>): Promise<T> {
     let wait = TOO_MANY_FIRST_WAIT_MS;
     let until: number | undefined;
     for (;;) {
       try {
-        return await connectOrCreate(cell, database, create, this.#make);
+        return await open();
       } catch (e) {
-        if (this.#reads === undefined || sqlStateOf(e) !== TOO_MANY_CONNECTIONS) throw e;
+        if (this.#reads === undefined || !tooMany(e)) throw e;
         const closed = this.#reads.closeIdle();
         if (until === undefined) {
           if (closed === 0) throw e;
@@ -1250,16 +1255,25 @@ class Reader implements ReadPlace {
 
 /** A read or a read record waiting for a connection. */
 interface ReadJob {
+  readonly mode: "read" | "reads";
+  /** Given a connection already: on a read-only one, or its turn on the store's own came. */
+  taken: boolean;
   /** Runs it on a read-only connection. */
   readonly run: (conn: Connection) => Promise<void>;
-  /** Queues it on the store's own connection. */
-  readonly onMain: () => void;
 }
+
+/** What a read's turn on the store's own connection gives when a read-only one took it first. */
+const TAKEN: unique symbol = Symbol("taken");
 
 const sqlStateOf = (e: unknown): string | undefined => {
   const s = (e as { sqlState?: unknown } | null)?.sqlState;
   return typeof s === "string" ? s : undefined;
 };
+
+/** Refused as too many (53300), directly or as the cause of a store error. */
+const tooMany = (e: unknown): boolean =>
+  sqlStateOf(e) === TOO_MANY_CONNECTIONS ||
+  sqlStateOf((e as { cause?: unknown } | null)?.cause) === TOO_MANY_CONNECTIONS;
 
 export class PostgresTenantStore implements TenantStore {
   readonly formatVersion: number;
@@ -1865,8 +1879,10 @@ export class PostgresTenantStore implements TenantStore {
    * ending under them does, the transactions in line as on a store whose connection is gone.
    */
   sever(): void {
-    if (this.#state !== "open") return;
-    this.#state = "failed";
+    if (this.#state === "closed") return;
+    // Also when a statement found the store's own gone already (failed), or a close is waiting for
+    // the reads in progress (closing): nothing is written to the tenant on any of its connections.
+    if (this.#state === "open") this.#state = "failed";
     for (const r of [...this.#readers]) void this.#dropReader(r);
     void this.#conn.end();
     this.#pump();
@@ -1912,46 +1928,61 @@ export class PostgresTenantStore implements TenantStore {
     return run;
   }
 
+  /**
+   * A read waits in the read line and, at once, in the queue of the store's own connection: it runs
+   * on whichever gives it a connection first, a read-only one or its turn there, so it is never
+   * worse off than without read-only connections (a write asked after it does not go ahead of it).
+   * A read's record goes before the reads waiting in the line: the read it records is answered only
+   * once it is written.
+   */
   #readJob<T>(mode: "read" | "reads", fn: (tx: Tx) => Promise<T>): Promise<T> {
     if (this.#places === undefined) return this.#enqueue(() => this.#transaction(mode, fn));
     return new Promise<T>((resolve, reject) => {
-      this.#readLine.push({
+      const job: ReadJob = {
+        mode,
+        taken: false,
         run: (conn) => this.#transaction(mode, fn, conn).then(resolve, reject),
-        onMain: () => {
-          this.#enqueue(() => this.#transaction(mode, fn)).then(resolve, reject);
-        },
-      });
+      };
+      const at = mode === "reads" ? this.#readLine.findIndex((j) => j.mode === "read") : -1;
+      if (at === -1) this.#readLine.push(job);
+      else this.#readLine.splice(at, 0, job);
       this.#pump();
+      if (job.taken) return;
+      this.#enqueue(async () => {
+        if (job.taken) return TAKEN;
+        this.#take(job);
+        return this.#transaction(mode, fn);
+      }).then((v) => {
+        if (v !== TAKEN) resolve(v as T);
+      }, reject);
     });
   }
 
-  /** Gives the reads waiting a connection, as many as are free; see `read`. */
+  /** `job` given a connection: out of the read line. */
+  #take(job: ReadJob): ReadJob {
+    job.taken = true;
+    const i = this.#readLine.indexOf(job);
+    if (i !== -1) this.#readLine.splice(i, 1);
+    return job;
+  }
+
+  /**
+   * Gives the reads waiting a read-only connection, as many as are free; see `read`. The store's
+   * own connection gives them their turns in its queue; with it idle, none is opened.
+   */
   #pump(): void {
     while (this.#readLine.length > 0) {
-      if (this.#state !== "open") {
-        // Refused there as on the store's own (closing, closed, or a connection gone).
-        for (const job of this.#readLine.splice(0)) job.onMain();
-        return;
-      }
-      if (this.#draining) return;
+      // Closing, closed, or a connection gone: refused in their turns on the store's own.
+      if (this.#state !== "open" || this.#draining) return;
       const idle = [...this.#readers].find((r) => !r.busy);
       if (idle !== undefined) {
-        this.#runOn(idle, this.#readLine.shift() as ReadJob);
+        this.#runOn(idle, this.#take(this.#readLine[0] as ReadJob));
         continue;
       }
-      if (this.#queued === 0) {
-        (this.#readLine.shift() as ReadJob).onMain();
-        continue;
-      }
+      if (this.#queued === 0) return;
       if (this.#readers.size + this.#readersOpening < READERS_PER_TENANT && this.#mayOpenReader()) {
-        // The read waits for it, or, refused, for the first connection to come free.
+        // The read waits for it, or for its turn on the store's own, whichever comes first.
         this.#openOneReader();
-        return;
-      }
-      if (this.#readers.size + this.#readersOpening === 0) {
-        // No read-only connection will come free: in line on the store's own, as without any.
-        (this.#readLine.shift() as ReadJob).onMain();
-        continue;
       }
       return;
     }

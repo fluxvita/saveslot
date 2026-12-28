@@ -529,4 +529,223 @@ describe.skipIf(cell === undefined)("against a server", () => {
       await s.close();
     }
   }, 240_000);
+
+  it(
+    "a read waiting keeps its turn on the store's own: a write asked after it does not go first",
+    async () => {
+      const b = backendWith(1);
+      const s = await opened(b);
+      try {
+        await s.write((tx) => tx.exec("CREATE TABLE w (x int)"));
+        const order: string[] = [];
+        // The store's own held by a write, the one read-only connection by a long read.
+        const w1 = gate();
+        const first = s.write(async (tx) => {
+          await w1.opened;
+          await tx.exec("INSERT INTO w VALUES (1)");
+        });
+        const long = gate();
+        let longOn = false;
+        const longRead = s.read(async (tx) => {
+          longOn = true;
+          await long.opened;
+          await tx.query("SELECT 1");
+        });
+        await until(() => longOn);
+        const waiting = s.read(async (tx) => {
+          order.push("read");
+          return (await tx.query<{ n: number }>("SELECT count(*)::int AS n FROM w")).rows[0]?.n;
+        });
+        const next = s.write(async (tx) => {
+          order.push("write");
+          await tx.exec("INSERT INTO w VALUES (2)");
+        });
+        w1.open();
+        await first;
+        // Its turn there came before the write's, while the read-only connection is still busy.
+        expect(await waiting).toBe(1);
+        await next;
+        expect(order).toEqual(["read", "write"]);
+        long.open();
+        await longRead;
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a read's record goes before the reads waiting for a connection",
+    async () => {
+      const b = backendWith(10);
+      const s = await opened(b);
+      // The store's own held by a write; two reads on the two read-only connections.
+      const w = gate();
+      try {
+        const writing = s.write(async () => {
+          await w.opened;
+        });
+        const r = heldReads(s, 2);
+        await until(() => r.started() === 2);
+        const order: string[] = [];
+        const later = [1, 2].map((i) =>
+          s.read(async () => {
+            order.push(`read ${i}`);
+          }),
+        );
+        const record = s.recordReads(async () => {
+          order.push("record");
+        });
+        r.release();
+        await r.done;
+        // All three run on the read-only connections, the store's own still held by the write.
+        await record;
+        await Promise.all(later);
+        expect(order).toEqual(["record", "read 1", "read 2"]);
+        w.open();
+        await writing;
+      } finally {
+        w.open();
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a read's record does not go ahead of a write already waiting on the store's own",
+    async () => {
+      const b = backendWith(10);
+      const s = await opened(b);
+      try {
+        const w1 = gate();
+        const first = s.write(async () => {
+          await w1.opened;
+        });
+        const r = heldReads(s, 2);
+        await until(() => r.started() === 2);
+        const order: string[] = [];
+        const second = s.write(async () => {
+          order.push("write");
+        });
+        const record = s.recordReads(async () => {
+          order.push("record");
+        });
+        // The store's own comes free first, the read-only connections still held.
+        w1.open();
+        await first;
+        await second;
+        await record;
+        expect(order).toEqual(["write", "record"]);
+        r.release();
+        await r.done;
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  /** Whether a server process of `pid` is still there. */
+  const alive = async (p: number) =>
+    (await pgs.admin("SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1", [p]))
+      .rows[0]?.["n"] === 1;
+
+  it(
+    "sever ends the read-only connections also after the store's own was found gone, and while closing",
+    async () => {
+      for (const how of ["failed", "closing"] as const) {
+        const b = backendWith(10);
+        const s = await opened(b);
+        const own = await ownPid(s);
+        await s.write((tx) => tx.exec("CREATE TABLE w (x int)"));
+        // A write holds the store's own, so that the record runs on a read-only connection.
+        const w = gate();
+        const writing = s
+          .write(async () => {
+            await w.opened;
+          })
+          .catch(() => {});
+        const g = gate();
+        let readerPid: number | undefined;
+        const record = s
+          .recordReads(async (tx) => {
+            readerPid = await pid(tx);
+            await g.opened;
+            await tx.exec("INSERT INTO w VALUES (1)");
+          })
+          .then(
+            () => "committed",
+            () => "refused",
+          );
+        await until(() => readerPid !== undefined);
+        expect(readerPid).not.toBe(own);
+        w.open();
+        await writing;
+        let closing: Promise<void> | undefined;
+        if (how === "failed") {
+          await pgs.admin("SELECT pg_terminate_backend($1)", [own]);
+          await expect(s.write((tx) => tx.exec("INSERT INTO w VALUES (2)"))).rejects.toMatchObject({
+            code: "connection_lost",
+          });
+        } else {
+          closing = s.close();
+        }
+        s.sever();
+        expect(b.readConnectionsHeld()).toBe(0);
+        // Ended on the server before the record could commit.
+        const end = performance.now() + 5_000;
+        while ((await alive(readerPid as number)) && performance.now() < end)
+          await new Promise((f) => setTimeout(f, 20));
+        expect(await alive(readerPid as number)).toBe(false);
+        g.open();
+        expect(await record).toBe("refused");
+        await closing;
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a connection a request waits for, refused as too many, makes room among the idle read-only connections",
+    async () => {
+      const b = backendWith(10);
+      const s = await opened(b);
+      try {
+        const r = heldReads(s, 3);
+        await until(() => r.started() === 3);
+        r.release();
+        await r.done;
+        expect(b.readConnectionsHeld()).toBe(2);
+        let tries = 0;
+        const tooMany = () =>
+          Object.assign(new Error("too many connections"), { sqlState: "53300" });
+        const got = await b.withRoom(async () => {
+          tries++;
+          // As the control database's connection is refused, and then as wrapped in a store error.
+          if (tries === 1) throw tooMany();
+          if (tries === 2)
+            throw new PostgresStoreError("connection_failed", "x", { cause: tooMany() });
+          return "held";
+        });
+        expect(got).toBe("held");
+        expect(tries).toBe(3);
+        expect(b.readConnectionsHeld()).toBe(0);
+        // None left to close: refused at once.
+        tries = 0;
+        await expect(
+          b.withRoom(async () => {
+            tries++;
+            throw tooMany();
+          }),
+        ).rejects.toMatchObject({ sqlState: "53300" });
+        expect(tries).toBe(1);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
 });
