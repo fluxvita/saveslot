@@ -22,6 +22,8 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | Block | One component on the page: it takes data from the result of one query by column name and draws it | [`02-blocks.md`](02-blocks.md) |
 | Bound columns | The query result columns a block refers to, determined by a rule that can be enumerated item by item | [`02-blocks.md`](02-blocks.md) §1 |
 | Evaluation | Running all the queries for one revision and one set of parameters, and getting the results | [`03-evaluation.md`](03-evaluation.md) |
+| Share | A permission for one other account of the same deployment to see one Artifact: after signing in, that account sees its live results | [`06-sharing.md`](06-sharing.md) |
+| Share hash | A hash over the queries, the parameters, the bound columns and the definitions of the referenced tables; when it does not match, the share is paused | [`06-sharing.md`](06-sharing.md) §3 |
 | Read origin | A field of the read record filled in by the server, stating which Artifact a read came from | [`03-evaluation.md`](03-evaluation.md) §6 |
 
 ## Identifiers
@@ -29,6 +31,8 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | Identifier | Prefix | Unique within | How it is generated |
 |---|---|---|---|
 | Artifact | `ar_` | the tenant | 80 random bits, 16 characters |
+| Share | `sh_` | the deployment | as above |
+| Viewer of a share | `vw_` | the tenant | as above |
 
 Block IDs, query names and parameter names are chosen by the author of the Spec; the rules are in [`01-spec-format.md`](01-spec-format.md) §1.
 
@@ -47,7 +51,7 @@ tenant ──< Artifact ──< revision (rev 1, 2, …, immutable)
 
 1. The Agent calls `artifact_blocks` to get the block catalog and examples, then uses `slot_list` to see which tables the slot has.
 2. The Agent writes a Spec and calls `artifact_create` to create it. The server validates the structure, does a trial run of each query as the Agent, and validates the bindings against the column definitions; if all pass, it makes revision 1 and returns the Artifact ID and a link. If not, it returns errors that can be located, and the Agent fixes them by `path`.
-3. When someone views it, the server evaluates it as the viewer, and the renderer draws the blocks in order.
+3. When someone views it, the server evaluates it as the viewer (one shared by someone else, as its owner, [`06-sharing.md`](06-sharing.md) §4), and the renderer draws the blocks in order.
 4. Another Agent writes new data into the slot; the next view evaluates again and shows the new data.
 5. To change a chart type or reorder: any Agent with `saveslot.artifact` changes the Spec, which makes a new revision.
 
@@ -60,3 +64,4 @@ tenant ──< Artifact ──< revision (rev 1, 2, …, immutable)
 | [`03-evaluation.md`](03-evaluation.md) | Evaluation: as whom, narrowing the visible range, parameters, execution, results, read origin, freshness, rate limiting, limits |
 | [`04-lifecycle.md`](04-lifecycle.md) | Revisions, deletion, removal of the slot, privacy deletion, schema changes |
 | [`05-actions.md`](05-actions.md) | Writing data on the page: the `record` and `worklist` blocks, enabling, running, the records of actions and undo |
+| [`06-sharing.md`](06-sharing.md) | Sharing with a named account of the same deployment: the share hash, pausing and resuming, what the other account sees, withdrawal |

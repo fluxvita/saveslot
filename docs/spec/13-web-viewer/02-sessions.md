@@ -116,7 +116,7 @@ A web session revokes a connection, renames it, narrows its slot range, and remo
 
 ## 4. Storage
 
-The control database gets a new set of tables, "web", with a format version of its own (a `web_format` row in `control_meta`, from 1), upgraded by "The control database's upgrade" ([`../02-architecture.md`](../02-architecture.md) §5, §8). Later features (sharing, public links) each add tables by a step, and the format number goes up by one with each; the table of re-verification is not in this set but in the remote authorization set ([`08-reverification.md`](08-reverification.md) §6), so a deployment with the viewer off has it too:
+The control database gets a new set of tables, "web", with a format version of its own (a `web_format` row in `control_meta`, from 1), upgraded by "The control database's upgrade" ([`../02-architecture.md`](../02-architecture.md) §5, §8). Later features (public links) add tables by a step, and the format number goes up by one with each; the index of shares is not in this set but in the control plane's own ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md) §6), and the table of re-verification is not in this set but in the remote authorization set ([`08-reverification.md`](08-reverification.md) §6), so a deployment with the viewer off has it too:
 
 | Table | Content |
 |---|---|

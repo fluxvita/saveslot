@@ -116,7 +116,7 @@
 
 ## 4. 存储
 
-控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（共享、公开链接）各自按步骤加表，格式号随之加一；重新验证的表不在这一组，在远程授权组（[`08-reverification.md`](08-reverification.md) §6），关掉查看界面的部署也有：
+控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（公开链接）按步骤加表，格式号随之加一；分享的索引不在这一组，在控制面自己的那一组（[`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md) §6），重新验证的表不在这一组，在远程授权组（[`08-reverification.md`](08-reverification.md) §6），关掉查看界面的部署也有：
 
 | 表 | 内容 |
 |---|---|

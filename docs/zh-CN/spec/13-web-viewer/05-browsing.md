@@ -73,6 +73,7 @@
 | 一条记录 | `/slots/{slot_id}/tables/{table_id}/rows/{id}`：`id` 是行 ID（`r_…`）或实体 ID（`e_…`） |
 | 一项待处理事项 | `/pending/{item_id}` |
 | 一个 Artifact | `/artifacts/{artifact_id}`（[`01-origins.md`](01-origins.md)） |
+| 别人分享来的一个 Artifact | `/shared/{share_id}`（[`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)） |
 
 - 名字只用来显示，从不进地址。`table_id` 从 `catalog` 取。
 - 已被移除、被冻结、不在这个会话看得到的范围里、或从未存在过的 slot、表、记录或事项，一律答同一个「找不到」页；页面不说是哪一种。

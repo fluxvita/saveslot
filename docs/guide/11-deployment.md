@@ -508,7 +508,7 @@ Related to deployment and integration:
 | An app with a graphical interface | The command line, or leave it to an agent |
 | A developer SDK (embedding SaveSlot in someone else's agent) | There is only one form, the SaveSlot service |
 | Table-level and field-level data permissions | Four action permissions × slot range |
-| Slots shared by several people | One tenant is one user |
+| Slots shared by several people | One tenant is one user. In server mode a single Artifact can be shared with another account of the same deployment, which sees its live results and cannot read the slot |
 | Encryption | SaveSlot does no application-layer encryption; encryption at rest is the deployer's choice in server mode and the disk encryption's in local mode, and the operator of a server, the cloud service included, can read the data. Deletion relies on physical erasure. An export file can be encrypted with a passphrase (section 6) |
 | Confirmation pop-ups (MCP elicitation) | The agent obtains the user's agreement in the conversation before calling |
 | Deleting a whole account by a call to the interface | In server mode the operator does it with `server tenant delete` (chapter 13, section 3); in local mode, delete the data directory and the configuration directory (chapter 8, section 8). One slot is deleted whole by its user (chapter 8, section 12) |

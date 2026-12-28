@@ -100,7 +100,7 @@
 - **什么算读到 `ver`**：逐行读——`query`、`history` 的 `timeline` 返回的当前版本（`changes` 不返回 `ver`，不算）；以及本连接实例自己的写入回执里**已生效**的 `ver`。`sql`、聚合类读取、按时刻读到的历史版本不算；回执里 `candidate` 结果附的 `current_ver` 不算。派生行的 `ver` 不能用于写入，读派生表不登记行版本，只算读到 `sv`。
 - **删除执行之后，段里的写入**：段外照旧按格子认。一项删除执行之后，调用方在一行上有操作号落在它某段 [o, c) 里的 `write.base`（按事件头的 actor、`target` 块与任务块认，不论它当时是生效、佐证、候选还是待确认；任务块读不到的不算，与别处相同），而这次写入比调用方读到的版本、比段外认到的它自己的写入都晚时，不去猜它那时看到了什么，报 `read_first`（`reason` 是 `no_read`，`target: "row"`，`ref` 是这一行，与无可兜底时相同，不落事件）：调用方读一次，读到 c 或更晚的版本，带它再写。不取段里的操作号：段里那次写入要是候选或待确认，它并没有看到当时的生效值（回执里候选附的 `current_ver` 不算读到），取它会把段里别人在它之前的改动当成它看过的，一次本该是候选的写入就盖掉了别人的值；格没了，又分不出它当时生没生效。也不取 c：c 处的格只在 data-model「版本标记 `ver`」的判据成立时才算确认者自己的一次改动；取 c 等于把段里别人的写入当成它看过的。调用方读到的版本比它在段里的写入晚、落在段里的（执行之前读的），兜底照旧取这个读到的版本，按 data-model「版本标记 `ver`」判，与显式带回的相同。调用方自己在段里确认或撤回的删除不看：执行之后它们的格没了，兜底取到的是更早的版本，判出的漏看只会更多。执行之前同一次调用取它最近一次开过格的操作照常应答，执行之后先要读一次：这是执行前后不同的一处，它只会让调用方多读一次，不会把没看到的改动当成看到了。
 - **什么算读到 `item_ver`**：查看该事项的详情；或本次写入 / 删除 / 草稿提交**新生成**了该事项、且回执给出了它的全部内容（data-model「待处理事项 · 事项 ID 与事项版本」）。只列出事项 ID 的地方不算；回执里标了 `merged` 或 `refreshed` 的不算，要先看详情。`resolve` 报 `confirmation_mismatch` 时附带的 `current` 也不算，同候选附的 `current_ver`：它记进读取记录，但不作兜底，写入方改到该事项的目标时也不算读过它（第 5 节 `superseded[]`）。被拒的那个决定是按旧内容做的：不带 `item_ver` 重发时，照上面的兜底取调用方此前真正读到的版本（同一 `task` 下），这个版本就是被拒的那个时再次被拒；调用方在同一 `task` 下看过新版本的，按那次查看执行；在这个 `task` 下没读过的报 `read_first`。要按新内容处理，带上 `current` 里的 `item_ver`。
-- **什么算读到 `sv`**：本连接实例对该 slot 的任何一次读取，含 `catalog`，`activity` 除外（第 10 节）。带回的 `sv` 落后时不一概拒绝，只拒绝写到不兼容变化的字段（`schema_incompatible`）。
+- **什么算读到 `sv`**：本连接实例对该 slot 的任何一次读取，含 `catalog`，`activity` 除外（第 10 节）。别的账户经共享授权的读取记在用户主体名下，但不算用户读过，本节与 `my_last_read` 都不认（[`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md) §4）。带回的 `sv` 落后时不一概拒绝，只拒绝写到不兼容变化的字段（`schema_incompatible`）。
 - **前提里的 `ver`**（`ops[i].premises[j].ver`，5.1）与写入目标的 `ver` 同一套规则：应带回，没带时兜底，提醒是 `premise_ver_fallback`；无可兜底报 `read_first`。
 - **按来源键的 op 不用兜底**：它不带 `ver`，所见版本由内核取同步基线（5.1），不查读取记录，没读过也不报 `read_first`。
 
@@ -1061,6 +1061,19 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 `artifact.health` 用当前修订、参数默认值做一次求值与绑定检查（规则同保存时的试跑与绑定），除了下面的 `ArtifactSummary.health` 不保存任何东西；给出总的状态（`ok`、`broken`、`source_removed`），以及每个问题的 `path`、错误码、受影响的区块。`artifact.get` 带 `check: true` 时做同样的检查，结果里另带 `health` 与 `problems`：MCP 的 `artifact_get` 靠它给出失效的查询与区块，`artifact.health` 作为单独的操作留给 HTTP 与 CLI。`ArtifactSummary.health` 是最近一次结论，不是实时的：只由参数为默认值、在预算内做完的求值，以及健康检查（`artifact.health` 与带 `check` 的 `get`）写下；用了别的参数、或有查询被跳过的求值不改它。带 `evaluate` 或 `check` 的 `artifact.get` 自己得出了这样的结论时，它结果里的摘要给这个结论，不给调用之前存下的；结论没有写下（见下，或写入失败）时也一样：摘要说的就是得出结论的那个修订。
 
 写下它（`artifact.evaluate`、带 `evaluate` 或 `check` 的 `artifact.get`、`artifact.health`，都只要 `saveslot.read`）**不是修改**：不生成修订，不改 `updated_at`、`updated_by`。它是一次比较后写入：只在算出它的那个修订仍是当前修订时写（写入的条件里带那个修订号），否则不写。所以对修订 3 的求值在更新到修订 4 之后才做完，不会盖掉修订 4 的结论。
+
+**分享**（只有服务器模式；[`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md)）
+
+| 操作 | 做什么 |
+|---|---|
+| `artifact.share_invite` | 发出一份邀请，链接只在结果里给一次。不收 `Idempotency-Key`：没收到结果的，在 `artifact.shares` 里找到那一份撤回，再发 |
+| `artifact.shares` | 一个 Artifact 的邀请与共享授权：对方的账户名、状态，暂停的给改了什么。只读 |
+| `artifact.share_confirm` | 确认一份已接受的邀请，或看过改动之后恢复一份暂停的分享，恰好指明一样。带回的 `acceptance` 与此刻的不符，报 `confirmation_mismatch`（`changed`） |
+| `artifact.unshare` | 撤回一份共享授权或邀请，返回之后开始的请求拿不到数据 |
+| `shared.list` | 别人分享给调用方的 Artifact |
+| `shared.evaluate` | 凭共享授权的 ID 求值：只给绑定的列，参数只收声明过的，不给 SQL |
+
+前四个只给租户的用户会话与网页会话，后两个给任何用户会话与网页会话，读的是授权给这个账户的。六个都不给连接实例，不进 MCP；本机模式报 `not_in_this_version`。
 
 **求值**
 

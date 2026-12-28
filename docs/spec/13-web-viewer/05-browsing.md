@@ -73,6 +73,7 @@ Pages have fixed addresses built from IDs only, so a link an Agent gives keeps w
 | A record | `/slots/{slot_id}/tables/{table_id}/rows/{id}`: `id` is the row ID (`r_…`) or the entity ID (`e_…`) |
 | A pending item | `/pending/{item_id}` |
 | An Artifact | `/artifacts/{artifact_id}` ([`01-origins.md`](01-origins.md)) |
+| An Artifact someone else shares | `/shared/{share_id}` ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)) |
 
 - Names are only shown, never part of an address. `table_id` comes from `catalog`.
 - A slot, table, record or item that was removed, is frozen, is outside what the session can see, or never existed is answered by the same "not found" page; the page does not say which.
