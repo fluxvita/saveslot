@@ -334,16 +334,6 @@ const refOut = (r: ItemRef) =>
     ? { event: r.event, existence: r.k }
     : { event: r.event, field: r.target, k: r.k };
 
-/** Whether `again` has every target `block` names and others besides. */
-const regained = (
-  block: Readonly<Record<string, unknown>>,
-  again: Readonly<Record<string, unknown>>,
-): boolean => {
-  const now = new Set(candidateTargets(again));
-  const was = candidateTargets(block);
-  return now.size > was.length && was.every((t) => now.has(t));
-};
-
 /**
  * Whether two candidate's blocks say the same. `deps` names what the intervals come from, as a set:
  * the order it was worked out in on another state of the row says nothing.
@@ -717,38 +707,11 @@ export function cancellationItemEventsOf(input: {
       items: [...new Set(layer.opened.map((o) => o.succeeds))],
     });
   }
-  // A member back into an item restored, or into an open one, that does not come back whole as its
-  // block gives it (another deletion still pending takes part of it away): its entries would need
-  // giving again on an item not open, which this version does not do.
   for (const id of layer.restored) {
-    const x = input.items.get(id);
-    if (x === undefined) {
+    if (!input.items.has(id)) {
       throw new WriteError("internal", "a cancellation restoring an item the row does not hold", {
         reason: "inconsistent",
       });
-    }
-    // An item restored one of whose entries in use another pending deletion lists: carried out,
-    // that deletion clears it and leaves the item open without it. Its entries would need giving
-    // again on the item restored, which this version does not do (07-scope «Cancellations in this
-    // version»).
-    if (entryBlocksInUse(id, input.events, x.dropped).some((b) => input.listed?.has(b) === true)) {
-      throw notCancelled("restoring an item whose entries another pending deletion lists", {
-        kind: "items_restored",
-        item: id,
-      });
-    }
-    for (const [k, block] of x.candidates) {
-      if (x.dropped.has(k)) continue;
-      const again = candidateAfter(block, after, hadOf(x, k));
-      // More of it than its block has: the deletion that took the rest was cancelled while the item
-      // was superseded, when nothing could give it again. The refresh below does.
-      if (again !== undefined && regained(block, again)) continue;
-      if (again === undefined || !sameCandidate(again, block)) {
-        throw notCancelled("restoring an item whose candidates are not as they were", {
-          kind: "items_restored",
-          item: id,
-        });
-      }
     }
   }
   const at = { upTo: self as never };
@@ -767,6 +730,11 @@ export function cancellationItemEventsOf(input: {
     if (t.type === "awaiting_confirmation" && input.removes?.has(t.origin) === true)
       t.removes = true;
   }
+  // Whether another pending deletion lists a block: an item restored gives what it uses of these
+  // again, so that the deletion, carried out, does not take it from an open item. An item a
+  // deletion superseded was not refreshed for the deletions confirmed after it.
+  const listed = (at: Seq | undefined, path: string): boolean =>
+    at !== undefined && input.listed?.has(`${at} ${path}`) === true;
   const supersededEvents: NewEvent[] = layer.superseded.map((item) => ({
     type: "item.superseded",
     slot: input.slot as never,
@@ -824,14 +792,16 @@ export function cancellationItemEventsOf(input: {
         continue;
       }
       // Given again on the state after where the block last given is the deletion cancelled's (its
-      // refresh cut the candidate), or where part of it comes back: otherwise the block as given
-      // stands (09 §5.8: a refresh gives again only the candidates it names).
+      // refresh cut the candidate), or where part of it comes back; in an item restored, also where
+      // the block says something else than the state after, or another pending deletion lists it.
+      // Otherwise the block as given stands (09 §5.8: a refresh gives again only the candidates it
+      // names).
       const at = x.candidateAt.get(k);
       const byCancelled = at !== undefined && input.opOf(at) === input.cancelled;
       if (
         byCancelled ||
         keys.some((key) => back.has(key) || left.has(key)) ||
-        (restoredNow.has(r.item) && regained(block, again))
+        (restoredNow.has(r.item) && (!sameCandidate(again, block) || listed(at, `candidates/${k}`)))
       ) {
         regiven[`candidates/${k}`] = again;
       }
@@ -858,6 +828,10 @@ export function cancellationItemEventsOf(input: {
     const contents = contentBlocks(itemContents(after, { ...t, refs, dropped: stillDropped }, at));
     if (
       unlessSame.has(r.item) &&
+      !(
+        restoredNow.has(r.item) &&
+        entryBlocksInUse(r.item, input.events, x.dropped).some((b) => input.listed?.has(b) === true)
+      ) &&
       dropped.length === 0 &&
       restored.length === 0 &&
       Object.keys(regiven).length === 0 &&

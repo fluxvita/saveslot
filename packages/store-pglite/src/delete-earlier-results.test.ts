@@ -151,10 +151,10 @@ describe("a state table, an item open on a stretch narrower than the value under
     );
 });
 
-// 07-scope «Cancellations in this version»: the entries of the item it would put back are on the
-// list of a deletion still pending. Nothing is lost: that one is cancelled first.
+// 09-event-format «item.refreshed» `entries_restored`: the entries of the item it puts back are on
+// the list of a deletion still pending; the item gives them again.
 it.each(KINDS)(
-  "a table of kind %s: a cancellation putting an item back waits for the later deletion of its entries",
+  "a table of kind %s: a cancellation puts an item back whose entries a later deletion, still pending, lists",
   async (kind) => {
     const r = await row(kind);
     const [quince, medlar] = await twoWords(r, 1);
@@ -163,11 +163,9 @@ it.each(KINDS)(
     const first = await remove(medlar);
     const closing = await remove(candidate);
     const last = await remove(quince);
-    await expect(cancel(closing)).rejects.toMatchObject({
-      detail: { kind: "items_restored", deletions: [last] },
-    });
-    await cancel(last);
     await cancel(closing);
+    await replaysTheSame();
+    await cancel(last);
     expect(await word(r)).toBe("quince");
     await cancel(first);
     expect(await word(r)).toBe("medlar");

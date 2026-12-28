@@ -965,10 +965,9 @@ describe.each(both)("%s table", (_, schema, isState) => {
       // source and supersedes the item; D2 is confirmed and cancelled while D1 is pending; D3
       // deletes #4's source. On its own D3 restates #4 alone (the reference evaluator's
       // `restatedAlone`), so it does not list the item's candidates' block: worked out against the
-      // blocks D2's cancellation gave with D1 pending, it did, and cancelling D1 was then refused
-      // (`items_restored`, an open item left without its candidate once D3 is carried out).
+      // blocks D2's cancellation gave with D1 pending, it did, and cancelling D1 was then refused.
       // Cancelling D1 now brings the item back with its entries, the three ways agreeing.
-      const before = refused["cancel items_restored"] ?? 0;
+      const before = refused["cancel cancellation_opens_item"] ?? 0;
       await checkSample(
         [
           {
@@ -1013,7 +1012,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
         [470946085, 1022252215, 829362384],
         897882460,
       );
-      expect(refused["cancel items_restored"] ?? 0).toBe(before);
+      expect(refused["cancel cancellation_opens_item"] ?? 0).toBe(before);
       const cancellations = await main.store.read(async (tx) =>
         (
           await tx.query<{ n: unknown }>(

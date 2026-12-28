@@ -476,18 +476,6 @@ describe("a successor restored after an earlier deletion that refreshed it was c
 
 // --- the order a restore puts back what a backup lacks -------------------------------------------
 
-/**
- * #1365: a later cancellation, live and on the tenant restored, by the deletion cancelled. D3's is
- * refused live and accepted on the tenant restored, though the states compared were the same.
- */
-const FOLLOW_UP: Record<"D2" | "D3", { live: unknown; restored: unknown }> = {
-  D2: {
-    live: ["internal", "not_implemented", "items_restored"],
-    restored: ["internal", "not_implemented", "items_restored"],
-  },
-  D3: { live: ["internal", "not_implemented", "items_restored"], restored: undefined },
-};
-
 /** A step of a history after `history`: a confirmation, a cancellation, a deletion carried out, a backup. */
 type Step =
   | readonly ["confirm", Said, string]
@@ -654,7 +642,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
   }
 
   it(
-    'T deletes "other" (another row), D1 "five", D2 "three"; backup; D2, then D1 cancelled, T carried out: stopped after each step and taken up again, the same events and state',
+    'T deletes "other" (another row), D1 "nine wide", D2 "five"; backup; D2, then D1 cancelled, T carried out: stopped after each step and taken up again, the same events and state',
     async () => {
       // The registry's order puts T's tombstone first, then D1's withdrawal, refused while D2 is
       // pending. The run taken up again tries the registry's order of the steps left first, as
@@ -663,8 +651,8 @@ describe("a restore puts back what a backup lacks in an order live could have ha
         false,
         [
           confirmOf("other", "T"),
-          confirmOf("five", "D1"),
-          confirmOf("three", "D2"),
+          confirmOf("nine wide", "D1"),
+          confirmOf("five", "D2"),
           BACKUP,
           cancelOf("D2"),
           cancelOf("D1"),
@@ -676,7 +664,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const both = await h.restoreBoth(backup);
       expect(restoreError(both.registry.error)).toMatchObject({
         code: "deletion_again_not_implemented",
-        kind: "items_restored",
+        kind: "cancellation_opens_item",
       });
       expect(both.now.error).toBeUndefined();
       expect(await h.state(h.put?.store as never)).toEqual(now);
@@ -686,7 +674,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
   );
 
   it.each([false, true] as const)(
-    'two candidates; D1 deletes "five", D2 "nine early", D3 "nine wide", D4 "nine narrow"; backup; all four cancelled newest first (with T, a deletion of another row registered first and cancelled after the backup: %s): the restored tenant as live',
+    'two candidates; D1 deletes "nine wide", D2 "five", D3 "nine early", D4 "nine narrow"; backup; all four cancelled newest first (with T, a deletion of another row registered first and cancelled after the backup: %s): the restored tenant as live',
     async (withOther) => {
       // The group of the entity needs several reorderings (four withdrawals made newest first take
       // 6 tries). T's withdrawal, another group, comes first in the registry: ordered alone, each
@@ -695,9 +683,9 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const t = withOther ? await deleteSaid("other", "T") : undefined;
       const ds: string[] = [];
       for (const [text, name] of [
-        ["five", "D1"],
-        ["nine early", "D2"],
-        ["nine wide", "D3"],
+        ["nine wide", "D1"],
+        ["five", "D2"],
+        ["nine early", "D3"],
         ["nine narrow", "D4"],
       ] as const)
         ds.push((await deleteSaid(text, name)).id);
@@ -724,9 +712,9 @@ describe("a restore puts back what a backup lacks in an order live could have ha
     [8, true],
     [9, true],
   ] as const)(
-    'on %i entities apart, D1 deletes "five", D2 "three" (confirmations interleaved: %s); backup; on each, D2 then D1 cancelled: each entity ordered apart, the restored tenant as live',
+    'on %i entities apart, D1 deletes "nine wide", D2 "five" (confirmations interleaved: %s); backup; on each, D2 then D1 cancelled: each entity ordered apart, the restored tenant as live',
     async (n, interleaved) => {
-      // Each entity in the #1261 shape: in the registry's order D1's withdrawal comes first and is
+      // Each entity so that: in the registry's order D1's withdrawal comes first and is
       // refused while D2 is pending. The search orders each entity's steps apart, with a bound of
       // its own: one bound for the whole restore refuses 4 entities with every D1 first, and 9
       // interleaved.
@@ -735,11 +723,11 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const d1: string[] = [];
       const d2: string[] = [];
       for (const tag of tags) {
-        d1.push((await deleteSaid(`five${tag}` as Said, `D1${tag}`)).id);
-        if (interleaved) d2.push((await deleteSaid(`three${tag}` as Said, `D2${tag}`)).id);
+        d1.push((await deleteSaid(`nine wide${tag}` as Said, `D1${tag}`)).id);
+        if (interleaved) d2.push((await deleteSaid(`five${tag}` as Said, `D2${tag}`)).id);
       }
       if (!interleaved)
-        for (const tag of tags) d2.push((await deleteSaid(`three${tag}` as Said, `D2${tag}`)).id);
+        for (const tag of tags) d2.push((await deleteSaid(`five${tag}` as Said, `D2${tag}`)).id);
       const backup = await h.backup();
       for (const [k] of tags.entries()) {
         expect(await refusal(d2[k] as string)).toBeUndefined();
@@ -750,7 +738,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const both = await h.restoreBoth(backup);
       expect(restoreError(both.registry.error)).toMatchObject({
         code: "deletion_again_not_implemented",
-        kind: "items_restored",
+        kind: "cancellation_opens_item",
       });
       expect(restoreError(both.now.error)).toBeUndefined();
       const put = h.put?.store as never;
@@ -779,8 +767,8 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const d1: string[] = [];
       const d2: string[] = [];
       for (const tag of tags) {
-        d1.push((await deleteSaid(`five${tag}` as Said, `D1${tag}`)).id);
-        d2.push((await deleteSaid(`three${tag}` as Said, `D2${tag}`)).id);
+        d1.push((await deleteSaid(`nine wide${tag}` as Said, `D1${tag}`)).id);
+        d2.push((await deleteSaid(`five${tag}` as Said, `D2${tag}`)).id);
       }
       const backup = await h.backup();
       for (const [k] of tags.entries()) {
@@ -791,7 +779,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const both = await h.restoreBoth(backup);
       expect(restoreError(both.registry.error)).toMatchObject({
         code: "deletion_again_not_implemented",
-        kind: "items_restored",
+        kind: "cancellation_opens_item",
       });
       expect(restoreError(both.now.error)).toBeUndefined();
       const put = h.put?.store as never;
@@ -802,17 +790,17 @@ describe("a restore puts back what a backup lacks in an order live could have ha
   );
 
   it(
-    'two entities, their steps interleaved in the registry (B1 A1 A2 B2): B1 "five #b", A1 "five #a", A2 "three #a", B2 "nine wide #b"; backup; A2, A1, B1, B2 cancelled: merged by registry position, stopped after each step and taken up again, the same events',
+    'two entities, their steps interleaved in the registry (B1 A1 A2 B2): B1 "five #b", A1 "nine wide #a", A2 "five #a", B2 "nine wide #b"; backup; A2, A1, B1, B2 cancelled: merged by registry position, stopped after each step and taken up again, the same events',
     async () => {
-      // Group A (the #1261 pair) is reordered (A2, A1); group B keeps its order. Merged by
+      // Group A is reordered (A2, A1); group B keeps its order. Merged by
       // registry position the withdrawals go B1, A2, A1, B2; one group after another would give
       // B1, B2, A2, A1.
       await h.history(false, false, " #b");
       await h.history(false, false, " #a");
       const id = {
         B1: (await deleteSaid("five #b" as Said, "B1")).id,
-        A1: (await deleteSaid("five #a" as Said, "A1")).id,
-        A2: (await deleteSaid("three #a" as Said, "A2")).id,
+        A1: (await deleteSaid("nine wide #a" as Said, "A1")).id,
+        A2: (await deleteSaid("five #a" as Said, "A2")).id,
         B2: (await deleteSaid("nine wide #b" as Said, "B2")).id,
       };
       const backup = await h.backup();
@@ -821,7 +809,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const now = await h.state(h.s.store);
       const kept = h.anchorBytes();
       const both = await h.restoreBoth(backup);
-      expect(restoreError(both.registry.error)).toMatchObject({ kind: "items_restored" });
+      expect(restoreError(both.registry.error)).toMatchObject({ kind: "cancellation_opens_item" });
       expect(restoreError(both.now.error)).toBeUndefined();
       const put = h.put?.store as never;
       expect(await h.state(put)).toEqual(now);
@@ -847,8 +835,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
     async (later) => {
       // The registry's order puts D1's withdrawal back before D2's and D3's confirmations, where
       // live made them first; it is accepted, so the search is not reached. The state compared
-      // reads as live; a later cancellation shows what it does not: what that cancellation is
-      // allowed may differ (#1365). The rows and the deletions' states stay the same.
+      // reads as live, and the later cancellation goes through on both.
       await history(true);
       const d1 = await deleteSaid("five", "D1");
       const backup = await h.backup();
@@ -862,9 +849,13 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       expect(both.registry.error).toBeUndefined();
       const put = h.put?.store as never;
       expect(await h.state(put)).toEqual(now);
+      // The two share the register: each cancels on it as it was.
+      const kept = h.anchorBytes();
       const live = await h.refusal(ids[later]);
+      h.setAnchorBytes(kept);
       const restored = await h.refusal(ids[later], put);
-      expect({ live, restored }).toEqual(FOLLOW_UP[later]);
+      expect({ live, restored }).toEqual({ live: undefined, restored: undefined });
+      expect(await h.state(put)).toEqual(await h.state(h.s.store));
       expect(await h.replaysTheSame(put)).toEqual([]);
     },
     T,
@@ -1158,72 +1149,117 @@ const OUTCOMES: Record<string, Record<string, { live: string[]; restore: string[
  * (`ok`: the restored tenant reads as the live one). A restore puts the withdrawals a backup lacks
  * back in the registry's order first. Where live cancelled a later deletion of the row first and an
  * earlier one after it, the earlier one's withdrawal is then put back while the later one is still
- * pending, which this version refuses in these shapes (`items_restored`, `cancellation_opens_item`):
+ * pending, which this version refuses in some of these shapes (`cancellation_opens_item`):
  * the restore then finds another order live could have had, and is accepted (`ok (the registry's
  * order: <the refusal there>)`). Every restore the registry's order accepts appends the same events
  * as before the restore searched for an order.
  */
 const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[] }>> = {
   'one candidate: D1 deletes "five", D2 "nine wide"': {
-    "D1, D2": { live: ["D1: cancelled", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["ok", "ok"] },
-  },
-  'one candidate: D1 deletes "five", D2 "three"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "D2, D1": {
       live: ["D2: cancelled", "D1: cancelled"],
-      restore: ["ok (the registry's order: items_restored)", "ok"],
+      restore: ["ok", "ok"],
+    },
+  },
+  'one candidate: D1 deletes "five", D2 "three"': {
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancelled"],
+      restore: ["ok", "ok"],
     },
   },
   'two candidates: D1 deletes "five", D2 "nine early"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "D2, D1": {
       live: ["D2: cancelled", "D1: cancelled"],
-      restore: ["ok (the registry's order: items_restored)", "ok"],
+      restore: ["ok", "ok"],
     },
   },
   'two candidates: D1 deletes "five", D2 "nine narrow"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "D2, D1": {
       live: ["D2: cancelled", "D1: cancelled"],
-      restore: ["ok (the registry's order: items_restored)", "ok"],
+      restore: ["ok", "ok"],
     },
   },
   'two candidates: D1 deletes "five", D2 "three"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "D2, D1": {
       live: ["D2: cancelled", "D1: cancelled"],
-      restore: ["ok (the registry's order: items_restored)", "ok"],
+      restore: ["ok", "ok"],
     },
   },
   'two candidates: D1 deletes "five", D2 "nine wide"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "D2, D1": {
       live: ["D2: cancelled", "D1: cancelled"],
-      restore: ["ok (the registry's order: items_restored)", "ok"],
+      restore: ["ok", "ok"],
     },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine early"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancellation_opens_item"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancellation_opens_item"],
+      restore: ["ok", "ok"],
+    },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine narrow"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancellation_opens_item"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancellation_opens_item"],
+      restore: ["ok", "ok"],
+    },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "three"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancellation_opens_item"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancellation_opens_item"],
+      restore: ["ok", "ok"],
+    },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine wide"': {
-    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D1, D2": {
+      live: ["D1: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "D2, D1": {
       live: ["D2: cancelled", "D1: cancelled"],
-      restore: ["ok (the registry's order: items_restored)", "ok"],
+      restore: ["ok", "ok"],
     },
   },
   'one candidate: Da deletes "nine wide", Db "five"': {
-    "Da, Db": { live: ["Da: cancellation_opens_item", "Db: cancelled"], restore: ["ok", "ok"] },
+    "Da, Db": {
+      live: ["Da: cancellation_opens_item", "Db: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "Db, Da": {
       live: ["Db: cancelled", "Da: cancelled"],
       restore: ["ok (the registry's order: cancellation_opens_item)", "ok"],
@@ -1257,62 +1293,71 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D0 "three", d "nine narrow"': {
     "D1, D0, d": {
-      live: ["D1: items_restored", "D0: cancelled", "d: cancellation_opens_item"],
+      live: ["D1: cancelled", "D0: cancelled", "d: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D1, d, D0": {
-      live: ["D1: items_restored", "d: cancelled", "D0: cancellation_opens_item"],
+      live: ["D1: cancelled", "d: cancelled", "D0: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D0, D1, d": {
-      live: ["D0: cancelled", "D1: items_restored", "d: cancellation_opens_item"],
+      live: ["D0: cancelled", "D1: cancelled", "d: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D0, d, D1": {
-      live: ["D0: cancelled", "d: cancellation_opens_item", "D1: items_restored"],
+      live: ["D0: cancelled", "d: cancellation_opens_item", "D1: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "d, D1, D0": {
-      live: ["d: cancelled", "D1: items_restored", "D0: cancellation_opens_item"],
+      live: ["d: cancelled", "D1: cancelled", "D0: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "d, D0, D1": {
-      live: ["d: cancelled", "D0: cancellation_opens_item", "D1: items_restored"],
+      live: ["d: cancelled", "D0: cancellation_opens_item", "D1: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", d "nine narrow", x "nine wide"': {
     "D1, d, x": {
-      live: ["D1: cancelled", "d: items_restored", "x: items_restored"],
+      live: ["D1: cancelled", "d: cancelled", "x: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D1, x, d": {
-      live: ["D1: cancelled", "x: items_restored", "d: items_restored"],
+      live: ["D1: cancelled", "x: cancelled", "d: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "d, D1, x": {
-      live: ["d: cancellation_opens_item", "D1: cancelled", "x: items_restored"],
+      live: ["d: cancellation_opens_item", "D1: cancelled", "x: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "d, x, D1": {
-      live: ["d: cancellation_opens_item", "x: cancelled", "D1: items_restored"],
+      live: ["d: cancellation_opens_item", "x: cancelled", "D1: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "x, D1, d": {
-      live: ["x: cancelled", "D1: items_restored", "d: cancellation_opens_item"],
+      live: ["x: cancelled", "D1: cancelled", "d: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "x, d, D1": {
-      live: ["x: cancelled", "d: cancellation_opens_item", "D1: items_restored"],
+      live: ["x: cancelled", "d: cancellation_opens_item", "D1: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
   },
   'one candidate: D1 deletes "five", is cancelled, "D1 again" deletes it again, D2 "nine wide"': {
-    "D1 again, D2": { live: ["D1 again: cancelled", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1 again": { live: ["D2: cancelled", "D1 again: cancelled"], restore: ["ok", "ok"] },
+    "D1 again, D2": {
+      live: ["D1 again: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok"],
+    },
+    "D2, D1 again": {
+      live: ["D2: cancelled", "D1 again: cancelled"],
+      restore: ["ok", "ok"],
+    },
   },
   'two candidates: Dn deletes "nine narrow", D5 "five"': {
-    "Dn, D5": { live: ["Dn: cancellation_opens_item", "D5: cancelled"], restore: ["ok", "ok"] },
+    "Dn, D5": {
+      live: ["Dn: cancellation_opens_item", "D5: cancelled"],
+      restore: ["ok", "ok"],
+    },
     "D5, Dn": {
       live: ["D5: cancelled", "Dn: cancelled"],
       restore: ["ok (the registry's order: cancellation_opens_item)", "ok"],
@@ -1320,61 +1365,53 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
   },
   'two candidates: D1 deletes "five", D2 "nine early", D3 "nine wide"': {
     "D1, D2, D3": {
-      live: ["D1: items_restored", "D2: cancelled", "D3: cancelled"],
+      live: ["D1: cancelled", "D2: cancelled", "D3: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D1, D3, D2": {
-      live: ["D1: items_restored", "D3: cancelled", "D2: cancelled"],
+      live: ["D1: cancelled", "D3: cancelled", "D2: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D2, D1, D3": {
-      live: ["D2: cancelled", "D1: items_restored", "D3: cancelled"],
+      live: ["D2: cancelled", "D1: cancelled", "D3: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D2, D3, D1": {
       live: ["D2: cancelled", "D3: cancelled", "D1: cancelled"],
-      restore: [
-        "ok (the registry's order: items_restored)",
-        "ok (the registry's order: items_restored)",
-        "ok",
-      ],
+      restore: ["ok", "ok", "ok"],
     },
     "D3, D1, D2": {
-      live: ["D3: cancelled", "D1: items_restored", "D2: cancelled"],
+      live: ["D3: cancelled", "D1: cancelled", "D2: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D3, D2, D1": {
       live: ["D3: cancelled", "D2: cancelled", "D1: cancelled"],
-      restore: [
-        "ok (the registry's order: items_restored)",
-        "ok (the registry's order: items_restored)",
-        "ok",
-      ],
+      restore: ["ok", "ok", "ok"],
     },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine early", D3 "nine wide"': {
     "D1, D2, D3": {
-      live: ["D1: items_restored", "D2: cancellation_opens_item", "D3: cancelled"],
+      live: ["D1: cancelled", "D2: cancelled", "D3: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D1, D3, D2": {
-      live: ["D1: items_restored", "D3: cancelled", "D2: cancellation_opens_item"],
+      live: ["D1: cancelled", "D3: cancelled", "D2: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D2, D1, D3": {
-      live: ["D2: cancellation_opens_item", "D1: items_restored", "D3: cancelled"],
+      live: ["D2: cancellation_opens_item", "D1: cancelled", "D3: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D2, D3, D1": {
-      live: ["D2: cancellation_opens_item", "D3: cancelled", "D1: items_restored"],
+      live: ["D2: cancellation_opens_item", "D3: cancelled", "D1: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D3, D1, D2": {
-      live: ["D3: cancelled", "D1: items_restored", "D2: cancellation_opens_item"],
+      live: ["D3: cancelled", "D1: cancelled", "D2: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
     "D3, D2, D1": {
-      live: ["D3: cancelled", "D2: cancellation_opens_item", "D1: items_restored"],
+      live: ["D3: cancelled", "D2: cancellation_opens_item", "D1: cancelled"],
       restore: ["ok", "ok", "ok"],
     },
   },
@@ -1446,21 +1483,19 @@ describe("a refused cancellation names the row's later pending deletions to canc
 });
 
 it(
-  "an earlier deletion cancelled first: the two left are each refused for the other, and none is named (07-scope-v1 «Cancellations in this version»)",
+  "an earlier deletion cancelled first: one of the two left is refused for the other, and none is named (07-scope-v1 «Cancellations in this version»); that one cancelled, it goes through",
   async () => {
     await history(true);
     const first = await deleteSaid("nine early", "D1");
-    const five = await deleteSaid("five", "D2");
-    const three = await deleteSaid("three", "D3");
+    const three = await deleteSaid("three", "D2");
+    const five = await deleteSaid("five", "D3");
     await cancel(first.id);
-    for (const [d, kind] of [
-      [five, "items_restored"],
-      [three, "cancellation_opens_item"],
-    ] as const) {
-      const e = await h.refused(d.id);
-      expect([e?.detail?.kind, e?.detail?.deletions]).toEqual([kind, undefined]);
-      expect(e?.message).not.toContain("may go through");
-    }
+    const e = await h.refused(three.id);
+    expect([e?.detail?.kind, e?.detail?.deletions]).toEqual(["cancellation_opens_item", undefined]);
+    expect(e?.message).not.toContain("may go through");
+    expect(await h.refused(five.id)).toBeUndefined();
+    expect(await h.refused(three.id)).toBeUndefined();
+    expect(await replaysTheSame()).toEqual([]);
   },
   T,
 );

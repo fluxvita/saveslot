@@ -50,11 +50,11 @@ describe.each([false, true])("three deletions of one row, a field group: %s", (t
 
   // The orders of the walk, each with what was said and what then went through.
   it.each([
-    ["ABC", ["CB", "refused", "refused"]],
-    ["ACB", ["CB", "refused", "refused"]],
-    ["BAC", ["CA", "refused", "none"]],
+    ["ABC", ["CB", "none", "none"]],
+    ["ACB", ["CB", "none", "none"]],
+    ["BAC", ["CA", "none", "none"]],
     ["BCA", ["CA", "none", "none"]],
-    ["CAB", ["none", "refused", "none"]],
+    ["CAB", ["none", "none", "none"]],
     ["CBA", ["none", "none", "none"]],
   ] as const)(
     "cancelled in the order %s",
@@ -114,15 +114,14 @@ describe.each([false, true])(
       ds.map((x) => ({ deletion: x.id, expires_at: x.due }));
 
     it(
-      "one that is on no row of the one cancelled is named too, and can no longer be cancelled",
+      "one that is on no row of the one cancelled is named too; each can still be cancelled",
       async () => {
         const d0 = await forget("amount of 2");
         const d1 = await forget("amount of 1 there", "amount of 3 there");
         const d2 = await forget("place of 3", "amount of 2 there");
         const d3 = await forget("amount of 3", "dates of 3 there");
         expect((await cancel(d1.id)).still_pending).toEqual(listed(d3, d2, d0));
-        for (const d of [d3, d2, d0])
-          expect(await refused(d.id)).toEqual({ kind: "items_restored" });
+        for (const d of [d3, d2, d0]) expect((await refused(d.id)).kind).toBeUndefined();
       },
       T,
     );

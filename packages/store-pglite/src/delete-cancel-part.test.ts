@@ -229,14 +229,33 @@ describe.each(["trips", "plans"])("a candidate of a field group, table %s", (tab
       const between = await shown(table);
       const b = await remove(second);
       expect((await shown(table)).items).toEqual([]);
-      // The earlier first: refused, naming the later one, which is what to cancel before it
-      // (07-scope-v1 «Cancellations in this version», `items_restored`).
-      const refused = await cancel(a).catch((e) => e);
-      expect(refused.detail).toMatchObject({ kind: "items_restored", deletions: [b] });
       await cancel(b);
       expect(await shown(table)).toEqual(between);
       await sameFromEmpty();
       await cancel(a);
+      expect(await shown(table)).toEqual(before);
+      await sameFromEmpty();
+    },
+    T,
+  );
+
+  it.each([
+    { first: PLACE, second: AMOUNT },
+    { first: AMOUNT, second: PLACE },
+  ])(
+    "both deleted one after the other ($first, $second): the earlier cancelled first, the item as with the later alone",
+    async ({ first, second }) => {
+      await candidate(table);
+      const before = await shown(table);
+      const alone = await remove(second);
+      const want = await shown(table);
+      await cancel(alone);
+      const a = await remove(first);
+      const b = await remove(second);
+      await cancel(a);
+      expect(await shown(table)).toEqual(want);
+      await sameFromEmpty();
+      await cancel(b);
       expect(await shown(table)).toEqual(before);
       await sameFromEmpty();
     },

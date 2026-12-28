@@ -53,6 +53,8 @@ export const C = "conflict of nine wide";
 export const S = "awaiting of nine wide, opened by D1";
 export const S2 = "awaiting of nine narrow, opened by D1";
 
+const ITEM_CONTENT = /^(scope_valid|(candidates|current|previous|proposed|impact)\/\d+)$/;
+
 /**
  * One live tenant (`s`), a store to replay it into (`scratch`), and one a backup is put back into
  * (`put`), with a file anchor made anew by `reset`.
@@ -374,6 +376,49 @@ export class CancelSuccessor {
         origin: Number(t.origin_event),
         state: state.get(t.item),
       });
+    }
+    return out;
+  }
+
+  /**
+   * What each open item shows, by its name (with "a deletion" for the deletion that opened it) and
+   * path, as the log last gives it: its candidates by their index, less those dropped; every other
+   * group as the latest event giving the groups gave it (09-event-format «item.refreshed»).
+   * `listed`: whether a deletion still pending lists the block.
+   */
+  async contents(): Promise<Map<string, Map<string, { body: string | null; listed: boolean }>>> {
+    const listed = new Set(
+      (
+        await this.rows(
+          `SELECT c.body FROM deletions d
+           JOIN log_content c ON c.seq = d.confirmed_seq AND c.path = 'positions'
+           WHERE d.state = 'pending'`,
+        )
+      ).flatMap((x) => JSON.parse(x.body).map((p: Any) => `${p.seq} ${p.path}`)),
+    );
+    const blocks = await this.rows(
+      `SELECT e.seq, e.type, t.body AS target, c.path, c.body FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       LEFT JOIN log_content c ON c.seq = e.seq AND c.path <> 'target'
+       WHERE e.type IN ('item.created', 'item.merged', 'item.refreshed') ORDER BY e.seq, c.path`,
+    );
+    const out = new Map<string, Map<string, { body: string | null; listed: boolean }>>();
+    for (const [id, item] of await this.items()) {
+      if (item.state !== "open") continue;
+      const now = new Map<string, { body: string | null; listed: boolean }>();
+      let last: number | undefined;
+      for (const x of blocks) {
+        const target = JSON.parse(x.target);
+        if (target.item !== id) continue;
+        if (last !== Number(x.seq)) {
+          for (const p of [...now.keys()]) if (!p.startsWith("candidates/")) now.delete(p);
+          for (const k of target.dropped_candidates ?? []) now.delete(`candidates/${k}`);
+          last = Number(x.seq);
+        }
+        if (x.path !== null && ITEM_CONTENT.test(x.path))
+          now.set(x.path, { body: x.body, listed: listed.has(`${x.seq} ${x.path}`) });
+      }
+      out.set(item.name.replace(/opened by .*$/, "opened by a deletion"), now);
     }
     return out;
   }
