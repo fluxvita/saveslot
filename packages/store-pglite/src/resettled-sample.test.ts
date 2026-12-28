@@ -496,6 +496,141 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     600_000,
   );
 
+  it("the change it made stays in `history` while the value's source is being deleted", async () => {
+    const wrong = rows.filter((r) => r.title === "both" || r.title === "undo");
+    const before = Number((await sql("SELECT max(op) AS n FROM log_events"))[0].n);
+    const op = await resettle(wrong, await givenValues(wrong));
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-anchor-"));
+    try {
+      const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+      for (const r of wrong) {
+        const change = async (): Promise<Any> => {
+          const h: Any = await history(s.store, ctx(), {
+            mode: "changes",
+            table: r.kind,
+            ...targetOf(r),
+            since: before,
+            until: op,
+          } as never);
+          return h.changes.map((c: Any) => ({
+            seq: c.seq,
+            fields: Object.keys(c.fields).sort(),
+            partial: c.partially_deleted ?? false,
+          }));
+        };
+        const at = `${r.kind} ${r.title}`;
+        const listed = [{ seq: op, fields: ["amount", "rate"], partial: false }];
+        expect(await change(), at).toEqual(listed);
+        const words = `${at} ${r.title === "both" ? "two" : "one"}`;
+        const [x] = await sql(
+          `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+           WHERE c.path = 'text' AND c.body LIKE $1`,
+          [`%"${words}"%`],
+        );
+        const { binding } = await previewDeletion(s.store, { sources: [x.id] } as never);
+        const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: `dc_${words.replaceAll(" ", "_")}`,
+        } as never);
+        expect(await change(), `${at}, deleted`).toEqual([{ ...listed[0], partial: true }]);
+        await cancelDeletion(s.store, anchor, ctx(), {
+          id: d.deletion.id,
+          request: { content: "cancel" },
+        } as never);
+        expect(await change(), `${at}, given back`).toEqual(listed);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The block the event copies was given while another deletion was pending on the row, which is
+  // withdrawn before the event, or after it. (Only this log has such a block.)
+  it.runIf(name === "restated").each(["before the event", "after the event"])(
+    "a deletion that lists the block it copied lists its copy: the other one withdrawn %s",
+    async (when) => {
+      const undone = rows.filter((r) => r.title === "undo");
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-anchor-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        const withdraw = (id: string) =>
+          cancelDeletion(s.store, anchor, ctx(), { id, request: { content: "cancel" } } as never);
+        const confirm = async (words: string): Promise<{ id: string; listed: Set<string> }> => {
+          const [x] = await sql(
+            `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+             WHERE c.path = 'text' AND c.body LIKE $1`,
+            [`%"${words}"%`],
+          );
+          const { binding } = await previewDeletion(s.store, { sources: [x.id] } as never);
+          const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+            binding,
+            handle: `dc_${words.replaceAll(" ", "_")}_${minute}`,
+          } as never);
+          const listed = await sql(
+            `SELECT p.seq, p.path FROM pending_blocks p JOIN deletions d ON d.confirmed_seq = p.deletion_seq
+             WHERE d.id = $1`,
+            [d.deletion.id],
+          );
+          return { id: d.deletion.id, listed: new Set(listed.map((p) => `${p.seq} ${p.path}`)) };
+        };
+        const others: string[] = [];
+        for (const r of undone)
+          for (const x of await sql(
+            `SELECT DISTINCT d.id FROM deletions d JOIN pending_blocks p ON p.deletion_seq = d.confirmed_seq
+             JOIN log_events e ON e.seq = p.seq WHERE d.state = 'pending' AND e.target_row = $1`,
+            [r.id],
+          ))
+            others.push(x.id);
+        expect(others).toHaveLength(3);
+        if (when === "before the event") for (const id of others) await withdraw(id);
+        const givers = async () =>
+          new Map(
+            (
+              await sql(
+                `SELECT DISTINCT event_seq, field_id, k, given_seq, given_path FROM base_sources
+                 WHERE given_seq IS NOT NULL AND row_id = ANY($1)`,
+                [undone.map((r) => r.id)],
+              )
+            ).map((x) => [`${x.event_seq}/${x.field_id}/${x.k}`, `${x.given_seq} ${x.given_path}`]),
+          );
+        const first = await givers();
+        const given = await givenValues(undone);
+        const op = await resettle(undone, given);
+        const copies = [...(await givers())].filter(([, at]) => at.startsWith(`${op} `));
+        expect(copies).toHaveLength(given.length);
+        if (when === "after the event") for (const id of others) await withdraw(id);
+        let both = 0;
+        for (const r of undone)
+          for (const words of ["one", "mid", "two", "three"]) {
+            const d = await confirm(`${r.kind} undo ${words}`);
+            for (const [item, copy] of copies)
+              if (d.listed.has(first.get(item) as string)) {
+                expect(d.listed, `${r.kind} ${words}: ${item}`).toContain(copy);
+                both++;
+              }
+            await withdraw(d.id);
+          }
+        // Each copy was compared, by one deletion or more.
+        expect(both).toBeGreaterThanOrEqual(given.length);
+        await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    600_000,
+  );
+
+  it("stops where a field it does not list would change", async () => {
+    for (const r of rows.filter((x) => x.title === "both"))
+      for (const only of ["amount", "rate"])
+        await expect(
+          resettle([r], [], [r.fields[only] as string]),
+          `${r.kind} ${only}`,
+        ).rejects.toThrow(
+          `rows/0: ${r.fields[only === "amount" ? "rate" : "amount"]} changes and is not in its fields`,
+        );
+  });
+
   it("the block a cell's value came from is the event's own where it gives one", async () => {
     const wrong = rows.filter((r) => r.title !== "other");
     const op = await resettle(wrong, await givenValues(wrong));

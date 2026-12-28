@@ -458,6 +458,7 @@ describe("parseEvent: a deletion event's blocks, value by value", () => {
     ["values.resettled", "target", { deletion: ITEM }, "target: unknown key deletion"],
     ["values.resettled", "rows/0", { fields: [] }, "rows/0.fields: empty"],
     ["values.resettled", "rows/0", { fields: ["f2", "f2"] }, "rows/0.fields: duplicate field"],
+    ["values.resettled", "rows/1", { fields: ["f3", "f2"] }, "rows/1.fields: not in order"],
     ["values.resettled", "restated/0", { event: 80 }, "restated/0: event not before this event"],
     [
       "values.resettled",

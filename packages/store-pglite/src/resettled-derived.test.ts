@@ -201,3 +201,7 @@ it(
   },
   T,
 );
+
+it("stops on an event that lists no row and is followed by no derived write", async () => {
+  await expect(settle([])).rejects.toThrow("it settles nothing");
+});

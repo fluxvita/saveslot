@@ -6,7 +6,7 @@
 import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
 import { column, physical } from "./layout.ts";
 import type { ReadTx } from "./ports.ts";
-import { givesItemsAgain } from "./restating.ts";
+import { givesItemsAgain, rowNamedBy } from "./restating.ts";
 
 /**
  * SQL for the earliest `deletion.confirmed` (its `seq`) pending over block (`<a>.seq`, `<a>.path`):
@@ -142,13 +142,21 @@ const giverOf = (v: string): string => `(
  * SQL: the block that gave the version-table cell `v` (an alias) its value, as `<seq>/<path>`
  * (`giverOf`); NULL for a cell no contribution gave (a schema constant, no value, existence), and
  * for every cell when `withholding` is false. Its identity only, never its value: one block holds
- * one value, so two cells with the same giver hold the same value.
+ * one value, so two cells with the same giver hold the same value. But for a cell an older version
+ * got wrong: a `values.resettled` listing the row and the field (09 §5.14) opens a cell the same
+ * block gives and that holds another value. `#<seq>` after the block names the latest such event
+ * up to the cell, so that the cells before it and from it on are never taken for one value.
  */
 export const cellGiver = (v: string, withholding: boolean): string =>
   !withholding
     ? "NULL"
     : `(CASE WHEN ${v}.src_event IS NULL OR ${v}.src_field IS NULL THEN NULL ELSE (
-     SELECT g.gseq::text || '/' || g.gpath FROM ${giverOf(v)} AS g) END)`;
+     SELECT g.gseq::text || '/' || g.gpath || COALESCE('#' || (
+       SELECT max(se.seq) FROM log_events se JOIN log_content sc ON sc.seq = se.seq
+       WHERE se.type = 'values.resettled' AND se.seq <= ${v}.rec_from AND sc.path LIKE 'rows/%'
+         AND ${rowNamedBy("sc")} = ${v}.row_id
+         AND sc.body::jsonb -> 'fields' ? ${v}.field_id)::text, '')
+     FROM ${giverOf(v)} AS g) END)`;
 
 /**
  * SQL: the version-table cell `v` (an alias) holds a value a deletion removed (03-data-model/
@@ -263,12 +271,13 @@ const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
  * not give the day. It is found by the operation that recorded the cell (`rec_from`), which is a
  * deletion's confirmation as well for every later cell of the row once that deletion is carried
  * out: the bounds of such a cell may come from a write its results do not name. A cell of this kind
- * that a later write records again (what is left of it after a cut) would lose it. This version
- * does not reach that state, as a deletion or cancellation on a
- * row written after an earlier deletion is refused (`ops_after_deletion`); to be revisited when
- * that is allowed. NULL for any other cell no contribution gave,
- * and for every cell when `withholding` is false (no deletion was ever confirmed: nothing is
- * withheld).
+ * recorded again by a later operation has no `own`: by a write (what is left of it after a cut),
+ * which this version does not reach, as a deletion or cancellation on a row written after an
+ * earlier deletion is refused (`ops_after_deletion`), to be revisited when that is allowed; and by
+ * a `values.resettled`, which it does reach, that event being no write. Such a cell has no vote on
+ * a day (../read/ends.ts), which is left to the cells of the row that have one. NULL for any other
+ * cell no contribution gave, and for every cell when `withholding` is false (no deletion was ever
+ * confirmed: nothing is withheld).
  */
 export const cellEnds = (v: string, withholding: boolean): string =>
   !withholding

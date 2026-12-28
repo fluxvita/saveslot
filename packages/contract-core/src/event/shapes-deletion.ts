@@ -282,8 +282,11 @@ export const DELETION_SHAPES: Record<string, ShapeChecker> = {
     tableTarget(v, at, issues);
     const fields = v["fields"];
     list(fields, `${at}.fields`, issues, (x, a, is) => check(id("field", x), a, "field", is), true);
-    if (Array.isArray(fields))
+    if (Array.isArray(fields)) {
       check(new Set(fields).size === fields.length, `${at}.fields`, "duplicate field", issues);
+      const order = fields.every((f, i) => i === 0 || String(fields[i - 1]) <= String(f));
+      check(order, `${at}.fields`, "not in order", issues);
+    }
   },
 };
 

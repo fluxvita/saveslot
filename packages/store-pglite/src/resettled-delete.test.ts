@@ -19,6 +19,7 @@ import {
   createTenant,
   eventsOf,
   executeDeletion,
+  history,
   previewDeletion,
   query,
   reconcileLog,
@@ -136,6 +137,31 @@ beforeEach(async () => {
   return () => rmSync(dir, { recursive: true, force: true });
 }, 180_000);
 
+/** Appends and applies the event for one row, with an item it gives again; its operation. */
+const settle = (row: Any, restated?: Any): Promise<number> =>
+  s.store.write(async (tx) => {
+    const now = nextNow();
+    const o = await appendOperation(tx, {
+      actor: USER as never,
+      now: now as never,
+      events: [
+        {
+          type: "values.resettled",
+          v: 5,
+          slot: (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as never,
+          blocks: {
+            ctx: { now, today: "2026-11-10", ruleset_version: 1, policy_version: 1 },
+            target: {},
+            "rows/0": row,
+            ...(restated === undefined ? {} : { "restated/0": restated }),
+          },
+        } as never,
+      ],
+    });
+    await applyEvents(tx, eventsOf(o));
+    return o.op;
+  });
+
 /**
  * The log of this file's head on a table of `kind`, and the event, giving the write-back `value`:
  * the operation of the event, the deletion of "mid" still pending, and what reads the row's word.
@@ -189,32 +215,10 @@ async function settledAgain(
   );
   const blocks = given.map((x) => JSON.parse(x.body)).filter((b) => "value" in b);
   expect(blocks.map((b) => b.value)).toEqual(["quince"]);
-  const op = await s.store.write(async (tx) => {
-    const now = nextNow();
-    const o = await appendOperation(tx, {
-      actor: USER as never,
-      now: now as never,
-      events: [
-        {
-          type: "values.resettled",
-          v: 5,
-          slot: (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as never,
-          blocks: {
-            ctx: { now, today: "2026-11-10", ruleset_version: 1, policy_version: 1 },
-            target: {},
-            "rows/0": {
-              table,
-              [kind === "state" ? "entity" : "row"]: id,
-              fields: [blocks[0].field],
-            },
-            "restated/0": { ...blocks[0], value },
-          },
-        } as never,
-      ],
-    });
-    await applyEvents(tx, eventsOf(o));
-    return o.op;
-  });
+  const op = await settle(
+    { table, [kind === "state" ? "entity" : "row"]: id, fields: [blocks[0].field] },
+    { ...blocks[0], value },
+  );
   expect(await word()).toBe(value);
   return { op, mid, word };
 }
@@ -274,3 +278,65 @@ it.each(KINDS)(
     expect(restated.map((x) => JSON.parse(x.body).value)).toContain("quince");
   },
 );
+
+it("a stretch with no value it opened again still hides the days a later deletion takes", async () => {
+  // The word's cells are the deletion's own (no contribution gives them), and run to the hole's ends.
+  const day = { valid_from: "2026-01-04" };
+  const first = await w("kept", { table: "state", intent: "insert", ...day, set: { title: "a" } });
+  const target = first.ops[0].target;
+  const hole = await w("hole", {
+    table: "state",
+    intent: "revoke",
+    ...target,
+    ver: first.ops[0].ver,
+    valid_from: "2026-03-05",
+    valid_to: "2026-04-07",
+  });
+  await w("one", {
+    table: "state",
+    intent: "update",
+    ...target,
+    ver: hole.ops[0].ver,
+    valid_from: "2026-02-02",
+    valid_to: "2026-02-20",
+    set: { word: "quince" },
+  });
+  const one = await remove("one");
+  const [{ table_id: table }] = await sql("SELECT table_id FROM row_origins WHERE row_id = $1", [
+    target.entity,
+  ]);
+  const [{ name: versions }] = await sql(
+    `SELECT table_name AS name FROM information_schema.tables
+     WHERE table_schema = current_schema() AND table_name LIKE '%\\_' || $1 || '%\\_\\_ver'`,
+    [table],
+  );
+  const cells = () =>
+    sql(`SELECT rec_from, src_event FROM "${versions}" WHERE field_id = 'f2' AND rec_to IS NULL`);
+  const before = await cells();
+  expect(before.map((x) => x.src_event)).toEqual([null, null]);
+  const op = await settle({ table, entity: target.entity, fields: ["f1", "f2"] });
+  expect((await cells()).map((x) => Number(x.rec_from))).toEqual([op, op]);
+
+  const params = { table: "state", ...target };
+  const at = nextNow();
+  const readings = async () =>
+    JSON.stringify([
+      await query(s.store, ctx(), params as never),
+      await query(s.store, ctx(), { ...params, valid_at: "2026-02-10" } as never),
+      await history(s.store, ctx(), { ...params, mode: "timeline" } as never),
+      await history(s.store, ctx(), { ...params, mode: "as_of", as_of: at } as never),
+      await history(s.store, ctx(), { ...params, mode: "changes", since: 1 } as never),
+    ]);
+  // Either end, as the first day out or the last day in.
+  const days = /2026-(03-0[45]|04-0[67])/;
+  expect(await readings()).toMatch(days);
+  const gone = await remove("hole");
+  expect(await readings()).not.toMatch(days);
+  await cancel(gone);
+  expect(await readings()).toMatch(days);
+  const last = await remove("hole");
+  await carryOut(one);
+  await carryOut(last);
+  expect(await readings()).not.toMatch(days);
+  await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
+});

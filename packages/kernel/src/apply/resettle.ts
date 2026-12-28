@@ -7,23 +7,29 @@
 // and registrations stay as the source table has them.
 //
 // Every version cell of the fields listed is closed and opened again at this operation, whether or
-// not its value changes. What the cells held is not looked at: a value an older version got wrong
+// not its value changes. What those cells held is not looked at: a value an older version got wrong
 // is not in the log, and a replay may never have had it, so comparing would leave a replay with
-// other cells than the store the log is of (K12).
+// other cells than the store the log is of (K12). A field not listed is compared, and must settle
+// to what its open cells hold: the business row takes every field's value anew, and its cell would
+// keep the old one.
 
 import {
   type CompiledBaseTable,
   type CompiledSchema,
   canonicalize,
+  type FieldValue,
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { canonical } from "../time/index.ts";
 import { ApplyError, type Change } from "./model.ts";
+import { asText, decodeStored } from "./rebuild.ts";
 import { constsOf, type RestatedHere, type RowItem, rowItems } from "./row-items.ts";
+import type { Settled } from "./settle.ts";
 import { itemsInShape, type SlotVersion, slotVersions } from "./shapes.ts";
-import { type OpenCell, settleRowChanges, storedValid } from "./write-base.ts";
+import { cellKey, type OpenCell, settleRowChanges, storedValid } from "./write-base.ts";
 
 type Obj = Readonly<Record<string, JsonValue>>;
 
@@ -38,6 +44,8 @@ export interface ResettledRow {
   readonly items: Parameters<typeof settleRowChanges>[2];
   readonly openCells: readonly OpenCell[];
   readonly count: number;
+  /** The value of each open cell, by its identity (`cellKey`). */
+  readonly openValues: ReadonlyMap<string, FieldValue>;
   /** The items of the row this event gives a content, by their block's path. */
   readonly given: readonly { readonly path: string; readonly item: RowItem }[];
 }
@@ -135,13 +143,58 @@ export async function readResettled(
       fields: new Set(fields),
       items: shaped.items,
       given,
-      ...(await cells(tx, table, rowId)),
+      ...(await withValues(tx, table, rowId, await cells(tx, table, rowId))),
     });
+  }
+  if (listed.length === 0) {
+    const derived = await tx.query(
+      "SELECT 1 FROM log_events WHERE op = $1 AND type = 'write.derived' LIMIT 1",
+      [seq],
+    );
+    if (derived.rows.length === 0)
+      throw inconsistent(
+        seq,
+        "it lists no row, and no derived write follows it: it settles nothing",
+      );
   }
   for (const r of restated.values())
     if (!placed.has(r.path))
       throw inconsistent(seq, `${r.path}: not an item in effect of a row the event lists`);
   return rows;
+}
+
+/** A row's open cells, with the value each holds. */
+async function withValues<T extends { readonly openCells: readonly OpenCell[] }>(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  rowId: string,
+  read: T,
+): Promise<T & { openValues: Map<string, FieldValue> }> {
+  const instant = t.time.type === "state" && t.time.granularity === "instant";
+  const selects = t.fields.flatMap((f) => selectOf(f).map((s, i) => `${s} AS "v_${f.id}_${i}"`));
+  const r = await tx.query<Record<string, unknown>>(
+    `SELECT ${["field_id", `${t.time.type === "state" ? asText("valid_from", instant) : "NULL"} AS valid_from`, ...selects].join(", ")}
+     FROM ${physical(t).versions} WHERE row_id = $1 AND rec_to IS NULL`,
+    [rowId],
+  );
+  // A row has at most one open cell of a field at one start.
+  const at = (field: unknown, from: unknown) => JSON.stringify([field, from ?? null]);
+  const stored = new Map(r.rows.map((c) => [at(c["field_id"], c["valid_from"]), c]));
+  const openValues = new Map<string, FieldValue>();
+  for (const c of read.openCells) {
+    const f = t.fields.find((x) => x.id === c.field);
+    const own = stored.get(at(c.field, c.valid_from));
+    openValues.set(
+      cellKey(c),
+      f === undefined || own === undefined
+        ? null
+        : decodeStored(
+            f,
+            selectOf(f).map((_, i) => own[`v_${f.id}_${i}`]),
+          ),
+    );
+  }
+  return { ...read, openValues };
 }
 
 /** The blocks earlier events gave the row's items by (`given_seq`, `given_path`), by item. */
@@ -157,8 +210,8 @@ async function givenEarlier(tx: ReadTx, rowId: string): Promise<Map<string, Obj>
 
 /** The changes of a `values.resettled`. Pure. */
 export function planResettled(seq: Seq, rows: readonly ResettledRow[]): Change[] {
-  return rows.flatMap((row) => {
-    const { changes } = settleRowChanges(
+  return rows.flatMap((row, n) => {
+    const { settled, changes } = settleRowChanges(
       row.table,
       row.rowId,
       row.items,
@@ -169,6 +222,8 @@ export function planResettled(seq: Seq, rows: readonly ResettledRow[]): Change[]
       new Set(),
       row.fields,
     );
+    const kept = changes.map((c) => (c.kind === "cells" ? withoutBlanks(c, row.fields) : c));
+    holdUnlisted(seq, n, row, settled, kept);
     return [
       ...row.given.map(
         ({ path, item }): Change => ({
@@ -181,9 +236,36 @@ export function planResettled(seq: Seq, rows: readonly ResettledRow[]): Change[]
           given_path: path,
         }),
       ),
-      ...changes.map((c) => (c.kind === "cells" ? withoutBlanks(c, row.fields) : c)),
+      ...kept,
     ];
   });
+}
+
+/**
+ * Stops where what the event does not list would change: a cell of another field (or of the row's
+ * existence) closed or opened, or one kept that holds another value than the business row now takes.
+ */
+function holdUnlisted(
+  seq: Seq,
+  n: number,
+  row: ResettledRow,
+  settled: Settled,
+  changes: readonly Change[],
+): void {
+  const stop = (field: string) =>
+    inconsistent(seq, `rows/${n}: ${field} changes and is not in its fields`);
+  for (const c of changes) {
+    if (c.kind !== "cells") continue;
+    const field = c.columns.indexOf("field_id");
+    for (const f of [...c.close.map((x) => x.field), ...c.rows.map((r) => r[field] as string)])
+      if (!row.fields.has(f)) throw stop(f);
+  }
+  for (const c of settled.cells) {
+    const held = row.openValues.get(cellKey(c));
+    if (row.fields.has(c.field) || held === undefined) continue;
+    if (canonicalize(held as JsonValue) !== canonicalize((c.value ?? null) as JsonValue))
+      throw stop(c.field);
+  }
 }
 
 /**
