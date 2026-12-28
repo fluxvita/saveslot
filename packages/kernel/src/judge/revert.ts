@@ -326,6 +326,16 @@ function stateAt(
 }
 
 /**
+ * Whether `x` gives a value that brings a revoked row or stretch back, as of `at`. A schema switch's
+ * constant is seen at every position (`RowState.sees`), but it can hold a stretch only from its
+ * switch on, and only on a state table: on the others it makes no row exist by itself.
+ */
+const fillsAt = (state: RowState, x: Item, at: Limit): boolean =>
+  x.target !== "existence" &&
+  x.content.kind === "value" &&
+  (x.schemaConst === undefined || (state.isState && x.op <= at.upTo));
+
+/**
  * The revokes a piece is inside at the position: in effect, not registered there, and not restored
  * or filled since. None: the piece exists.
  */
@@ -340,14 +350,7 @@ function revokesOver(state: RowState, s: Interval, at: Limit): Item[] {
       r.content.kind === "revoke" &&
       live(r) &&
       !state.items.some(
-        (x) =>
-          later(x, r) &&
-          live(x) &&
-          (x.content.kind === "restore" ||
-            // A schema switch's constant fills a row that is there: it ends no revoke.
-            (x.target !== "existence" &&
-              x.content.kind === "value" &&
-              x.schemaConst === undefined)),
+        (x) => later(x, r) && live(x) && (x.content.kind === "restore" || fillsAt(state, x, at)),
       ),
   );
 }
@@ -390,10 +393,7 @@ function endedBy(state: RowState, t: Target, x: Item, p: BizPoint, at: Limit): I
         state.registrations(x, at).some((r) => r.op === y.op && r.index === y.index)) ||
         (t === "existence" &&
           x.content.kind === "revoke" &&
-          (y.content.kind === "restore" ||
-            (y.target !== "existence" &&
-              y.content.kind === "value" &&
-              y.schemaConst === undefined)))) &&
+          (y.content.kind === "restore" || fillsAt(state, y, at)))) &&
       y.valid.some((v) => (v.from === null || v.from <= p) && (v.to === null || p <= v.to)),
   );
   return over.flatMap((y) => endedBy(state, t, y, p, at));

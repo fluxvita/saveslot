@@ -1,12 +1,14 @@
 // An undo of an undo across a schema switch (03-data-model/04-write-and-read.md «Undoing a write
 // (undo)»): a revoke undone, the table switched, then that undo undone, so that the revoke is in
 // force again. What the switch did to the row, a constant filled in, a field removed, a unit
-// changed, is no write since the revoke. Fictional values.
+// changed, is no write since the revoke. And a stretch that rested on such a constant alone when it
+// was revoked is there again once that revoke is undone. Fictional values.
 
 import {
   createOpsContext,
   createTenant,
   pending,
+  query,
   resolve,
   schemaDraft,
   write,
@@ -180,3 +182,63 @@ describe.each(Object.keys(TIME) as Kind[])("a table of kind %s", (kind) => {
     T,
   );
 });
+
+it(
+  "a state table's stretch held by the constant alone, revoked: undone it is there, undone again it is not",
+  async () => {
+    const fields = [load("kg"), text("note")];
+    await draft("state", [...fields, text("place")]);
+    const kg = (value: string) => ({ load: { value, unit: "kg" } });
+    const r = await w("we said one", { intent: "insert", valid_from: "2026-01-02", set: kg("1") });
+    const on = { entity: r.ops[0].target.entity };
+    const days = { valid_from: "2026-01-10", valid_to: "2026-01-20" };
+    /** Whether those days are there. */
+    const read = async () => {
+      const q: Any = await query(s.store, ctx(), {
+        table: "lifts",
+        valid_at: "2026-01-15",
+      } as never);
+      return q.rows.length;
+    };
+    const first = await w("we said two", {
+      ...on,
+      ...days,
+      intent: "revoke",
+      ver: r.ops[0].ver,
+    });
+    expect(await read()).toBe(0);
+    const back = await w("we said three", {
+      ...on,
+      ...days,
+      intent: "update",
+      ver: first.ops[0].ver,
+      set: kg("2"),
+    });
+    await draft("state", [
+      ...fields,
+      text("place", { required: true, backfill: { const: "unset" } }),
+    ]);
+    const undone = await w("we said four", { ...on, revert: { undo: back.seq } });
+    await settle();
+    expect(await read()).toBe(1);
+    const [v] = await rows("SELECT max(op) AS op FROM log_events WHERE type = 'write.base'");
+    expect(undone.seq).toBe(Number(v.op));
+    const second = await w("we said five", {
+      ...on,
+      ...days,
+      intent: "revoke",
+      ver: undone.ops[0].ver,
+    });
+    await settle();
+    expect(await read()).toBe(0);
+    const again = await w("we said six", { ...on, revert: { undo: second.seq } });
+    await settle();
+    expect(await read()).toBe(1);
+    await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
+    await w("we said seven", { ...on, revert: { undo: again.seq } });
+    await settle();
+    expect(await read()).toBe(0);
+    await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
+  },
+  T,
+);
