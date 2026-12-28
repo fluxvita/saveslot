@@ -34,6 +34,7 @@ import { CheckIntervals } from "./interval.ts";
 import type { ArtifactCall } from "./reads.ts";
 import { artifactAccess } from "./share-access.ts";
 import { sharedEvaluate } from "./share-evaluate.ts";
+import { indexedShares, standingOf } from "./share-index.ts";
 import { SHARES_MAX } from "./share-storage.ts";
 import { artifactCreate, artifactUpdate } from "./writes.ts";
 
@@ -455,4 +456,123 @@ describe("an Artifact shared by an invitation", () => {
     },
     T,
   );
+
+  describe("the index rows against the shares", () => {
+    const deps = () => ({ db, role: DEFAULT_APP_ROLE });
+    const standing = async () =>
+      (await standingOf(deps(), t.store, await indexedShares(db, { tenant: t.tenant }))).map(
+        (x) => [x.share, x.standing],
+      );
+    /** The share ended in the tenant, and its row missed. */
+    const ended = (share: string) =>
+      app((a) =>
+        a.query(`UPDATE ${S}.artifact_shares SET withdrawn_at = $2 WHERE id = $1`, [share, NOW]),
+      );
+
+    it(
+      "in force stays; ended goes, by its own ID only; its invitation gone, the same",
+      async () => {
+        const mine = await confirm(await accepted());
+        const other = await confirm(await accepted(BEN));
+        expect(await standing()).toEqual([
+          [mine.resultId, "in_force"],
+          [other.resultId, "in_force"],
+        ]);
+        await ended(mine.resultId);
+        expect(await standing()).toEqual([[other.resultId, "in_force"]]);
+        expect((await index()).map((r) => r.share)).toEqual([other.resultId]);
+
+        await sql("DELETE FROM invitations");
+        expect(await standing()).toEqual([[other.resultId, "in_force"]]);
+        await app((a) => a.query(`DELETE FROM ${S}.artifacts WHERE id = $1`, [artifact]));
+        expect(await standing()).toEqual([]);
+        expect(await index()).toEqual([]);
+      },
+      T,
+    );
+
+    it(
+      "stopped half way stays, one from before a restore too: it was never given",
+      async () => {
+        const id = await accepted();
+        before = async () => {
+          throw new Error("the process stopped");
+        };
+        await expect(confirm(id)).rejects.toThrow("stopped");
+        const share = (await index())[0]?.share;
+        expect(await standing()).toEqual([[share, "unfinished"]]);
+        await sql("UPDATE artifact_share_index SET restore_count = -1");
+        expect(await standing()).toEqual([[share, "unfinished"]]);
+      },
+      T,
+    );
+
+    it(
+      "given, then made void by a restore: it stays, for its owner to remove",
+      async () => {
+        const c = await confirm(await accepted());
+        await app((a) =>
+          a.query(`UPDATE ${S}.artifact_shares SET restore_count = -1 WHERE id = $1`, [c.resultId]),
+        );
+        await sql("UPDATE artifact_share_index SET restore_count = -1");
+        expect(await standing()).toEqual([[c.resultId, "restored"]]);
+      },
+      T,
+    );
+
+    it(
+      "a restore between the two steps, confirmed again, then ended with its row missed: left over, not made void by the restore",
+      async () => {
+        const id = await accepted();
+        before = async () => {
+          // The row is of before the restore.
+          await sql("UPDATE artifact_share_index SET restore_count = -1");
+          throw new Error("the process stopped");
+        };
+        await expect(confirm(id)).rejects.toThrow("stopped");
+        const share = (await index())[0]?.share;
+        expect((await confirm(id)).resultId).toBe(share);
+        expect(await standing()).toEqual([[share, "in_force"]]);
+        await ended(share);
+        expect(await standing()).toEqual([]);
+        expect(await index()).toEqual([]);
+      },
+      T,
+    );
+
+    it(
+      "finished between reading the rows and asking the tenant: in force, not left over",
+      async () => {
+        const id = await accepted();
+        before = async () => {
+          throw new Error("the process stopped");
+        };
+        await expect(confirm(id)).rejects.toThrow("stopped");
+        const rows = await indexedShares(db, { artifact });
+        const { resultId } = await confirm(id);
+        expect((await standingOf(deps(), t.store, rows)).map((x) => x.standing)).toEqual([
+          "in_force",
+        ]);
+        expect((await index()).map((r) => r.share)).toEqual([resultId]);
+      },
+      T,
+    );
+
+    it(
+      "the tenant not readable: it fails, and no row is deleted",
+      async () => {
+        const c = await confirm(await accepted());
+        await ended(c.resultId);
+        const rows = await indexedShares(db, { user: ANN });
+        const broken = {
+          read: async () => {
+            throw new Error("not readable");
+          },
+        };
+        await expect(standingOf(deps(), broken as never, rows)).rejects.toThrow("not readable");
+        expect(await index()).toHaveLength(1);
+      },
+      T,
+    );
+  });
 });
