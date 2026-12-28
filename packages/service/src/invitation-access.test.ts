@@ -10,10 +10,10 @@ import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
-import { ContractError } from "./contract-error.ts";
 import type { TenantEntry, TenantId, UserId } from "./control-plane.ts";
 import { InvitationAccess, type InvitationAccessDeps } from "./invitation-access.ts";
-import { type AccessKind, type Invitation, Invitations } from "./invitations.ts";
+import { createTestKindTables, endResult, testKind } from "./invitation-kind.fixture.ts";
+import { Invitations } from "./invitations.ts";
 import { initLocalAccounts } from "./local-accounts.ts";
 import { initControlPlane } from "./server-control-plane.ts";
 import { type OpenTenant, TenantPoolError } from "./tenant-pool.ts";
@@ -39,79 +39,25 @@ let after: () => Promise<void> = async () => {};
 /** What is given is as it was, or has changed. */
 let version = 1;
 let there = true;
-let made = 0;
 /** How often the tenant was restored, which the row of this kind records. */
 let restores = 0;
 let reading: () => Promise<void> = async () => {};
 let opens = true;
 
-const what = (i: Invitation) => i.given["artifact"] as string;
-const kind: AccessKind = {
-  kind: "artifact",
-  newResultId: () => `r${++made}`,
-  control: {
-    has: async (tx, i) =>
-      (await tx.query("SELECT 1 FROM test_access WHERE result = $1", [i.resultId ?? null])).rows
-        .length > 0,
-    other: async (tx, i, user) =>
-      (
-        await tx.query<{ result: string }>(
-          "SELECT result FROM test_access WHERE tenant = $1 AND what = $2 AND person = $3 AND result IS DISTINCT FROM $4",
-          [i.tenant, what(i), user, i.resultId ?? null],
-        )
-      ).rows[0]?.result,
-    put: async (tx, i, user, result) => {
-      await tx.query("DELETE FROM test_access WHERE tenant = $1 AND what = $2 AND person = $3", [
-        i.tenant,
-        what(i),
-        user,
-      ]);
-      await tx.query("INSERT INTO test_access VALUES ($1, $2, $3, $4, $5)", [
-        result,
-        i.tenant,
-        what(i),
-        user,
-        restores,
-      ]);
-    },
-    remove: async (tx, i) => {
-      await tx.query("DELETE FROM test_access WHERE result = $1", [i.resultId ?? null]);
-    },
+const kind = testKind({
+  before: () => before(),
+  after: () => after(),
+  reading: () => reading(),
+  get version() {
+    return version;
   },
-  tenant: {
-    covers: async (_, i) => [what(i), version],
-    state: async (tx, _, result) => {
-      await reading();
-      const r = await tx.query<{ ended: boolean }>("SELECT ended FROM test_result WHERE id = $1", [
-        result,
-      ]);
-      return r.rows[0] === undefined ? "absent" : r.rows[0].ended ? "ended" : "valid";
-    },
-    check: async () => {
-      await reading();
-      if (!there) throw new ContractError("not_found", "gone", { reason: "artifact" });
-    },
-    write: async (t, i, o) => {
-      await before();
-      if (JSON.stringify(o.covers) !== JSON.stringify([what(i), version])) {
-        throw new ContractError("confirmation_mismatch", "changed", { reason: "changed" });
-      }
-      await t.store.write((tx) =>
-        tx.query("INSERT INTO test_result VALUES ($1, $2, false) ON CONFLICT (id) DO NOTHING", [
-          o.resultId,
-          o.user,
-        ]),
-      );
-      await after();
-    },
-    end: async (t, _, result) => {
-      const r = await t.store.write((tx) =>
-        tx.query("UPDATE test_result SET ended = true WHERE id = $1 RETURNING id", [result]),
-      );
-      return r.rows.length > 0 ? "ended" : "absent";
-    },
+  get there() {
+    return there;
   },
-};
+  get restores() {
+    return restores;
+  },
+});
 
 const entry = (database = "d"): TenantEntry => ({
   id: TENANT,
@@ -181,14 +127,7 @@ beforeAll(async () => {
   store = await testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
   await initControlPlane(db);
   await initLocalAccounts(db);
-  await db.write((tx) =>
-    tx.exec(
-      "CREATE TABLE test_access (result text, tenant text, what text, person text, restores int)",
-    ),
-  );
-  await store.write((tx) =>
-    tx.exec("CREATE TABLE test_result (id text PRIMARY KEY, person text, ended boolean)"),
-  );
+  await createTestKindTables(db, store);
   invitations = new Invitations(db, { artifact: kind });
 }, T);
 afterAll(async () => {
@@ -227,6 +166,8 @@ describe("confirming", () => {
     expect(await having()).toEqual([]);
     const first = await access.confirm(a.confirmation);
     expect(first).toMatchObject({ user: ANN, resultId: expect.any(String) });
+    expect(first.invitation).toMatchObject({ state: "used" });
+    expect(first.invitation).not.toHaveProperty("accountName");
     expect(await having()).toEqual([ANN]);
     expect(await row(a.id)).toMatchObject({ status: "used", account_name: null });
     expect((await access.confirm(a.confirmation)).resultId).toBe(first.resultId);
@@ -433,6 +374,17 @@ describe("confirming", () => {
 });
 
 describe("withdrawing", () => {
+  it("the write reports an error after it was made, the mark cleared already: the result is ended", async () => {
+    const a = await accepted();
+    after = async () => {
+      await access.withdraw(TENANT, a.id);
+      await store.write((tx) => tx.exec("UPDATE test_result SET ended = false"));
+      throw new Error("the answer was lost");
+    };
+    expect(await refusal(access.confirm(a.confirmation))).toBe("invitation_withdrawn");
+    expect(await results()).toMatchObject([{ ended: true }]);
+  });
+
   it("the kind took the access away before the time was recorded: the confirmation does not say it was given", async () => {
     const a = await accepted();
     after = async () => {
@@ -528,7 +480,105 @@ describe("withdrawing", () => {
   });
 });
 
+describe("the kind's own operation takes the access away", () => {
+  const take = (
+    resultId: string,
+    o: { end?: () => Promise<"ended" | "absent">; remove?: () => Promise<void> } = {},
+  ) =>
+    access.takeAway({
+      tenant: TENANT,
+      kind: "artifact",
+      resultId,
+      end: o.end ?? (() => endResult(store, resultId)),
+      remove:
+        o.remove ??
+        (async () => {
+          await sql("DELETE FROM test_access WHERE result = $1", [resultId]);
+        }),
+    });
+  /** No access, no result valid, and no row. */
+  const gone = async () => {
+    expect((await results()).filter((r) => !r.ended)).toEqual([]);
+    expect((await sql("SELECT * FROM test_access")).rows).toEqual([]);
+  };
+
+  it("ends the result and then deletes the row; stopped in between, no valid result is without a row", async () => {
+    const { resultId } = await access.confirm((await accepted()).confirmation);
+    const stop = async () => {
+      throw new Error("stopped");
+    };
+    await expect(take(resultId, { remove: stop })).rejects.toThrow("stopped");
+    expect(await results()).toMatchObject([{ ended: true }]);
+    expect((await sql("SELECT * FROM test_access")).rows).toHaveLength(1);
+    await take(resultId);
+    await gone();
+  });
+
+  it("the result on its way to the tenant: the invitation is withdrawn, and the confirmation ends it", async () => {
+    const a = await accepted();
+    before = async () => take((await row(a.id))["result_id"] as string);
+    expect(await refusal(access.confirm(a.confirmation))).toBe("invitation_withdrawn");
+    expect(await row(a.id)).toMatchObject({ status: "withdrawn" });
+    await gone();
+  });
+
+  it("the confirmation finished after the tenant was asked: the result is ended all the same", async () => {
+    const a = await accepted();
+    before = async () => {
+      throw new Error("stopped");
+    };
+    await expect(access.confirm(a.confirmation)).rejects.toThrow("stopped");
+    before = async () => {};
+    const resultId = (await row(a.id))["result_id"] as string;
+    let asked = 0;
+    await take(resultId, {
+      end: async () => {
+        const had = await endResult(store, resultId);
+        if (asked++ === 0) await access.confirm(a.confirmation);
+        return had;
+      },
+    });
+    expect(await row(a.id)).toMatchObject({ status: "used", written_at: expect.any(String) });
+    await gone();
+  });
+
+  it("neither the result nor an invitation is there: the row is deleted", async () => {
+    await sql("INSERT INTO test_access VALUES ('r_old', $1, 'ar_1', $2, 0)", [TENANT, ANN]);
+    await take("r_old");
+    await gone();
+  });
+});
+
 describe("listing and the scan", () => {
+  it("a marked result the tenant does not have: not looked for every round", async () => {
+    const a = await accepted();
+    before = async () => {
+      throw new Error("stopped");
+    };
+    await expect(access.confirm(a.confirmation)).rejects.toThrow("stopped");
+    await access.withdraw(TENANT, a.id);
+    let used = 0;
+    const { pool } = deps();
+    const counting: InvitationAccessDeps["pool"] = {
+      use: (tenant, fn, o) => {
+        used++;
+        return pool.use(tenant, fn, o);
+      },
+    };
+    access = new InvitationAccess(deps({ pool: counting }));
+    const sweep = () =>
+      access.sweep((e) => {
+        throw e;
+      });
+    for (let i = 0; i < 3; i++) await sweep();
+    expect(used).toBe(1);
+    // Past the time the mark is kept for, it is looked for at once, and cleared.
+    await past(a.id);
+    await sweep();
+    expect(used).toBe(2);
+    expect(await row(a.id)).not.toMatchObject({ end_result: true });
+  });
+
   it("the tenant cannot be opened: listed as the control database has them", async () => {
     await accepted();
     opens = false;

@@ -57,6 +57,9 @@ export type ResultState = "valid" | "ended" | "absent";
  * transaction of the control database open, so they read the tenant's storage only, by the
  * transaction given: whatever else they waited for there could wait for them. `covers`, `write` and
  * `end` are called with none open, and may use the control database.
+ *
+ * The kind's own operation that takes the access away does so with `InvitationAccess.takeAway`: the
+ * result ended first, the row deleted after, and a confirmation under way minded.
  */
 export interface AccessKind {
   readonly kind: InvitationKind;

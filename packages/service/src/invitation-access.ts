@@ -46,6 +46,9 @@ const TRIES = 5;
  * keeps its mark. Without it, who confirmed in time would be told it was withdrawn.
  */
 const SETTLED_AFTER = `expires_at::timestamptz <= clock_timestamp() - interval '1 hour'`;
+/** The first wait before the scan looks again for a result the tenant did not have, and the longest. */
+const LOOK_AGAIN_MS = 10 * 60_000;
+const LOOK_AGAIN_MOST_MS = 6 * 3_600_000;
 /** How long a row is kept after the invitation's time ran out. */
 const KEPT_DAYS = 30;
 
@@ -94,6 +97,8 @@ export class InvitationAccess {
   readonly #d: InvitationAccessDeps;
   /** Ends when the last confirmation in line has given back its connection. */
   #last: Promise<void> = Promise.resolve();
+  /** Marked results the tenant did not have: when to look again, so as not to keep it open. */
+  readonly #later = new Map<string, { readonly at: number; readonly wait: number }>();
   constructor(deps: InvitationAccessDeps) {
     this.#d = deps;
   }
@@ -238,7 +243,7 @@ export class InvitationAccess {
       const state = await ask((read) => kind.tenant.state(read, i, resultId));
       if (has && state === "valid" && user !== undefined) {
         await markWritten(tx, i.id, resultId);
-        return { invitation: i, user, resultId, written: true };
+        return { invitation: confirmedOf(i, resultId), user, resultId, written: true };
       }
       if (!has || state === "ended" || i.state === "used") {
         throw invalid("invitation_used", "the invitation was used");
@@ -281,7 +286,7 @@ export class InvitationAccess {
       i.id,
       resultId,
     ]);
-    return { invitation: { ...i, resultId }, user, resultId, written: false };
+    return { invitation: confirmedOf(i, resultId), user, resultId, written: false };
   }
 
   /** Reads of the tenant in step 1, given up together once their time is over. */
@@ -308,7 +313,11 @@ export class InvitationAccess {
     } catch (e) {
       // Withdrawn while this was under way: the kind may refuse a result that has ended.
       const now = await this.#read(i.tenant, i.id).catch(() => undefined);
-      if (now?.state === "withdrawn") throw withdrawn();
+      if (now?.state === "withdrawn") {
+        // It may have been written all the same, and the mark for it cleared already.
+        await this.#end(t, i, resultId).catch(() => {});
+        throw withdrawn();
+      }
       throw e;
     }
     const done = await this.#record(kind, i, resultId);
@@ -339,10 +348,10 @@ export class InvitationAccess {
     return r.invitation;
   }
 
-  async #endIn(i: Invitation, background?: true): Promise<void> {
+  async #endIn(i: Invitation, background?: true): Promise<"ended" | "absent" | undefined> {
     const resultId = i.resultId;
-    if (resultId === undefined) return;
-    await this.#d.pool.use(i.tenant, (t) => this.#end(t, i, resultId), {
+    if (resultId === undefined) return undefined;
+    return await this.#d.pool.use(i.tenant, (t) => this.#end(t, i, resultId), {
       ...(background === undefined ? {} : { internal: background }),
     });
   }
@@ -351,7 +360,7 @@ export class InvitationAccess {
    * Ends the result, and clears the mark. Not there, the mark stays until {@link SETTLED_AFTER}: a
    * step 2 may be on its way with it.
    */
-  async #end(t: OpenTenant, i: Invitation, resultId: string): Promise<void> {
+  async #end(t: OpenTenant, i: Invitation, resultId: string): Promise<"ended" | "absent"> {
     const ended = await this.#kind(i.kind).tenant.end(t, i, resultId);
     await this.#d.db.write((tx) =>
       tx.query(
@@ -360,6 +369,48 @@ export class InvitationAccess {
         [i.id, resultId, ended === "ended"],
       ),
     );
+    return ended;
+  }
+
+  /**
+   * What a kind's own operation takes access away with, a confirmation of it perhaps under way: the
+   * result is ended first and the row deleted after, so that stopped in between it leaves a row
+   * without a valid result, which the kind clears, and never the other way round.
+   *
+   * The invitation is read before the tenant is asked. Recorded as written by then, or not there,
+   * nothing can still bring the result, and one the tenant does not have is gone for good (it was
+   * restored to before it). Stopped half way, step 2 may be bringing it: the invitation is
+   * withdrawn, which makes that step end what it writes.
+   */
+  async takeAway(o: {
+    readonly tenant: TenantId;
+    readonly kind: InvitationKind;
+    readonly resultId: string;
+    /** Ends the result in the tenant; `ended` also when it had ended before. */
+    readonly end: () => Promise<"ended" | "absent">;
+    /** Deletes the row by the result ID, under the lock of (tenant, user). */
+    readonly remove: () => Promise<void>;
+  }): Promise<void> {
+    for (let n = 0; n < TRIES; n++) {
+      const r = await this.#d.db.read((tx) =>
+        tx.query<InvitationRow>(
+          `SELECT ${INVITATION_COLUMNS} FROM invitations
+             WHERE tenant = $1 AND kind = $2 AND result_id = $3`,
+          [o.tenant, o.kind, o.resultId],
+        ),
+      );
+      const i = r.rows[0] === undefined ? undefined : invitationOf(r.rows[0]);
+      const halfWay = i?.state === "stalled" || i?.state === "expired";
+      if ((await o.end()) === "ended" || i === undefined || !halfWay) return await o.remove();
+      try {
+        await this.withdraw(o.tenant, i.id);
+        return;
+      } catch (e) {
+        // Recorded as written since it was read: from the start.
+        if ((e as ContractError).detail?.reason !== "invitation_used") throw e;
+      }
+    }
+    throw unavailable();
   }
 
   // ---- listing -----------------------------------------------------------------------------------
@@ -430,6 +481,21 @@ export class InvitationAccess {
   }
 
   // ---- the scan ----------------------------------------------------------------------------------
+
+  /**
+   * Ends a result marked for it. One the tenant does not have is looked for again after a wait that
+   * doubles, and at once when the mark can be cleared; a tenant that did not open, every round.
+   */
+  async #endMarked(i: Invitation): Promise<void> {
+    const now = Date.now();
+    const clearable = now >= Date.parse(i.expiresAt) + 3_600_000;
+    const later = this.#later.get(i.id);
+    if (later !== undefined && now < later.at && !clearable) return;
+    this.#later.delete(i.id);
+    if ((await this.#endIn(i, true)) !== "absent" || clearable) return;
+    const wait = Math.min((later?.wait ?? LOOK_AGAIN_MS / 2) * 2, LOOK_AGAIN_MOST_MS);
+    this.#later.set(i.id, { at: now + wait, wait });
+  }
 
   /**
    * One stopped half way and past its time by {@link SETTLED_AFTER}, which nobody can finish. Its result in the
@@ -504,7 +570,7 @@ export class InvitationAccess {
     await each(`status = 'used' AND written_at IS NULL AND ${SETTLED_AFTER}`, (i) =>
       this.#settle(i),
     );
-    await each("end_result", (i) => this.#endIn(i, true));
+    await each("end_result", (i) => this.#endMarked(i));
     await step(() =>
       this.#d.db.write((tx) =>
         tx.query(
@@ -519,6 +585,11 @@ export class InvitationAccess {
   }
 }
 
+/** The invitation as it is once confirmed, for the answer: used, its account name emptied. */
+function confirmedOf(i: Invitation, resultId: string): Invitation {
+  const { accountName: _, ...rest } = i;
+  return { ...rest, resultId, state: "used" };
+}
 const frozen = (state: string) => state === "deleting" || state === "purging";
 const notFound = () =>
   new ContractError("not_found", "no such invitation", { reason: "invitation" });
