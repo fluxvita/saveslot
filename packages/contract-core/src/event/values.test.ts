@@ -73,16 +73,22 @@ describe("the kind of a principal, from its ID", () => {
   it.each([
     [`u_${X}`, "user", false],
     [`ci_${X}`, "connection", true],
+    [`mb_${X}`, "member", true],
     ["system", "system", false],
     // A kind this version does not know, and what is no ID: restricted.
-    [`mb_${X}`, undefined, true],
+    [`zz_${X}`, undefined, true],
     ["u_", undefined, true],
     ["", undefined, true],
   ] as const)("%j: %s, restricted %s", (id, kind, restricted) => {
     expect(principalKind(id)).toBe(kind);
     expect(isRestricted(id)).toBe(restricted);
     const shown = () =>
-      byPrincipalKind(id, { user: "user", connection: "connection", system: "system" });
+      byPrincipalKind(id, {
+        user: "user",
+        connection: "connection",
+        member: "member",
+        system: "system",
+      });
     if (kind === undefined) expect(shown).toThrow();
     else expect(shown()).toBe(kind);
   });

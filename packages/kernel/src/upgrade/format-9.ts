@@ -9,6 +9,8 @@
 // 0.6 process refuses to open. The events' `v` would not stop one: opening a store does not replay
 // its log.
 //
+// It adds members to `principals`, with a connection's issuer (`members8To9`).
+//
 // It takes the column `corroboration_ends` out of `base_sources`: a corroboration's explicit ends
 // are worked out from the log wherever they are needed (../judge/state.ts), and the copy was read
 // by nothing. The step may drop what 0.6 has because this release is a stop-all upgrade («Steps
@@ -35,10 +37,29 @@ export async function yieldedIndex8To9(tx: UpgradeTx): Promise<void> {
   await tx.query(EXTERNAL_KEYS_YIELDED_DDL);
 }
 
+/**
+ * The step's change of `principals`: members are a kind of principal, and a connection has its
+ * issuer, which is the `actor` of its registration (09-event-format §5.3). The constraint has the
+ * name the database gives it when the table is made.
+ */
+export async function members8To9(tx: UpgradeTx): Promise<void> {
+  await tx.query("ALTER TABLE principals DROP CONSTRAINT principals_kind_check");
+  await tx.query(
+    `ALTER TABLE principals ADD CONSTRAINT principals_kind_check
+       CHECK (kind IN ('user', 'connection', 'member', 'system'))`,
+  );
+  await tx.query(`ALTER TABLE principals ADD COLUMN issuer TEXT COLLATE "C"`);
+  await tx.query(
+    `UPDATE principals p SET issuer = e.actor FROM log_events e
+      WHERE p.kind = 'connection' AND e.seq = p.registered_seq`,
+  );
+}
+
 export const STEP_8_TO_9: UpgradeStep = {
   from: 8,
   run: async (tx) => {
     await dropCorroborationEnds8To9(tx);
     await yieldedIndex8To9(tx);
+    await members8To9(tx);
   },
 };

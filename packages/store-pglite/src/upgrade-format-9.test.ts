@@ -2,11 +2,19 @@
 // `corroboration_ends`, and has then the columns, in order, of a store made at this format;
 // `external_keys` gains the index by `yielded_row`, and the indexes are those of such a store. With
 // the index, neither lookup by `yielded_row` reads the whole table.
+// `principals` gains a connection's issuer, filled from the log, and may hold members.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { STORAGE_FORMAT_VERSION, type TenantStore } from "@fluxvita/saveslot-kernel";
+import {
+  createOpsContext,
+  createTenant,
+  issueConnection,
+  registerMember,
+  STORAGE_FORMAT_VERSION,
+  type TenantStore,
+} from "@fluxvita/saveslot-kernel";
 import { toFormat8InTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { testBackend } from "./testing/test-backend.fixture.ts";
@@ -136,6 +144,54 @@ it(
         expect(plan).toContain("external_keys_yielded");
         expect(plan).not.toContain("Seq Scan");
       }
+    } finally {
+      await up.close();
+    }
+  },
+  T,
+);
+
+it(
+  "gives each connection its issuer from the log, as a replay does, and takes a member then",
+  async () => {
+    const TENANT = `tn_${"8".repeat(26)}`;
+    const USER = `u_${"1".repeat(26)}`;
+    let minute = 0;
+    const ctx = () =>
+      createOpsContext({
+        tenant: TENANT,
+        actor: USER,
+        trigger: null,
+        task: null,
+        visibility: { kind: "all" },
+        idempotency_key_window: 86_400_000,
+        idempotency_window: 86_400_000,
+        now: `2026-11-10T04:${String(++minute).padStart(2, "0")}:00.000Z`,
+        confirmation: null,
+      } as never);
+    const rows = async (s: TenantStore) =>
+      (await s.read((tx) => tx.query("SELECT * FROM principals ORDER BY id"))).rows;
+    const dir = { kind: "pglite" as const, dir: join(root, "used") };
+    const made = await testBackend().open(dir, { create: true });
+    await createTenant(made, ctx());
+    await issueConnection(made, ctx(), { name: "desk", via: "token" });
+    const before = await rows(made);
+    expect(before.map((r) => (r as { issuer: unknown }).issuer)).toEqual([USER, null, null]);
+    await made.write((tx) => toFormat8InTx(tx));
+    // Format 8 has no members.
+    await expect(
+      made.write((tx) =>
+        tx.query(
+          "INSERT INTO principals (id, kind, state, registered_seq) VALUES ('m', 'member', 'active', 1)",
+        ),
+      ),
+    ).rejects.toMatchObject({ sqlState: "23514" });
+    await made.close();
+    const up = await testBackend().open(dir);
+    try {
+      expect(await rows(up)).toEqual(before);
+      const member = { id: `mb_${"3".repeat(26)}` as never, label: "Alex", connect: false };
+      expect(await registerMember(up, ctx(), member)).toMatchObject({ state: "active" });
     } finally {
       await up.close();
     }

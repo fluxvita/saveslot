@@ -275,7 +275,7 @@ export const RESOLVE_VIAS = ["call"] as const;
 export type ResolveVia = (typeof RESOLVE_VIAS)[number];
 
 /** §6.8 principal kind. */
-export const PRINCIPAL_KINDS = ["user", "connection", "system"] as const;
+export const PRINCIPAL_KINDS = ["user", "connection", "member", "system"] as const;
 export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number];
 
 /** §6.8 `write.head` `request.sv_basis`. */
@@ -337,6 +337,7 @@ export const TRIGGERS = [
   "restore_backfill",
   "import",
   "oauth_refresh_replay",
+  "account_deleted",
 ] as const;
 export type Trigger = (typeof TRIGGERS)[number];
 
@@ -349,6 +350,17 @@ export const SCOPES = [
   "saveslot.artifact",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
+
+/**
+ * The two sets of scopes a member can have (`principal.registered` at `v` = 3, §5.3).
+ * `saveslot.connect`, issuing connections, is for members only: no connection has it.
+ */
+export const MEMBER_SCOPE_SETS = [
+  ["saveslot.read"],
+  ["saveslot.read", "saveslot.connect"],
+] as const;
+export type MemberScopes = (typeof MEMBER_SCOPE_SETS)[number];
+export type MemberScope = MemberScopes[number];
 
 /** Schema change codes (`schema.compiled` `changes[].change`). Contract `SchemaChangeCode` without `reextract`. */
 export const SCHEMA_CHANGE_CODES = [

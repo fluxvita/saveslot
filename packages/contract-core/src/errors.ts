@@ -60,6 +60,8 @@ export const DOMAIN_ERROR_REASONS = {
     "missing_read_scope",
     "empty_slots",
     "connection_inactive",
+    // A revoked or disabled member (04-contract «Administrative operations»).
+    "member_inactive",
     "slot_not_empty",
     // `delete` of a whole slot with a migration in progress in it (04-contract «delete»).
     "migration_in_progress",
@@ -112,6 +114,7 @@ export const DOMAIN_ERROR_REASONS = {
     "draft",
     "connection",
     "invitation",
+    "member",
     "read",
     "slot",
     "route",

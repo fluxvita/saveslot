@@ -272,7 +272,12 @@ async function show(c: KindCall): Promise<KindView> {
   const fromViewer = c.entry.issuer === WEB_ISSUER;
   const issuer = fromViewer
     ? ""
-    : byPrincipalKind(c.entry.issuer, { user: true, connection: false, system: false })
+    : byPrincipalKind(c.entry.issuer, {
+          user: true,
+          connection: false,
+          member: false,
+          system: false,
+        })
       ? c.user.name
       : ((await c.nameOf(c.entry.issuer)) ?? c.entry.issuer);
   const same =

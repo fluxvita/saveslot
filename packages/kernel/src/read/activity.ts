@@ -45,7 +45,7 @@ export interface ActivityEntry {
   readonly slot?: string;
   readonly actor: {
     readonly id: string;
-    readonly kind: "user" | "connection" | "system";
+    readonly kind: "user" | "connection" | "member" | "system";
     readonly name?: string;
   };
   readonly kind: ActivityKind;
@@ -515,6 +515,7 @@ async function entryOf(
   const { kind: actorKind, named } = byPrincipalKind(h.actor, {
     user: { kind: "user", named: false },
     connection: { kind: "connection", named: true },
+    member: { kind: "member", named: true },
     system: { kind: "system", named: false },
   } as const);
   if (named && !names.has(h.actor)) {

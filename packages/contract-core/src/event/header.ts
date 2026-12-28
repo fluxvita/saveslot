@@ -20,6 +20,7 @@ import type {
   CallerId,
   Hash,
   Instant,
+  MemberId,
   NodeId,
   OpNumber,
   PrincipalId,
@@ -94,26 +95,35 @@ export type TenantImportedHeader = CallerHead<"tenant.imported", UserId> &
     readonly imported_upto: Seq;
   };
 
-// --- §5.3 principals: head events by a user principal; a revocation also by the connection itself
-// or by `system` -------------------------------------------------------------------------------------
+// --- §5.3 principals: head events by a user principal; a connection is also registered by a
+// member; a revocation also by the connection or the member itself, or by `system` ----------------
 
-export type PrincipalRegisteredHeader = CallerHead<"principal.registered", UserId> & TenantLevel;
+/**
+ * At `v` = 1, or 2 with `saveslot.artifact`: a connection, by a user principal or a member (its
+ * issuer). At `v` = 3: a member, by a user principal.
+ */
+export type PrincipalRegisteredHeader =
+  | (CallerHead<"principal.registered", UserId | MemberId, 1 | 2> & TenantLevel)
+  | (CallerHead<"principal.registered", UserId, 3> & TenantLevel);
 export type PrincipalRenamedHeader = CallerHead<"principal.renamed", UserId> & TenantLevel;
 /**
- * By a user principal (`connections.update`), or by `system` when a restore puts back the range a
- * connection last had (only that writing may carry an empty range, checked by `parseEvent`).
+ * By a user principal, or by `system` when a restore puts back what a connection or a member last
+ * had (only that writing may carry an empty range, checked by `parseEvent`). At `v` = 4 it changes
+ * a member, at 2 or 3 a connection.
  */
 export type PrincipalScopeChangedHeader =
-  | (CallerHead<"principal.scope_changed", UserId> & TenantLevel)
-  | (SystemHead<"principal.scope_changed", "restore"> & TenantLevel);
+  | (CallerHead<"principal.scope_changed", UserId, 2 | 3 | 4> & TenantLevel)
+  | (SystemHead<"principal.scope_changed", "restore", 2 | 3 | 4> & TenantLevel);
 /**
  * At `v` = 1: by a user principal; by the connection revoked, only itself (its `principal` block
- * names its actor, checked by `parseEvent`); or by `system` when a refresh token is replayed. At
- * `v` = 2: by `system` when a restore puts back a revocation the restored log lacks, a trigger a
- * kernel that knows only `v` = 1 does not accept (§1.6).
+ * names its actor, checked by `parseEvent`); by a member, itself or a connection it issued
+ * (checked by `apply`); or by `system` when a refresh token is replayed. At `v` = 2: by `system`
+ * when a restore puts back a revocation the restored log lacks, a trigger a kernel that knows only
+ * `v` = 1 does not accept (§1.6). At `v` = 3: by `system` when a member's account is deleted.
  */
 export type PrincipalRevokedHeader =
-  | (CallerHead<"principal.revoked"> & TenantLevel)
+  | (CallerHead<"principal.revoked", CallerId | MemberId> & TenantLevel)
+  | (SystemHead<"principal.revoked", "account_deleted", 3> & TenantLevel)
   | (SystemHead<"principal.revoked", "oauth_refresh_replay"> & TenantLevel)
   | (SystemHead<"principal.revoked", "restore", 2> & TenantLevel);
 
@@ -247,8 +257,9 @@ export type HeaderField = (typeof HEADER_FIELDS)[number];
  * Runtime summary of the header rules per type, for strict parsing:
  * - `head`: whether the event is a head event (`op` absent), a member (`op` required), or either
  *   (`schema.switched`: a head event only when produced by `system` with `trigger: "migration"`).
- * - `actor`: who may be the actor of a head event: `user` (a user principal), `caller` (user or
- *   connection), `system`, `user_or_system`, or `caller_or_system`. Members take the head event's actor (`any`).
+ * - `actor`: who may be the actor of a head event: `user` (a user principal), `user_or_member`,
+ *   `caller` (user or connection), `system`, `user_or_system`, `caller_or_system`, or
+ *   `principal` (any of them). Member events take the head event's actor (`any`).
  * - `slot`: whether `slot` is required (otherwise it is absent).
  * - `triggers`: the triggers a head event by `system` may carry; `trigger` is present exactly when
  *   the head event's actor is `system`.
@@ -270,7 +281,13 @@ export const HEADER_RULES = {
     triggers: [],
     extra: ["node_id", "restore_count", "imported_upto"],
   },
-  "principal.registered": { head: "head", actor: "user", slot: false, triggers: [], extra: [] },
+  "principal.registered": {
+    head: "head",
+    actor: "user_or_member",
+    slot: false,
+    triggers: [],
+    extra: [],
+  },
   "principal.renamed": { head: "head", actor: "user", slot: false, triggers: [], extra: [] },
   "principal.scope_changed": {
     head: "head",
@@ -281,7 +298,7 @@ export const HEADER_RULES = {
   },
   "principal.revoked": {
     head: "head",
-    actor: "caller_or_system",
+    actor: "principal",
     slot: false,
     triggers: ["oauth_refresh_replay"],
     extra: [],
@@ -344,7 +361,7 @@ export const HEADER_RULES = {
   keyof EventHeaders,
   {
     head: "head" | "member" | "either";
-    actor: "user" | "caller" | "system" | "user_or_system" | "caller_or_system" | "any";
+    actor: HeaderRule["actor"];
     slot: boolean;
     triggers: readonly Trigger[];
     extra: readonly HeaderField[];
@@ -357,7 +374,8 @@ export const HEADER_RULES = {
  * than read it as another version. Every type is at 1 but `principal.scope_changed`, which starts
  * at 2 (a type added after 0.3.x starts at its event format version, EVENT_FORMAT_VERSIONS);
  * `slot.policy_set`, `schema.compiled` and
- * `principal.revoked` also at 2, `schema.compiled` at 3, 4 and 5 too; `slot.policy_set` at 3
+ * `principal.revoked` also at 2, and the three `principal.*` of a member at one more (§5.3);
+ * `schema.compiled` at 3, 4 and 5 too; `slot.policy_set` at 3
  * (`undo_revoke_others`) and 4 (`user_session_only`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`);
  * `write.head` at 2 (`origin`) and 3 (`ops/<i>/op_sources`) and `source.recorded` at 2 (`page_action`); `premise.changed` at 2
  * (`repointed`, `since`).
@@ -366,10 +384,10 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "tenant.genesis": [1],
   "tenant.restored": [1],
   "tenant.imported": [1],
-  "principal.registered": [1, 2],
+  "principal.registered": [1, 2, 3],
   "principal.renamed": [1],
-  "principal.scope_changed": [2, 3],
-  "principal.revoked": [1, 2],
+  "principal.scope_changed": [2, 3, 4],
+  "principal.revoked": [1, 2, 3],
   "slot.policy_set": [1, 2, 3, 4],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
@@ -468,7 +486,11 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
   // (`ops/<i>/op_sources`, §5.7); and a deletion by source, or its cancellation, that takes
   // that release's rules to replay (§5.9), with the marks of premises it repoints or gives back
   // (§5.10); and the values an older version left wrong, put right.
+  // And members: registered, changed, and revoked with an account deleted (§5.3).
   {
+    "principal.registered": [3],
+    "principal.scope_changed": [4],
+    "principal.revoked": [3],
     "source.recorded": [2],
     "write.head": [2, 3],
     "deletion.confirmed": [3],
@@ -507,13 +529,26 @@ export const VERSIONED_HEADER_RULES: {
   },
   "principal.revoked": {
     2: { head: "head", actor: "system", slot: false, triggers: ["restore"], extra: [] },
+    3: { head: "head", actor: "system", slot: false, triggers: ["account_deleted"], extra: [] },
+  },
+  // A member, by a user principal only.
+  "principal.registered": {
+    3: { head: "head", actor: "user", slot: false, triggers: [], extra: [] },
   },
 };
 
 /** One type's header rules (see HEADER_RULES). */
 export interface HeaderRule {
   readonly head: "head" | "member" | "either";
-  readonly actor: "user" | "caller" | "system" | "user_or_system" | "caller_or_system" | "any";
+  readonly actor:
+    | "user"
+    | "user_or_member"
+    | "caller"
+    | "system"
+    | "user_or_system"
+    | "caller_or_system"
+    | "principal"
+    | "any";
   readonly slot: boolean;
   readonly triggers: readonly Trigger[];
   readonly extra: readonly HeaderField[];

@@ -14,6 +14,7 @@ import { compiledEventVersion } from "./compiled.ts";
 import {
   EVENT_TYPES,
   type EventType,
+  MEMBER_SCOPE_SETS,
   PENDING_DELETIONS_MODES,
   PRINCIPAL_VIAS,
   SCOPES,
@@ -74,6 +75,35 @@ function grantChecks(
     "scopes",
     issues,
   );
+  slotRangeChecks(v, at, issues, emptySlots);
+}
+
+/** §5.3: a member's `scopes`, one of its two sets, and its slot range as a connection's. */
+function memberGrantChecks(
+  v: { readonly [k: string]: Json },
+  at: string,
+  issues: Issues,
+  emptySlots = false,
+): void {
+  const scopes = v["scopes"];
+  check(
+    Array.isArray(scopes) &&
+      MEMBER_SCOPE_SETS.some(
+        (set) => set.length === scopes.length && set.every((s, i) => scopes[i] === s),
+      ),
+    at,
+    "scopes",
+    issues,
+  );
+  slotRangeChecks(v, at, issues, emptySlots);
+}
+
+function slotRangeChecks(
+  v: { readonly [k: string]: Json },
+  at: string,
+  issues: Issues,
+  emptySlots: boolean,
+): void {
   if ("slots" in v) {
     // Slot IDs, ascending, unique, non-empty (empty only where the caller allows it); absent = all
     // slots.
@@ -90,6 +120,8 @@ function grantChecks(
     );
   }
 }
+
+const isMemberId = (v: Json | undefined): boolean => typeof v === "string" && isId("member", v);
 
 const SHAPES: Partial<Record<string, ShapeChecker>> = {
   // §5.2 tenant.genesis
@@ -151,6 +183,12 @@ const SHAPES: Partial<Record<string, ShapeChecker>> = {
   },
   // §5.3
   RegisteredPrincipal(v, at, issues) {
+    if (isObject(v) && v["kind"] === "member") {
+      if (!keys(v, at, ["principal", "kind", "scopes"], ["slots"], issues)) return;
+      check(isMemberId(v["principal"]), at, "principal", issues);
+      memberGrantChecks(v, at, issues);
+      return;
+    }
     if (!keys(v, at, ["principal", "kind", "scopes", "via"], ["slots", "client"], issues)) return;
     check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
     check(v["kind"] === "connection", at, "kind", issues);
@@ -163,13 +201,18 @@ const SHAPES: Partial<Record<string, ShapeChecker>> = {
   },
   ScopeChangedPrincipal(v, at, issues) {
     if (!keys(v, at, ["principal", "scopes"], ["slots"], issues)) return;
-    check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
     // An empty range only by `system` with `trigger: "restore"`, checked with the header below.
+    if (isMemberId(v["principal"])) {
+      memberGrantChecks(v, at, issues, true);
+      return;
+    }
+    check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
     grantChecks(v, at, issues, true);
   },
   PrincipalRef(v, at, issues) {
     if (!keys(v, at, ["principal"], [], issues)) return;
-    check(str(v["principal"]) && isId("connection", v["principal"]), at, "principal", issues);
+    const p = v["principal"];
+    check(isMemberId(p) || (str(p) && isId("connection", p)), at, "principal", issues);
   },
   PrincipalName(v, at, issues) {
     if (!keys(v, at, ["name"], [], issues)) return;
@@ -263,7 +306,8 @@ function parseHeader(h: Json, issues: Issues): EventType | undefined {
   const actor = h["actor"];
   const isUser = str(actor) && isId("user", actor);
   const isCaller = isUser || (str(actor) && isId("connection", actor));
-  check(isCaller || actor === "system", "header.actor", "not a principal", issues);
+  const isMember = str(actor) && isId("member", actor);
+  check(isCaller || isMember || actor === "system", "header.actor", "not a principal", issues);
 
   const rules: HeaderRule =
     (known ? VERSIONED_HEADER_RULES[t]?.[v as number] : undefined) ?? HEADER_RULES[t];
@@ -277,15 +321,17 @@ function parseHeader(h: Json, issues: Issues): EventType | undefined {
     const allowed =
       actorRule === "user"
         ? isUser
-        : actorRule === "caller"
-          ? isCaller
-          : actorRule === "system"
-            ? actor === "system"
-            : actorRule === "user_or_system"
-              ? isUser || actor === "system"
-              : actorRule === "caller_or_system"
-                ? isCaller || actor === "system"
-                : true;
+        : actorRule === "user_or_member"
+          ? isUser || isMember
+          : actorRule === "caller"
+            ? isCaller
+            : actorRule === "system"
+              ? actor === "system"
+              : actorRule === "user_or_system"
+                ? isUser || actor === "system"
+                : actorRule === "caller_or_system"
+                  ? isCaller || actor === "system"
+                  : true;
     check(allowed, "header.actor", "not allowed for this type", issues);
     if (actor === "system") {
       check(
@@ -533,22 +579,39 @@ export function parseEvent(
       check(user["principal"] === h["actor"], "user", "principal is the actor", issues);
     }
   }
-  // §5.3: a connection revokes only itself.
+  // §5.3: a connection revokes only itself; a member itself or a connection (one it issued, which
+  // `apply` checks).
   if (type === "principal.revoked") {
     const actor = (header as Readonly<Record<string, Json>>)["actor"];
     const p = blocks["principal"];
     if (str(actor) && isId("connection", actor) && isObject(p) && p["principal"] !== actor) {
       issues.push("principal: a connection revokes no principal but itself");
     }
+    if (
+      isMemberId(actor) &&
+      isObject(p) &&
+      isMemberId(p["principal"]) &&
+      p["principal"] !== actor
+    ) {
+      issues.push("principal: a member revokes no other member");
+    }
   }
   // §5.3 «Versions»: a connection with `saveslot.artifact` is written at the type's next `v`
   // (`principal.registered` 2, `principal.scope_changed` 3), and one without it never is, so that
   // a kernel that does not know the scope stops on the version instead of taking the event as
-  // invalid, and one set of scopes has one writing.
+  // invalid, and one set of scopes has one writing. A member has a `v` of its own (3 and 4).
   if (type === "principal.registered" || type === "principal.scope_changed") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     const p = blocks["principal"];
-    if (isObject(p) && Array.isArray(p["scopes"])) {
+    const memberAt = type === "principal.registered" ? 3 : 4;
+    const member = isObject(p) && isMemberId(p["principal"]);
+    if (isObject(p) && member !== (v === memberAt))
+      issues.push(
+        member
+          ? `header.v: a member only at v = ${memberAt}`
+          : `header.v: ${memberAt} only for a member`,
+      );
+    else if (isObject(p) && !member && Array.isArray(p["scopes"])) {
       const artifact = p["scopes"].includes("saveslot.artifact");
       const at = type === "principal.registered" ? 2 : 3;
       check(

@@ -384,15 +384,15 @@ describe("parseEvent: strict parsing (§1.6)", () => {
       kind: "unknown_version",
       issues: ["header.v: newer than this format"],
     };
-    expect(parse(withHeader(revoked, { v: 3 }))).toEqual(newer);
+    expect(parse(withHeader(revoked, { v: 4 }))).toEqual(newer);
     expect(parse(withHeader(revoked, { v: 7 }))).toEqual(newer);
     // The newer version's header and blocks are not known here, so they do not make it invalid.
-    expect(parse({ ...withHeader(revoked, { v: 3, extra: 1 }), blocks: { other: 1 } })).toEqual(
+    expect(parse({ ...withHeader(revoked, { v: 4, extra: 1 }), blocks: { other: 1 } })).toEqual(
       newer,
     );
-    expect(headerCheck(withHeader(revoked, { v: 3 }).header)).toBe("unknown_version");
+    expect(headerCheck(withHeader(revoked, { v: 4 }).header)).toBe("unknown_version");
     expect(headerCheck(revoked.header)).toBe("ok");
-    expect(isEventHeader(withHeader(revoked, { v: 3 }).header)).toBe(false);
+    expect(isEventHeader(withHeader(revoked, { v: 4 }).header)).toBe(false);
   });
 
   it("a v that is no integer or below the first version, or an unknown type: invalid", () => {
@@ -877,15 +877,15 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     expect(issues(parse(atOne))).toContain(rule);
   });
 
-  it("slot.policy_set at v = 5, principal.revoked at v = 3, principal.registered at v = 3, principal.scope_changed at v = 4, and every other type with no version 2: unknown_version", () => {
+  it("slot.policy_set at v = 5, principal.revoked and principal.registered at v = 4, principal.scope_changed at v = 5, and every other type with no version 2: unknown_version", () => {
     expect(parse(withHeader(confirming, { v: 5 }))).toMatchObject({ kind: "unknown_version" });
-    expect(parse(withHeader(revoked, { v: 3, actor: "system", trigger: "restore" }))).toMatchObject(
+    expect(parse(withHeader(revoked, { v: 4, actor: "system", trigger: "restore" }))).toMatchObject(
       { kind: "unknown_version" },
     );
     for (const s of [genesis, imported, renamed, slotRemoved])
       expect(parse(withHeader(s, { v: 2 }))).toMatchObject({ kind: "unknown_version" });
-    expect(parse(withHeader(registered, { v: 3 }))).toMatchObject({ kind: "unknown_version" });
-    expect(parse(withHeader(scopeChanged, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
+    expect(parse(withHeader(registered, { v: 4 }))).toMatchObject({ kind: "unknown_version" });
+    expect(parse(withHeader(scopeChanged, { v: 5 }))).toMatchObject({ kind: "unknown_version" });
     // The types with a version 2 (principal.registered for a connection with saveslot.artifact;
     // principal.scope_changed from its start; principal.revoked for a
     // restore's revocation; for the two deletion events, a whole slot's deletion form, §5.9; for `write.head` and
@@ -915,7 +915,9 @@ describe("parseEvent: format versions by type (§1.6)", () => {
         .filter(([, vs]) => vs.includes(3))
         .map(([t]) => t),
     ).toEqual([
+      "principal.registered",
       "principal.scope_changed",
+      "principal.revoked",
       "slot.policy_set",
       "schema.compiled",
       "write.head",

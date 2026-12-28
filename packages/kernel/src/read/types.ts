@@ -319,7 +319,7 @@ export interface AsOfResult {
 
 /** §1.6 `Actor`. */
 export interface Actor {
-  readonly kind: "connection" | "user" | "system";
+  readonly kind: "connection" | "user" | "member" | "system";
   readonly id: string;
   readonly name: string;
   readonly state?: "revoked" | "disabled";

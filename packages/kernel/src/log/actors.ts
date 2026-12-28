@@ -10,7 +10,7 @@ import { kindOfId } from "./registered.ts";
 
 /** 04-contract-types §1.6 `Actor`. */
 export interface ActorAsOf {
-  readonly kind: "connection" | "user" | "system";
+  readonly kind: "connection" | "user" | "member" | "system";
   readonly id: string;
   readonly name: string;
   readonly state?: "revoked" | "disabled";
@@ -97,7 +97,7 @@ export async function actorsAsOf(
         const name = e.blocks.get("name")?.["name"];
         if (id !== undefined) {
           known.set(id, {
-            kind: "connection",
+            kind: kindOfId(id),
             name: typeof name === "string" ? name : null,
             state: "active",
           });
@@ -107,13 +107,14 @@ export async function actorsAsOf(
       case "principal.renamed": {
         const p = known.get(of(e.blocks, "principal") ?? "");
         const name = e.blocks.get("name")?.["name"];
-        if (p !== undefined && p.kind === "connection")
+        if (p !== undefined && (p.kind === "connection" || p.kind === "member"))
           p.name = typeof name === "string" ? name : null;
         break;
       }
       case "principal.revoked": {
         const p = known.get(of(e.blocks, "principal") ?? "");
-        if (p !== undefined && p.kind === "connection") p.state = "revoked";
+        if (p !== undefined && (p.kind === "connection" || p.kind === "member"))
+          p.state = "revoked";
         break;
       }
     }

@@ -52,6 +52,11 @@ export interface Connection {
   /** Client identifier with `via: oauth`. */
   client?: string;
   /**
+   * The member that issued it; not given for one the tenant's own user issued. Only for a person
+   * with management permission.
+   */
+  member?: { id: string; label: UntrustedText };
+  /**
    * `recent_login`: issued by the deployer's front end soon after the person signed in, without a
    * confirmation (13-web-viewer/08-reverification). Given by `connections.list`, server mode.
    */

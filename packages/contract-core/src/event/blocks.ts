@@ -30,6 +30,7 @@ import type {
   Intent,
   ListedDeletionState,
   LiteralResult,
+  MemberScopes,
   MigrationFailureReason,
   PendingDeletionsMode,
   PremiseRange,
@@ -59,6 +60,7 @@ import type {
   Instant,
   ItemId,
   JsonObject,
+  MemberId,
   MigrationId,
   OpenBizInterval,
   OpNumber,
@@ -247,7 +249,7 @@ export interface ImportedExportBlock {
 // =============================================================================================
 // §5.3 principals
 
-interface RegisteredPrincipalBase {
+interface RegisteredConnectionBase {
   readonly principal: ConnectionId;
   readonly kind: "connection";
   readonly scopes: readonly Scope[];
@@ -258,33 +260,48 @@ interface RegisteredPrincipalBase {
   readonly slots?: readonly [SlotId, ...SlotId[]];
 }
 
-/** `principal.registered` `principal` (meta). `client` is present exactly when `via` is `oauth`. */
-export type RegisteredPrincipalBlock =
-  | (RegisteredPrincipalBase & { readonly via: "token"; readonly client?: never })
-  | (RegisteredPrincipalBase & { readonly via: "oauth"; readonly client: string });
+/** A member registered (`v` = 3): no credential of its own, so no `via` and no `client`. */
+export interface RegisteredMemberBlock {
+  readonly principal: MemberId;
+  readonly kind: "member";
+  readonly scopes: MemberScopes;
+  /** As a connection's. */
+  readonly slots?: readonly [SlotId, ...SlotId[]];
+  readonly via?: never;
+  readonly client?: never;
+}
+
+/** A connection registered. `client` is present exactly when `via` is `oauth`. */
+export type RegisteredConnectionBlock =
+  | (RegisteredConnectionBase & { readonly via: "token"; readonly client?: never })
+  | (RegisteredConnectionBase & { readonly via: "oauth"; readonly client: string });
+
+/** `principal.registered` `principal` (meta). */
+export type RegisteredPrincipalBlock = RegisteredConnectionBlock | RegisteredMemberBlock;
 
 /**
- * `principal.scope_changed` `principal` (meta): the connection's whole state after the change, not
+ * `principal.scope_changed` `principal` (meta): the principal's whole state after the change, not
  * the difference. `scopes` and `slots` are written as in `principal.registered`, save that a restore
- * may write an empty `slots`; at `v` = 1 `scopes` equals the connection's current scopes (only the
- * slot range changes).
+ * may write an empty `slots`. A connection's `scopes` (`v` = 2 or 3) equal its current ones: only
+ * its slot range changes. A member's (`v` = 4) may differ.
  */
-export interface ScopeChangedPrincipalBlock {
-  readonly principal: ConnectionId;
-  readonly scopes: readonly Scope[];
+export type ScopeChangedPrincipalBlock = (
+  | { readonly principal: ConnectionId; readonly scopes: readonly Scope[] }
+  | { readonly principal: MemberId; readonly scopes: MemberScopes }
+) & {
   /**
    * Absent = all slots, including slots created later. Empty only by `system` with
-   * `trigger: "restore"`: the connection then sees no slot.
+   * `trigger: "restore"`: the principal then sees no slot.
    */
   readonly slots?: readonly SlotId[];
-}
+};
 
 /** `principal.renamed` / `principal.revoked` `principal` (meta). */
 export interface PrincipalRefBlock {
-  readonly principal: ConnectionId;
+  readonly principal: ConnectionId | MemberId;
 }
 
-/** `name` (data): the user-given connection name. */
+/** `name` (data): the name the user gave a connection, or the label the owner gave a member. */
 export interface PrincipalNameBlock {
   readonly name: string;
 }

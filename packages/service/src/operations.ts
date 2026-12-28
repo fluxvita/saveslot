@@ -267,6 +267,7 @@ async function catalogCaller(
   const { kind, named } = byPrincipalKind(ctx.actor, {
     user: { kind: "user", named: false },
     connection: { kind: "connection", named: true },
+    member: { kind: "member", named: true },
     // Never a caller; shown as it was before the kinds were told apart here.
     system: { kind: "connection", named: true },
   } as const);
@@ -327,6 +328,7 @@ export function connectionOut(
       : {}),
     via: c.via,
     ...(c.client !== undefined ? { client: c.client } : {}),
+    ...(c.member !== undefined ? { member: c.member } : {}),
     // Issued without a confirmation (13-web-viewer/08-reverification); told by `connections.list`.
     ...(recentLogin?.has(c.id) ? { issued_via: "recent_login" as const } : {}),
     created_at: c.created_at,
