@@ -51,6 +51,7 @@ import { rawContentOf } from "../store/readable-content.ts";
 import { givesItemsAgain, rowNamedBy } from "../store/restating.ts";
 import { type RestorePoint, restorePoint } from "../store/restore-point.ts";
 import { SEVERAL_SHAPE_OPERATIONS, severalShapeWithout } from "../store/several-slots-shape.ts";
+import { letReaderRead } from "../store/sql-reader.ts";
 import {
   type ActivityEvent,
   TableActivityWriter,
@@ -2141,6 +2142,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "ddl":
       if (c.sql !== "") await tx.exec(c.sql);
+      await letReaderRead(tx, c.read);
       return;
     case "drop":
       // A live removal's bound, timed by the store; a replay, an import, or a store with no other

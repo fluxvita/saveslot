@@ -61,6 +61,7 @@ import {
   STORAGE_FORMAT_VERSION,
   STORE_IDENTITY,
   type StorageBackend,
+  sqlReaderOf,
   type TenantRef,
   type TenantStore,
   type Tx,
@@ -1019,6 +1020,23 @@ class TxHandle implements Tx {
       await this.exec(sql);
     }
     await this.query("SELECT set_config('lock_timeout', $1, true)", [was.rows[0]?.v ?? "0"]);
+  }
+
+  /**
+   * SELECT on `tables` for the role restricted SQL runs as (Tx), where the store has one and it is
+   * still there. The names are the kernel's own, of the shape its tables have.
+   */
+  async letReaderRead(tables: readonly string[]): Promise<void> {
+    const role = sqlReaderOf(this.#store)?.role;
+    if (role === undefined) return;
+    const there = await this.query("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1", [role]);
+    if (there.rows.length === 0) return;
+    for (const t of tables)
+      if (!/^[td]_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}$/.test(t))
+        throw new Error(`not a physical table name: ${JSON.stringify(t)}`);
+    await this.exec(
+      `GRANT SELECT ON ${tables.map((t) => `public."${t}"`).join(", ")} TO "${role.replaceAll('"', '""')}"`,
+    );
   }
 }
 

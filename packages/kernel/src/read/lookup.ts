@@ -18,6 +18,7 @@ import type { ReadEntry } from "../audit/index.ts";
 import { get, has, isObj, keysOf } from "../request/index.ts";
 import { rsqlParser } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
+import type { SqlReader } from "../store/sql-reader.ts";
 import { dateInZone, nextDay, startOfDay } from "../time/index.ts";
 import { countedValues, hintStamps } from "./hints.ts";
 import { type MatchTable, match, type Scored, type WordMatch } from "./lookup-match.ts";
@@ -69,6 +70,8 @@ export interface LookupInput {
   readonly onDatabaseError?: (e: unknown) => void;
   /** The rows fetched for the linked table it reads, by table ID, as `sql` takes them. */
   readonly linked?: ReadonlyMap<string, LinkedSqlFetch>;
+  /** The role `sql` runs each statement as, passed on to it. */
+  readonly reader?: SqlReader;
 }
 
 /** §4.10 `LookupMatched`, by names. */
@@ -744,6 +747,7 @@ export async function lookupInTx(tx: ReadTx, input: LookupInput): Promise<Lookup
       ...(input.clock !== undefined ? { clock: input.clock } : {}),
       ...(input.onDatabaseError !== undefined ? { onDatabaseError: input.onDatabaseError } : {}),
       ...(input.linked !== undefined ? { linked: input.linked } : {}),
+      ...(input.reader !== undefined ? { reader: input.reader } : {}),
     });
     entries.push(out.entry);
     return out;

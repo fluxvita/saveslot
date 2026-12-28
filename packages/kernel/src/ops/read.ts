@@ -74,6 +74,7 @@ import {
 import { computedAtRead } from "../rules/index.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { sessionRoleOf } from "../store/session-role.ts";
+import { type SqlReader, sqlReaderOf } from "../store/sql-reader.ts";
 import { usersOnlyDecisions } from "../write/index.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
 import { deletionStatesOf } from "./deletion-states.ts";
@@ -808,6 +809,12 @@ export async function pending(
   return result;
 }
 
+/** The role restricted SQL's statements run as on `store`, where it has one. */
+const readerOf = (store: TenantStore): { readonly reader?: SqlReader } => {
+  const reader = sqlReaderOf(store);
+  return reader === undefined ? {} : { reader };
+};
+
 /**
  * Reads `params` (a `SqlParams`) as `ctx.actor`: one restricted `SELECT` over the tables the call
  * can see. The statement timeout is `options.timeoutMs`, else the kernel's first value
@@ -849,6 +856,7 @@ export async function sql(
     ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
     ...(sessionRoleOf(store) !== undefined ? { role: sessionRoleOf(store) as string } : {}),
+    ...readerOf(store),
   };
   // The linked tables it reads: named first, fetched outside any transaction, once each, then
   // the statement run with their rows, the definitions checked again (04-contract «Reading linked tables»).
@@ -1018,6 +1026,7 @@ export async function lookup(
     visibility: ctx.visibility,
     newRead: newReadId,
     ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
+    ...readerOf(store),
   };
   // A linked table taken, or a derived one whose rule reads one: the linked rows fetched first,
   // outside any transaction, as `sql` fetches them for the summary statement (the others read the

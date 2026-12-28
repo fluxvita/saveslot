@@ -114,6 +114,7 @@ export {
 } from "./store/restore-point.ts";
 export { mergedSegments, type SegmentColumns, segmentColumns } from "./store/segments.ts";
 export * from "./store/session-role.ts";
+export { noteSqlReader, type SqlReader, sqlReaderOf } from "./store/sql-reader.ts";
 export { countOthersAtWork, takingTurns } from "./store/turns.ts";
 export * from "./store/upgrade.ts";
 export * from "./time/index.ts";
