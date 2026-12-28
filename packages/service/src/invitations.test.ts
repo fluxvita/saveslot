@@ -37,7 +37,6 @@ const what = (i: Invitation) => i.given["artifact"] as string;
 const kind: AccessKind = {
   kind: "artifact",
   newResultId: () => "r1",
-  covers: what,
   control: {
     has: async (tx, i) =>
       (await tx.query("SELECT 1 FROM test_access WHERE result = $1", [i.resultId ?? null])).rows
@@ -62,6 +61,7 @@ const kind: AccessKind = {
     },
   },
   tenant: {
+    covers: async (_, i) => what(i),
     state: async () => "absent",
     check: async () => {},
     write: async () => {},
@@ -291,13 +291,9 @@ it("past its time it is expired, one stopped half way too, and still to be withd
   expect(await open.withdraw(TENANT, b.invitation.id)).toMatchObject({ endResult: true });
 });
 
-it("binds a confirmation to the person, and to what is given", async () => {
-  const [one, two] = [(await send("ar_1")).invitation, (await send("ar_2")).invitation];
-  const all = [
-    acceptanceOf(kind, one, ANN),
-    acceptanceOf(kind, one, BEN),
-    acceptanceOf(kind, two, ANN),
-  ];
-  expect(new Set(all).size).toBe(3);
-  expect(acceptanceOf(kind, one, ANN)).toBe(all[0]);
+it("binds a confirmation to the person, and to what the kind adds", async () => {
+  const { invitation } = await send();
+  const of = (user: UserId, covers: unknown) => acceptanceOf(invitation, user, covers);
+  expect(new Set([of(ANN, "h1"), of(BEN, "h1"), of(ANN, "h2")]).size).toBe(3);
+  expect(of(ANN, { a: 1, b: 2 })).toBe(of(ANN, { b: 2, a: 1 }));
 });

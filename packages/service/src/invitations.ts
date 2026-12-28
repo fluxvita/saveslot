@@ -51,16 +51,17 @@ export type ResultState = "valid" | "ended" | "absent";
  *
  * `control` runs in a transaction of the control database that has the invitation's row locked and,
  * but for `other` on the page, the advisory lock of (tenant, user): the kind's row comes after both
- * in the lock order (§12 «Lock order»). `tenant` is asked while the tenant is held open; `check` and
- * `state` run inside that transaction, so they read the tenant's storage only, never the anchors,
- * which are in the control database.
+ * in the lock order (§12 «Lock order»).
+ *
+ * `tenant` is asked while the tenant is held open. `check` and `state` may be called with a
+ * transaction of the control database open, so they read the tenant's storage only, by the
+ * transaction given: whatever else they waited for there could wait for them. `covers`, `write` and
+ * `end` are called with none open, and may use the control database.
  */
 export interface AccessKind {
   readonly kind: InvitationKind;
   /** A new ID for what a confirmation writes. */
   newResultId(): string;
-  /** What `acceptance` covers besides the person and the kind; what is given does not change. */
-  covers(i: Invitation): unknown;
   readonly control: {
     /** The kind's row for this invitation's result is there: without it nothing is given. */
     has(tx: ReadTx, i: Invitation): Promise<boolean>;
@@ -71,11 +72,26 @@ export interface AccessKind {
     remove(tx: Tx, i: Invitation): Promise<void>;
   };
   readonly tenant: {
+    /**
+     * What `acceptance` covers besides the person and the kind, as it is now: a JSON value, worked
+     * out when the invitation is listed and again when it is confirmed. What is given being gone is
+     * a value too (`check` refuses it), not an error.
+     */
+    covers(t: OpenTenant, i: Invitation): Promise<unknown>;
     state(tx: ReadTx, i: Invitation, resultId: string): Promise<ResultState>;
     /** Throws the refusal when what is given is no longer there, or `write` would refuse. */
     check(tx: ReadTx, i: Invitation, user: UserId): Promise<void>;
-    /** Writes the result; the same ID again makes no second one, and one that ended is refused. */
-    write(t: OpenTenant, i: Invitation, user: UserId, resultId: string): Promise<void>;
+    /**
+     * Writes the result; the same ID again makes no second one, and one that ended is refused.
+     * `covers` is what the confirmation was compared with: when it has changed by the time of the
+     * write, nothing is written and `confirmation_mismatch` (`changed`) is thrown. The invitation
+     * is then stopped half way, with no access, and is confirmed again on what it is by then.
+     */
+    write(
+      t: OpenTenant,
+      i: Invitation,
+      o: { readonly user: UserId; readonly resultId: string; readonly covers: unknown },
+    ): Promise<void>;
     /** Ends the result; `absent` when the tenant does not have it, and nothing is done. */
     end(t: OpenTenant, i: Invitation, resultId: string): Promise<"ended" | "absent">;
   };
@@ -150,9 +166,9 @@ export function shortCode(id: string, user: UserId): string {
   return [...h.subarray(0, 6)].map((b) => ALPHABET[b % 32]).join("");
 }
 
-/** What a confirmation is bound to: the person, the kind, and what the kind adds. */
-export function acceptanceOf(kind: AccessKind, i: Invitation, user: UserId): string {
-  return canonicalHash({ user, kind: i.kind, covers: kind.covers(i) });
+/** What a confirmation is bound to: the person, the kind, and what the kind adds (`covers`). */
+export function acceptanceOf(i: Invitation, user: UserId, covers: unknown): string {
+  return canonicalHash({ user, kind: i.kind, covers });
 }
 
 /** The advisory lock of (tenant, user), exclusive until `tx` ends (§12 «Lock order»). */
