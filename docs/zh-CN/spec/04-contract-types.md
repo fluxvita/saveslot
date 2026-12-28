@@ -213,13 +213,21 @@ interface TargetRef {
 interface Actor {
   kind: "connection" | "user" | "system";
   id: string;            // ConnectionId、用户 ID，或 "system"
-  name: string;          // 连接实例名（"MacBook · Claude Code"）、用户名，或 "system"
+  name: string;          // 连接实例名（"MacBook · Claude Code"）、用户给自己填的名字（没有时是他的 ID，见下），或 "system"
   /** 主体已吊销（revoked）或因导入而停用（disabled）时给；正常时不给。它写过的数据 actor 不变，名字照旧显示。 */
   state?: "revoked" | "disabled";
 }
 ```
 
 写入回执（含 `resolve` 触发的写入）里的 `Actor` 取这次写入操作当时的样子：`name` 是日志里不晚于这次写入的最后一次登记或改名给出的名字，`state` 是那时的状态。"这次写入"指回执所属的那次操作，不是字段里 `seq` 指向的那次更早的操作：例如 `by: {seq: 11, actor}` 说的是现在生效的值由第 11 号操作给出，`actor` 的名字与状态仍取本次写入当时的。读操作与管理类操作的结果取现在的。所以之后的改名、吊销不改变一次写入的回执，幂等重放也给出同样的主体（[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「幂等重放的回执」）。
+
+**用户的名字**不在日志里：创世与导入登记用户时只有 ID。它由用户自己用 `tenants.rename` 填（服务器模式），只存在控制面（architecture §5 `principal_names`），由服务层填进 `Actor.name`：
+
+- **读操作与管理类操作的结果**给现在的名字，历史里的旧记录也是；没有填过、清掉了，给 ID。能看到这条记录的都看得到这个名字，连接实例也是。
+- **写入回执一律给 ID**，不给名字：名字不在日志里，没有「写入当时的名字」可取，给现在的会让幂等重放前后不同。
+- 不用账户名或外部登录的显示名代替：它们没有经他同意给别人看。
+- 按主体 ID 认：导入之后，原来那个租户的用户（已停用）给 ID；导入的就是他自己的导出、用户 ID 没变的，给他在这个租户填的名字。
+- 本机模式没有控制面，一律给 ID。
 
 ### 1.7 每个操作都有的参数与结果
 
@@ -2521,6 +2529,26 @@ type ConnectionsRevokeResult = Connection;                             // state 
 ```json
 { "id": "ci_01A…", "name": "MacBook · Claude Code", "scopes": ["saveslot.read", "saveslot.write"], "via": "token",
   "created_at": "2026-11-10T12:20:00+08:00", "token": "slt_…" }
+```
+
+```ts
+// tenants.list（04-contract 第 17 节）
+interface TenantsListResult {
+  tenants: Array<{ tenant: string; own: boolean; name?: UntrustedText; user_name?: UntrustedText; unavailable?: true }>;   // own：是不是调用方自己的租户；user_name：调用方给自己填的名字（§1.6），只在自己的那一个给
+}
+// tenants.rename
+interface TenantsRenameParams { name?: string | null; user_name?: string | null }   // 至少给一个；null 清掉；不给的不动
+interface TenantsRenameResult { tenant: string; name?: UntrustedText; user_name?: UntrustedText }
+
+// 邀请（architecture §9「邀请与确认」）：各种类的列出、发出与确认共有的部分，给出什么由种类另加
+type InvitationId = string;   // in_ 加 16 位随机字符
+interface InvitationBase {
+  id: InvitationId;
+  status: "waiting" | "accepted" | "stalled" | "expired" | "withdrawn";   // stalled：确认停在半途
+  created_at: Instant; expires_at: Instant;
+  account?: UntrustedText;      // 接受者当时的账户名：accepted、stalled 时给
+  acceptance?: string;          // 同上；确认时原样带回
+}
 ```
 
 ### 8.2 `policy.get` / `policy.set`
