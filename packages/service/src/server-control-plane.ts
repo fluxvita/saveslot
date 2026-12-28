@@ -32,6 +32,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import type { ArtifactRegister } from "./artifact-register.ts";
 import { serverArtifactRegister } from "./artifact-register-server.ts";
+import { ARTIFACT_SHARE_INDEX } from "./artifact-share-index.ts";
 import type {
   CredentialEntry,
   DeletionDeclared,
@@ -52,7 +53,6 @@ import {
   type TableFormatError,
   type UpgradeStep,
 } from "./control-tables.ts";
-
 import { INVITATION_TABLES, TENANT_NAME_COLUMN } from "./invitation-tables.ts";
 import { tenantNaming } from "./tenant-names.ts";
 
@@ -227,8 +227,12 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
       );
     },
   },
-  // The names and the invitations: a nullable column, and two new tables, empty.
-  { from: 6, run: `ALTER TABLE tenants ADD COLUMN ${TENANT_NAME_COLUMN}; ${INVITATION_TABLES}` },
+  // The names, the invitations and the index of shares: a nullable column, and three new tables,
+  // empty.
+  {
+    from: 6,
+    run: `ALTER TABLE tenants ADD COLUMN ${TENANT_NAME_COLUMN}; ${INVITATION_TABLES}; ${ARTIFACT_SHARE_INDEX}`,
+  },
 ];
 
 const DDL = `
@@ -276,7 +280,8 @@ ${ANCHOR_DELETIONS_DUE_INDEX};
 ${ANCHOR_PRINCIPALS_TABLE};
 ${ANCHOR_ARTIFACTS_TABLES};
 ${DELETION_TABLES}
-${INVITATION_TABLES}`;
+${INVITATION_TABLES};
+${ARTIFACT_SHARE_INDEX}`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.

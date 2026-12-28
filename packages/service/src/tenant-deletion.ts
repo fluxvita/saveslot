@@ -21,6 +21,7 @@ import {
   type TenantStore,
   type Tx,
 } from "@fluxvita/saveslot-kernel";
+import { clearShareIndex } from "./artifact-share-index.ts";
 import type {
   DeletionDeclared,
   DeletionWaiting,
@@ -893,6 +894,7 @@ export class TenantDeletions {
       const t = await tx.query("SELECT 1 FROM tenants WHERE owner = $1", [user]);
       if (t.rows.length > 0) return false;
       await forgetAccepter(tx, user);
+      await clearShareIndex(tx, { user });
       await this.#deleteLogins(tx, user);
       await this.#deleteAccounts(tx, user, external);
       return true;
@@ -1468,12 +1470,14 @@ export class TenantDeletions {
   }
 
   /**
-   * ② (and again in ④): the invitations it sent and its user's name; the tenant's web logins with their forms and the viewer's codes and
-   * sessions, its codes and device codes, then its grants with their credentials and refresh
-   * tokens, any credential left, and its confirmation page tokens (§12 «Lock order»).
+   * ② (and again in ④): the invitations it sent and its user's name; the index of what it shares
+   * and of what is shared with its user; the tenant's web logins with their forms and the viewer's
+   * codes and sessions, its codes and device codes, then its grants with their credentials and
+   * refresh tokens, any credential left, and its confirmation page tokens (§12 «Lock order»).
    */
   async #clearCredentials(tx: Tx, e: TenantEntry, accepted?: UserId): Promise<void> {
     await clearInvitations(tx, e.id, accepted);
+    await clearShareIndex(tx, { user: e.owner, tenant: e.id });
     await this.#deleteLogins(tx, e.owner);
     if (await this.#has(tx, "oauth_grants")) {
       await tx.query("DELETE FROM oauth_codes WHERE tenant = $1", [e.id]);
