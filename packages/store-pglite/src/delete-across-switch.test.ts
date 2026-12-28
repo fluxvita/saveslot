@@ -952,3 +952,43 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
     T,
   );
 });
+
+describe("a value carried twice, across the switch", () => {
+  /** The blocks of the log holding the deleted load, in either unit. */
+  const loads = () =>
+    rows(
+      `SELECT c.path FROM log_content c
+       WHERE c.body LIKE '%"73.19"%' OR c.body LIKE '%"73190"%' ORDER BY c.seq, c.path`,
+    );
+  it.each(
+    KINDS.flatMap((kind) => (["between", "after"] as const).map((at) => [kind, at] as const)),
+  )(
+    "%s: the switch %s the two undos, the value's source deleted",
+    async (kind, at) => {
+      await draft([lifts(kind, FIRST)]);
+      const switched = () => draft([lifts(kind, [TO.unit.load, text("note"), text("extra")])]);
+      const first = await w("firstword", [added(kind, { extra: "kept" })]);
+      let last = await w("secretword", [
+        changed(kind, first, { load: "73.19", note: "marmalade" }),
+      ]);
+      const there = async (words: string, load: string) => {
+        const x = await w(words, [changed(kind, last, { load, note: words })]);
+        last = await w(`${words} back`, [undoing(x, x)]);
+      };
+      await there("treacle", "2.5");
+      if (at === "between") await switched();
+      await there("honey", "3.5");
+      if (at === "after") await switched();
+      expect(await shown()).toMatchObject([{ load: "73190", note: "marmalade" }]);
+      expect((await loads()).length).toBeGreaterThan(2);
+      const d = await confirm(await preview("secretword"));
+      expect(await shown()).toEqual([expect.not.objectContaining({ note: "marmalade" })]);
+      await same();
+      await end("executed", d.deletion.id);
+      expect(await loads()).toEqual([]);
+      expect(await holding(["marmalade", "secretword"])).toEqual([]);
+      await same();
+    },
+    T,
+  );
+});

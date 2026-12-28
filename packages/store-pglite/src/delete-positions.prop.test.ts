@@ -7,8 +7,8 @@
 // - nothing left uncleared: once the listed blocks are taken as removed, no data block left in the
 //   log rests on what the deletion takes away or restates — none of the deleted sources' blocks,
 //   no block of a contribution taken away, no data block naming one in its `deps` (by event and
-//   target) or a restated item (by item; a switch's backfill excepted), no `sources/*` carrying one
-//   taken away or restated as dropped, no `sources/*` citing a deleted source;
+//   target) or a restated item (by item; a switch's backfill excepted), none carrying one taken away
+//   or restated, whatever the result, no `sources/*` citing a deleted source;
 // - nothing cleared for no reason: every block listed is present, and is one of those, or a raw
 //   parameter or identifier of an operation citing a deleted source, or the event's own summary.
 //
@@ -319,6 +319,104 @@ const RESTATING: Record<"state" | "event", { ops: Op[]; decisions: Decision[]; p
   } as never,
 };
 
+/**
+ * A sample per table that lists the blocks of a carried item for carrying one restated with a result
+ * other than dropped (09 §3.5 rule 1), by construction.
+ * - state: `b` 1 from 2026-10-01; 2 on 11-01 to 11-03; 2 on 11-07 to 11-09; 1 on 11-01 to 11-09 seen
+ *   at the first, a candidate, and taken. Deleting the second write's source restates the candidate
+ *   the take carries (found by this property, seed -1227538479).
+ * - event: `b` 1; 2, and an undo; 3, and an undo. The second undo carries the first, which carries
+ *   the write whose source is deleted.
+ */
+const given = (from: string, to?: string) => ({
+  from: { mode: "given", value: from },
+  to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+});
+const CARRYING: Record<"state" | "event", { ops: Op[]; pick: number; blocks: string[] }> = {
+  state: {
+    ops: [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        valid: given("2026-10-01"),
+        fields: { f2: { value: "1", sources: ["S10"] } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 10,
+        valid: given("2026-11-01", "2026-11-03"),
+        fields: { f2: { value: "2", sources: ["S20"] } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 30,
+        event: 31,
+        seen: 20,
+        valid: given("2026-11-07", "2026-11-09"),
+        fields: { f2: { value: "2", sources: ["S30"] } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 40,
+        event: 41,
+        seen: 10,
+        valid: given("2026-11-01", "2026-11-09"),
+        fields: { f2: { value: "1", sources: ["S40"], explicit: true } },
+      },
+      {
+        kind: "resolve",
+        op: 50,
+        event: 51,
+        decision: "take_candidate",
+        candidates: [41],
+        take: 41,
+        unit: "f2",
+      },
+    ],
+    pick: 9,
+    blocks: ["51 fields/f2/0", "51 fields/f2/1", "51 sources/f2/0", "51 sources/f2/1"],
+  } as never,
+  event: {
+    ops: [
+      {
+        kind: "write",
+        op: 10,
+        event: 11,
+        seen: 0,
+        fields: { f2: { value: "1", sources: ["S10"] } },
+        acknowledge: ["overwrite"],
+      },
+      {
+        kind: "write",
+        op: 20,
+        event: 21,
+        seen: 10,
+        fields: { f2: { value: "2", sources: ["S20"] } },
+        acknowledge: ["overwrite"],
+      },
+      { kind: "undo", op: 30, event: 31, target: 20 },
+      {
+        kind: "write",
+        op: 40,
+        event: 41,
+        seen: 30,
+        fields: { f2: { value: "3", sources: ["S40"] } },
+        acknowledge: ["overwrite"],
+      },
+      { kind: "undo", op: 50, event: 51, target: 40 },
+    ],
+    pick: 0,
+    blocks: ["51 fields/f2/0", "51 sources/f2/0"],
+  } as never,
+};
+
 const both = [
   ["state", STATE, true],
   ["event", EVENT, false],
@@ -337,12 +435,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   /** The blocks listed, by why they must go. */
   const reasons: Record<string, number> = {};
 
-  /** Checks one sample; returns why each block it listed must go, or undefined if it was not checked. */
+  /** Checks one sample; returns the blocks listed, by why each must go, or undefined if it was not checked. */
   const checkSample = async (
     ops: readonly Op[],
     decisions: readonly Decision[],
     pick: number,
-  ): Promise<Set<string> | undefined> => {
+  ): Promise<Map<string, string[]> | undefined> => {
     const { steps } = judged(schema, ops.map(asWritten), decisions);
     const ctx = {
       table: (isState ? "t2" : "t1") as never,
@@ -449,11 +547,6 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       const restatedItems = new Set(
         restated.map((r) => item({ event: r.item.event, target: r.item.target, k: r.item.k })),
       );
-      const dropped = new Set(
-        restated
-          .filter((r) => r.status === "dropped")
-          .map((r) => item({ event: r.item.event, target: r.item.target, k: r.item.k })),
-      );
       const citingOps = new Set(
         bases
           .filter((b) =>
@@ -541,22 +634,20 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           return "deps on a contribution taken away";
         if (!backfill && refs.deps.some((r) => restatedItems.has(item(r))))
           return "deps on a restated item";
-        if (b.path.startsWith("sources/")) {
-          if (refs.carried.some((r) => deleted.has(key(r.event, r.target)) || dropped.has(item(r))))
-            return "carrying a contribution taken away or dropped";
-          if (
-            Array.isArray(b.body) &&
-            (b.body as Obj[]).some(
-              (e) => typeof e["source"] === "number" && srcSet.has(e["source"] as number),
-            )
-          )
-            return "citing a deleted source";
-        } else if (
+        if (
           refs.carried.some(
             (r) => deleted.has(key(r.event, r.target)) || restatedItems.has(item(r)),
           )
         )
           return "carrying a contribution taken away or restated";
+        if (
+          b.path.startsWith("sources/") &&
+          Array.isArray(b.body) &&
+          (b.body as Obj[]).some(
+            (e) => typeof e["source"] === "number" && srcSet.has(e["source"] as number),
+          )
+        )
+          return "citing a deleted source";
         return undefined;
       };
 
@@ -588,13 +679,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         return [`${k}: no reason`];
       });
       expect({ sources, unexplained }).toEqual({ sources, unexplained: [] });
-      const mine = new Set<string>();
+      const mine = new Map<string, string[]>();
       for (const p of positions) {
         const b = byKey.get(`${p.seq} ${p.path}`);
         const why =
           b === undefined ? (p.seq === self ? "summary" : "other") : (mustGo(b) ?? "paired");
         reasons[why] = (reasons[why] ?? 0) + 1;
-        mine.add(why);
+        mine.set(why, [...(mine.get(why) ?? []), `${p.seq} ${p.path}`]);
       }
       // A cascade: a block listed by what it rests on (by deps or what it carries), beyond the
       // contributions' own blocks and the operations' parameters.
@@ -622,6 +713,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     expect({ restating: why?.has("deps on a restated item") ?? false }).toEqual({
       restating: true,
     });
+    // And one listing the blocks of an item that carries a restated one, its value with its sources.
+    const { ops: carryingOps, pick: at, blocks } = CARRYING[isState ? "state" : "event"];
+    const listed = await checkSample(carryingOps, [], at);
+    expect([
+      ...(listed?.get("carrying a contribution taken away or restated") ?? []),
+      ...(listed?.get("paired") ?? []),
+    ]).toEqual(expect.arrayContaining(blocks));
     await fc.assert(
       fc.asyncProperty(scenario(isState), fc.nat(), async ({ ops, decisions }, pick) => {
         await checkSample(ops, decisions, pick);
@@ -645,7 +743,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       "a raw value from a deleted source",
       "deps on a contribution taken away",
       "deps on a restated item",
-      "carrying a contribution taken away or dropped",
+      "carrying a contribution taken away or restated",
       ...(isState ? ["an interval from a deleted source"] : []),
     ]) {
       expect({ why, listed: (reasons[why] ?? 0) > 0 }).toEqual({ why, listed: true });

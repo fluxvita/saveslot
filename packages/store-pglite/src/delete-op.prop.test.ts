@@ -917,7 +917,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       try {
         alone = deletionReplayForTests(shape(schema), records, deleted);
         // Its own list clears blocks the event restates as they are (09 §5.9 rule 2): by a dep
-        // deleted or restated alone, a carried item deleted or restated alone as dropped.
+        // or a carried item deleted or restated alone.
         const byRef = new Map(
           alone.replay.restated.map((r) => [`${r.item.event}/${r.item.target}/${r.item.k}`, r]),
         );
@@ -929,7 +929,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           earlier.length > 0
             ? session.confirm(records, DELETION, deleted, undefined, {
                 dep: (d) => here(d) || byRef.has(ref(d)),
-                carried: (d) => here(d) || byRef.get(ref(d))?.status === "dropped",
+                carried: (d) => here(d) || byRef.has(ref(d)),
               })
             : alone;
       } catch (e) {

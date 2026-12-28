@@ -79,8 +79,7 @@ describe("a deletion worked out with another one pending: rule 2 by its own list
     const own = new Map(alone.replay.restated.map((r) => [ref(r.item), r]));
     const here = (d: ItemRef) => db.has(`${d.event}/${d.target}`);
     const dep = (d: ItemRef) => here(d) || own.has(ref(d));
-    const carried = (d: ItemRef) => here(d) || own.get(ref(d))?.status === "dropped";
-    const confirm = (cleared?: { dep: typeof dep; carried: typeof carried }) => {
+    const confirm = (cleared?: { dep: typeof dep; carried: typeof dep }) => {
       const session = new DeletionSessionForTests(j.table);
       session.confirm(records, "A", da);
       return restated(session.confirm(records, "B", db, undefined, cleared).replay.restated);
@@ -92,7 +91,7 @@ describe("a deletion worked out with another one pending: rule 2 by its own list
       alone: restated(alone.replay.restated),
       none: confirm(),
       deps: confirm({ dep, carried: () => false }),
-      both: confirm({ dep, carried }),
+      both: confirm({ dep, carried: dep }),
     };
   }
 

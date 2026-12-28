@@ -1,0 +1,44 @@
+{
+  "none": {
+    "on": {
+      "table": "home.t",
+      "row": "r_Y7MATZXTGN2YQ0EMTHN9KN9W52"
+    },
+    "from": 2
+  },
+  "none-pending": {
+    "on": {
+      "table": "home.t",
+      "row": "r_7MVTK5Z7D5F58JP5CDW1G1XNE6"
+    },
+    "from": 2
+  },
+  "event": {
+    "on": {
+      "table": "home.t",
+      "row": "r_ESX8ATTKS0TYM6FSP9P3YGBW13"
+    },
+    "from": 2
+  },
+  "event-pending": {
+    "on": {
+      "table": "home.t",
+      "row": "r_Z4PQPTAS40QZ7K2D95N2M1VRY2"
+    },
+    "from": 2
+  },
+  "state": {
+    "on": {
+      "table": "home.t",
+      "entity": "e_292NK8VJQ97F341PHH6128YXN3"
+    },
+    "from": 2
+  },
+  "state-pending": {
+    "on": {
+      "table": "home.t",
+      "entity": "e_CX3AAZNV7D8EQ3WH7A0Z1BS26M"
+    },
+    "from": 2
+  }
+}
