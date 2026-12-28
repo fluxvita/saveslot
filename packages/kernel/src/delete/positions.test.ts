@@ -367,7 +367,7 @@ describe("a deletion's positions", () => {
       ]),
       unsaid: new Set(),
       cited: new Map(),
-      sameTime: new Set(),
+      sameTime: new Map(),
     };
     const index: PositionIndex = {
       ...emptyIndex,
@@ -419,10 +419,11 @@ describe("a deletion's positions", () => {
       ]);
     });
 
-    it("an interval source: the interval, the field from it, the row_time premise resting on the interval; a premise with deps only by its deps", () => {
+    it("an interval source: the interval, the field from it, the row_time premises resting on the interval, the one whose other end is another write's (deps) too", () => {
       expect(at([24], ["27/f2", "27/f3"])).toEqual([
         "21 ops/0/premise_valid/0",
         "21 ops/0/premise_valid/1",
+        "21 ops/0/premise_valid/2",
         "21 ops/0/refs",
         "21 ops/0/set/f3",
         "21 ops/0/valid",
@@ -497,7 +498,7 @@ describe("a deletion's positions", () => {
                   premiseRanges: new Map([["0/0", "row_time"]]),
                   premiseDeps: new Set(deps ? ["0/0"] : []),
                   timeBlock: new Map([[0, "ops/0/set/f3"]]),
-                  sameTime: new Set(same ? [0] : []),
+                  sameTime: new Map(same ? [[0, { row: "r1", field: "f3" }]] : []),
                   unsaid: new Set(),
                   cited: new Map([[0, { op: [22], valid: [] }]]),
                 },
@@ -510,6 +511,52 @@ describe("a deletion's positions", () => {
         expect(at(source, true)).toContain("60 ops/0/premise_valid/0");
         expect(at(source, false)).not.toContain("60 ops/0/premise_valid/0");
       }
+    },
+  );
+
+  it.each([
+    ["the write that gave the row its day goes", { deleted: ["30/f3"] }, false, true],
+    ["it is restated", { restated: ["30/f3"] }, false, true],
+    ["the premise names it in deps: by those", { deleted: ["30/f3"] }, true, false],
+    ["another field of it goes", { deleted: ["30/f2"] }, false, false],
+    ["the day another row was given goes", { deleted: ["31/f3"] }, false, false],
+    ["a day given after goes", { deleted: ["70/f3"] }, false, false],
+  ])(
+    "a row_time premise of an op whose time field is a no-op, citing nothing deleted: %s",
+    (_, gone, deps, listed) => {
+      const { deleted = [], restated = [] } = gone as { deleted?: string[]; restated?: string[] };
+      const got = positionsOf({
+        sources: [29],
+        deleted: new Set(deleted),
+        restated: restated.map((x) => {
+          const [event, target] = x.split("/");
+          return { item: { event: Number(event), target, k: 0 }, carried: [], deps: [] };
+        }) as never,
+        index: {
+          ...emptyIndex,
+          bases: [
+            base({ event: 30, op: 28, row: "r1", targets: ["f2", "f3"] }),
+            base({ event: 31, op: 28, row: "r2", targets: ["f3"] }),
+            base({ event: 70, op: 69, row: "r1", targets: ["f3"] }),
+          ],
+          heads: [
+            {
+              op: 60,
+              paths: ["task", "ops/0/premises/0", "ops/0/premise_valid/0"],
+              premiseRanges: new Map([["0/0", "row_time"]]),
+              premiseDeps: new Set(deps ? ["0/0"] : []),
+              timeBlock: new Map([[0, "ops/0/set/f3"]]),
+              sameTime: new Map([[0, { row: "r1", field: "f3" }]]),
+              unsaid: new Set(),
+              cited: new Map(),
+            },
+          ],
+        },
+        self: SELF,
+      });
+      expect(paths(got).filter((p) => p.startsWith("60 "))).toEqual(
+        listed ? ["60 ops/0/premise_valid/0"] : [],
+      );
     },
   );
 
@@ -526,7 +573,7 @@ describe("a deletion's positions", () => {
           timeBlock: new Map(),
           unsaid: new Set(),
           cited: new Map(),
-          sameTime: new Set(),
+          sameTime: new Map(),
         },
       ],
     };
@@ -548,7 +595,7 @@ describe("a deletion's positions", () => {
           timeBlock: new Map(),
           unsaid: new Set(),
           cited: new Map(),
-          sameTime: new Set(),
+          sameTime: new Map(),
         },
       ],
     };

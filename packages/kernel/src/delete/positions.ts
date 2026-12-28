@@ -71,10 +71,10 @@ export interface HeadBlocks {
    */
   readonly timeBlock: ReadonlyMap<number, string>;
   /**
-   * The ops on an event table whose time field is a no-op (`ops/<i>/noop`, §5.7): no block of the
-   * write holds the day a `row_time` premise took from it.
+   * The ops on an event table whose time field is a no-op (`ops/<i>/noop`, §5.7), with the row and
+   * the field: no block of the write holds the day a `row_time` premise took from it.
    */
-  readonly sameTime: ReadonlySet<number>;
+  readonly sameTime: ReadonlyMap<number, { readonly row: string; readonly field: Target }>;
   /**
    * The ops whose `ops/<i>/valid` has neither end as the caller's: from now to the next change, or
    * a correction's span. Such a block has no source when the op's base write has no interval
@@ -238,10 +238,20 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
   const ops = new Set<Seq>([...citing.map((b) => b.op), ...(index.decisions ?? [])]);
   for (const [op, xs] of index.operationSources) if (hit(xs)) ops.add(op);
   for (const h of index.heads) if ([...h.cited.values()].some((x) => hit(x.op))) ops.add(h.op);
+  // Whether the day of a row an event table holds, as it was before operation `op`, is one a
+  // contribution taken away or restated gave: any on its time field before (more, never less).
+  const restatedAt = new Set(input.restated.map((r) => key(r.item.event, r.item.target)));
+  const dayGone = (op: Seq, { row, field }: { readonly row: string; readonly field: Target }) =>
+    index.bases.some(
+      (b) =>
+        b.row === row &&
+        b.event < op &&
+        (deleted.has(key(b.event, field)) || restatedAt.has(key(b.event, field))),
+    );
   for (const h of index.heads) {
-    if (!ops.has(h.op)) continue;
-    // The operation cites a deleted source (it is in `ops`): its identifiers go (§5.1).
-    for (const p of h.paths) if (HEAD_IDS.has(p)) add(h.op, p);
+    // Otherwise the operation cites a deleted source (it is in `ops`): its identifiers go (§5.1).
+    const citing = ops.has(h.op);
+    if (citing) for (const p of h.paths) if (HEAD_IDS.has(p)) add(h.op, p);
     const basesOf = (i: number) => index.bases.filter((b) => b.op === h.op && b.opIndex === i);
     /** The op's own evidence, recorded with it, and what its base writes cite. */
     const recorded = (i: number) => [
@@ -256,8 +266,21 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
       listed.add(p);
       add(h.op, p);
     };
+    /** Whether the interval op `i` gives rests on a deleted source, its block there or not. */
+    const intervalGoes = (i: number) => {
+      const given = basesOf(i).filter((b) => b.valid !== null);
+      // Neither end given: nobody's words, so no source and never listed. Without a base write
+      // (every field a no-op) the log does not say whether an end was given: by all the op's own
+      // evidence, and the older sources its interval comes from (`valid_sources` of the head).
+      if (h.unsaid.has(i) && given.length === 0 && basesOf(i).length > 0) return false;
+      return hit(
+        given.length > 0
+          ? given.flatMap((b) => b.valid ?? [])
+          : [...recorded(i), ...(h.cited.get(i)?.valid ?? [])],
+      );
+    };
     // set and valid first: a premise's own business time comes from one of them.
-    for (const p of h.paths) {
+    for (const p of citing ? h.paths : []) {
       const set = /^ops\/(\d+)\/set\/(f\d+)$/.exec(p);
       if (set !== null) {
         const i = Number(set[1]);
@@ -272,20 +295,7 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
       }
       const valid = /^ops\/(\d+)\/valid$/.exec(p);
       if (valid !== null) {
-        const i = Number(valid[1]);
-        const given = basesOf(i).filter((b) => b.valid !== null);
-        // Neither end given: nobody's words, so no source and never listed. Without a base write
-        // (every field a no-op) the log does not say whether an end was given: by all the op's own
-        // evidence, and the older sources its interval comes from (`valid_sources` of the head).
-        if (h.unsaid.has(i) && given.length === 0 && basesOf(i).length > 0) continue;
-        listIf(
-          p,
-          hit(
-            given.length > 0
-              ? given.flatMap((b) => b.valid ?? [])
-              : [...recorded(i), ...(h.cited.get(i)?.valid ?? [])],
-          ),
-        );
+        listIf(p, intervalGoes(Number(valid[1])));
         continue;
       }
       const refs = /^ops\/(\d+)\/refs$/.exec(p);
@@ -294,19 +304,27 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
     for (const p of h.paths) {
       const pv = /^ops\/(\d+)\/premise_valid\/(\d+)$/.exec(p);
       if (pv === null) continue;
-      const ij = `${pv[1]}/${pv[2]}`;
       const i = Number(pv[1]);
-      if (h.premiseDeps.has(ij) && !h.sameTime.has(i)) continue; // by its deps (4.)
-      const range = h.premiseRanges.get(ij);
-      // `given`: all the op's evidence. `row_time` from the op's own writing: as that block (§5.7);
-      // from a time field given as it was, which leaves no block: all the op's evidence.
+      if (h.premiseRanges.get(`${pv[1]}/${pv[2]}`) !== "row_time") {
+        listIf(p, hit(evidence(i))); // `given`: all the op's evidence.
+        continue;
+      }
+      // `row_time` (§5.7): each end by what gave it. One from another write is in the block's
+      // `deps` (4.); one this op gives, here:
+      // - on a state table, by its interval's sources. The interval is not always in a block: a
+      //   restatement of premises writes no `ops/<i>/valid`;
+      // - on an event table, as the block of its time field; given as it was, no block holds it:
+      //   by all the op's evidence. Such a block names nothing in the logs of versions before the
+      //   one that gives it `deps`: it goes with what gave the row its day, too.
+      const same = h.sameTime.get(i);
       const time = h.timeBlock.get(i);
-      listIf(
-        p,
-        range === "row_time" && !h.sameTime.has(i)
-          ? time !== undefined && listed.has(time)
-          : hit(evidence(i)),
-      );
+      if (same !== undefined)
+        listIf(
+          p,
+          hit(evidence(i)) || (!h.premiseDeps.has(`${pv[1]}/${pv[2]}`) && dayGone(h.op, same)),
+        );
+      else if (time !== undefined)
+        listIf(p, time === `ops/${i}/valid` ? intervalGoes(i) : listed.has(time));
     }
   }
 
@@ -472,12 +490,25 @@ export async function readPositionIndex(
   ).rows.map((r) => Number(r.op));
   const decisions = await readDecisionsCiting(tx, input.slot, srcSet);
   const unused = await readHeadsCiting(tx, input.slot, srcSet);
+  // The writes that took a premise's day from a row one of whose contributions goes or is restated.
+  const changed = new Set([...deletedEvents, ...input.restated.map((r) => r.item.event)]);
+  const changedRows = new Set(input.bases.filter((b) => changed.has(b.event)).map((b) => b.row));
+  const dated =
+    changedRows.size === 0
+      ? []
+      : (
+          await tx.query<{ op: unknown }>(
+            "SELECT DISTINCT op FROM premise_decls WHERE dep_row = ANY($1) AND range_kind = 'row_time'",
+            [[...changedRows] as never],
+          )
+        ).rows.map((r) => Number(r.op));
   const ops = [
     ...new Set([
       ...ofSources,
       ...input.bases.filter((b) => cites(b, srcSet)).map((b) => b.op),
       ...decisions,
       ...unused,
+      ...dated,
     ]),
   ];
   const recorded = (
@@ -523,6 +554,7 @@ export async function readPositionIndex(
     const premiseDeps = new Set<string>();
     const timeBlock = new Map<number, string>();
     const noop = new Map<number, readonly string[]>();
+    const dayOf = new Map<number, { row: string; field: Target }>();
     const unsaid = new Set<number>();
     const cited = new Map<number, { op: readonly Seq[]; valid: readonly Seq[] }>();
     // The version the request was read in: a write head's `request.sv`.
@@ -536,6 +568,8 @@ export async function readPositionIndex(
       if (target !== null) {
         const i = Number(target[1]);
         const time = ofVersion?.get(b["table"] as string);
+        if (time?.type === "event" && time.field !== undefined)
+          dayOf.set(i, { row: b["row"] as string, field: time.field as Target });
         if (time?.type === "state") timeBlock.set(i, `ops/${i}/valid`);
         else if (time?.type === "event") timeBlock.set(i, `ops/${i}/set/${time.field}`);
         continue;
@@ -573,11 +607,7 @@ export async function readPositionIndex(
       premiseRanges,
       premiseDeps,
       timeBlock,
-      sameTime: new Set(
-        [...noop]
-          .filter(([i, fields]) => fields.some((f) => timeBlock.get(i) === `ops/${i}/set/${f}`))
-          .map(([i]) => i),
-      ),
+      sameTime: new Map([...dayOf].filter(([i, d]) => noop.get(i)?.includes(d.field) === true)),
       unsaid,
       cited,
     });
@@ -671,7 +701,8 @@ async function readDecisionsCiting(
 
 /**
  * The slot's writes with an op that has no base write and cites one of `sources`
- * (`ops/<i>/op_sources` of a write head, metadata). A write after the source only, as above.
+ * (`ops/<i>/op_sources` of a write head, metadata). A write after the source only, as above. Such a
+ * head is at `v` = 3 (§5.7), so the contents of no other are read: few writes have the block.
  */
 async function readHeadsCiting(
   tx: ReadTx,
@@ -680,9 +711,13 @@ async function readHeadsCiting(
 ): Promise<Seq[]> {
   if (sources.size === 0) return [];
   const r = await tx.query<{ seq: unknown; body: string }>(
-    `SELECT e.seq, c.body FROM log_events e
+    `WITH heads AS MATERIALIZED (
+       SELECT seq FROM log_events
+       WHERE type = 'write.head' AND slot = $1 AND seq > $2 AND header LIKE '%"v":3%'
+     )
+     SELECT e.seq, c.body FROM heads e
      JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'ops/%/op_sources'
-     WHERE e.type = 'write.head' AND e.slot = $1 AND e.seq > $2 AND c.body IS NOT NULL
+     WHERE c.body IS NOT NULL
      ORDER BY e.seq`,
     [slot, Math.min(...sources)],
   );

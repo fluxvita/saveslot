@@ -442,7 +442,7 @@
 | `request_key` | 数 | `{"key": <字符串>}` | 服务端由"连接实例 + 任务 + 规范化请求"算出的请求键。规范化请求含请求给出的版本（写入目标的与前提的）；兜底补上的不在其内（04-contract 第 14 节） |
 | `idempotency` | 数 | `{"key": <字符串>, "fingerprint": <哈希>}` | 调用方显式给的幂等键，与请求内容的指纹（按整个请求体算） |
 
-`task`、`request_key`、`idempotency` 只出现在调用方发起的头事件里。它们的来源：本操作的全部 `source.recorded` 事件，与被 `source_ref` 引用、并出现在本操作事件里的源数据（某个进了事件的 op 的 `sources/<字段ID>/<k>`、`valid_sources` 或 `op_sources` 列着它，或写入头的 `ops/<i>/op_sources` 列着它（§5.7）；操作是一次 `resolve` 时，`item.resolved` 的 `op_sources` 列着它）。其中任何一条被隐私删除，这三个块随之删除。没被任何进了事件的 op 用到的 `source_ref` 段不在其内：本操作没有记下对它的引用，请求里只有那条源数据的 ID，删掉它之后本操作里没有它的残留。宽限期内 `request_key` 与 `idempotency` 仍参与查重。同一个头事件里 `request_key` 与 `idempotency` 至多出现一个：调用方给了显式幂等键就只记 `idempotency`。
+`task`、`request_key`、`idempotency` 只出现在调用方发起的头事件里。它们的来源：本操作的全部 `source.recorded` 事件，与被 `source_ref` 引用、并出现在本操作事件里的源数据（某个进了事件的 op 的 `sources/<字段ID>/<k>`、`valid_sources` 或 `op_sources` 列着它，或写入头的 `ops/<i>/op_sources` 列着它（§5.7）；操作是一次 `resolve` 时，`item.resolved` 的 `op_sources` 列着它）。其中任何一条被隐私删除，这三个块随之删除。没被任何进了事件的 op 用到的 `source_ref` 段不在其内：本操作没有记下对它的引用，请求里只有那条源数据的 ID，删掉它之后本操作里没有它的残留。例外是按来源键、没进事件的 op 引用的那些：同一请求里另有普通 op 时，请求键含它交来的内容（§9.5）。宽限期内 `request_key` 与 `idempotency` 仍参与查重。同一个头事件里 `request_key` 与 `idempotency` 至多出现一个：调用方给了显式幂等键就只记 `idempotency`。
 
 **只含按来源键 op 的 `write` 不记 `request_key`**：来源键本身让重发幂等（同样的内容再交一遍，结果是 `unchanged`），服务端不为这种请求算请求键。调用方给了显式幂等键、且请求产生了事件时，照旧记 `idempotency`；请求没产生事件时什么都不记。含普通 op 的请求照旧记 `request_key`。
 
@@ -980,8 +980,11 @@
 |---|---|---|
 | `given` | 调用方给的 `valid_at` / `valid_during` | 这个 op 的全部证据 |
 | `row_time`，出自这个 op 自己写下的时间字段或区间 | 依赖行这次写下的时间值（不论这一部分生效、成了候选还是进了待确认） | 与那一块相同（`ops/<i>/set/<字段ID>` 或 `ops/<i>/valid`）；那一块没有来源的，这一块也没有 |
-| `row_time`，依赖行在事件类表上，这个 op 写明了时间字段而值与原来相同（`ops/<i>/noop` 列着它） | 依赖行在 op 之后的时间值 | 这个 op 的全部证据：没有别的块记着这个值 |
+| `row_time`，出自重申自己带的区间（状态类表，没有 `ops/<i>/valid`） | 重申给出的区间，解析后的 | 区间参数的来源，口径同 `ops/<i>/valid`：重申自己带的全部证据，与 `ops/<i>/valid_sources` 列着的更早的源数据 |
+| `row_time`，依赖行在事件类表上，这个 op 写明了时间字段而值与原来相同（`ops/<i>/noop` 列着它） | 依赖行在 op 之后的时间值 | 这个 op 的全部证据：没有别的块记着这个值。块里没有 `deps` 的，另加给出依赖行这个日期的贡献 |
 | `row_time`，出自别的贡献（这个 op 没写时间字段，或区间端点按 `next_change` / `corrected_span` 解析而来） | 依赖行在 op 之后的时间值 | 块里带 `deps`，指向给出它的贡献（§3.5） |
+
+两端出处不同时（起点由这个 op 给出，终点停在别的写入上），两行都适用，一端一行：任何一端的来源被删，这一块都列入位置列表。
 
 取自依赖行的范围在声明时定下，之后依赖行的时间被改，这条声明的范围不跟着变。这一块被某次删除确认列入位置列表起（不等到墓碑），这条声明的范围按整条时间线处理（宁可多报），并在那次删除的检测里按整条时间线重判一次，变化写进同一操作的 `premise.changed`；撤回那次删除时范围恢复（仍被别的待执行删除列出的除外），同样重判一次（[`03-data-model/02-integrity-and-records.md`](03-data-model/02-integrity-and-records.md)「写入的前提」的「检测」）。墓碑只清空 `premise_decls` 里业务时间的副本。
 

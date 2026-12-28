@@ -129,6 +129,25 @@ const IN_HEAD = { "write.head ops/0/op_sources": 1 };
 const OF_INTERVAL = { "write.head ops/0/valid_sources": 1 };
 
 const CASES: Record<string, Case> = {
+  "premises stated again, nothing written": {
+    send: (m) => send([m.ref], [{ ...m.at, intent: "update", ...m.premise() }], { task: "a task" }),
+    cited: IN_HEAD,
+    before: IDS,
+    after: [],
+  },
+  "premises stated again, with evidence of its own": {
+    send: (m) => send([m.ref, own(MINE)], [{ ...m.at, intent: "update", ...m.premise() }]),
+    cited: IN_HEAD,
+    before: IDS,
+    after: [],
+    afterOwn: [],
+  },
+  "premises cleared": {
+    send: (m) => send([m.ref], [{ ...m.at, intent: "update", premises: [] }]),
+    cited: IN_HEAD,
+    before: IDS,
+    after: [],
+  },
   "a day given, nothing changed": {
     send: (m) =>
       send([m.ref], [{ ...m.at, intent: "update", valid_from: DAY, set: { word: "apple" } }]),
@@ -321,6 +340,25 @@ it("only the op that cites it loses its day, and the request its identifiers", a
   await replaysTheSame();
 });
 
+it("premises stated again beside an op that changes nothing: what each cites is recorded", async () => {
+  const m = await setUp();
+  const { seq } = await send(
+    [m.ref],
+    [
+      { ...m.at, intent: "update", ...m.premise() },
+      { ...m.other, intent: "update", valid_from: DAY, set: { title: "elsewhere" } },
+    ],
+  );
+  expect(await cited(seq)).toEqual({
+    "write.head ops/0/op_sources": 1,
+    "write.head ops/1/op_sources": 1,
+    "write.head ops/1/valid_sources": 1,
+  });
+  await carryOut(await remove(m.older));
+  expect(await head(seq)).toEqual([]);
+  await replaysTheSame();
+});
+
 it("a revoked row revoked again, on a table with no intervals, has no base write", async () => {
   await restart();
   const r = await row("none");
@@ -385,6 +423,27 @@ describe("a deletion that would clear the business time of a premise is refused,
       send(evidence, [
         { ...m.at, intent: "update", set: { word: "apple" }, ...m.premise({ valid_at: DAY }) },
       ]),
+    "a day of its own, premises stated again": (m, evidence) =>
+      send(evidence, [{ ...m.at, intent: "update", ...m.premise({ valid_at: DAY }) }]),
+    "the day premises are stated again for": (m, evidence) =>
+      send(evidence, [{ ...m.at, intent: "update", valid_from: DAY, ...m.premise() }]),
+    // "pear" from September by another write: the premise's day ends there, by `deps`.
+    "a day whose other end another write gives": async (m, evidence) => {
+      const w = await send(
+        [own("pear later")],
+        [{ ...m.at, intent: "update", valid_from: "2026-09-01", set: { word: "pear" } }],
+      );
+      return send(evidence, [
+        {
+          ...m.at,
+          ver: w.ops[0].ver,
+          intent: "update",
+          valid_from: DAY,
+          set: { word: "apple" },
+          ...m.premise(),
+        },
+      ]);
+    },
     "the day of the write": (m, evidence) =>
       send(evidence, [
         { ...m.at, intent: "update", valid_from: DAY, set: { word: "apple" }, ...m.premise() },
@@ -462,6 +521,27 @@ describe("a deletion that would clear the business time of a premise is refused,
     expect(day.body).toContain(DAY);
     expect(day.body).not.toContain("deps");
     expect(await refusal(cites ? older : 801)).toMatchObject({ kind: "premise", ops: [seq] });
+    await replaysTheSame();
+  });
+
+  it("a restatement that points its interval at its own evidence: by that evidence, not by the older source", async () => {
+    const m = await setUp();
+    const { seq } = await send(
+      [m.ref, own(MINE)],
+      [
+        {
+          ...m.at,
+          intent: "update",
+          valid_from: DAY,
+          evidence_by_field: { valid: [1] },
+          ...m.premise(),
+        },
+      ],
+    );
+    expect(await cited(seq)).toEqual(IN_HEAD);
+    expect(await refusal(801)).toMatchObject({ kind: "premise", ops: [seq] });
+    await carryOut(await remove(m.older));
+    expect(await head(seq)).toEqual(["ops/0/premise_valid/0"]);
     await replaysTheSame();
   });
 

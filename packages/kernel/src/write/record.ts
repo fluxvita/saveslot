@@ -369,6 +369,23 @@ function itemsOut(
 }
 
 /**
+ * What a write head says of the older sources op `i` cites when the op has no `write.base` (09
+ * §5.7): `older`, and those of them its interval comes from. Nothing when it cites none.
+ */
+export function citedWithoutBase(
+  i: number,
+  older: readonly Seq[],
+  validSources: readonly Seq[] | undefined,
+): Blocks {
+  if (older.length === 0) return {};
+  const ofInterval = older.filter((s) => validSources?.includes(s) === true);
+  return {
+    [`ops/${i}/op_sources`]: [...older],
+    ...(ofInterval.length > 0 ? { [`ops/${i}/valid_sources`]: ofInterval } : {}),
+  };
+}
+
+/**
  * The events of one op of a request (`write`, `revoke`, `undo`) on this row or entity: its
  * `ops/<i>/*` head blocks, its `write.base` blocks, and the pending items it opens or joins.
  */
@@ -456,9 +473,7 @@ export function encodeOp(
   const written = r.items.length > 0 || r.kind === "undo";
   const older = e.older ?? [];
   if (!written) {
-    if (older.length > 0) head[`ops/${i}/op_sources`] = [...older];
-    const ofInterval = older.filter((s) => e.validSources?.includes(s) === true);
-    if (ofInterval.length > 0) head[`ops/${i}/valid_sources`] = ofInterval;
+    Object.assign(head, citedWithoutBase(i, older, e.validSources));
     return { head, items };
   }
 

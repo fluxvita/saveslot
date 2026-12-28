@@ -210,6 +210,7 @@ import {
   withDerived,
 } from "./receipt.ts";
 import {
+  citedWithoutBase,
   decodeRecords,
   encodeOp,
   type RowContext,
@@ -2428,6 +2429,23 @@ async function writeIn(
     return [...new Set(indices.map((k) => seen[k] as Seq))];
   };
 
+  // The interval's sources (`valid_sources`, 09 §5.7), on every write or revoke given an interval
+  // (a state table's; `corrected_span` and the default interval are not given by the caller): the
+  // evidence `evidence_by_field` maps its `valid` key to, otherwise all the op's evidence (or its
+  // api_call), so that the interval can be traced to the words it came from when they are deleted
+  // (`base_sources` has a row for each, 02-architecture §8).
+  const intervalSources = (o: NormalizedOp): Seq[] | undefined =>
+    o.evidenceByField?.valid !== undefined
+      ? mappedTo(o, o.evidenceByField.valid)
+      : (o.kind === "revoke" || o.kind === "write") &&
+          o.valid !== undefined &&
+          o.valid !== "corrected_span" &&
+          o.validDefault !== true
+        ? sourcesOf(o)
+        : undefined;
+  /** The sources recorded before this write that the op cites. */
+  const olderSources = (o: NormalizedOp): Seq[] => sourcesOf(o).filter((s) => s < op);
+
   const rows = new Map<string, RowWork>();
   // The rows and entities this request allocated IDs for: applied without reading them.
   const fresh = new Set<string>();
@@ -3262,6 +3280,7 @@ async function writeIn(
         intent: "update",
         ver: verBlock,
       };
+      Object.assign(headBlocks, citedWithoutBase(o.index, olderSources(o), intervalSources(o)));
       // A restatement on a state table with an interval: that interval, its ends resolved as a
       // write's (a start left out is now; an end left out or `next_change`, the next change of
       // any field); without one (no `valid`), from now on.
@@ -3637,7 +3656,7 @@ async function writeIn(
       ...(verToken !== undefined ? { verToken } : {}),
       sv,
       sources: sourcesOf(o),
-      older: sourcesOf(o).filter((s) => s < op),
+      older: olderSources(o),
       ...(o.evidenceByField !== undefined
         ? {
             fieldSources: Object.fromEntries(
@@ -3649,21 +3668,8 @@ async function writeIn(
               .filter((f) => o.evidenceByField?.fields.has(f)),
           }
         : {}),
-      // The interval's sources (`valid_sources`, 09 §5.7), on every write or revoke given an
-      // interval (a state table's; `corrected_span` and the default interval are not given by the caller): the evidence
-      // `evidence_by_field` maps its `valid` key to, otherwise all the op's evidence (or its
-      // api_call), so that the interval can be traced to the words it came from when they are
-      // deleted (`base_sources` has a row for each, 02-architecture §8).
       ...(() => {
-        const validSources =
-          o.evidenceByField?.valid !== undefined
-            ? mappedTo(o, o.evidenceByField.valid)
-            : (o.kind === "revoke" || o.kind === "write") &&
-                o.valid !== undefined &&
-                o.valid !== "corrected_span" &&
-                o.validDefault !== true
-              ? sourcesOf(o)
-              : undefined;
+        const validSources = intervalSources(o);
         // The operation's sources (09 §5.7 `op_sources`): an undo writes back no value of its
         // own, so the request's evidence (or its api_call) is all of it; a revoke has no value
         // either, and its evidence not taken as the interval's source is (all of it for a revoke
