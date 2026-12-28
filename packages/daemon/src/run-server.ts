@@ -73,6 +73,7 @@ import {
 } from "@fluxvita/saveslot-server";
 import {
   ACTIVITY_WAIT_DEFAULTS,
+  type AccessKinds,
   ActivityWaits,
   CallRecorder,
   type CellIdentity,
@@ -100,6 +101,7 @@ import {
   type FingerprintDifference,
   fingerprintOf,
   HOLD_KEEPALIVE,
+  InvitationAccess,
   Invitations,
   importServerRequest,
   inOrder,
@@ -857,7 +859,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     );
     // The page for accepting an invitation is there on every deployment; no kind of access is defined
     // yet, so no link opens (02-architecture §9 «Inviting and confirming»).
-    const invitations = { service: new Invitations(db, {}), gives: {} };
+    const kinds: AccessKinds = {};
+    const invitations = { service: new Invitations(db, kinds), gives: {} };
     // An Artifact's `link` (13-web-viewer/01-origins §2): the deployment's own template, else the
     // viewer origin's address when the viewer is on; neither, none.
     const artifactLink: ((id: string) => string) | undefined =
@@ -1626,6 +1629,15 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       discardDatabase: cellDiscarder(config),
       cellIdentity: () => cellIdentityOf(cellStorage, config),
     });
+    const lending = pool;
+    const invitationAccess = new InvitationAccess({
+      db,
+      connect: () => openControl(config.control),
+      control,
+      pool: lending,
+      kinds,
+      invitations: invitations.service,
+    });
     let scanningDeletions = false;
     const scan = () => {
       if (scanningDeletions || state === "stopping") return;
@@ -1669,6 +1681,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         .catch((e: unknown) =>
           warn("tenant_deletion_scan_failed", { error: errorKind(e), ...sqlStateField(e) }),
         )
+        // The invitations last in the round, whatever became of the deletions.
+        .then(async () => {
+          if (state === "stopping") return;
+          await invitationAccess.sweep((e, tenant) =>
+            warn("invitation_cleanup_failed", {
+              ...(tenant === undefined ? {} : { tenant }),
+              error: errorKind(e),
+              ...sqlStateField(e),
+            }),
+          );
+        })
         .finally(() => {
           scanningDeletions = false;
         });

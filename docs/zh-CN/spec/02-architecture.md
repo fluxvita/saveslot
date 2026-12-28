@@ -1394,6 +1394,7 @@ interface AnchorStore {
   | `tenant_deletion_unconfirmed` | 一次删除整个租户转为待确认、到下一轮扫描时仍是，此后每 24 小时一次（`tenant`、`deletion`、`why`：`freeze_missing`、`database_missing` 或 `withdrawal_pending`） |
   | `tenant_deletion_failed` | 扫描（或 `server tenant delete --grace 0` 发起之后，写在它的标准错误上）执行一次删除整个租户（或做完一次 `withdrawal_pending` 的撤回）时出了意料之外的错，这一轮放下它、接着做下一个，下一轮重做；每次出错记一条（`tenant`、`deletion`、`step`：`purge`（①）、`credentials`（②）、`drop`（③）、`catalog`（④）或 `withdraw`、`error`：错误的种类，即存储的错误码、系统错误码或错误类名，不含报错原文、`sql_state`：有的话）。预料之中、只是等下一轮的不记：租户库或 cell 够不着、③ 的库上还有连接、④ 的 `40P01`（§9「删除整个租户（服务器模式）」） |
   | `tenant_deletion_scan_failed` | 一轮扫描读租户目录就失败了，这一轮什么都没做，等下一轮（`error`、`sql_state`：有的话） |
+  | `invitation_cleanup_failed` | 一轮扫描里清理邀请有一处失败了：清账户名、删行，或结束某份已撤回邀请的结果（`tenant`：只在这一种时有；`error`、`sql_state`：有的话）。这一轮其余的照做，下一轮再试 |
   | `tenant_deleted` | 一次删除整个租户执行完成（`tenant`、`deletion`、`cell`、`residue`：实例级的残留清理做了是 `done`，没做时是缺的那几项，或 `not_run`；运维声明过原来的服务器没了的，另有 `declared`：`gone` 或 `moved`，同 `deleted_tenants`） |
   | `upgrading` | 打开租户时开始升级它的存储格式（§8） |
   | `upgrade_step` | 租户存储格式升级的一步做完（§8） |

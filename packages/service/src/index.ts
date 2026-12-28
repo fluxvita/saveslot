@@ -42,6 +42,7 @@ export * from "./external-config.ts";
 export * from "./external-identity.ts";
 export * from "./identity.ts";
 export * from "./import-holders.ts";
+export * from "./invitation-access.ts";
 export type { InvitationKind } from "./invitation-tables.ts";
 export * from "./invitations.ts";
 export { label } from "./label.ts";

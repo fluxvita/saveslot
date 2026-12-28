@@ -87,6 +87,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "SqlInvalid",
   "SqlNotImplemented",
   "SqlRuntime",
+  "StartOver",
   "SyntaxFailure",
   "SyntaxRuleError",
   "TableFormatError",

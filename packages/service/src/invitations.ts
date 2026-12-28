@@ -2,8 +2,8 @@
 // confirming»): the part every kind of access has in common, on the control database. What a kind
 // gives is behind `AccessKind`; a kind with none defined can send no invitation and opens no link.
 //
-// Here are sending, the page's look and its accepting, listing and withdrawing. The confirmation,
-// which writes in the tenant too, is not here yet.
+// Here are sending, the page's look and its accepting, listing and withdrawing, on the control
+// database alone. What reads or writes the tenant too is in invitation-access.ts.
 
 import { createHash, randomBytes } from "node:crypto";
 import { type ReadTx, randomCrockford, type Tx } from "@fluxvita/saveslot-kernel";
@@ -67,6 +67,10 @@ export interface AccessKind {
     has(tx: ReadTx, i: Invitation): Promise<boolean>;
     /** The result ID of another row giving `user` the same access, this invitation's own left out. */
     other(tx: ReadTx, i: Invitation, user: UserId): Promise<string | undefined>;
+    /**
+     * Writes the row. A row `other` finds whose result the tenant has not, or has ended, gives
+     * nothing and does not stop a confirmation: it may be there still, and this one takes its place.
+     */
     put(tx: Tx, i: Invitation, user: UserId, resultId: string): Promise<void>;
     /** Deletes this invitation's row; nothing there is no error. */
     remove(tx: Tx, i: Invitation): Promise<void>;
@@ -115,13 +119,13 @@ export type InvitationLook =
   | { readonly is: "gone" };
 
 /** The control database's clock as a statement runs, not as its transaction began: after a wait for a lock. */
-const CLOCK = sqlInstant("clock_timestamp()");
+export const CLOCK = sqlInstant("clock_timestamp()");
 
-const COLUMNS = `id, tenant, kind, sent_by, status, created_at, expires_at, accepted_by, account_name,
+export const INVITATION_COLUMNS = `id, tenant, kind, sent_by, status, created_at, expires_at, accepted_by, account_name,
   result_id, written_at, member_label, member_scopes, member_slots, artifact,
   expires_at <= ${CLOCK} AS past`;
 
-interface Row {
+export interface InvitationRow {
   readonly id: string;
   readonly tenant: string;
   readonly kind: InvitationKind;
@@ -136,7 +140,7 @@ interface Row {
   readonly past: boolean;
 }
 
-function stateOf(r: Row): InvitationState {
+function stateOf(r: InvitationRow): InvitationState {
   if (r.status === "withdrawn") return "withdrawn";
   if (r.written_at !== null) return "used";
   if (r.past) return "expired";
@@ -144,7 +148,7 @@ function stateOf(r: Row): InvitationState {
   return r.status === "accepted" ? "accepted" : "waiting";
 }
 
-function invitation(r: Row): Invitation {
+export function invitationOf(r: InvitationRow): Invitation {
   const all = r as unknown as Record<string, unknown>;
   return {
     id: r.id,
@@ -193,7 +197,7 @@ async function usable(tx: Tx, tenant: string, lock: string): Promise<boolean> {
 }
 
 /** Whether the person's account row, of either kind of login, is there and enabled; locked shared. */
-async function accountActive(tx: Tx, user: UserId): Promise<boolean> {
+export async function accountActive(tx: Tx, user: UserId): Promise<boolean> {
   for (const [table, key] of [
     ["accounts", "id"],
     ["external_users", "user_id"],
@@ -253,14 +257,14 @@ export class Invitations {
           retry_after: Math.max(1, Number(open.rows[0]?.wait)),
         });
       }
-      const r = await tx.query<Row>(
+      const r = await tx.query<InvitationRow>(
         `INSERT INTO invitations (id, tenant, kind, token_hash, sent_by, status, created_at, expires_at,
              ${columns.join(", ")})
            SELECT $1, $2, $3, $4, $5, 'sent', ${sqlInstant("c.t")},
              ${sqlInstant(`c.t + interval '${INVITATION_DAYS} days'`)},
              ${columns.map((_, i) => `$${i + 6}`).join(", ")}
              FROM (SELECT clock_timestamp() AS t) c
-           RETURNING ${COLUMNS}`,
+           RETURNING ${INVITATION_COLUMNS}`,
         [
           `in_${randomCrockford(16)}`,
           o.tenant,
@@ -270,7 +274,7 @@ export class Invitations {
           ...columns.map((c) => o.given[c] ?? null),
         ],
       );
-      return { invitation: invitation(r.rows[0] as Row), token };
+      return { invitation: invitationOf(r.rows[0] as InvitationRow), token };
     });
   }
 
@@ -290,13 +294,13 @@ export class Invitations {
     const of = at.rows[0];
     if (of === undefined) return { is: "gone" };
     const served = await usable(tx, of.tenant, "FOR SHARE");
-    const r = await tx.query<Row>(
-      `SELECT ${COLUMNS} FROM invitations WHERE token_hash = $1 FOR UPDATE`,
+    const r = await tx.query<InvitationRow>(
+      `SELECT ${INVITATION_COLUMNS} FROM invitations WHERE token_hash = $1 FOR UPDATE`,
       [tokenHash(token)],
     );
     const row = r.rows[0];
     if (row === undefined) return { is: "gone" };
-    const i = invitation(row);
+    const i = invitationOf(row);
     const kind = this.#kinds[i.kind];
     if (kind === undefined) return { is: "gone" };
     const mine = i.acceptedBy === user && (i.state === "accepted" || i.state === "stalled");
@@ -316,28 +320,28 @@ export class Invitations {
     return this.#db.write(async (tx) => {
       const found = await this.#look(tx, token, user);
       if (found.is !== "open") return found;
-      const r = await tx.query<Row>(
+      const r = await tx.query<InvitationRow>(
         `UPDATE invitations SET status = 'accepted', accepted_by = $2, account_name = $3
-           WHERE id = $1 AND status = 'sent' AND expires_at > ${CLOCK} RETURNING ${COLUMNS}`,
+           WHERE id = $1 AND status = 'sent' AND expires_at > ${CLOCK} RETURNING ${INVITATION_COLUMNS}`,
         [found.invitation.id, user, accountName],
       );
       const row = r.rows[0];
       if (row === undefined) return { is: "gone" };
-      return { is: "accepted", invitation: invitation(row), code: shortCode(row.id, user) };
+      return { is: "accepted", invitation: invitationOf(row), code: shortCode(row.id, user) };
     });
   }
 
   /** The tenant's of one kind, but those used and withdrawn, newest first. */
   async list(tenant: TenantId, kind: InvitationKind): Promise<readonly Invitation[]> {
     const r = await this.#db.read((tx) =>
-      tx.query<Row>(
-        `SELECT ${COLUMNS} FROM invitations
+      tx.query<InvitationRow>(
+        `SELECT ${INVITATION_COLUMNS} FROM invitations
            WHERE tenant = $1 AND kind = $2 AND status <> 'withdrawn' AND written_at IS NULL
            ORDER BY created_at DESC, id`,
         [tenant, kind],
       ),
     );
-    return r.rows.map(invitation);
+    return r.rows.map(invitationOf);
   }
 
   /**
@@ -350,15 +354,15 @@ export class Invitations {
     id: string,
   ): Promise<{ readonly invitation: Invitation; readonly endResult: boolean }> {
     return this.#db.write(async (tx) => {
-      const r = await tx.query<Row & { end_result: boolean }>(
-        `SELECT ${COLUMNS}, end_result FROM invitations WHERE tenant = $1 AND id = $2 FOR UPDATE`,
+      const r = await tx.query<InvitationRow & { end_result: boolean }>(
+        `SELECT ${INVITATION_COLUMNS}, end_result FROM invitations WHERE tenant = $1 AND id = $2 FOR UPDATE`,
         [tenant, id],
       );
       const row = r.rows[0];
       if (row === undefined) {
         throw new ContractError("not_found", "no such invitation", { reason: "invitation" });
       }
-      const i = invitation(row);
+      const i = invitationOf(row);
       if (i.state === "withdrawn") return { invitation: i, endResult: row.end_result };
       if (i.state === "used") {
         throw new ContractError("invalid_argument", "the invitation was used", {
@@ -371,13 +375,13 @@ export class Invitations {
         if (i.acceptedBy !== undefined) await lockAccess(tx, tenant, i.acceptedBy);
         await kind.control.remove(tx, i);
       }
-      const done = await tx.query<Row>(
+      const done = await tx.query<InvitationRow>(
         `UPDATE invitations SET status = 'withdrawn', account_name = NULL, end_result = result_id IS NOT NULL
-           WHERE id = $1 RETURNING ${COLUMNS}`,
+           WHERE id = $1 RETURNING ${INVITATION_COLUMNS}`,
         [id],
       );
       return {
-        invitation: invitation(done.rows[0] as Row),
+        invitation: invitationOf(done.rows[0] as InvitationRow),
         endResult: i.resultId !== undefined,
       };
     });
