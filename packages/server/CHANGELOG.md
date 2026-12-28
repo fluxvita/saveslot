@@ -40,6 +40,7 @@
 - f4d3e52: After a schema change dropped a field, a write that had given it a value could not be undone: the undo failed with `internal`, and nothing was written. Going back to the state before a conflict about a whole record (`take_previous`), and confirming an undo that was waiting when the field was dropped, failed the same way, and the details of such an item could not be opened. The other fields are now written back, and the ones left out are named in a new optional member, `dropped_fields`, of the receipt, the item's details and the decision's receipt. A write whose only changes were on fields dropped since is refused as `undo_target`, with the reason and the fields. Undos that failed before can be sent again.
 - 8d7e763: MCP: `record_upsert`'s receipts, notes and errors name a record as "record n", its index in `records`, the number its error path gives; `record_write` keeps "op n", and `saveslot record upsert` says the same. `record_undo` and `record_upsert` take a table given as `slot` and a `table` without its slot, as the read tools do; given only `slot`, they refuse it as a missing `table` and name that slot's tables.
 - acd8379: Browser tabs now show the current page name followed by the localized viewer label and SaveSlot. Artifact, Slot and table tabs use the displayed name once the page loads. A page that is not found says so on its tab too.
+- Updated dependencies [46b54a0]
 - Updated dependencies [bdd71af]
 - Updated dependencies [ea5b253]
 - Updated dependencies [9255fbc]
