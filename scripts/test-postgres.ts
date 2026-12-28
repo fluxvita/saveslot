@@ -126,6 +126,20 @@ export const TESTED = [
   "packages/connector-core/src",
 ];
 
+/**
+ * Run a second time with the test backend's read-only connections off
+ * (`SAVESLOT_TEST_READ_CONNECTIONS=0`, packages/test-backend/src/index.fixture.ts), after the run of
+ * `TESTED` with them on: a tenant's opening, closing and pool, its import and restore, and the
+ * application-layer storage, so that both configurations of a server stay covered.
+ */
+export const READS_OFF = [
+  "packages/service/src/tenant-pool.test.ts",
+  "packages/service/src/server-tenant.test.ts",
+  "packages/service/src/server-import.test.ts",
+  "packages/service/src/server-restore.test.ts",
+  "packages/service/src/app-storage.test.ts",
+];
+
 /** connector-core's tests: what `--connector-core` runs. */
 export const CONNECTOR_CORE = "packages/connector-core/src";
 
@@ -287,27 +301,36 @@ if (import.meta.main) {
   }
   const excluded = EXCLUDED.filter((x) => tested.some((dir) => x.file.startsWith(`${dir}/`)));
   for (const x of excluded) console.error(`not run on PostgreSQL: ${x.file}\n  ${x.why}`);
-  const r = spawnSync(
-    process.execPath,
-    [
-      resolve(repo, "node_modules/vitest/vitest.mjs"),
-      "run",
-      ...vitestArgs(
-        args,
-        tested,
-        excluded.map((x) => x.file),
-      ),
-    ],
-    {
-      cwd: repo,
-      stdio: "inherit",
-      // Required: a run asked to be on PostgreSQL must not pass by skipping what needs it.
-      env: {
-        ...process.env,
-        SAVESLOT_TEST_BACKEND: "postgres",
-        SAVESLOT_TEST_POSTGRES_REQUIRED: "1",
+  const run = (files: readonly string[], env: Record<string, string>) =>
+    spawnSync(
+      process.execPath,
+      [
+        resolve(repo, "node_modules/vitest/vitest.mjs"),
+        "run",
+        ...vitestArgs(
+          args,
+          files,
+          excluded.map((x) => x.file),
+        ),
+      ],
+      {
+        cwd: repo,
+        stdio: "inherit",
+        // Required: a run asked to be on PostgreSQL must not pass by skipping what needs it.
+        env: {
+          ...process.env,
+          SAVESLOT_TEST_BACKEND: "postgres",
+          SAVESLOT_TEST_POSTGRES_REQUIRED: "1",
+          ...env,
+        },
       },
-    },
-  );
-  process.exit(r.status ?? 1);
+    );
+  const r = run(tested, {});
+  // After the whole list only: a run given files runs those, as given.
+  let off: ReturnType<typeof run> | undefined;
+  if (!onlyConnectorCore && fileFilters(args).length === 0) {
+    console.error("again with the read-only connections off (READS_OFF)");
+    off = run(READS_OFF, { SAVESLOT_TEST_READ_CONNECTIONS: "0" });
+  }
+  process.exit(r.status !== 0 ? (r.status ?? 1) : (off?.status ?? 0));
 }
