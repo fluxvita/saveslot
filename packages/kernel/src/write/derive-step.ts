@@ -37,7 +37,7 @@ import {
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import type { Tx } from "../store/ports.ts";
 import type { RestorePoint } from "../store/restore-point.ts";
-import { type Impact, impactOf, recordMarks, restoreMarks } from "./affected-reads.ts";
+import { compareMarks, type Impact, impactOf, recordMarks } from "./affected-reads.ts";
 import { detectPremises } from "./detect-premises.ts";
 import { WriteError } from "./errors.ts";
 
@@ -178,9 +178,9 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
       | undefined;
   const premises = await detectPremises(tx, prepared.op, baseOf, known?.restores);
   // The reads it reached, on the base state it left (derived writes change no base table): the
-  // marks whose value holds again taken off its targets first, then its own stored.
+  // marks on its targets compared first, then its own stored.
   const impact = await impactOf(tx, prepared.op, input.actor, input.events, baseOf);
-  await restoreMarks(tx, prepared.op, markedTargets(input.events, baseOf));
+  await compareMarks(tx, prepared.op, markedTargets(input.events, baseOf));
   if (impact !== undefined) await recordMarks(tx, prepared.op, impact);
   const withImpact = impact !== undefined ? { impact } : {};
   let lastOf = prepared;

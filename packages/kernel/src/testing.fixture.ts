@@ -117,7 +117,7 @@ export { toFormat6InTx } from "./upgrade/format-6.fixture.ts";
 export { toFormat7InTx } from "./upgrade/format-7.fixture.ts";
 export { fromFormat8InTx, toFormat8InTx } from "./upgrade/format-8.fixture.ts";
 export { activity7To8 } from "./upgrade/format-8-activity.ts";
-export { MARK_CAP, recordMarks, settleLifted } from "./write/affected-reads.ts";
+export { MARK_CAP, recordMarks } from "./write/affected-reads.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,
