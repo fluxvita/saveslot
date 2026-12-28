@@ -97,24 +97,8 @@ const carryOut = (id: string) => {
   return executeDeletion(s.store, anchor, { tenant: TENANT, id, now: nextNow() } as never);
 };
 
-beforeAll(async () => {
-  s = await openReusable("saveslot-resettled-delete-");
-  scratch = await openReusable("saveslot-resettled-delete-scratch-");
-  spare = await openReusable("saveslot-resettled-delete-spare-");
-}, 180_000);
-afterAll(async () => {
-  await s?.close();
-  await scratch?.close();
-  await spare?.close();
-}, 180_000);
-beforeEach(async () => {
-  await s.reset();
-  await scratch.reset();
-  minute = 0;
-  dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-delete-anchor-"));
-  anchor = openFileAnchorStore(join(dir, "anchor.json"));
-  await createTenant(s.store, ctx());
-  await schemaDraft(s.store, ctx(), {
+const draft = () =>
+  schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
       base_version: null,
@@ -134,6 +118,25 @@ beforeEach(async () => {
       })),
     },
   } as never);
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-resettled-delete-");
+  scratch = await openReusable("saveslot-resettled-delete-scratch-");
+  spare = await openReusable("saveslot-resettled-delete-spare-");
+}, 180_000);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+  await spare?.close();
+}, 180_000);
+beforeEach(async () => {
+  await s.reset();
+  await scratch.reset();
+  minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-delete-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await draft();
   return () => rmSync(dir, { recursive: true, force: true });
 }, 180_000);
 
@@ -340,3 +343,77 @@ it("a stretch with no value it opened again still hides the days a later deletio
   expect(await readings()).not.toMatch(days);
   await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
 });
+
+// An end that rests on another item's end (09-event-format §3.5 «An end is followed to the write that
+// stated the day.»). With "one" and "next" deleted, the word of "late" stops on the day "day" stated,
+// and the write-back takes its end from there without naming "day": only the replay with those two
+// deletions shows it. The event copies that block.
+it.each(["still pending", "withdrawn after it"])(
+  "an end two items away: the copy goes with the write that stated the day, the others %s",
+  async (others) => {
+    let target: Any = {};
+    let ver: string | undefined;
+    const say = async (text: string, op: Any) => {
+      const r = await w(text, {
+        table: "state",
+        intent: "update",
+        ...target,
+        ...(ver === undefined ? {} : { ver }),
+        ...op,
+      });
+      const { entity } = r.ops[0].target;
+      if (entity !== undefined) target = { entity };
+      ver = r.ops[0].ver;
+      return r;
+    };
+    const late = { valid_from: "2025-02-13" };
+    await say("one", {
+      intent: "insert",
+      valid_from: "2025-02-04",
+      set: { title: "a", word: "a" },
+    });
+    await say("next", { valid_from: "2025-03-04", set: { title: "b" } });
+    const day = await say("day", { valid_from: "2025-04-13", set: { title: "c" } });
+    await say("late", { ...late, set: { title: "d", word: "quince" } });
+    await say("mid", { intent: "correct", ...late, set: { word: "medlar" } });
+    const two = await say("two", { intent: "correct", ...late, set: { word: "sorrel" } });
+    await say("three", { revert: { undo: two.seq } });
+
+    const pending = [await remove("next"), await remove("one"), await remove("mid")];
+    await cancel(await remove("two"));
+    const given = (
+      await sql(
+        `SELECT DISTINCT b.given_seq, b.given_path, c.body FROM base_sources b
+         JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path WHERE b.row_id = $1`,
+        [target.entity],
+      )
+    ).filter((x) => "value" in JSON.parse(x.body));
+    expect(given).toHaveLength(1);
+    const block = JSON.parse(given[0].body);
+    expect(block.valid).toEqual({ from: "2025-02-13", to: "2025-04-13" });
+    const [{ seq: base }] = await sql(
+      "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+      [day.seq],
+    );
+    expect(block.deps.map((d: Any) => d.event)).not.toContain(Number(base));
+    const [{ table_id: table }] = await sql("SELECT table_id FROM row_origins WHERE row_id = $1", [
+      target.entity,
+    ]);
+    const op = await settle({ table, entity: target.entity, fields: [block.field] }, block);
+    if (others === "withdrawn after it") for (const id of pending.splice(0, 2)) await cancel(id);
+
+    pending.push(await remove("day"));
+    const listed = await sql(
+      `SELECT p.seq, p.path FROM pending_blocks p
+       WHERE p.deletion_seq = (SELECT max(confirmed_seq) FROM deletions)`,
+    );
+    const at = listed.map((x) => `${x.seq} ${x.path}`);
+    expect(at).toContain(`${given[0].given_seq} ${given[0].given_path}`);
+    expect(at).toContain(`${op} restated/0`);
+    for (const id of pending) await carryOut(id);
+    expect(
+      await sql("SELECT seq, path FROM log_content WHERE body ~ '2025-04-1[23]' ORDER BY 1, 2"),
+    ).toEqual([]);
+    await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
+  },
+);
