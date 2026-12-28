@@ -2598,7 +2598,7 @@ interface InvitationBase {
   status: "waiting" | "accepted" | "stalled" | "expired" | "used" | "withdrawn";   // stalled：确认停在半途。列出时不列 used 与 withdrawn
   created_at: Instant; expires_at: Instant;
   account?: UntrustedText;      // 接受者当时的账户名：accepted、stalled 时给
-  acceptance?: string;          // 同上；确认时原样带回
+  acceptance?: string;          // 同上；确认时原样带回。此刻不能确认的不给（例如 Artifact 此刻不能分享）
   code?: string;                // 同上；认人的短码，6 个字符，接受页上显示的是同一个
 }
 ```
@@ -3436,11 +3436,11 @@ interface ArtifactSharesParams { id: ArtifactId }
 interface ArtifactSharesResult {
   invitations: ArtifactInvitation[];
   shares: ArtifactShare[];             // 两样都是先建立的在前
-  gives?: ShareGives;                  // 现在分享、确认或恢复，对方会看到什么；同一次答复里的每个 acceptance 包含的正是这一份。现在不能分享时不给
-  blocked?: "share_unavailable" | "share_linked_table";   // 现在为什么不能分享
+  gives?: ShareGives;                  // 此刻分享、确认或恢复，对方会看到什么；与答复里的每个 acceptance 出自同一个共享哈希。与 blocked 恰有一个
+  blocked?: "share_unavailable" | "share_linked_table";   // 此刻为什么不能分享；这时答复里没有 acceptance
 }
 interface ShareGives {
-  columns: Record<QueryName, string[]>;   // 对方会看到的列，按查询
+  columns: Record<QueryName, string[]>;   // 共享哈希盖住的绑定的列，按查询；没有绑定列的查询不出现
   params: ParamName[];                    // 对方可以切换的参数
 }
 

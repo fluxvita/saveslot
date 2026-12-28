@@ -130,6 +130,8 @@ export class InvitationAccess {
     readonly tenant: TenantId;
     readonly id: string;
     readonly acceptance: string;
+    /** What it covers now, when the caller has worked it out. */
+    readonly covers?: unknown;
   }): Promise<void> {
     const i = await this.#read(o.tenant, o.id);
     if (i === undefined) throw notFound();
@@ -140,7 +142,8 @@ export class InvitationAccess {
     if (user === undefined) throw invalid("invitation_not_accepted", "nobody accepted it");
     if (!(await this.#d.db.read((tx) => accountActive(tx, user, ""))))
       throw invalid("invitee_unavailable", "the account that accepted it cannot be used");
-    const covers = await this.#d.pool.use(o.tenant, (t) => this.#kind(i.kind).tenant.covers(t, i));
+    const covers =
+      o.covers ?? (await this.#d.pool.use(o.tenant, (t) => this.#kind(i.kind).tenant.covers(t, i)));
     if (acceptanceOf(i, user, covers) !== o.acceptance)
       throw new ContractError("confirmation_mismatch", "what is confirmed has changed", {
         reason: "changed",
@@ -449,7 +452,10 @@ export class InvitationAccess {
   async list(
     tenant: TenantId,
     kind: InvitationKind,
-    /** What each covers now, when the caller has worked it out: as the kind's own `covers`. */
+    /**
+     * What each covers now, when the caller has worked it out: as the kind's own `covers`. None of
+     * one that cannot be confirmed as things stand, which is then given no `acceptance`.
+     */
     covers?: (i: Invitation) => unknown,
   ): Promise<readonly ListedInvitation[]> {
     const all = await this.#d.invitations.list(tenant, kind);
@@ -471,18 +477,15 @@ export class InvitationAccess {
             if (done === "no_row") await this.#end(t, i, resultId).catch(() => {});
           }
           const covered = i.state === "accepted" || i.state === "stalled" ? acceptedBy : undefined;
-          out.push(
-            covered === undefined
-              ? { invitation: i }
-              : {
-                  invitation: i,
-                  acceptance: acceptanceOf(
-                    i,
-                    covered,
-                    covers === undefined ? await k.tenant.covers(t, i) : covers(i),
-                  ),
-                },
-          );
+          if (covered === undefined) {
+            out.push({ invitation: i });
+            continue;
+          }
+          const of = covers === undefined ? await k.tenant.covers(t, i) : covers(i);
+          out.push({
+            invitation: i,
+            ...(of !== undefined ? { acceptance: acceptanceOf(i, covered, of) } : {}),
+          });
         }
         return out;
       });

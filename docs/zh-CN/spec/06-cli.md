@@ -705,7 +705,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot artifact delete --id <ar_…> --base-rev <修订标记>` | `artifact.delete` | `--yes` | 先显示要删的内容（Artifact 与修订数）再确认；写明 slot 数据不动。确认方式同 slot remove（y/N）；删除连同所有修订一起删、撤不回，槽里的数据不受影响 |
 | `saveslot artifact restore --id <ar_…> --base-rev <修订标记> --to <修订号>` | `artifact.restore` | — | 新修订号、修订标记与链接（本机模式写 `saveslot open /artifacts/{id}`） |
 | `saveslot artifact share <ar_…>` | `artifact.share_invite` | `--yes` | 先显示对方会看到哪些列、能切换哪些参数，再确认；打印一次链接与到期时刻。只有服务器模式有，下面三条相同 |
-| `saveslot artifact shares <ar_…>` | `artifact.shares` | — | 每份邀请与授权一行：ID、对方的账户名、状态；暂停的写改了什么 |
+| `saveslot artifact shares <ar_…>` | `artifact.shares` | — | 每份邀请与授权一行：ID、对方的账户名、状态；暂停的写改了什么。`--json` 另有此刻分享会给对方什么（`gives`），或不能分享的原因（`blocked`） |
 | `saveslot artifact share-confirm --id <ar_…> <in_… 或 sh_…>` | `artifact.share_confirm` | `--yes` | 先显示对方的账户与会看到什么（恢复时加改了什么），再确认；`acceptance` 取自显示的那一次。非交互式必须给 `--acceptance <值>`，取自 `shares --json` |
 | `saveslot artifact unshare --id <ar_…> <in_… 或 sh_…>` | `artifact.unshare` | — | 撤回了哪一份 |
 | `saveslot artifact health <ar_…>` | `artifact.health` | — | 总的状态；每个问题的 `path`、错误码、受影响的区块 |

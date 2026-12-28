@@ -605,6 +605,51 @@ describe("an Artifact shared by an invitation", () => {
     );
 
     it(
+      "a new revision while it is worked out: worked out again from it; another one again, busy",
+      async () => {
+        let changes = 0;
+        const update = async () => {
+          const got = (await artifactGet(call({ artifact }))) as Loose;
+          const next = spec();
+          next.blocks[0] = {
+            ...(next.blocks[0] as Loose),
+            column: changes++ % 2 ? "item" : "amount",
+          };
+          await artifactUpdate(call({ artifact, base_rev: got.artifact.rev_token, spec: next }));
+        };
+        /** Changed as the slot is read, once the revision has been: at most `times`. */
+        const listing = (times: number) => {
+          let reads = 0;
+          const read: typeof t.store.read = async (fn) => {
+            if (++reads % 2 === 0 && times-- > 0) await update();
+            return t.store.read(fn);
+          };
+          const store = new Proxy(t.store, {
+            get: (of, k) => {
+              if (k === "read") return read;
+              const v = Reflect.get(of, k, of);
+              return typeof v === "function" ? v.bind(of) : v;
+            },
+          });
+          return new ArtifactSharing({
+            db,
+            pool: {
+              use: (tenant, fn) =>
+                fn({ tenant, owner: t.user, store, anchor: t.anchor } as OpenTenant),
+            },
+            invitations,
+            access,
+            role: DEFAULT_APP_ROLE,
+          }).list(t.tenant, artifact);
+        };
+        expect((await listing(1)).gives?.columns).toEqual({ rows: ["amount"] });
+        const e = await listing(100).catch((x: unknown) => x);
+        expect(e).toMatchObject({ code: "unavailable", detail: { reason: "busy" } });
+      },
+      T,
+    );
+
+    it(
       "one that cannot be shared now: why, and neither what it gives nor an acceptance",
       async () => {
         await accepted();
@@ -612,6 +657,8 @@ describe("an Artifact shared by an invitation", () => {
         const r = await list();
         expect(r).toMatchObject({ blocked: "share_unavailable" });
         expect(r).not.toHaveProperty("gives");
+        expect(r.invitations[0]).toMatchObject({ status: "accepted", account: "A name" });
+        expect(r.invitations[0]).not.toHaveProperty("acceptance");
       },
       T,
     );

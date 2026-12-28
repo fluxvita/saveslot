@@ -14,7 +14,7 @@ export interface InvitationBase {
   expires_at: Instant;
   /** The name of the account that accepted, at that time: given when accepted or stalled. */
   account?: UntrustedText;
-  /** The same; sent back as it is by the confirmation. */
+  /** The same; sent back as it is by the confirmation. None when it cannot be confirmed now. */
   acceptance?: string;
   /** The same; the code to tell the person by, 6 characters, which the page for accepting shows. */
   code?: string;

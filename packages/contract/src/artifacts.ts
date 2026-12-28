@@ -374,15 +374,15 @@ export interface ArtifactSharesResult {
   invitations: ArtifactInvitation[];
   shares: ArtifactShare[];
   /**
-   * What the other account would see were it shared, confirmed or resumed now: each `acceptance` of
-   * this answer covers exactly this. Absent when it cannot be shared now (`blocked`).
+   * What the other account would see were it shared, confirmed or resumed now, of the same share
+   * hash as each `acceptance` of this answer. Exactly one of this and `blocked` is given.
    */
   gives?: ShareGives;
-  /** Why it cannot be shared now. */
+  /** Why it cannot be shared now; the answer then has no `acceptance`. */
   blocked?: "share_unavailable" | "share_linked_table";
 }
 export interface ShareGives {
-  /** The columns the other account would see, by query. */
+  /** The bound columns the share hash covers, by query; a query with none is not in it. */
   columns: Record<QueryName, string[]>;
   /** The parameters it could switch. */
   params: ParamName[];

@@ -275,11 +275,27 @@ export type Offer =
   | { readonly shared: Shared; readonly blocked?: undefined }
   | { readonly shared?: Shared; readonly blocked: "share_unavailable" | "share_linked_table" };
 
-/** The Artifact `id`'s, worked out once for all of a listing; refused only when it is not there. */
+/**
+ * The Artifact `id`'s, worked out once for all of an answer, of one revision and one schema
+ * version: each query is bound on its own, so one that changed meanwhile is worked out again, once.
+ * Refused when it is not there.
+ */
 export async function offerNow(c: TenantCall, id: unknown): Promise<Offer> {
-  const shared = await now(c, await seen(c, settingOf(c.tenant), id));
-  if (shared === undefined) return { blocked: "share_unavailable" };
-  return shared.linked.length > 0 ? { shared, blocked: "share_linked_table" } : { shared };
+  const s = settingOf(c.tenant);
+  let found = await seen(c, s, id);
+  for (let tries = 0; tries < 2; tries++) {
+    const shared = await now(c, found);
+    const after = await seen(c, s, id);
+    if (after.artifact.rev === found.artifact.rev && after.slot?.sv === found.slot?.sv) {
+      if (shared === undefined) return { blocked: "share_unavailable" };
+      return shared.linked.length > 0 ? { shared, blocked: "share_linked_table" } : { shared };
+    }
+    found = after;
+  }
+  throw new ContractError("unavailable", "the tenant is busy; try again", {
+    reason: "busy",
+    retry_after: BUSY_RETRY_AFTER,
+  });
 }
 
 /**

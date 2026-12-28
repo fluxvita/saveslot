@@ -1425,7 +1425,7 @@ interface AnchorStore {
   | `call_record_failed` | 这一分钟丢掉了调用记录（上一节「调用记录」） |
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
-  | `shared_index_unread` | `shared.list` 或 `shared.evaluate`（12-artifacts/06-sharing §4）读不了控制库，回了 `unavailable`（`error`：错误的代码或名字；`sql_state`：有的话） |
+  | `shared_index_unread` | `shared.list` 或 `shared.evaluate`（12-artifacts/06-sharing §4）读不了控制面库，回了 `unavailable`（`error`：错误的代码或名字；`sql_state`：有的话） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
   | `linked_catalog` | `catalog` 向外部只读表的提供方要概况时提供方有缺陷：`linked_problem`（`key_refused`、`answer_shape` 或 `provider_error`）；`catalog` 照常回答，概况标为取不到 |
   | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定（`answer_shape`、`provider_error`、`key_refused`、`no_fields`、`too_many_fields`、`field_name`、`duplicate_field`、`field_type`、`description`、`enum_without_values`、`enum_values`、`aliases`、`quantity_without_unit`、`decimal_without_scale`、`scale`、`time_type`、`time_field`、`no_structure_version`、`structure_version`、`default_window`），不带提供方的文字，§4「外部只读表的提供方」） |

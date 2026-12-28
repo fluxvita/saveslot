@@ -70,6 +70,9 @@ const givesOf = (s: Shared): NonNullable<OwnSharing["gives"]> => ({
   params: Object.keys(s.content.params),
 });
 
+/** What an invitation's `acceptance` covers of the Artifact (`artifactAccess`'s `covers`). */
+const coversOf = (artifact: string, s: Shared) => ({ artifact, hash: s.hash });
+
 /** Which of the two an operation names. */
 export type ShareOrInvitation = { readonly share: string } | { readonly invitation: string };
 
@@ -107,19 +110,30 @@ export class ArtifactSharing {
   }
 
   /** What sharing the Artifact gives now, for the person who confirms it: refused as `invite` is. */
-  gives(tenant: TenantId, artifact: string): Promise<RecordedShare> {
+  async gives(tenant: TenantId, artifact: string): Promise<RecordedShare> {
+    return (await this.#offered(tenant, artifact)).gives;
+  }
+
+  /** The same with what it was worked out from, which an `acceptance` is then judged by. */
+  #offered(
+    tenant: TenantId,
+    artifact: string,
+  ): Promise<{ readonly gives: RecordedShare; readonly offer: { readonly shared: Shared } }> {
     return this.#d.pool.use(tenant, async (t) => {
       const c = ownerCall(this.#d.role, t);
-      const shared = await shareableNow(c, artifact);
+      const offer = await offerNow(c, artifact);
+      // Refused with what is wrong with it, as anything that shares it is.
+      const shared = offer.blocked === undefined ? offer.shared : await shareableNow(c, artifact);
       const found = await seen(c, { role: this.#d.role }, artifact);
       const slot = found.slot?.slot ?? found.artifact.slot;
       const names = await t.store.read((tx) => visibleSlots(tx, narrowed(c.ctx, slot)));
-      return {
+      const gives: RecordedShare = {
         v: 1,
         artifact: { id: found.artifact.id, title: specOf(found.artifact.spec).spec.title },
         slot: { id: slot, name: names[0]?.name ?? slot },
         ...givesOf(shared),
       };
+      return { gives, offer: { shared } };
     });
   }
 
@@ -132,14 +146,19 @@ export class ArtifactSharing {
   ): Promise<RecordedParams["artifact.share_confirm"]> {
     if ("invitation" in of) {
       if (!(await this.#invited(tenant, artifact, of.invitation))) throw noInvitation();
-      const gives = await this.gives(tenant, artifact);
-      await this.#d.access.check({ tenant, id: of.invitation, acceptance });
+      const { gives, offer } = await this.#offered(tenant, artifact);
+      await this.#d.access.check({
+        tenant,
+        id: of.invitation,
+        acceptance,
+        covers: coversOf(artifact, offer.shared),
+      });
       return { ...gives, ...of, acceptance };
     }
-    const share = (await this.#shares(tenant, artifact)).find((x) => x.share === of.share);
+    const { gives, offer } = await this.#offered(tenant, artifact);
+    const share = (await this.#shares(tenant, artifact, offer)).find((x) => x.share === of.share);
     if (share === undefined || share.state === "restored" || share.state === "account_unknown")
       throw noShare();
-    const gives = await this.gives(tenant, artifact);
     if (share.acceptance !== acceptance)
       throw new ContractError("confirmation_mismatch", "what is shared has changed", {
         reason: "changed",
@@ -181,8 +200,8 @@ export class ArtifactSharing {
     // Before the shares: it records those found written, which are then listed as shares.
     const listed = await this.#d.access.list(tenant, "artifact", (i) =>
       gives !== undefined && i.given["artifact"] === artifact
-        ? { artifact, hash: gives.hash }
-        : null,
+        ? coversOf(artifact, gives)
+        : undefined,
     );
     const invitations = listed
       .filter((x) => x.invitation.given["artifact"] === artifact)
