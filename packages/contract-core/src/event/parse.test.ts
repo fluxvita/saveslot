@@ -183,6 +183,8 @@ describe("parseEvent: valid events", () => {
         "MaxIds",
         "Positions",
         "Recreated",
+        "ResettledRow",
+        "ResettledTarget",
         "Restated",
         "ResultExistence",
         "ResultField",

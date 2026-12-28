@@ -1625,6 +1625,7 @@ How a head event becomes an entry (every head event of 09 §4.1; an event that i
 | Head event | `kind` | Who sees it | `tables` | `item_count` |
 |---|---|---|---|---|
 | `write.head` | `write` | readers of the slot | the target tables of the `write.base` and `write.derived` events of the operation (none when every field written was unchanged) | the number of ops that went into the event |
+| `values.resettled` | `write` | readers of the slot | the tables of the rows it lists and of the derived writes in the same operation | the number of rows it lists; 0 when only derived partitions are settled again |
 | `item.resolved` | `resolve` | readers of the slot | the resolved item's table (from its `item.created`; none for an item kind with no table), and those of the base writes, derived writes and switch in the same operation | 1 |
 | `schema.draft_submitted`, `schema.switched` | `schema_change` | readers of the slot | the tables of the switch in the same operation (none while the draft awaits confirmation) and of its derived writes | not given |
 | `schema.migration_failed` | `schema_change` | readers of the slot | empty | not given |
@@ -1676,7 +1677,7 @@ Example: a connection reads on from where it stopped, leaving out its own operat
 type Intent = "insert" | "update" | "correct" | "revoke" | "applied_by_rule" /* appears only in results; @later */;
 
 /** The intent of one version in the history: the intent of a write, or one of three other version intents: the versions produced by a deletion confirmation, by canceling a deletion, and by a schema switch (same names as event format 6.2). */
-type VersionIntent = Intent | "deletion" | "deletion_cancelled" | "schema_switch";   // schema_switch: a version added by a constant backfill when the schema switches
+type VersionIntent = Intent | "deletion" | "deletion_cancelled" | "schema_switch" | "values_repair";   // schema_switch: a version added by a constant backfill when the schema switches; values_repair: a version of values settled again (09 §5.14)
 
 interface WriteParams extends WriteCommonParams {
   /** The schema version obtained when reading or querying the catalog. Should be passed back; when not passed, the fallback applies. */
@@ -2707,7 +2708,7 @@ interface LogVerifyResult {
       };
   /** Copies of a value that deletions carried out left behind: a block that has a value of a field of a row a write gave, where a write of that field on that row
    *  was cleared by a deletion carried out and no write still there on the row states that value. Not problems, but the content is still in the log and goes into exports and backups.
-   *  copy: carried, a write that took the value over from another; results and restated, those blocks of an earlier deletion or cancellation; entries, an item's entry one of those gave.
+   *  copy: carried, a write that took the value over from another; results and restated, those blocks of an earlier deletion or cancellation, and the restated of a values.resettled that copied one (09-event-format §5.14); entries, an item's entry one of those gave.
    *  left: those the log shows to be so; untold: the same, but the field's type, dimension, unit or precision changed between the copy and a write still there, whose value cannot be compared with it.
    *  Not counted: what a pending deletion lists. A proposed/<k> entry may be in left_in_entries too. Positions only, never content. In server mode, per tenant. */
   left_values?:         // given from 0.7.0; earlier services do not have it

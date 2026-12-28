@@ -82,7 +82,7 @@ export class RebuildError extends Error {
 const isState = (t: CompiledBaseTable) => t.time.type === "state";
 const isInstant = (t: CompiledBaseTable) =>
   t.time.type === "state" && t.time.granularity === "instant";
-const asText = (col: string, instant: boolean) =>
+export const asText = (col: string, instant: boolean) =>
   instant ? `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `${col}::text`;
 
 /** A field's stored columns as a value (read through `selectOf`). */

@@ -19,7 +19,7 @@ import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import type { Interval, IntervalSet } from "../time/interval.ts";
 import { WriteError } from "./errors.ts";
-import { missedDeletions } from "./reads.ts";
+import { missedDeletions, resettledOn } from "./reads.ts";
 
 /** A field's value as the state shows it on a piece of business time; no value there is its own. */
 const GAP = "\u0000gap";
@@ -153,7 +153,7 @@ async function refuseMissed(
  * (one that only restated it changes nothing, unless its record is not to be trusted). `changed`
  * is where each field's value changed, `"whole"` where a pending deletion lists its record. Where
  * the event lies in record time a carried-out deletion erased, or a block of its record was cleared
- * by one, the write is refused instead.
+ * by one, the write is refused instead. And every `values.resettled` that lists the row.
  */
 export async function deletionExternalChanges(
   tx: ReadTx,
@@ -171,7 +171,16 @@ export async function deletionExternalChanges(
      ORDER BY e.seq`,
     [seen, op, row],
   );
-  if (events.rows.length === 0) return [];
+  // Values settled again (09-event-format §5.14) changed each field listed whole: the event does not
+  // record the values, nor where they were wrong.
+  const resettled = (await resettledOn(tx, row, seen, op)).map(
+    (x): ExternalChange => ({
+      op: x.op as never,
+      changed: new Map(x.fields.map((f) => [f, "whole"])) as never,
+      changedEntity: true,
+    }),
+  );
+  if (events.rows.length === 0) return resettled;
   const erased = (await erasedStretches(tx, t.id, [row])).get(row) ?? [];
   const out: ExternalChange[] = [];
   for (const x of events.rows) {
@@ -207,7 +216,7 @@ export async function deletionExternalChanges(
       ...(listed.existence ? { existenceListed: true as const } : {}),
     });
   }
-  return out;
+  return [...out, ...resettled].sort((a, b) => a.op - b.op);
 }
 
 /**

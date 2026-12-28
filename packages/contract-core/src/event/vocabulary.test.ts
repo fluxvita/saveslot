@@ -206,6 +206,11 @@ const SPEC_PATHS: ReadonlyArray<readonly [string, string, "meta" | "data"]> = [
   ["deletion.executed", "deletions/0", "meta"],
   // §5.10
   ["premise.changed", "targets/0", "meta"],
+  // §5.14
+  ["values.resettled", "ctx", "meta"],
+  ["values.resettled", "target", "meta"],
+  ["values.resettled", "rows/0", "meta"],
+  ["values.resettled", "restated/0", "data"],
 ];
 
 describe("matchPath on the spec's paths", () => {

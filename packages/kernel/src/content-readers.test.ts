@@ -137,11 +137,12 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
   {
     // Must see pending blocks.
     "store/readable-content.ts": {
-      why: "the definition every other reader goes through; rawContentOf, the definition of a direct read limited to some events (each use counted where it is); and which block gave a version cell its value (giverOf, for cellWithheld and cellGiver): a restatement's identity (event, field, k) only, never its value, and whether a block was cleared (removed_by, cellWithheld), both of blocks a deletion may list; and where a cell's ends came from (cellEnds): the same restatement's identity, the interval (never the value) of the block giving it, the item's target and the modes its head recorded for its ends, blocks a deletion may list; and for a cell no contribution gave that a deletion's confirmation or cancellation recorded, which of its blocks put the cell's ends: its `results` for the cell's row and target (their addresses and the row named in `results/<k>/target`, never a value), blocks a deletion may list; and existence a write-back restored, which has no cell (restoredExistence): the `status` and `restored` of `existence/<k>` on a row's `write.base`, the interval of its `span/existence/<k>` and of a deletion's or cancellation's restatement of it, and their addresses (an existence item has no value), blocks a deletion may list; and the field items in effect that may lie under a revoke with no cell there (underItems): the `status` of `fields/<f>/<k>` (never its value), the interval of `span/<f>/<k>` and of a field restatement, the item's `target` (its op index) and the interval parameter its head recorded (`ops/<i>/valid`), and their addresses, blocks a deletion may list; and the revokes of an interval in effect (revokeItems): a revoke's `target` intent, the `status` of its `existence/<k>`, the interval of its `span/existence/<k>` and of a restatement of it, the interval parameter its head recorded (`ops/<i>/valid`), and their addresses, blocks a deletion may list; and the no value a removed revoke caused (revokedNoValue, for cellWithheld on a state table): a revoke request's `target` intent and op index, the `status` of its `existence/<k>` and of a restatement of it, the interval of its `span/existence/<k>`, and their addresses, never a value, blocks a deletion may list; and when a restatement's deletion was cancelled (cancellationOf, for cancelledBy and the uncelled items): a cancellation's `target`, metadata",
+      why: "the definition every other reader goes through; rawContentOf, the definition of a direct read limited to some events (each use counted where it is); and which block gave a version cell its value (giverOf, for cellWithheld and cellGiver): a restatement's identity (event, field, k) only, never its value, and whether a block was cleared (removed_by, cellWithheld), both of blocks a deletion may list; and where a cell's ends came from (cellEnds): the same restatement's identity, the interval (never the value) of the block giving it, the item's target and the modes its head recorded for its ends, blocks a deletion may list; and for a cell no contribution gave that a deletion's confirmation or cancellation recorded, which of its blocks put the cell's ends: its `results` for the cell's row and target (their addresses and the row named in `results/<k>/target`, never a value), blocks a deletion may list; and existence a write-back restored, which has no cell (restoredExistence): the `status` and `restored` of `existence/<k>` on a row's `write.base`, the interval of its `span/existence/<k>` and of a deletion's or cancellation's restatement of it, and their addresses (an existence item has no value), blocks a deletion may list; and the field items in effect that may lie under a revoke with no cell there (underItems): the `status` of `fields/<f>/<k>` (never its value), the interval of `span/<f>/<k>` and of a field restatement, the item's `target` (its op index) and the interval parameter its head recorded (`ops/<i>/valid`), and their addresses, blocks a deletion may list; and the revokes of an interval in effect (revokeItems): a revoke's `target` intent, the `status` of its `existence/<k>`, the interval of its `span/existence/<k>` and of a restatement of it, the interval parameter its head recorded (`ops/<i>/valid`), and their addresses, blocks a deletion may list; and the no value a removed revoke caused (revokedNoValue, for cellWithheld on a state table): a revoke request's `target` intent and op index, the `status` of its `existence/<k>` and of a restatement of it, the interval of its `span/existence/<k>`, and their addresses, never a value, blocks a deletion may list; and when a restatement's deletion was cancelled (cancellationOf, for cancelledBy and the uncelled items): a cancellation's `target`, metadata; and which `values.resettled` a cell stands on (cellGiver): the `rows/<k>` naming its row and field, metadata",
       readers: {
         READABLE_CONTENT: 1,
         rawContentOf: 1,
         giverOf: 1,
+        cellGiver: 1,
         cellWithheld: 1,
         cellEnds: 6,
         restoredExistence: 3,
@@ -195,13 +196,17 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
     },
+    "apply/resettle.ts": {
+      why: "apply: the block that gave an item a `values.resettled` restates, a block a pending deletion lists included: whether the event is accepted goes by the log, not by what is visible now, and only its `sources` and `deps` are compared",
+      readers: { givenEarlier: 1 },
+    },
     "upgrade/format-8-activity.ts": {
       why: "the step to format 8: each connection's latest range change (`principal`, metadata)",
       readers: { activity7To8: 1 },
     },
     "read/activity.ts": {
-      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), the addresses of a write head's `ops/<i>/target` and of a deletion's `results/<k>/target` (their count only), and the items' `target` (metadata): it reads no data block",
-      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 3, isWholeSlotConfirmation: 1 },
+      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), the addresses of a write head's `ops/<i>/target` of a deletion's `results/<k>/target` and of a `values.resettled`'s `rows/<k>` (their count only), and the items' `target` (metadata): it reads no data block",
+      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 4, isWholeSlotConfirmation: 1 },
     },
     "store/table-activity.ts": {
       why: "table_activity: a switch's two versions' compiled definitions, and a slot's version at a whole slot's cancellation (metadata); the blocks it is set from (`target` and `results/<k>/target`, metadata; a switch's backfill blocks by their addresses only, never their bodies)",
@@ -254,7 +259,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { entriesLeftBehind: 7, convertingSwitches: 3 },
     },
     "delete/left-values.ts": {
-      why: "the copies of a value carried-out deletions left behind (valuesLeftBehind, 04-contract-types §8.4 `left_values`): a write a pending deletion lists still states its value, so it reads `log_content` itself, and leaves the copies such a deletion lists out by `pending_blocks`; the tombstones' `positions`, the value blocks of the writes on the rows they cleared, and the value blocks deletion and cancellation operations gave (compared, never returned); it returns positions and kinds only",
+      why: "the copies of a value carried-out deletions left behind (valuesLeftBehind, 04-contract-types §8.4 `left_values`): a write a pending deletion lists still states its value, so it reads `log_content` itself, and leaves the copies such a deletion lists out by `pending_blocks`; the tombstones' `positions`, the value blocks of the writes on the rows they cleared, and the value blocks deletion and cancellation operations and `values.resettled` events gave (compared, never returned); it returns positions and kinds only",
       readers: { valuesLeftBehind: 3 },
     },
     "ops/deletion-plan.ts": {
@@ -392,8 +397,15 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { premisesStand: 1, reasonOf: 1 } },
     "write/reads.ts": {
-      why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot`,
-      readers: { readSlots: 1, eventsAt: 1, rowEvents: 1, svFromWrite: 1, deletionChanges: 2 },
+      why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot; resettledOn: the \`rows/<k>\` of \`values.resettled\`, metadata`,
+      readers: {
+        readSlots: 1,
+        eventsAt: 1,
+        rowEvents: 1,
+        svFromWrite: 1,
+        deletionChanges: 2,
+        resettledOn: 1,
+      },
     },
     "write/deletion-external.ts": {
       why: "the deletion events a write missed, as L of the conflict criterion: deletion events' `results/*/target` naming the row (metadata), and the addresses of their `results/<k>/fields/*` blocks for it with whether a deletion lists or cleared them, never a value: a block a pending deletion lists is the one to find",

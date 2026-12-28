@@ -47,6 +47,7 @@ import { CONTRIBUTION, touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { givesItemsAgain, rowNamedBy } from "../store/restating.ts";
 import { type RestorePoint, restorePoint } from "../store/restore-point.ts";
 import { SEVERAL_SHAPE_OPERATIONS, severalShapeWithout } from "../store/several-slots-shape.ts";
 import {
@@ -110,6 +111,7 @@ import {
   tableChecksum,
 } from "./rebuild.ts";
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
+import { planResettled, type ResettledRow, readResettled } from "./resettle.ts";
 import { constsOf, givesContent, rowItems } from "./row-items.ts";
 import {
   dropAllVersions,
@@ -172,6 +174,8 @@ export interface PlanInputs {
   readonly execution?: ExecutionInput;
   /** A whole slot's tombstone: the slot's tables and their drops (09 §5.9 «Deleting a whole slot»). */
   readonly slotTombstone?: SlotTombstoneInput;
+  /** A `values.resettled`: the rows it lists. */
+  readonly resettled?: readonly ResettledRow[];
 }
 
 /** The events of an operation just appended, for apply in the same transaction. */
@@ -286,6 +290,7 @@ export function planEvent(ev: ApplyEvent, inputs: PlanInputs = {}): Change[] {
             })(),
         )
       : undefined) ??
+    (type === "values.resettled" ? planResettled(ev.seq, inputs.resettled ?? []) : undefined) ??
     planOther(type, ev.seq, op, slot, ev.header["actor"] as string, block, present, inputs);
   if (changes === undefined) {
     throw new ApplyError("not_implemented", ev.seq, `apply of ${type} is not implemented yet`);
@@ -708,6 +713,10 @@ async function readInputs(
     const derived = await readDerived(tx, ev, p, opts);
     return derived === undefined ? {} : { derived };
   }
+  if (p.type === "values.resettled")
+    return {
+      resettled: await readResettled(tx, ev.seq, ev.header["slot"] as string, p.present, cellsOf),
+    };
   if (UPDATES_ITEM.has(p.type)) {
     const id = (p.present["target"] as Obj)["item"] as string;
     const r = await tx.query<{ state: string; next: unknown }>(
@@ -876,6 +885,14 @@ async function readDerived(
     heldPending,
     deferred,
     rowUnknown: at === "ending",
+    resettled:
+      target["emptied"] === true &&
+      !exists &&
+      (
+        await tx.query("SELECT 1 FROM log_events WHERE seq = $1 AND type = 'values.resettled'", [
+          ev.header["op"] as Seq,
+        ])
+      ).rows.length > 0,
   };
 }
 
@@ -1113,7 +1130,7 @@ async function readDeletion(
     const contentHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const givers = await tx.query<{ seq: unknown; path: string; body: string }>(
       `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-       WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.slot = $1
+       WHERE ${givesItemsAgain("e")} AND e.slot = $1
          AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq < $2
          AND NOT (e.type = 'deletion.confirmed'
            AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
@@ -1361,11 +1378,10 @@ async function clearedLater(
   if (gone.some((p) => /^restated\/\d+$/.test(p))) return { later: true, stale: false };
   const ofRestated = await tx.query<Cleared>(
     `SELECT c.seq, c.path, ${pendingHere} AS pending FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.seq < $2
+     WHERE ${givesItemsAgain("e")} AND e.seq < $2
        AND c.path LIKE 'restated/%' AND (c.removed_by > $2 OR c.placeholder_of IS NOT NULL)
-       AND (EXISTS (SELECT 1 FROM log_content r WHERE r.seq = e.seq AND r.path LIKE 'results/%/target'
-           AND r.body IS NOT NULL AND r.body::jsonb ->> 'table' = $4
-           AND COALESCE(r.body::jsonb ->> 'row', r.body::jsonb ->> 'entity') = $5)
+       AND (EXISTS (SELECT 1 FROM log_content r WHERE r.seq = e.seq
+           AND r.body IS NOT NULL AND ${rowNamedBy("r")} = $5 AND r.body::jsonb ->> 'table' = $4)
          OR EXISTS (SELECT 1 FROM log_content q,
              jsonb_array_elements(q.body::jsonb) AS pos
            WHERE q.path = 'positions' AND q.body IS NOT NULL
@@ -1520,7 +1536,7 @@ async function lastGiven(
   const isState = table.time.type === "state";
   const r = await tx.query<{ seq: unknown; path: string; body: string }>(
     `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND e.slot = $1
+     WHERE ${givesItemsAgain("e")} AND e.slot = $1
        AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq <> $2 AND e.seq < $3
        AND NOT (e.type = 'deletion.confirmed'
          AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
@@ -2250,6 +2266,13 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.reverted, c.event, c.row_id, c.field, c.k],
       );
       return;
+    case "base_sources_given":
+      await tx.query(
+        `UPDATE base_sources SET given_seq = $1, given_path = $2
+         WHERE event_seq = $3 AND row_id = $4 AND field_id = $5 AND k = $6`,
+        [c.given_seq, c.given_path, c.event, c.row_id, c.field, c.k],
+      );
+      return;
     case "base_sources_row":
       await tx.query(
         "DELETE FROM base_sources WHERE row_id = $1 AND source_kind <> 'schema_const'",
@@ -2772,6 +2795,7 @@ const COUNT_FREE: ReadonlySet<Change["kind"]> = new Set<Change["kind"]>([
   "cells",
   "base_sources_row",
   "base_sources_reverted",
+  "base_sources_given",
   "row_origin",
   "last_ver",
   "entity_key",

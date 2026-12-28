@@ -1,7 +1,9 @@
 // Logs 0.6.1 wrote with an earlier deletion on the row, pending or cancelled, whose blocks keep the
 // value a write-back took from another write (earlier-results-sample-make.test.ts made
 // packages/test-backend/fixtures/earlier-results/v0.6.1/): a deletion of that write made from now
-// on leaves the value nowhere, and its cancellation puts everything back.
+// on leaves the value nowhere, and its cancellation puts everything back. So it does with the row
+// settled again in between (09-event-format §5.14 `values.resettled`), which waits for the earlier
+// deletion to end.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,10 +14,12 @@ import {
   query,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
+import { valuesLeftBehind } from "@fluxvita/saveslot-kernel/testing";
 import { describe, expect, it } from "vitest";
 import {
   type Any,
   cancel,
+  cancelSlot,
   carryOut,
   ctx,
   holding,
@@ -24,6 +28,7 @@ import {
   pendingDeletion,
   readsGiving,
   remove,
+  removeSlot,
   replaysTheSame,
   restart,
   store,
@@ -32,6 +37,7 @@ import {
   useStores,
 } from "./testing/carried-value.fixture.ts";
 import { bodyOf } from "./testing/export-file.fixture.ts";
+import { settleAgain } from "./testing/settle-again.fixture.ts";
 
 const SAMPLES = join(import.meta.dirname, "../../test-backend/fixtures/earlier-results/v0.6.1");
 useStores();
@@ -54,6 +60,8 @@ async function imported(name: string): Promise<{ on: Any; from: number }> {
 }
 const wordNow = async (on: Any): Promise<unknown> =>
   ((await query(store(), ctx(), { table: "t", ...on } as never)) as Any).rows[0]?.values.word;
+const settle = (on: Any, value?: string) =>
+  settleAgain(store(), on, { actor: USER, at: now(), value });
 const exported = async (): Promise<string> => {
   const out: string[] = [];
   await store().read((tx) =>
@@ -89,6 +97,64 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
     },
     240_000,
   );
+
+  it("settled again once the earlier deletion is withdrawn, then the source deleted", async () => {
+    const { on, from } = await imported(`${kind}-pending`);
+    const earlier = await pendingDeletion();
+    await expect(settle(on)).rejects.toThrow(
+      `rows/0: ${on.row ?? on.entity} is touched by a pending deletion (${earlier})`,
+    );
+    await cancel(earlier);
+    const before = await readsGiving(on, "quince");
+    await settle(on);
+    await replaysTheSame();
+    const first = await remove(from);
+    expect(await readsGiving(on, "quince")).toEqual([]);
+    await cancel(first);
+    expect(await readsGiving(on, "quince")).toEqual(before);
+    await carryOut(await remove(from));
+    expect(await holding("quince")).toEqual([]);
+    await replaysTheSame();
+  }, 240_000);
+
+  it("not settled again while the whole slot is to be deleted, and again once that is withdrawn", async () => {
+    const { on } = await imported(`${kind}-pending`);
+    await cancel(await pendingDeletion());
+    const before = await readsGiving(on, "quince");
+    const whole = await removeSlot();
+    await expect(settle(on)).rejects.toThrow(`is to be deleted whole (${whole})`);
+    await cancelSlot(whole);
+    await settle(on);
+    expect(await readsGiving(on, "quince")).toEqual(before);
+    await replaysTheSame();
+  }, 240_000);
+
+  it("a deleted value the event copies is reported with those left behind", async () => {
+    const { on } = await imported(`${kind}-pending`);
+    // The deletion of "medlar", which leaves copies of it.
+    await carryOut(await pendingDeletion(), "earlier");
+    const found = () => store().read((tx) => valuesLeftBehind(tx));
+    const { left } = await found();
+    const op = await settle(on, "medlar");
+    const after = await found();
+    expect(after.untold).toEqual([]);
+    expect(after.left).toEqual(expect.arrayContaining([...left]));
+    const more = after.left.filter((x) => x.seq === op);
+    expect(more).toContainEqual({ seq: op, path: "restated/0", copy: "restated" });
+    expect(after.left).toHaveLength(left.length + more.length);
+  }, 240_000);
+
+  it("settled again once the earlier deletion is carried out", async () => {
+    const { on, from } = await imported(`${kind}-pending`);
+    await carryOut(await pendingDeletion(), "earlier");
+    const before = await readsGiving(on, "quince");
+    await settle(on);
+    expect(await readsGiving(on, "quince")).toEqual(before);
+    await replaysTheSame();
+    // The row's sources cannot be deleted from here on (09-event-format §5.9); nothing is written.
+    await expect(remove(from)).rejects.toThrow("a deletion carried out touched");
+    await replaysTheSame();
+  }, 240_000);
 });
 
 // Before 0.6.2 an item was not restated when one it carries was: the last write-back keeps the
@@ -117,4 +183,27 @@ describe.each(["none", "event"])(
       240_000,
     );
   },
+);
+
+// Settled again with the earlier deletion pending, the event would copy that block, and the deletion
+// of the first "quince" clear the block and leave the copy: no replay gets past such an event.
+it.each(["none", "event"])(
+  "a log of 0.6.1, a chain of write-backs settled again, a table of kind %s",
+  async (kind) => {
+    const { on, from } = await imported(`chain-${kind}`);
+    const earlier = await pendingDeletion();
+    await expect(settle(on)).rejects.toThrow(
+      `rows/0: ${on.row} is touched by a pending deletion (${earlier})`,
+    );
+    await cancel(earlier);
+    expect(await wordNow(on)).toBe("medlar");
+    await settle(on);
+    await replaysTheSame();
+    const last = await remove(from);
+    await replaysTheSame();
+    await carryOut(last);
+    expect(await wordNow(on)).toBe("medlar");
+    await replaysTheSame();
+  },
+  240_000,
 );

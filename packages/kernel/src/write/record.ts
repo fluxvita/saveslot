@@ -55,6 +55,7 @@ import type {
   Judgement,
   OpRecord,
   RecordedItem,
+  ResettlementRecord,
   Restatement,
   ResultRow,
   ResultStretch,
@@ -103,7 +104,7 @@ export interface StoredEvent {
     readonly type: string;
     readonly seq: Seq;
     readonly op?: OpNumber;
-    /** Read for a deletion's and a cancellation's event only (`givenIn`). */
+    /** Read only for an event that gives a row's items again (`givenIn`). */
     readonly v?: number;
   };
   readonly blocks: Readonly<Blocks>;
@@ -735,6 +736,7 @@ const DELETION_PATHS: ReadonlyMap<string, readonly RegExp[]> = new Map([
     ],
   ],
   ["deletion.executed", [/^target$/, /^positions$/]],
+  ["values.resettled", [/^ctx$/, /^target$/, /^rows\/\d+$/, /^restated\/\d+$/]],
 ]);
 /** §5.1 request-id blocks a caller's deletion or cancellation also carries. */
 const REQUEST_ID_PATHS = /^(task|request_key|idempotency)$/;
@@ -751,8 +753,8 @@ function indexed(b: Readonly<Blocks>, prefix: string): [number, unknown][] {
 }
 
 /**
- * An event's `restated/<k>` blocks (09 §5.9), each with its `k`, by `k` in order: what a deletion's
- * or a cancellation's record lists as `restated`, in the same order.
+ * An event's `restated/<k>` blocks (09 §5.9, §5.14), each with its `k`, by `k` in order: what the
+ * event's record lists as `restated`, in the same order.
  */
 export function restatementBlocks(
   ctx: RowContext,
@@ -879,7 +881,8 @@ const recreatedIn = (b: Readonly<Blocks>) =>
 
 /**
  * The deletion events of a row's or entity's log as records (09 §5.9), in log order: every
- * `deletion.confirmed`, `deletion.cancelled` and `deletion.executed`, and every `item.refreshed`
+ * `deletion.confirmed`, `deletion.cancelled` and `deletion.executed`, every `values.resettled`
+ * (§5.14), and every `item.refreshed`
  * that re-gives candidates. For the deletion replay: `decodeRecords` reads of them only the
  * candidates given again, and refuses a log with a `deletion.executed`. A block path outside 09
  * §5.9 is refused rather than passed over: a shape this version does not produce (a candidate put
@@ -923,7 +926,7 @@ export function decodeDeletionRecords(
         origin: t.origin,
         positions: (b["positions"] as BlockAddress[]).map((a) => ({ seq: a.seq, path: a.path })),
         results: resultsIn(b),
-        restated: restatementBlocks(ctx, b).map((x) => x.restatement),
+        restated: restatementBlocks(ctx, b).map((r) => r.restatement),
         recreated: recreatedIn(b),
         superseded: [...((b["superseded_items"] as string[] | undefined) ?? [])],
       };
@@ -937,7 +940,7 @@ export function decodeDeletionRecords(
         id: t.deletion,
         origin: t.origin,
         results: resultsIn(b),
-        restated: restatementBlocks(ctx, b).map((x) => x.restatement),
+        restated: restatementBlocks(ctx, b).map((r) => r.restatement),
         recreated: recreatedIn(b),
         restoredItems: [...((b["restored_items"] as string[] | undefined) ?? [])],
         keptSuperseded: indexed(b, "kept_superseded").map(([, v]) => {
@@ -966,6 +969,18 @@ export function decodeDeletionRecords(
         id: t.deletion,
         reason: t.reason,
         positions: (b["positions"] as BlockAddress[]).map((a) => ({ seq: a.seq, path: a.path })),
+      };
+      out.push(record);
+    } else if (type === "values.resettled") {
+      const record: ResettlementRecord = {
+        kind: "resettlement",
+        event: x.header.seq,
+        op,
+        rows: indexed(b, "rows").map(([, v]) => {
+          const y = v as { row?: string; entity?: string; fields: FieldId[] };
+          return { id: (y.row ?? y.entity) as string, fields: [...y.fields] };
+        }),
+        restated: restatementBlocks(ctx, b).map((r) => r.restatement),
       };
       out.push(record);
     } else if (type === "item.refreshed") {

@@ -115,10 +115,10 @@ async function switchTables(tx: ReadTx, ev: ActivityEvent): Promise<TableActivit
 }
 
 /** The target tables of a deletion's results (`results/<k>/target`). */
-function resultTables(present: Obj): string[] {
+function resultTables(present: Obj, listed = /^results\/\d+\/target$/): string[] {
   const out = new Set<string>();
   for (const [path, v] of Object.entries(present)) {
-    if (!/^results\/\d+\/target$/.test(path)) continue;
+    if (!listed.test(path)) continue;
     const table = (v as Obj)["table"];
     if (typeof table === "string") out.add(table);
   }
@@ -150,15 +150,15 @@ async function slotTables(tx: ReadTx, slot: string, seq: Seq, live: boolean): Pr
 }
 
 /**
- * The blocks of event `seq` that `tableActivityOf` reads: `target` and `results/<k>/target`,
- * metadata, with their bodies; a switch's backfill blocks by their addresses only (their bodies,
+ * The blocks of event `seq` that `tableActivityOf` reads: `target`, `results/<k>/target` and
+ * `rows/<k>`, metadata, with their bodies; a switch's backfill blocks by their addresses only (their bodies,
  * data a deletion may clear, are not read).
  */
 export async function activityBlocksOf(tx: ReadTx, seq: Seq): Promise<Obj> {
   const r = await tx.query<{ path: string; body: string | null }>(
-    `SELECT path, CASE WHEN path = 'target' OR path ~ '^results/[0-9]+/target$' THEN body END AS body
+    `SELECT path, CASE WHEN path = 'target' OR path ~ '^(results/[0-9]+/target|rows/[0-9]+)$' THEN body END AS body
        FROM log_content WHERE seq = $1
-        AND (path = 'target' OR path ~ '^results/[0-9]+/target$' OR path ~ '^backfill(_rows)?/')`,
+        AND (path = 'target' OR path ~ '^(results/[0-9]+/target|rows/[0-9]+)$' OR path ~ '^backfill(_rows)?/')`,
     [seq],
   );
   const out: Record<string, JsonValue> = Object.create(null);
@@ -214,6 +214,9 @@ export async function tableActivityOf(
       return wholeSlotTarget(ev.type, ev.present["target"] as never) && ev.slot !== undefined
         ? { touch: [], drop: [], dropSlot: ev.slot }
         : NONE;
+    // The tables of the rows it lists; its derived tables are its `write.derived` events'.
+    case "values.resettled":
+      return { touch: resultTables(ev.present, /^rows\/\d+$/), drop: [] };
     case "slot.removed":
       return ev.slot === undefined ? NONE : { touch: [], drop: [], dropSlot: ev.slot };
     default:

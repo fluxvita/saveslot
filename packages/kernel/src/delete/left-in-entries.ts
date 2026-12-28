@@ -34,6 +34,7 @@
 
 import { canonicalize, type JsonValue, type Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
+import { givesItemsAgain } from "../store/restating.ts";
 
 export interface LeftEntry {
   readonly seq: Seq;
@@ -188,7 +189,7 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
   ).rows;
   if (cands.length === 0) return { owed, inconsistent };
 
-  // The deletion and cancellation events: their restatements, the rows their results name.
+  // The events that give items again: their restatements, the rows they name.
   const rest = (
     await tx.query<{
       seq: unknown;
@@ -198,7 +199,7 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
     }>(
       `SELECT c.seq, e.slot, c.body, c.removed_by
        FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'restated/%'
-       WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND c.path ~ '^restated/[0-9]+$'
+       WHERE ${givesItemsAgain("e")} AND c.path ~ '^restated/[0-9]+$'
        ORDER BY c.seq`,
     )
   ).rows;
@@ -206,9 +207,9 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
   for (const r of (
     await tx.query<{ seq: unknown; body: string | null }>(
       `SELECT c.seq, c.body
-       FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'results/%'
-       WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled')
-         AND c.path ~ '^results/[0-9]+/target$' AND c.body IS NOT NULL`,
+       FROM log_events e JOIN log_content c ON c.seq = e.seq
+       WHERE ${givesItemsAgain("e")}
+         AND c.path ~ '^(results/[0-9]+/target|rows/[0-9]+)$' AND c.body IS NOT NULL`,
     )
   ).rows) {
     const t = JSON.parse(r.body as string) as { row?: string; entity?: string };

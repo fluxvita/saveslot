@@ -252,7 +252,7 @@ read_log 回答"谁读过这些版本"，两者合起来才能查出。
 
 - **为什么 `update` 也标**：纠错影响查询问的是过去——之前读到的值当时对不对，`update` 意味着当时是对的。前提问的是现在——这一行现在还站在什么上；发布日期改了，不论是记错了还是改了主意，任务都要重新看。
 - **追溯与未来并存时取 `retroactive`**：一条声明只给一个原因，`retroactive` 说的是"已经过去的那部分也变了"，读方至少要回看一次，比 `plan_changed` 的提示更强。
-- 原因码共七个：`correct`、`update`、`revoke`、`retroactive`、`plan_changed`、`deleted`、`schema_switched`（schema 切换删掉了所声明的字段，见下「检测」末）。
+- 原因码共七个：`correct`（把落错的值重新落账也用它，[`../09-event-format.md`](../09-event-format.md) §5.14）、`update`、`revoke`、`retroactive`、`plan_changed`、`deleted`、`schema_switched`（schema 切换删掉了所声明的字段，见下「检测」末）。
 - 几种常见的情形：只声明了 `date`、目标的 `name` 变了，不标；目标的改动被 `undo`，或被另一次写入改回同样的值，标记撤掉（不是专门的规则，判据是值）；依赖行已按新值重申、随后目标的改动被 `undo`，**重新标**，原因取 `undo` 那次写入的意图；目标上有未决冲突，不因争议本身而标（生效值没变）。
 
 **覆盖、取代与清除**。一个带 `premises` 的 op 的含义是"按我所见的版本，这一行现在的值以这些为前提"。它覆盖两部分：

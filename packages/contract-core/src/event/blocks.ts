@@ -1183,6 +1183,20 @@ export type PremiseTargetBlock = TableTarget & {
 };
 
 // =============================================================================================
+// §5.14 values.resettled
+
+/** `values.resettled` `target` (meta): empty; what it settles again is in its other blocks. */
+export type ResettledTargetBlock = Readonly<Record<string, never>>;
+
+/**
+ * `values.resettled` `rows/<k>` (meta): a row whose values are settled again from the
+ * contributions it has, and the fields whose versions this operation closes and opens.
+ */
+export type ResettledRowBlock = TableTarget & {
+  readonly fields: readonly [FieldId, ...FieldId[]];
+};
+
+// =============================================================================================
 // Name → type map used by the vocabulary.
 
 export interface BlockShapes {
@@ -1284,6 +1298,8 @@ export interface BlockShapes {
   KeptEffective: KeptEffectiveBlock;
   DeletionExecutedTarget: DeletionExecutedTarget;
   PremiseTarget: PremiseTargetBlock;
+  ResettledTarget: ResettledTargetBlock;
+  ResettledRow: ResettledRowBlock;
 }
 
 export type BlockShapeName = keyof BlockShapes;

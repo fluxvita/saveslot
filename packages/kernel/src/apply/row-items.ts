@@ -28,17 +28,23 @@ export type ConstOf = (sv: number, table: string, field: string) => Promise<Fiel
 
 /** An item in effect, with where its content was written. */
 export interface RowItem extends SettleItem {
-  /** The event whose block gives the content: the item's own, or the restating deletion. */
+  /** The event whose block gives the content: the item's own, or the one restating it. */
   readonly shapeSeq: Seq;
   /** A switch's constant `backfill`: the version that switch went to. */
   readonly constSv?: number;
+}
+
+/** A restatement of an item by the event being applied, not yet in the source table. */
+export interface RestatedHere {
+  readonly seq: Seq;
+  readonly block: Obj;
 }
 
 /**
  * The items in effect on row `rowId` of table `table`, in log order. `constOf`: the constant
  * `backfill` of a field of the table in a version of its slot, for a switch's constant. `before`:
  * the event being applied, when the log may already hold later ones (a replay); absent, the whole
- * log.
+ * log. `here`: field items (`<event>/<field>/<k>`) that event gives a content itself.
  */
 export async function rowItems(
   tx: ReadTx,
@@ -46,6 +52,7 @@ export async function rowItems(
   rowId: string,
   constOf: ConstOf,
   before?: Seq,
+  here?: ReadonlyMap<string, RestatedHere>,
 ): Promise<RowItem[]> {
   const stored = await tx.query<{
     event_seq: unknown;
@@ -115,7 +122,8 @@ export async function rowItems(
       });
       continue;
     }
-    const given = r.given === null ? undefined : (JSON.parse(r.given) as Obj);
+    const mine = here?.get(`${event}/${r.field_id}/${r.k}`);
+    const given = mine?.block ?? (r.given === null ? undefined : (JSON.parse(r.given) as Obj));
     const own = r.body === null ? undefined : (JSON.parse(r.body) as Obj);
     const restated = given !== undefined && givesContent(given);
     const b = restated ? given : own;
@@ -136,7 +144,7 @@ export async function rowItems(
           : "no_value" in b
             ? { kind: "no_value" }
             : { kind: "uncovered" },
-      shapeSeq: (restated ? Number(r.given_seq) : event) as Seq,
+      shapeSeq: (restated ? (mine?.seq ?? Number(r.given_seq)) : event) as Seq,
     });
   }
   return items;

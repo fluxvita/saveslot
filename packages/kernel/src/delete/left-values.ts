@@ -4,7 +4,8 @@
 //
 // The copies, by what holds them:
 // - carried: a write's item that took the value over from another item (09 §5.7 `carried`);
-// - results, restated: those blocks of a deletion's or a cancellation's event;
+// - results, restated: those blocks of a deletion's or a cancellation's event, and the restated ones
+//   of a `values.resettled` (09 §5.14), which copies what an earlier event gave, a copy left behind too;
 // - entries: an entry of an item that event's operation gave again.
 //
 // What still states a value: a write's item on the field that did not take it over, whatever its
@@ -19,11 +20,12 @@
 //
 // Cost: one indexed probe when no deletion was carried out. Otherwise it starts from the tombstones'
 // positions, and reads the blocks of the rows those cleared a write of, and the blocks of the
-// deletion and cancellation operations; never a scan of the whole content table.
+// operations that give an item again; never a scan of the whole content table.
 
 import { canonicalize, type JsonValue, type Seq } from "@fluxvita/saveslot-contract-core";
 import type { LeftValue } from "../log/verify.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { givesItemsAgain } from "../store/restating.ts";
 import { convertingSwitches } from "./left-in-entries.ts";
 
 export interface LeftValues {
@@ -125,7 +127,7 @@ export async function valuesLeftBehind(tx: ReadTx): Promise<LeftValues> {
     else if (!b.pending)
       copies.push({ seq, path: b.path, copy: "carried", key, value: canon(value), side: s });
   }
-  // The blocks deletions and cancellations gave, themselves or in the item events of their
+  // The blocks the events that give an item again gave, themselves or in the item events of their
   // operation, by the rows of the writes they name. A deletion's event holds a block for each item
   // it gave, and `rows` a row for each it cleared a write of, so the write and the block are looked
   // up by their whole keys, once a dependency: by `seq` alone, or by all the rows, the time grows
@@ -146,7 +148,7 @@ export async function valuesLeftBehind(tx: ReadTx): Promise<LeftValues> {
                        WHERE x.seq = d.dep_event OFFSET 0) w ON w.type = 'write.base'
          JOIN LATERAL (SELECT x.seq, x.path, x.body FROM log_content x
                        WHERE x.seq = d.seq AND x.path = d.path OFFSET 0) c ON true
-       WHERE o.type IN ('deletion.confirmed', 'deletion.cancelled') AND c.body IS NOT NULL
+       WHERE ${givesItemsAgain("o")} AND c.body IS NOT NULL
          AND (c.path ~ '^results/[0-9]+/fields/' OR
               c.path ~ '^(restated|current|previous|impact|candidates|proposed)/[0-9]+$')
          AND w.target_row = ANY($1)

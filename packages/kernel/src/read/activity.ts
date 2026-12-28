@@ -106,6 +106,7 @@ const DELETION_TYPES = ["deletion.confirmed", "deletion.cancelled", "deletion.ex
 /** The head event types an entry can be made of (types §4.11); any other head is no entry. */
 const KIND_OF: Readonly<Record<string, ActivityKind>> = {
   "write.head": "write",
+  "values.resettled": "write",
   "item.resolved": "resolve",
   "schema.draft_submitted": "schema_change",
   "schema.switched": "schema_change",
@@ -412,6 +413,7 @@ const TABLE_TYPES = new Set([
   "deletion.cancelled",
   "deletion.executed",
   "slot.removed",
+  "values.resettled",
 ]);
 
 /** An entry's details from its operation's events. */
@@ -483,6 +485,13 @@ async function entryOf(
     // op unchanged or skipped by its external key has none, though `request.op_count` counts it.
     const r = await tx.query<{ n: unknown }>(
       "SELECT count(*) AS n FROM log_content WHERE seq = $1 AND path ~ '^ops/[0-9]+/target$'",
+      [h.seq],
+    );
+    itemCount = Number(r.rows[0]?.n ?? 0);
+  } else if (h.type === "values.resettled") {
+    // The rows it lists; one that settles derived partitions only lists none.
+    const r = await tx.query<{ n: unknown }>(
+      "SELECT count(*) AS n FROM log_content WHERE seq = $1 AND path LIKE 'rows/%'",
       [h.seq],
     );
     itemCount = Number(r.rows[0]?.n ?? 0);

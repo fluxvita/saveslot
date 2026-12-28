@@ -30,6 +30,7 @@ const ACTIVITY_TYPES = [
   "deletion.confirmed",
   "deletion.cancelled",
   "deletion.executed",
+  "values.resettled",
   "slot.removed",
 ] as const;
 

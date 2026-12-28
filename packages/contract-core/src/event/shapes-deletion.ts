@@ -1,5 +1,6 @@
 // Block shape checks of the deletion events (docs/zh-CN/spec/09-event-format.md §5.9
-// `deletion.confirmed`, `deletion.cancelled`, `deletion.executed`), shape by shape, as the types
+// `deletion.confirmed`, `deletion.cancelled`, `deletion.executed`) and of `values.resettled`
+// (§5.14), which restates items as they do, shape by shape, as the types
 // in ./blocks.ts give them. Shapes only: whether a contribution a block refers to exists, or
 // whether a result matches the replay, is the kernel's check.
 
@@ -272,6 +273,21 @@ export const DELETION_SHAPES: Record<string, ShapeChecker> = {
     check(oneOf(TOMBSTONE_REASONS, v["reason"]), at, "reason", issues);
     if ("upto" in v) check(seq(v["upto"]), at, "upto", issues);
   },
+  ResettledTarget(v, at, issues) {
+    keys(v, at, [], [], issues);
+  },
+  ResettledRow(v, at, issues) {
+    const row = isObject(v) && "row" in v ? "row" : "entity";
+    if (!keys(v, at, ["table", row, "fields"], [], issues)) return;
+    tableTarget(v, at, issues);
+    const fields = v["fields"];
+    list(fields, `${at}.fields`, issues, (x, a, is) => check(id("field", x), a, "field", is), true);
+    if (Array.isArray(fields)) {
+      check(new Set(fields).size === fields.length, `${at}.fields`, "duplicate field", issues);
+      const order = fields.every((f, i) => i === 0 || String(fields[i - 1]) <= String(f));
+      check(order, `${at}.fields`, "not in order", issues);
+    }
+  },
 };
 
 /**
@@ -466,5 +482,29 @@ export const DELETION_EVENT_RULES: Readonly<Record<string, EventRule>> = {
       .map((p) => blocks[p])
       .map((b) => (isObject(b) ? b["deletion"] : undefined));
     check(new Set(ids).size === ids.length, "deletions", "duplicate deletion", issues);
+  },
+  // §5.14: a row once; a restated item only with a value (what it is for: the value converted to
+  // the current version), of an event before this one, once.
+  "values.resettled"(paths, blocks, issues, at) {
+    indexed(paths, "rows", issues);
+    indexed(paths, "restated", issues);
+    check(paths.has("rows/0") || !paths.has("restated/0"), "restated", "no row", issues);
+    const seen = new Set<string>();
+    for (const p of paths) {
+      const b = blocks[p];
+      if (!isObject(b)) continue;
+      if (p.startsWith("rows/")) {
+        const t = `${String(b["table"])}/${String(b["row"] ?? b["entity"])}`;
+        check(!seen.has(t), p, "a row twice", issues);
+        seen.add(t);
+      } else if (p.startsWith("restated/")) {
+        check("value" in b, p, "no value", issues);
+        const item = `${String(b["event"])}/${String(b["field"])}/${String(b["k"])}`;
+        check(!seen.has(item), p, "an item twice", issues);
+        seen.add(item);
+        if (int(b["event"]))
+          check((b["event"] as number) < at.seq, p, "event not before this event", issues);
+      }
+    }
   },
 };
