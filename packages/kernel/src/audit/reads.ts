@@ -316,8 +316,9 @@ async function withoutDeletedSlots(
 
 /**
  * The slots a record names: its own, those whose `sv` it read, those its shape lists
- * (../store/several-slots-shape.ts). A record of several slots that holds rows or tables is a `sql` read's, which has the `sv` of each; one that
- * holds an item's or a row's version last read has its slot.
+ * (../store/several-slots-shape.ts). A record of several slots that holds rows or tables is a `sql`
+ * read's, which has the `sv` of each; one that holds an item's or a row's version last read has its
+ * slot.
  */
 function slotsOf(e: ReadEntry): string[] {
   return [

@@ -2902,9 +2902,10 @@ export async function applyEvents(
  * or search of sources over several, and an ambiguous `lookup` recorded as `catalog` (of several
  * slots, and before 0.6.0 of one too; 0.6.0 records the slot when every candidate is in one:
  * 07-scope-v1 §7). Their shape holds the opaque IDs of the slots (and, a catalog's, the tables)
- * read, the only part of the record about the slot. Judged by its `slots`: those of this slot only go whole (`whole`); the others keep their
- * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded;
- * `severalShapeWithout`). A list made before its slots were recorded holds none, and is kept.
+ * read, the only part of the record about the slot. Judged by its `slots`: those of this slot only
+ * go whole (`whole`); the others keep their shape less this slot's ID and its tables' IDs
+ * (`rewritten`, written as JCS, as recorded; `severalShapeWithout`). A list made before its slots
+ * were recorded holds none, and is kept.
  */
 async function severalSlotShapes(
   tx: Tx,

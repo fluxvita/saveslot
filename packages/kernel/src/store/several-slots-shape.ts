@@ -1,7 +1,8 @@
 // The shape of the record of a read that covered several slots and has none as its own
 // (`read_log.shape`, JCS): a `catalog`'s `{level?, slots, tables}`, a list of items' and a list or
-// search of sources' with `slots`. Less what is of wholly deleted slots, for the two places that take a slot out of a record: the tombstone,
-// over the records written (../apply), and the writing of a record made before it (../audit).
+// search of sources' with `slots`. Less what is of wholly deleted slots, for the two places that
+// take a slot out of a record: the tombstone, over the records written (../apply), and the writing
+// of a record made before it (../audit).
 
 import { canonicalize, type JsonValue } from "@fluxvita/saveslot-contract-core";
 
