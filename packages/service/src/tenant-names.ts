@@ -70,8 +70,11 @@ async function namesIn(tx: ReadTx, tenant: TenantId, user: UserId): Promise<Tena
 }
 
 /** The names of `tenant` and of `user` in it. */
-export const tenantNames = (db: NamesDb, tenant: TenantId, user: UserId): Promise<TenantNames> =>
-  db.read((tx) => namesIn(tx, tenant, user));
+export const tenantNames = (
+  db: Pick<NamesDb, "read">,
+  tenant: TenantId,
+  user: UserId,
+): Promise<TenantNames> => db.read((tx) => namesIn(tx, tenant, user));
 
 /** `tenants.rename`; the two as they are then. */
 export async function renameTenant(

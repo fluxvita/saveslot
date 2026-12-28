@@ -29,13 +29,14 @@ import {
   openLocalTenant,
 } from "../local-tenant.ts";
 import { initControlPlane } from "../server-control-plane.ts";
-import type { OpenTenant, TenantPool } from "../tenant-pool.ts";
+import { type OpenTenant, type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { CheckIntervals } from "./interval.ts";
 import type { ArtifactCall } from "./reads.ts";
 import { artifactAccess } from "./share-access.ts";
 import { sharedEvaluate } from "./share-evaluate.ts";
 import { indexedShares, standingOf } from "./share-index.ts";
 import { SHARES_MAX } from "./share-storage.ts";
+import { SharedWithMe } from "./shared.ts";
 import { ArtifactSharing } from "./sharing.ts";
 import { artifactCreate, artifactUpdate } from "./writes.ts";
 
@@ -56,6 +57,9 @@ let keys: CursorKeys;
 let invitations: Invitations;
 let access: InvitationAccess;
 let sharing: ArtifactSharing;
+let mine: SharedWithMe;
+/** Refuses the next use of the tenant, when set. */
+let closed: TenantPoolError | undefined;
 /** Run once in step 2: before it, once it has read its index row, and after the share is written. */
 let before: () => Promise<void> = async () => {};
 let found: () => Promise<void> = async () => {};
@@ -192,8 +196,10 @@ beforeAll(async () => {
   };
   invitations = new Invitations(db, kinds);
   const pool: Pick<TenantPool, "use"> = {
-    use: async (tenant, fn) =>
-      fn({ tenant, owner: t.user, store: t.store, anchor: t.anchor } as OpenTenant),
+    use: async (tenant, fn) => {
+      if (closed !== undefined) throw closed;
+      return fn({ tenant, owner: t.user, store: t.store, anchor: t.anchor } as OpenTenant);
+    },
   };
   access = new InvitationAccess({
     db,
@@ -207,6 +213,7 @@ beforeAll(async () => {
     invitations,
   });
   sharing = new ArtifactSharing({ db, pool, invitations, access, role: DEFAULT_APP_ROLE });
+  mine = new SharedWithMe({ db, pool, cursors: keys, role: DEFAULT_APP_ROLE });
 }, T);
 afterAll(async () => {
   await db?.close();
@@ -215,6 +222,9 @@ afterAll(async () => {
 }, T);
 beforeEach(async () => {
   before = found = after = async () => {};
+  closed = undefined;
+  await sql("UPDATE accounts SET state = 'active'");
+  await sql("UPDATE tenants SET state = 'active'");
   await sql("DELETE FROM invitations");
   await sql("DELETE FROM artifact_share_index");
   slot = `money_${++n}`;
@@ -641,6 +651,110 @@ describe("an Artifact shared by an invitation", () => {
           "invitation_used",
         );
         expect(await seenBy(ANN)).toEqual([["lunch"]]);
+      },
+      T,
+    );
+  });
+
+  describe("as the account it is shared with sees it", () => {
+    const list = (user = ANN, o: { limit?: unknown; cursor?: unknown } = {}) =>
+      mine.list(user, { ...o, now: NOW });
+    const see = (share: string, user = ANN) => mine.evaluate(user, { share });
+
+    it(
+      "listed and evaluated by its own account only; withdrawn, neither",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        const entry = { share, title: "Spending", confirmed_at: expect.any(String) };
+        expect(await list()).toEqual({ shared: [entry] });
+        expect(await list(BEN)).toEqual({ shared: [] });
+        await sql(
+          "INSERT INTO principal_names (tenant, principal, name) VALUES ($1, $2, 'The sharer')",
+          [t.tenant, t.user],
+        );
+        expect(await list()).toEqual({ shared: [{ ...entry, from: "The sharer" }] });
+        const seen = (await see(share)) as Loose;
+        expect(seen.queries.rows.rows).toEqual([["lunch"]]);
+        expect(await mine.evaluate(ANN, { share, ifNoneMatch: seen.etag })).toEqual({
+          not_modified: true,
+          etag: seen.etag,
+        });
+        expect(await refusal(see(share, BEN))).toBe("share");
+        expect(await refusal(see("sh_none"))).toBe("share");
+        await sharing.unshare(t.tenant, artifact, { share });
+        expect(await list()).toEqual({ shared: [] });
+        expect(await refusal(see(share))).toBe("share");
+      },
+      T,
+    );
+
+    it(
+      "paused: no title, and which it is is not said; the tenant not to be opened: said so",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        closed = new TenantPoolError("pool_full", "full");
+        expect((await list()).shared).toEqual([
+          expect.objectContaining({ share, unavailable: true }),
+        ]);
+        expect((await list()).shared[0]).not.toHaveProperty("title");
+        await expect(see(share)).rejects.toMatchObject({
+          code: "unavailable",
+          detail: { reason: "busy", retry_after: 1 },
+        });
+        closed = new TenantPoolError("requests_max", "full");
+        await expect(see(share)).rejects.toMatchObject({ code: "rate_limited" });
+        closed = undefined;
+        await app((a) =>
+          a.query(
+            `UPDATE ${S}.artifact_revisions SET spec = replace(spec, 'SELECT item, amount', 'SELECT item, 1 AS one, amount') WHERE artifact_id = $1`,
+            [artifact],
+          ),
+        );
+        const [paused] = (await list()).shared;
+        expect(paused).toMatchObject({ share, available: false });
+        expect(paused).not.toHaveProperty("title");
+        expect(await see(share)).toEqual({ share, available: false });
+      },
+      T,
+    );
+
+    it(
+      "the owner's account disabled, or their tenant being deleted: as withdrawn, and back after",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        const gone = async () => {
+          expect(await list()).toEqual({ shared: [] });
+          expect(await refusal(see(share))).toBe("share");
+        };
+        await sql("UPDATE accounts SET state = 'disabled' WHERE id = $1", [t.user]);
+        await gone();
+        await sql("UPDATE accounts SET state = 'active' WHERE id = $1", [t.user]);
+        await sql("UPDATE tenants SET state = 'deleting' WHERE id = $1", [t.tenant]);
+        await gone();
+        await sql("UPDATE tenants SET state = 'active' WHERE id = $1", [t.tenant]);
+        expect((await list()).shared).toHaveLength(1);
+      },
+      T,
+    );
+
+    it(
+      "a page at a time, none twice and none missed; a cursor is its account's",
+      async () => {
+        const all: string[] = [];
+        for (let i = 0; i < 3; i++)
+          all.push((await confirm(await accepted(ANN, await create()))).resultId);
+        const got: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const r = await list(ANN, { limit: 1, ...(cursor === undefined ? {} : { cursor }) });
+          got.push(...r.shared.map((x) => x.share));
+          if (r.cursor !== undefined)
+            expect(await refusal(list(BEN, { cursor: r.cursor }))).not.toBe("done");
+          cursor = r.cursor;
+        } while (cursor !== undefined);
+        expect(got.toSorted()).toEqual(all.toSorted());
+        for (const limit of [0, 21, "1"])
+          expect(await refusal(list(ANN, { limit }))).not.toBe("done");
       },
       T,
     );
