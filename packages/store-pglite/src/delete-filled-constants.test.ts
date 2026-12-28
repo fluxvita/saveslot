@@ -23,7 +23,11 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
+import {
+  constantsNamedForTests,
+  registerActors,
+  valuesLeftBehind,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
@@ -1285,3 +1289,61 @@ describe.each(["none", "event", "state"] as const)(
     });
   },
 );
+
+describe("the copies of a value deletions left behind", () => {
+  const left = () => s.store.read((tx) => valuesLeftBehind(tx));
+  /** A filled row a request then wrote over, that request deleted and the deletion carried out. */
+  const givenBack = async (
+    field: Op,
+    filled: Op,
+    then: readonly Op[],
+    value: string,
+    unit?: string,
+  ) => {
+    const given = unit === undefined ? value : { value, unit };
+    await draft([budget([AMOUNT, field])]);
+    await start("we said keepone", "2026-01-01", { amount: "1" });
+    await draft([budget([AMOUNT, filled])]);
+    for (const f of then) await draft([budget([AMOUNT, f])]);
+    await say("we said secretword", { valid_from: "2026-02-02", set: { owner: given } });
+    const d = await drop("secretword");
+    await finish("executed", d.id, ["secretword", value, "2026-02-02"]);
+    const again = await rows(
+      "SELECT body FROM log_content WHERE path LIKE 'results/%/fields/%' AND body IS NOT NULL",
+    );
+    expect(again.length).toBeGreaterThan(0);
+  };
+
+  it(
+    "a constant given back states its value: nothing is left",
+    async () => {
+      await givenBack(text("owner"), FILLED, [], "dora");
+      expect(await left()).toEqual({ left: [], untold: [] });
+    },
+    T,
+  );
+
+  it(
+    "so does one of a quantity, however the schema writes it",
+    async () => {
+      const load = { name: "owner", type: "quantity", scale: 2, unit: "kg", description: "a load" };
+      const filled = { ...load, required: true, backfill: { const: { value: "7000", unit: "g" } } };
+      await givenBack(load, filled, [], "1210", "kg");
+      expect(await left()).toEqual({ left: [], untold: [] });
+    },
+    T,
+  );
+
+  it(
+    "the unit changed since: the constant's value before is not compared",
+    async () => {
+      const load = { name: "owner", type: "quantity", scale: 2, unit: "kg", description: "a load" };
+      const filled = { ...load, required: true, backfill: { const: { value: "7", unit: "kg" } } };
+      await givenBack(load, filled, [{ ...load, required: true, unit: "g" }], "1210", "g");
+      const { left: gone, untold } = await left();
+      expect(gone).toEqual([]);
+      expect(untold.length).toBeGreaterThan(0);
+    },
+    T,
+  );
+});
