@@ -30,7 +30,14 @@ import type {
   SlotId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import type { ReadEntry, ReadOrigin, ReadRow, ReadValid } from "../audit/index.ts";
+import {
+  marksOn,
+  type ReadEntry,
+  type ReadOrigin,
+  type ReadRow,
+  type ReadValid,
+  shownReason,
+} from "../audit/index.ts";
 import {
   canonical,
   FieldVisibilityNotImplemented,
@@ -209,7 +216,7 @@ export interface SqlReadResult {
   /** The next page's position, unsigned (the service layer wraps it as `next_cursor`). */
   readonly next_position?: string;
   readonly warnings?: readonly (ReadWarning | SqlWarning)[];
-  readonly marks_summary?: InputMarks;
+  readonly marks_summary?: InputMarks & { readonly possibly_affected?: number };
   /** A statement reading linked tables: not paged; how many rows were shown of how many. */
   readonly truncated?: { readonly shown: number };
   readonly linked?: readonly LinkedSqlFetch["read"][];
@@ -500,7 +507,7 @@ function pageOf(main: Statement, columns: readonly OutputColumn[], offset: numbe
 interface Recorded {
   readonly rows: ReadRow[];
   readonly coarse: TableId[];
-  readonly marks: InputMarks;
+  readonly marks: InputMarks & { readonly possibly_affected?: number };
 }
 
 /** The identities each statement gives, run in the read transaction: undefined for more than the cap. */
@@ -523,6 +530,7 @@ async function identitiesOf(
 
 async function recordedOf(
   tx: ReadTx,
+  actor: string,
   tables: readonly TableRead[],
   restore: number,
   identities: ReadonlyMap<string, string[] | undefined>,
@@ -538,6 +546,8 @@ async function recordedOf(
   // Rows whose values rest on a changed premise, once each (`table/row`), on any field or segment
   // in effect, as the other kinds are counted here.
   const premised = new Set<string>();
+  // Rows the caller has an impact query's mark on (`possibly_affected`), once each, by entity.
+  const affected = new Set<string>();
   const mark = (table: string, row: string, flags: readonly { flag: string; item: ItemId }[]) => {
     for (const f of flags) {
       if (f.flag === "disputed" || f.flag === "awaiting" || f.flag === "flagged") {
@@ -574,6 +584,9 @@ async function recordedOf(
     for (const [row, flags] of await readFlagsOf(tx, id, ids)) mark(id, row, flags);
     for (const row of (await changedPremiseCovers(tx, t.table as CompiledBaseTable, ids)).keys())
       premised.add(`${id}/${row}`);
+    const marks = await marksOn(tx, actor, id, ids);
+    for (const target of ids)
+      if (shownReason(marks, target) !== undefined) affected.add(`${id}/${target}`);
   }
   return {
     rows,
@@ -583,6 +596,7 @@ async function recordedOf(
       awaiting: flagged.awaiting.size,
       flagged: flagged.flagged.size,
       premise_changed: premised.size,
+      ...(affected.size > 0 ? { possibly_affected: affected.size } : {}),
       items: [...items].sort().slice(0, 10),
     },
   };
@@ -787,7 +801,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
         : {}),
   };
 
-  const recorded = await recordedOf(tx, rewritten.tables, restore, identities);
+  const recorded = await recordedOf(tx, input.actor, rewritten.tables, restore, identities);
   const readIds = [
     ...new Set([
       ...rewritten.tables.map((t) => t.table.id as string),

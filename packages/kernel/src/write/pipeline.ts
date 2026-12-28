@@ -128,6 +128,7 @@ import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/read
 import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { canonical, type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
+import { affectedReadsOf } from "./affected-reads.ts";
 import { deletionExternalChanges, rejudgedOnRow } from "./deletion-external.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { createdInEffect, duplicateBlock, duplicateOf, flaggedItem } from "./duplicates.ts";
@@ -4011,7 +4012,11 @@ async function writeIn(
       ? { ...r, existing_keys: keys, ...(alike !== undefined ? { similar_keys: alike } : {}) }
       : r;
   });
-  const out = keysShown.size > 0 ? { ...receipt, ops } : receipt;
+  const withKeys = keysShown.size > 0 ? { ...receipt, ops } : receipt;
+  const out =
+    step.impact !== undefined
+      ? { ...withKeys, affected_reads: await affectedReadsOf(tx, step.impact) }
+      : withKeys;
   for (const c of covered) {
     const t = tableOf(c.table);
     const byDate = t.time.type === "state" && t.time.granularity === "date";

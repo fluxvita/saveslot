@@ -372,15 +372,23 @@ describe("a whole slot's deletion, applied", () => {
           [diary, mine],
           [ledger, theirs],
         ] as const) {
-          const r = await tx.query<{ n: unknown }>(
+          await tx.query(
             `INSERT INTO read_log (read_id, actor, at, pos, operation, slot_id, table_id)
-             VALUES ($1, $2, '2026-11-05T03:00:00.000Z', 1, 'query', $3, $4) RETURNING n`,
+             VALUES ($1, $2, '2026-11-05T03:00:00.000Z', 1, 'query', $3, $4)`,
             [`rd_${slot.slice(3)}`, USER, slot, table as string],
           );
           await tx.query(
-            "INSERT INTO possibly_affected (read_id, actor, since_op) VALUES ($1, $2, 1)",
-            [Number(r.rows[0]?.n), USER],
+            `INSERT INTO affected_marks (read_id, table_id, target, reason, since_op)
+             VALUES ($1, $2, 'r_1', 'correct', 1)`,
+            [`rd_${slot.slice(3)}`, table as string],
           );
+          // A read of the other slot with a mark on this slot's table: it goes with the table.
+          if (slot === diary)
+            await tx.query(
+              `INSERT INTO affected_marks (read_id, table_id, target, reason, since_op)
+               VALUES ($1, $2, 'r_2', 'correct', 1)`,
+              [`rd_${ledger.slice(3)}`, table as string],
+            );
           await tx.query(
             `INSERT INTO field_name_usage (actor, table_id, field_id, last_at, uses)
              VALUES ($1, $2, 'f1', '2026-11-05T03:00:00.000Z', 1)`,
@@ -392,8 +400,10 @@ describe("a whole slot's deletion, applied", () => {
       await tombstone(diary, { upto: c, confirmed: c });
       expect(await rows("SELECT table_id FROM field_name_usage")).toEqual([{ table_id: theirs }]);
       expect(
-        await rows("SELECT r.slot_id FROM possibly_affected p JOIN read_log r ON r.n = p.read_id"),
-      ).toEqual([{ slot_id: ledger }]);
+        await rows(
+          "SELECT r.slot_id, m.table_id FROM affected_marks m JOIN read_log r ON r.read_id = m.read_id",
+        ),
+      ).toEqual([{ slot_id: ledger, table_id: theirs }]);
     },
     T,
   );

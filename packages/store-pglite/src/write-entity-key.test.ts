@@ -594,7 +594,8 @@ describe("existing_keys", () => {
       const again = await send(params);
       expect(again.replayed).toBe(true);
       expect(again.seq).toBe(first.seq);
-      expect(again.omitted).toEqual(["existing_keys"]);
+      // A state table's value changed: the first receipt had `affected_reads`, which a replay leaves out.
+      expect(again.omitted).toEqual(["affected_reads", "existing_keys"]);
       expect(again.ops[0]?.existing_keys).toBeUndefined();
       expect(again.ops[0]?.created_entity).toBe(true);
     },
@@ -602,14 +603,15 @@ describe("existing_keys", () => {
   );
 
   it(
-    "a replay of a write by key to an existing entity omits nothing",
+    "a replay of a write by key to an existing entity omits no keys",
     async () => {
       const a = await one(budget("food", { amount: "5000" }));
       const params = { sv: 1, ops: [budget("food", { amount: "4000" }, { ver: a.ops[0]?.ver })] };
       await send(params);
       const again = await send(params);
       expect(again.replayed).toBe(true);
-      expect(again.omitted).toBeUndefined();
+      // Nothing of the keys left out; the impact query's count is (a state table's value changed).
+      expect(again.omitted).toEqual(["affected_reads"]);
     },
     T,
   );

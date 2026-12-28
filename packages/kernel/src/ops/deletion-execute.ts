@@ -20,6 +20,7 @@ import { appendOperation } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { settleLifted } from "../write/affected-reads.ts";
 import { WriteError } from "../write/errors.ts";
 import { advanceToEnd } from "./high-water.ts";
 
@@ -77,6 +78,10 @@ export async function appendTombstone(
       } as NewEvent,
     ],
   });
+  // The marks the deletion set aside, compared while what the reads saw still compares
+  // (02-integrity «Querying the reads a correction affects»); the tombstone then drops the
+  // stretches of the marks left on what it touched.
+  await settleLifted(tx, op.op, input.id);
   await applyEvents(tx, eventsOf(op));
   return op.events[0]?.seq as Seq;
 }

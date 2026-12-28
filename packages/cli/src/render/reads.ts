@@ -207,6 +207,8 @@ export function inputMarksOf(x: unknown, among: () => Part[] = () => t`its input
     ["disputed", () => t`disputed`],
     ["awaiting", () => t`awaiting confirmation`],
     ["premise_changed", () => t`with a changed premise`],
+    // `sql`'s marks_summary only (04-contract-types `SqlResult`).
+    ["possibly_affected", () => t`possibly affected since this connection read them`],
   ] as const) {
     const n = int(x[k]);
     if (n !== undefined && n > 0) counts.push(t`${num(n)} ${label()}`);

@@ -350,6 +350,89 @@ describe("a deletion carried out", () => {
 // The derived side of a tombstone (09 §5.7, §5.9): the apply part (the mapping its holding key gave
 // cleared), and the replay of a `write.derived` after its `key` or its read base content was
 // removed (a group with no key left recomputes to no rows); each case ends replayed from empty.
+describe("a deletion carried out and the impact query's marks (02-integrity «Querying the reads a correction affects»)", () => {
+  it(
+    "the marks on a row it touches lose their stretches and stay; a removed write's mark elsewhere stays",
+    async () => {
+      const kept = (
+        await w([{ intent: "insert", table: "lunches", set: { amount: "20" } }], "a lunch of 20")
+      ).ops[0].target.row as string;
+      const r1 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        "lunch was 45",
+      );
+      const row = r1.ops[0].target.row as string;
+      const c = await w(
+        [{ intent: "correct", table: "lunches", row, set: { amount: "35" } }],
+        "no, lunch was 35",
+      );
+      const table = (await rows("SELECT table_id FROM row_origins WHERE row_id = $1", [row]))[0]?.[
+        "table_id"
+      ] as string;
+      // Marks as earlier reads would have them: on the touched row, two stretches from one write
+      // and a third from another; on a row it leaves alone, one set by the deleted correction.
+      await s.store.write(async (tx) => {
+        for (const [target, since, from, to] of [
+          [row, c.seq, "2026-10-01", "2026-10-05"],
+          [row, c.seq, "2026-10-07", null],
+          [row, r1.seq, "2026-10-01", null],
+          [kept, c.seq, "2026-10-01", null],
+        ] as const)
+          await tx.query(
+            `INSERT INTO affected_marks (read_id, table_id, target, reason, since_op, valid_from, valid_to)
+             VALUES ('rd_x', $1, $2, 'correct', $3, $4, $5)`,
+            [table, target, since, from, to],
+          );
+      });
+      const receipt = await deleteSaid("no, lunch was 35");
+      await execute(receipt.deletion.id);
+      // On the touched row, one mark per write, standing for the whole row (the two stretches of
+      // one write are one mark now); the other row's mark as it was.
+      expect(
+        await rows(
+          `SELECT target, since_op::int AS since, valid_from, valid_to FROM affected_marks
+           ORDER BY target = $1, since_op`,
+          [kept],
+        ),
+      ).toEqual([
+        { target: row, since: r1.seq, valid_from: null, valid_to: null },
+        { target: row, since: c.seq, valid_from: null, valid_to: null },
+        { target: kept, since: c.seq, valid_from: "2026-10-01", valid_to: null },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "the marks on a row it removes whole go with it",
+    async () => {
+      const r = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch of 12",
+      );
+      const row = r.ops[0].target.row as string;
+      const table = (await rows("SELECT table_id FROM row_origins WHERE row_id = $1", [row]))[0]?.[
+        "table_id"
+      ] as string;
+      await s.store.write((tx) =>
+        tx.query(
+          `INSERT INTO affected_marks (read_id, table_id, target, reason, since_op)
+           VALUES ('rd_x', $1, $2, 'revoke', $3)`,
+          [table, row, r.seq],
+        ),
+      );
+      const receipt = await deleteSaid("a lunch of 12");
+      // Pending: the row is not there, which differs from what was read; the mark stays.
+      expect(await rows("SELECT target FROM affected_marks")).toEqual([{ target: row }]);
+      await execute(receipt.deletion.id);
+      expect(await rows("SELECT target FROM affected_marks")).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 describe("a deletion carried out on a table a derived table reads", () => {
   it(
     "a group the deletion emptied: its key mapping cleared once its holding key is (#458's due-time side)",

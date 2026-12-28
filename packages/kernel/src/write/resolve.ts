@@ -79,6 +79,7 @@ import {
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { taskKnown, taskOfOperation } from "../store/readable-content.ts";
 import { restorePoint } from "../store/restore-point.ts";
+import { type AffectedReads, affectedReadsOf } from "./affected-reads.ts";
 import { appendWithDerived } from "./derive-step.ts";
 import { WriteError } from "./errors.ts";
 import { settleFlagged } from "./flagged.ts";
@@ -136,6 +137,7 @@ type Triggered<W extends WriteReceipt> = Pick<
   | "derived_total"
   | "pending"
   | "superseded"
+  | "affected_reads"
   | "premise_affected"
   | "omitted"
 > & { readonly seq: OpNumber };
@@ -386,6 +388,8 @@ async function readResolution(
     readonly replayed: boolean;
     /** A first receipt's derived writes, in memory (a replay has only the log). */
     readonly derived?: readonly DerivedWrite[];
+    /** A first receipt's affected reads (a replay leaves them out). */
+    readonly affected?: AffectedReads;
     /** Whether the caller can see a table: what the receipt lists is filtered by it. */
     readonly visible: (id: TableId) => boolean;
     /** Where this resolution's effect is handed back (log/effect.ts). */
@@ -495,6 +499,7 @@ async function readResolution(
             derived_total: write.derived_total,
             pending: write.pending,
             superseded: write.superseded,
+            ...(o.affected !== undefined ? { affected_reads: o.affected } : {}),
             ...(write.premise_affected !== undefined
               ? { premise_affected: write.premise_affected }
               : {}),
@@ -1203,6 +1208,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     restoreCount: restore,
     replayed: false,
     derived: step.derived,
+    ...(step.impact !== undefined ? { affected: await affectedReadsOf(tx, step.impact) } : {}),
     visible: inRange,
   });
   return warnings.length > 0 ? { ...out, warnings } : out;

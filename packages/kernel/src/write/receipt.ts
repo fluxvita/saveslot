@@ -58,6 +58,7 @@ import { selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { canonical, type IntervalSet, minus, type ValueOut, valueOut } from "../time/index.ts";
+import { type AffectedReads, impactTriggered } from "./affected-reads.ts";
 import { type PremiseAffected, premiseAffected } from "./premise-affected.ts";
 
 /**
@@ -538,6 +539,8 @@ interface ReceiptBase {
     readonly type: (typeof EVENT_ITEM_TYPES)[number];
     readonly reason: SupersededReason;
   }[];
+  /** The earlier reads this write reached (04-contract §5.1); first receipt only. */
+  readonly affected_reads?: AffectedReads;
   /** The dependent rows this write marked and took marks off (04-contract §5.1). */
   readonly premise_affected?: PremiseAffected;
   /**
@@ -553,6 +556,7 @@ interface ReceiptBase {
   };
   /** A replay's parts the log cannot give back (04-contract §14 «What a replay returns»). */
   readonly omitted?: readonly (
+    | "affected_reads"
     | "existing_keys"
     | "derived_values"
     | "unrecorded_ops"
@@ -1577,6 +1581,11 @@ export async function readReceipt(
     });
   }
 
+  // A write that triggered the impact query (./affected-reads.ts): its first receipt had
+  // `affected_reads`, which the log cannot give again (04-contract §14).
+  const impactLeftOut =
+    o.replayed &&
+    (await impactTriggered(tx, op, (id) => tableOf(id) as CompiledBaseTable | undefined));
   return {
     status: pendingStatus ? "pending" : "saved",
     sv: request.sv,
@@ -1599,9 +1608,11 @@ export async function readReceipt(
       ? { external_key_summary: keySummary(ops, unrecordedLeftOut) }
       : {}),
     ...(o.replayed ? { replayed: true as const } : {}),
-    ...(o.replayed && (keysLeftOut || derivedWritten > 0 || unrecordedLeftOut || contentLeftOut)
+    ...(o.replayed &&
+    (impactLeftOut || keysLeftOut || derivedWritten > 0 || unrecordedLeftOut || contentLeftOut)
       ? {
           omitted: [
+            ...(impactLeftOut ? ["affected_reads" as const] : []),
             ...(keysLeftOut ? ["existing_keys" as const] : []),
             ...(derivedWritten > 0 ? ["derived_values" as const] : []),
             ...(contentLeftOut ? ["deleted_content" as const] : []),

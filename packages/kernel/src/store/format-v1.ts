@@ -31,9 +31,10 @@
  * key index `entity_keys`, and the log's tables `log_events` and `log_content` in place of `events` and `content`, hashes and
  * checksums stored as bytes (../upgrade/log-tables.ts). 7: `read_log.origin`, the read origin the
  * service gives a read made for an Artifact (../upgrade/format-7.ts). 8: what `activity` reads
- * (../upgrade/format-8.ts). 9: `base_sources` without the column `corroboration_ends`; it
- * also keeps out the releases that do not know a `page_action` (../upgrade/format-9.ts). A store of format 5 or later
- * is upgraded in place (../upgrade); an older one is refused, not migrated.
+ * (../upgrade/format-8.ts). 9: `base_sources` without the column `corroboration_ends`, and
+ * `affected_marks`, the impact query's marks, in place of `possibly_affected`; it also keeps out
+ * the releases that do not know a `page_action` (../upgrade/format-9.ts). A store of format 5 or
+ * later is upgraded in place (../upgrade); an older one is refused, not migrated.
  */
 export const STORAGE_FORMAT_VERSION = 9;
 
@@ -77,6 +78,39 @@ export const TABLE_ACTIVITY_DDL = `CREATE TABLE table_activity (
   actor ${T} NOT NULL               -- and its principal
 );
 CREATE INDEX table_activity_slot ON table_activity (slot_id, last_op);`;
+
+/**
+ * The impact query's marks (03-data-model/02-integrity-and-records.md «Querying the reads a
+ * correction affects»; ../write/affected-reads.ts): one per earlier read and target it reached, per
+ * stretch of business time on a state table (one write may give a target several). `read_id` is
+ * the read's `read_log.read_id`; `since_op` the operation that set it. `lifted_by` is the privacy
+ * deletion that set it aside (its value held again on that deletion's confirmation): a mark set
+ * aside is in no read result and no count. A table-level mark (past the cap on one write's marks)
+ * is one per (connection instance, table): no read, target or stretch, with the connection
+ * instance in `actor` and the time of the latest read it stands for in `read_at`. IDs, operation
+ * numbers and times only: no entity key, no value. The step from format 8 adds it
+ * (../upgrade/format-9.ts).
+ */
+export const AFFECTED_MARKS_DDL = `CREATE TABLE affected_marks (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  read_id ${T},                     -- NULL for a table-level mark
+  table_id ${T} NOT NULL,
+  target ${T},                      -- row / entity ID; NULL for a table-level mark
+  reason ${T} NOT NULL CHECK (reason IN ('revoke', 'correct', 'retroactive', 'plan_changed')),
+  since_op BIGINT NOT NULL,
+  valid_from ${T},                  -- a state table's stretch [valid_from, valid_to); NULL: none
+  valid_to ${T},                    -- NULL: open to the end (or no stretch)
+  lifted_by ${T},                   -- the deletion that set it aside; NULL: in effect
+  actor ${T},                       -- a table-level mark's connection instance
+  read_at ${T},                     -- and the time of the latest read it stands for
+  CHECK ((read_id IS NULL) = (target IS NULL)),
+  CHECK ((read_id IS NULL) = (actor IS NOT NULL AND read_at IS NOT NULL)),
+  CHECK (read_id IS NOT NULL OR lifted_by IS NULL)
+);
+CREATE INDEX affected_marks_read ON affected_marks (read_id);
+CREATE INDEX affected_marks_target ON affected_marks (table_id, target);
+CREATE INDEX affected_marks_actor ON affected_marks (actor, table_id) WHERE actor IS NOT NULL;
+CREATE INDEX affected_marks_lifted ON affected_marks (lifted_by) WHERE lifted_by IS NOT NULL;`;
 
 /** The moment each principal last called `activity` (§8, from format 8): not a read record. */
 export const ACTIVITY_LAST_SEEN_DDL = `CREATE TABLE activity_last_seen (
@@ -663,15 +697,9 @@ CREATE INDEX read_log_rows_target ON read_log_rows (table_id, target);`,
     ddl: ACTIVITY_LAST_SEEN_DDL,
   },
   {
-    name: "possibly_affected",
+    name: "affected_marks",
     class: "local",
-    ddl: `CREATE TABLE possibly_affected (
-  read_id BIGINT NOT NULL,
-  actor ${T} NOT NULL,
-  since_op BIGINT NOT NULL,
-  PRIMARY KEY (read_id)
-);
-CREATE INDEX possibly_affected_actor ON possibly_affected (actor);`,
+    ddl: AFFECTED_MARKS_DDL,
   },
   {
     name: "field_name_usage",

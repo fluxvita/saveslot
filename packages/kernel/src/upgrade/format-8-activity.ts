@@ -34,7 +34,7 @@ const ACTIVITY_TYPES = [
 ] as const;
 
 /** The statements of a DDL text, one each (a step sends one statement a query). */
-const statements = (ddl: string): string[] =>
+export const statements = (ddl: string): string[] =>
   ddl
     .split(/;\n/)
     .map((s) => s.trim().replace(/;$/, ""))
