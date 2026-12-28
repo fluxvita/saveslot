@@ -4,11 +4,12 @@
 // is approved. Its result goes to whoever approves it, never to the session that asked.
 
 import {
+  type AskedOperation,
   type Asker,
-  askedOperation,
   type ConnectionId,
   ContractError,
   canonicalHash,
+  isSharing,
   type KernelCall,
   type Operation,
   PENDING_ID,
@@ -50,9 +51,11 @@ const ended = (e: unknown): unknown =>
  */
 export async function askElsewhere(o: {
   readonly pending: PendingOperations;
-  readonly tenant: ServedTenant;
+  readonly tenant: Pick<ServedTenant, "tenant">;
   readonly operation: PendingKind;
   readonly call: KernelCall;
+  /** Judges it as it would be if run now: what to record, or that it may be run. */
+  readonly judge: () => Promise<AskedOperation>;
   readonly user: UserId;
   readonly asker: Asker;
   readonly key: string | undefined;
@@ -61,7 +64,7 @@ export async function askElsewhere(o: {
   readonly recentLogin?: RecentLogin;
   readonly warn: Warn;
 }): Promise<{ readonly connectionId?: ConnectionId }> {
-  const asked = await askedOperation(o.tenant, o.operation, o.call);
+  const asked = await o.judge();
   if (asked.run) return {};
   if (
     o.operation === "connections.issue" &&
@@ -251,6 +254,9 @@ export async function carryOut<T, P>(
     done: () => Promise<void>,
   ) => Promise<T>,
 ): Promise<T> {
+  // One of these takes the tenants it needs itself, which may not be within a use: the user and the
+  // tenant are found good first, as for the others, and given back.
+  const apart = isSharing(p.kind);
   let lent = false;
   let ended = false;
   const end = async (to: "executed" | "failed") => {
@@ -264,10 +270,15 @@ export async function carryOut<T, P>(
     });
   };
   try {
-    const r = await o.use(async (t, principal) => {
+    const go = (t: ServedTenant, principal: P) => {
       lent = true;
       return run(p, t, principal, () => end("executed"));
-    });
+    };
+    const r = apart
+      ? await go(
+          ...(await o.use(async (t, principal): Promise<[ServedTenant, P]> => [t, principal])),
+        )
+      : await o.use(go);
     await end("executed");
     return r;
   } catch (e) {

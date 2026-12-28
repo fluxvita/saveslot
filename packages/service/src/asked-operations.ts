@@ -11,6 +11,7 @@ import {
   exportOpening,
   policyStateOf,
 } from "@fluxvita/saveslot-kernel";
+import type { AskedSharing } from "./artifacts/sharing-operations.ts";
 import type { ServedTenant } from "./callers.ts";
 import type { KernelCall } from "./calls.ts";
 import type { ConnectionId } from "./control-plane.ts";
@@ -25,7 +26,7 @@ export type AskedOperation =
 /** Refuses what `operation` would refuse; otherwise whether to run it now or what to record. */
 export async function askedOperation(
   tenant: ServedTenant,
-  operation: PendingKind,
+  operation: Exclude<PendingKind, AskedSharing>,
   call: KernelCall,
 ): Promise<AskedOperation> {
   const { ctx, params } = call;

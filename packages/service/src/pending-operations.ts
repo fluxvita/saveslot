@@ -20,6 +20,8 @@ export const PENDING_KINDS = [
   "connections.update",
   "export",
   "policy.set",
+  "artifact.share_invite",
+  "artifact.share_confirm",
 ] as const;
 export type PendingKind = (typeof PENDING_KINDS)[number];
 

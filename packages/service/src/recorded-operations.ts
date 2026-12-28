@@ -2,7 +2,7 @@
 // 08-reverification.md «Pending operations»), by operation: written by `askedOperation`, read by
 // what shows them and by `runOperation` when it is confirmed.
 
-import type { SlotId } from "@fluxvita/saveslot-contract";
+import type { ShareChanges, SlotId } from "@fluxvita/saveslot-contract";
 import type { PolicyState } from "@fluxvita/saveslot-kernel";
 
 /** A slot as recorded: found again by its ID; the name is the one it had, to be shown. */
@@ -42,6 +42,24 @@ export interface RecordedParams {
     readonly after_seq?: number;
     readonly include_pending_deletion: boolean;
   };
+  "artifact.share_invite": RecordedShare;
+  /** Who accepted and the short code are not recorded: read when shown. */
+  "artifact.share_confirm": RecordedShare & {
+    readonly acceptance: string;
+    /** Resuming a paused share: what changed since it was confirmed. */
+    readonly changes?: ShareChanges;
+  } & ({ readonly invitation: string } | { readonly share: string });
+}
+
+/** What sharing an Artifact gives, as it was when it was asked for (12-artifacts/06-sharing §8). */
+export interface RecordedShare {
+  readonly v: 1;
+  readonly artifact: { readonly id: string; readonly title: string };
+  readonly slot: RecordedSlot;
+  /** The columns the other account will see, by query. */
+  readonly columns: Readonly<Record<string, readonly string[]>>;
+  /** The parameters it can switch. */
+  readonly params: readonly string[];
 }
 
 /** A recorded slot range, as the kernel takes it. */

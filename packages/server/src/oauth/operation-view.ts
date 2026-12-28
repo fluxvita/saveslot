@@ -4,11 +4,13 @@
 // cut when long, its direction isolated, so that it reads neither as the page's words nor out of
 // its place.
 
+import type { ShareChanges } from "@fluxvita/saveslot-contract";
 import {
   escapeHtml,
   type PendingOperation,
   type RecordedParams,
   type RecordedRange,
+  type RecordedShare,
   type RecordedSlot,
 } from "@fluxvita/saveslot-service";
 import type { OperationTexts } from "./operation-texts.ts";
@@ -64,11 +66,98 @@ function policyHtml(t: OperationTexts, p: RecordedParams["policy.set"]): string 
   return out.join("");
 }
 
-/** The parameters recorded, as a `dl`; `scope` words a permission. */
+/** The other account of a share being confirmed, read when it is shown. */
+export interface OtherAccount {
+  readonly account?: string;
+  readonly code?: string;
+}
+
+/** Text on several lines, whole: nothing cut, and nothing in it that turns the reading direction. */
+const whole = (raw: string) =>
+  `<pre><bdi>${escapeHtml(raw.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, ""))}</bdi></pre>`;
+
+/** A declaration to compare: a query's SQL as it is written, the rest of it below. */
+function declared(t: OperationTexts, x: Readonly<Record<string, unknown>> | undefined): string {
+  if (x === undefined) return escapeHtml(t.share.absent);
+  const { sql, ...rest } = x;
+  return [
+    ...(typeof sql === "string" ? [whole(sql)] : []),
+    ...(Object.keys(rest).length > 0 ? [whole(JSON.stringify(rest, null, 2))] : []),
+  ].join("");
+}
+
+function changesHtml(t: OperationTexts, c: ShareChanges): string {
+  const s = t.share;
+  const both = (
+    title: string,
+    x: { before?: Record<string, unknown>; after?: Record<string, unknown> },
+  ) =>
+    `<p>${typedName(t, title)}</p><table><tr><th>${escapeHtml(s.before)}</th><th>${escapeHtml(s.after)}</th></tr><tr><td>${declared(t, x.before)}</td><td>${declared(t, x.after)}</td></tr></table>`;
+  const columns = (xs: ShareChanges["columns_added"]) =>
+    list(xs.map((x) => typedName(t, `${x.query}.${x.column}`)));
+  return [
+    `<h2>${escapeHtml(s.changes)}</h2>`,
+    ...(c.queries.length > 0 ? [`<p><strong>${escapeHtml(s.moreRows)}</strong></p>`] : []),
+    ...c.queries.map((q) => both(s.query(q.name), q)),
+    ...c.params.map((q) => both(s.param(q.name), q)),
+    "<dl>",
+    ...(c.columns_added.length > 0 ? [row(s.columnsAdded, columns(c.columns_added))] : []),
+    ...(c.columns_removed.length > 0 ? [row(s.columnsRemoved, columns(c.columns_removed))] : []),
+    ...(c.tables.length > 0
+      ? [
+          row(
+            s.tables,
+            list(
+              c.tables.map(
+                (x) => `${typedName(t, x.name ?? x.table)}: ${escapeHtml(x.changed.join(", "))}`,
+              ),
+            ),
+          ),
+        ]
+      : []),
+    "</dl>",
+    ...(c.timezone === true ? [`<p>${escapeHtml(s.timezone)}</p>`] : []),
+  ].join("");
+}
+
+/** What sharing the Artifact gives, and to whom when that is being confirmed. */
+function shareHtml(t: OperationTexts, x: RecordedShare, to?: OtherAccount): string {
+  const s = t.share;
+  const who =
+    to === undefined
+      ? ""
+      : to.account === undefined
+        ? `<dd><strong>${escapeHtml(s.nobody)}</strong></dd>`
+        : `${row(s.account, typedName(t, to.account))}${
+            to.code === undefined
+              ? ""
+              : `${row(s.code, `<code>${escapeHtml(to.code)}</code>`)}<dd>${escapeHtml(s.codeHint)}</dd>`
+          }`;
+  return `<dl>${who}${row(s.artifact, `${typedName(t, x.artifact.title)} <code>${escapeHtml(x.artifact.id)}</code>`)}${row(
+    t.slot,
+    typedName(t, x.slot.name),
+  )}${row(
+    s.columns,
+    list(
+      Object.entries(x.columns).map(
+        ([q, cs]) => `${typedName(t, q)}: ${cs.map((c) => typedName(t, c)).join(", ")}`,
+      ),
+    ),
+  )}${row(
+    s.params,
+    x.params.length === 0 ? escapeHtml(s.noParams) : list(x.params.map((n) => typedName(t, n))),
+  )}</dl>`;
+}
+
+/**
+ * The parameters recorded, as a `dl`; `scope` words a permission. `other`: who a share being
+ * confirmed is for.
+ */
 export function operationParams(
   t: OperationTexts,
   p: PendingOperation,
   scope: (s: string) => string,
+  other: OtherAccount = {},
 ): string {
   const params = p.params as unknown;
   switch (p.kind) {
@@ -100,6 +189,12 @@ export function operationParams(
       ];
       return said.length === 0 ? "" : list(said.map(escapeHtml));
     }
+    case "artifact.share_invite":
+      return shareHtml(t, params as RecordedParams["artifact.share_invite"]);
+    case "artifact.share_confirm": {
+      const x = params as RecordedParams["artifact.share_confirm"];
+      return `${shareHtml(t, x, other)}${x.changes === undefined ? "" : changesHtml(t, x.changes)}`;
+    }
   }
 }
 
@@ -110,6 +205,19 @@ export const shownOnce = (t: OperationTexts, label: string, value: string, lost:
 /** What it came to, for the page after the `POST`. */
 export function operationResult(t: OperationTexts, p: PendingOperation, result: unknown): string {
   const done = `<p role="status">${escapeHtml(t.done)}</p>`;
+  if (p.kind === "artifact.share_invite") {
+    const { artifact } = p.params as unknown as RecordedParams["artifact.share_invite"];
+    const { link } = result as { readonly link: string };
+    return `${done}<dl>${row(t.share.artifact, typedName(t, artifact.title))}</dl>${shownOnce(t, t.share.link, link, t.share.lostLink)}`;
+  }
+  if (p.kind === "artifact.share_confirm") {
+    // The share as it is now, its account with it.
+    const { artifact } = p.params as unknown as RecordedParams["artifact.share_confirm"];
+    const { account } = result as { readonly account?: string };
+    return `${done}<dl>${row(t.share.artifact, typedName(t, artifact.title))}${
+      account === undefined ? "" : row(t.share.account, typedName(t, account))
+    }</dl>`;
+  }
   if (p.kind !== "connections.issue") return `${done}${operationParams(t, p, String)}`;
   const { token } = result as { readonly token: string };
   const { name } = p.params as unknown as RecordedParams["connections.issue"];

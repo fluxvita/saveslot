@@ -339,7 +339,8 @@ export function connectionOut(
   };
 }
 
-const keysOnly = (p: Obj, keys: readonly string[]) => {
+/** Refuses a parameter that is not among `keys`. */
+export const keysOnly = (p: Obj, keys: readonly string[]) => {
   for (const k of Object.keys(p)) {
     if (!keys.includes(k)) {
       throw new ContractError("invalid_argument", `unknown parameter ${k}`, {

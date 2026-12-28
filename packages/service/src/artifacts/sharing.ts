@@ -3,14 +3,16 @@
 // shares of the tenant, put together. It borrows the tenant itself, more than once: none of it may
 // be called while the tenant is borrowed already.
 
+import { visibleSlots } from "@fluxvita/saveslot-kernel";
 import { withAppStorage } from "../app-storage.ts";
 import { ContractError } from "../contract-error.ts";
 import type { TenantId } from "../control-plane.ts";
 import type { InvitationAccess } from "../invitation-access.ts";
 import { type Invitation, type Invitations, lockAccess, shortCode } from "../invitations.ts";
+import type { RecordedParams, RecordedShare } from "../recorded-operations.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import type { TenantPool } from "../tenant-pool.ts";
-import { seen, specOf } from "./reads.ts";
+import { narrowed, seen, specOf } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
 import { noShare } from "./share-evaluate.ts";
 import { indexedShares, standingOf } from "./share-index.ts";
@@ -27,7 +29,7 @@ export interface ArtifactSharingDeps {
   readonly db: ControlDb;
   readonly pool: Pick<TenantPool, "use">;
   readonly invitations: Pick<Invitations, "send">;
-  readonly access: Pick<InvitationAccess, "list" | "confirm" | "withdraw" | "takeAway">;
+  readonly access: Pick<InvitationAccess, "list" | "check" | "confirm" | "withdraw" | "takeAway">;
   /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
   readonly role: string;
 }
@@ -86,6 +88,70 @@ export class ArtifactSharing {
       const c = ownerCall(this.#d.role, t);
       return specOf((await seen(c, { role: this.#d.role }, artifact)).artifact.spec).spec.title;
     });
+  }
+
+  /** What sharing the Artifact gives now, for the person who confirms it: refused as `invite` is. */
+  gives(tenant: TenantId, artifact: string): Promise<RecordedShare> {
+    return this.#d.pool.use(tenant, async (t) => {
+      const c = ownerCall(this.#d.role, t);
+      const { content } = await shareableNow(c, artifact);
+      const found = await seen(c, { role: this.#d.role }, artifact);
+      const slot = found.slot?.slot ?? found.artifact.slot;
+      const names = await t.store.read((tx) => visibleSlots(tx, narrowed(c.ctx, slot)));
+      return {
+        v: 1,
+        artifact: { id: found.artifact.id, title: specOf(found.artifact.spec).spec.title },
+        slot: { id: slot, name: names[0]?.name ?? slot },
+        columns: content.columns,
+        params: Object.keys(content.params),
+      };
+    });
+  }
+
+  /** What a confirmation is recorded as, once it would not be refused as it stands. */
+  async confirmable(
+    tenant: TenantId,
+    artifact: string,
+    of: ShareOrInvitation,
+    acceptance: string,
+  ): Promise<RecordedParams["artifact.share_confirm"]> {
+    if ("invitation" in of) {
+      if (!(await this.#invited(tenant, artifact, of.invitation))) throw noInvitation();
+      const gives = await this.gives(tenant, artifact);
+      await this.#d.access.check({ tenant, id: of.invitation, acceptance });
+      return { ...gives, ...of, acceptance };
+    }
+    const share = (await this.#shares(tenant, artifact)).find((x) => x.share === of.share);
+    if (share === undefined || share.state === "restored" || share.state === "account_unknown")
+      throw noShare();
+    const gives = await this.gives(tenant, artifact);
+    if (share.acceptance !== acceptance)
+      throw new ContractError("confirmation_mismatch", "what is shared has changed", {
+        reason: "changed",
+      });
+    return {
+      ...gives,
+      ...of,
+      acceptance,
+      ...(share.changes !== undefined ? { changes: share.changes } : {}),
+    };
+  }
+
+  /** Who the other account is, read when a recorded confirmation is shown: neither is recorded. */
+  async otherAccount(
+    tenant: TenantId,
+    artifact: string,
+    of: ShareOrInvitation,
+  ): Promise<{ readonly account?: string; readonly code?: string }> {
+    const { invitations, shares } = await this.list(tenant, artifact);
+    const x: { account?: string; code?: string } | undefined =
+      "invitation" in of
+        ? invitations.find((i) => i.id === of.invitation)
+        : shares.find((s) => s.share === of.share);
+    return {
+      ...(x?.account !== undefined ? { account: x.account } : {}),
+      ...(x?.code !== undefined ? { code: x.code } : {}),
+    };
   }
 
   /** `artifact.shares`: the open invitations of the Artifact, and its shares, the oldest first. */

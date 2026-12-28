@@ -121,6 +121,32 @@ export class InvitationAccess {
 
   // ---- confirming --------------------------------------------------------------------------------
 
+  /**
+   * Refuses what `confirm` would refuse now, for one asked for in a browser and confirmed elsewhere
+   * later (13-web-viewer/08-reverification «3.1 Initiating»). Nothing is locked or written:
+   * `confirm` judges it all again.
+   */
+  async check(o: {
+    readonly tenant: TenantId;
+    readonly id: string;
+    readonly acceptance: string;
+  }): Promise<void> {
+    const i = await this.#read(o.tenant, o.id);
+    if (i === undefined) throw notFound();
+    if (i.state === "withdrawn") throw withdrawn();
+    if (i.state === "used") throw invalid("invitation_used", "the invitation was used");
+    if (i.state === "expired") throw invalid("invitation_expired", "the invitation has expired");
+    const user = i.acceptedBy;
+    if (user === undefined) throw invalid("invitation_not_accepted", "nobody accepted it");
+    if (!(await this.#d.db.read((tx) => accountActive(tx, user, ""))))
+      throw invalid("invitee_unavailable", "the account that accepted it cannot be used");
+    const covers = await this.#d.pool.use(o.tenant, (t) => this.#kind(i.kind).tenant.covers(t, i));
+    if (acceptanceOf(i, user, covers) !== o.acceptance)
+      throw new ContractError("confirmation_mismatch", "what is confirmed has changed", {
+        reason: "changed",
+      });
+  }
+
   /** Confirms who accepted: from here they have the access. Sent again, the same answer. */
   async confirm(o: {
     readonly tenant: TenantId;

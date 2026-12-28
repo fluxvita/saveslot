@@ -23,6 +23,7 @@ export * from "./artifact-settle.ts";
 export { artifactAccess } from "./artifacts/share-access.ts";
 export * from "./artifacts/shared.ts";
 export * from "./artifacts/sharing.ts";
+export * from "./artifacts/sharing-operations.ts";
 export type { WriteExtras } from "./artifacts/writes.ts";
 export * from "./asked-operations.ts";
 export * from "./auth.ts";

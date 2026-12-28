@@ -58,6 +58,7 @@ import {
   handleMcp,
   handleOAuth,
   hashedFiles,
+  INVITE_PATH,
   keepIdleConnections,
   langOf,
   oauthTexts,
@@ -129,6 +130,8 @@ import {
   requestIdOf,
   requestSource,
   residueContext,
+  SharedWithMe,
+  SharingOperations,
   serverCallers,
   serverGeneration,
   serverUserCaller,
@@ -873,6 +876,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // «Inviting and confirming»); an Artifact is the one kind of access there is.
     const kinds: AccessKinds = { artifact: artifactAccess({ db, role: appRole }) };
     let sharing: ArtifactSharing | undefined;
+    let sharingOperations: SharingOperations | undefined;
     const invitations = {
       service: new Invitations(db, kinds),
       kinds: {
@@ -1172,6 +1176,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       activityWaits,
       pending,
       consoleSession: (grant) => oauth.consoleSession(grant),
+      // Made once the pool is; no request is served before.
+      get sharing() {
+        return sharingOperations;
+      },
       recentLogin: (p) => markRecentLogin(db, { ...p, seconds: recentLoginSeconds }),
       pendingPage: (p) =>
         confirmations.issue(
@@ -1557,6 +1565,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           invitations,
           confirmations,
           pending,
+          ...(sharingOperations !== undefined ? { sharing: sharingOperations } : {}),
           returnTo: {
             ...(config.web !== undefined ? { viewer: config.web.origin } : {}),
             ...(config.hostReturnUrl !== undefined ? { console: config.hostReturnUrl } : {}),
@@ -1679,6 +1688,20 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       invitations: invitations.service,
       access: invitationAccess,
       role: appRole,
+    });
+    sharingOperations = new SharingOperations({
+      sharing,
+      shared: new SharedWithMe({
+        db,
+        pool: lending,
+        cursors,
+        role: appRole,
+        warn,
+        monotonic: () => performance.now(),
+      }),
+      // The token in the fragment, which no server is sent (05-surfaces «The page for accepting an
+      // invitation»).
+      link: (token) => `${config.publicUrl}${INVITE_PATH}#${token}`,
     });
     let scanningDeletions = false;
     const scan = () => {

@@ -715,8 +715,12 @@ describe("an Artifact shared by an invitation", () => {
   });
 
   describe("as the account it is shared with sees it", () => {
-    const list = (user = ANN, o: { limit?: unknown; cursor?: unknown } = {}) =>
-      mine.list(user, { ...o, now: NOW });
+    const list = async (user = ANN, o: { limit?: unknown; cursor?: unknown } = {}) =>
+      mine.list(user, {
+        limit: o.limit,
+        position: o.cursor === undefined ? undefined : keys.verify(o.cursor, user, NOW),
+        now: NOW,
+      });
     const see = (share: string, user = ANN) => mine.evaluate(user, { share });
 
     it(

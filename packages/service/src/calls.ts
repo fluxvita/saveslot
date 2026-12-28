@@ -113,6 +113,14 @@ export const OPERATIONS = {
   "artifact.update": { scope: "saveslot.artifact", write: true },
   "artifact.restore": { scope: "saveslot.artifact", write: true },
   "artifact.delete": { scope: "saveslot.artifact", write: true },
+  // Sharing (12-artifacts/06-sharing «9. Endpoints»): the user's own sessions only. They take the
+  // tenants they need themselves: `SharingOperations`, not `runOperation`.
+  "artifact.shares": { scope: "user_session" },
+  "artifact.share_invite": { scope: "user_session" },
+  "artifact.share_confirm": { scope: "user_session" },
+  "artifact.unshare": { scope: "user_session" },
+  "shared.list": { scope: "user_session", paged: true },
+  "shared.evaluate": { scope: "user_session" },
 } as const satisfies Readonly<Record<string, OperationRule>>;
 export type Operation = keyof typeof OPERATIONS;
 
@@ -149,6 +157,10 @@ export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "artifact.restore",
   "artifact.delete",
   "artifact.health",
+  "artifact.shares",
+  "artifact.unshare",
+  "shared.list",
+  "shared.evaluate",
   "catalog",
   "query",
   "history",

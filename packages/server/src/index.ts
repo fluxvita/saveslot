@@ -11,6 +11,7 @@ export { NOT_IN_THIS_VERSION, TOOLS, type Tool, type ToolName } from "./mcp/tool
 export * from "./oauth/consent.ts";
 export { addressRefused, CLIENT_FETCH_TIMEOUT_MS, clientFetcher } from "./oauth/fetch.ts";
 export { artifactInvitationPage } from "./oauth/invite-artifact.ts";
+export { INVITE_PATH } from "./oauth/invite-page.ts";
 export * from "./oauth/known-apps.ts";
 export * from "./oauth/origin.ts";
 export * from "./oauth/routes.ts";

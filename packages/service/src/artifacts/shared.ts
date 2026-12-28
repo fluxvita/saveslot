@@ -107,17 +107,20 @@ export class SharedWithMe {
     }
   }
 
-  /** `shared.list`, the latest first. A share no longer in force is left out, so a page may be short. */
+  /**
+   * `shared.list`, the latest first; `position`: what the cursor given held (`kernelCall`). A share
+   * no longer in force is left out, so a page may be short.
+   */
   async list(
     user: UserId,
-    o: { readonly limit?: unknown; readonly cursor?: unknown; readonly now: string },
+    o: { readonly limit?: unknown; readonly position?: unknown; readonly now: string },
   ): Promise<{ readonly shared: ListedShared[]; readonly cursor?: string }> {
     const limit = o.limit ?? SHARED_PAGE;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > SHARED_PAGE)
       throw invalid("limit");
     let after: string[] = [];
-    if (o.cursor !== undefined) {
-      after = this.#d.cursors.verify(o.cursor, user, o.now).split(" ");
+    if (o.position !== undefined) {
+      after = String(o.position).split(" ");
       if (after.length !== 3 || after[0] !== "shared") throw invalid("cursor");
     }
     const rows = await this.#control(() =>
