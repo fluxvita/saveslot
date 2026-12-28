@@ -174,7 +174,13 @@ const settle = (row: Any, restated?: Any): Promise<number> =>
 async function settledAgain(
   kind: (typeof KINDS)[number],
   value = "quince",
-): Promise<{ op: number; mid: string; word: () => Promise<string | null> }> {
+): Promise<{
+  op: number;
+  mid: string;
+  back: number;
+  word: () => Promise<string | null>;
+  told: () => Promise<Any[]>;
+}> {
   const from = kind === "state" ? { valid_from: "2026-01-04" } : {};
   const first = await w("kept", {
     table: kind,
@@ -199,7 +205,7 @@ async function settledAgain(
   await correct("one", "quince");
   await correct("mid", "medlar");
   const two = await correct("two", "sorrel");
-  await w("three", { table: kind, ...target, ver, revert: { undo: two.seq } });
+  const back = await w("three", { table: kind, ...target, ver, revert: { undo: two.seq } });
 
   const both = await remove("two", "three");
   const mid = await remove("mid");
@@ -207,6 +213,11 @@ async function settledAgain(
   const word = async () =>
     ((await query(s.store, ctx(), { table: kind, ...target } as never)) as Any).rows[0]?.values
       .word ?? null;
+  /** What the timeline says of the word the undo wrote back. */
+  const told = async () => {
+    const t: Any = await history(s.store, ctx(), { table: kind, ...target } as never);
+    return t.entries.filter((e: Any) => e.seq === back.seq).flatMap((e: Any) => e.fields.word);
+  };
   expect(await word()).toBe("quince");
 
   // The event gives the write-back again, as the cancellation gave it.
@@ -225,7 +236,7 @@ async function settledAgain(
     { ...blocks[0], value },
   );
   expect(await word()).toBe(value);
-  return { op, mid, word };
+  return { op, mid, back: back.seq, word, told };
 }
 
 it.each(KINDS)("on a table of kind %s: listed, hidden, given back, and cleared", async (kind) => {
@@ -247,13 +258,7 @@ it.each(KINDS)("on a table of kind %s: listed, hidden, given back, and cleared",
   const last = await remove("one");
   await carryOut(mid);
   await carryOut(last);
-  // But for #1817, a defect that has nothing to do with the event: on an event or timeless table, a
-  // cancellation's own `results/<k>/fields/*` names the write-back as its source and not what that
-  // took its value from, and is left. State tables, whose results have `deps`, are held in full.
-  const left = (await holds()).filter(
-    (x) => kind === "state" || !/^results\/\d+\/fields\//.test(x.path),
-  );
-  expect(left).toEqual([]);
+  expect(await holds()).toEqual([]);
   for (const { table_name } of await sql(
     `SELECT table_name FROM information_schema.tables
      WHERE table_schema = current_schema() AND table_name <> 'log_content'`,
@@ -500,3 +505,110 @@ it.each(KINDS)("on a table of kind %s: constants and blanks need no listing", as
   expect(await values()).toEqual(written);
   await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
 });
+
+// The undo's write-back has "mid" when the deletion of "one" is judged alone, so only the block the
+// event gave it by ties it to "one": listed, that block is followed by another in the deletion.
+it.each(KINDS)(
+  "on a table of kind %s: the timeline has the value the event gave, and a deletion that clears it gives the item again",
+  async (kind) => {
+    // Another value than the cancellation's, which `apply` does not judge, to tell the two apart.
+    const { op, mid, back, word, told } = await settledAgain(kind, "quince again");
+    const same = async (value: string) => {
+      expect(await word()).toBe(value);
+      expect(await told()).toMatchObject([{ result: "applied", after: value }]);
+    };
+    await same("quince again");
+
+    const [{ seq: item }] = await sql(
+      "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+      [back],
+    );
+    const again = await remove("one");
+    const confirmed = await sql(
+      `SELECT c.path, c.body FROM log_content c
+       WHERE c.seq = (SELECT max(confirmed_seq) FROM deletions) AND c.path LIKE 'restated/%'`,
+    );
+    const given = confirmed.map((x) => JSON.parse(x.body)).filter((b) => b.event === Number(item));
+    expect(given).toHaveLength(1);
+    expect(JSON.stringify(given)).not.toContain("quince");
+    const listed = await sql(
+      "SELECT 1 FROM pending_blocks WHERE seq = $1 AND path = 'restated/0'",
+      [op],
+    );
+    expect(listed).not.toEqual([]);
+    expect(await word()).toBeNull();
+    expect(JSON.stringify(await told())).not.toContain("quince");
+    // The cancellation gives it again itself, with the value its replay has.
+    await cancel(again);
+    await same("quince");
+
+    const last = await remove("one");
+    await carryOut(mid);
+    await carryOut(last);
+    expect(await word()).toBeNull();
+    expect(JSON.stringify(await told())).not.toContain("quince");
+  },
+);
+
+// "quince" is changed to "medlar" and undone twice: the second undo's write-back carries the first
+// one's, which has "one" only while the deletion of "mid" is pending. The event copies the second's
+// block then, which names the first and not "one".
+it.each(KINDS.flatMap((kind) => ["cancelled", "still pending"].map((mid) => [kind, mid] as const)))(
+  "on a table of kind %s: a copied value two items away goes with its source, the deletion between %s",
+  async (kind, until) => {
+    const from = kind === "state" ? { valid_from: "2026-01-04" } : {};
+    const first = await w("kept", {
+      table: kind,
+      intent: "insert",
+      ...from,
+      set: { title: "a", ...(kind === "event" ? { on: "2026-01-04" } : {}) },
+    });
+    const { target } = first.ops[0];
+    let ver = first.ops[0].ver;
+    const say = async (text: string, op: Any) => {
+      const r = await w(text, { table: kind, ...target, ver, ...op });
+      ver = r.ops[0].ver;
+      return r;
+    };
+    const correct = (text: string, word: string) =>
+      say(text, { intent: "correct", ...from, set: { word } });
+    await correct("one", "quince");
+    await correct("mid", "medlar");
+    for (const x of ["two", "three"]) {
+      const away = await correct(x, `not ${x}`);
+      await say(`${x} undone`, { revert: { undo: away.seq } });
+    }
+
+    const mid = await remove("mid");
+    const id = target.row ?? target.entity;
+    const given = (
+      await sql(
+        `SELECT DISTINCT c.body FROM base_sources b
+         JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path WHERE b.row_id = $1`,
+        [id],
+      )
+    )
+      .map((x) => JSON.parse(x.body))
+      .filter((b) => b.value === "quince")
+      .sort((a, b) => b.event - a.event);
+    const [{ table_id: table }] = await sql("SELECT table_id FROM row_origins WHERE row_id = $1", [
+      id,
+    ]);
+    const op = await settle(
+      { table, [kind === "state" ? "entity" : "row"]: id, fields: [given[0].field] },
+      given[0],
+    );
+    const holds = async () =>
+      (
+        await sql("SELECT seq, path FROM log_content WHERE body LIKE '%quince%' ORDER BY seq, path")
+      ).map((x) => `${x.seq} ${x.path}`);
+    expect(await holds()).toContain(`${op} restated/0`);
+    if (until === "cancelled") await cancel(mid);
+    const last = await remove("one");
+    if (until !== "cancelled") await carryOut(mid);
+    await carryOut(last);
+    expect(await holds()).toEqual([]);
+    await scratch.reset();
+    expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual([]);
+  },
+);

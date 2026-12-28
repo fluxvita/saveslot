@@ -1,5 +1,6 @@
-// What the deletions' replays said last of a slot's items: the `restated/<k>` blocks of its
-// `deletion.confirmed` and `deletion.cancelled` events (09-event-format «Which items are restated»).
+// What was said last of a slot's items after they were written: the `restated/<k>` blocks of its
+// `deletion.confirmed` and `deletion.cancelled` events (09-event-format «Which items are restated»)
+// and of its `values.resettled` events (§5.14), which give an item's content again.
 // Of the items on whether a row or entity exists (03-deletion «Definition of the result of a
 // deletion»), one that brought the record back may be turned into a revoke, or the reverse. Read by
 // the items in effect (apply/row-items.ts) and by a timeline.
@@ -20,12 +21,12 @@ export interface RestatedBlock {
 
 /**
  * The restatements of the items of events `events` of slot `slot`, in log order, by the deletion
- * confirmations not cancelled and the cancellations before `before` (all, when absent): as stored,
+ * confirmations not cancelled, the cancellations and the `values.resettled` before `before` (all, when absent): as stored,
  * or those a read may show (`readable`).
  *
  * Read by the row's slot, as apply.ts reads a deletion's own restatements: the index
  * `log_events_slot (slot, seq)` does not hold the event type, so the read walks the slot's events
- * before `before` (all of them, when absent) and keeps its deletion confirmations and cancellations,
+ * before `before` (all of them, when absent) and keeps those of these three types,
  * whose `restated/*` blocks it then reads and parses. Its cost grows with the slot's events and its
  * deletions' restatements, not with the other slots'. A deletion restates only items of its own
  * slot's events, so no other is missed.
@@ -41,7 +42,7 @@ async function restatedIn(
   const r = await tx.query<{ seq: unknown; v: unknown; body: string }>(
     `SELECT e.seq, e.header::jsonb ->> 'v' AS v, c.body FROM log_events e
      ${readable ? `JOIN ${READABLE_CONTENT}` : "JOIN log_content"} c ON c.seq = e.seq
-     WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+     WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')
        AND c.path LIKE 'restated/%' AND c.body IS NOT NULL
        AND (c.body::jsonb ->> 'event')::bigint = ANY($2)
        ${before === undefined ? "" : "AND e.seq < $3"}
