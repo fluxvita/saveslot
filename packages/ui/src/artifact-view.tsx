@@ -7,7 +7,11 @@
 import type { ArtifactEvaluation, ParamValue } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
 import { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
-import type { ThemeMode } from "./blocks/chart-theme.ts";
+import {
+  type ArtifactStyle,
+  normalizeArtifactStyle,
+  type ThemeMode,
+} from "./blocks/chart-theme.ts";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import { Freshness, ParamsBar, paramsDeclared } from "./params.tsx";
 
@@ -19,6 +23,7 @@ export function ArtifactView({
   refreshing = false,
   locale: given,
   theme,
+  artifactStyle: givenStyle,
   onParamsChange,
   onRefresh,
   onOpenPendingItem,
@@ -34,6 +39,8 @@ export function ArtifactView({
   readonly refreshing?: boolean;
   readonly locale: ViewerLocale;
   readonly theme: ThemeMode;
+  /** Visual presentation preset (`default` | `montra` | `stub` | `brutalist`). */
+  readonly artifactStyle?: ArtifactStyle | undefined;
   readonly onParamsChange: (params: Record<string, ParamValue>) => void;
   readonly onRefresh: () => void;
   /**
@@ -44,6 +51,7 @@ export function ArtifactView({
 }) {
   // A locale the components do not have (a host's mistake) is English.
   const locale = normalizeLocale(given);
+  const style = normalizeArtifactStyle(givenStyle);
   const s = getStrings(locale);
   const hasParams = useMemo(() => paramsDeclared(spec).length > 0, [spec]);
   const blocks = Array.isArray(spec["blocks"]) ? spec["blocks"] : [];
@@ -57,7 +65,10 @@ export function ArtifactView({
     />
   );
   return (
-    <div className="ss-artifact-view">
+    <div
+      className="ss-artifact-view"
+      {...(style !== "default" ? { "data-artifact-style": style } : {})}
+    >
       {hasParams ? (
         <div className="wv-controls-strip">
           <ParamsBar
@@ -77,6 +88,7 @@ export function ArtifactView({
           rawBlocks={blocks}
           evaluation={evaluation}
           mode={theme}
+          artifactStyle={style}
           locale={locale}
           specVersion={spec["spec_version"]}
           onOpenPendingItem={onOpenPendingItem}

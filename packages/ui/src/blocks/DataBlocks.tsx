@@ -25,7 +25,7 @@ import {
   toLocalDateKey,
   type ViewerLocale,
 } from "../i18n.ts";
-import { paletteColor, type ThemeMode } from "./chart-theme.ts";
+import { type ArtifactStyle, paletteColor, type ThemeMode } from "./chart-theme.ts";
 import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
 import { type QueryRow, rowKey, sortTimelineRows } from "./StateParts.tsx";
 
@@ -952,6 +952,7 @@ export function SpansBlockView({
   evaluationAt,
   timeZone,
   mode,
+  artifactStyle = "default",
   locale,
 }: {
   readonly block: SpansBlock;
@@ -961,6 +962,7 @@ export function SpansBlockView({
   /** The slot's time zone: the day an open span reaches today. */
   readonly timeZone?: string;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
@@ -1022,7 +1024,7 @@ export function SpansBlockView({
     else byLabel.set(k, [r]);
     const stg = String(r[block.stage_column] ?? "");
     if (stg !== "" && !stageColors.has(stg)) {
-      stageColors.set(stg, paletteColor(mode, stageColors.size));
+      stageColors.set(stg, paletteColor(mode, stageColors.size, artifactStyle));
     }
   }
 
@@ -1076,7 +1078,7 @@ export function SpansBlockView({
                   const segPx = (w / 100) * trackWidth;
                   const neededPx = estimateTextWidthPx(stageName, 10.5) + 12;
                   const showInnerLabel = segPx >= neededPx;
-                  const color = stageColors.get(stage) ?? paletteColor(mode, si);
+                  const color = stageColors.get(stage) ?? paletteColor(mode, si, artifactStyle);
                   return (
                     <div
                       key={rowKey(seg)}
@@ -1101,7 +1103,7 @@ export function SpansBlockView({
                 <div className="ss-span-detail-list">
                   {segs.map((seg, si) => {
                     const stage = String(seg[block.stage_column] ?? "");
-                    const color = stageColors.get(stage) ?? paletteColor(mode, si);
+                    const color = stageColors.get(stage) ?? paletteColor(mode, si, artifactStyle);
                     const startDay = dayOf(seg, block.start_column) ?? "";
                     const endDay = dayOf(seg, block.end_column);
                     const sT = parseTs(startDay);

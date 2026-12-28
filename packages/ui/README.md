@@ -2,11 +2,11 @@
 
 The Artifact components of SaveSlot. The web viewer renders Artifacts with them, and so can a deployer's console.
 
-- `ArtifactView`: the parameter bar with the data's time and its refresh, then the blocks; `ArtifactBlocks`, the blocks alone.
+- `ArtifactView`: the parameter bar with the data's time and its refresh, then the blocks; `ArtifactBlocks`, the blocks alone. Both take an optional `artifactStyle` (`"default" | "montra" | "stub" | "brutalist"`, defaults to `"default"`).
 - `onOpenPendingItem`, optional, on both: the ID of a pending item chosen in a block's data marks, for the host to open. Without it, the IDs are plain text.
 - `ParamsBar` and `Freshness`, with `paramsShown` and `currentParams` (the parameters shown and their current values).
 - `LayoutEditor`: the display part of a Spec only; it emits the `artifact.update` to send.
-- `getStrings`, `buildEChartsTheme`, `isParamDecl`.
+- `getStrings`, `buildEChartsTheme`, `ARTIFACT_STYLES`, `isArtifactStyle`, `normalizeArtifactStyle`, `isParamDecl`.
 - The types their properties take, from the contract and the Spec: `ArtifactEvaluation`, `ParamValue`, `ParamDecl`, `ArtifactPatchOp`. A host imports them from the root entry; it need not depend on the packages they come from.
 - Entry points besides the root: `./i18n` (texts and value formatting), `./chart-theme`, `./icons`, `./layout-patch` (the editor's JSON Patch builders), `./version` (`UI_VERSION`, the package's version), and `./styles.css`.
 

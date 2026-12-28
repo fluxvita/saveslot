@@ -22,7 +22,11 @@ import {
   type SourceId,
   type TimelineEntry,
 } from "@fluxvita/saveslot-contract";
-import { buildEChartsTheme, type ThemeMode } from "@fluxvita/saveslot-ui/chart-theme";
+import {
+  type ArtifactStyle,
+  buildEChartsTheme,
+  type ThemeMode,
+} from "@fluxvita/saveslot-ui/chart-theme";
 import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
@@ -107,6 +111,13 @@ describe("Viewer React rendering contracts", () => {
     readonly health: ArtifactHealth;
     readonly locale: ViewerLocale;
     readonly onOpenHealth: () => void;
+  }>;
+  let ArtifactStyleMenu: ComponentType<{
+    readonly style: ArtifactStyle;
+    readonly open: boolean;
+    readonly locale: ViewerLocale;
+    readonly onOpenChange: (open: boolean) => void;
+    readonly onSelect: (style: ArtifactStyle) => void;
   }>;
   let ArtifactBlocks: ComponentType<{
     readonly rawBlocks: readonly unknown[];
@@ -208,6 +219,7 @@ describe("Viewer React rendering contracts", () => {
     };
     const detailMod = (await server.ssrLoadModule("/src/components/ArtifactDetailPage.tsx")) as {
       ArtifactDetailTitleBlock: typeof ArtifactDetailTitleBlock;
+      ArtifactStyleMenu: typeof ArtifactStyleMenu;
     };
     const blocksMod = (await server.ssrLoadModule("@fluxvita/saveslot-ui")) as {
       ArtifactBlocks: typeof ArtifactBlocks;
@@ -245,6 +257,7 @@ describe("Viewer React rendering contracts", () => {
     };
     AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
     ArtifactDetailTitleBlock = detailMod.ArtifactDetailTitleBlock;
+    ArtifactStyleMenu = detailMod.ArtifactStyleMenu;
     ArtifactBlocks = blocksMod.ArtifactBlocks;
     NotFoundView = notFoundMod.NotFoundView;
     TopBar = topBarMod.TopBar;
@@ -322,6 +335,42 @@ describe("Viewer React rendering contracts", () => {
       "https://user@app.example.org/",
     ])
       expect(externalArtifactLink(link, origin)).toBeUndefined();
+  });
+
+  it("renders ArtifactStyleMenu with all 4 styles, radio roles, localized copy, and zero inline styles", () => {
+    const enHtml = renderToStaticMarkup(
+      createElement(ArtifactStyleMenu, {
+        style: "montra",
+        open: true,
+        locale: "en",
+        onOpenChange: () => {},
+        onSelect: () => {},
+      }),
+    );
+    expect(enHtml).toContain('role="menu"');
+    expect(enHtml.match(/role="menuitemradio"/g)).toHaveLength(4);
+    expect(enHtml).toContain("Default");
+    expect(enHtml).toContain("Montra");
+    expect(enHtml).toContain("Keepsake Stub");
+    expect(enHtml).toContain("Neo-Brutalist");
+    expect(enHtml).toContain('aria-checked="true"');
+    expect(enHtml).not.toContain("style=");
+
+    const zhHtml = renderToStaticMarkup(
+      createElement(ArtifactStyleMenu, {
+        style: "stub",
+        open: true,
+        locale: "zh-CN",
+        onOpenChange: () => {},
+        onSelect: () => {},
+      }),
+    );
+    expect(zhHtml).toContain("页面风格");
+    expect(zhHtml).toContain("默认风格");
+    expect(zhHtml).toContain("触感卡片");
+    expect(zhHtml).toContain("典藏票根");
+    expect(zhHtml).toContain("青绿粗野");
+    expect(zhHtml).not.toContain("style=");
   });
 
   it("renders AsciiAmbientCanvas with aria-hidden=true", () => {
@@ -1107,6 +1156,131 @@ describe("WCAG AA small-text contrast tokens (>= 4.5:1)", () => {
       expect(
         contrastRatio(parseHex(echartsDarkText), bg),
         `dark chart text (${echartsDarkText}) on ${surfaceName}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps Montra, Keepsake Stub, and Neo-Brutalist small text tokens >= 4.5:1 in both light and dark modes", () => {
+    const montraLight = parseThemeVars(
+      tokensCss,
+      /\[data-artifact-style="montra"\]\s*\{([\s\S]*?)\}/,
+    );
+    const montraDark = parseThemeVars(
+      tokensCss,
+      /\[data-theme="dark"\]\[data-artifact-style="montra"\],\s*\[data-theme="dark"\] \[data-artifact-style="montra"\]\s*\{([\s\S]*?)\}/,
+    );
+    const stubLight = parseThemeVars(tokensCss, /\[data-artifact-style="stub"\]\s*\{([\s\S]*?)\}/);
+    const stubDark = parseThemeVars(
+      tokensCss,
+      /\[data-theme="dark"\]\[data-artifact-style="stub"\],\s*\[data-theme="dark"\] \[data-artifact-style="stub"\]\s*\{([\s\S]*?)\}/,
+    );
+    const brutalLight = parseThemeVars(
+      tokensCss,
+      /\[data-artifact-style="brutalist"\]\s*\{([\s\S]*?)\}/,
+    );
+    const brutalDark = parseThemeVars(
+      tokensCss,
+      /\[data-theme="dark"\]\[data-artifact-style="brutalist"\],\s*\[data-theme="dark"\] \[data-artifact-style="brutalist"\]\s*\{([\s\S]*?)\}/,
+    );
+
+    const cases: Array<{
+      readonly name: string;
+      readonly style: ArtifactStyle;
+      readonly mode: ThemeMode;
+      readonly vars: Record<string, string>;
+      readonly surfaces: Record<string, [number, number, number]>;
+    }> = [
+      {
+        name: "montra-light",
+        style: "montra",
+        mode: "light",
+        vars: montraLight,
+        surfaces: {
+          card: parseHex(montraLight["--ssui-card"] ?? "#ffffff"),
+          bg: parseHex(montraLight["--ssui-bg"] ?? "#f6f6f7"),
+          row: parseHex(montraLight["--ssui-row"] ?? "#f8f8fa"),
+          well: parseHex(montraLight["--ssui-well"] ?? "#f1f2f5"),
+        },
+      },
+      {
+        name: "montra-dark",
+        style: "montra",
+        mode: "dark",
+        vars: montraDark,
+        surfaces: {
+          bg: parseHex(montraDark["--ssui-bg"] ?? "#0b0c0e"),
+          card: parseHex(montraDark["--ssui-card"] ?? "#131418"),
+          row: parseHex(montraDark["--ssui-row"] ?? "#17191e"),
+          well: parseHex(montraDark["--ssui-well"] ?? "#1c1e24"),
+        },
+      },
+      {
+        name: "stub-light",
+        style: "stub",
+        mode: "light",
+        vars: stubLight,
+        surfaces: {
+          bg: parseHex(stubLight["--ssui-bg"] ?? "#f1ebe0"),
+          card: parseHex(stubLight["--ssui-card"] ?? "#faf6ee"),
+          row: parseHex(stubLight["--ssui-row"] ?? "#f3ede1"),
+          well: parseHex(stubLight["--ssui-well"] ?? "#e7dfd0"),
+        },
+      },
+      {
+        name: "stub-dark",
+        style: "stub",
+        mode: "dark",
+        vars: stubDark,
+        surfaces: {
+          bg: parseHex(stubDark["--ssui-bg"] ?? "#171512"),
+          card: parseHex(stubDark["--ssui-card"] ?? "#211e1a"),
+          row: parseHex(stubDark["--ssui-row"] ?? "#28241f"),
+          well: parseHex(stubDark["--ssui-well"] ?? "#322d27"),
+        },
+      },
+      {
+        name: "brutalist-light",
+        style: "brutalist",
+        mode: "light",
+        vars: brutalLight,
+        surfaces: {
+          bg: parseHex(brutalLight["--ssui-bg"] ?? "#5eead4"),
+          card: parseHex(brutalLight["--ssui-card"] ?? "#f8faf5"),
+          row: parseHex(brutalLight["--ssui-row"] ?? "#ecfdf5"),
+          well: parseHex(brutalLight["--ssui-well"] ?? "#d1fae5"),
+        },
+      },
+      {
+        name: "brutalist-dark",
+        style: "brutalist",
+        mode: "dark",
+        vars: brutalDark,
+        surfaces: {
+          bg: parseHex(brutalDark["--ssui-bg"] ?? "#071a17"),
+          card: parseHex(brutalDark["--ssui-card"] ?? "#0f2421"),
+          row: parseHex(brutalDark["--ssui-row"] ?? "#132c28"),
+          well: parseHex(brutalDark["--ssui-well"] ?? "#1a3a34"),
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      for (const key of textTokenKeys) {
+        const hex = c.vars[key];
+        expect(hex, `missing ${c.name} token ${key}`).toBeDefined();
+        const fg = parseHex(hex ?? "#000000");
+        for (const [surfaceName, bg] of Object.entries(c.surfaces)) {
+          expect(
+            contrastRatio(fg, bg),
+            `${c.name} ${key} (${hex}) on ${surfaceName}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      const chartText = (buildEChartsTheme(c.mode, c.style)["textStyle"] as { color: string })
+        .color;
+      expect(
+        contrastRatio(parseHex(chartText), c.surfaces["card"] ?? [255, 255, 255]),
+        `${c.name} chart text (${chartText}) on card`,
       ).toBeGreaterThanOrEqual(4.5);
     }
   });

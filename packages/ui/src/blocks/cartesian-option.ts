@@ -14,6 +14,7 @@ import {
   type ViewerLocale,
 } from "../i18n.ts";
 import {
+  type ArtifactStyle,
   computeCartesianYAxis,
   escapeRichText,
   highlightColor,
@@ -91,10 +92,26 @@ export function tooFewPoints(block: ChartBlockType, plot: Plotted): readonly num
   return plot.rows.flatMap((r, i) => (columns.some((c) => has(r, c)) ? [i] : []));
 }
 
-export const bandColors = (mode: ThemeMode) =>
-  mode === "dark"
+export const bandColors = (mode: ThemeMode, style: ArtifactStyle = "default") => {
+  if (style === "brutalist") {
+    return mode === "dark"
+      ? { fill: "rgba(52,211,153,0.16)", stroke: "rgba(94,234,212,0.72)" }
+      : { fill: "rgba(5,150,105,0.14)", stroke: "rgba(5,150,105,0.68)" };
+  }
+  if (style === "stub") {
+    return mode === "dark"
+      ? { fill: "rgba(229,131,111,0.14)", stroke: "rgba(229,131,111,0.58)" }
+      : { fill: "rgba(184,66,44,0.10)", stroke: "rgba(184,66,44,0.52)" };
+  }
+  if (style === "montra") {
+    return mode === "dark"
+      ? { fill: "rgba(83,204,152,0.13)", stroke: "rgba(83,204,152,0.56)" }
+      : { fill: "rgba(78,191,142,0.12)", stroke: "rgba(78,191,142,0.54)" };
+  }
+  return mode === "dark"
     ? { fill: "rgba(111,183,157,0.12)", stroke: "rgba(111,183,157,0.52)" }
     : { fill: "rgba(82,139,119,0.10)", stroke: "rgba(82,139,119,0.48)" };
+};
 
 /** About what the labels of the vertical axis take of a chart's width, in pixels. */
 const AXIS_ROOM = 60;
@@ -108,6 +125,7 @@ export function cartesianOption({
   plot,
   colMap,
   mode,
+  artifactStyle = "default",
   locale,
   width,
   narrow,
@@ -118,6 +136,7 @@ export function cartesianOption({
   readonly plot: Plotted;
   readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
   /** Of the chart, in pixels. */
   readonly width: number;
@@ -127,8 +146,8 @@ export function cartesianOption({
   readonly snug?: boolean;
 }): Record<string, unknown> {
   const { rows, time } = plot;
-  const surfaceBg = surfaceBgColor(mode);
-  const hlColor = highlightColor(mode);
+  const surfaceBg = surfaceBgColor(mode, artifactStyle);
+  const hlColor = highlightColor(mode, artifactStyle);
   const kind = block.kind;
   const ySpecs = block.y.map(normalizeYSpec);
   const primaryCol = ySpecs[0]?.column ?? "";
@@ -138,7 +157,7 @@ export function cartesianOption({
   const highlightCol = block.highlight_column;
   const sep = locale === "en" ? ": " : "：";
 
-  const { fill: bandFill, stroke: bandStroke } = bandColors(mode);
+  const { fill: bandFill, stroke: bandStroke } = bandColors(mode, artifactStyle);
   const resolvedBand = resolveBand(block.band, rows);
   const constantMarkArea =
     resolvedBand.kind === "constant"
@@ -231,7 +250,7 @@ export function cartesianOption({
     const xAxisNumFmt = makeValueAxisFormatter(maxX, xMeta, locale);
 
     const scatterSeries: Record<string, unknown>[] = ySpecs.map((ys, idx) => {
-      const color = paletteColor(mode, idx);
+      const color = paletteColor(mode, idx, artifactStyle);
       const points: Record<string, unknown>[] = [];
       for (const [i, r] of rows.entries()) {
         const rawX = r[block.x] ?? null;
@@ -388,8 +407,21 @@ export function cartesianOption({
     const forceAllCats = time === undefined && xLabels.length > 0 && xLabels.length <= 7;
     const showDots = isLineOrArea && rows.length <= 60;
 
+    const barRadius =
+      artifactStyle === "brutalist"
+        ? [0, 0, 0, 0]
+        : artifactStyle === "stub"
+          ? [2, 2, 0, 0]
+          : artifactStyle === "montra"
+            ? kind === "stacked_bar"
+              ? [2, 2, 0, 0]
+              : [6, 6, 0, 0]
+            : kind === "stacked_bar"
+              ? [2, 2, 0, 0]
+              : [4, 4, 0, 0];
+
     const dataSeries: Record<string, unknown>[] = ySpecs.map((ys, idx) => {
-      const seriesColor = paletteColor(mode, idx);
+      const seriesColor = paletteColor(mode, idx, artifactStyle);
       return {
         name: ys.label,
         type: isLineOrArea ? "line" : "bar",
@@ -397,12 +429,12 @@ export function cartesianOption({
         connectNulls: false,
         ...(isLineOrArea
           ? {
-              smooth: 0.18,
-              symbol: "circle",
+              smooth: artifactStyle === "brutalist" ? 0 : 0.18,
+              symbol: artifactStyle === "brutalist" ? "rect" : "circle",
               showSymbol: showDots,
               showAllSymbol: showDots,
-              symbolSize: 5,
-              lineStyle: { width: 2, color: seriesColor },
+              symbolSize: artifactStyle === "brutalist" ? 6 : 5,
+              lineStyle: { width: artifactStyle === "brutalist" ? 2.5 : 2, color: seriesColor },
             }
           : {
               barMaxWidth: 28,
@@ -413,8 +445,11 @@ export function cartesianOption({
         ...(kind === "area" ? { areaStyle: { color: makeAreaGradient(seriesColor, mode) } } : {}),
         itemStyle: !isLineOrArea
           ? {
-              borderRadius: kind === "stacked_bar" ? [2, 2, 0, 0] : [4, 4, 0, 0],
+              borderRadius: barRadius,
               color: seriesColor,
+              ...(artifactStyle === "brutalist"
+                ? { borderColor: mode === "dark" ? "#5eead4" : "#111111", borderWidth: 1.5 }
+                : {}),
             }
           : {
               color: surfaceBg,

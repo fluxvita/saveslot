@@ -20,7 +20,7 @@ import {
   plotted,
   tooFewPoints,
 } from "./cartesian-option.ts";
-import { highlightColor, toFiniteNumber } from "./chart-theme.ts";
+import { type ArtifactStyle, highlightColor, toFiniteNumber } from "./chart-theme.ts";
 import {
   buildEChartsTheme,
   echarts,
@@ -29,10 +29,15 @@ import {
   otherColor,
   paletteColor,
   resolveBand,
+  surfaceBgColor,
   type ThemeMode,
 } from "./echarts-setup.ts";
 import type { QueryRow } from "./outcome.ts";
 import { NARROWEST_BAR, type TimedRows } from "./time-axis.ts";
+
+function echartsThemeName(mode: ThemeMode, style: ArtifactStyle): string {
+  return style === "default" ? `ss-editorial-${mode}` : `ss-editorial-${style}-${mode}`;
+}
 
 function DonutBlockView({
   block,
@@ -40,6 +45,7 @@ function DonutBlockView({
   colMap,
   truncated,
   mode,
+  artifactStyle = "default",
   locale,
 }: {
   readonly block: ChartBlockType;
@@ -47,6 +53,7 @@ function DonutBlockView({
   readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly truncated: boolean;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
@@ -73,25 +80,25 @@ function DonutBlockView({
     const top = valid.slice(0, 6).map((x, idx) => ({
       ...x,
       key: `${x.name}:${idx}`,
-      color: paletteColor(mode, idx),
+      color: paletteColor(mode, idx, artifactStyle),
     }));
     if (valid.length > 6) {
       top.push({
         key: "__other__",
         name: s.otherN(valid.length - 6),
         value: valid.slice(6).reduce((sum, x) => sum + x.value, 0),
-        color: otherColor(mode),
+        color: otherColor(mode, artifactStyle),
       });
     }
     return { items: top, total: top.reduce((sum, x) => sum + x.value, 0) };
-  }, [rows, block.x, xMeta, ySpec.column, mode, s, locale]);
+  }, [rows, block.x, xMeta, ySpec.column, mode, artifactStyle, s, locale]);
 
   useLayoutEffect(() => {
     if (truncated || items.length === 0) return;
     const el = ref.current;
     if (el === null) return;
-    const themeName = `ss-editorial-${mode}`;
-    echarts.registerTheme(themeName, buildEChartsTheme(mode));
+    const themeName = echartsThemeName(mode, artifactStyle);
+    echarts.registerTheme(themeName, buildEChartsTheme(mode, artifactStyle));
     const chart = initChart(el, themeName);
     chartRef.current = chart;
     const ro = new ResizeObserver(() => chart.resize());
@@ -101,12 +108,15 @@ function DonutBlockView({
       if (chartRef.current === chart) chartRef.current = null;
       chart.dispose();
     };
-  }, [mode, truncated, items.length]);
+  }, [mode, artifactStyle, truncated, items.length]);
 
   useLayoutEffect(() => {
     if (truncated || items.length === 0) return;
     const chart = chartRef.current;
     if (chart === null) return;
+    const isBrutalist = artifactStyle === "brutalist";
+    const isMontra = artifactStyle === "montra";
+    const isStub = artifactStyle === "stub";
     chart.setOption(
       {
         animation: false,
@@ -125,8 +135,14 @@ function DonutBlockView({
             type: "pie",
             radius: ["68%", "86%"],
             center: ["50%", "50%"],
-            padAngle: 2,
-            itemStyle: { borderRadius: 4 },
+            padAngle: isBrutalist ? 0 : 2,
+            itemStyle: isBrutalist
+              ? {
+                  borderRadius: 0,
+                  borderColor: surfaceBgColor(mode, artifactStyle),
+                  borderWidth: 2,
+                }
+              : { borderRadius: isMontra ? 5 : isStub ? 2 : 4 },
             label: { show: false },
             emphasis: { scale: true, scaleSize: 3 },
             data: items.map((x) => ({
@@ -139,7 +155,7 @@ function DonutBlockView({
       },
       true,
     );
-  }, [items, valMeta, locale, sep, truncated]);
+  }, [items, valMeta, locale, sep, truncated, mode, artifactStyle]);
 
   if (truncated) {
     return <div className="ss-empty-compact">{s.donutTruncated}</div>;
@@ -193,12 +209,14 @@ function CartesianChartBox({
   rows,
   colMap,
   mode,
+  artifactStyle = "default",
   locale,
 }: {
   readonly block: ChartBlockType;
   readonly rows: readonly QueryRow[];
   readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -237,8 +255,8 @@ function CartesianChartBox({
   useLayoutEffect(() => {
     const el = ref.current;
     if (el === null) return;
-    const themeName = `ss-editorial-${mode}`;
-    echarts.registerTheme(themeName, buildEChartsTheme(mode));
+    const themeName = echartsThemeName(mode, artifactStyle);
+    echarts.registerTheme(themeName, buildEChartsTheme(mode, artifactStyle));
     const chart = initChart(el, themeName);
     chartRef.current = chart;
     lastSizeRef.current = { w: Math.round(el.clientWidth), h: Math.round(el.clientHeight) };
@@ -246,7 +264,7 @@ function CartesianChartBox({
       if (chartRef.current === chart) chartRef.current = null;
       chart.dispose();
     };
-  }, [mode]);
+  }, [mode, artifactStyle]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: timedWidth is not read: at another width the ticks are chosen and the bars judged anew.
   useLayoutEffect(() => {
@@ -261,6 +279,7 @@ function CartesianChartBox({
           plot,
           colMap,
           mode,
+          artifactStyle,
           locale,
           width: el.clientWidth,
           narrow,
@@ -289,12 +308,12 @@ function CartesianChartBox({
     // Near the limit there is no room to leave between the bars of a date.
     else if (beside > 1 && room < 2 * NARROWEST_BAR * beside) draw(false, true);
     setEven(tight && !time.regular ? "tight" : undefined);
-  }, [block, plot, colMap, isNarrow, mode, locale, timedWidth]);
+  }, [block, plot, colMap, isNarrow, mode, artifactStyle, locale, timedWidth]);
 
   const s = getStrings(locale);
   const resolved = resolveBand(block.band, plot.rows);
   const bandName = resolved.kind === "none" ? "" : resolved.label.trim();
-  const band = bandColors(mode);
+  const band = bandColors(mode, artifactStyle);
   const minHeight = isNarrow && block.y.length > 1 ? 255 : 228;
   const notes = [
     ...(plot.time !== undefined && plot.time.undated > 0
@@ -332,6 +351,7 @@ function FewPoints({
   points,
   colMap,
   mode,
+  artifactStyle = "default",
   locale,
 }: {
   readonly block: ChartBlockType;
@@ -339,13 +359,14 @@ function FewPoints({
   readonly points: readonly number[];
   readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
   const series = block.y.map(normalizeYSpec);
   const unitOf = colMap.get(series[0]?.column ?? "");
   const band = resolveBand(block.band, plot.rows);
-  const colors = bandColors(mode);
+  const colors = bandColors(mode, artifactStyle);
   const bandText = (i: number): string | undefined => {
     if (band.kind === "none") return undefined;
     const from = band.kind === "constant" ? band.from : band.fromValues[i];
@@ -388,7 +409,9 @@ function FewPoints({
                       className="ss-few-key"
                       style={{
                         background:
-                          marked && k === 0 ? highlightColor(mode) : paletteColor(mode, k),
+                          marked && k === 0
+                            ? highlightColor(mode, artifactStyle)
+                            : paletteColor(mode, k, artifactStyle),
                       }}
                     />
                     <span className="ss-few-name">{y.label}</span>
@@ -420,6 +443,7 @@ export default function EChartsBlockView({
   colMap,
   truncated,
   mode,
+  artifactStyle = "default",
   locale,
 }: {
   readonly block: ChartBlockType;
@@ -427,6 +451,7 @@ export default function EChartsBlockView({
   readonly colMap: ReadonlyMap<string, ShownColumn>;
   readonly truncated: boolean;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
 }) {
   if (block.kind === "donut") {
@@ -437,6 +462,7 @@ export default function EChartsBlockView({
         colMap={colMap}
         truncated={truncated}
         mode={mode}
+        artifactStyle={artifactStyle}
         locale={locale}
       />
     );
@@ -456,10 +482,18 @@ export default function EChartsBlockView({
         points={few}
         colMap={colMap}
         mode={mode}
+        artifactStyle={artifactStyle}
         locale={locale}
       />
     );
   return (
-    <CartesianChartBox block={block} rows={rows} colMap={colMap} mode={mode} locale={locale} />
+    <CartesianChartBox
+      block={block}
+      rows={rows}
+      colMap={colMap}
+      mode={mode}
+      artifactStyle={artifactStyle}
+      locale={locale}
+    />
   );
 }
