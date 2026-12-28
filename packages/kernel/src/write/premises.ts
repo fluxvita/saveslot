@@ -35,7 +35,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { type PremiseScope, premiseDelta, stateAt, type TargetState } from "../delta/index.ts";
 import type { ItemRef, Judgement, Limit, RowState } from "../judge/index.ts";
-import { valueToken } from "../judge/state.ts";
+import { refOf, valueToken } from "../judge/state.ts";
 import { decodeColumns, type NormalizedField, type NormalizedPremise } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.ts";
@@ -764,17 +764,21 @@ const byItem = (a: ItemRef, b: ItemRef) =>
  * their ends (`sourceItemsOf`), and the corroborations still standing, on some stretch at both.
  * `seenAt` is what the op saw as judging takes it (`seenOf`): with its `ver` current, a
  * corroboration made since that version is seen. The op's own items are never among them (none is
- * in effect at the version it saw): they are covered by the event they are in.
+ * in effect at the version it saw): they are covered by the event they are in. Nor is a constant a
+ * schema switch filled in: it is no contribution and has no item in the log (09 §3.5).
  */
-
 export function coveredItems(state: RowState, seenAt: Limit, after: Limit): ItemRef[] {
+  const constants = new Set(
+    state.items.filter((x) => x.schemaConst !== undefined).map((x) => itemKey(refOf(x))),
+  );
   const givers = (at: Limit) => {
     const out = new Map<string, ItemRef>();
     for (const f of state.table.fields) {
       for (const s of state.pieces()) {
         const st = state.fieldState(f, s, at);
         if (st.kind === "value")
-          for (const src of sourceItemsOf(state, st.by)) out.set(itemKey(src), src);
+          for (const src of sourceItemsOf(state, st.by))
+            if (!constants.has(itemKey(src))) out.set(itemKey(src), src);
       }
       // Corroborations still standing: the value they say is the value there.
       for (const x of state.items) {
