@@ -27,7 +27,6 @@
 // - `external_key`: the table has an external key (keys with deletion);
 // - `premise`: a premise declaration names an affected row, as its target or its dependent row
 //   (premises with deletion: the forecast and `premise.changed`);
-// - `schema_const`: an affected row holds a schema constant's backfill (not applied with deletion);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
 // - `referenced_revoke_awaiting`: an affected row refers to a row whose revoke awaits for its
@@ -64,6 +63,7 @@ import { PREMISE_TIME } from "../apply/deletion-version.ts";
 import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
+import { fillsLeft } from "../judge/across.ts";
 import { edgeSources, endOrigins, endsOf, overwrittenEnds } from "../judge/ends.ts";
 import { JudgeError } from "../judge/errors.ts";
 import { noItems } from "../judge/fates.ts";
@@ -107,7 +107,7 @@ import {
   restatementBlocks,
   type StoredEvent,
 } from "../write/record.ts";
-import { crossingsOf } from "../write/switched.ts";
+import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
@@ -118,7 +118,6 @@ export type RefusedKind =
   | "referenced_revoke_awaiting"
   | "external_key"
   | "premise"
-  | "schema_const"
   | "item_numbered_anew"
   | "pending_items_touched"
   | "items_restored"
@@ -571,14 +570,6 @@ export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string |
   const t =
     r.rows[0] === undefined ? undefined : (JSON.parse(r.rows[0].body) as Record<string, unknown>);
   return (t?.["row"] ?? t?.["entity"]) as string | undefined;
-}
-
-async function holdsSchemaConst(tx: ReadTx, id: string): Promise<boolean> {
-  const r = await tx.query<{ n: unknown }>(
-    "SELECT 1 AS n FROM base_sources WHERE row_id = $1 AND source_kind = 'schema_const' LIMIT 1",
-    [id],
-  );
-  return r.rows.length > 0;
 }
 
 /**
@@ -1087,7 +1078,7 @@ async function writeBacksResting(
 
 /**
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
- * `external_key`, `premise`, `schema_const`. A cancellation refuses the same.
+ * `external_key`, `premise`. A cancellation refuses the same.
  */
 export async function refuseRowShapes(
   tx: ReadTx,
@@ -1104,9 +1095,6 @@ export async function refuseRowShapes(
       row: id,
       ...(await premises?.()),
     });
-  }
-  if (await holdsSchemaConst(tx, id)) {
-    throw refuse("schema_const", "on a row holding a schema constant", { row: id });
   }
 }
 
@@ -1216,9 +1204,9 @@ export async function planDeletionOf(
     // (`revoke_conflict_cleared`, `revoke_noop_now_effective`).
     const shape = replayShape(table, slotShapes);
     const isState = shape.kind === "state";
-    const ctx: RowContext = {
+    const read: RowContext = {
       ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),
-      crossings: crossingsOf(slotShapes, table.id, shape.referable),
+      deleting: deleted,
       table: table.id,
       target: isState ? { entity: id as never } : { row: id as never },
       shape,
@@ -1228,6 +1216,17 @@ export async function planDeletionOf(
     // The row from every contribution, those earlier pending deletions list included: the replay
     // works out this deletion's positions as the confirmation will (each lists its own in full).
     const events = await rowEvents(tx, table.id, id, { includePendingDeletionBlocks: true });
+    const crossings = await withFills(
+      tx,
+      read,
+      crossingsOf(slotShapes, table.id, shape.referable),
+      slotShapes,
+      slot,
+      id,
+      events,
+      prior,
+    );
+    const ctx: RowContext = { ...read, crossings };
     // Earlier deletions on the row: the other pending ones and the blocks they and the
     // cancellations gave (./deletion-row.ts); what this version does not read, refused.
     const inputs = rowInputs(ctx, events, prior);
@@ -1481,6 +1480,13 @@ export async function planDeletionOf(
       resting.add(x);
     // An end followed through a write-back an earlier version wrote needs what that one left out.
     const completed = withWriteBackSources(shape, records);
+    // A switch's constant this deletion alone clears, its other pending ones apart: its block.
+    for (const r of inputs.records) {
+      if (r.kind !== "schema_switch") continue;
+      const left = new Set(fillsLeft(r.items, deleted));
+      for (const f of r.items)
+        if (f.path !== undefined && !left.has(f)) removalEnds.push({ seq: r.event, path: f.path });
+    }
     removalEnds.push(
       ...(await removalEntriesResting(
         tx,

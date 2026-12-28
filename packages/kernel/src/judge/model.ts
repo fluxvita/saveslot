@@ -509,9 +509,9 @@ export type OpRecord =
  */
 export interface SwitchRecord extends RecordBase {
   readonly kind: "schema_switch";
-  readonly items: readonly RecordedItem[];
+  readonly items: readonly FillItem[];
   /** A switch that rebuilt the table, for a deletion's replay: what comes before it is in `from`. */
-  readonly across?: Crossing;
+  readonly across?: RowCrossing;
   /** The candidates and the awaiting writes it superseded on the row (09 §6.6 `schema_switched`). */
   readonly decided?: readonly DecidedItem[];
   readonly closedAwaiting?: readonly DecidedItem[];
@@ -558,6 +558,24 @@ export interface ItemUnits {
 export interface RowCrossing extends Crossing {
   readonly op: OpNumber;
   readonly event: Seq;
+  /** Its constants on the row as its blocks record them, their content in `to`. */
+  readonly fills?: readonly FillItem[];
+  /**
+   * What the deletions confirmed before the switch and still pending take away, unless a later one
+   * takes it too: these list no block of the switch, so they clear no constant of it.
+   */
+  readonly spared?: ReadonlySet<string>;
+}
+
+/**
+ * A switch's constant on a row, as a deletion's replay has it: `deps` are all its sources
+ * (03-deletion «Other», the row for the constant `backfill`), empty on an event or timeless table.
+ */
+export interface FillItem extends RecordedItem {
+  /** The switch's block recording it (state tables). */
+  readonly path?: string;
+  /** At one of its ends no source states the instant itself: every deletion of the row clears it. */
+  readonly unstated?: true;
 }
 
 // ---------------------------------------------------------------------------------------------

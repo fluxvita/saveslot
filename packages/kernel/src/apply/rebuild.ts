@@ -292,7 +292,10 @@ export async function planRebuildRow(
   // a converted cell is closed only where they meet it, and what is left of it, less them, is
   // covered exactly by its reopened remainders (same field and source, same value; of an empty
   // cell, empty ones, which `withoutEmpty` below then leaves unopened). Anything else,
-  // a constant spread wider than recorded included, is a defect.
+  // a constant spread wider than recorded included, is a defect. One thing more a cell may do, in a
+  // replay where a write of the row is already cleared: show on a stretch a constant was recorded
+  // for. The entity had a value there when it was filled and has none here before the switch; the
+  // constant gives it one (09 §5.5), and what other fields hold there shows with it.
   const recorded = (field: string): IntervalSet =>
     state
       ? unionOf(
@@ -305,6 +308,9 @@ export async function planRebuildRow(
         : [];
   const cellSet = (from: string | null, to: string | null): IntervalSet =>
     state ? interval(from as never, to as never) : [WHOLE];
+  const filled = state
+    ? unionOf(...[...new Set(consts.map((x) => x.target))].map((f) => recorded(f)))
+    : [];
   const sameSrc = (
     a: { event: number; target: string; k: number } | null,
     b: { event: number; target: string; k: number } | null,
@@ -322,22 +328,19 @@ export async function planRebuildRow(
         throw inconsistent(`a constant of ${cell.field} settles where the switch records none`);
     } else if (!emptyOf(cell)) {
       // What is left of a converted cell the constant cut: inside one, with its source and value.
-      const inside = openCells.some(
-        (c) =>
-          c.field === cell.field &&
-          sameSrc(c.src, cell.by) &&
-          c.no_value === (cell.noValue === true) &&
-          sameSet(
-            meet(
-              cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null),
-              cellSet(c.valid_from, c.valid_to),
-            ),
-            cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null),
-          ) &&
-          canonicalize(openValues.get(cellKey(c)) as JsonValue) ===
-            canonicalize(cell.value as JsonValue),
-      );
-      if (!inside) throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
+      const at = cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null);
+      const converted = openCells
+        .filter(
+          (c) =>
+            c.field === cell.field &&
+            sameSrc(c.src, cell.by) &&
+            c.no_value === (cell.noValue === true) &&
+            canonicalize(openValues.get(cellKey(c)) as JsonValue) ===
+              canonicalize(cell.value as JsonValue),
+        )
+        .map((c) => cellSet(c.valid_from, c.valid_to));
+      if (minus(minus(at, unionOf(...converted)), filled).length > 0)
+        throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
     }
   }
   // On a state table every stretch the switch records settles as the constant's (09 §5.5: as
@@ -376,7 +379,8 @@ export async function planRebuildRow(
           )
           .map((y) => cellSet(y.valid?.from ?? null, y.valid?.to ?? null)),
       );
-      if (sameSet(left, whole) || !sameSet(meet(remainders, whole), left))
+      const wider = minus(remainders, whole).length > 0;
+      if ((sameSet(left, whole) && !wider) || !sameSet(meet(remainders, whole), left))
         throw inconsistent(`converted cell of ${x.field} does not settle again`);
     }
 

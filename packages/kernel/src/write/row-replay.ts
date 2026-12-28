@@ -19,7 +19,7 @@
 // given too.
 
 import { referableSince } from "../apply/cut-off.ts";
-import { slotVersions } from "../apply/shapes.ts";
+import { type SlotVersion, slotVersions } from "../apply/shapes.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { OpRecord, RowCrossing } from "../judge/index.ts";
 import { type ReplayOthers, replaySteps } from "../judge/replay-deletion.ts";
@@ -30,7 +30,7 @@ import { othersOf, type PriorLog, priorDeletions, rowInputs } from "./deletion-r
 import { WriteError } from "./errors.ts";
 import { everConfirmsOthers, rowEvents } from "./reads.ts";
 import type { RowContext, StoredEvent } from "./record.ts";
-import { crossingsOf } from "./switched.ts";
+import { crossingsOf, withFills } from "./switched.ts";
 
 /** The row's records as the pending deletions' replay judged them. */
 export interface RowRecords {
@@ -46,7 +46,11 @@ interface TxCache {
   prior: Map<string, PriorLog>;
   shapes: Map<
     string,
-    { readonly referable: number | false; readonly crossings: readonly RowCrossing[] }
+    {
+      readonly referable: number | false;
+      readonly crossings: readonly RowCrossing[];
+      readonly versions: readonly SlotVersion[];
+    }
   >;
   others: Map<string, boolean>;
 }
@@ -139,10 +143,20 @@ export async function rowRecords(
     if (shapes === undefined) {
       const versions = await slotVersions(tx, slot);
       const referable = referableSince(versions, ctx.table);
-      shapes = { referable, crossings: crossingsOf(versions, ctx.table, referable) };
+      shapes = { referable, versions, crossings: crossingsOf(versions, ctx.table, referable) };
       cache.shapes.set(`${slot}\u0000${ctx.table}`, shapes);
     }
-    const { referable, crossings } = shapes;
+    const { referable } = shapes;
+    const crossings = await withFills(
+      tx,
+      ctx,
+      shapes.crossings,
+      shapes.versions,
+      slot,
+      id,
+      events,
+      prior,
+    );
     const inputs = rowInputs({ ...ctx, crossings }, events, prior);
     if ("kind" in inputs) return plain();
     const deletionOps = new Set(prior.events.map((e) => e.header.seq as number));

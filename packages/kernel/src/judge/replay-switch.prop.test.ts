@@ -1,8 +1,9 @@
 // A deletion's replay through a schema switch (03-data-model/03-deletion.md «Replay rules», "Across a
 // schema switch") against the reference evaluator, which has the switch in its log: random logs
 // judged op by op, a switch somewhere among them that rounds the values to whole numbers (so that
-// some that differed are equal after it), or removes a field besides, then source data deleted on
-// either side of it, and one of the deletions cancelled. Fictional data.
+// some that differed are equal after it), and removes a field besides, or gives one a constant where
+// it has no value, then source data deleted on either side of it, and one of the deletions
+// cancelled. Fictional data.
 
 import type { FieldId, FieldValue, Seq } from "@fluxvita/saveslot-contract-core";
 import {
@@ -96,12 +97,18 @@ describe("a deletion replayed through a switch gives what the reference gives", 
     ["event", EVENT],
     ["state", STATE],
   ] as const satisfies readonly (readonly [string, TableSchema])[])
-    for (const how of ["every field kept", "a field removed", "a field of a group removed"])
-      it(`${kind} table, ${how}`, () => {
-        const removes = how !== "every field kept";
+    for (const change of [
+      "every field kept",
+      "a field removed",
+      "a field of a group removed",
+      "a field filled",
+    ] as const)
+      it(`${kind} table, ${change}`, () => {
+        const removes = change === "a field removed" || change === "a field of a group removed";
+        const fills = change === "a field filled";
         // The switch takes the group away with its other field.
         const was: TableSchema =
-          how === "a field of a group removed"
+          change === "a field of a group removed"
             ? { ...schema, groups: [["f2", "f3"] as FieldId[]] }
             : schema;
         // A hit: written on both sides of the switch, and the deletion takes something from before it.
@@ -129,7 +136,22 @@ describe("a deletion replayed through a switch gives what the reference gives", 
                 : from;
               const candidates = new Map<string, readonly FieldId[]>();
               const awaiting = new Map<Seq, readonly FieldId[]>();
-              const crossing: RowCrossing = {
+              let s: SwitchOp = {
+                kind: "switch",
+                op: at,
+                event: at,
+                schema,
+                conversions: {
+                  f2: ROUND,
+                  ...(removes ? { f3: { kind: "drop" } } : {}),
+                } as NonNullable<SwitchOp["conversions"]>,
+                closes: removes ? ["f3" as FieldId] : [],
+                ...(fills
+                  ? { constraints: { f3: { required: true } }, backfill: { f3: "constant" } }
+                  : {}),
+              };
+              const isState = kind === "state";
+              let crossing: RowCrossing = {
                 units: { candidates, awaiting },
                 op: at,
                 event: at,
@@ -142,31 +164,43 @@ describe("a deletion replayed through a switch gives what the reference gives", 
               let state = emptyState(from);
               let records: OpRecord[] = [];
               let crossed = false;
-              let superseded: readonly { event: Seq; target: Target }[] = [];
               const kept: Op[] = [];
               for (const o of all) {
                 if (o.op > at && !crossed) {
                   crossed = true;
                   const open = new RowState(from, records).openOn(crossing.closes, crossing.units);
-                  superseded = [...open.decided, ...open.closedAwaiting].filter(
+                  const superseded = [...open.decided, ...open.closedAwaiting].filter(
                     (x) => overwritten[x.event % 4] !== true,
                   );
                   const its = (xs: typeof open.decided) =>
                     xs.filter((x) => superseded.some((y) => y.event === x.event));
-                  records = acrossSwitches(
-                    [
-                      {
-                        ...crossing,
-                        superseded: {
-                          candidates: new Set(
-                            its(open.decided).map((x) => contributionKey(x.event, x.target)),
-                          ),
-                          awaiting: new Set(its(open.closedAwaiting).map((x) => x.event)),
-                        },
-                      },
-                    ],
-                    records,
-                  );
+                  s = { ...s, superseded };
+                  crossing = {
+                    ...crossing,
+                    superseded: {
+                      candidates: new Set(
+                        its(open.decided).map((x) => contributionKey(x.event, x.target)),
+                      ),
+                      awaiting: new Set(its(open.closedAwaiting).map((x) => x.event)),
+                    },
+                  };
+                  // Where it fills as the reference has it; from whom, each works out for itself.
+                  if (fills)
+                    crossing = {
+                      ...crossing,
+                      fills: evaluateLog(schema, [...kept, s])
+                        .final.items.filter((x) => x.event === at)
+                        .map((x) => ({
+                          target: x.target as Target,
+                          k: x.k,
+                          status: "applied",
+                          valid: x.valid,
+                          content: { kind: "value", value: "constant" },
+                          deps: [],
+                          schemaConst: { sv: 2, field: "f3" as FieldId },
+                        })),
+                    };
+                  records = acrossSwitches([crossing], records);
                   state = new RowState(to, records);
                 }
                 let now = o;
@@ -212,18 +246,6 @@ describe("a deletion replayed through a switch gives what the reference gives", 
               fc.pre(cited.length > 0);
               const a = cited[pickA % cited.length] as string;
               const b = cited[pickB % cited.length] as string;
-              const s: SwitchOp = {
-                kind: "switch",
-                op: at,
-                event: at,
-                schema,
-                conversions: {
-                  f2: ROUND,
-                  ...(removes ? { f3: { kind: "drop" } } : {}),
-                } as NonNullable<SwitchOp["conversions"]>,
-                closes: [...crossing.closes],
-                superseded,
-              };
               const last = Math.max(Math.ceil(at), ...kept.map((o) => Math.max(o.op, o.event)));
               const log: LogEntry[] = [
                 ...kept.filter((o) => o.op < at),
@@ -231,7 +253,6 @@ describe("a deletion replayed through a switch gives what the reference gives", 
                 ...kept.filter((o) => o.op > at),
               ];
               const gone = removes ? "f3" : undefined;
-              const isState = kind === "state";
               const undecided = new Set(
                 records
                   .filter((r) => r.kind === "undo" && r.status === "awaiting")

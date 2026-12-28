@@ -288,11 +288,20 @@ export function rowInputs(
     const t = executed.blocks["target"] as { deletion?: string } | undefined;
     return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
   }
-  const crossings = (ctx.crossings ?? []).map((x) => ({
-    ...x,
-    units: itemUnits(own, x.event),
-    superseded: supersededBy(events, x.event),
-  }));
+  const crossings = (ctx.crossings ?? []).map((known) => {
+    const x = {
+      ...known,
+      units: itemUnits(own, known.event),
+      superseded: supersededBy(events, known.event),
+    };
+    if (x.fills === undefined || x.fills.length === 0) return x;
+    const taken = (after: boolean) =>
+      prior.deletions
+        .filter((d) => d.state === "pending" && d.seq > x.event === after)
+        .flatMap((d) => [...d.deleted]);
+    const later = new Set([...taken(true), ...(ctx.deleting ?? [])]);
+    return { ...x, spared: new Set(taken(false).filter((k) => !later.has(k))) };
+  });
   const records = acrossSwitches(crossings, decodeRecords(ctx, own));
   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
   // A value an event gave, as the tables have it: converted by every switch after that event. Where

@@ -23,8 +23,10 @@
 // listed must settle to the cells it has. Anything else stops apply as inconsistent: the business
 // table is what the results say, checked, never another state worked out silently.
 //
-// Refused with `not_implemented`, each a case of its own: a schema constant (`backfill` and
-// `schema_const` sources are not applied in this version); a key field listed on a table with an external key (keys with
+// A switch's constant on the row (`constants`) is in the source table unless a pending deletion
+// lists its block; a value it gives is held to a `schema_const` source of the result.
+//
+// Refused with `not_implemented`, each a case of its own: a key field listed on a table with an external key (keys with
 // deletion); a restatement numbering a new item. `deletion.cancelled` goes the same way
 // (`planDeletionCancelled`), each item's judgement the one the log last gives without the
 // cancelled deletion's blocks. Not here: the tombstone.
@@ -39,6 +41,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import type { SqlValue } from "../store/ports.ts";
 import { canonical, type Interval, type IntervalSet, meet, WHOLE } from "../time/index.ts";
+import type { RowConstant } from "./fills.ts";
 import { keyedTable } from "./key-fields.ts";
 import { ApplyError, type Change, type PhysicalTable } from "./model.ts";
 import { type Cell, registrations, type SettleContent, type SettleItem } from "./settle.ts";
@@ -56,7 +59,6 @@ type Obj = Readonly<Record<string, JsonValue>>;
 export interface StoredItem {
   readonly status: "applied" | "corroborated";
   readonly valid: IntervalSet;
-  readonly schemaConst: boolean;
 }
 
 /** A row or entity the deletion touches, read by the caller. */
@@ -99,7 +101,9 @@ export interface DeletionRow {
   readonly inShape?: (target: FieldId, content: SettleContent, given: Seq) => SettleContent;
   /** The fields its table was given by a switch after the last of those writes (./apply.ts). */
   readonly addedSince?: ReadonlySet<string>;
-  /** Its items in the source table, by `"<event>/<target>/<k>"`. */
+  /** The constants the switches before this event gave it (./fills.ts), those a deletion took too. */
+  readonly constants?: readonly RowConstant[];
+  /** Its items in the source table but those constants, by `"<event>/<target>/<k>"`. */
   readonly stored: ReadonlyMap<string, StoredItem>;
   readonly openCells: readonly OpenCell[];
   readonly count: number;
@@ -215,7 +219,29 @@ function itemsAfter(
     const c = fieldContent(block);
     return row.inShape === undefined ? c : row.inShape(target, c, given);
   };
-  for (const s of row.stored.values()) if (s.schemaConst) throw notYet(seq, "on a schema constant");
+  for (const c of row.constants ?? []) {
+    if (c.path !== undefined && listed.has(`${c.event} ${c.path}`)) continue;
+    const x: SettleItem = {
+      event: c.event,
+      target: c.field,
+      k: c.k,
+      status: "applied",
+      valid: c.valid,
+      content: contentFrom(c.field, { value: c.value } as Obj, c.event),
+      reverted: [],
+      constant: true,
+    };
+    items.push(x);
+    rowsOf.set(key(c.event, c.field, c.k), (reverted) =>
+      sourceRows(
+        c.event,
+        row.rowId,
+        x,
+        {},
+        { sources: [{ kind: "schema_const", sv: c.sv, field: c.field }], reverted },
+      ),
+    );
+  }
   for (const ev of row.events) {
     // Every item block of the event: `fields/<f>/<k>`, `existence/<k>`.
     const blocks = new Set<string>();
@@ -273,8 +299,6 @@ function itemsAfter(
       if (r !== undefined) {
         const st = r.block["status"] as string;
         if (!effective(st)) continue;
-        if ((r.block["sources"] as Obj[] | undefined)?.some((x) => x["kind"] === "schema_const"))
-          throw notYet(seq, "restating a value to a schema constant");
         status = st;
         valid = isState ? intervalIn(r.block["valid"]) : [WHOLE];
         if (target === "existence") {
@@ -371,6 +395,8 @@ function itemsAfter(
       );
     }
   }
+  // In log order, the constants among them.
+  if ((row.constants ?? []).length > 0) items.sort((a, b) => a.event - b.event);
   return {
     items,
     renewed,
@@ -412,12 +438,14 @@ interface ResultOf {
     field: string;
     value: FieldValue | null;
     carried?: string;
+    /** A schema constant gives it: its version and field. */
+    constant?: string;
     valid: IntervalSet;
   }[];
   readonly gaps?: IntervalSet;
 }
 
-function resultsOf(seq: Seq, present: Obj): ResultOf[] {
+function resultsOf(present: Obj): ResultOf[] {
   const rows = new Map<
     number,
     { target?: Obj; existence?: Obj; stretches: ResultOf["stretches"][number][] }
@@ -440,12 +468,12 @@ function resultsOf(seq: Seq, present: Obj): ResultOf[] {
     const carried = (b["sources"] as Obj[]).find((s) => s["carried"] !== undefined)?.["carried"] as
       | Obj
       | undefined;
-    if ((b["sources"] as Obj[]).some((s) => s["kind"] === "schema_const"))
-      throw notYet(seq, "result on a schema constant");
+    const constant = (b["sources"] as Obj[]).find((s) => s["kind"] === "schema_const");
     row(Number(f[1])).stretches.push({
       field: f[2] as string,
       value: b["value"] as FieldValue | null,
       ...(carried !== undefined ? { carried: refKey(carried) } : {}),
+      ...(constant !== undefined ? { constant: `${constant["sv"]}/${constant["field"]}` } : {}),
       valid: "valid" in b ? intervalIn(b["valid"]) : [WHOLE],
     });
   }
@@ -536,9 +564,6 @@ export function planDeletionConfirmed(
   }
   const positions = present["positions"] as { seq: Seq; path: string }[];
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
-  for (const p of positions) {
-    if (/^backfill\//.test(p.path)) throw notYet(seq, "on a schema constant's backfill");
-  }
   return [
     ...planRows(seq, present, input, listed, "deletion"),
     ...(input.retiredDerived !== undefined && input.retiredDerived.length > 0
@@ -580,6 +605,8 @@ export interface ExecutionInput {
     readonly o: Seq;
     readonly physical: readonly PhysicalTable[];
   }[];
+  /** The constants numbered anew once their entity's blocks before them are cleared. */
+  readonly constants: Extract<Change, { kind: "constants_renumber" }>["items"];
 }
 
 /**
@@ -620,6 +647,9 @@ export function planDeletionExecuted(seq: Seq, present: Obj, input: ExecutionInp
         physical: x.physical,
       }),
     ),
+    ...(input.constants.length > 0
+      ? [{ kind: "constants_renumber", items: input.constants } as Change]
+      : []),
     { kind: "pending_release", deletion_seq: input.confirmed },
     { kind: "sources_state", seqs: [...input.sources], state: "removed" },
     // The impact query's marks on what it touched, after the version tables: kept without their
@@ -718,7 +748,7 @@ function planRows(
   intent: string,
 ): Change[] {
   const restated = restatedOf(present);
-  const results = resultsOf(seq, present);
+  const results = resultsOf(present);
   const changes: Change[] = [];
   const byRow = new Map(input.rows.map((r) => [r.rowId, r]));
   for (const r of results) {
@@ -779,7 +809,21 @@ function planRows(
       // source table leaves it, unchecked. A row gone without being listed is not this.
       const exists = isState ? settled.rows.length > 0 : settled.rows.some((x) => !x.revoked);
       const cells = settledChanges.find((c) => c.kind === "cells");
-      const changed = cells?.kind === "cells" && (cells.close.length > 0 || cells.rows.length > 0);
+      // Not the empty cell under a constant, which the switch left open (./rebuild.ts,
+      // `withoutEmpty`) and settling anew does without: it says nothing, and stays.
+      const underConstant = (c: { field: string; valid_from: string | null; rec_from: Seq }) =>
+        row.constants?.some((x) => x.field === c.field) === true &&
+        row.openCells.some(
+          (x) =>
+            x.field === c.field &&
+            x.valid_from === c.valid_from &&
+            x.rec_from === c.rec_from &&
+            x.src === null &&
+            !x.no_value,
+        );
+      const changed =
+        cells?.kind === "cells" &&
+        (cells.rows.length > 0 || cells.close.some((c) => !underConstant(c)));
       if (!isState && !exists && row.count === 0) changes.push(...settledChanges);
       else if (changed)
         throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
@@ -792,14 +836,19 @@ function planRows(
     const noValueGivers = new Set(
       items.filter((x) => x.content.kind === "no_value").map((x) => key(x.event, x.target, x.k)),
     );
+    const constantGivers = new Map(
+      (row.constants ?? []).map((c) => [key(c.event, c.field, c.k), `${c.sv}/${c.field}`]),
+    );
     for (const s of result.stretches) {
       const found = runs(settled.cells, s.field).find(
         (x) =>
           ivKey([x.valid]) === ivKey(s.valid) &&
           same(x.value, s.value) &&
-          (s.carried === undefined
-            ? s.value === null
-            : x.by === s.carried && !noValueGivers.has(x.by)),
+          (s.constant !== undefined
+            ? x.by !== null && constantGivers.get(x.by) === s.constant
+            : s.carried === undefined
+              ? s.value === null
+              : x.by === s.carried && !noValueGivers.has(x.by)),
       );
       if (found === undefined)
         throw inconsistent(
@@ -831,8 +880,13 @@ function planRows(
         cells: readonly { from: string | null; to: string | null; giver: string }[],
         piece: Interval,
       ) =>
-        cells.find((c) => meet([{ from: c.from, to: c.to } as Interval], [piece]).length > 0)
-          ?.giver ?? "none";
+        // A constant a switch gave lies over the empty cell there, which the switch leaves open
+        // (./rebuild.ts, `withoutEmpty`).
+        cells.find(
+          (c) =>
+            c.giver !== "none" &&
+            meet([{ from: c.from, to: c.to } as Interval], [piece]).length > 0,
+        )?.giver ?? "none";
       for (const f of fields) {
         const was = row.openCells
           .filter((c) => c.field === f)

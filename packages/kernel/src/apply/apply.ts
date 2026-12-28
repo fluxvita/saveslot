@@ -86,6 +86,7 @@ import {
   setEntityLastVer,
 } from "./entity-keys.ts";
 import { eraseRetiredIn, eraseStretchIn } from "./erase.ts";
+import { filledStretches, fillingSwitches, rowConstants } from "./fills.ts";
 import type { FreshRows, SlotVersions } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
@@ -1042,6 +1043,7 @@ async function readDeletion(
   }
   const rows: DeletionRow[] = [];
   const versions = await slotVersions(tx, ev.header["slot"] as string);
+  const constOf = constsOf(tx, ev.header["slot"] as string);
   const listed = new Set<string>();
   // A cancellation: the restatements the other pending deletions list are read no more, so what an
   // item was last given is the last one still readable (09 §5.9 «Which items are restated» 1). One
@@ -1097,12 +1099,23 @@ async function readDeletion(
        FROM base_sources WHERE row_id = $1 AND n = 0`,
       [rowId],
     );
+    const state = table.time.type === "state";
+    const constants = await rowConstants(
+      tx,
+      versions,
+      constOf,
+      tableId,
+      rowId,
+      state,
+      seqs,
+      ev.seq,
+    );
     const items = new Map<string, StoredItem>();
     for (const x of cancel === undefined ? stored.rows : []) {
+      if (x.source_kind === "schema_const" && !seqs.includes(Number(x.event_seq))) continue;
       items.set(`${Number(x.event_seq)}/${x.field_id}/${x.k}`, {
         status: x.status,
         valid: storedValid(x.valid_from, x.valid_to),
-        schemaConst: x.source_kind === "schema_const",
       });
     }
     const last = seqs.at(-1);
@@ -1135,7 +1148,7 @@ async function readDeletion(
         items.set(k, x);
       const pend = await tx.query<{ seq: unknown; path: string }>(
         "SELECT seq, path FROM pending_blocks WHERE seq = ANY($1) AND deletion_seq <> $2",
-        [seqs, cancel.seq] as never,
+        [[...seqs, ...new Set(constants.map((x) => x.event))], cancel.seq] as never,
       );
       for (const x of pend.rows) listed.add(`${Number(x.seq)} ${x.path}`);
     }
@@ -1193,6 +1206,15 @@ async function readDeletion(
       })),
       addedSince,
       stored: items,
+      // Of the filled stretches those in effect: at a confirmation, what the source table has
+      // (another pending deletion may have taken one); at a cancellation, `listed` says.
+      constants: constants.filter(
+        (x) =>
+          cancel !== undefined ||
+          stored.rows.some(
+            (y) => Number(y.event_seq) === x.event && y.field_id === x.field && y.k === x.k,
+          ),
+      ),
       openCells,
       count,
       origin: origin.rows[0] === undefined ? null : Number(origin.rows[0].origin_seq),
@@ -1263,7 +1285,54 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
   const { rows: touchedRows } = await touchedByDeletion(tx, confirmed);
   const physical = await physicalTablesOf(tx, new Set(touchedRows.map((x) => x.table)));
   const touched = touchedRows.map((x) => ({ ...x, physical: physical.get(x.table) ?? [] }));
-  return { id, confirmed, sources, holders: holders.sort(), requestOps, touched };
+  const constants = await constantsAfter(tx, ev.header["slot"] as string, positions, touched);
+  return { id, confirmed, sources, holders: holders.sort(), requestOps, touched, constants };
+}
+
+/**
+ * The constants whose index moves once the tombstone has cleared `positions`: a constant's index is
+ * its block's place among the entity's of the field that are there (./rebuild.ts `constItems`), and
+ * a replay from empty storage finds the cleared ones gone from the switch on.
+ */
+async function constantsAfter(
+  tx: ReadTx,
+  slot: string,
+  positions: readonly { readonly seq: Seq; readonly path: string }[],
+  touched: ExecutionInput["touched"],
+): Promise<ExecutionInput["constants"]> {
+  const cleared = new Set(
+    positions.filter((x) => x.path.startsWith("backfill/")).map((x) => `${x.seq} ${x.path}`),
+  );
+  if (cleared.size === 0) return [];
+  const versions = await slotVersions(tx, slot);
+  const out: ExecutionInput["constants"][number][] = [];
+  for (const t of touched) {
+    const events = await tx.query<{ seq: unknown }>(
+      "SELECT seq FROM log_events WHERE type = 'write.base' AND target_table = $1 AND target_row = $2",
+      [t.table, t.row],
+    );
+    const seqs = events.rows.map((x) => Number(x.seq));
+    for (const { at } of fillingSwitches(versions, t.table)) {
+      const event = at.switchedSeq;
+      if (![...cleared].some((x) => x.startsWith(`${event} backfill/${t.table}/`))) continue;
+      const next = new Map<string, number>();
+      for (const x of await filledStretches(tx, event, t.table, t.row, seqs)) {
+        if (cleared.has(`${event} ${x.path}`)) continue;
+        const to = next.get(x.field) ?? 0;
+        next.set(x.field, to + 1);
+        if (to !== x.k)
+          out.push({
+            row: t.row,
+            event,
+            field: x.field,
+            k: x.k,
+            to,
+            physical: t.physical.map((y) => y.name),
+          });
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -1617,9 +1686,6 @@ async function lastGiven(
       out.set(k, {
         status,
         valid,
-        // A schema constant's item is refused before this (`not_implemented`, «on a schema
-        // constant»), so no item here is one.
-        schemaConst: false,
       });
     }
   }
@@ -2371,10 +2437,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       );
       return;
     case "base_sources_row":
-      await tx.query(
-        "DELETE FROM base_sources WHERE row_id = $1 AND source_kind <> 'schema_const'",
-        [c.row_id],
-      );
+      await tx.query("DELETE FROM base_sources WHERE row_id = $1", [c.row_id]);
       await insertAll(tx, "base_sources", c.columns, c.rows);
       return;
     case "row_origin_drop":
@@ -2548,6 +2611,20 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         ]);
         // A cleared block's dependencies: a replay finds the block removed and records none.
         await tx.query("DELETE FROM block_deps WHERE seq = $1 AND path = $2", [p.seq, p.path]);
+      }
+      return;
+    case "constants_renumber":
+      for (const x of c.items) {
+        await tx.query(
+          "UPDATE base_sources SET k = $1 WHERE event_seq = $2 AND row_id = $3 AND field_id = $4 AND k = $5",
+          [x.to, x.event, x.row, x.field, x.k],
+        );
+        for (const t of x.physical)
+          await tx.query(
+            `UPDATE ${t}__ver SET src_k = $1
+             WHERE row_id = $2 AND src_event = $3 AND src_field = $4 AND src_k = $5`,
+            [x.to, x.row, x.event, x.field, x.k],
+          );
       }
       return;
     case "stretch_erase":

@@ -1,0 +1,11 @@
+---
+"@fluxvita/saveslot-contract": minor
+"@fluxvita/saveslot-kernel": minor
+"@fluxvita/saveslot-server": minor
+"@fluxvita/saveslot-cli": minor
+"@fluxvita/saveslot": minor
+---
+
+A source can now be deleted, and the deletion cancelled, when it wrote to a row that a schema change filled a constant `backfill` into. Until now such a deletion was refused whole. On a table that keeps values over time, a filled stretch is removed with any source that stated one of its ends, and comes back when the deletion is cancelled; on the other tables the constant stays for as long as the row does.
+
+Incompatible: `source_deletion_lost` is removed from `SchemaImpact` and from the `schema` part of the result of `pending_resolve`, with the lines that the MCP server, the CLI and the web viewer wrote for it. It listed the tables whose earlier sources a schema change made undeletable, and there are none now. A client that reads it should stop; drafts and decisions made with 0.6.x read as before, without it.

@@ -2073,7 +2073,7 @@ interface ResolveResultBase extends CommonResult {
   dropped_fields?: FieldName[];   // take_previous, and confirm of an undo: the fields dropped by a schema switch since, which were not written back. Not given when there are none
   /** schema_change: on confirm, switched and the new sv (or the migration status); on reject, switched: false.
    *  slot: when this switch carries rename_slot, the name of the slot in the version switched to (taken from the compiled definition of that version, not from the current slot name: if it is renamed later, resending the same request gets the same receipt); not given when there is no rename. */
-  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; source_deletion_lost?: TableName[]; migration?: MigrationStatus };   // source_deletion_lost: when switched, the member of the same name in SchemaImpact, as of the switch, so it can differ from what was seen before confirming; the same when sent again
+  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; migration?: MigrationStatus };
   /** The cancel of a deletion. */
   cancelled?: {
     rows: Array<{ target: TargetRef; ver?: Ver }>;                      // the new ver of the affected rows / entities; absent for one that does not exist after the cancellation
@@ -2242,7 +2242,6 @@ interface SchemaImpact {
   /** Derivation rules whose group key comes from a free-text field. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;   // when a written table is rebuilt: about how many seconds the tenant pauses during the migration, estimated on the data as of the draft's submission (by the confirmation there may be more)
-  source_deletion_lost?: TableName[];   // for a draft awaiting confirmation: of the tables this draft gives a constant backfill for, those already written now (a write revoked since counts); a source that wrote a row the switch fills the constant into can then no longer be deleted, with anything it wrote in other tables, and neither can one that writes such a row again later; any other row, and one added after the switch, can be deleted by its source. A dropped table is not given: what was written there can still be deleted. A renamed one by its new name; the schema_draft receipt works it out as of the submission, the item details as of the read, and a closed item does not give it; not given when there is no such table
   sources_to_reextract?: number; // @later
 }
 ```

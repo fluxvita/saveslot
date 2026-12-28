@@ -43,6 +43,8 @@ export interface GivenBlock {
   /** The event that gave the content, where not the item's own (`RecordedItem.contentAt`). */
   readonly contentAt?: Seq;
   readonly carried?: readonly ItemRef[];
+  /** The value is a schema constant's (`RecordedItem.constSource`), not carried. */
+  readonly constSource?: RecordedItem["constSource"];
   /**
    * The block is a deletion's `restated/<k>`: besides its deps it rests on the item it restates
    * (09 §3.5 rule 1; `apply/apply.ts`, the block's references), so a deletion restating that item
@@ -82,7 +84,8 @@ const key = (event: number, target: Target) => `${event}/${target}`;
 export function givenByRecords(records: readonly OpRecord[]): Map<string, GivenBlock[]> {
   const out = new Map<string, GivenBlock[]>();
   for (const r of records) {
-    if (!("items" in r)) continue;
+    // A switch's constants stand as recorded: no block gives one again (09 §3.5).
+    if (!("items" in r) || r.kind === "schema_switch") continue;
     for (const x of r.items) {
       const k = key(r.event, x.target);
       out.set(k, [
@@ -94,6 +97,7 @@ export function givenByRecords(records: readonly OpRecord[]): Map<string, GivenB
           deps: x.deps,
           content: x.content,
           ...(x.carried !== undefined ? { carried: x.carried } : {}),
+          ...(x.constSource !== undefined ? { constSource: x.constSource } : {}),
         },
       ]);
     }
@@ -231,7 +235,7 @@ export function restatements(
 ): Restatement[] {
   const now = new Map<string, { event: number; item: RecordedItem }>();
   for (const r of replayed) {
-    if (!("items" in r)) continue;
+    if (!("items" in r) || r.kind === "schema_switch") continue;
     for (const x of r.items) now.set(`${r.event}/${x.target}/${x.k}`, { event: r.event, item: x });
   }
   const out = new Map<string, Restatement>();
@@ -246,9 +250,11 @@ export function restatements(
       deps: x.deps,
       ...(x.carried !== undefined
         ? { content: x.content, carried: x.carried }
-        : writeBackKind
-          ? { content: x.content }
-          : {}),
+        : x.constSource !== undefined
+          ? { content: x.content, carried: [], schemaConst: x.constSource }
+          : writeBackKind
+            ? { content: x.content }
+            : {}),
       ...(x.target === "existence" && x.content.kind === "restore"
         ? { restored: true as const }
         : {}),
@@ -265,7 +271,13 @@ export function restatements(
       (x.carried !== undefined &&
         (JSON.stringify(given.content) !== JSON.stringify(x.content) ||
           !sameRefs(given.carried, x.carried))) ||
-      (x.carried === undefined && given.content?.kind !== x.content.kind)
+      (x.carried === undefined && given.content?.kind !== x.content.kind) ||
+      // A write-back's value a constant gives now, or gave.
+      (x.constSource === undefined) !== (given.constSource === undefined) ||
+      (x.constSource !== undefined &&
+        (x.constSource.sv !== given.constSource?.sv ||
+          x.constSource.field !== given.constSource.field ||
+          JSON.stringify(given.content) !== JSON.stringify(x.content)))
     ) {
       restate(ref, event, x);
     }
@@ -399,6 +411,9 @@ export function overlay(
           : was?.carried !== undefined
             ? { carried: was.carried }
             : {}),
+        ...((s) => (s !== undefined ? { constSource: s } : {}))(
+          r.content !== undefined ? r.schemaConst : was?.constSource,
+        ),
         restatement: true,
       },
     ]);

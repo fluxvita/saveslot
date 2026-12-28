@@ -388,7 +388,7 @@ export type Change =
     }
   /**
    * A row's or entity's items in the source table, replaced (a deletion event rebuilds the rows it
-   * touches): every row of it but a schema constant's.
+   * touches), the constants of the switches on it among them.
    */
   | {
       readonly kind: "base_sources_row";
@@ -447,6 +447,22 @@ export type Change =
   | { readonly kind: "request_keys_drop"; readonly ops: readonly Seq[] }
   /** Partitions whose mapping's holding `key` block a tombstone cleared (`partitions.group_key`). */
   | { readonly kind: "group_key_clear"; readonly partitions: readonly string[] }
+  /**
+   * A tombstone cleared the blocks of a switch's constants before these on their entity: their
+   * index in the source table and the version tables, in the order given.
+   */
+  | {
+      readonly kind: "constants_renumber";
+      readonly items: readonly {
+        readonly row: string;
+        readonly event: Seq;
+        readonly field: string;
+        readonly k: number;
+        readonly to: number;
+        /** The table's physical tables that are still there. */
+        readonly physical: readonly string[];
+      }[];
+    }
   /**
    * A row or entity a tombstone touches: its cells of record time [o, c) erased on each physical
    * version table of its table (retired ones included), the stretch recorded, a timeless table's

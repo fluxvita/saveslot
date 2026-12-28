@@ -1,0 +1,315 @@
+// Which filled stretches a deletion takes (03-data-model/03-deletion.md «Other», the row for the
+// constant `backfill`), told by the days alone: every request states days of its own, so each end
+// of a stretch says whose it is. Random writes, some by one who had not seen the last, decisions
+// and undos on one entity of a state table; a schema switch fills a constant where a field has no
+// value; more writes; then some of the requests are deleted. A stretch goes exactly when one of its
+// ends is a day of a deleted request; carried out, nothing those requests said, days included, is
+// anywhere in the database; cancelled, everything reads as before; and the log replays the same at
+// each step. Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  JudgeError,
+  pending,
+  previewDeletion,
+  resolve,
+  schemaDraft,
+  WriteError,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { propRuns } from "@fluxvita/saveslot-reference/testing";
+import fc from "fast-check";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+vi.setConfig({ testTimeout: 260_000 });
+const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+fc.configureGlobal({
+  interruptAfterTimeLimit: 240_000,
+  markInterruptAsFailure: true,
+  ...(SEED !== undefined ? { seed: SEED } : {}),
+  ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+});
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+type Op = Record<string, unknown>;
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+let s: ReusableStore;
+let ra: ReusableStore;
+let rb: ReusableStore;
+let root: string;
+let anchor: AnchorStore;
+let minute = 0;
+let n = 0;
+const now = () =>
+  new Date(Date.parse("2026-11-14T09:00:00.000Z") + ++minute * 60_000).toISOString();
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+const rows = <R = Any>(sql: string, p: readonly unknown[] = []) =>
+  s.store.read(async (tx) => (await tx.query<R>(sql, p as never)).rows);
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "saveslot-filled-prop-"));
+  s = await openReusable("saveslot-filled-prop-");
+  ra = await openReusable("saveslot-filled-prop-a-");
+  rb = await openReusable("saveslot-filled-prop-b-");
+}, 240_000);
+afterAll(async () => {
+  for (const x of [s, ra, rb]) await x?.close();
+  rmSync(root, { recursive: true, force: true });
+}, 240_000);
+
+const text = (name: string, more: Op = {}) => ({ name, type: "text", description: name, ...more });
+async function draft(base_version: number | null, owner: Op) {
+  const d: Any = await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      timezone: "UTC",
+      base_version,
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "a budget",
+          time: { type: "state", granularity: "date" },
+          fields: [text("amount", { required: true }), text("owner", owner), text("note")],
+        },
+      ],
+    },
+  } as never);
+  if (d.outcome === "pending")
+    await resolve(s.store, ctx(), {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    } as never);
+}
+
+const step = fc.record({
+  how: fc.constantFrom("write", "write", "write", "stale", "take", "undo"),
+  at: fc.nat({ max: 11 }),
+  days: fc.option(fc.integer({ min: 1, max: 6 }), { nil: undefined }),
+  set: fc.uniqueArray(fc.constantFrom("amount", "owner", "note"), { minLength: 1, maxLength: 2 }),
+  clear: fc.boolean(),
+});
+type Step = typeof step extends fc.Arbitrary<infer S> ? S : never;
+/** The days of request `j`: no other request has one of them, nor the clock (a deletion's due day). */
+const dayOf = (slot: number, j: number, end: 0 | 1) =>
+  new Date(Date.UTC(2020, 0, 1 + slot * 40 + j * 2 + end)).toISOString().slice(0, 10);
+/** Refused by the rules: the request leaves nothing. */
+const refused = (e: unknown) => {
+  if (!(e instanceof WriteError || e instanceof JudgeError)) throw e;
+};
+
+it("a filled stretch goes with exactly the requests that stated its ends", async () => {
+  // Told apart: a deletion that takes one filled stretch and leaves another.
+  let apart = 0;
+  let skipped = 0;
+  const said = new Map<number, { words: string; days: string[] }>();
+  const run = async (
+    first: { owner: boolean; at: number },
+    before: readonly Step[],
+    after: readonly Step[],
+    picks: readonly number[],
+    how: "executed" | "cancelled",
+  ) => {
+    await s.reset();
+    minute = 0;
+    said.clear();
+    anchor = openFileAnchorStore(join(root, `anchor-${++n}.json`));
+    await createTenant(s.store, ctx());
+    await draft(null, {});
+    let sv = 1;
+    let j = 0;
+    let entity: string | undefined;
+    const vers: string[] = [];
+    const seqs: number[] = [];
+    const put = async (op: Op, days: string[]) => {
+      const words = `word${String(j).padStart(2, "0")}said`;
+      const r: Any = await write(s.store, ctx(), {
+        sv,
+        evidence: [{ kind: "user_message", text: words }],
+        ops: [{ table: "budget", ...op }],
+      } as never);
+      said.set(j, { words, days });
+      const o = r.ops[0];
+      entity ??= o.target.entity;
+      if (o.ver !== undefined) vers.push(o.ver);
+      seqs.push(r.seq);
+    };
+    const zero = dayOf(first.at, 0, 0);
+    await put(
+      {
+        intent: "insert",
+        valid_from: zero,
+        set: { amount: "a00", ...(first.owner ? { owner: "o00" } : {}) },
+      },
+      [zero],
+    );
+    const take = async (x: Step) => {
+      j++;
+      if (x.how === "take") {
+        const open = await rows(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'conflict' ORDER BY id",
+        );
+        const id = open[x.at % Math.max(1, open.length)]?.id;
+        if (id === undefined) return;
+        const i: Any = await pending(s.store, ctx(), { id } as never);
+        await resolve(s.store, ctx(), {
+          id,
+          item_ver: i.item_ver,
+          decision: "take_candidate",
+          candidate: 0,
+        } as never);
+        return;
+      }
+      if (x.how === "undo") {
+        await put({ entity, revert: { undo: seqs[x.at % seqs.length] } }, []);
+        // One that takes days' values away waits: confirmed.
+        for (const { id } of await rows(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'high_impact'",
+        )) {
+          const i: Any = await pending(s.store, ctx(), { id } as never);
+          await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
+        }
+        return;
+      }
+      const from = dayOf(x.at, j, 0);
+      const to = x.days === undefined ? undefined : dayOf(x.at + x.days, j, 1);
+      const nn = String(j).padStart(2, "0");
+      await put(
+        {
+          entity,
+          intent: "update",
+          ver: x.how === "stale" ? vers[0] : vers.at(-1),
+          valid_from: from,
+          ...(to === undefined ? {} : { valid_to: to }),
+          set: Object.fromEntries(
+            x.set.map((f) => [f, x.clear && f !== "amount" ? null : `${f[0]}${nn}`]),
+          ),
+        },
+        [from, ...(to === undefined ? [] : [to])],
+      );
+    };
+    for (const x of before) await take(x).catch(refused);
+    await draft(1, { required: true, backfill: { const: "unset" } });
+    sv = 2;
+    const filled = (
+      await rows<{ path: string; body: string }>(
+        "SELECT path, body FROM log_content WHERE path LIKE 'backfill/%' ORDER BY path",
+      )
+    ).map((x) => ({ path: x.path, ends: Object.values(JSON.parse(x.body).valid) as string[] }));
+    for (const x of after) await take(x).catch(refused);
+
+    const table = async () =>
+      (
+        await rows<{ r: Any }>(
+          `SELECT to_jsonb(x) - 'last_ver' AS r FROM "${
+            (
+              await rows(
+                "SELECT body FROM log_content WHERE path = 'compiled' ORDER BY seq DESC LIMIT 1",
+              )
+            ).map((x) => JSON.parse(x.body).tables[0].physical.table)[0]
+          }" x`,
+        )
+      )
+        .map((x) => (typeof x.r === "string" ? x.r : JSON.stringify(x.r)))
+        .sort();
+    const was = await table();
+    const all = [...said.values()];
+    const gone = [...new Set(picks.map((p) => all[p % all.length] as (typeof all)[number]))];
+    const sources = await rows<{ id: string }>(
+      `SELECT DISTINCT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND (${gone.map((_, i) => `c.body LIKE $${i + 1}`).join(" OR ")})`,
+      gone.map((x) => `%${x.words}%`),
+    );
+    expect(sources).toHaveLength(gone.length);
+    let binding: unknown;
+    try {
+      ({ binding } = await previewDeletion(s.store, {
+        sources: sources.map((x) => x.id),
+      } as never));
+    } catch (e) {
+      // Still refused whole (07-scope-v1 «7. Deletion»): an undo made after the switch of a write
+      // the constant lay over, which gives something back only once the constant is gone.
+      if ((e as Any)?.detail?.kind !== "item_numbered_anew") throw e;
+      skipped++;
+      return;
+    }
+    const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+      binding,
+      handle: `dc_${n}`,
+    } as never);
+    const [p] = await rows<{ body: string }>(
+      "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path = 'positions'",
+    );
+    const listed = (JSON.parse(p?.body as string) as { path: string }[])
+      .map((x) => x.path)
+      .filter((x) => x.startsWith("backfill/"));
+    const days = new Set(gone.flatMap((x) => x.days));
+    const due = filled.filter((x) => x.ends.some((e) => days.has(e))).map((x) => x.path);
+    expect(listed.sort()).toEqual(due.sort());
+    if (due.length > 0 && due.length < filled.length) apart++;
+    await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
+    if (how === "cancelled") {
+      await cancelDeletion(s.store, anchor, ctx(), {
+        id: d.deletion.id,
+        request: { content: "cancel" },
+      } as never);
+      expect(await table()).toEqual(was);
+    } else {
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: d.deletion.id,
+        now: now(),
+      } as never);
+      const tables = await rows<{ t: string }>(
+        "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'",
+      );
+      for (const m of gone.flatMap((x) => [x.words, ...x.days]))
+        for (const { t } of tables)
+          expect(
+            await rows(`SELECT x::text AS x FROM "${t}" x WHERE x::text LIKE $1 LIMIT 1`, [
+              `%${m}%`,
+            ]),
+            `${m} in ${t}`,
+          ).toEqual([]);
+    }
+    await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
+  };
+  const runs = propRuns(30);
+  await fc.assert(
+    fc.asyncProperty(
+      fc.record({ owner: fc.boolean(), at: fc.nat({ max: 11 }) }),
+      fc.array(step, { minLength: 1, maxLength: 6 }),
+      fc.array(step, { maxLength: 2 }),
+      fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
+      fc.constantFrom("executed" as const, "cancelled" as const),
+      run,
+    ),
+    { numRuns: runs },
+  );
+  expect(apart).toBeGreaterThanOrEqual(runs * 0.05);
+  expect(skipped).toBeLessThanOrEqual(runs * 0.1);
+});

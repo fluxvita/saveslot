@@ -722,13 +722,7 @@ export class RowState {
     const req = this.table.valued;
     // A schema switch's constant gives its stretch a value whether or not the entity had one
     // there (09 §5.5; apply/settle.ts, a state table's constant).
-    if (
-      this.table.fields.some((f) => {
-        const s = this.fieldState(f, seg, at);
-        return s.kind === "value" && s.by.schemaConst !== undefined;
-      })
-    )
-      return true;
+    if (this.constantFields([seg], at).length > 0) return true;
     if (req.length > 0) return req.every((f) => this.fieldState(f, seg, at).kind === "value");
     // With no field required, any field with a value, a field a schema switch dropped included:
     // a switch does not recompute existence (09 §5.5; apply/settle.ts `SettleTable.gone`).
@@ -746,6 +740,20 @@ export class RowState {
     return this.table.valued.length > 0
       ? this.table.valued
       : [...this.table.fields, ...this.goneFields()];
+  }
+
+  /**
+   * The fields whose value on one of the stretches is a schema switch's constant. Such a constant
+   * gives the stretch a value (`hasValue`) as far as nothing lies over it on its field, so what does
+   * lie there gives a boundary between a value and none as well.
+   */
+  constantFields(segs: readonly Interval[], at: Limit): readonly FieldId[] {
+    return this.table.fields.filter((f) =>
+      segs.some((seg) => {
+        const s = this.fieldState(f, seg, at);
+        return s.kind === "value" && s.by.schemaConst !== undefined;
+      }),
+    );
   }
 
   /** Fields the row has items on that the table no longer has (a schema switch dropped them). */
@@ -891,8 +899,11 @@ export class RowState {
    * end, both sides, covered or not.
    */
   givers(p: BizPoint, f: FieldId | "any", at: Limit): ItemRef[] {
-    // At a value ↔ no value boundary the items of the fields defining "has a value" give it too.
+    // At a value ↔ no value boundary the items of the fields defining "has a value" give it too, and a
+    // schema switch's constants, which give their stretch a value (`hasValue`), and what lies over
+    // one and ends it there (`constantFields`).
     const boundary = this.isState && this.hasValueBoundary(p, at);
+    const over = new Set<Target>(boundary ? this.constantFields(this.around(p), at) : []);
     return this.items
       .filter(
         (x) =>
@@ -901,7 +912,8 @@ export class RowState {
           (f === "any" ||
             x.target === f ||
             x.target === "existence" ||
-            (boundary && this.defines(x.target))) &&
+            (boundary &&
+              (this.defines(x.target) || over.has(x.target) || x.schemaConst !== undefined))) &&
           bounds(x.valid, p),
       )
       .map(refOf);

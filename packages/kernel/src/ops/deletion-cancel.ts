@@ -75,7 +75,7 @@ import type { RowContext, StoredEvent } from "../write/record.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { ResolveReceipt } from "../write/resolve.ts";
 import { recordsAsGiven } from "../write/row-as-given.ts";
-import { crossingsOf } from "../write/switched.ts";
+import { crossingsOf, withFills } from "../write/switched.ts";
 import type { OpsContext } from "./context.ts";
 import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
 import { refreshDerivedAround } from "./deletion-derived.ts";
@@ -286,9 +286,8 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     await refuseRowShapes(tx, table, id);
     const shape = replayShape(table, slotShapes);
     const isState = shape.kind === "state";
-    const ctx: RowContext = {
+    const read: RowContext = {
       ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),
-      crossings: crossingsOf(slotShapes, table.id, shape.referable),
       table: table.id,
       target: isState ? { entity: id as never } : { row: id as never },
       shape,
@@ -298,7 +297,17 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     const events: StoredEvent[] = await rowEvents(tx, table.id, id, {
       includePendingDeletionBlocks: true,
     });
-    return { table, isState, ctx, events };
+    const crossings = await withFills(
+      tx,
+      read,
+      crossingsOf(slotShapes, table.id, shape.referable),
+      slotShapes,
+      d.slot,
+      id,
+      events,
+      prior,
+    );
+    return { table, isState, ctx: { ...read, crossings }, events };
   };
   const rows: CancelRow[] = [];
   const cancelledAt = cancellationsOf(prior);

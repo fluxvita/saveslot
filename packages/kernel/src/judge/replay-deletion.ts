@@ -47,6 +47,7 @@ import {
   meet,
   minus,
 } from "../time/index.ts";
+import { fillsLeft } from "./across.ts";
 import { JudgeError } from "./errors.ts";
 import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
 import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
@@ -783,7 +784,7 @@ function* replayIn(
       repeated = repeatedWhenWritten(records, deleted);
       crossed++;
       table = shapeNow();
-      out.push({ ...r, ...open });
+      out.push({ ...r, items: fillsLeft(r.items, deleted, across.spared), ...open });
       // Its own array: `commit` adds to `out` and to the state both.
       state = new RowState(table, [...out]);
       continue;
@@ -1413,7 +1414,9 @@ function keptBy(
   };
   // A grace-period operation that took effect when written (some item in effect), with what it saw.
   const baselines = grace
-    .filter((y) => "items" in y && y.items.some((x) => effective(x.status)))
+    .filter(
+      (y) => "items" in y && y.kind !== "schema_switch" && y.items.some((x) => effective(x.status)),
+    )
     .map((y) => ({ op: y.op, event: y.event, seen: seenOfRecord(y) }));
   const out: KeptEffective[] = [];
   for (const r of records) {
