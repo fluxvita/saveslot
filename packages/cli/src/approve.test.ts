@@ -14,13 +14,9 @@ import { TEXTS } from "./texts.ts";
 const root = mkdtempSync(join(tmpdir(), "saveslot-cli-approve-"));
 const home = join(root, "home");
 const idOf = (n: number) => `cf_${String(n).padStart(16, "0")}`;
-const [ISSUE, RANGE, POLICY, EXPORT, OLD] = [1, 2, 3, 4, 5].map(idOf) as [
-  string,
-  string,
-  string,
-  string,
-  string,
-];
+const [ISSUE, RANGE, POLICY, EXPORT, OLD, INVITE, SHARE, LOST] = [1, 2, 3, 4, 5, 6, 7, 8].map(
+  idOf,
+) as [string, string, string, string, string, string, string, string];
 const AT = "2026-12-14T09:00:00.000Z";
 const slot = (n: number, name: string) => ({ id: `sl_${String(n).padStart(16, "0")}`, name });
 const CI = `ci_${"0".repeat(26)}`;
@@ -63,6 +59,22 @@ const LIST = [
   }),
   waiting(EXPORT, "export", { after_seq: 1, include_pending_deletion: true }, "console"),
 ];
+const AR = `ar_${"0".repeat(16)}`;
+const INV = `in_${"0".repeat(16)}`;
+const GIVEN = {
+  v: 1,
+  artifact: { id: AR, title: "Open notes" },
+  slot: slot(1, "ledger"),
+  columns: { rows: ["day"] },
+  params: [],
+};
+/** Listed only where a test asks for them. */
+const SHARING = [
+  waiting(INVITE, "artifact.share_invite", GIVEN),
+  waiting(SHARE, "artifact.share_confirm", { ...GIVEN, invitation: INV, acceptance: "a" }),
+  waiting(LOST, "artifact.share_confirm", { ...GIVEN, share: "sh_gone", acceptance: "a" }),
+];
+let sharing = false;
 const CONNECTION = { id: CI, name: "phone", scopes: ["saveslot.read"], created_at: AT };
 const LOG = `${JSON.stringify({
   saveslot_export: 1,
@@ -89,7 +101,17 @@ beforeAll(async () => {
     const path = req.url ?? "";
     if (req.method === "POST") posted.push(path);
     const closed = { id: OLD, kind: "export", status: "expired", expires_at: AT };
-    if (path === "/v1/confirmations") return json({ confirmations: LIST });
+    if (path === "/v1/confirmations") return json({ confirmations: sharing ? SHARING : LIST });
+    const invitation = { id: INV, artifact: AR, created_at: AT, expires_at: AT };
+    if (path === `/v1/artifacts/${AR}/shares`)
+      return json({
+        invitations: [{ ...invitation, status: "accepted", account: "sam", code: "7KQ2MX" }],
+        shares: [],
+      });
+    if (path === `/v1/confirmations/${INVITE}/approve`)
+      return json({ ...invitation, status: "waiting", link: "https://saveslot.example/invite#t" });
+    if (path === `/v1/confirmations/${SHARE}/approve`)
+      return json({ share: `sh_${"0".repeat(16)}`, state: "active", account: "sam" });
     if (path === "/v1/confirmations/reject") return json({ rejected: 4 });
     if (path === `/v1/confirmations/${OLD}`) return json(closed);
     if (path === `/v1/confirmations/${ISSUE}/reject`) {
@@ -219,6 +241,32 @@ describe("saveslot approve", () => {
     // One there already: refused with the operation still waiting.
     posted.length = 0;
     expect([(await cli([EXPORT, "-o", file], "y")).code, posted]).toEqual([2, []]);
+  });
+
+  it("sharing an Artifact: what it gives, and for a confirmation who it is for, read now; the link once", async () => {
+    sharing = true;
+    try {
+      const invite = await cli([INVITE], "y");
+      expect(invite.code, invite.err).toBe(0);
+      for (const x of ["Open notes", "ledger", TEXTS.shareSees, "day"])
+        expect(invite.asked).toContain(x);
+      expect(invite.out).toContain("https://saveslot.example/invite#t");
+      expect(invite.err).toContain(TEXTS.shareLinkOnce);
+      const share = await cli([SHARE], "y");
+      expect(share.code, share.err).toBe(0);
+      for (const x of ["sam", "7KQ2MX", TEXTS.shareCodeHint, "day"])
+        expect(share.asked).toContain(x);
+      posted.length = 0;
+      // Nobody to name: not asked, even with --yes, and not approved.
+      for (const answer of ["y", undefined]) {
+        const lost = await cli([LOST, "--yes"], answer);
+        expect([lost.code, lost.asked]).toEqual([3, ""]);
+        expect(lost.err).toContain(TEXTS.approveShareGone);
+      }
+      expect(posted).toEqual([]);
+    } finally {
+      sharing = false;
+    }
   });
 
   it("refuses one or all, without asking", async () => {
