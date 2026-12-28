@@ -23,7 +23,12 @@ const root = mkdtempSync(join(tmpdir(), "saveslot-invitation-access-"));
 const dir = join(root, "control");
 const id = (p: string, c: string) => `${p}_${c.repeat(26)}`;
 const TENANT = id("tn", "1") as TenantId;
-const [OWNER, ANN, BEN] = ["1", "2", "3"].map((c) => id("u", c)) as [UserId, UserId, UserId];
+const [OWNER, ANN, BEN, CAT] = ["1", "2", "3", "4"].map((c) => id("u", c)) as [
+  UserId,
+  UserId,
+  UserId,
+  UserId,
+];
 
 let db: TenantStore;
 let store: TenantStore;
@@ -198,7 +203,7 @@ beforeEach(async () => {
       "DELETE FROM invitations; DELETE FROM test_access; DELETE FROM tenants; DELETE FROM accounts",
     ),
   );
-  for (const u of [OWNER, ANN, BEN]) {
+  for (const u of [OWNER, ANN, BEN, CAT]) {
     await sql(
       "INSERT INTO accounts (id, name, password_hash, state) VALUES ($1, $1, 'x', 'active')",
       [u],
@@ -340,6 +345,33 @@ describe("confirming", () => {
     expect(await refusal(access.confirm(a.confirmation))).toBe("unavailable");
     go.resolve();
     expect(await row(a.id)).toMatchObject({ status: "accepted", result_id: null });
+  });
+
+  it("one confirmation at a time has a connection; one that waits too long is told so, and the next still waits", async () => {
+    const [a, b, c] = [await accepted(), await accepted(BEN), await accepted(CAT)];
+    const go = Promise.withResolvers<void>();
+    let [now, most] = [0, 0];
+    const connect: InvitationAccessDeps["connect"] = async () => {
+      most = Math.max(most, ++now);
+      // The first holds its connection until it is let go.
+      if (most === 1) await go.promise;
+      const own = await deps().connect();
+      return {
+        write: (fn) => own.write(fn),
+        close: async () => {
+          await own.close();
+          now--;
+        },
+      };
+    };
+    access = new InvitationAccess(deps({ connect, turnWaitMs: 300 }));
+    const first = refusal(access.confirm(a.confirmation));
+    expect(await refusal(access.confirm(b.confirmation))).toBe("unavailable");
+    const third = refusal(access.confirm(c.confirmation));
+    go.resolve();
+    expect([await first, await third]).toEqual(["done", "done"]);
+    expect(most).toBe(1);
+    expect(await having()).toEqual([ANN, CAT]);
   });
 
   it("the tenant's database was swapped meanwhile: starts over on the one the directory names", async () => {

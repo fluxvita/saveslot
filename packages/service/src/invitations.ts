@@ -72,7 +72,10 @@ export interface AccessKind {
      * nothing and does not stop a confirmation: it may be there still, and this one takes its place.
      */
     put(tx: Tx, i: Invitation, user: UserId, resultId: string): Promise<void>;
-    /** Deletes this invitation's row; nothing there is no error. */
+    /**
+     * Deletes this invitation's row, found by its result ID: another invitation to the same person
+     * may have put its own in its place. Nothing there is no error.
+     */
     remove(tx: Tx, i: Invitation): Promise<void>;
   };
   readonly tenant: {

@@ -36,6 +36,8 @@ import type { OpenTenant, TenantPool } from "./tenant-pool.ts";
 
 /** How long step 1 waits for what it reads of the tenant, all of it together. */
 export const TENANT_READ_WAIT_MS = 5_000;
+/** How long a confirmation waits for the one before it to give back the connection of step 1. */
+export const CONFIRM_TURN_WAIT_MS = 5_000;
 /** How often step 1 starts over when who accepted or the tenant's database changed under it. */
 const TRIES = 5;
 /**
@@ -49,13 +51,17 @@ const KEPT_DAYS = 30;
 
 export interface InvitationAccessDeps {
   readonly db: ControlDb;
-  /** Another connection to the control database, for one confirmation. */
+  /**
+   * Another connection to the control database, for step 1 of a confirmation: one at a time in a
+   * process, which the connection budget counts (06-cli §4.1 «Server mode configuration»).
+   */
   readonly connect: () => Promise<Pick<ControlDb, "write"> & { close(): Promise<void> }>;
   readonly control: { tenant(id: TenantId): Promise<TenantEntry | undefined> };
   readonly pool: Pick<TenantPool, "use">;
   readonly kinds: AccessKinds;
   readonly invitations: Pick<Invitations, "list" | "withdraw">;
   readonly tenantReadWaitMs?: number;
+  readonly turnWaitMs?: number;
 }
 
 export interface Confirmed {
@@ -86,6 +92,8 @@ class StartOver extends Error {
 
 export class InvitationAccess {
   readonly #d: InvitationAccessDeps;
+  /** Ends when the last confirmation in line has given back its connection. */
+  #last: Promise<void> = Promise.resolve();
   constructor(deps: InvitationAccessDeps) {
     this.#d = deps;
   }
@@ -137,16 +145,36 @@ export class InvitationAccess {
     const kind = this.#kind(seen.kind);
     // Worked out with no transaction open; the kind compares it once more when it writes.
     const covers = seen.acceptedBy === undefined ? undefined : await kind.tenant.covers(t, seen);
-    const own = await this.#d.connect();
-    let first: Confirmed & { readonly written: boolean };
-    try {
-      first = await own.write((tx) => this.#first(tx, t, entry, kind, seen, covers, o.acceptance));
-    } finally {
-      await own.close();
-    }
-    const { written, ...done } = first;
+    const { written, ...done } = await this.#inTurn(async () => {
+      const own = await this.#d.connect();
+      try {
+        return await own.write((tx) => this.#first(tx, t, entry, kind, seen, covers, o.acceptance));
+      } finally {
+        await own.close();
+      }
+    });
     if (!written) await this.#second(t, kind, done, covers);
     return done;
+  }
+
+  /** Runs `fn` after those that came before; `unavailable` when they take too long. */
+  async #inTurn<T>(fn: () => Promise<T>): Promise<T> {
+    const before = this.#last;
+    const mine = Promise.withResolvers<void>();
+    // One that gives up leaves its place, and those after it still wait for the ones before it.
+    this.#last = before.then(() => mine.promise);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, no) => {
+      timer = setTimeout(() => no(unavailable()), this.#d.turnWaitMs ?? CONFIRM_TURN_WAIT_MS);
+    });
+    try {
+      await Promise.race([before, late]);
+      clearTimeout(timer);
+      return await fn();
+    } finally {
+      clearTimeout(timer);
+      mine.resolve();
+    }
   }
 
   /** Step 1: the locks, the checks in the specification's order, and the two rows. */
@@ -426,6 +454,7 @@ export class InvitationAccess {
         [i.id, resultId],
       );
       if (r.rows.length === 0) return;
+      if (i.acceptedBy !== undefined) await lockAccess(tx, i.tenant, i.acceptedBy);
       await k.control.remove(tx, i);
       await tx.query(
         `UPDATE invitations SET status = 'withdrawn', account_name = NULL, end_result = true
