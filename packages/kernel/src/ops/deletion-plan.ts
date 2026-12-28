@@ -130,8 +130,13 @@ export type RefusedKind =
   | "revoke_noop_other_writer"
   | "revoke_awaiting_now_effective";
 
-const refuse = (kind: RefusedKind, message: string, detail: Record<string, unknown> = {}) =>
-  new WriteError("internal", `a deletion ${message} is not implemented`, {
+const refuse = (
+  kind: RefusedKind,
+  message: string,
+  detail: Record<string, unknown> = {},
+  wayOn = "",
+) =>
+  new WriteError("internal", `a deletion ${message} is not implemented${wayOn}`, {
     reason: "not_implemented",
     kind,
     ...detail,
@@ -1465,10 +1470,24 @@ export async function planDeletionOf(
           x.items.some((y) => y.target === r.item.target && y.k === r.item.k),
       );
       if (!had && !given) {
-        throw refuse("item_numbered_anew", "numbering an item anew", {
-          row: id,
-          item: `${r.item.event}/${r.item.target}/${r.item.k}`,
-        });
+        // An undo with more to put back once what lay over it is gone: the write it took back, whose
+        // sources deleted as well leave the undo nothing to put back.
+        const by = records.find((x) => x.event === r.item.event);
+        const undone = by?.kind === "undo" ? by.revert.before : undefined;
+        throw refuse(
+          "item_numbered_anew",
+          undone === undefined
+            ? "numbering an item anew"
+            : `leaving the undo of operation ${undone} (operation ${r.item.event}) more to put back`,
+          {
+            row: id,
+            item: `${r.item.event}/${r.item.target}/${r.item.k}`,
+            ...(undone === undefined ? {} : { undone }),
+          },
+          undone === undefined
+            ? ""
+            : `. Deleting every source of operation ${undone} together with these may go through`,
+        );
       }
     }
     // Every restatement any deletion or cancellation gave the row's items, cancelled ones' too: an

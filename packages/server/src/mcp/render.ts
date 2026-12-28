@@ -5850,6 +5850,10 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
   // A write whose version seen is before deletions that changed its row (04-contract-types
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
   if (c === "not_in_this_version" && reason === "not_implemented") {
+    // A deletion refused over an undo with more to put back: what to delete with it.
+    if (error["kind"] === "item_numbered_anew" && int(error["undone"]) !== undefined) {
+      return t`Nothing was deleted. Tell the user: what was to be deleted lies over an undo of ${op(error["undone"])}. Deleting every source of ${op(error["undone"])} together with it may go through (history_show gives them); that removes what they said for good: do it only if the user asks.`;
+    }
     const ids = arr(error["deletions"]);
     // A cancellation refused, with the row's later pending deletions to cancel before it.
     if (ids.length > 0 && error["kind"] === "cancellation_opens_item") {

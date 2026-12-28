@@ -537,6 +537,33 @@ describe.each(HOW)("an entity left with a value by the constant alone, the delet
   );
 });
 
+it(
+  "a constant over a write undone after the switch: refused, naming the write to delete as well",
+  async () => {
+    await draft([budget([AMOUNT, text("owner")])]);
+    await start("we said one", "2026-01-02", { amount: "a1", owner: "o1" });
+    await say("we said five", { valid_from: "2026-05-06", set: { owner: "o5" } });
+    await say("we said two", { valid_from: "2026-03-04", set: { owner: null } });
+    const undone = Number((await rows("SELECT max(op) AS op FROM log_events"))[0].op);
+    await draft([budget([AMOUNT, FILLED])]);
+    await w("we said back", [{ table: "budget", entity, revert: { undo: undone } }]);
+    // The words of the undo with it do not help: what it took back is still there.
+    for (const words of [["said five"], ["said five", "said back"]]) {
+      const e: Any = await preview(...words).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e?.detail).toMatchObject({ kind: "item_numbered_anew", undone });
+      expect(e.message).toContain(
+        `Deleting every source of operation ${undone} together with these`,
+      );
+    }
+    await confirm(await preview("said five", "said two"));
+    expect(await shown()).toEqual(["2026-01-02.. a1 o1"]);
+  },
+  T,
+);
+
 describe.each(HOW)("a filled stretch beginning where a write undone began, %s", (how) => {
   it.each([
     ["we said two", 1],

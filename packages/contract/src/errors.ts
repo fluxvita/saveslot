@@ -275,6 +275,11 @@ export interface ErrorDetails {
   // not_in_this_version
   value?: unknown;
   operation?: string;
+  /**
+   * A deletion refused with `kind` `item_numbered_anew` over an undo: the operation undone, whose
+   * sources deleted together with those named may let the deletion through (07-scope-v1 §7).
+   */
+  undone?: Seq;
 
   // internal
   /** Incident number for investigation; no content. */
