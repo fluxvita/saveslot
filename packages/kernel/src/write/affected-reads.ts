@@ -252,12 +252,15 @@ export async function impactOf(
     const nowThen =
       (t.time.type === "state" && t.time.granularity === "date" ? ctx.today : ctx.now) ?? "";
 
+    // A read made for an account an Artifact is shared with is recorded under the owner's user, who
+    // did not see it (12-artifacts/06-sharing §4): not theirs to be told of.
     const r = await tx.query<Record<string, unknown>>(
       `SELECT l.n, l.read_id, l.actor, l.at, l.operation, l.pos, l.valid, r.target, r.ver_op,
          r.ver_restore_count
        FROM read_log_rows r JOIN read_log l ON l.read_id = r.read_id
        WHERE r.table_id = $1 AND (r.target = $2 OR r.target IS NULL)
          AND NOT l.historical AND l.operation IN ('query', 'history', 'sql')
+         AND l.origin->>'share' IS NULL
        ORDER BY l.n, r.k`,
       [t.id, id],
     );

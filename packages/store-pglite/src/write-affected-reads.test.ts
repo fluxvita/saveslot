@@ -225,6 +225,41 @@ describe("affected_reads on an event table", () => {
   );
 });
 
+describe("a read made for an account an Artifact is shared with", () => {
+  it(
+    "is not the owner's: neither counted nor flagged, and the owner's own of the same row is",
+    async () => {
+      const both = await run("2026-11-03", 15);
+      const theirs = await run("2026-11-04", 7);
+      const own = { artifact: `ar_${"6".repeat(16)}`, rev: 3 };
+      const shared = { ...own, share: `sh_${"7".repeat(16)}`, viewer: `vw_${"8".repeat(16)}` };
+      const read = (km: number, origin: object) =>
+        sql(
+          s.store,
+          ctx(A),
+          { sql: `SELECT day FROM health.runs WHERE km = ${km}` },
+          { origin: origin as never },
+        );
+      await read(15, own);
+      await read(15, shared);
+      await read(7, shared);
+      const correct = (r: typeof both) =>
+        writing(
+          [{ intent: "correct", table: "runs", row: r.target.row, ver: r.ver, set: { km: 5 } }],
+          B,
+        );
+      // Two reads recorded under the owner's user, one of them the owner's.
+      expect((await correct(both)).affected_reads).toMatchObject({ count: 1, possible: 1 });
+      expect((await correct(theirs)).affected_reads?.count ?? 0).toBe(0);
+      const flagged = (await reading({ table: "runs" }, A)).rows
+        .filter((x) => x.marks?.possibly_affected !== undefined)
+        .map((x) => x.row);
+      expect(flagged).toEqual([both.target.row]);
+    },
+    T,
+  );
+});
+
 describe("affected_reads in a replay", () => {
   it(
     "the same request again leaves affected_reads out and says so",
