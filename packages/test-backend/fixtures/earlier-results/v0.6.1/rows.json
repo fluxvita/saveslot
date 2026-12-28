@@ -1,0 +1,44 @@
+{
+  "none-pending": {
+    "on": {
+      "table": "home.t",
+      "row": "r_4BJW692BRAS026TWMHVRWH05EW"
+    },
+    "from": 2
+  },
+  "none-cancelled": {
+    "on": {
+      "table": "home.t",
+      "row": "r_WQ0C1JY2CYT8GE6CVW9R8T91S1"
+    },
+    "from": 2
+  },
+  "event-pending": {
+    "on": {
+      "table": "home.t",
+      "row": "r_5EBBYAGXWY1T21HX44X8WTSPFT"
+    },
+    "from": 2
+  },
+  "event-cancelled": {
+    "on": {
+      "table": "home.t",
+      "row": "r_QJM3STGZZ1PD48TTEXZRAM425S"
+    },
+    "from": 2
+  },
+  "state-pending": {
+    "on": {
+      "table": "home.t",
+      "entity": "e_PJ4440G01HGRXVHY988MMBRDV0"
+    },
+    "from": 2
+  },
+  "state-cancelled": {
+    "on": {
+      "table": "home.t",
+      "entity": "e_CBA5PKPTADCZE0PHS7PR97Z45P"
+    },
+    "from": 2
+  }
+}
