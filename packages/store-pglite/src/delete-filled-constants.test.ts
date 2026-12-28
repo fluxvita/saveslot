@@ -749,6 +749,88 @@ it.each(["none", "event", "state"] as const)(
   T,
 );
 
+// An earlier deletion makes a write-back take the value of another write, and gives it in blocks of
+// its own (09-event-format §3.5, §5.9); the same row holds a constant, filled in before the undo or
+// after it, and on a state table the write whose value was taken gives the constant its days.
+describe.each(["none", "event", "state"] as const)(
+  "a table of kind %s, an earlier deletion",
+  (kind) => {
+    for (const switched of ["before the undo", "after the undo"] as const)
+      it.each(["pending", "cancelled", "both cancelled"] as const)(
+        `gave a value deleted later, the constant filled in ${switched}: %s`,
+        async (first) => {
+          const state = kind === "state";
+          let target: Op = {};
+          let seen: string | undefined;
+          const put = async (words: string, op: Op) => {
+            const r = await w(words, [
+              { table: "budget", ...target, ...(seen === undefined ? {} : { ver: seen }), ...op },
+            ]);
+            const t = r.ops[0].target;
+            target = t.entity === undefined ? { row: t.row } : { entity: t.entity };
+            seen = r.ops[0].ver ?? seen;
+            return r.seq as number;
+          };
+          const days = (from: string, to?: string) =>
+            state ? { valid_from: from, ...(to === undefined ? {} : { valid_to: to }) } : {};
+          await draft([budget([AMOUNT, text("owner")], kind)]);
+          await put("we said keepone", {
+            intent: "insert",
+            ...days("2026-01-01"),
+            set: { amount: "keep", ...(kind === "event" ? { on: "2026-01-01" } : {}) },
+          });
+          await put("we said quince", {
+            intent: "update",
+            ...days("2026-02-03", "2026-08-09"),
+            set: { amount: "quince", ...(state ? { owner: "ann" } : {}) },
+          });
+          await put("we said medlar", {
+            intent: "update",
+            ...days("2026-02-03", "2026-08-09"),
+            set: { amount: "medlar" },
+          });
+          const fill = () => draft([budget([AMOUNT, FILLED], kind)]);
+          if (switched === "before the undo") await fill();
+          const plain = await put("we said plain", {
+            intent: "update",
+            ...days("2026-04-05", "2026-05-06"),
+            set: { amount: "plain" },
+          });
+          await put("we said back", { revert: { undo: plain } });
+          if (switched === "after the undo") await fill();
+          expect((await shown()).filter((x) => x.includes("medlar"))).not.toEqual([]);
+
+          const one = await drop("said medlar");
+          const between = await shown();
+          expect(between.filter((x) => x.includes("quince"))).not.toEqual([]);
+          await same();
+          if (first !== "pending") await end("cancelled", one.id);
+          const before = await shown();
+          const two = await drop("said quince");
+          expect(two.fills).toBe(state ? 2 : 0);
+          expect((await shown()).filter((x) => x.includes("quince"))).toEqual([]);
+          await same();
+          if (first === "both cancelled") {
+            await end("cancelled", two.id);
+            expect(await shown()).toEqual(before);
+            await same();
+            return;
+          }
+          if (first === "pending") await end("executed", one.id);
+          await end("executed", two.id);
+          expect(
+            // Where medlar is kept, it states the days of quince as well.
+            await holding(
+              first === "pending" ? ["quince", "medlar", "2026-02-03", "2026-08-09"] : ["quince"],
+            ),
+          ).toEqual([]);
+          await same();
+        },
+        T,
+      );
+  },
+);
+
 describe.each(["none", "event"] as const)("a table of kind %s", (kind) => {
   it.each(HOW)(
     "a filled row: the constant stays with the row, the deletion %s",
