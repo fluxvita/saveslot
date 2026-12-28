@@ -344,7 +344,10 @@ function revokesOver(state: RowState, s: Interval, at: Limit): Item[] {
           later(x, r) &&
           live(x) &&
           (x.content.kind === "restore" ||
-            (x.target !== "existence" && x.content.kind === "value")),
+            // A schema switch's constant fills a row that is there: it ends no revoke.
+            (x.target !== "existence" &&
+              x.content.kind === "value" &&
+              x.schemaConst === undefined)),
       ),
   );
 }
@@ -388,7 +391,9 @@ function endedBy(state: RowState, t: Target, x: Item, p: BizPoint, at: Limit): I
         (t === "existence" &&
           x.content.kind === "revoke" &&
           (y.content.kind === "restore" ||
-            (y.target !== "existence" && y.content.kind === "value")))) &&
+            (y.target !== "existence" &&
+              y.content.kind === "value" &&
+              y.schemaConst === undefined)))) &&
       y.valid.some((v) => (v.from === null || v.from <= p) && (v.to === null || p <= v.to)),
   );
   return over.flatMap((y) => endedBy(state, t, y, p, at));
