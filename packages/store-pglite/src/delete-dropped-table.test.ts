@@ -755,6 +755,38 @@ describe.each(["executed", "cancelled"] as const)(
   },
 );
 
+// The deletion closes the item, not the drop; cancelled, the revoke is on a table nothing refers to
+// any more, and is judged anew.
+it.each(["executed", "cancelled"] as const)(
+  "a revoke awaiting its referrers' confirmation, its own words deleted, then both tables dropped: the deletion %s",
+  async (how) => {
+    await draft([RUNS, MEALS, DISHES]);
+    const a = await w("we said rowword", [
+      { table: "meals", intent: "insert", set: { name: "lunch", note: "plain" } },
+    ]);
+    const on = { table: "meals", row: a.ops[0].target.row };
+    await w("we said referrerword", [
+      { table: "dishes", intent: "insert", set: { dish: "soup", meal: on.row } },
+    ]);
+    const r = await w("we said revokeword", [{ ...on, intent: "revoke", ver: a.ops[0].ver }]);
+    expect(r.pending[0].reason).toBe("referenced_row");
+    const d = await confirm(await preview("revokeword"));
+    const closed = await items();
+    expect(closed).toEqual(["awaiting_confirmation superseded"]);
+    await same();
+    await draft([RUNS], ["meals", "dishes"]);
+    expect(await items()).toEqual(closed);
+    await same();
+    await end(how, d.deletion.id);
+    expect(await items()).toEqual(closed);
+    if (how === "executed") expect(await holding(["revokeword"])).toEqual([]);
+    else expect((await holding(["revokeword"])).length).toBeGreaterThan(0);
+    expect((await holding(["rowword"])).length).toBeGreaterThan(0);
+    await same();
+  },
+  T,
+);
+
 describe("the v of the events", () => {
   const minimal = async (table: string, row: string, v: number) => {
     const self = Number((await rows("SELECT max(seq) AS s FROM log_events"))[0].s) + 1;

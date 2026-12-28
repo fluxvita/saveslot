@@ -2,7 +2,7 @@
 // period»; 07-schema-evolution «Judged again at confirmation»): one that rebuilds a
 // table otherwise than by adding optional fields would leave a deletion that affects a row of it with
 // no way to be cancelled; one that adds the first reference to a table may. One that drops a table
-// holds nothing up: the deletion is carried out, or cancelled, after it (03-deletion «Rows of a table
+// is not held up: the deletion is carried out, or cancelled, after it (03-deletion «Rows of a table
 // dropped since»). Judged where the switch is, when a draft is confirmed and again when its migration builds; a draft's detail and the list
 // say how it stands as they are read.
 //
