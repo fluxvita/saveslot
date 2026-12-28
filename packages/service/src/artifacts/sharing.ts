@@ -10,7 +10,7 @@ import type { InvitationAccess } from "../invitation-access.ts";
 import { type Invitation, type Invitations, lockAccess, shortCode } from "../invitations.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import type { TenantPool } from "../tenant-pool.ts";
-import { seen } from "./reads.ts";
+import { seen, specOf } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
 import { noShare } from "./share-evaluate.ts";
 import { indexedShares, standingOf } from "./share-index.ts";
@@ -78,6 +78,14 @@ export class ArtifactSharing {
   readonly #d: ArtifactSharingDeps;
   constructor(deps: ArtifactSharingDeps) {
     this.#d = deps;
+  }
+
+  /** The Artifact's title, for the person an invitation to it was sent to. */
+  title(tenant: TenantId, artifact: string): Promise<string> {
+    return this.#d.pool.use(tenant, async (t) => {
+      const c = ownerCall(this.#d.role, t);
+      return specOf((await seen(c, { role: this.#d.role }, artifact)).artifact.spec).spec.title;
+    });
   }
 
   /** `artifact.shares`: the open invitations of the Artifact, and its shares, the oldest first. */

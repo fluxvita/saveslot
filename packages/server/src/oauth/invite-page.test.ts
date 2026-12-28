@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ContractError, TenantPoolError } from "@fluxvita/saveslot-service";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { inviteBed, PEOPLE, TENANT } from "../testing/invite-page.fixture.ts";
 import { INVITE_SCRIPT } from "./invite-page.ts";
@@ -109,6 +110,20 @@ describe("the page for accepting an invitation", () => {
     expect((await post("ben", { token })).html).toContain(GONE);
   });
 
+  it("an Artifact: live results, no SQL, viewing recorded; deleted since, the one wording; not to be read now, 503", async () => {
+    const { token } = await b.send();
+    const { html } = await post("ann", { token });
+    for (const text of ["live results", "The SQL", "is recorded"]) expect(html).toContain(text);
+    b.read.fails = new ContractError("not_found", "gone", { reason: "artifact" });
+    expect((await post("ann", { token })).html).toContain(GONE);
+    b.read.fails = new TenantPoolError("pool_full", "full");
+    const busy = await post("ann", { token });
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("retry-after")).toBe("5");
+    delete b.read.fails;
+    expect((await post("ann", { token })).status).toBe(200);
+  });
+
   it("with no name filled in, says so, and does not use the account's name", async () => {
     const { token } = await b.send();
     const { html } = await post("ann", { token });
@@ -181,7 +196,7 @@ describe("the page for accepting an invitation", () => {
     const { token } = await b.send();
     expect((await post("owner", { token })).html).toContain("from your own account");
     b.has.add(PEOPLE.ben);
-    expect((await post("ben", { token })).html).toContain("You already have");
+    expect((await post("ben", { token })).html).toContain("You can already see this page.");
   });
 
   it("the tenant that sent it is being deleted: 503 with Retry-After, and the link is kept", async () => {

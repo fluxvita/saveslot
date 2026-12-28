@@ -211,7 +211,7 @@ describe("accepting", () => {
     const { invitation, token } = await send();
     expect(await open.accept(token, OWNER, "o")).toEqual({ is: "own" });
     await sql("INSERT INTO test_access VALUES ('r0', $1, 'ar_1', $2)", [TENANT, ANN]);
-    expect(await open.accept(token, ANN, "Ann")).toEqual({ is: "has_already" });
+    expect(await open.accept(token, ANN, "Ann")).toEqual({ is: "has_already", kind: "artifact" });
     expect(await open.look("no-such-token", ANN)).toEqual({ is: "gone" });
     await past(invitation.id);
     expect(await open.accept(token, BEN, "Ben")).toEqual({ is: "gone" });

@@ -119,7 +119,7 @@ export type InvitationLook =
   /** It is this person's own tenant's. */
   | { readonly is: "own" }
   /** This person has what it gives already, by the kind's rows in the control database. */
-  | { readonly is: "has_already" }
+  | { readonly is: "has_already"; readonly kind: InvitationKind }
   /** The tenant that sent it cannot be used for now. */
   | { readonly is: "unavailable" }
   /** Any other reason, in one wording. */
@@ -322,7 +322,8 @@ export class Invitations {
     if (!served) return { is: "unavailable" };
     if (of.owner === user) return { is: "own" };
     if (mine) return { is: "accepted", invitation: i, code: shortCode(i.id, user) };
-    if ((await kind.control.other(tx, i, user)) !== undefined) return { is: "has_already" };
+    if ((await kind.control.other(tx, i, user)) !== undefined)
+      return { is: "has_already", kind: i.kind };
     return { is: "open", invitation: i };
   }
 

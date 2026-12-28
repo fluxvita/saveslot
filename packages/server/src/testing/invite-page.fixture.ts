@@ -14,6 +14,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { oauthTestBed } from "../../../service/src/oauth.fixture.ts";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { artifactInvitationPage } from "../oauth/invite-artifact.ts";
 import { handleOAuth } from "../oauth/routes.ts";
 
 const id = (p: string, c: string) => `${p}_${c.repeat(26)}`;
@@ -61,6 +62,8 @@ export async function inviteBed(dir: string) {
   } as unknown as AccessKind;
   const service = new Invitations(bed.control, { artifact: kind });
 
+  /** What reading the Artifact's title fails with, when set; the title is its ID otherwise. */
+  const read: { fails?: Error } = {};
   /** What each person's login gives as their name now. */
   const names: Record<Person, string> = { owner: "Olive", ann: "Ann <b>", ben: "Ben" };
   const begun: { returnTo: string; promptLogin: boolean }[] = [];
@@ -111,8 +114,11 @@ export async function inviteBed(dir: string) {
       warn: (event, f) => log.push({ event, ...f }),
       invitations: {
         service,
-        gives: {
-          artifact: async (i) => [{ label: "What you can read", value: i.given["artifact"] ?? "" }],
+        kinds: {
+          artifact: artifactInvitationPage(async (_, artifact) => {
+            if (read.fails !== undefined) throw read.fails;
+            return artifact;
+          }),
         },
       },
     } as Parameters<typeof handleOAuth>[2]).then((handled) => {
@@ -134,6 +140,7 @@ export async function inviteBed(dir: string) {
     base,
     service,
     names,
+    read,
     begun,
     log,
     has,
@@ -146,6 +153,7 @@ export async function inviteBed(dir: string) {
       }),
     reset: async () => {
       has.clear();
+      delete read.fails;
       begun.length = 0;
       log.length = 0;
       Object.assign(names, { owner: "Olive", ann: "Ann <b>", ben: "Ben" });
