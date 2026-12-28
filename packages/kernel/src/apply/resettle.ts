@@ -16,7 +16,9 @@
 // No row a deletion still pending touched is listed. What the row holds then is what that deletion
 // leaves of it, and an item can have been given by a block a later deletion clears while the copy
 // here stays: a replay from empty would come to this event without the item. A deletion is pending by
-// its events before this one, never by the clock, so a replay finds the same.
+// its events before this one, never by the clock, so a replay finds the same. Nor does the slot of
+// the event have its own deletion pending: that clears what was written up to its confirmation, and
+// a value copied here after it would stay.
 
 import {
   type CompiledBaseTable,
@@ -70,6 +72,15 @@ export async function readResettled(
     rowId: string,
   ) => Promise<{ openCells: OpenCell[]; count: number }>,
 ): Promise<ResettledRow[]> {
+  const whole = await tx.query<{ id: string }>(
+    "SELECT id FROM deletions WHERE state = 'pending' AND kind = 'slot' AND slot_id = $1",
+    [slot],
+  );
+  if (whole.rows.length > 0)
+    throw inconsistent(
+      seq,
+      `slot ${slot} is to be deleted whole (${whole.rows.map((d) => d.id).join(", ")})`,
+    );
   const versions = await slotVersions(tx, slot);
   const now = versions.at(-1) as SlotVersion | undefined;
   const compiled: CompiledSchema | undefined = now?.compiled;

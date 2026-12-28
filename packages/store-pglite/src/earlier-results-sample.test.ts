@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Any,
   cancel,
+  cancelSlot,
   carryOut,
   ctx,
   holding,
@@ -29,6 +30,7 @@ import {
   pendingDeletion,
   readsGiving,
   remove,
+  removeSlot,
   replaysTheSame,
   restart,
   store,
@@ -154,6 +156,18 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
     expect(await readsGiving(on, "quince")).toEqual(before);
     await carryOut(await remove(from));
     expect(await holding("quince")).toEqual([]);
+    await replaysTheSame();
+  }, 240_000);
+
+  it("not settled again while the whole slot is to be deleted, and again once that is withdrawn", async () => {
+    const { on } = await imported(`${kind}-pending`);
+    await cancel(await pendingDeletion());
+    const before = await readsGiving(on, "quince");
+    const whole = await removeSlot();
+    await expect(settle(on)).rejects.toThrow(`is to be deleted whole (${whole})`);
+    await cancelSlot(whole);
+    await settle(on);
+    expect(await readsGiving(on, "quince")).toEqual(before);
     await replaysTheSame();
   }, 240_000);
 

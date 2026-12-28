@@ -8,7 +8,9 @@ import { join } from "node:path";
 import {
   type AnchorStore,
   cancelDeletion,
+  cancelSlotDeletion,
   confirmDeletion,
+  confirmSlotDeletion,
   createOpsContext,
   createTenant,
   executeDeletion,
@@ -17,6 +19,7 @@ import {
   pending,
   policySet,
   previewDeletion,
+  previewSlotDeletion,
   query,
   reconcileLog,
   resolve,
@@ -276,6 +279,19 @@ export const carryOut = async (id: string, by?: "earlier"): Promise<void> => {
   expect(untold).toEqual([]);
   if (by === undefined) expect(left).toEqual([]);
   else expect(left.length).toBeGreaterThan(0);
+};
+/** Confirms the deletion of the whole slot; its ID. */
+export const removeSlot = async (): Promise<string> => {
+  const [x] = await rows("SELECT id FROM slots");
+  const { binding } = await previewSlotDeletion(s.store, ctx(), { slot_id: x.id } as never);
+  const d: Any = await confirmSlotDeletion(s.store, anchor, ctx(), {
+    binding,
+    handle: `dc_${++second}`,
+  } as never);
+  return d.deletion.id;
+};
+export const cancelSlot = async (deletion: string): Promise<void> => {
+  await cancelSlotDeletion(s.store, anchor, ctx(), { deletion } as never);
 };
 /** The one deletion pending. */
 export const pendingDeletion = async (): Promise<string> => {
