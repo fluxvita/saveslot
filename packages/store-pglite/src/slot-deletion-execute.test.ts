@@ -23,6 +23,7 @@ import {
   issueConnection,
   loadRsql,
   overdueDeletions,
+  pending,
   pending as pendingItems,
   planOf,
   previewDeletion,
@@ -637,6 +638,39 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
           },
         ],
       );
+    },
+    T,
+  );
+
+  it(
+    "lists of items and of sources over both slots stay, their shape without the slot's ID; over the slot and nothing else, they go",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      const flush = () =>
+        flushReads(
+          s.store,
+          createOpsContext({ ...ctxFields(), actor: "system", task: null, trigger: "flushReads" }),
+        );
+      await pending(s.store, ctx(), {});
+      await sources(s.store, ctx(), { mode: "list" } as never);
+      await sources(s.store, ctx(), { mode: "search", q: "tea" } as never);
+      await pending(s.store, ctx(), { slot: "diary" } as never);
+      await flush();
+      const r = await deleteWhole(diary);
+      await run(r.deletion.expires_at);
+      const left = await rows<{ operation: string; slot_id: string | null; shape: string }>(
+        "SELECT operation, slot_id, shape FROM read_log WHERE operation IN ('pending', 'sources') ORDER BY n",
+      );
+      expect(left.map((x) => ({ ...x, shape: JSON.parse(x.shape) }))).toEqual([
+        {
+          operation: "pending",
+          slot_id: null,
+          shape: { list: true, slot: null, slots: [ledger], status: "open", type: null },
+        },
+        { operation: "sources", slot_id: null, shape: { mode: "list", slots: [ledger] } },
+        { operation: "sources", slot_id: null, shape: { mode: "search", slots: [ledger] } },
+      ]);
     },
     T,
   );

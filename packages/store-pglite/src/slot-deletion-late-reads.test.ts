@@ -13,6 +13,7 @@ import {
   createOpsContext,
   createTenant,
   loadRsql,
+  pending,
   previewSlotDeletion,
   query,
   type ReadEntry,
@@ -149,6 +150,8 @@ const READS: Record<string, (store: TenantStore) => Promise<unknown>> = {
   "the catalog of both": (x) => catalog(x, ctx(), {}),
   "the slot's own catalog": (x) => catalog(x, ctx(), { level: "schema", slot: "diary" }),
   "the sources of both": (x) => sources(x, ctx(), { mode: "list" }),
+  "a search of both's sources": (x) => sources(x, ctx(), { mode: "search", q: "said" }),
+  "the items of both": (x) => pending(x, ctx(), {}),
 };
 
 describe("a read's record written after its slot was deleted whole", () => {

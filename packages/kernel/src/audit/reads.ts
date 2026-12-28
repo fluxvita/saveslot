@@ -23,8 +23,12 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, type JcsValue } from "@fluxvita/saveslot-contract-core";
-import { catalogShapeSlots, catalogShapeWithout } from "../store/catalog-shape.ts";
 import { type ReadTx, sqlStateOf, type Tx } from "../store/ports.ts";
+import {
+  SEVERAL_SHAPE_OPERATIONS,
+  severalShapeSlots,
+  severalShapeWithout,
+} from "../store/several-slots-shape.ts";
 import { storeIdentity } from "./store-identity.ts";
 
 /** A read's ID (01-objects «How identifiers are written»): `rd_` and 16 Crockford Base32 characters. */
@@ -290,9 +294,9 @@ async function withoutDeletedSlots(
     if (e.slot !== undefined) return gone.has(e.slot) ? [] : [e];
     if (!slotsOf(e).some((s) => gone.has(s))) return [e];
     const shape =
-      e.operation !== "catalog" || e.shape === undefined
+      !SEVERAL_SHAPE_OPERATIONS.includes(e.operation) || e.shape === undefined
         ? undefined
-        : catalogShapeWithout(
+        : severalShapeWithout(
             e.shape,
             (s) => gone.has(s),
             (t) => !tables.has(t),
@@ -311,16 +315,19 @@ async function withoutDeletedSlots(
 }
 
 /**
- * The slots a record names: its own, those whose `sv` it read, a `catalog` shape's. A record of
- * several slots that holds rows or tables is a `sql` read's, which has the `sv` of each; one that
- * holds an item's or a row's version last read has its slot.
+ * The slots a record names: its own, those whose `sv` it read, those its shape lists
+ * (../store/several-slots-shape.ts). A record of several slots that holds rows or tables is a `sql`
+ * read's, which has the `sv` of each; one that holds an item's or a row's version last read has its
+ * slot.
  */
 function slotsOf(e: ReadEntry): string[] {
   return [
     ...(e.slot === undefined ? [] : [e.slot]),
     ...e.lastRead.filter((x) => x.kind === "sv").map((x) => x.target),
-    ...(e.slot === undefined && e.operation === "catalog" && e.shape !== undefined
-      ? (catalogShapeSlots(e.shape)?.slots ?? [])
+    ...(e.slot === undefined &&
+    SEVERAL_SHAPE_OPERATIONS.includes(e.operation) &&
+    e.shape !== undefined
+      ? (severalShapeSlots(e.shape)?.slots ?? [])
       : []),
   ];
 }

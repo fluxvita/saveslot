@@ -164,14 +164,21 @@ describe("a read of several slots", () => {
   );
 
   it(
-    "a catalog of them all is in each; a list of items or of sources says no slot and is in none",
+    "a catalog of them all is in each, as a list of items, a list and a search of sources are",
     async () => {
       await catalog(s.store, ctx(), {});
       expect(await keptBy(slots)).toEqual([true, true, true]);
       await pending(s.store, ctx(), {});
-      expect(await keptBy(slots)).toEqual([false, false, false]);
+      expect(await keptBy(slots)).toEqual([true, true, true]);
       await sources(s.store, ctx(), { mode: "list" } as never);
-      expect(await keptBy(slots)).toEqual([false, false, false]);
+      expect(await keptBy(slots)).toEqual([true, true, true]);
+      await sources(s.store, ctx(), { mode: "search", q: "marmalade" } as never);
+      expect(await keptBy(slots)).toEqual([true, true, true]);
+      // Never the text searched for.
+      const shapes = await s.store.read(async (tx) =>
+        (await tx.query<{ shape: string }>("SELECT shape FROM read_log")).rows.map((r) => r.shape),
+      );
+      expect(shapes.join()).not.toContain("marmalade");
       await sources(s.store, ctx(), { mode: "list", slot: "ledger" } as never);
       expect(await keptBy(slots)).toEqual([false, true, false]);
     },
