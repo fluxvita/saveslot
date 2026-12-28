@@ -211,9 +211,9 @@ interface TargetRef {
 
 ```ts
 interface Actor {
-  kind: "connection" | "user" | "system";
-  id: string;            // ConnectionId、用户 ID，或 "system"
-  name: string;          // 连接实例名（"MacBook · Claude Code"）、用户给自己填的名字（没有时是他的 ID，见下），或 "system"
+  kind: "connection" | "user" | "member" | "system";
+  id: string;            // ConnectionId、用户 ID、成员 ID（"mb_…"），或 "system"
+  name: string;          // 连接实例名（"MacBook · Claude Code"）、用户给自己填的名字（没有时是他的 ID，见下）、成员的标签，或 "system"
   /** 主体已吊销（revoked）或因导入而停用（disabled）时给；正常时不给。它写过的数据 actor 不变，名字照旧显示。 */
   state?: "revoked" | "disabled";
 }
@@ -482,8 +482,8 @@ interface CatalogList extends CommonResult, PageResult {
   /** 调用方是谁（04-contract 第 10 节 catalog）。list 档的结果里总有；MCP 的 slot_list 文本不显示它。 */
   caller: {
     actor: PrincipalId;
-    kind: "user" | "connection";
-    name?: UntrustedText;            // 连接实例的名字；用户会话不给
+    kind: "user" | "member" | "connection";
+    name?: UntrustedText;            // 连接实例的名字，或成员的标签；用户会话不给
     scopes: Scope[];                 // 用户会话给全部 scope
     slots: "all" | SlotId[];
   };
@@ -1017,7 +1017,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 仍引用着将被整行删除的行 / 实体的行：它们不变，之后读取时带 dangling_ref 标记。最多 50 条，另给总数。 */
   dangling_refs: Array<{ target: TargetRef; field: FieldName; to: TargetRef }>;
   dangling_refs_total: number;
-  /** 不会删除的。connection_names：连接实例的名称不是由源数据得出的，不在级联范围内。
+  /** 不会删除的。connection_names：连接实例的名称与成员的标签不是由源数据得出的，不在级联范围内。
    *  operation_labels：没有任何源数据的操作（提交 schema 草稿、确认删除、既没带证据也没带 note 的 resolve）自报的 task 与显式幂等键，没有来源可沿着删。 */
   not_deleted: Array<{ kind: "external_file" | "schema_text" | "retained_metadata" | "connection_names" | "operation_labels"; sources?: SourceId[] }>;
   /** 删除后仍保留、但不再支撑任何数据的源数据：只列这次删除之后由"支撑了数据"变成"什么都不支撑"的。
@@ -1576,8 +1576,8 @@ interface ActivityEntry {
   slot?: SlotName;                     // slot 现在还在、没有冻结时给
   actor: {
     id: PrincipalId;
-    kind: "user" | "connection" | "system";
-    name?: UntrustedText;              // 连接实例的当前名字；用户与 system 不给
+    kind: "user" | "connection" | "member" | "system";
+    name?: UntrustedText;              // 连接实例的当前名字，或成员的标签；用户与 system 不给
   };
   kind: ActivityKind;
   event_type: string;                  // 头事件的 type（09 §4.1）
@@ -2520,7 +2520,7 @@ type Notice =
 type Scope = "saveslot.read" | "saveslot.write" | "saveslot.schema" | "saveslot.delete" | "saveslot.artifact";
 
 interface ConnectionsIssueParams {
-  /** 建议写成"设备 · Agent"。同一用户下不重名，重名报 invalid_argument（duplicate_name，param: "name"）；按存下的字符串逐码点比较，不折叠大小写；已吊销、已停用的连接实例的名字仍然占用（历史里同一个名字只指一个主体）。 */
+  /** 建议写成"设备 · Agent"。同一个租户里不重名，连接实例与成员合在一起比，重名报 invalid_argument（duplicate_name，param: "name"）；按存下的字符串逐码点比较，不折叠大小写；已吊销、已停用的名字仍然占用（历史里同一个名字只指一个主体）。 */
   name: string;
   /** 必须包含 saveslot.read。默认 ["saveslot.read", "saveslot.write", "saveslot.schema"]：能读写、能新建 slot，不能删除；`saveslot.delete` 与 `saveslot.artifact` 总要显式给。
    *  OAuth 授权请求没有请求 scope 时提供全部五个、都预选（04-contract 第 12 节）。 */
@@ -2535,6 +2535,7 @@ interface Connection {
   slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot 范围；不给 = 全部。给了而为空数组 = 范围里的 slot 都已移除，或恢复备份补回的范围为空（09 §5.3），看不到任何 slot（不是全部）
   via: "token" | "oauth";        // 本地令牌 / 静态令牌，或一次 OAuth 授权
   client?: string;               // via: oauth 时的客户端标识
+  member?: { id: string; label: UntrustedText };   // 签发它的成员；租户自己的用户签发的不给。只给有管理权限的人
   issued_via?: "recent_login";   // 工作台会话在人刚登录过时签发的，没有经过确认（13-web-viewer/08-reverification §2.1）；connections.list 给出，只有服务器模式有
   created_at: Instant;
   /** 最近一次使用：它最后追加进日志的那次操作的记录时刻与它最后一次读取记录的时刻，取较晚的；查询时得出，认证的路径上不写任何东西。

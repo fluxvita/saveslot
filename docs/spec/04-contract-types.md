@@ -211,9 +211,9 @@ interface TargetRef {
 
 ```ts
 interface Actor {
-  kind: "connection" | "user" | "system";
-  id: string;            // a ConnectionId, a user ID, or "system"
-  name: string;          // the connection name ("MacBook · Claude Code"), the name the user filled in for themselves (their ID when there is none, see below), or "system"
+  kind: "connection" | "user" | "member" | "system";
+  id: string;            // a ConnectionId, a user ID, a member ID ("mb_…"), or "system"
+  name: string;          // the connection name ("MacBook · Claude Code"), the name the user filled in for themselves (their ID when there is none, see below), a member's label, or "system"
   /** Given when the principal has been revoked (revoked) or deactivated by an import (disabled); not given when normal. The actor of the data it has written does not change, and the name is still displayed as before. */
   state?: "revoked" | "disabled";
 }
@@ -481,8 +481,8 @@ interface CatalogList extends CommonResult, PageResult {
   /** Who the caller is (04-contract section 10 catalog). Always in the result of the list level; MCP's slot_list text does not show it. */
   caller: {
     actor: PrincipalId;
-    kind: "user" | "connection";
-    name?: UntrustedText;            // a connection's name; not given for a user session
+    kind: "user" | "member" | "connection";
+    name?: UntrustedText;            // a connection's name, or a member's label; not given for a user session
     scopes: Scope[];                 // every scope for a user session
     slots: "all" | SlotId[];
   };
@@ -1015,7 +1015,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   /** Rows that still reference a row / entity that will be deleted as a whole row: they stay unchanged, and later reads carry a dangling_ref flag. At most 50, with a total given separately. */
   dangling_refs: Array<{ target: TargetRef; field: FieldName; to: TargetRef }>;
   dangling_refs_total: number;
-  /** What will not be deleted. connection_names: the name of a connection is not derived from source data, so it is outside the cascade.
+  /** What will not be deleted. connection_names: the name of a connection and the label of a member are not derived from source data, so they are outside the cascade.
    *  operation_labels: for operations that have no source data (submitting a schema draft, confirming a deletion, a resolve that carries neither evidence nor a note), the self-reported task and the explicit idempotency key; there is no provenance to follow for deleting them. */
   not_deleted: Array<{ kind: "external_file" | "schema_text" | "retained_metadata" | "connection_names" | "operation_labels"; sources?: SourceId[] }>;
   /** Source data that is kept after the deletion but no longer supports any data: only those that go from "supported data" to "supports nothing" as a result of this deletion.
@@ -1574,8 +1574,8 @@ interface ActivityEntry {
   slot?: SlotName;                     // given while the slot still exists and is not frozen
   actor: {
     id: PrincipalId;
-    kind: "user" | "connection" | "system";
-    name?: UntrustedText;              // a connection's current name; not given for a user or system
+    kind: "user" | "connection" | "member" | "system";
+    name?: UntrustedText;              // a connection's current name, or a member's label; not given for a user or system
   };
   kind: ActivityKind;
   event_type: string;                  // the head event's type (09 §4.1)
@@ -2517,7 +2517,7 @@ Except for `policy.get`, only given to user sessions; not exposed through MCP.
 type Scope = "saveslot.read" | "saveslot.write" | "saveslot.schema" | "saveslot.delete" | "saveslot.artifact";
 
 interface ConnectionsIssueParams {
-  /** Recommended form: "device · agent". Unique under the same user; a duplicate reports invalid_argument (duplicate_name, param: "name"); compared code point by code point on the stored string, without case folding; the name of a revoked or disabled connection is still occupied (in the history one name refers to only one principal). */
+  /** Recommended form: "device · agent". Unique within a tenant, connections and members compared together; a duplicate reports invalid_argument (duplicate_name, param: "name"); compared code point by code point on the stored string, without case folding; the name of one that is revoked or disabled is still occupied (in the history one name refers to only one principal). */
   name: string;
   /** Must include saveslot.read. Default ["saveslot.read", "saveslot.write", "saveslot.schema"]: can read and write and can create slots, cannot delete; `saveslot.delete` and `saveslot.artifact` must always be given explicitly.
    *  When an OAuth authorization request has no requested scope, all five are offered, all preselected (04-contract section 12). */
@@ -2532,6 +2532,7 @@ interface Connection {
   slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, or a range put back by a restore is empty (09 §5.3), and no slot is visible (not all slots)
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
+  member?: { id: string; label: UntrustedText };   // the member that issued it; not given for one the tenant's own user issued. Only for a person with management permission
   issued_via?: "recent_login";   // issued by a console session soon after the person signed in, without a confirmation (13-web-viewer/08-reverification §2.1); given by connections.list, server mode only
   created_at: Instant;
   /** The most recent use: the later of the recorded instant of the last operation it appended to the log and the instant of its last read record; worked out at query time, nothing is written on the authentication path.
