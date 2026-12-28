@@ -701,17 +701,18 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await open(db, app);
         await roleLater(db, app);
         // The tables are moved by name: artifact_requests before artifacts. The first lock goes
-        // after 300 ms; the second stays. Each statement given the whole 400 ms would wait 700 ms.
+        // after 1.5 s; the second stays. One budget ends at 2 s; each statement given the whole of it
+        // would end at 3.5 s. The limit is between the two, far from both for a slow machine.
         const first = await holding(db, ["artifact_requests"]);
         const second = await holding(db, ["artifacts"]);
         const began = Date.now();
         const tried = db.asRole((tx) =>
-          openAppStorage(tx, { mode: "server", role: app, moveLockTimeoutMs: 400 }),
+          openAppStorage(tx, { mode: "server", role: app, moveLockTimeoutMs: 2_000 }),
         );
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 1_500));
         await first();
         expect((await tried).notMoved).toBe("lock_timeout");
-        expect(Date.now() - began).toBeLessThan(600);
+        expect(Date.now() - began).toBeLessThan(2_750);
         await second();
       },
       T,
