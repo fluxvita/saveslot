@@ -113,7 +113,8 @@ describe("the page for accepting an invitation", () => {
     const { token } = await b.send();
     const { html } = await post("ann", { token });
     expect(html).toContain("They gave no name.");
-    expect(html).not.toMatch(/Olive|owner/);
+    // Its two tokens are random, and may hold any few letters.
+    expect(html.replaceAll(/ value="[\w-]{43,}"/g, "")).not.toMatch(/Olive|owner/);
   });
 
   it("the account's name changed since the page was shown: not accepted, shown again with the new one", async () => {
