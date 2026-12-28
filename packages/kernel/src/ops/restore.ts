@@ -43,6 +43,7 @@ import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
   heldBeforehand,
+  type LeftOutListener,
   type PositionsPassedOver,
   RestoreDeletionsError,
   reapplyDeletions,
@@ -130,6 +131,12 @@ export interface RestoreInput {
    * for content held). IDs and counts, for the host to log.
    */
   readonly onPositionsPassedOver?: (deletions: readonly PositionsPassedOver[]) => void;
+  /**
+   * Told of each deletion whose list, worked out again on the restored log, leaves out places the
+   * register's former list had there and which hold content, and how many: nothing clears them, and
+   * the register no longer has them. Before the step's writes: a step taken up again tells it again.
+   */
+  readonly onPositionsLeftOut?: LeftOutListener;
   /** For tests: the IDs a new restore takes. */
   readonly ids?: { readonly restore?: RestoreId; readonly node?: NodeId };
 }
@@ -360,6 +367,7 @@ async function runFlow(
     asOf: event.at,
     restoreCount: event.restoreCount,
     order: trial.order,
+    onPositionsLeftOut: o.onPositionsLeftOut,
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {

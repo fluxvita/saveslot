@@ -1,7 +1,9 @@
 // A deletion register an earlier release filled lists the interval as written of a write given
 // neither a start nor an end (`ops/<i>/valid`), which a deletion no longer lists (09-event-format
 // §5.7, §5.9 `positions`). A backup made before the deletion and restored with either list gives the
-// same values, while the deletion is pending and once it is carried out. Fictional values.
+// same values, while the deletion is pending and once it is carried out. This block has no deleted
+// content; any other one that only the earlier list has, with
+// content in it, is told of. Fictional values.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +25,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { givenByNobody } from "../../kernel/src/ops/listed-events.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -30,23 +33,29 @@ const T = 180_000;
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 /** While on, a deletion lists what a release before this one listed. */
-const earlier = vi.hoisted(() => ({ on: false }));
+const earlier = vi.hoisted(() => ({
+  on: false,
+  /** While set, a deletion leaves this path out of its list: a list with something missing. */
+  without: undefined as string | undefined,
+}));
 vi.mock("../../kernel/src/delete/positions.ts", async (orig) => {
   const m = (await orig()) as Any;
   return {
     ...m,
     positionsOf: (x: Any) =>
-      m.positionsOf(
-        earlier.on
-          ? {
-              ...x,
-              index: {
-                ...x.index,
-                heads: x.index.heads.map((h: Any) => ({ ...h, unsaid: new Set() })),
-              },
-            }
-          : x,
-      ),
+      m
+        .positionsOf(
+          earlier.on
+            ? {
+                ...x,
+                index: {
+                  ...x.index,
+                  heads: x.index.heads.map((h: Any) => ({ ...h, unsaid: new Set() })),
+                },
+              }
+            : x,
+        )
+        .filter((p: Any) => p.path !== earlier.without),
   };
 });
 
@@ -214,6 +223,162 @@ it.each([
     } finally {
       earlier.on = false;
     }
+  },
+  T,
+);
+
+/** A slot with a table of plans, on a new tenant. */
+const plansOn = async (s: ReusableStore) => {
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "plans",
+          kind: "base",
+          description: "a plan over time",
+          time: { type: "state", granularity: "date" },
+          fields: [text("goal"), text("place")],
+        },
+      ],
+    },
+  } as never);
+};
+const insert = async (words: string, op: object): Promise<Any> =>
+  write(live.store, ctx(), {
+    sv: 1,
+    evidence: [say(words)],
+    ops: [{ table: "plans", intent: "insert", ...op }],
+  } as never);
+
+/**
+ * A plan given no interval, its evidence deleted and the deletion carried out
+ * with an earlier release's list; and the backup from before the deletion.
+ */
+async function carriedOutEarlier() {
+  await live.reset();
+  const anchor = openFileAnchorStore(join(dir, `${++n}.json`));
+  await plansOn(live);
+  const w = await insert("I swim then", { set: { goal: "swim" } });
+  const backup = {
+    events: await rows(live, "SELECT * FROM log_events ORDER BY seq"),
+    content: await rows(live, "SELECT * FROM log_content ORDER BY seq, path"),
+  };
+  const [source] = await rows(live, "SELECT source_id AS id FROM sources WHERE seq > $1", [w.seq]);
+  const { binding } = await previewDeletion(live.store, { sources: [source.id] });
+  earlier.on = true;
+  try {
+    await confirmDeletion(live.store, anchor, ctx(), { binding, handle: `dc_${n}` });
+  } finally {
+    earlier.on = false;
+  }
+  await executeDeletion(live.store, anchor, {
+    tenant: TENANT,
+    id: binding.deletion,
+    now: now("2027-01-20"),
+  } as never);
+  const [entry] = (await anchor.read(TENANT as never)).deletions as Any[];
+  /** The backup restored; what the restore told of places its list leaves out. */
+  const restore = async (b = backup) => {
+    const told: Any[] = [];
+    await restored.reset();
+    await restored.store.write(async (tx) => {
+      await insertRows(tx, "log_events", b.events);
+      await insertRows(tx, "log_content", b.content);
+      const end = (await readTail(tx))?.seq;
+      await applyEvents(tx, await readEvents(tx, 1 as never, end as never));
+    });
+    await restoreTenant({
+      store: restored.store,
+      anchor,
+      tenant: TENANT,
+      now: now("2027-03-01"),
+      onPositionsLeftOut: (x: Any) => told.push(x),
+    } as never);
+    return told;
+  };
+  return { anchor, w, entry, restore };
+}
+const left = async (words: string) =>
+  (await rows(restored, "SELECT 1 FROM log_content WHERE strpos(body, $1) > 0", [words])).length;
+
+it(
+  "an earlier release's list of a write given no interval: restored, that block left, nothing told",
+  async () => {
+    const c = await carriedOutEarlier();
+    expect(c.entry.places.find((x: Any) => x.seq === c.w.seq).paths).toContain("ops/0/valid");
+    expect(await c.restore()).toEqual([]);
+    expect([await left("I swim then"), await left("swim")]).toEqual([0, 0]);
+    const [kept] = await rows(
+      restored,
+      "SELECT body FROM log_content WHERE seq = $1 AND path = 'ops/0/valid'",
+      [c.w.seq],
+    );
+    expect(JSON.parse(kept.body)).toEqual({ from: { mode: "now" }, to: { mode: "next_change" } });
+    expect(await c.restore()).toEqual([]);
+    expect(await left("swim")).toBe(0);
+  },
+  T,
+);
+
+it(
+  "one deletion confirmed by an earlier release on one timeline and by this one on another: the backups of both are restored by turns",
+  async () => {
+    const c = await carriedOutEarlier();
+    const copy = async (s: ReusableStore) => ({
+      events: await rows(s, "SELECT * FROM log_events ORDER BY seq"),
+      content: await rows(s, "SELECT * FROM log_content ORDER BY seq, path"),
+    });
+    const first = await copy(live);
+    await c.restore();
+    const second = await copy(restored);
+    for (const b of [first, second, first, second]) {
+      expect(await c.restore(b)).toEqual([]);
+      expect(await left("swim")).toBe(0);
+    }
+  },
+  T,
+);
+
+it.each(["text", "ops/0/set/f1"])(
+  "a place of the earlier list the list worked out again leaves out, content in it (%s): the new list prevails, and it is told of",
+  async (path) => {
+    const c = await carriedOutEarlier();
+    expect(c.entry.places.flatMap((x: Any) => x.paths)).toContain(path);
+    earlier.without = path;
+    try {
+      expect(await c.restore()).toEqual([{ deletion: c.entry.deletion, positions: 1 }]);
+    } finally {
+      earlier.without = undefined;
+    }
+    const [entry] = (await c.anchor.read(TENANT as never)).deletions as Any[];
+    expect(entry.places.flatMap((x: Any) => x.paths)).not.toContain(path);
+  },
+  T,
+);
+
+it(
+  "only an interval nobody gave is told so: not one with an end given, or the next change written out",
+  async () => {
+    await live.reset();
+    await plansOn(live);
+    const nobody = await insert("a", { set: { goal: "a" } });
+    const from = await insert("b", { set: { goal: "b" }, valid_from: "2026-11-01" });
+    const written = await insert("c", { set: { goal: "c" }, valid_to: "next_change" });
+    const heads = [nobody, from, written].map((x) => x.seq);
+    const got = () =>
+      live.store.read(async (tx) => {
+        const all = await tx.query<Any>(
+          "SELECT seq, path FROM log_content WHERE seq = ANY($1) AND body IS NOT NULL",
+          [heads] as never,
+        );
+        const held = all.rows.map((x) => ({ seq: Number(x.seq), path: x.path }));
+        return [...(await givenByNobody(tx, held as never))].sort();
+      });
+    expect(await got()).toEqual([`${nobody.seq} ops/0/valid`]);
   },
   T,
 );

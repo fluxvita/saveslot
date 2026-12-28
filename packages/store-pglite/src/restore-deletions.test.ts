@@ -3318,6 +3318,48 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     );
 
     it(
+      "a place two timelines share, listed by the first's entry only: refused; after the last backup before the deletion restored, not the oldest, as the refusal says",
+      async () => {
+        const first = await said("lunch was 45");
+        const older = await backup();
+        const kept = await said("lunch was 12");
+        const mid = await backup();
+        const d = await confirmed([first]);
+        await executeDeletion(live.store, anchor, { tenant: TENANT, id: d.deletion, now: LATER });
+        const own = await entryOf(d.deletion);
+        const on = await putBack(mid, true);
+        await restore(on);
+        await saidOn(on, ["lunch was 80"]);
+        const b = await backup(on);
+        const place = { seq: await seqOf(on, kept), path: "text" };
+        await anchor.putDeletion(TENANT, await listingToo(own, on, place));
+        const refusedThere = async () =>
+          expect(restore(await putBack(b, true))).rejects.toMatchObject({
+            code: "positions_not_cleared",
+            beforeWriting: true,
+          });
+        await refusedThere();
+        await restoreAndOpen(await putBack(older, true));
+        await refusedThere();
+        const told: unknown[] = [];
+        await restoreTenant({
+          store: await putBack(mid, true),
+          anchor,
+          tenant: TENANT,
+          now: LATER,
+          onPositionsLeftOut: (x) => told.push(x),
+        });
+        expect(told).toEqual([{ deletion: d.deletion, positions: 1 }]);
+        const store = await putBack(b, true);
+        await restoreAndOpen(store);
+        expect(await holds(store, "lunch was 45")).toBe(false);
+        expect(await sourceState(store, kept)).toBe("present");
+        await replaysTheSame(store);
+      },
+      LONG,
+    );
+
+    it(
       "are not written at a storage format before 9, which the release before cannot read",
       async () => {
         const seq = (await seqOf(live.store, await said("lunch was 45"))) as never;

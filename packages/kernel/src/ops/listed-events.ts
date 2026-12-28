@@ -7,6 +7,7 @@ import { readMetaBlocks } from "../log/log.ts";
 import type { BlockPosition, DeletionEntry, ListedEvent } from "../store/anchor.ts";
 import { hashText } from "../store/log-columns.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { storageFormat } from "./deleted-sources.ts";
 
 /**
@@ -81,6 +82,52 @@ export async function placesInLog(
   );
   return places.flatMap((x) =>
     at.get(x.seq) === x.hash ? x.paths.map((path) => ({ seq: x.seq, path }) as BlockPosition) : [],
+  );
+}
+
+/**
+ * Of `held`, blocks holding content, those nobody gave, as `"<seq> <path>"`: releases before 0.7.0
+ * listed them in a deletion, and this one does not (09-event-format §5.7). They are the interval as
+ * written of an op given neither a start nor an end: two modes, no date, and a base write that has no
+ * `valid_sources`.
+ */
+export async function givenByNobody(
+  tx: ReadTx,
+  held: readonly BlockPosition[],
+): Promise<Set<string>> {
+  const ops = held.filter((p) => /^ops\/\d+\/valid$/.test(p.path));
+  if (ops.length === 0) return new Set();
+  const seqs = [...new Set(ops.map((p) => p.seq))];
+  const intervals = await tx.query<{ seq: unknown; path: string; body: string }>(
+    `SELECT c.seq, c.path, c.body FROM ${rawContentOf("$1", "x.path LIKE 'ops/%/valid'")} c
+     WHERE c.body IS NOT NULL`,
+    [seqs] as never,
+  );
+  const filledIn = new Set(
+    intervals.rows.flatMap((r) => {
+      const b = JSON.parse(r.body) as Record<"from" | "to", { mode?: unknown } | undefined>;
+      const modes = `${b.from?.mode} ${b.to?.mode}`;
+      return modes === "now next_change" || modes === "corrected_span corrected_span"
+        ? [`${Number(r.seq)} ${r.path}`]
+        : [];
+    }),
+  );
+  // A cleared `valid_sources` is still a row: the interval had sources.
+  const bases = await tx.query<{ op: unknown; target: string; given: boolean }>(
+    `SELECT e.op, t.body AS target,
+       EXISTS (SELECT 1 FROM log_content v WHERE v.seq = e.seq AND v.path = 'valid_sources') AS given
+     FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+     WHERE e.type = 'write.base' AND e.op = ANY($1)`,
+    [seqs] as never,
+  );
+  const at = (b: { readonly op: unknown; readonly target: string }) =>
+    `${Number(b.op)} ops/${(JSON.parse(b.target) as { op_index?: unknown }).op_index}/valid`;
+  const written = new Set(bases.rows.map(at));
+  const given = new Set(bases.rows.filter((b) => b.given).map(at));
+  return new Set(
+    ops
+      .map((p) => `${p.seq} ${p.path}`)
+      .filter((x) => filledIn.has(x) && written.has(x) && !given.has(x)),
   );
 }
 

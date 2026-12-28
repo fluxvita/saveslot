@@ -187,6 +187,12 @@ async function restoreHeld(
             positions: String(d.positions),
           });
       },
+      onPositionsLeftOut: (d) =>
+        warn("restore_positions_left_out", {
+          tenant,
+          deletion: d.deletion,
+          positions: String(d.positions),
+        }),
       onAppStorage: (app) => warn("app_storage_layer", layerFields(tenant, app)),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));
