@@ -177,15 +177,17 @@ it(
     await issueConnection(made, ctx(), { name: "desk", via: "token" });
     const before = await rows(made);
     expect(before.map((r) => (r as { issuer: unknown }).issuer)).toEqual([USER, null, null]);
-    await made.write((tx) => toFormat8InTx(tx));
-    // Format 8 has no members.
+    // Format 8 has no members. In one transaction, undone by the refusal: a PostgreSQL store checks
+    // its format at the start of each.
     await expect(
-      made.write((tx) =>
-        tx.query(
+      made.write(async (tx) => {
+        await toFormat8InTx(tx);
+        await tx.query(
           "INSERT INTO principals (id, kind, state, registered_seq) VALUES ('m', 'member', 'active', 1)",
-        ),
-      ),
+        );
+      }),
     ).rejects.toMatchObject({ sqlState: "23514" });
+    await made.write((tx) => toFormat8InTx(tx));
     await made.close();
     const up = await testBackend().open(dir);
     try {
