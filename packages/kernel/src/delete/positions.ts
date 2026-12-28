@@ -17,8 +17,8 @@
 //   4. blocks whose `deps` name a contribution taken away (by (event, target), not by index) or a
 //      restated item (by item, whatever it is restated as); `backfill/…` of a switch only by the
 //      first (§3.5 rule 1's exception);
-//   5. a `sources/<f>/<k>` carrying a contribution taken away or an item restated as `dropped`,
-//      with the `fields/<f>/<k>` of the same item; a deletion event's `results/…` or
+//   5. a `sources/<f>/<k>` carrying a contribution taken away or a restated item, whatever it is
+//      restated as, with the `fields/<f>/<k>` of the same item; a deletion event's `results/…` or
 //      `restated/<k>` carrying one taken away or restated, as for `deps`;
 //   4a. an index only cancelled deletions gave (§3.5 rule 1): once a block that gave it an interval
 //      is listed, the blocks resting on it, by `deps` or a carried item, are listed with it, to no
@@ -267,17 +267,12 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
   const restated = new Set(
     input.restated.map((r) => itemKey(r.item.event, r.item.target, r.item.k)),
   );
-  const dropped = new Set(
-    input.restated
-      .filter((r) => r.status === "dropped")
-      .map((r) => itemKey(r.item.event, r.item.target, r.item.k)),
-  );
   for (const d of index.deps) {
     const gone = deleted.has(key(d.event, d.target));
     const re = restated.has(itemKey(d.event, d.target, d.k));
     const carriedSources = /^sources\/(f\d+)\/(\d+)$/.exec(d.path);
     if (d.kind === "carried" && carriedSources !== null) {
-      if (gone || dropped.has(itemKey(d.event, d.target, d.k))) {
+      if (gone || re) {
         add(d.seq, d.path);
         add(d.seq, `fields/${carriedSources[1]}/${carriedSources[2]}`);
       }

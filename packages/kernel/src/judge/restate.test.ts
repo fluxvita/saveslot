@@ -181,7 +181,7 @@ describe("restatements (§5.9)", () => {
     ]);
   });
 
-  it("rule 2, a carried item: restated when what it carries is deleted or restated as dropped, not when restated otherwise", () => {
+  it("rule 2, a carried item: restated when what it carries is deleted or restated, whatever as", () => {
     // Event table. #31 a candidate; #51 a take carrying it (its sources without an interval have
     // no deps, 09 §3.5 rule 1).
     const c31 = write(30, [
@@ -192,10 +192,11 @@ describe("restatements (§5.9)", () => {
     ]);
     const given = givenByRecords([w10, c31, take]);
     const of = (r: ReturnType<typeof restatements>) => r.map((x) => [x.item.event, x.status]);
-    // #31 restated, still a contribution (applied now): the take is not restated.
+    // #31 restated, still a contribution (applied now): the take is restated as it is.
     const applied = write(30, [item(0, "11-01", null, { content: { kind: "value", value: "3" } })]);
     expect(of(restatements([w10, applied, take], given, new Set(), false))).toEqual([
       [31, "applied"],
+      [51, "applied"],
     ]);
     // #31 no longer an item (restated as dropped): the take is restated as it is.
     expect(of(restatements([w10, take], given, new Set(), false))).toEqual([

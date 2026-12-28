@@ -475,4 +475,38 @@ describe("a block resting on a carried item, the only deletion on the row", () =
     ).toEqual(["51/f2/0 applied", "61/f2/0 dropped", "64/f2/0 applied"]);
     expect(s.fromEmpty()).toEqual(s.liveItems());
   });
+
+  it("event table: a value carried from an item itself carried, each restated and still a contribution", () => {
+    // Written as 1, then three times to another value and back by an undo. The first undo carries
+    // the write; each later one carries the undo before it. The deletion of the write restates the
+    // undos one after another, and each one's block is listed by the item it carries.
+    const write = (op: number, seen: number, value: string, source: string) => ({
+      kind: "write",
+      op,
+      event: op + 1,
+      seen,
+      fields: { f2: { value, sources: [source] } },
+      acknowledge: ["overwrite"],
+      seenCurrent: true,
+    });
+    const undo = (op: number, target: number) => ({ kind: "undo", op, event: op + 1, target });
+    const ops = [
+      write(20, 10, "1", "S1"),
+      write(30, 20, "2", "S2"),
+      undo(40, 30),
+      write(50, 40, "3", "S3"),
+      undo(60, 50),
+      write(70, 60, "2", "S4"),
+      undo(80, 70),
+    ] as unknown as Op[];
+    const s = runScript(EVENT_SCHEMA, ops, [], [["S1"]], [{ c: 0 }]);
+    const [d] = [...s.deletions.values()];
+    expect([...(d?.positions ?? [])].map((b) => b.item).sort()).toEqual([
+      "21/f2/0",
+      "41/f2/0",
+      "61/f2/0",
+      "81/f2/0",
+    ]);
+    expect(s.fromEmpty()).toEqual(s.liveItems());
+  });
 });

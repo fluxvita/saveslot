@@ -292,14 +292,11 @@ export function restatements(
     const x = now.get(ref);
     if (x !== undefined && !out.has(ref)) restate(ref, x.event, x.item);
   }
-  // Rule 2, to a fixed point: a last block resting on a deleted or restated contribution. A
-  // carried item's sources without an interval have no deps: they go when an item they carry is
-  // deleted or restated as dropped (09 §3.5 rule 1), so the item is restated too.
+  // Rule 2, to a fixed point: a last block resting on a deleted or restated contribution, by its
+  // `deps` or, a carried item's sources without an interval having none, by an item they carry
+  // (09 §3.5 rule 1), so the item is restated too.
   const gone = (d: ItemRef) =>
     deleted.has(key(d.event, d.target)) || out.has(`${d.event}/${d.target}/${d.k}`);
-  const carriedGone = (d: ItemRef) =>
-    deleted.has(key(d.event, d.target)) ||
-    out.get(`${d.event}/${d.target}/${d.k}`)?.status === "dropped";
   for (let changed = true; changed; ) {
     changed = false;
     for (const [ref, { event, item: x }] of now) {
@@ -307,7 +304,7 @@ export function restatements(
       const given = latest.get(key(event, x.target))?.find((b) => b.k === x.k);
       if (
         given?.deps.some(gone) ||
-        given?.carried?.some(carriedGone) ||
+        given?.carried?.some(gone) ||
         (cleared !== undefined &&
           (given?.deps.some(cleared.dep) ||
             given?.carried?.some(cleared.carried) ||
