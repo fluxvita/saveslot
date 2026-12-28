@@ -745,6 +745,72 @@ async function restatedFollowed(
   });
 }
 
+/**
+ * The results and the item entries an earlier deletion gave whose value comes from what this one
+ * takes away, by an item carried (09-event-format §3.5 rule 1): with the earlier one pending, a
+ * write-back can have its value from another write than it does with this one alone. Worked out on
+ * the model's replay, from item to item carried, not by the kernel's function.
+ */
+async function valuesFollowed(
+  tx: ReadTx,
+  row: RowOfReplay,
+  deleted: ReadonlySet<string>,
+  own: readonly { readonly item: { event: number; target: string; k: number } }[],
+  isState: boolean,
+) {
+  type Ref = { event: number; field?: string; existence?: number; k?: number };
+  const key = (r: { event: number; target: string; k: number }) => `${r.event}/${r.target}/${r.k}`;
+  const restated = new Set(own.map((r) => key(r.item)));
+  const items = new Map(row.items.map((x) => [key(x), x]));
+  const met = (r: { event: number; target: string; k: number }): boolean =>
+    deleted.has(`${r.event}/${r.target}`) ||
+    restated.has(key(r)) ||
+    (items.get(key(r))?.carried ?? []).some(met);
+  const given = await tx.query<{ seq: unknown; path: string; body: string }>(
+    `SELECT c.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.op IN (SELECT op FROM log_events WHERE type = 'deletion.confirmed')
+       AND (c.path LIKE 'results/%/fields/%'
+         OR split_part(c.path, '/', 1) IN ('current', 'previous', 'impact', 'proposed'))`,
+  );
+  return given.rows.flatMap((x) => {
+    const b = JSON.parse(x.body) as {
+      field?: string;
+      value?: unknown;
+      valid?: { from?: string; to?: string };
+      deps?: Ref[];
+      sources?: { carried?: Ref }[];
+    };
+    const at = (r: Ref) => ({
+      event: r.event,
+      target: r.field ?? "existence",
+      k: r.k ?? r.existence ?? 0,
+    });
+    const carried = (b.sources ?? []).flatMap((y) => (y.carried ? [at(y.carried)] : []));
+    // On a state table a dep may give an end alone: of an entry's, those with its value over all
+    // of its stretch. A result names what gives its value among its sources.
+    const deps = (b.deps ?? []).map(at).filter((r) => {
+      if (!isState) return true;
+      const y = items.get(key(r));
+      return (
+        !x.path.startsWith("results/") &&
+        b.value !== undefined &&
+        b.value !== null &&
+        y !== undefined &&
+        y.target === b.field &&
+        (y.status === "applied" || y.status === "corroborated") &&
+        y.content.kind === "value" &&
+        JSON.stringify(y.content.value) === JSON.stringify(b.value) &&
+        y.valid.some(
+          (v) =>
+            (v.from === null || (b.valid?.from !== undefined && v.from <= b.valid.from)) &&
+            (v.to === null || (b.valid?.to !== undefined && b.valid.to <= v.to)),
+        )
+      );
+    });
+    return [...carried, ...deps].some(met) ? [{ seq: Number(x.seq) as never, path: x.path }] : [];
+  });
+}
+
 describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   const seen = {
     samples: 0,
@@ -961,12 +1027,15 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       });
       const byDeps = positionsOf({ sources, deleted, restated: own, index, self });
       const has = new Set(byDeps.map((p) => `${p.seq} ${p.path}`));
-      const followed =
+      const reached = new Map(
         afterEarlier === undefined
           ? []
-          : (await restatedFollowed(tx, afterEarlier, deleted, own)).filter(
-              (p) => !has.has(`${p.seq} ${p.path}`),
-            );
+          : [
+              ...(await restatedFollowed(tx, afterEarlier, deleted, own)),
+              ...(await valuesFollowed(tx, afterEarlier, deleted, own, isState)),
+            ].map((p) => [`${p.seq} ${p.path}`, p] as const),
+      );
+      const followed = [...reached].flatMap(([at, p]) => (has.has(at) ? [] : [p]));
       seen.followed += followed.length;
       const positions = [...byDeps, ...followed].sort(
         (a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
@@ -1591,6 +1660,44 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         then,
       );
       expect(seen.opened).toBe(opened + 1);
+    },
+  );
+
+  // Seed -998368447 (09 §3.5 rule 1): #44, the undo of #41, carries #21's value. The earlier deletion
+  // takes #21 away, so #44 has #11's value, and its result says so. #11's deletion after it lists
+  // that result, though with this deletion alone #44 still has #21's value.
+  it.runIf(!isState)(
+    "a result an earlier deletion gave is listed by the value it holds",
+    async () => {
+      const w = (op: number, saw: number, fields: object, acknowledged = true) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        seen: saw,
+        fields,
+        ...(acknowledged ? { acknowledge: ["overwrite"] } : {}),
+      });
+      const at = { earlier: seen.earlier, followed: seen.followed };
+      await checkSample(
+        [
+          w(10, 0, {
+            f2: { value: "1", sources: ["S10"] },
+            f3: { value: "a", sources: ["S10"] },
+          }),
+          w(20, 10, { f2: { value: "5", sources: ["S20"] } }),
+          w(
+            30,
+            10,
+            { f2: { value: "1", sources: ["S30"] }, f3: { value: "b", sources: ["S30f3"] } },
+            false,
+          ),
+          w(40, 30, { f2: { value: "3", sources: ["S1"], explicit: false } }, false),
+        ] as unknown as Op[],
+        [{ after: 11, pick: 2035555071, kind: "undo", flag: 0, focus: false }] as Decision[],
+        86246031,
+      );
+      expect(seen.earlier).toBe(at.earlier + 1);
+      expect(seen.followed).toBeGreaterThan(at.followed);
     },
   );
 
