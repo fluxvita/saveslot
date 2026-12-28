@@ -267,7 +267,8 @@ it(
     // longer be read as it was, so the stretch is left out and said to be (04-contract §14 «A
     // replay after a deletion»), not worked out on what the deletion left.
     expect(filled(again)).toBeUndefined();
-    expect(again.omitted).toEqual(["deleted_content"]);
+    // The impact query a value changed on a state table triggered is left out too.
+    expect(again.omitted).toEqual(["affected_reads", "deleted_content"]);
   },
   T,
 );
