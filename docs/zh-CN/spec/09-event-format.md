@@ -1594,7 +1594,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `status` | 重放之后的生效状态：`applied`、`corroborated`、`candidate`、`awaiting`，或 `dropped`（这一项不再是贡献：成了同值而当初没指证据；回退记录的条目覆盖的项全都不是贡献或范围为空（回掉写回的项）；或它的区间并进了同一字段的另一项）。搬运来的项（回退、采纳候选、回到合并基写回的）与普通贡献一视同仁 |
 | `valid` / `seen_valid` | 状态类表：重放之后的区间。`candidate` 用 `seen_valid`；`dropped` 没有 |
 | `deps` | 重放之后解析这个区间时用到的别的贡献，含义同 `span` 的 `deps` |
-| `value`、`sources` | 只在搬运项（回退、回到合并基写回的项）被重放改了值或搬运来源时有：新的值与新的 `carried` 引用（`carried` 指向的项同时列进 `deps`）。值是这条事件当时那一版的形状，不是写下这一项的那一版的 |
+| `value`、`sources` | 只在搬运项（回退、回到合并基写回的项）被重放改了值或搬运来源，或最近一次给出它们的块被这次删除清掉（这时没变也重新给出）时有：重放之后的值与 `carried` 引用（`carried` 指向的项同时列进 `deps`）。值是这条事件当时那一版的形状，不是写下这一项的那一版的 |
 | `no_value` | `true`：重放之后这一项写回的是"没有值"（含义同 `write.base` 的 `no_value`）。此时没有 `value` 与 `sources` |
 | `uncovered` | `true`：重放之后这一项只做登记、不给值（含义同 `write.base` 的 `uncovered`）。此时没有 `value` 与 `sources` |
 
