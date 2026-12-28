@@ -359,3 +359,55 @@
   color: var(--ssui-ink-3);
   line-height: 1.5;
 }
+
+/* Optional Artifact Style Presets (`montra`, `stub`, and `brutalist`) for controls */
+[data-artifact-style="montra"] .wv-param-chip {
+  background: var(--ssui-card);
+  border: 0;
+  border-radius: 9px;
+  box-shadow: var(--ssui-card-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+[data-artifact-style="stub"] .wv-param-chip {
+  background: var(--ssui-card);
+  border: 1px dashed var(--ssui-line-3);
+  border-radius: 3px;
+  box-shadow: 0 1px 3px rgba(26, 23, 20, 0.04);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+[data-artifact-style="stub"] .wv-btn,
+[data-artifact-style="stub"] .wv-icon-btn,
+[data-artifact-style="stub"] .wv-input,
+[data-artifact-style="stub"] .wv-select,
+[data-artifact-style="stub"] .wv-textarea,
+[data-artifact-style="stub"] .wv-date-input,
+[data-artifact-style="stub"] .wv-banner,
+[data-artifact-style="stub"] .wv-layout-block-item {
+  border-radius: 3px;
+}
+
+[data-artifact-style="brutalist"] .wv-param-chip {
+  background: var(--ssui-card);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    3px 3px 0 var(--ssui-line-2),
+    0 0 0 2px var(--ssui-line-2);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+[data-artifact-style="brutalist"] .wv-btn,
+[data-artifact-style="brutalist"] .wv-icon-btn,
+[data-artifact-style="brutalist"] .wv-input,
+[data-artifact-style="brutalist"] .wv-select,
+[data-artifact-style="brutalist"] .wv-textarea,
+[data-artifact-style="brutalist"] .wv-date-input,
+[data-artifact-style="brutalist"] .wv-banner,
+[data-artifact-style="brutalist"] .wv-layout-block-item {
+  border-radius: 0;
+}

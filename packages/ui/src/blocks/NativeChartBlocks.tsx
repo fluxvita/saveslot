@@ -5,7 +5,13 @@ import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
 import { formatValue, getStrings, labelText, type ViewerLocale } from "../i18n.ts";
-import { highlightColor, otherColor, rankedBarColor, type ThemeMode } from "./chart-theme.ts";
+import {
+  type ArtifactStyle,
+  highlightColor,
+  otherColor,
+  rankedBarColor,
+  type ThemeMode,
+} from "./chart-theme.ts";
 import { type CellValue, type QueryRow, rowKey } from "./StateParts.tsx";
 
 type ChartBlockType = Extract<Block, { type: "chart" }>;
@@ -39,12 +45,14 @@ export function HbarBlockView({
   rows,
   colMap,
   mode,
+  artifactStyle = "default",
   locale,
 }: {
   readonly block: ChartBlockType;
   readonly rows: readonly QueryRow[];
   readonly colMap: ReadonlyMap<string, ArtifactColumn>;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
@@ -115,8 +123,8 @@ export function HbarBlockView({
     0,
     ...entries.map((e) => (e.numValue !== null && e.numValue > 0 ? e.numValue : 0)),
   );
-  const hlColor = highlightColor(mode);
-  const mutedOther = otherColor(mode);
+  const hlColor = highlightColor(mode, artifactStyle);
+  const mutedOther = otherColor(mode, artifactStyle);
 
   return (
     <div className="ss-hbar-list">
@@ -130,7 +138,7 @@ export function HbarBlockView({
           ? hlColor
           : entry.isOther
             ? mutedOther
-            : rankedBarColor(mode, idx);
+            : rankedBarColor(mode, idx, artifactStyle);
         const isNull = entry.rawValue === null || entry.rawValue === undefined;
         const valText = formatValue(entry.rawValue, valMeta, { compact: false, locale });
         return (
@@ -160,12 +168,14 @@ export function FunnelBlockView({
   rows,
   colMap,
   mode,
+  artifactStyle = "default",
   locale,
 }: {
   readonly block: FunnelBlockType;
   readonly rows: readonly QueryRow[];
   readonly colMap: ReadonlyMap<string, ArtifactColumn>;
   readonly mode: ThemeMode;
+  readonly artifactStyle?: ArtifactStyle;
   readonly locale: ViewerLocale;
 }) {
   const valMeta = colMap.get(block.value_column);
@@ -201,10 +211,8 @@ export function FunnelBlockView({
         const pct = Math.max(6, Math.min(100, Math.round((realVal / maxVal) * 100)));
         const isTerminal = rows.length > 1 && i === lastPosIdx;
         const color = isTerminal
-          ? mode === "dark"
-            ? "#f2b33d"
-            : "#d9951a"
-          : rankedBarColor(mode, i);
+          ? highlightColor(mode, artifactStyle)
+          : rankedBarColor(mode, i, artifactStyle);
 
         return (
           <div key={rowKey(r)} className="ss-funnel-row" title={`${name}${sep}${valText}`}>

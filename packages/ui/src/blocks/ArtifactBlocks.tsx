@@ -29,7 +29,7 @@ import {
   otherTimeZone,
   type ViewerLocale,
 } from "../i18n.ts";
-import type { ThemeMode } from "./chart-theme.ts";
+import { type ArtifactStyle, normalizeArtifactStyle, type ThemeMode } from "./chart-theme.ts";
 import {
   BoardBlockView,
   CalendarBlockView,
@@ -272,6 +272,7 @@ export function ArtifactBlocks({
   rawBlocks,
   evaluation,
   mode,
+  artifactStyle: givenStyle,
   locale: given,
   specVersion,
   onOpenPendingItem,
@@ -279,6 +280,8 @@ export function ArtifactBlocks({
   readonly rawBlocks: readonly unknown[];
   readonly evaluation: ArtifactEvaluation;
   readonly mode: ThemeMode;
+  /** Visual presentation preset for the Artifact surface (`default` | `montra` | `stub` | `brutalist`). */
+  readonly artifactStyle?: ArtifactStyle | undefined;
   readonly locale: ViewerLocale;
   /** The Spec's `spec_version`: newer than these components draw, and only "Update required" shows. */
   readonly specVersion?: unknown;
@@ -287,6 +290,7 @@ export function ArtifactBlocks({
 }) {
   // A locale the components do not have (a host's mistake) is English.
   const locale = normalizeLocale(given);
+  const style = normalizeArtifactStyle(givenStyle);
   const s = getStrings(locale);
   if (specTooNew({ spec_version: specVersion }))
     return <div className="ss-empty-compact">{s.updateRequired}</div>;
@@ -295,7 +299,7 @@ export function ArtifactBlocks({
   const zone = otherTimeZone(evaluation.timezone);
 
   return (
-    <div className="ss-bento">
+    <div className="ss-bento" {...(style !== "default" ? { "data-artifact-style": style } : {})}>
       {zone !== undefined && blocks.length > 0 && (
         <p className="ss-zone-note c-12">{s.timesInZones(zone, deviceTimeZone())}</p>
       )}
@@ -662,6 +666,7 @@ export function ArtifactBlocks({
                   rows={res.rows}
                   colMap={res.colMap}
                   mode={mode}
+                  artifactStyle={style}
                   locale={locale}
                 />
               );
@@ -675,6 +680,7 @@ export function ArtifactBlocks({
                     colMap={res.colMap}
                     truncated={res.truncated}
                     mode={mode}
+                    artifactStyle={style}
                     locale={locale}
                   />
                 </Suspense>
@@ -688,6 +694,7 @@ export function ArtifactBlocks({
                 rows={res.rows}
                 colMap={res.colMap}
                 mode={mode}
+                artifactStyle={style}
                 locale={locale}
               />
             );
@@ -740,6 +747,7 @@ export function ArtifactBlocks({
               evaluationAt={evaluation.at}
               {...(evaluation.timezone !== undefined ? { timeZone: evaluation.timezone } : {})}
               mode={mode}
+              artifactStyle={style}
               locale={locale}
             />
           );

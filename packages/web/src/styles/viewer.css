@@ -2539,3 +2539,386 @@ form.wv-modal code {
 .wv-ask-note + .wv-drawer-foot {
   border-top: 0;
 }
+
+/* Artifact Visual Style Switcher Dropdown & Shell Adaptation */
+
+/* Default style: borderless frosted-glass top-right action buttons & popover */
+.wv-detail-actions .wv-btn-subtle {
+  border: 0;
+  border-radius: 999px;
+  height: 30px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 2px 10px rgba(22, 26, 43, 0.055),
+    0 1px 2px rgba(22, 26, 43, 0.035);
+  color: var(--ssui-ink-2);
+  transition:
+    background 0.15s ease,
+    box-shadow 0.15s ease,
+    color 0.15s ease;
+}
+
+.wv-detail-actions .wv-btn-subtle:hover:not(:disabled),
+.wv-detail-actions .wv-style-btn.is-open {
+  border: 0;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 4px 14px rgba(22, 26, 43, 0.085),
+    0 1px 2px rgba(22, 26, 43, 0.04);
+  color: var(--ssui-ink);
+}
+
+.wv-detail-actions .wv-icon-btn {
+  border: 0;
+  border-radius: 999px;
+  width: 30px;
+  height: 30px;
+  background: rgba(255, 255, 255, 0.52);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 10px rgba(22, 26, 43, 0.05);
+}
+
+.wv-detail-actions .wv-icon-btn:hover:not(:disabled),
+.wv-detail-actions .wv-icon-btn.is-open {
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 4px 14px rgba(22, 26, 43, 0.085);
+  color: var(--ssui-ink);
+}
+
+[data-theme="dark"] .wv-detail-actions .wv-btn-subtle,
+[data-theme="dark"] .wv-detail-actions .wv-icon-btn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 10px rgba(0, 0, 0, 0.36);
+}
+
+[data-theme="dark"] .wv-detail-actions .wv-btn-subtle:hover:not(:disabled),
+[data-theme="dark"] .wv-detail-actions .wv-style-btn.is-open,
+[data-theme="dark"] .wv-detail-actions .wv-icon-btn:hover:not(:disabled),
+[data-theme="dark"] .wv-detail-actions .wv-icon-btn.is-open {
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 4px 14px rgba(0, 0, 0, 0.48);
+  color: var(--ssui-ink);
+}
+
+.wv-style-chevron {
+  width: 13px;
+  height: 13px;
+  color: var(--ssui-ink-3);
+  flex: none;
+}
+
+.wv-style-popover {
+  width: 218px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 14px 36px rgba(22, 26, 43, 0.12),
+    0 2px 8px rgba(22, 26, 43, 0.05);
+}
+
+[data-theme="dark"] .wv-style-popover {
+  background: rgba(18, 20, 26, 0.82);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 18px 44px rgba(0, 0, 0, 0.65);
+}
+
+.wv-menu-sec-lbl {
+  padding: 5px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ssui-ink-4);
+}
+
+.wv-style-item {
+  align-items: center;
+  gap: 10px;
+}
+
+.wv-style-item.is-selected {
+  background: var(--ssui-well);
+  color: var(--ssui-ink);
+  font-weight: 600;
+}
+
+.wv-style-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid var(--ssui-line-3);
+  flex: none;
+}
+
+.wv-style-swatch.is-default {
+  background: linear-gradient(135deg, #fafaf8 50%, #161a2b 50%);
+}
+
+[data-theme="dark"] .wv-style-swatch.is-default {
+  background: linear-gradient(135deg, #0b0c0e 50%, #ecece7 50%);
+}
+
+.wv-style-swatch.is-montra {
+  background: linear-gradient(135deg, #ffffff 48%, #4996fe 48%);
+  border-radius: 6px;
+}
+
+[data-theme="dark"] .wv-style-swatch.is-montra {
+  background: linear-gradient(135deg, #131418 48%, #5ca2ff 48%);
+}
+
+.wv-style-swatch.is-stub {
+  background: linear-gradient(135deg, #faf6ee 54%, #b8422c 54%);
+  border: 1px dashed #bfb09a;
+  border-radius: 3px;
+}
+
+[data-theme="dark"] .wv-style-swatch.is-stub {
+  background: linear-gradient(135deg, #211e1a 54%, #e5836f 54%);
+  border: 1px dashed rgba(245, 236, 222, 0.35);
+}
+
+.wv-style-swatch.is-brutalist {
+  background: #5eead4;
+  border: 1.5px solid #111111;
+  border-radius: 0;
+  box-shadow: 2px 2px 0 #111111;
+}
+
+[data-theme="dark"] .wv-style-swatch.is-brutalist {
+  background: #0f2421;
+  border: 1.5px solid #5eead4;
+  box-shadow: 2px 2px 0 #2dd4bf;
+}
+
+.wv-style-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 1px;
+}
+
+.wv-style-item-name {
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.wv-style-item-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ssui-ink-3);
+  line-height: 1.25;
+}
+
+.wv-style-check {
+  flex: none;
+  color: var(--ssui-ink);
+}
+
+/* Clean canvas & shell chrome when viewing an Artifact in Montra, Stub, or Neo-Brutalist style */
+html[data-artifact-style="montra"] body,
+html[data-artifact-style="brutalist"] body {
+  background-image: none;
+  background-color: var(--ssui-bg);
+}
+
+html[data-artifact-style="stub"] body {
+  background-color: var(--ssui-bg);
+  background-image: radial-gradient(rgba(26, 23, 20, 0.05) 0.75px, transparent 0.75px);
+  background-size: 9px 9px;
+}
+
+html[data-theme="dark"][data-artifact-style="stub"] body {
+  background-color: var(--ssui-bg);
+  background-image: radial-gradient(rgba(245, 236, 222, 0.045) 0.75px, transparent 0.75px);
+  background-size: 9px 9px;
+}
+
+html[data-artifact-style="montra"] .wv-ascii-canvas,
+html[data-artifact-style="stub"] .wv-ascii-canvas,
+html[data-artifact-style="brutalist"] .wv-ascii-canvas,
+html[data-artifact-style="montra"] .wv-main::before,
+html[data-artifact-style="montra"] .wv-main::after,
+html[data-artifact-style="montra"] .wv-eng-tk,
+html[data-artifact-style="stub"] .wv-main::before,
+html[data-artifact-style="stub"] .wv-main::after,
+html[data-artifact-style="stub"] .wv-eng-tk,
+html[data-artifact-style="brutalist"] .wv-main::before,
+html[data-artifact-style="brutalist"] .wv-main::after,
+html[data-artifact-style="brutalist"] .wv-eng-tk,
+html[data-artifact-style="montra"] .wv-topbar::after,
+html[data-artifact-style="stub"] .wv-topbar::after,
+html[data-artifact-style="brutalist"] .wv-topbar::after {
+  display: none;
+}
+
+/* Montra Shell */
+html[data-artifact-style="montra"] .wv-topbar {
+  background: var(--ssui-chrome);
+  border-bottom: 1px solid var(--ssui-line-2);
+}
+
+html[data-artifact-style="montra"] .wv-detail-actions .wv-btn-subtle,
+html[data-artifact-style="montra"] .wv-detail-actions .wv-icon-btn {
+  background: var(--ssui-card);
+  border: 0;
+  border-radius: 9px;
+  box-shadow: var(--ssui-card-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-artifact-style="montra"] .wv-detail-actions .wv-btn-subtle:hover:not(:disabled),
+html[data-artifact-style="montra"] .wv-detail-actions .wv-style-btn.is-open,
+html[data-artifact-style="montra"] .wv-detail-actions .wv-icon-btn:hover:not(:disabled),
+html[data-artifact-style="montra"] .wv-detail-actions .wv-icon-btn.is-open {
+  background: var(--ssui-row);
+}
+
+html[data-artifact-style="montra"] .wv-menu-popover {
+  background: var(--ssui-card);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--ssui-popover-shadow);
+}
+
+/* Keepsake Stub Shell */
+html[data-artifact-style="stub"] .wv-topbar {
+  background: var(--ssui-chrome);
+  border-bottom: 1px dashed var(--ssui-line-3);
+}
+
+html[data-artifact-style="stub"] .wv-detail-title {
+  font-family: "Georgia", "Iowan Old Style", "Times New Roman", "Songti SC", "Noto Serif SC", serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+html[data-artifact-style="stub"] .wv-detail-actions .wv-btn-subtle,
+html[data-artifact-style="stub"] .wv-detail-actions .wv-icon-btn {
+  background: var(--ssui-card);
+  border: 1px dashed var(--ssui-line-3);
+  border-radius: 3px;
+  box-shadow: 0 1px 3px rgba(26, 23, 20, 0.05);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--ssui-ink-2);
+}
+
+html[data-artifact-style="stub"] .wv-detail-actions .wv-btn-subtle:hover:not(:disabled),
+html[data-artifact-style="stub"] .wv-detail-actions .wv-style-btn.is-open,
+html[data-artifact-style="stub"] .wv-detail-actions .wv-icon-btn:hover:not(:disabled),
+html[data-artifact-style="stub"] .wv-detail-actions .wv-icon-btn.is-open {
+  background: var(--ssui-row);
+  border-color: var(--ssui-ink);
+  color: var(--ssui-ink);
+}
+
+html[data-artifact-style="stub"] .wv-menu-popover {
+  border-radius: 4px;
+  background: var(--ssui-card);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--ssui-popover-shadow);
+}
+
+html[data-artifact-style="stub"] .wv-menu-item {
+  border-radius: 3px;
+}
+
+html[data-artifact-style="stub"] .wv-style-item.is-selected {
+  background: var(--ssui-well);
+  box-shadow: inset 2px 0 0 var(--ssui-amber);
+}
+
+/* Neo-Brutalist Shell */
+html[data-artifact-style="brutalist"] .wv-topbar {
+  background: var(--ssui-chrome);
+  border-bottom: 2px solid var(--ssui-line-2);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-artifact-style="brutalist"] .wv-nav-btn,
+html[data-artifact-style="brutalist"] .wv-brand-btn,
+html[data-artifact-style="brutalist"] .wv-drawer,
+html[data-artifact-style="brutalist"] .wv-modal,
+html[data-artifact-style="brutalist"] .wv-rev-item,
+html[data-artifact-style="brutalist"] .wv-problem-item,
+html[data-artifact-style="brutalist"] .wv-menu-popover,
+html[data-artifact-style="brutalist"] .wv-menu-item {
+  border-radius: 0;
+}
+
+html[data-artifact-style="brutalist"] .wv-detail-title {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+html[data-artifact-style="brutalist"] .wv-detail-actions {
+  gap: 10px;
+}
+
+html[data-artifact-style="brutalist"] .wv-detail-actions .wv-btn-subtle,
+html[data-artifact-style="brutalist"] .wv-detail-actions .wv-icon-btn {
+  border-radius: 0;
+  border: 0;
+  background: var(--ssui-card);
+  color: var(--ssui-ink);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow:
+    3px 3px 0 var(--ssui-line-2),
+    0 0 0 2px var(--ssui-line-2);
+}
+
+html[data-artifact-style="brutalist"] .wv-detail-actions .wv-btn-subtle:hover:not(:disabled),
+html[data-artifact-style="brutalist"] .wv-detail-actions .wv-icon-btn:hover:not(:disabled),
+html[data-artifact-style="brutalist"] .wv-detail-actions .wv-style-btn.is-open,
+html[data-artifact-style="brutalist"] .wv-detail-actions .wv-icon-btn.is-open {
+  background: var(--ssui-well);
+}
+
+html[data-artifact-style="brutalist"] .wv-menu-popover {
+  background: var(--ssui-card);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--ssui-popover-shadow);
+}
+
+html[data-artifact-style="brutalist"] .wv-style-item.is-selected {
+  background: var(--ssui-ink);
+  color: var(--ssui-card);
+}
+
+html[data-artifact-style="brutalist"] .wv-style-item.is-selected .wv-style-item-hint,
+html[data-artifact-style="brutalist"] .wv-style-item.is-selected .wv-style-check {
+  color: var(--ssui-card);
+}
+
+html[data-artifact-style="brutalist"] .wv-crumb-link,
+html[data-artifact-style="brutalist"] .wv-crumb-current {
+  font-weight: 600;
+}

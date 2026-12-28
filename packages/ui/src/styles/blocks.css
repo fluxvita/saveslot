@@ -1725,3 +1725,566 @@ button.ss-mark-item-tag:hover {
   padding-top: 6px;
   border-top: 1px solid var(--ssui-line-1);
 }
+
+/* ==========================================================================
+ * Optional Artifact Style Presets (`montra`, `stub`, and `brutalist`).
+ * Default (`default`) stays 100% frameless drafting-line editorial above.
+ * ========================================================================== */
+
+/* Shared Card-Based Bento Surface (Montra, Keepsake Stub & Neo-Brutalist) */
+.ss-bento[data-artifact-style="montra"],
+[data-artifact-style="montra"] .ss-bento,
+.ss-bento[data-artifact-style="stub"],
+[data-artifact-style="stub"] .ss-bento {
+  gap: 14px;
+}
+.ss-bento[data-artifact-style="brutalist"],
+[data-artifact-style="brutalist"] .ss-bento {
+  gap: 16px;
+}
+
+[data-artifact-style="montra"] .ss-eng-tk,
+[data-artifact-style="stub"] .ss-eng-tk,
+[data-artifact-style="brutalist"] .ss-eng-tk {
+  display: none;
+}
+
+[data-artifact-style="montra"] .ss-card,
+[data-artifact-style="stub"] .ss-card,
+[data-artifact-style="brutalist"] .ss-card {
+  background: var(--ssui-card);
+  border: 0;
+  border-radius: var(--ssui-radius-card);
+  box-shadow: var(--ssui-card-shadow);
+  padding: 18px 20px;
+}
+[data-artifact-style="montra"] .ss-card::before,
+[data-artifact-style="stub"] .ss-card::before,
+[data-artifact-style="brutalist"] .ss-card::before {
+  display: none;
+}
+[data-artifact-style="montra"] .ss-card.ss-insight-card,
+[data-artifact-style="stub"] .ss-card.ss-insight-card,
+[data-artifact-style="brutalist"] .ss-card.ss-insight-card {
+  background: var(--ssui-card);
+  border: 0;
+  border-radius: var(--ssui-radius-card);
+  box-shadow: var(--ssui-card-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 18px 20px;
+}
+[data-artifact-style="montra"] .ss-card-head,
+[data-artifact-style="stub"] .ss-card-head,
+[data-artifact-style="brutalist"] .ss-card-head {
+  margin-bottom: 14px;
+}
+[data-artifact-style="montra"] .ss-hero,
+[data-artifact-style="stub"] .ss-hero,
+[data-artifact-style="brutalist"] .ss-hero {
+  padding: 18px 20px;
+}
+[data-artifact-style="montra"] .ss-hero-title,
+[data-artifact-style="stub"] .ss-hero-title,
+[data-artifact-style="brutalist"] .ss-hero-title {
+  font-size: 17px;
+}
+
+[data-artifact-style="montra"] .ss-stats-grid,
+[data-artifact-style="stub"] .ss-stats-grid,
+[data-artifact-style="brutalist"] .ss-stats-grid {
+  gap: 14px;
+  border-top: 0;
+}
+[data-artifact-style="montra"] .ss-stats-grid::before,
+[data-artifact-style="stub"] .ss-stats-grid::before,
+[data-artifact-style="brutalist"] .ss-stats-grid::before {
+  display: none;
+}
+[data-artifact-style="montra"] .c-4 .ss-stats-grid,
+[data-artifact-style="stub"] .c-4 .ss-stats-grid,
+[data-artifact-style="brutalist"] .c-4 .ss-stats-grid {
+  gap: 12px;
+}
+[data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card,
+[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card,
+[data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card,
+[data-artifact-style="montra"] .c-4 .ss-stats-grid > .ss-kpi-card,
+[data-artifact-style="stub"] .c-4 .ss-stats-grid > .ss-kpi-card,
+[data-artifact-style="brutalist"] .c-4 .ss-stats-grid > .ss-kpi-card {
+  background: var(--ssui-card);
+  border: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: var(--ssui-radius-card);
+  box-shadow: var(--ssui-card-shadow);
+  padding: 16px 18px;
+}
+[data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:first-child,
+[data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:last-child,
+[data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:nth-child(odd),
+[data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:nth-child(even),
+[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:first-child,
+[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:last-child,
+[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:nth-child(odd),
+[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:nth-child(even),
+[data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:first-child,
+[data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:last-child,
+[data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:nth-child(odd),
+[data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:nth-child(even) {
+  border-right: 0;
+  border-bottom: 0;
+  padding: 16px 18px;
+}
+[data-artifact-style="montra"] .ss-kpi-card .ss-kpi-val,
+[data-artifact-style="stub"] .ss-kpi-card .ss-kpi-val,
+[data-artifact-style="brutalist"] .ss-kpi-card .ss-kpi-val {
+  margin-top: 6px;
+}
+[data-artifact-style="montra"] .ss-kpi-foot,
+[data-artifact-style="stub"] .ss-kpi-foot,
+[data-artifact-style="brutalist"] .ss-kpi-foot {
+  padding-top: 8px;
+}
+
+/* Sticky columns & horizontal scroll edge fades must match the opaque card background. */
+[data-artifact-style="montra"] .ss-tbl-outer.is-scrollable-x .ss-tbl thead th.sticky-col,
+[data-artifact-style="montra"] .ss-tbl-outer.is-scrollable-x .ss-tbl tbody td.sticky-col,
+[data-artifact-style="stub"] .ss-tbl-outer.is-scrollable-x .ss-tbl thead th.sticky-col,
+[data-artifact-style="stub"] .ss-tbl-outer.is-scrollable-x .ss-tbl tbody td.sticky-col,
+[data-artifact-style="brutalist"] .ss-tbl-outer.is-scrollable-x .ss-tbl thead th.sticky-col,
+[data-artifact-style="brutalist"] .ss-tbl-outer.is-scrollable-x .ss-tbl tbody td.sticky-col {
+  background: var(--ssui-card);
+}
+[data-artifact-style="montra"] .ss-tbl-outer.is-scrollable-x .ss-tbl tbody tr:hover td.sticky-col,
+[data-artifact-style="stub"] .ss-tbl-outer.is-scrollable-x .ss-tbl tbody tr:hover td.sticky-col,
+[data-artifact-style="brutalist"]
+  .ss-tbl-outer.is-scrollable-x
+  .ss-tbl
+  tbody
+  tr:hover
+  td.sticky-col {
+  background: var(--ssui-row-hover);
+}
+[data-artifact-style="montra"] .ss-tbl-outer.is-scrollable-right::after,
+[data-artifact-style="stub"] .ss-tbl-outer.is-scrollable-right::after,
+[data-artifact-style="brutalist"] .ss-tbl-outer.is-scrollable-right::after {
+  background: linear-gradient(90deg, transparent, var(--ssui-card));
+}
+[data-artifact-style="montra"] .ss-cal-view::before,
+[data-artifact-style="stub"] .ss-cal-view::before,
+[data-artifact-style="brutalist"] .ss-cal-view::before {
+  background: linear-gradient(270deg, transparent, var(--ssui-card));
+}
+[data-artifact-style="montra"] .ss-cal-view::after,
+[data-artifact-style="stub"] .ss-cal-view::after,
+[data-artifact-style="brutalist"] .ss-cal-view::after {
+  background: linear-gradient(90deg, transparent, var(--ssui-card));
+}
+
+@media (max-width: 640px) {
+  [data-artifact-style="montra"] .ss-card,
+  [data-artifact-style="montra"] .ss-card.ss-insight-card,
+  [data-artifact-style="montra"] .ss-hero,
+  [data-artifact-style="stub"] .ss-card,
+  [data-artifact-style="stub"] .ss-card.ss-insight-card,
+  [data-artifact-style="stub"] .ss-hero,
+  [data-artifact-style="brutalist"] .ss-card,
+  [data-artifact-style="brutalist"] .ss-card.ss-insight-card,
+  [data-artifact-style="brutalist"] .ss-hero {
+    padding: 15px 15px;
+  }
+  [data-artifact-style="montra"] .ss-stats-grid,
+  [data-artifact-style="stub"] .ss-stats-grid,
+  [data-artifact-style="brutalist"] .ss-stats-grid {
+    gap: 10px;
+  }
+  [data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card,
+  [data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:first-child,
+  [data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:last-child,
+  [data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:nth-child(odd),
+  [data-artifact-style="montra"] .ss-stats-grid > .ss-kpi-card:nth-child(even),
+  [data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card,
+  [data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:first-child,
+  [data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:last-child,
+  [data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:nth-child(odd),
+  [data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:nth-child(even),
+  [data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card,
+  [data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:first-child,
+  [data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:last-child,
+  [data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:nth-child(odd),
+  [data-artifact-style="brutalist"] .ss-stats-grid > .ss-kpi-card:nth-child(even) {
+    border-right: 0;
+    border-bottom: 0;
+    padding: 13px 14px;
+  }
+}
+
+/* Montra Tactile Craft */
+[data-artifact-style="montra"] .ss-section-head {
+  padding-top: 8px;
+  margin-bottom: -2px;
+}
+[data-artifact-style="montra"] .ss-hbar-track,
+[data-artifact-style="montra"] .ss-goal-track {
+  height: 7px;
+}
+[data-artifact-style="montra"] .ss-funnel-track {
+  height: 26px;
+  border-radius: 7px;
+}
+[data-artifact-style="montra"] .ss-funnel-fill {
+  border-radius: 6px;
+}
+[data-artifact-style="montra"] .ss-board-col {
+  border-radius: 10px;
+}
+[data-artifact-style="montra"] .ss-card .ss-board-card {
+  background: var(--ssui-card);
+  border-radius: 8px;
+}
+[data-artifact-style="montra"] .ss-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ssui-well);
+}
+[data-artifact-style="montra"] .ss-pill.is-good {
+  background: var(--ssui-good-bg);
+}
+[data-artifact-style="montra"] .ss-pill.is-bad {
+  background: var(--ssui-bad-bg);
+}
+[data-artifact-style="montra"] .ss-pill.is-warn {
+  background: var(--ssui-warn-bg);
+}
+
+/* Keepsake Stub Craft (Physical Die-Cut Ticket & Receipt Editorial Print) */
+[data-artifact-style="stub"] .ss-hero {
+  overflow: hidden;
+  border-top: 2px solid var(--ssui-ink);
+  border-bottom: 2px solid var(--ssui-ink);
+  border-radius: 2px;
+  padding: 22px 28px;
+}
+[data-artifact-style="stub"] .ss-hero::before,
+[data-artifact-style="stub"] .ss-hero::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: 50%;
+  left: auto;
+  right: auto;
+  width: 20px;
+  height: 20px;
+  margin-top: -10px;
+  border-radius: 999px;
+  background: var(--ssui-bg);
+  box-shadow: inset 0 0 0 1px var(--ssui-line-2);
+  z-index: 2;
+}
+[data-artifact-style="stub"] .ss-hero::before {
+  left: -11px;
+}
+[data-artifact-style="stub"] .ss-hero::after {
+  right: -11px;
+}
+[data-artifact-style="stub"] .ss-hero-title {
+  font-family: "Georgia", "Iowan Old Style", "Times New Roman", "Songti SC", "Noto Serif SC", serif;
+  font-style: italic;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+[data-artifact-style="stub"] .ss-hero-val {
+  border-left: 1.5px dashed var(--ssui-line-3);
+  padding-left: 24px;
+}
+[data-artifact-style="stub"] .ss-card-head {
+  padding-bottom: 10px;
+  border-bottom: 1.5px solid var(--ssui-ink);
+}
+[data-artifact-style="stub"] .ss-card-title {
+  font-family: "Georgia", "Iowan Old Style", "Times New Roman", "Songti SC", "Noto Serif SC", serif;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+[data-artifact-style="stub"] .ss-card.ss-insight-card {
+  border-left: 3px solid var(--ssui-amber);
+}
+[data-artifact-style="stub"] .ss-card.ss-insight-card .ss-card-head {
+  border-bottom: 1px dashed var(--ssui-line-3);
+}
+.ss-bento[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card,
+[data-artifact-style="stub"] .ss-bento .ss-stats-grid > .ss-kpi-card {
+  border-top: 2px solid var(--ssui-ink);
+  border-radius: 2px;
+}
+.ss-bento[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:first-child,
+[data-artifact-style="stub"] .ss-bento .ss-stats-grid > .ss-kpi-card:first-child {
+  border-top-color: var(--ssui-amber);
+}
+[data-artifact-style="stub"] .ss-kpi-card .ss-kpi-val,
+[data-artifact-style="stub"] .ss-hero-val .ss-kpi-val,
+[data-artifact-style="stub"] .ss-donut-total {
+  font-family: "Georgia", "Iowan Old Style", "Times New Roman", "Songti SC", "Noto Serif SC", serif;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+[data-artifact-style="stub"] .ss-section-head {
+  border-bottom: 1.5px solid var(--ssui-ink);
+  padding-top: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 0;
+}
+[data-artifact-style="stub"] .ss-section-head h2 {
+  font-family: "Georgia", "Iowan Old Style", "Times New Roman", "Songti SC", "Noto Serif SC", serif;
+  font-style: italic;
+  font-size: 15px;
+  color: var(--ssui-ink);
+}
+[data-artifact-style="stub"] .ss-tbl th {
+  border-bottom: 1.5px solid var(--ssui-ink);
+  font-family: var(--ssui-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ssui-ink-2);
+}
+[data-artifact-style="stub"] .ss-tbl tbody tr td {
+  border-bottom: 1px dashed var(--ssui-line-2);
+}
+[data-artifact-style="stub"] .ss-tbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+[data-artifact-style="stub"] .ss-tbl-foot {
+  border-top: 1px dashed var(--ssui-line-3);
+}
+[data-artifact-style="stub"] .ss-list-row {
+  border-bottom: 1px dashed var(--ssui-line-2);
+}
+[data-artifact-style="stub"] .ss-pill {
+  padding: 1px 7px;
+  border-radius: 2px;
+  border: 1px dashed currentColor;
+  background: var(--ssui-well);
+}
+[data-artifact-style="stub"] .ss-pill.is-good {
+  background: var(--ssui-good-bg);
+}
+[data-artifact-style="stub"] .ss-pill.is-bad {
+  background: var(--ssui-bad-bg);
+}
+[data-artifact-style="stub"] .ss-pill.is-warn {
+  background: var(--ssui-warn-bg);
+}
+[data-artifact-style="stub"] .ss-delta {
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px dashed currentColor;
+}
+[data-artifact-style="stub"] .ss-goal-track,
+[data-artifact-style="stub"] .ss-goal-fill,
+[data-artifact-style="stub"] .ss-hbar-track,
+[data-artifact-style="stub"] .ss-hbar-fill,
+[data-artifact-style="stub"] .ss-funnel-track,
+[data-artifact-style="stub"] .ss-funnel-fill,
+[data-artifact-style="stub"] .ss-cal-cell,
+[data-artifact-style="stub"] .ss-cal-swatch,
+[data-artifact-style="stub"] .ss-item-card,
+[data-artifact-style="stub"] .ss-board-col,
+[data-artifact-style="stub"] .ss-card .ss-board-card {
+  border-radius: 2px;
+}
+[data-artifact-style="stub"] .ss-card .ss-board-card {
+  background: var(--ssui-card);
+}
+[data-artifact-style="stub"] .ss-cal-cell.lv-1,
+[data-artifact-style="stub"] .ss-cal-swatch.lv-1 {
+  background: #e8cdc2;
+}
+[data-artifact-style="stub"] .ss-cal-cell.lv-2,
+[data-artifact-style="stub"] .ss-cal-swatch.lv-2 {
+  background: #d49483;
+}
+[data-artifact-style="stub"] .ss-cal-cell.lv-3,
+[data-artifact-style="stub"] .ss-cal-swatch.lv-3 {
+  background: #b8422c;
+}
+[data-artifact-style="stub"] .ss-cal-cell.lv-4,
+[data-artifact-style="stub"] .ss-cal-swatch.lv-4 {
+  background: #6f2214;
+}
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-cell.lv-1,
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-swatch.lv-1,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-cell.lv-1,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-swatch.lv-1 {
+  background: #3d2c26;
+}
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-cell.lv-2,
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-swatch.lv-2,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-cell.lv-2,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-swatch.lv-2 {
+  background: #6b3b2f;
+}
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-cell.lv-3,
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-swatch.lv-3,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-cell.lv-3,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-swatch.lv-3 {
+  background: #b8533f;
+}
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-cell.lv-4,
+[data-theme="dark"][data-artifact-style="stub"] .ss-cal-swatch.lv-4,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-cell.lv-4,
+[data-theme="dark"] [data-artifact-style="stub"] .ss-cal-swatch.lv-4 {
+  background: #e5836f;
+}
+@media (max-width: 640px) {
+  [data-artifact-style="stub"] .ss-hero-val {
+    border-left: 0;
+    border-top: 1.5px dashed var(--ssui-line-3);
+    padding-left: 0;
+    padding-top: 10px;
+  }
+}
+
+/* Neo-Brutalist Craft */
+[data-artifact-style="brutalist"] .ss-card-title,
+[data-artifact-style="brutalist"] .ss-section-head h2,
+[data-artifact-style="brutalist"] .ss-hero-title,
+[data-artifact-style="brutalist"] .ss-hero-val .ss-kpi-val,
+[data-artifact-style="brutalist"] .ss-kpi-card .ss-kpi-val,
+[data-artifact-style="brutalist"] .ss-donut-total {
+  font-weight: 800;
+}
+[data-artifact-style="stub"] .ss-stats-grid > .ss-kpi-card:first-child .ss-kpi-val {
+  color: var(--ssui-amber-ink);
+}
+[data-artifact-style="brutalist"] .ss-section-head {
+  border-bottom: 2px solid var(--ssui-line-2);
+  padding-top: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 0;
+}
+[data-artifact-style="brutalist"] .ss-section-head h2 {
+  color: var(--ssui-ink);
+  font-size: 14px;
+}
+[data-artifact-style="brutalist"] .ss-tbl th {
+  border-bottom: 2px solid var(--ssui-line-2);
+  color: var(--ssui-ink);
+  font-weight: 700;
+}
+[data-artifact-style="brutalist"] .ss-pill,
+[data-artifact-style="brutalist"] .ss-badge,
+[data-artifact-style="brutalist"] .ss-item-card,
+[data-artifact-style="brutalist"] .ss-board-col,
+[data-artifact-style="brutalist"] .ss-card .ss-board-card,
+[data-artifact-style="brutalist"] .ss-board-tabs button,
+[data-artifact-style="brutalist"] .ss-board-cnt,
+[data-artifact-style="brutalist"] .ss-callout,
+[data-artifact-style="brutalist"] .ss-empty-compact,
+[data-artifact-style="brutalist"] .ss-goal-track,
+[data-artifact-style="brutalist"] .ss-goal-fill,
+[data-artifact-style="brutalist"] .ss-hbar-track,
+[data-artifact-style="brutalist"] .ss-hbar-fill,
+[data-artifact-style="brutalist"] .ss-funnel-track,
+[data-artifact-style="brutalist"] .ss-funnel-fill,
+[data-artifact-style="brutalist"] .ss-cal-cell,
+[data-artifact-style="brutalist"] .ss-cal-swatch,
+[data-artifact-style="brutalist"] .ss-span-track,
+[data-artifact-style="brutalist"] .ss-span-seg,
+[data-artifact-style="brutalist"] .ss-span-detail,
+[data-artifact-style="brutalist"] .ss-donut-swatch,
+[data-artifact-style="brutalist"] .ss-mark-item-tag,
+[data-artifact-style="brutalist"] .ss-fold-btn,
+[data-artifact-style="brutalist"] .ss-insight-stale,
+[data-artifact-style="brutalist"] .ss-bar-bg {
+  border-radius: 0;
+}
+[data-artifact-style="brutalist"] .ss-pill {
+  padding: 2px 8px;
+  border: 1.5px solid var(--ssui-line-2);
+  background: var(--ssui-well);
+  font-weight: 600;
+}
+[data-artifact-style="brutalist"] .ss-pill::before {
+  border-radius: 0;
+}
+[data-artifact-style="brutalist"] .ss-pill.is-good {
+  background: var(--ssui-good-bg);
+}
+[data-artifact-style="brutalist"] .ss-pill.is-bad {
+  background: var(--ssui-bad-bg);
+}
+[data-artifact-style="brutalist"] .ss-pill.is-warn {
+  background: var(--ssui-warn-bg);
+}
+[data-artifact-style="brutalist"] .ss-badge {
+  border: 1.5px solid var(--ssui-line-2);
+  font-weight: 700;
+}
+[data-artifact-style="brutalist"] .ss-goal-track,
+[data-artifact-style="brutalist"] .ss-hbar-track {
+  border: 1.5px solid var(--ssui-line-2);
+  height: 10px;
+}
+[data-artifact-style="brutalist"] .ss-funnel-track {
+  height: 26px;
+  border: 2px solid var(--ssui-line-2);
+  box-shadow: 3px 3px 0 var(--ssui-line-2);
+}
+[data-artifact-style="brutalist"] .ss-item-card,
+[data-artifact-style="brutalist"] .ss-board-col,
+[data-artifact-style="brutalist"] .ss-callout,
+[data-artifact-style="brutalist"] .ss-empty-compact {
+  border: 1.5px solid var(--ssui-line-2);
+}
+[data-artifact-style="brutalist"] .ss-card .ss-board-card {
+  background: var(--ssui-card);
+  border: 1.5px solid var(--ssui-line-2);
+  box-shadow: 2px 2px 0 var(--ssui-line-2);
+}
+[data-artifact-style="brutalist"] .ss-span-track {
+  border: 1.5px solid var(--ssui-line-2);
+}
+[data-artifact-style="brutalist"] .ss-cal-cell.lv-1,
+[data-artifact-style="brutalist"] .ss-cal-swatch.lv-1 {
+  background: #a7f3d0;
+}
+[data-artifact-style="brutalist"] .ss-cal-cell.lv-2,
+[data-artifact-style="brutalist"] .ss-cal-swatch.lv-2 {
+  background: #34d399;
+}
+[data-artifact-style="brutalist"] .ss-cal-cell.lv-3,
+[data-artifact-style="brutalist"] .ss-cal-swatch.lv-3 {
+  background: #059669;
+}
+[data-artifact-style="brutalist"] .ss-cal-cell.lv-4,
+[data-artifact-style="brutalist"] .ss-cal-swatch.lv-4 {
+  background: #065f46;
+}
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-cell.lv-1,
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-swatch.lv-1,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-cell.lv-1,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-swatch.lv-1 {
+  background: #115e59;
+}
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-cell.lv-2,
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-swatch.lv-2,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-cell.lv-2,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-swatch.lv-2 {
+  background: #0d9488;
+}
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-cell.lv-3,
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-swatch.lv-3,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-cell.lv-3,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-swatch.lv-3 {
+  background: #14b8a6;
+}
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-cell.lv-4,
+[data-theme="dark"][data-artifact-style="brutalist"] .ss-cal-swatch.lv-4,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-cell.lv-4,
+[data-theme="dark"] [data-artifact-style="brutalist"] .ss-cal-swatch.lv-4 {
+  background: #5eead4;
+}

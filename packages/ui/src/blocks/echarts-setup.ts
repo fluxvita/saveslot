@@ -25,6 +25,8 @@ echarts.use([
 ]);
 
 export {
+  ARTIFACT_STYLES,
+  type ArtifactStyle,
   buildEChartsTheme,
   type CartesianYBounds,
   type ChartBandSpec,
@@ -33,6 +35,8 @@ export {
   escapeRichText,
   hexToRgba,
   highlightColor,
+  isArtifactStyle,
+  normalizeArtifactStyle,
   otherColor,
   paletteColor,
   type ResolvedBand,

@@ -12,6 +12,7 @@ import type {
   ReadOperation,
   WhereOp,
 } from "@fluxvita/saveslot-contract";
+import type { ArtifactStyle } from "@fluxvita/saveslot-ui/chart-theme";
 import {
   type UiStrings,
   getStrings as uiStrings,
@@ -503,6 +504,10 @@ export interface ViewerStrings extends UiStrings {
   slotShort: (index: number, tail: string) => string;
   lastChecked: (time: string) => string;
   refreshing: string;
+  styleMenuLabel: string;
+  styleMenuAria: string;
+  artifactStyleLabels: Record<ArtifactStyle, string>;
+  artifactStyleHints: Record<ArtifactStyle, string>;
   editLayout: string;
   revisions: string;
   healthCheck: string;
@@ -1143,6 +1148,20 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotShort: (index, tail) => `空间 ${index} (···${tail})`,
     lastChecked: (time) => `刚检查于 ${time}`,
     refreshing: "刷新中…",
+    styleMenuLabel: "页面风格",
+    styleMenuAria: "切换页面风格",
+    artifactStyleLabels: {
+      default: "默认风格",
+      montra: "触感卡片",
+      stub: "典藏票根",
+      brutalist: "青绿粗野",
+    },
+    artifactStyleHints: {
+      default: "极简制图线",
+      montra: "柔和圆角卡片",
+      stub: "棉纸票根与衬线",
+      brutalist: "高对比硬阴影",
+    },
     editLayout: "调整版式",
     revisions: "历史版本",
     healthCheck: "健康检查",
@@ -1815,6 +1834,20 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotShort: (index, tail) => `Slot ${index} (···${tail})`,
     lastChecked: (time) => `Checked ${time}`,
     refreshing: "Refreshing…",
+    styleMenuLabel: "Style",
+    styleMenuAria: "Switch page style",
+    artifactStyleLabels: {
+      default: "Default",
+      montra: "Montra",
+      stub: "Keepsake Stub",
+      brutalist: "Neo-Brutalist",
+    },
+    artifactStyleHints: {
+      default: "Editorial drafting",
+      montra: "Soft tactile cards",
+      stub: "Archival ticket print",
+      brutalist: "Bold offset blocks",
+    },
     editLayout: "Edit layout",
     revisions: "Revisions",
     healthCheck: "Health",

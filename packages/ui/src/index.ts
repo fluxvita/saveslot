@@ -13,7 +13,14 @@ export type {
 } from "@fluxvita/saveslot-contract";
 export { ArtifactView } from "./artifact-view.tsx";
 export { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
-export { buildEChartsTheme, type ThemeMode } from "./blocks/chart-theme.ts";
+export {
+  ARTIFACT_STYLES,
+  type ArtifactStyle,
+  buildEChartsTheme,
+  isArtifactStyle,
+  normalizeArtifactStyle,
+  type ThemeMode,
+} from "./blocks/chart-theme.ts";
 export { isParamDecl, KNOWN_SPEC_VERSION, specTooNew } from "./blocks/spec-guards.ts";
 export { getStrings, type UiStrings, type ViewerLocale } from "./i18n.ts";
 export { LayoutEditor, type LayoutUpdate } from "./layout-editor.tsx";

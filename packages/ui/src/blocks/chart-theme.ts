@@ -6,56 +6,101 @@ import type { Block } from "@fluxvita/saveslot-artifact";
 import type { QueryRow } from "./outcome.ts";
 
 export type ThemeMode = "light" | "dark";
+export type ArtifactStyle = "default" | "montra" | "stub" | "brutalist";
+export const ARTIFACT_STYLES: readonly ArtifactStyle[] = ["default", "montra", "stub", "brutalist"];
+
+export function isArtifactStyle(value: unknown): value is ArtifactStyle {
+  return value === "default" || value === "montra" || value === "stub" || value === "brutalist";
+}
+
+export function normalizeArtifactStyle(value: unknown): ArtifactStyle {
+  return isArtifactStyle(value) ? value : "default";
+}
+
 export type ChartBandSpec = NonNullable<Extract<Block, { type: "chart" }>["band"]>;
 
-// Curated low-fatigue editorial ink palette: slate, steel, sage, ochre, clay, stone.
-const PALETTES: Record<ThemeMode, readonly string[]> = {
-  light: ["#161A2B", "#4F647E", "#3D8B6B", "#D9951A", "#BA6A63", "#8D949E"],
-  dark: ["#ECECE7", "#8A96A8", "#5EB894", "#F2B33D", "#D6857E", "#626A78"],
+// Curated palettes per Artifact visual style (each verified for light & dark readability).
+const PALETTES: Record<ArtifactStyle, Record<ThemeMode, readonly string[]>> = {
+  // Low-fatigue editorial ink palette: slate, steel, sage, ochre, clay, stone.
+  default: {
+    light: ["#161A2B", "#4F647E", "#3D8B6B", "#D9951A", "#BA6A63", "#8D949E"],
+    dark: ["#ECECE7", "#8A96A8", "#5EB894", "#F2B33D", "#D6857E", "#626A78"],
+  },
+  // Montra tactile luminous 6-color palette (blue, violet, mint, orange, cyan, rose).
+  montra: {
+    light: ["#4996fe", "#8e83fd", "#4ebf8e", "#fd872f", "#15b2c5", "#f05a6d"],
+    dark: ["#5ca2ff", "#9b90ff", "#53cc98", "#ff9445", "#38c7d9", "#ff6b7d"],
+  },
+  // Keepsake Stub editorial archival ink & vermilion palette.
+  stub: {
+    light: ["#1a1714", "#b8422c", "#4a6b52", "#b07d3a", "#5c5b7a", "#4f757d"],
+    dark: ["#f4ede2", "#e07b6b", "#6ec49a", "#deb268", "#a89ec9", "#7aaab2"],
+  },
+  // Neo-Brutalist high-contrast palette (emerald, cobalt, orange, violet, cyan, crimson).
+  brutalist: {
+    light: ["#059669", "#2563eb", "#ea580c", "#7c3aed", "#0891b2", "#e11d48"],
+    dark: ["#34d399", "#60a5fa", "#fb923c", "#a78bfa", "#22d3ee", "#fb7185"],
+  },
 };
 
-const PRIMARY_BAR_COLOR: Record<ThemeMode, string> = {
-  light: "#161A2B",
-  dark: "#E8E8E2",
+const PRIMARY_BAR_COLOR: Record<ArtifactStyle, Record<ThemeMode, string>> = {
+  default: { light: "#161A2B", dark: "#E8E8E2" },
+  montra: { light: "#4996fe", dark: "#5ca2ff" },
+  stub: { light: "#1a1714", dark: "#f4ede2" },
+  brutalist: { light: "#059669", dark: "#34d399" },
 };
 
-const HIGHLIGHT_COLORS: Record<ThemeMode, string> = {
-  light: "#D9951A",
-  dark: "#F2B33D",
+const HIGHLIGHT_COLORS: Record<ArtifactStyle, Record<ThemeMode, string>> = {
+  default: { light: "#D9951A", dark: "#F2B33D" },
+  montra: { light: "#fd872f", dark: "#ff9445" },
+  stub: { light: "#b8422c", dark: "#e5836f" },
+  brutalist: { light: "#ea580c", dark: "#fb923c" },
 };
 
-const OTHER_COLORS: Record<ThemeMode, string> = {
-  light: "#D6D8DC",
-  dark: "#2C3038",
+const OTHER_COLORS: Record<ArtifactStyle, Record<ThemeMode, string>> = {
+  default: { light: "#D6D8DC", dark: "#2C3038" },
+  montra: { light: "#d5d8e0", dark: "#383b45" },
+  stub: { light: "#cfc4b2", dark: "#463f37" },
+  brutalist: { light: "#a1a1aa", dark: "#4b6460" },
 };
 
-const SURFACE_BGS: Record<ThemeMode, string> = {
-  light: "#fafaf8",
-  dark: "#060708",
+const SURFACE_BGS: Record<ArtifactStyle, Record<ThemeMode, string>> = {
+  default: { light: "#fafaf8", dark: "#060708" },
+  montra: { light: "#ffffff", dark: "#131418" },
+  stub: { light: "#faf6ee", dark: "#211e1a" },
+  brutalist: { light: "#f8faf5", dark: "#0f2421" },
 };
 
-export function paletteColor(mode: ThemeMode, index: number): string {
-  const pal = PALETTES[mode];
+export function paletteColor(
+  mode: ThemeMode,
+  index: number,
+  style: ArtifactStyle = "default",
+): string {
+  const pal = PALETTES[style][mode];
   return pal[((index % pal.length) + pal.length) % pal.length] ?? "#2E3A46";
 }
 
-export function rankedBarColor(mode: ThemeMode, rankIndex: number): string {
-  const base = PRIMARY_BAR_COLOR[mode];
+export function rankedBarColor(
+  mode: ThemeMode,
+  rankIndex: number,
+  style: ArtifactStyle = "default",
+): string {
+  const base = PRIMARY_BAR_COLOR[style][mode];
   const opacities = [0.94, 0.78, 0.64, 0.52, 0.42, 0.34];
   const alpha = opacities[Math.min(rankIndex, opacities.length - 1)] ?? 0.34;
   return hexToRgba(base, alpha);
 }
 
-export function highlightColor(mode: ThemeMode): string {
-  return HIGHLIGHT_COLORS[mode];
+export function highlightColor(mode: ThemeMode, style: ArtifactStyle = "default"): string {
+  return HIGHLIGHT_COLORS[style][mode];
 }
 
-export function otherColor(mode: ThemeMode): string {
-  return OTHER_COLORS[mode];
+export function otherColor(mode: ThemeMode, style: ArtifactStyle = "default"): string {
+  return OTHER_COLORS[style][mode];
 }
 
-export function surfaceBgColor(mode: ThemeMode): string {
-  return SURFACE_BGS[mode];
+export function surfaceBgColor(mode: ThemeMode, style: ArtifactStyle = "default"): string {
+  return SURFACE_BGS[style][mode];
 }
 
 export function hexToRgba(hex: string, alpha: number): string {
@@ -76,12 +121,176 @@ export function escapeRichText(text: string): string {
   return text.replace(/\{/g, "{\u200B").replace(/\|/g, "\u200B|").replace(/\}/g, "\u200B}");
 }
 
-export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
+export function buildEChartsTheme(
+  mode: ThemeMode,
+  style: ArtifactStyle = "default",
+): Record<string, unknown> {
   const isDark = mode === "dark";
+  if (style === "montra") {
+    const ink3 = isDark ? "#959ba8" : "#575d6b";
+    const line1 = isDark ? "rgba(255,255,255,0.065)" : "rgba(16,24,40,0.06)";
+    return {
+      color: [...PALETTES.montra[mode]],
+      backgroundColor: "transparent",
+      textStyle: {
+        fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif',
+        color: ink3,
+        fontSize: 11.5,
+      },
+      grid: { top: 28, right: 12, bottom: 24, left: 6, containLabel: true },
+      categoryAxis: {
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11.5 },
+        splitLine: { show: false },
+      },
+      timeAxis: {
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11.5 },
+        splitLine: { show: false },
+      },
+      valueAxis: {
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11 },
+        splitLine: {
+          show: true,
+          lineStyle: {
+            color: line1,
+            width: 1,
+          },
+        },
+      },
+      legend: {
+        textStyle: { color: ink3, fontSize: 11.5 },
+        icon: "roundRect",
+        itemWidth: 9,
+        itemHeight: 9,
+      },
+      tooltip: {
+        // Strictly richText on Canvas: never builds HTML strings with inline style attributes.
+        renderMode: "richText",
+        confine: true,
+        backgroundColor: isDark ? "#f3f4f6" : "#18191d",
+        borderWidth: 0,
+        textStyle: { color: isDark ? "#131418" : "#ffffff", fontSize: 12 },
+      },
+    };
+  }
+
+  if (style === "stub") {
+    const ink3 = isDark ? "#b0a596" : "#574f45";
+    const line1 = isDark ? "rgba(245,236,222,0.12)" : "#dfd4c2";
+    return {
+      color: [...PALETTES.stub[mode]],
+      backgroundColor: "transparent",
+      textStyle: {
+        fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif',
+        color: ink3,
+        fontSize: 11.5,
+      },
+      grid: { top: 28, right: 12, bottom: 24, left: 6, containLabel: true },
+      categoryAxis: {
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11.5 },
+        splitLine: { show: false },
+      },
+      timeAxis: {
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11.5 },
+        splitLine: { show: false },
+      },
+      valueAxis: {
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11 },
+        splitLine: {
+          show: true,
+          lineStyle: {
+            color: line1,
+            width: 1,
+            type: "dashed",
+          },
+        },
+      },
+      legend: {
+        textStyle: { color: ink3, fontSize: 11.5 },
+        icon: "circle",
+        itemWidth: 8,
+        itemHeight: 8,
+      },
+      tooltip: {
+        // Strictly richText on Canvas: never builds HTML strings with inline style attributes.
+        renderMode: "richText",
+        confine: true,
+        backgroundColor: isDark ? "#f4ede2" : "#1a1714",
+        borderWidth: 0,
+        textStyle: { color: isDark ? "#171512" : "#faf6ee", fontSize: 12 },
+      },
+    };
+  }
+
+  if (style === "brutalist") {
+    const ink3 = isDark ? "#ccfbf1" : "#27272a";
+    const axisColor = isDark ? "#5eead4" : "#111111";
+    const line1 = isDark ? "rgba(94,234,212,0.18)" : "rgba(17,17,17,0.16)";
+    return {
+      color: [...PALETTES.brutalist[mode]],
+      backgroundColor: "transparent",
+      textStyle: {
+        fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif',
+        color: ink3,
+        fontSize: 11.5,
+      },
+      grid: { top: 28, right: 12, bottom: 24, left: 6, containLabel: true },
+      categoryAxis: {
+        axisLine: { show: true, lineStyle: { color: axisColor, width: 1.5 } },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11.5, fontWeight: 600 },
+        splitLine: { show: false },
+      },
+      timeAxis: {
+        axisLine: { show: true, lineStyle: { color: axisColor, width: 1.5 } },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11.5, fontWeight: 600 },
+        splitLine: { show: false },
+      },
+      valueAxis: {
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: ink3, fontSize: 11, fontWeight: 600 },
+        splitLine: {
+          show: true,
+          lineStyle: {
+            color: line1,
+            width: 1,
+          },
+        },
+      },
+      legend: {
+        textStyle: { color: ink3, fontSize: 11.5, fontWeight: 600 },
+        icon: "rect",
+        itemWidth: 9,
+        itemHeight: 9,
+      },
+      tooltip: {
+        // Strictly richText on Canvas: never builds HTML strings with inline style attributes.
+        renderMode: "richText",
+        confine: true,
+        backgroundColor: isDark ? "#5eead4" : "#111111",
+        borderWidth: 0,
+        textStyle: { color: isDark ? "#071a17" : "#f8faf5", fontSize: 12 },
+      },
+    };
+  }
+
   const ink3 = isDark ? "#9DA2AE" : "#525666";
   const line1 = isDark ? "rgba(255,255,255,0.08)" : "rgba(96,126,162,0.12)";
   return {
-    color: [...PALETTES[mode]],
+    color: [...PALETTES.default[mode]],
     backgroundColor: "transparent",
     textStyle: {
       fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif',

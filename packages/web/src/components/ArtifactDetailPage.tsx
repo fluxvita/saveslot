@@ -13,7 +13,9 @@ import type {
   ParamValue,
 } from "@fluxvita/saveslot-contract";
 import {
+  ARTIFACT_STYLES,
   ArtifactBlocks,
+  type ArtifactStyle,
   Freshness,
   ParamsBar,
   paramsDeclared,
@@ -23,13 +25,23 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activityHubFor, browserSharing } from "../activity-hub.ts";
 import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
+import { loadArtifactStyle, saveArtifactStyle } from "../artifact-style.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { EvaluationShare, paramsKey, type SharedEvaluation } from "../evaluation-share.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
-import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, TrashIcon } from "./Icons.tsx";
+import {
+  ActivityIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  HistoryIcon,
+  LayoutIcon,
+  MoreIcon,
+  PaletteIcon,
+  TrashIcon,
+} from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
@@ -146,6 +158,92 @@ export function ArtifactDetailTitleBlock({
   );
 }
 
+export function ArtifactStyleMenu({
+  style,
+  open,
+  locale,
+  onOpenChange,
+  onSelect,
+}: {
+  readonly style: ArtifactStyle;
+  readonly open: boolean;
+  readonly locale: ViewerLocale;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly onSelect: (style: ArtifactStyle) => void;
+}) {
+  const s = getStrings(locale);
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (anchorRef.current !== null && !anchorRef.current.contains(e.target as Node)) {
+        onOpenChange(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (anchorRef.current?.contains(document.activeElement)) {
+          anchorRef.current.querySelector("button")?.focus();
+        }
+        onOpenChange(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onOpenChange]);
+
+  return (
+    <div ref={anchorRef} className="wv-menu-anchor">
+      <button
+        type="button"
+        className={`wv-btn wv-btn-subtle wv-style-btn ${open ? "is-open" : ""}`}
+        aria-label={s.styleMenuAria}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => onOpenChange(!open)}
+      >
+        <PaletteIcon />
+        <span>{s.artifactStyleLabels[style]}</span>
+        <ChevronDownIcon className="wv-style-chevron" />
+      </button>
+
+      {open && (
+        <div className="wv-menu-popover wv-style-popover" role="menu" aria-label={s.styleMenuLabel}>
+          <div className="wv-menu-sec-lbl">{s.styleMenuLabel}</div>
+          {ARTIFACT_STYLES.map((opt) => {
+            const selected = style === opt;
+            return (
+              <button
+                key={opt}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                className={`wv-menu-item wv-style-item ${selected ? "is-selected" : ""}`}
+                onClick={() => {
+                  onSelect(opt);
+                  onOpenChange(false);
+                }}
+              >
+                <span className={`wv-style-swatch is-${opt}`} aria-hidden="true" />
+                <span className="wv-style-item-text">
+                  <span className="wv-style-item-name">{s.artifactStyleLabels[opt]}</span>
+                  <span className="wv-style-item-hint">{s.artifactStyleHints[opt]}</span>
+                </span>
+                {selected && <CheckIcon className="wv-style-check" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ArtifactDetailPage({
   client,
   artifactId,
@@ -195,7 +293,35 @@ export function ArtifactDetailPage({
    */
   const [drawerData, setDrawerData] = useState<ArtifactGetResult | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [artifactStyle, setArtifactStyle] = useState<ArtifactStyle>(() =>
+    loadArtifactStyle(artifactId),
+  );
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setArtifactStyle(loadArtifactStyle(artifactId));
+    setStyleMenuOpen(false);
+  }, [artifactId]);
+
+  useEffect(() => {
+    if (notFound || artifactStyle === "default") {
+      document.documentElement.removeAttribute("data-artifact-style");
+    } else {
+      document.documentElement.setAttribute("data-artifact-style", artifactStyle);
+    }
+    return () => {
+      document.documentElement.removeAttribute("data-artifact-style");
+    };
+  }, [artifactStyle, notFound]);
+
+  const handleStyleSelect = useCallback(
+    (next: ArtifactStyle) => {
+      setArtifactStyle(next);
+      saveArtifactStyle(artifactId, next);
+    },
+    [artifactId],
+  );
 
   const activeParamsRef = useRef(activeParams);
   activeParamsRef.current = activeParams;
@@ -667,6 +793,7 @@ export function ArtifactDetailPage({
     if (menuRef.current?.contains(document.activeElement))
       menuRef.current.querySelector("button")?.focus();
     setMenuOpen(false);
+    setStyleMenuOpen(false);
     setDrawerData(data);
     setDrawer(kind);
   };
@@ -705,6 +832,16 @@ export function ArtifactDetailPage({
 
         <div className="wv-detail-actions">
           {!hasParams && freshnessControls}
+          <ArtifactStyleMenu
+            style={artifactStyle}
+            open={styleMenuOpen}
+            locale={locale}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) setMenuOpen(false);
+              setStyleMenuOpen(nextOpen);
+            }}
+            onSelect={handleStyleSelect}
+          />
           <button
             type="button"
             className="wv-btn wv-btn-subtle"
@@ -720,7 +857,10 @@ export function ArtifactDetailPage({
               className={`wv-icon-btn ${menuOpen ? "is-open" : ""}`}
               aria-label={s.moreActions}
               aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((prev) => !prev)}
+              onClick={() => {
+                setStyleMenuOpen(false);
+                setMenuOpen((prev) => !prev);
+              }}
             >
               <MoreIcon />
             </button>
@@ -828,6 +968,7 @@ export function ArtifactDetailPage({
           rawBlocks={rawBlocks}
           evaluation={evaluation}
           mode={theme}
+          artifactStyle={artifactStyle}
           locale={locale}
           specVersion={data.spec["spec_version"]}
           onOpenPendingItem={onOpenPendingItem}
