@@ -1036,7 +1036,8 @@ function giversOf(tx: ReadTx, day: string | null) {
    * replay, say). In effect: the latest giving of its `existence/<k>` up to `at` (its own
    * `span/existence/<k>`, or a deletion's or cancellation's restatement of it) is `applied`, and
    * its interval states the day on the side facing the cell (the cell ends where the gap starts,
-   * or starts where it ends). Kept unless that block or the head's `ops/<i>/valid` is listed by a
+   * or starts where it ends). A revoke a resolution wrote back counts too, by the block recording
+   * its interval: it has no head parameter. Kept unless that block or the head's `ops/<i>/valid` is listed by a
    * deletion still pending confirmed after the giving. Only a cut of the revoke's: the cell's item
    * was recorded before the revoke.
    */
@@ -1058,7 +1059,7 @@ function giversOf(tx: ReadTx, day: string | null) {
       `WITH base AS (
            SELECT b.seq, b.op, (t.body::jsonb ->> 'op_index')::int AS i FROM log_events b
            JOIN log_content t ON t.seq = b.seq AND t.path = 'target' AND t.body IS NOT NULL
-             AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'cause' = 'request'
+             AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'cause' IN ('request', 'resolve')
            WHERE b.type = 'write.base' AND b.target_row = $1 AND b.op <= $2
          )
          SELECT * FROM (
