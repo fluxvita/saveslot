@@ -277,6 +277,7 @@
 - **内部操作**：后台任务的任务体。上下文里 `actor = system`，`now` 由调用者给，另带 `trigger`（哪个后台任务）。由**内核之外的调度器**调用——调度器持有定时器、读时钟；SaveSlot 服务里它在 `daemon`，SDK 嵌入时由内核附带的一个薄驱动或宿主驱动。例外是 `revokeOnRefreshReplay` 与 `revokeOnAccountDeletion`：它们不是定时任务，由服务层在刷新令牌被重放时、成员的账户注销时调用。
 - **建租户入口**（`createTenant`）：在一份新的空存储上追加并落账创世事件（09-event-format §5.2）。由 `saveslot init` 或服务器模式的开通流程调用。上下文里 `actor` 是它要登记的用户主体，`trigger` 为空；不查"`actor` 已登记"（此时还没有任何主体）。它既不是契约操作也不是内部操作，不在下表里。
 - **登记成员**（`registerMember`）：追加并落账一个成员的登记事件（09-event-format §5.3）。由服务层在属主确认邀请时调用，成员 ID 由控制面分配好传进来。`actor` 必须是有效的用户主体；标签、`slots` 的校验与 `connections.issue` 的名字、`slots` 相同；scope 只有那里列出的两种。这个成员 ID 已经登记过、仍有效的，不写事件，返回它现在的样子（登记之后、控制面记下之前停过一次）；已吊销或已停用的，拒绝。它不是契约操作，Agent 调不到，不在下表里。
+- **成员签发的连接实例**：有 `saveslot.connect`（09-event-format §5.3）的成员可以签发自己的连接实例，scope 与 slot 范围都不超过他自己那一刻的，在写事务里现读。不给 `scopes` 时登记 `saveslot.read`；不给 `slots` 时登记他现在的范围：他的是全部就登记全部，否则是其中现存且未冻结的那几个 slot。他没有的 scope 以 `insufficient_scope` 拒绝。成员只能吊销自己签发的，吊销不要 `saveslot.connect`：别人的报 `not_found`（`connection`），与不存在的相同，不论它是什么状态。吊销一个成员时，先吊销他签发的连接实例（09-event-format §5.3）。
 - **SQL 分析**（`analyzeSql`）：在一个读事务里像 `sql` 那样检查并绑定一句受限 SQL（data-model「受限 SQL」处理步骤的第 1–6 步：名字解析与类型推断在同一遍里完成），返回它解析到的表 ID 与字段 ID，以及在表名前写了名字的 slot（`slot_name.table_name`）；不执行、不记读取。可以要求把某一个 slot 按它更早的一个版本绑定、而不是当前版本：这个 slot 的名字与表按那一版，旧名字按那时还能解析的（那一版之前退役的最近 10 个版本）；可见范围里的其他 slot 仍按当前版本。可见范围里另有一个 slot 现在用着被绑定的 slot 在那一版时的名字，这个名字就同时指向两个 slot，按 `sql` 拒绝同名两个 slot 的方式拒绝（服务层只在那一个 slot 内绑定，碰不到这种情况）。这个 slot 从没切换到过的版本会被拒绝。由服务层调用，按 schema 草案的基础版本绑定这个 slot，用来算 Artifact 的 `affected_artifacts`（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §5）。同样不在下表里。
 - **schema 草案的名字改动**（`draftNameChanges(draft)`）：在一个读事务里返回这个草案编译时所基于的版本（取自它的 `schema.draft_submitted`），以及从它的 `schema.compiled` 取出的、它删除或改名的表的 ID（`drop_table`、`rename_table`）、删除或改名的字段的 ID（`drop_field`、`rename_field`），以及它是否给 slot 改名（`rename_slot`）；新建 slot 的草案为空。不写任何东西、不记读取，草案已生效、待确认还是重放都给出同样的结果。由服务层和 SQL 分析一起调用，用来算 `affected_artifacts`（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §5）。同样不在下表里。
 - **最近执行的删除**（`lastExecutedDeletion(slot)`）：在一个读事务里返回这个 slot 上最近执行的一项隐私删除的位置，即它的墓碑（`deletion.executed`，09-event-format §5.9；一次删除只针对一个 slot）的 `seq`；这个 slot 上没有执行过的删除时为空。不写任何东西、不产生事件、不记读取。由服务层调用，用来判断 `insight` 的比较基准还算不算数（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §4）；结果只在服务层内部使用，不经契约给调用方。同样不在下表里。
@@ -1092,7 +1093,7 @@ interface AnchorStore {
 ## 9. 租户与托管
 
 - **内核只认"租户"，不认"用户"**：一个租户一条日志、一套 `seq`、一份存储。第一版租户 = 用户。
-- **主体全局唯一，与租户无关**：用户、连接实例的 ID 是全局的；租户日志里记的是"某主体在本租户的登记（成员资格）"，引用全局 ID（K2）。
+- **主体全局唯一，与租户无关**：用户、连接实例的 ID 是全局的；成员的 ID 同样全局唯一，但只属于一个租户，同一个人在两个租户里是两个 ID；租户日志里记的是"某主体在本租户的登记（成员资格）"，引用全局 ID（K2）。
 - **租户之上的归属关系在控制面**：哪个用户拥有哪个租户、哪些主体能访问，由租户目录管理。由此：
   - **共享 slot（将来）** = 一个独立租户 + 成员登记。会碰到的问题与归属：
 
