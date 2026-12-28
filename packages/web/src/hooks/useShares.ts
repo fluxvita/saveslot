@@ -1,5 +1,5 @@
 // What sharing an Artifact gives and with whom it is shared (`artifact.shares`), for its page
-// (docs/spec/13-web-viewer/05-browsing.md «Sharing your own Artifact»).
+// (docs/spec/13-web-viewer/05-browsing.md «Sharing one's own Artifact»).
 
 import type { ArtifactSharesResult } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useRef, useState } from "react";

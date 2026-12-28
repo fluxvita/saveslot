@@ -1,4 +1,4 @@
-// The drawer of an Artifact's sharing (docs/spec/13-web-viewer/05-browsing.md «Sharing your own
+// The drawer of an Artifact's sharing (docs/spec/13-web-viewer/05-browsing.md «Sharing one's own
 // Artifact»): what sharing gives now or why it cannot be shared, its invitations and its shares.
 
 import type { ArtifactInvitation, ArtifactShare } from "@fluxvita/saveslot-contract";

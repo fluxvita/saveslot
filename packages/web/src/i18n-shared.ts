@@ -19,7 +19,7 @@ export interface SharedStrings {
   /** What is shown is of the evaluation at `at`. */
   readonly notUpdated: (at: string) => string;
 
-  // The owner's side («Sharing your own Artifact»).
+  // The owner's side («Sharing one's own Artifact»).
   readonly sharing: string;
   readonly sharesUnread: string;
   /** Above the Artifact, what the owner has to see to; each with how many. */

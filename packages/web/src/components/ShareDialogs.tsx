@@ -1,6 +1,6 @@
 // What an owner asks for about sharing an Artifact and confirms elsewhere: an invitation, the share
 // with who accepted it, and resuming a paused one; and withdrawing, which is done at once
-// (docs/spec/13-web-viewer/05-browsing.md «Sharing your own Artifact»).
+// (docs/spec/13-web-viewer/05-browsing.md «Sharing one's own Artifact»).
 
 import type { ArtifactSharesResult, ShareChanges, ShareGives } from "@fluxvita/saveslot-contract";
 import type { ReactNode } from "react";

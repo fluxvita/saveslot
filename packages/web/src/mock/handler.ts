@@ -74,6 +74,7 @@ import {
   mockTimelineFor,
 } from "./browsing-fixtures.ts";
 import { ARTIFACTS, type MockArtifact, REVISION_ACTOR, USER } from "./fixtures.ts";
+import { createMockSharing, handleSharing, type MockSharing } from "./sharing.ts";
 
 interface MockRevisionRecord {
   readonly entry: ArtifactRevisionEntry;
@@ -106,6 +107,7 @@ export interface MockStore {
   signedOut: boolean;
   activity: MockActivity;
   connections: Connection[];
+  sharing: MockSharing;
   /** The IDs of the slots removed. */
   removedSlots: Set<string>;
   /** By the slot's ID; one not there has the default policy. */
@@ -297,6 +299,7 @@ export function createMockStore(): MockStore {
     signedOut: false,
     activity: newActivity(),
     connections: structuredClone([...MOCK_CONNECTIONS]),
+    sharing: createMockSharing(),
     removedSlots: new Set(),
     policies: new Map(),
     confirmations: new Map(),
@@ -2068,6 +2071,15 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       .map((a) => a.summary);
     const body: ArtifactListResult = { artifacts, total: artifacts.length };
     return { status: 200, body };
+  }
+
+  if (scenario.mode === "server" && scenario.store !== undefined) {
+    const answer = handleSharing(
+      scenario.store.sharing,
+      { path, method, body: req.body, etag: req.headers["if-none-match"] },
+      ask,
+    );
+    if (answer !== undefined) return answer;
   }
 
   const m = /^\/web\/artifacts\/([^/]+)(\/evaluate|\/health|\/restore)?$/.exec(path);
