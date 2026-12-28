@@ -38,6 +38,7 @@ export const TESTED = [
   // Its four groups of tables, checked and upgraded the one way (two connections at once there).
   "packages/service/src/control-tables.test.ts",
   // Two invitations sent at once: the last place counted once, by the directory row's lock.
+  "packages/service/src/invitation-access.test.ts",
   "packages/service/src/invitations.test.ts",
   "packages/service/src/oauth-server.test.ts",
   "packages/service/src/oauth-refresh.test.ts",

@@ -51,7 +51,7 @@ import {
   PostgresBackend,
   PostgresStoreError,
 } from "@fluxvita/saveslot-store-postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { wayBack } from "../../server/src/oauth/hand-off.fixture.ts";
 import {
   AS_CONTROL_FORMAT_1,
@@ -2985,6 +2985,42 @@ describe("runServer: closing", () => {
       const atClose = sweeps;
       await wait(100);
       expect(sweeps).toBe(atClose);
+    },
+    T,
+  );
+
+  it(
+    "each round of the scan of deletions cleans up the invitations past their time; what fails is logged, and the next round tries again",
+    async () => {
+      const c = await controlDb();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      await c.store.write((tx) =>
+        tx.exec(`INSERT INTO tenants (id, owner, cell, database, state)
+            VALUES ('tn_1', 'u_1', 'main', 'd', 'active');
+          INSERT INTO invitations (id, tenant, kind, token_hash, sent_by, status, created_at, expires_at,
+              accepted_by, account_name, artifact)
+            VALUES ('in_1', 'tn_1', 'artifact', 'h', 'u_1', 'accepted', '2020-01-01T00:00:00.000Z',
+              '2020-01-08T00:00:00.000Z', 'u_2', 'Robin', 'ar_1');
+          ALTER TABLE invitations RENAME TO invitations_away`),
+      );
+      const events: { event: string; fields: Readonly<Record<string, string>> }[] = [];
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: tenants().backend,
+        warn: (event, fields) => events.push({ event, fields }),
+        testing: { deletionScanMs: 20 },
+      });
+      const failed = () => events.filter((e) => e.event === "invitation_cleanup_failed");
+      await vi.waitFor(() => expect(failed().length).toBeGreaterThan(0), { timeout: 20_000 });
+      expect(JSON.stringify(failed())).not.toMatch(/Robin|invitations/);
+      await c.store.write((tx) => tx.exec("ALTER TABLE invitations_away RENAME TO invitations"));
+      const left = async () =>
+        (await c.store.read((tx) => tx.query("SELECT id FROM invitations"))).rows.length;
+      await vi.waitFor(async () => expect(await left()).toBe(0), { timeout: 20_000 });
+      await s.close();
     },
     T,
   );
