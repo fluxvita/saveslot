@@ -197,3 +197,26 @@ describe.each(["none", "event"])(
     );
   },
 );
+
+// Settled again with the earlier deletion pending, the event would copy that block, and the deletion
+// of the first "quince" clear the block and leave the copy: no replay gets past such an event.
+it.each(["none", "event"])(
+  "a log of 0.6.1, a chain of write-backs settled again, a table of kind %s",
+  async (kind) => {
+    const { on, from } = await imported(`chain-${kind}`);
+    const earlier = await pendingDeletion();
+    await expect(settle(on)).rejects.toThrow(
+      `rows/0: ${on.row} is touched by a pending deletion (${earlier})`,
+    );
+    await cancel(earlier);
+    expect(await wordNow(on)).toBe("medlar");
+    await settle(on);
+    await replaysTheSame();
+    const last = await remove(from);
+    await replaysTheSame();
+    await carryOut(last);
+    expect(await wordNow(on)).toBe("medlar");
+    await replaysTheSame();
+  },
+  240_000,
+);
