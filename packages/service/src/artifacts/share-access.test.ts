@@ -53,8 +53,10 @@ let t: LocalTenant;
 let keys: CursorKeys;
 let invitations: Invitations;
 let access: InvitationAccess;
-/** Run in step 2, before the share is written. */
+/** Run once in step 2: before it, once it has read its index row, and after the share is written. */
 let before: () => Promise<void> = async () => {};
+let found: () => Promise<void> = async () => {};
+let after: () => Promise<void> = async () => {};
 
 let n = 0;
 const call = (params: Record<string, unknown> = {}): ArtifactCall => ({
@@ -158,15 +160,29 @@ beforeAll(async () => {
     "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'c', 'd', 'active')",
     [t.tenant, t.user],
   );
-  const kind = artifactAccess({ db, role: DEFAULT_APP_ROLE });
+  const kind = artifactAccess({
+    db: {
+      read: async (fn) => {
+        const r = await db.read(fn);
+        const then = found;
+        found = async () => {};
+        await then();
+        return r;
+      },
+    },
+    role: DEFAULT_APP_ROLE,
+  });
   const kinds = {
     artifact: {
       ...kind,
       tenant: {
         ...kind.tenant,
         write: async (...o: Parameters<typeof kind.tenant.write>) => {
-          await before();
+          const [first, then] = [before, after];
+          before = after = async () => {};
+          await first();
           await kind.tenant.write(...o);
+          await then();
         },
       },
     },
@@ -193,7 +209,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 }, T);
 beforeEach(async () => {
-  before = async () => {};
+  before = found = after = async () => {};
   await sql("DELETE FROM invitations");
   await sql("DELETE FROM artifact_share_index");
   slot = `money_${++n}`;
@@ -291,7 +307,6 @@ describe("an Artifact shared by an invitation", () => {
     async () => {
       const id = await accepted();
       before = async () => {
-        before = async () => {};
         await artifactUpdate(
           call({ artifact, base_rev: "1.0", spec: spec("SELECT item, amount FROM spend") }),
         );
@@ -311,7 +326,6 @@ describe("an Artifact shared by an invitation", () => {
     async () => {
       const id = await accepted();
       before = async () => {
-        before = async () => {};
         await access.withdraw(t.tenant, id);
       };
       expect(await refusal(confirm(id))).toBe("invitation_withdrawn");
@@ -338,6 +352,53 @@ describe("an Artifact shared by an invitation", () => {
       expect(await index()).toEqual([{ ...old, share: second.resultId }]);
       expect(second.resultId).not.toBe(first.resultId);
       expect(await seenBy(ANN)).toEqual([["lunch"]]);
+    },
+    T,
+  );
+
+  /** The invitation's time over for two hours, and the scan's round that settles it. */
+  const settled = async (id: string) => {
+    // Past the hour a confirmation under way is left, not past the days the row is kept.
+    const at = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    await sql("UPDATE invitations SET expires_at = $2 WHERE id = $1", [id, at]);
+    await access.sweep((e) => {
+      throw e;
+    });
+    expect((await sql("SELECT status FROM invitations WHERE id = $1", [id]))[0]).toEqual({
+      status: "withdrawn",
+    });
+  };
+
+  it.each(["before", "after"])(
+    "settled while its step 2 was under way, and another confirmed %s that wrote: the other's stands, one share in force",
+    async (when) => {
+      const [old, other] = [await accepted(), await accepted()];
+      let given = "";
+      const another = async () => {
+        given = (await confirm(other)).resultId;
+      };
+      found = async () => {
+        await settled(old);
+        if (when === "before") await another();
+      };
+      if (when === "after") {
+        after = async () => {
+          // Written with no row of its own: it gives nothing, and does not stop the other.
+          expect((await shares()).filter((s) => !s.ended)).toHaveLength(1);
+          expect(await index()).toEqual([]);
+          await another();
+        };
+      }
+      expect(await refusal(confirm(old))).toBe("invitation_withdrawn");
+      const stands = async () => {
+        expect((await index()).map((r) => r.share)).toEqual([given]);
+        expect((await shares()).filter((s) => !s.ended).map((s) => s.id)).toEqual([given]);
+        expect(await seenBy(ANN)).toEqual([["lunch"]]);
+      };
+      await stands();
+      // Withdrawing the old one takes its own row, not the other's.
+      await access.withdraw(t.tenant, old);
+      await stands();
     },
     T,
   );
