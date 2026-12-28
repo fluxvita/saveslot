@@ -87,6 +87,13 @@ export interface ReadOrigin {
   readonly rev: number;
   /** The trial run at save time. */
   readonly trial?: true;
+  /**
+   * An evaluation by an account the Artifact is shared with (12-artifacts/06-sharing): the share it
+   * was viewed by, and the viewer's ID with it. Recorded under the owner's user, who has not read
+   * it: such a read counts for no fallback (`keepReads`, ../ops/flush-reads.ts).
+   */
+  readonly share?: string;
+  readonly viewer?: string;
 }
 
 export interface ReadEntry {

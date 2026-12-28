@@ -210,6 +210,13 @@ export interface ReadOrigin {
   rev: number;
   /** The trial run at save time. */
   trial?: true;
+  /**
+   * An evaluation by an account the Artifact is shared with: the share it was viewed by
+   * (12-artifacts/06-sharing §4).
+   */
+  share?: string;
+  /** The viewer's ID, given together with `share`: random, not a user ID. */
+  viewer?: string;
 }
 
 /** 04-contract-types §8.3 `ReadsListResult`. */

@@ -236,14 +236,20 @@ export async function keepRead(
  * (`flushAtBound`), whose failure it does not take up. Called after the read's own transaction,
  * never inside a turn of the store's queue: the flush takes one. None for a caller whose reads are
  * not recorded (`keepRead`).
+ *
+ * A read made for an account an Artifact is shared with (`origin.share`) is recorded, and counts as
+ * nothing its actor read: the actor is the owner, who did not look (12-artifacts/06-sharing §4). So
+ * neither `last_read` nor the buffer takes a version last read from it. `my_last_read` counts none
+ * either: an evaluation is a `sql` read, which it never counts.
  */
 export async function keepReads(
   store: TenantStore,
   ctx: OpsContext,
-  entries: readonly ReadEntry[],
+  made: readonly ReadEntry[],
 ): Promise<void> {
   if (ctx.reads_unrecorded === true) return;
-  if (entries.length === 0) return;
+  if (made.length === 0) return;
+  const entries = made.map((e) => (e.origin?.share === undefined ? e : { ...e, lastRead: [] }));
   if (store.recordReads === undefined) {
     const buffer = readBufferOf(store);
     if (buffer.size < READ_BUFFER_MAX) failedAtBound.delete(buffer);

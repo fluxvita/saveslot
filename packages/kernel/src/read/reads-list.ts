@@ -101,6 +101,8 @@ function originOf(v: unknown): ReadOrigin {
     artifact: o.artifact,
     rev: o.rev,
     ...(o.trial === true ? { trial: true as const } : {}),
+    ...(o.share !== undefined ? { share: o.share } : {}),
+    ...(o.viewer !== undefined ? { viewer: o.viewer } : {}),
   };
 }
 
