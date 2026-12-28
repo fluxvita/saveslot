@@ -12,6 +12,7 @@ import {
   logVerify,
   query,
   reconcileLog,
+  repairValues,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -270,9 +271,45 @@ it(
         { slot: "ledger", table: "daily", partition: id("2026-11-03") },
       ]),
     );
-    // Settled again, nothing is left to find.
-    await settle(["2026-11-01", "2026-11-02", "2026-11-03"]);
+    // `values.repair` shows each with its values and writes nothing; confirmed, it puts them right.
+    const end = async () => Number((await sql("SELECT max(seq) AS n FROM log_events"))[0].n);
+    const tail = await end();
+    const shown = await repairValues(s.store, ctx());
+    expect(await end()).toBe(tail);
+    expect(shown.repaired).toBeUndefined();
+    const by = new Map(shown.wrong.map((x) => [x.group?.["d"], x]));
+    expect(by.size).toBe(3);
+    expect(by.get("2026-11-01")).toEqual({
+      slot: "ledger",
+      table: "daily",
+      partition: id("2026-11-01"),
+      group: { d: "2026-11-01" },
+      values: [{ field: "total", before: 50, after: 5 }],
+    });
+    expect(by.get("2026-11-02")).toMatchObject({ whole: "extra" });
+    expect(by.get("2026-11-03")).toMatchObject({ whole: "missing" });
+    const confirm = shown.confirm as string;
+    // The values changed since they were shown: nothing is written.
+    const total = async (n: number) =>
+      s.store.write(async (tx) => {
+        await tx.query(`UPDATE "${table}" SET f_f2 = $2 WHERE partition_id = $1`, [
+          id("2026-11-01"),
+          n,
+        ]);
+      });
+    await total(51);
+    await expect(repairValues(s.store, ctx(), { confirm })).rejects.toMatchObject({
+      code: "confirmation_mismatch",
+    });
+    expect(await end()).toBe(tail);
+    await total(50);
+    const done = await repairValues(s.store, ctx(), { confirm });
+    expect(done.repaired).toEqual([{ slot: "ledger", op: tail + 1 }]);
     expect(await wrong()).toEqual([]);
+    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    await scratch.reset();
+    const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+    expect(r.mismatches).toEqual([]);
     // A null stored where the rule gives a value is a value wrong, not a row missing.
     await s.store.write(async (tx) => {
       await tx.query(`UPDATE "${table}" SET f_f2 = NULL WHERE partition_id = $1`, [

@@ -417,7 +417,7 @@ describe("pending (06 §5.1)", () => {
       `  the migration to schema v2 failed; the slot stays as it is: runs.distance in row ${row} does not convert (out_of_range; the first such value as of now)`,
     );
     expect(detail({ target_sv: 2, state: "failed" })).toContain(
-      "  the migration to schema v2 failed; the slot stays as it is",
+      "  the migration to schema v2 failed; the slot stays as it is. If saveslot verify lists values of its tables that differ from what the log gives, put them right first (saveslot verify --repair), then submit the change again",
     );
     expect(detail({ target_sv: 2, state: "building" }).join("\n")).not.toContain("failed");
   });
@@ -754,6 +754,7 @@ describe("verify (06 §4.8)", () => {
       "    「home.budget」 「e_1」: 「amount」; a pending deletion touches it: check again once that is carried out or cancelled",
       "    「home.daily」 「p_1」: a derived row too many or missing",
       "    and 2 more",
+      "    to see each value and put it right: saveslot verify --repair",
       "no problems found",
     ]);
     expect(verifyFound(wrong)).toBe(false);

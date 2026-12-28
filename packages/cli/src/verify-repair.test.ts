@@ -1,0 +1,74 @@
+// The text of `saveslot verify --repair` (06-cli §4.8): each value as it is and as it is put right,
+// what is left as it is and why, and what was done.
+
+import type { ValuesRepairResult } from "@fluxvita/saveslot-client";
+import { describe, expect, it } from "vitest";
+import { valuesRepaired, valuesToRepair } from "./render/admin.ts";
+import { type Boundary, render } from "./render/text.ts";
+
+const terminal: Boundary = { kind: "terminal", color: false };
+const lines = (x: Parameters<typeof render>[0]) => render(x, terminal).split("\n");
+
+const FOUND: ValuesRepairResult = {
+  confirm: `vr_${"0".repeat(64)}`,
+  wrong: [
+    {
+      slot: "home",
+      table: "food",
+      row: "r_1",
+      fields: ["amount", "rate"],
+      values: [
+        {
+          field: "amount",
+          before: { value: "5", unit: "g" },
+          after: { value: "5000", unit: "g" },
+        },
+      ],
+    },
+    {
+      slot: "home",
+      table: "budget",
+      entity: "e_1",
+      fields: ["limit"],
+      values: [
+        { field: "limit", valid: { from: "2026-01-04", to: null }, before: null, after: "6.0" },
+      ],
+    },
+    {
+      slot: "home",
+      table: "food",
+      row: "r_2",
+      fields: ["amount"],
+      values: [],
+      blocked: "pending_deletion",
+    },
+    { slot: "home", table: "daily", group: { d: "2026-11-02" }, whole: "extra", values: [] },
+  ],
+};
+
+describe("verify --repair", () => {
+  it("the list: each value before and after, and what is left", () => {
+    expect(lines(valuesToRepair(FOUND))).toEqual([
+      "values that differ from what the log gives: 4",
+      "  「home.food」 「r_1」",
+      '    「amount」: 「{"value":"5","unit":"g"}」 -> 「{"value":"5000","unit":"g"}」',
+      "    「rate」: right now, wrong in the history",
+      "  「home.budget」 「e_1」",
+      "    「limit」 (「2026-01-04」 to 「…」): 「none」 -> 「6.0」",
+      "  「home.food」 「r_2」: left as it is; a pending deletion touches it: run this again once that is carried out or cancelled",
+      "  「home.daily」 「2026-11-02」: a derived row that should not be there, removed",
+    ]);
+    expect(lines(valuesToRepair({ wrong: [] }))).toEqual([
+      "no value differs from what the log gives",
+    ]);
+  });
+
+  it("done: the operations, and only what was left", () => {
+    const { confirm: _, ...done } = FOUND;
+    expect(lines(valuesRepaired({ ...done, repaired: [{ slot: "home", op: 41 }] }))).toEqual([
+      "put right: 3",
+      "  「home」: #41",
+      "  「home.food」 「r_2」: left as it is; a pending deletion touches it: run this again once that is carried out or cancelled",
+    ]);
+  });
+});

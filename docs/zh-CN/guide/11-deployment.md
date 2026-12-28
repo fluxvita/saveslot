@@ -188,6 +188,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 写入（只凭 Agent 的连接实例令牌） | `saveslot record write`、`saveslot record undo`、`saveslot record upsert` |
 | 看谁读过什么 | `saveslot reads` |
 | 校验、对拍（对拍这一版尚未提供） | `saveslot verify`、`saveslot verify --replay` |
+| 旧版本留下的、与日志给出的不一致的值：先看，确认后修好 | `saveslot verify --repair` |
 | 导出（可选口令加密）、导入到空的账户 | `saveslot export`、`saveslot import` |
 
 三点设计值得知道：

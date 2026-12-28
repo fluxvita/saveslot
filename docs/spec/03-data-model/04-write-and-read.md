@@ -479,6 +479,7 @@ The caller gives only "undo write number n". The kernel takes that write's contr
   | A revert, an `undo`; a system ruling; a write triggered by `resolve` (confirm, adopt a candidate, return to before the conflict, a `flagged` revoke) | Allowed, handled as an ordinary write |
   | The operation number of a deletion confirmation or of cancelling a deletion | `invalid_argument`; to cancel a deletion use the `cancel` of the `deletion` item |
   | The operation number of a schema switch | `invalid_argument` (`undo_target`), with a hint to submit a new schema draft: a switch is not a write, and the items filled in by a constant are never listed in a revert record either |
+  | The operation number of a `values.repair` that put this row / entity right | `invalid_argument` (`undo_target`), saying so: it is not a write and added no contribution, and undoing it would bring the wrong values back |
   | A write that is not of this row / entity | `invalid_argument` |
 
 - **Intent may be omitted**: by default the intent of write n is followed; when write n is a revoke or a system ruling, the default is `correct` (that result was wrong, and values read before are affected); a write triggered by `resolve` follows the intent of the write being executed. The caller can still give `update` / `correct` explicitly.

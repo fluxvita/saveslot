@@ -52,7 +52,10 @@ export interface WrongRow {
   readonly blocked?: "pending_deletion" | "not_convertible";
   /** What the business table's row changes from and to; none where only a version cell is wrong. */
   readonly values: readonly WrongValue[];
-  /** The items whose value the event has to give, in the current version. */
+  /**
+   * The items whose value the event has to give, in the current version: those that settle to
+   * another value as the log last gave them. Their fields are among `fields`.
+   */
   readonly restate: readonly SettleItem[];
 }
 
@@ -129,6 +132,22 @@ async function givenBefore(tx: ReadTx, items: readonly RowItem[]): Promise<RowIt
 
 const same = (a: FieldValue, b: FieldValue) =>
   canonicalize((a ?? null) as JsonValue) === canonicalize((b ?? null) as JsonValue);
+
+/** Whether `item` settles, as the log last gave it, to something else than `now` holds. */
+function differsAsGiven(
+  versions: readonly SlotVersion[],
+  table: string,
+  sv: number,
+  item: RowItem,
+  now: SettleItem,
+): boolean {
+  const asGiven = itemsInShape(versions, table, sv, [item]);
+  return (
+    !asGiven.ok ||
+    canonicalize(asGiven.items[0]?.content as unknown as JsonValue) !==
+      canonicalize(now.content as unknown as JsonValue)
+  );
+}
 
 interface StoredRow {
   readonly from: string | null;
@@ -252,8 +271,21 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
       const restate = shaped.items.filter(
         (x, i) =>
           x.content.kind === "value" &&
-          (read[i] as RowItem).shapeSeq !== (items[i] as RowItem).shapeSeq,
+          (read[i] as RowItem).shapeSeq !== (items[i] as RowItem).shapeSeq &&
+          differsAsGiven(versions, table, now.sv, read[i] as RowItem, x),
       );
+      for (const x of restate) wrong.add(x.target as FieldId);
+      // The row settles with every field's cells, and `apply` stops where one not listed changes: a
+      // cell opened or closed is listed with those whose value is wrong (09 §5.14).
+      const after = new Set<string>();
+      for (const c of settled.cells) {
+        after.add(cellKey(c));
+        // Of a field added after the row was written: no item gives it, and it has no cell.
+        const blank = c.by === null && c.noValue !== true;
+        if (c.field === "existence") continue;
+        if (!stored.cells.has(cellKey(c)) && !blank) wrong.add(c.field as FieldId);
+      }
+      for (const [key, c] of stored.cells) if (!after.has(key)) wrong.add(c.field as FieldId);
       out.push({
         slot,
         table,

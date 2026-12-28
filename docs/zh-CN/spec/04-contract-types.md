@@ -2720,6 +2720,19 @@ interface LogVerifyResult {
         left: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
         untold: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
       };
+  /** 旧版本留下的、读出来与日志给出的不一致的值；不算日志有问题。只给 ID 与名字，不给值。values.repair（8.12）给出值并修好它们。
+   *  基础行：撤回过的删除碰过、而那次删除待执行期间有 schema 切换重建过它的表的行。派生分组：每张存下来的派生表按规则在当前基础数据上求值，逐组比；由错的基础行算出的分组与它一致，不列。 */
+  values?:              // 0.7.0 起给；更早的服务没有这一节
+    | { failed: true }    // 算不出来；结果的其余部分照常
+    | {
+        wrong: Array<{    // 至多 100 条
+          slot: SlotName; table: TableName;
+          row?: RowId; entity?: EntityId; partition?: string;   // 三者给一个；从没登记过的派生分组都不给
+          fields?: FieldName[];   // 派生行整行多出或缺少时不给
+          blocked?: "pending_deletion" | "not_convertible";     // values.repair 不修它（contract 第 17 节）
+        }>;
+        wrong_total: number;
+      };
 }
 
 interface LogReconcileResult {
@@ -3019,6 +3032,40 @@ interface DeletionsOverdueResult {
 { "deletions": [{ "kind": "slot", "deletion": "pi_5M2K…", "due_at": "2026-12-08T10:00:00+08:00" }] }
 ```
 
+### 8.12 `values.repair`
+
+只给用户会话，不进 MCP；连接实例调用报 `insufficient_scope`。给出读出来与日志给出的不一致的值，确认后修好（[`04-contract.md`](04-contract.md) 第 17 节）。HTTP `POST /v1/values/repair`；不记读取记录。
+
+```ts
+interface ValuesRepairParams {
+  confirm?: string;             // 随清单给出的那个；不给：只返回清单，什么都不写
+}
+interface ValuesRepairResult {
+  wrong: Array<{                // 全部列出；带 confirm 时是修好之前的样子
+    slot: SlotName; table: TableName;
+    row?: RowId; entity?: EntityId;
+    partition?: string;         // 登记过的派生分组
+    group?: Values;             // 派生分组：它的键；整体聚合为空
+    whole?: "extra" | "missing";   // 派生行不该有，或缺了
+    fields?: FieldName[];       // 行或实体：要修的字段；不在 values 里的，现在读得对，按以前的时刻读才错
+    values: Array<{
+      field: FieldName;
+      valid?: { from: string | null; to: string | null };   // 状态类表：哪一段，null 是不设端点
+      before: unknown; after: unknown;                       // null：没有值
+    }>;                         // blocked 时为空
+    blocked?: "pending_deletion" | "not_convertible";       // 只列出，不修
+  }>;
+  confirm?: string;             // 不带 confirm、且有可修的时给
+  repaired?: Array<{ slot: SlotName; op: Seq }>;            // 带 confirm：各 slot 的那次操作
+}
+```
+
+例：
+
+```json
+{ "wrong": [{ "slot": "pantry", "table": "stock", "row": "r_01JC8Z…", "fields": ["amount"], "values": [{ "field": "amount", "before": { "value": "5", "unit": "g" }, "after": { "value": "5000", "unit": "g" } }] }], "confirm": "vr_5f0c…" }
+```
+
 ## 9. 错误
 
 ```ts
@@ -3138,7 +3185,7 @@ type ValidationDetailCode =
 
 | `code` | `reason` | 其余附带字段 |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」；改动都在后来被删掉的字段上时附 `dropped_fields`）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `entity_key_shared`（给出的 `entity_key` 有两个以上有值的实体持有：按 ID 指明其中一个） / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；旧版本确认、仍待执行的删除留下的行与本版本重放的不一样时，写这一行或做碰到它的删除也报它；或确认一份切换会让待执行的删除不能再撤回的草稿，`param` 为 `decision`，不带 `target`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `migration_in_progress`（`delete`：整个 slot 的删除，这个 slot 里有进行中的迁移）/ `name_pending_deletion`（新建 slot，或 `rename_slot` 的草稿在提交或确认时：同名的 slot 在整个 slot 的删除的宽限期内；只对用户会话这样答，附 `deletion` 与 `expires_at`，宽限期已过、删除尚未执行时也一样；在请求键之后、编译文档之前判，所以先于 `duplicate_name` 与 `out_of_bounds`；确认时 `param` 为 `decision` 而不是 `id`：被拒的是这个决定，同一事项的 `reject` 照样可以）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `too_many_shares`、`share_withdrawn`、`share_unavailable`、`share_linked_table`（分享 Artifact，12-artifacts/06-sharing；最后一个另带 `tables`：`Array<{ name, via? }>`，外部只读表的名字，与经哪张派生表读到） / `actions_need_agent`（网页会话的 `artifact.update` / `restore` 新增或改动了操作区块）/ `queries_need_agent`（网页会话的 `artifact.update` / `restore` 改动了查询部分，04-contract §18）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） / `invitation_withdrawn` / `invitation_used` / `invitation_expired` / `invitation_not_accepted` / `invitee_unavailable` / `invitee_is_owner` / `already_has_access` / `invitation_unfinished`（确认邀请，architecture §9「邀请与确认」） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`entity_key_shared` 时 `entities: EntityId[]`（其中有值的，按 ID 升序）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项）；`name_pending_deletion` 时 `deletion: ItemId`、`expires_at: Instant`；`invitation_unfinished` 时 `invitation: InvitationId`（停在半途的那一份） |
+| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换或 `values.repair` 的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」；改动都在后来被删掉的字段上时附 `dropped_fields`）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `entity_key_shared`（给出的 `entity_key` 有两个以上有值的实体持有：按 ID 指明其中一个） / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；旧版本确认、仍待执行的删除留下的行与本版本重放的不一样时，写这一行或做碰到它的删除也报它；或确认一份切换会让待执行的删除不能再撤回的草稿，`param` 为 `decision`，不带 `target`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `migration_in_progress`（`delete`：整个 slot 的删除，这个 slot 里有进行中的迁移）/ `name_pending_deletion`（新建 slot，或 `rename_slot` 的草稿在提交或确认时：同名的 slot 在整个 slot 的删除的宽限期内；只对用户会话这样答，附 `deletion` 与 `expires_at`，宽限期已过、删除尚未执行时也一样；在请求键之后、编译文档之前判，所以先于 `duplicate_name` 与 `out_of_bounds`；确认时 `param` 为 `decision` 而不是 `id`：被拒的是这个决定，同一事项的 `reject` 照样可以）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `too_many_shares`、`share_withdrawn`、`share_unavailable`、`share_linked_table`（分享 Artifact，12-artifacts/06-sharing；最后一个另带 `tables`：`Array<{ name, via? }>`，外部只读表的名字，与经哪张派生表读到） / `actions_need_agent`（网页会话的 `artifact.update` / `restore` 新增或改动了操作区块）/ `queries_need_agent`（网页会话的 `artifact.update` / `restore` 改动了查询部分，04-contract §18）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） / `invitation_withdrawn` / `invitation_used` / `invitation_expired` / `invitation_not_accepted` / `invitee_unavailable` / `invitee_is_owner` / `already_has_access` / `invitation_unfinished`（确认邀请，architecture §9「邀请与确认」） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`entity_key_shared` 时 `entities: EntityId[]`（其中有值的，按 ID 升序）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项）；`name_pending_deletion` 时 `deletion: ItemId`、`expires_at: Instant`；`invitation_unfinished` 时 `invitation: InvitationId`（停在半途的那一份） |
 | `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序）；`history` 的 `unknown_table` 另可带 `dropped: {seq: Seq}`（给的名字下有一张后来删掉的表：删掉它的操作号，`as_of` 比它早时读得到，见 04-contract `history`） |
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `invitation` / `read` / `slot` / `channel`（`channels.tables`：提供方没有这个通道）/ `deletion`（`slots.cancel_deletion`、`slots.deletion_status`：没有这次整个 slot 的删除；`slots.cancel_deletion` 收到逐条删除的 ID 时另带附带字段 `use: "resolve_cancel"`）/ `skill`（`skills`：没有这个 skill，或部署把它隐藏了）/ `skill_file`（`skills`：这个 skill 没有这个文件）/ `artifact` / `revision`（Artifact 的修订已删掉，或修订号比当前的大）/ `share`（共享授权不存在；`shared.evaluate` 时还有已撤回的、不是给这个账户的）/ `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）。所在 slot 在整个 slot 的删除的宽限期内的行与源数据，`not_found` 与不存在时相同，不带 `deletions`，`sources[]` 里写 `unknown`、不带 `deletion`；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |
@@ -3151,7 +3198,7 @@ type ValidationDetailCode =
 | `sql_timeout` | — | `elapsed_ms` |
 | `draft_outdated` | `base_version` / `migrating` / `table_written`（确认时，草稿所改结构的那张表已被写入）/ `migrate_failed`（确认时，`migrate` 对试跑之后的新写入求值失败）/ `name_taken`（确认时，草稿要改成的 slot 名已被另一个 slot 用着）/ `backfill_required`（确认时，草稿收紧而没给 `backfill` 的约束被其间写入的值违反）/ `rule_eval_failed`（确认时，切换要按新规则填的派生表在当前基础数据上求值出错） | `current_sv`；`migrating` 时 `migration: MigrationStatus`；`backfill_required` 时 `details`（形状同 `schema_draft` 的 `backfill_required` 明细） |
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
-| `confirmation_mismatch` | `changed` / `restored` | `current?: ItemDetail`（含新的 `item_ver`；只对事项给，执行待确认的 `policy.set` 或 `connections.update`、确认一份分享对不上时不给）。不算读到，不参与兜底（contract 第 2 节） |
+| `confirmation_mismatch` | `changed` / `restored` | `current?: ItemDetail`（含新的 `item_ver`；只对事项给，执行待确认的 `policy.set` 或 `connections.update`、确认一份分享对不上时不给，`values.repair` 也不给）。不算读到，不参与兜底（contract 第 2 节） |
 | `partially_shown` | — | `target: TargetRef`、`field`、`length`、`shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` / `cancelled` | `resolution?` / `superseded?`（形状同事项详情）；`expired`（`deletion` 的宽限期已过；`slots.cancel_deletion` 撤回一次已过宽限期的整个 slot 的删除也报它）：已执行给 `resolution`（执行一支），尚未执行给 `expires_at`；`slots.cancel_deletion` 只给 `expires_at`；`cancelled`（只有 `slots.cancel_deletion` 报：这次删除已撤回，而日志里没有这次撤回，给不出第一次的结果）：不附别的；待确认的操作：`resolved`（执行中、已执行、失败、已拒绝）或 `expired`（已过期、已作废），不附别的 |
 | `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`，其中不含 `confirm` 与 `confirm_expires_at`；这两项与 `preview` 并列，是新的 `dc_` 的。这次删除现在会被拒绝时，没有新预览，这三项都不给，改给 `preview_refused`：会得到的那个错误（`code`、`reason?` 与该错误自己的字段） |

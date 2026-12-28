@@ -6,6 +6,7 @@ import {
   type LogVerifyResult,
   READ_OPERATIONS,
   type ReadsListResult,
+  type ValuesRepairResult,
 } from "@fluxvita/saveslot-client";
 import { code, handle, join, type Line, name, num, t, table, time, untrusted } from "./text.ts";
 import {
@@ -187,7 +188,72 @@ export function logVerified(r: LogVerifyResult): Line[] {
       );
     }
     if (total > wrong.length) out.push(t`    and ${num(total - wrong.length)} more`);
+    if (wrong.some((w) => w["blocked"] === undefined))
+      out.push(t`    to see each value and put it right: saveslot verify --repair`);
   }
   out.push(verifyFound(r) ? t`problems found` : t`no problems found`);
   return out;
+}
+
+/** A value as it is shown in a repair: none said as such. */
+const shownValue = (v: unknown): string =>
+  v === null || v === undefined ? "none" : typeof v === "string" ? v : JSON.stringify(v);
+
+/** The entries of `values.repair`: each value as it is and as it is put right. */
+function repairEntries(r: ValuesRepairResult): Line[] {
+  return r.wrong.flatMap((w): Line[] => {
+    const id =
+      w.row ??
+      w.entity ??
+      (w.group !== undefined && Object.keys(w.group).length > 0
+        ? Object.values(w.group).map(shownValue).join(", ")
+        : w.partition);
+    const at = t`  ${untrusted(`${w.slot}.${w.table}`)}${id !== undefined ? t` ${untrusted(id)}` : []}`;
+    if (w.blocked === "pending_deletion")
+      return [
+        t`${at}: left as it is; a pending deletion touches it: run this again once that is carried out or cancelled`,
+      ];
+    if (w.blocked === "not_convertible")
+      return [t`${at}: left as it is; a value of it does not convert to the current definition`];
+    const said =
+      w.whole === "extra"
+        ? t`${at}: a derived row that should not be there, removed`
+        : w.whole === "missing"
+          ? t`${at}: a derived row that is missing, added`
+          : t`${at}`;
+    const seen = new Set(w.values.map((v) => v.field));
+    const earlier = (w.fields ?? []).filter((f) => !seen.has(f));
+    return [
+      said,
+      ...w.values.map((v): Line => {
+        const span =
+          v.valid === undefined || (v.valid.from === null && v.valid.to === null)
+            ? []
+            : t` (${untrusted(v.valid.from ?? "…")} to ${untrusted(v.valid.to ?? "…")})`;
+        return t`    ${untrusted(v.field)}${span}: ${untrusted(shownValue(v.before))} -> ${untrusted(shownValue(v.after))}`;
+      }),
+      ...(earlier.length > 0
+        ? [t`    ${untrusted(earlier.join(", "))}: right now, wrong in the history`]
+        : []),
+    ];
+  });
+}
+
+/** `saveslot verify --repair`, before it is confirmed (06 §4.8). */
+export function valuesToRepair(r: ValuesRepairResult): Line[] {
+  if (r.wrong.length === 0) return [t`no value differs from what the log gives`];
+  return [
+    t`values that differ from what the log gives: ${num(r.wrong.length)}`,
+    ...repairEntries(r),
+  ];
+}
+
+/** `saveslot verify --repair`, done: the operations, and what was left as it is. */
+export function valuesRepaired(r: ValuesRepairResult): Line[] {
+  const left = r.wrong.filter((w) => w.blocked !== undefined);
+  return [
+    t`put right: ${num(r.wrong.length - left.length)}`,
+    ...(r.repaired ?? []).map((x) => t`  ${untrusted(x.slot)}: ${op(x.op)}`),
+    ...repairEntries({ wrong: left }),
+  ];
 }

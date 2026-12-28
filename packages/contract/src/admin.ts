@@ -288,6 +288,48 @@ export interface LogVerifyResult {
       };
 }
 
+/**
+ * 04-contract-types §8.12 `values.repair`: without `confirm`, what is wrong with each value as it is
+ * and as it is put right, nothing written; with the `confirm` that list came with, all of it put
+ * right. A user session's.
+ */
+export interface ValuesRepairParams {
+  confirm?: string;
+}
+
+/** A row, entity or derived group whose values are not what the log gives. */
+export interface ValuesRepairEntry {
+  slot: string;
+  table: string;
+  row?: string;
+  entity?: string;
+  /** A derived group's; none for one never registered. */
+  partition?: string;
+  /** A derived group's key, by field name; empty for a whole aggregate. */
+  group?: Record<string, unknown>;
+  /** The derived row should not be there (`extra`) or is not there (`missing`). */
+  whole?: "extra" | "missing";
+  /** A row's or entity's fields put right; one not in `values` reads right now and wrong as of earlier. */
+  fields?: string[];
+  /** `valid`: the stretch of an entity's timeline the value holds on. */
+  values: Array<{
+    field: string;
+    valid?: { from: string | null; to: string | null };
+    before: unknown;
+    after: unknown;
+  }>;
+  /** Shown, not put right, and without its values. */
+  blocked?: "pending_deletion" | "not_convertible";
+}
+
+export interface ValuesRepairResult {
+  wrong: ValuesRepairEntry[];
+  /** Given without `confirm` when there is something to put right. */
+  confirm?: string;
+  /** Given with `confirm`: the operation that put each slot's values right. */
+  repaired?: Array<{ slot: string; op: number }>;
+}
+
 /** A block of `LogVerifyResult.left_values`, with what kind of copy it is. */
 export interface LeftValue {
   seq: number;

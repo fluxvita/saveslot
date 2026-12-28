@@ -24,6 +24,7 @@ import {
   previewDeletion,
   query,
   reconcileLog,
+  repairValues,
   resolve,
   schemaDraft,
   write,
@@ -502,6 +503,99 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
       given,
     );
     expect(await find()).toEqual([]);
+    await replays();
+  });
+
+  it("`values.repair` puts right what is not blocked, once the list is confirmed", async () => {
+    const end_ = async () => Number((await sql("SELECT max(seq) AS n FROM log_events"))[0].n);
+    const tail = await end_();
+    const first = await repairValues(s.store, ctx());
+    expect(await end_()).toBe(tail);
+    expect(first.wrong).toHaveLength(9);
+    const held = first.wrong.filter((x) => x.blocked !== undefined);
+    expect(held.length).toBe(name === "restated" ? 6 : 3);
+    for (const x of held) expect([x.blocked, x.values]).toEqual(["pending_deletion", []]);
+    for (const x of first.wrong.filter((y) => y.blocked === undefined))
+      expect(x.values.map((v) => v.field)).toEqual(["amount", "rate"]);
+    const one = await repairValues(s.store, ctx(), { confirm: first.confirm as string });
+    expect(one.repaired).toHaveLength(1);
+    // Those held are left as they were, and there is nothing to confirm.
+    const left = await repairValues(s.store, ctx());
+    expect(left.confirm).toBeUndefined();
+    expect(left.wrong).toEqual(held);
+    await replays();
+
+    await end("carried out");
+    const second = await repairValues(s.store, ctx());
+    expect(second.wrong).toHaveLength(held.length);
+    // The confirmation of the list before is not this one's.
+    await expect(
+      repairValues(s.store, ctx(), { confirm: first.confirm as string }),
+    ).rejects.toMatchObject({ code: "confirmation_mismatch" });
+    const two = await repairValues(s.store, ctx(), { confirm: second.confirm as string });
+    const op = two.repaired?.[0]?.op as number;
+    for (const r of rows.filter((x) => x.title !== "other")) {
+      const got = await reads(r);
+      const want = r.title === "both" ? "5000 1.3" : "6000 2.3";
+      expect(got, `${r.kind} ${r.title}`).toEqual(got.map(() => want));
+    }
+    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    await replays();
+
+    // It is no write: undone, the wrong values would be back.
+    const r = rows.find((x) => (second.wrong[0]?.row ?? second.wrong[0]?.entity) === x.id) as Row;
+    await expect(
+      write(s.store, ctx(), {
+        sv: 2,
+        ops: [{ table: r.kind, ...targetOf(r), revert: { undo: op } }],
+      } as never),
+    ).rejects.toMatchObject({ code: "invalid_argument", detail: { reason: "undo_target" } });
+  });
+
+  it("`values.repair` refreshes an open item on a row and marks a premise it changed", async () => {
+    await end("carried out");
+    const wrong = rows.find((r) => r.kind === "none" && r.title === "both") as Row;
+    const other = rows.find((r) => r.kind === "none" && r.title === "other") as Row;
+    const seen = (await rowNow(wrong)).ver;
+    // A candidate on the row: a write that saw it before another of the same field.
+    await put(wrong, { note: "first" });
+    const late = await put(wrong, { note: "second" }, seen);
+    const item = late.ops[0].fields.note.item as string;
+    expect(item).toMatch(/^pi_/);
+    await write(s.store, ctx(), {
+      sv: 2,
+      evidence: [{ kind: "user_message", text: "it depends on that amount" }],
+      ops: [
+        {
+          table: "none",
+          intent: "correct",
+          ...targetOf(other),
+          ver: (await rowNow(other)).ver,
+          set: { note: "depends" },
+          premises: [
+            {
+              table: "none",
+              ...targetOf(wrong),
+              fields: ["amount"],
+              ver: (await rowNow(wrong)).ver,
+            },
+          ],
+        },
+      ],
+    } as never);
+    expect((await rowNow(other)).premise_changed).toBeUndefined();
+    const { confirm } = await repairValues(s.store, ctx());
+    const done = await repairValues(s.store, ctx(), { confirm: confirm as string });
+    const op = done.repaired?.[0]?.op as number;
+    expect((await rowNow(other)).premise_changed).toMatchObject([{ reason: "correct", since: op }]);
+    // Every event of the operation, in the order 09-event-format §4.7 gives; the item is still open.
+    const types = (await sql("SELECT type FROM log_events WHERE op = $1 ORDER BY seq", [op])).map(
+      (x) => x.type,
+    );
+    expect(types[0]).toBe("values.resettled");
+    expect(types.at(-1)).toBe("premise.changed");
+    expect(types.slice(1, -1).every((t) => t === "item.refreshed")).toBe(true);
+    expect(((await pending(s.store, ctx(), { id: item } as never)) as Any).status).toBe("open");
     await replays();
   });
 

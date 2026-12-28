@@ -50,6 +50,7 @@ import {
   readsList,
   removeSlot,
   renameConnection,
+  repairValues,
   repreviewDeletion,
   repreviewSlotDeletion,
   resolve,
@@ -639,6 +640,7 @@ export const APPENDING_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "slots.cancel_deletion",
   "policy.set",
   "delete",
+  "values.repair",
 ]);
 
 /**
@@ -1597,6 +1599,11 @@ async function operate(o: RunOperation): Promise<unknown> {
         case "log.end":
           keysOnly(params, []);
           return logEnd(store, ctx);
+        case "values.repair": {
+          keysOnly(params, ["confirm"]);
+          const confirm = params["confirm"] === undefined ? undefined : text(params, "confirm");
+          return noted(await repairValues(store, ctx, confirm !== undefined ? { confirm } : {}));
+        }
         case "export":
           // Streamed: the server calls `runExport`.
           throw new Error("export is not a one-answer operation");

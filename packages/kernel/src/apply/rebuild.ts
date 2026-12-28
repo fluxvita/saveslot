@@ -321,7 +321,10 @@ export async function planRebuildRow(
     const key = cellKey(cell);
     if (openValues.has(key)) {
       if (canonicalize(openValues.get(key) as JsonValue) !== canonicalize(cell.value as JsonValue))
-        throw inconsistent(`cell of ${cell.field} settles to another value than converted`);
+        // A value an older version left wrong (#1790) ends here too: `log.verify` lists it.
+        throw inconsistent(
+          `cell of ${cell.field} settles to another value than converted; saveslot verify lists such values`,
+        );
     } else if (cell.by?.event === spec.switchSeq) {
       const at = cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null);
       if (!sameSet(meet(at, recorded(cell.field)), at))

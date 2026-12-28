@@ -595,6 +595,9 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
     { by: "tenant", params: () => ({}), frozen: userOnly("silent"), control: answered },
   ],
   "log.end": [{ by: "tenant", params: () => ({}), frozen: userOnly("silent"), control: answered }],
+  "values.repair": [
+    { by: "tenant", params: () => ({}), frozen: userOnly("silent"), control: answered },
+  ],
   // The control database's names, with nothing of a slot; not served in the local mode at all
   // (packages/daemon/src/server-contract.test.ts).
   "tenants.list": [],
