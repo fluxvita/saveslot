@@ -520,6 +520,33 @@ describe("artifacts", () => {
       method: "GET",
       url: `/v1/artifacts/${AR}/health`,
     });
+    const [sh, inv] = ["sh_0000000000000001", "in_0000000000000001"];
+    const at = `/v1/artifacts/${AR}/shares`;
+    for (const [call, method, url, body] of [
+      [() => client.artifacts.shares({ id: AR }), "GET", at, undefined],
+      [() => client.artifacts.invite({ id: AR }), "POST", at, {}],
+      [
+        () => client.artifacts.confirmShare({ id: AR, invitation: inv, acceptance: "a" }),
+        "POST",
+        `${at}/confirm`,
+        { invitation: inv, acceptance: "a" },
+      ],
+      [() => client.artifacts.unshare({ id: AR, share: sh }), "DELETE", `${at}/${sh}`, undefined],
+      [
+        () => client.artifacts.unshare({ id: AR, invitation: inv }),
+        "DELETE",
+        `${at}/${inv}`,
+        undefined,
+      ],
+      [() => client.shared.list({ limit: 5 }), "GET", "/v1/shared?limit=5", undefined],
+      [
+        () => client.shared.evaluate({ share: sh, if_none_match: "e" }),
+        "POST",
+        `/v1/shared/${sh}/evaluate`,
+        { if_none_match: "e" },
+      ],
+    ] as const)
+      expect(await r(call)).toMatchObject({ method, url, ...(body !== undefined ? { body } : {}) });
     expect(
       await r(() => client.artifacts.evaluate({ artifact: AR, if_none_match: "e1" })),
     ).toMatchObject({

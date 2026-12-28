@@ -14,10 +14,13 @@ import type { ControlDb } from "../server-control-plane.ts";
 import type { TenantPool } from "../tenant-pool.ts";
 import { narrowed, seen, specOf } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
+import type { Shared } from "./share-content.ts";
 import { noShare } from "./share-evaluate.ts";
 import { indexedShares, standingOf } from "./share-index.ts";
 import {
+  type Offer,
   type OwnShare,
+  offerNow,
   ownShares,
   resumeShare,
   shareableNow,
@@ -53,6 +56,19 @@ export interface ListedShare extends Pick<OwnShare, "changes" | "acceptance" | "
   readonly account?: string;
   readonly confirmed_at?: string;
 }
+
+/** What `artifact.shares` answers (04-contract-types §10.5 `ArtifactSharesResult`). */
+export interface OwnSharing {
+  readonly invitations: OwnInvitation[];
+  readonly shares: ListedShare[];
+  readonly gives?: Pick<RecordedShare, "columns" | "params">;
+  readonly blocked?: NonNullable<Offer["blocked"]>;
+}
+
+const givesOf = (s: Shared): NonNullable<OwnSharing["gives"]> => ({
+  columns: s.content.columns,
+  params: Object.keys(s.content.params),
+});
 
 /** Which of the two an operation names. */
 export type ShareOrInvitation = { readonly share: string } | { readonly invitation: string };
@@ -94,7 +110,7 @@ export class ArtifactSharing {
   gives(tenant: TenantId, artifact: string): Promise<RecordedShare> {
     return this.#d.pool.use(tenant, async (t) => {
       const c = ownerCall(this.#d.role, t);
-      const { content } = await shareableNow(c, artifact);
+      const shared = await shareableNow(c, artifact);
       const found = await seen(c, { role: this.#d.role }, artifact);
       const slot = found.slot?.slot ?? found.artifact.slot;
       const names = await t.store.read((tx) => visibleSlots(tx, narrowed(c.ctx, slot)));
@@ -102,8 +118,7 @@ export class ArtifactSharing {
         v: 1,
         artifact: { id: found.artifact.id, title: specOf(found.artifact.spec).spec.title },
         slot: { id: slot, name: names[0]?.name ?? slot },
-        columns: content.columns,
-        params: Object.keys(content.params),
+        ...givesOf(shared),
       };
     });
   }
@@ -155,29 +170,38 @@ export class ArtifactSharing {
   }
 
   /** `artifact.shares`: the open invitations of the Artifact, and its shares, the oldest first. */
-  async list(
-    tenant: TenantId,
-    artifact: string,
-  ): Promise<{ readonly invitations: OwnInvitation[]; readonly shares: ListedShare[] }> {
-    // First whether it is there: the invitations to one that is gone are nobody's to see here.
-    await this.#d.pool.use(tenant, (t) => {
-      const c = ownerCall(this.#d.role, t);
-      return seen(c, { role: this.#d.role }, artifact);
-    });
+  async list(tenant: TenantId, artifact: string): Promise<OwnSharing> {
+    // First whether it is there: the invitations to one that is gone are nobody's to see here. What
+    // it gives is worked out this once: what is shown, and what each `acceptance` covers.
+    const offer = await this.#d.pool.use(tenant, (t) =>
+      offerNow(ownerCall(this.#d.role, t), artifact),
+    );
+    const { shared, blocked } = offer;
+    const gives = blocked === undefined ? shared : undefined;
     // Before the shares: it records those found written, which are then listed as shares.
-    const invitations = (await this.#d.access.list(tenant, "artifact"))
+    const listed = await this.#d.access.list(tenant, "artifact", (i) =>
+      gives !== undefined && i.given["artifact"] === artifact
+        ? { artifact, hash: gives.hash }
+        : null,
+    );
+    const invitations = listed
       .filter((x) => x.invitation.given["artifact"] === artifact)
       .map((x) => given(x.invitation, x.acceptance))
       .reverse();
-    return { invitations, shares: await this.#shares(tenant, artifact) };
+    return {
+      invitations,
+      shares: await this.#shares(tenant, artifact, offer),
+      ...(gives !== undefined ? { gives: givesOf(gives) } : {}),
+      ...(blocked !== undefined ? { blocked } : {}),
+    };
   }
 
-  async #shares(tenant: TenantId, artifact: string): Promise<ListedShare[]> {
+  async #shares(tenant: TenantId, artifact: string, offer?: Offer): Promise<ListedShare[]> {
     // The rows before the tenant is asked, as `standingOf` needs them.
     const rows = await indexedShares(this.#d.db, { tenant, artifact });
     const { standing, own } = await this.#d.pool.use(tenant, async (t) => ({
       standing: await standingOf({ db: this.#d.db, role: this.#d.role }, t.store, rows),
-      own: await ownShares(ownerCall(this.#d.role, t), artifact),
+      own: await ownShares(ownerCall(this.#d.role, t), artifact, offer),
     }));
     const names = new Map(rows.map((r) => [r.share, r.accountName]));
     // One confirmed since the rows were read has its row by now; only one without is unknown.

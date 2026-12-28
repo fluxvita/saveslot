@@ -1554,7 +1554,7 @@ describe("sharing an Artifact with another account, server mode", () => {
       expect(shown.text).not.toContain(">Share</button>");
       expect(shown.text).toContain("can no longer be read");
       expect(done.status).toBe(400);
-      expect(await listed()).toEqual({ invitations: [], shares: [] });
+      expect(await listed()).toMatchObject({ invitations: [], shares: [] });
     },
     T,
   );

@@ -545,15 +545,73 @@ describe("an Artifact shared by an invitation", () => {
           account: "A name",
           confirmed_at: expect.any(String),
         });
-        expect(await list()).toEqual({ invitations: [], shares: [share] });
+        const gives = { columns: { rows: ["item"] }, params: [] };
+        expect(await list()).toEqual({ invitations: [], shares: [share], gives });
         expect(await seenBy(ANN)).toEqual([["lunch"]]);
 
         await sharing.unshare(t.tenant, artifact, { share: share.share });
         expect(await seenBy(ANN)).toBe("not_found");
         expect(await index()).toEqual([]);
-        expect(await list()).toEqual({ invitations: [], shares: [] });
+        expect(await list()).toEqual({ invitations: [], shares: [], gives });
         // Again: the same.
         await sharing.unshare(t.tenant, artifact, { share: share.share });
+      },
+      T,
+    );
+
+    it(
+      "what it gives and each acceptance are of one moment: changed while the list is made, neither passes for the new",
+      async () => {
+        const [first, second] = [await accepted(ANN), await accepted(BEN)];
+        const { resultId: share } = await confirm(first);
+        await change('"column":"item"', '"column":"amount"');
+        let uses = 0;
+        const between = new ArtifactSharing({
+          db,
+          pool: {
+            use: async (tenant, fn) => {
+              const r = await fn({
+                tenant,
+                owner: t.user,
+                store: t.store,
+                anchor: t.anchor,
+              } as OpenTenant);
+              // After the first use, in which it is worked out.
+              if (++uses === 1) await change("FROM spend", "FROM spend WHERE item <> 'x'");
+              return r;
+            },
+          },
+          invitations,
+          access,
+          role: DEFAULT_APP_ROLE,
+        });
+        const old = await between.list(t.tenant, artifact);
+        expect(old.gives?.columns).toEqual({ rows: ["amount"] });
+        const [of] = old.shares;
+        expect(of?.changes?.queries).toEqual([]);
+        const now = await list();
+        for (const [was, is, which] of [
+          [of?.acceptance, now.shares[0]?.acceptance, { share }],
+          [old.invitations[0]?.acceptance, now.invitations[0]?.acceptance, { invitation: second }],
+        ] as const) {
+          expect(was).toBeDefined();
+          expect(was).not.toBe(is);
+          const go = (acceptance = "") => sharing.confirm(t.tenant, artifact, which, acceptance);
+          expect(await refusal(go(was))).toBe("changed");
+          expect((await go(is)).state).toBe("active");
+        }
+      },
+      T,
+    );
+
+    it(
+      "one that cannot be shared now: why, and neither what it gives nor an acceptance",
+      async () => {
+        await accepted();
+        await change("FROM spend", "FROM gone");
+        const r = await list();
+        expect(r).toMatchObject({ blocked: "share_unavailable" });
+        expect(r).not.toHaveProperty("gives");
       },
       T,
     );

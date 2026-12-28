@@ -3433,7 +3433,16 @@ interface ArtifactShareInviteParams { id: ArtifactId }
 interface ArtifactShareInviteResult extends ArtifactInvitation { link: string }   // 只返回这一次
 
 interface ArtifactSharesParams { id: ArtifactId }
-interface ArtifactSharesResult { invitations: ArtifactInvitation[]; shares: ArtifactShare[] }     // 先建立的在前
+interface ArtifactSharesResult {
+  invitations: ArtifactInvitation[];
+  shares: ArtifactShare[];             // 两样都是先建立的在前
+  gives?: ShareGives;                  // 现在分享、确认或恢复，对方会看到什么；同一次答复里的每个 acceptance 包含的正是这一份。现在不能分享时不给
+  blocked?: "share_unavailable" | "share_linked_table";   // 现在为什么不能分享
+}
+interface ShareGives {
+  columns: Record<QueryName, string[]>;   // 对方会看到的列，按查询
+  params: ParamName[];                    // 对方可以切换的参数
+}
 
 type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & ({ invitation: InvitationId } | { share: ShareId });   // share：恢复暂停的
 type ArtifactShareConfirmResult = ArtifactShare;

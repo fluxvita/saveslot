@@ -446,7 +446,12 @@ export class InvitationAccess {
    * all has the time recorded and is left out. When the tenant cannot be opened they are given as the
    * control database has them.
    */
-  async list(tenant: TenantId, kind: InvitationKind): Promise<readonly ListedInvitation[]> {
+  async list(
+    tenant: TenantId,
+    kind: InvitationKind,
+    /** What each covers now, when the caller has worked it out: as the kind's own `covers`. */
+    covers?: (i: Invitation) => unknown,
+  ): Promise<readonly ListedInvitation[]> {
     const all = await this.#d.invitations.list(tenant, kind);
     if (!all.some((i) => i.acceptedBy !== undefined || i.resultId !== undefined)) {
       return all.map((invitation) => ({ invitation }));
@@ -471,7 +476,11 @@ export class InvitationAccess {
               ? { invitation: i }
               : {
                   invitation: i,
-                  acceptance: acceptanceOf(i, covered, await k.tenant.covers(t, i)),
+                  acceptance: acceptanceOf(
+                    i,
+                    covered,
+                    covers === undefined ? await k.tenant.covers(t, i) : covers(i),
+                  ),
                 },
           );
         }

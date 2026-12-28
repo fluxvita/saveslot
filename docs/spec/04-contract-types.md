@@ -3433,7 +3433,16 @@ interface ArtifactShareInviteParams { id: ArtifactId }
 interface ArtifactShareInviteResult extends ArtifactInvitation { link: string }   // returned this once only
 
 interface ArtifactSharesParams { id: ArtifactId }
-interface ArtifactSharesResult { invitations: ArtifactInvitation[]; shares: ArtifactShare[] }     // the oldest first
+interface ArtifactSharesResult {
+  invitations: ArtifactInvitation[];
+  shares: ArtifactShare[];             // both the oldest first
+  gives?: ShareGives;                  // what the other account would see were it shared, confirmed or resumed now; each acceptance in the same answer covers exactly this. Absent when it cannot be shared now
+  blocked?: "share_unavailable" | "share_linked_table";   // why it cannot be shared now
+}
+interface ShareGives {
+  columns: Record<QueryName, string[]>;   // the columns the other account would see, by query
+  params: ParamName[];                    // the parameters it could switch
+}
 
 type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & ({ invitation: InvitationId } | { share: ShareId });   // share: resumes a paused one
 type ArtifactShareConfirmResult = ArtifactShare;
