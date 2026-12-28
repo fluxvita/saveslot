@@ -11,7 +11,7 @@
 //   interval: what the conflict criterion counts as "changes" (candidates and awaiting parts change
 //   nothing).
 
-import type { FieldId, FieldValue, OpNumber } from "@fluxvita/saveslot-contract-core";
+import type { BizPoint, FieldId, FieldValue, OpNumber } from "@fluxvita/saveslot-contract-core";
 import { sameValue } from "../delta/index.ts";
 import {
   canonical,
@@ -21,12 +21,13 @@ import {
   meet,
   minus,
   WHOLE,
+  within,
 } from "../time/index.ts";
 import { edgeSources, endOrigins, endsOf, overwrittenEnds } from "./ends.ts";
 import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
 import { coverageOf, undoResult } from "./revert.ts";
-import { effective, type Limit, type RowState, refKey, refOf } from "./state.ts";
+import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 import { overwrittenBy } from "./write.ts";
 
 /** One stretch of a unit on the item's interval (09 §5.8 `current/<k>`, `previous/<k>`). */
@@ -224,6 +225,43 @@ export function unitEntries(
     }
   }
   return out;
+}
+
+/** What an entry of an item on a state table says of a value, as its block has it (09 §5.8). */
+export interface WrittenEntry {
+  readonly field?: string;
+  readonly value?: FieldValue;
+  readonly valid?: { readonly from?: string; readonly to?: string };
+}
+
+/**
+ * Of the items `names` a written entry names in its `deps`, those its value can come from: in effect
+ * on its field over all of its stretch, with its value. The others give its ends. `items`: the row's
+ * when the entry was written, by `refKey`. `switched`: the row's schema changed since it was first
+ * written, and `items` may hold converted values, so values are not compared.
+ */
+export function entryGivers(
+  items: ReadonlyMap<string, Item>,
+  names: readonly ItemRef[],
+  { field, value, valid }: WrittenEntry,
+  switched: boolean,
+): readonly ItemRef[] {
+  if (value === undefined || value === null) return [];
+  const stretch = {
+    from: (valid?.from ?? null) as BizPoint | null,
+    to: (valid?.to ?? null) as BizPoint | null,
+  };
+  return names.filter((g) => {
+    const x = items.get(refKey(g));
+    return (
+      x !== undefined &&
+      x.target === field &&
+      effective(x.status) &&
+      x.content.kind === "value" &&
+      within(stretch, x.valid) &&
+      (switched || sameValue(x.content.value, value))
+    );
+  });
 }
 
 /** The item's interval on a state table: the union of its candidates' (or proposal's) items. */
