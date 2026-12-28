@@ -2655,6 +2655,17 @@ interface LogVerifyResult {
         owed: Array<{ seq: number; path: string; item: ItemId; deletion?: ItemId }>;
         inconsistent: Array<{ seq: number; path: string; item: ItemId }>;
       };
+  /** 已执行的删除留下的值的副本：一个块里有某行某字段的、由写入给出的值，而这一行这个字段有写入被已执行的删除清掉了，行上还在的写入又没有一个陈述这个值。
+   *  不算问题，但内容仍在日志里，会进入导出和备份。
+   *  copy：carried 是从另一项搬运了值的写入；results、restated 是更早的删除或撤回事件的这两种块；entries 是它们给出的事项条目。
+   *  left：日志能认定的；untold：同上，但在这个副本与某个还在的写入之间，这个字段的类型、量纲、单位或精度变过，那个写入的值没法与它比。
+   *  不计入：待执行的删除列着的块。proposed/<k> 条目可能也在 left_in_entries 里。只给位置，不含内容。服务器模式按租户给。 */
+  left_values?:         // 0.7.0 起给；更早的服务没有这一节
+    | { failed: true }    // 算不出来；结果的其余部分照常
+    | {
+        left: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
+        untold: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
+      };
 }
 
 interface LogReconcileResult {

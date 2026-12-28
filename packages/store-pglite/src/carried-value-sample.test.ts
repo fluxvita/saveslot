@@ -105,7 +105,7 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
     "deleted by 0.6.1, still pending: carried out, it clears what it listed; cancelled and made again, everything",
     async () => {
       const { on, from } = await imported(`${kind}-pending`);
-      await carryOut(await pendingDeletion());
+      await carryOut(await pendingDeletion(), "earlier");
       // The copies it did not list stay in the log. No read gives one: it gave each of those items
       // again, with no value, and the timeline shows an item as given last.
       expect(await holding("quince")).not.toEqual([]);

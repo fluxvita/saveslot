@@ -3,6 +3,7 @@
 // transaction. `log.end` (§8.5): the newest event's seq and recorded time. For user sessions only.
 
 import { entriesLeftBehind } from "../delete/left-in-entries.ts";
+import { valuesLeftBehind } from "../delete/left-values.ts";
 import {
   ExportError,
   type ExportSummary,
@@ -11,7 +12,7 @@ import {
   type LogVerifyResult,
   verifyLog,
 } from "../log/index.ts";
-import type { TenantStore } from "../store/ports.ts";
+import type { ReadTx, TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 import { begin } from "./management.ts";
@@ -21,19 +22,32 @@ export async function logVerify(store: TenantStore, ctx: OpsContext): Promise<Lo
   return store.read(async (tx) => {
     await begin(tx, ctx);
     const checked = await verifyLog(tx);
-    // Entries deletions carried out before 0.5.0 left behind: reported apart, not problems. Its
-    // failure fails this part only, not the check of the log (behind a savepoint, so that a failed
-    // statement does not end the transaction).
-    await tx.query("SAVEPOINT left_in_entries");
-    try {
-      const left = await entriesLeftBehind(tx);
-      await tx.query("RELEASE SAVEPOINT left_in_entries");
-      return { ...checked, left_in_entries: left };
-    } catch {
-      await tx.query("ROLLBACK TO SAVEPOINT left_in_entries");
-      return { ...checked, left_in_entries: { failed: true as const } };
-    }
+    // What deletions carried out left behind: reported apart, not problems.
+    return {
+      ...checked,
+      left_in_entries: await orFailed(tx, entriesLeftBehind),
+      left_values: await orFailed(tx, valuesLeftBehind),
+    };
   });
+}
+
+/**
+ * A part of the check worked out by itself: its failure fails this part only (behind a savepoint, so
+ * that a failed statement does not end the transaction).
+ */
+async function orFailed<R>(
+  tx: ReadTx,
+  part: (tx: ReadTx) => Promise<R>,
+): Promise<R | { readonly failed: true }> {
+  await tx.query("SAVEPOINT left_behind");
+  try {
+    const r = await part(tx);
+    await tx.query("RELEASE SAVEPOINT left_behind");
+    return r;
+  } catch {
+    await tx.query("ROLLBACK TO SAVEPOINT left_behind");
+    return { failed: true };
+  }
 }
 
 /** 04-contract-types §8.5 `LogEndResult`: the newest event, or null for a log with none. */

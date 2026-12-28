@@ -31,6 +31,7 @@ export * from "./apply/slot.fixture.ts";
 // the delete operation's code (store-pglite testing/delete-log-check.fixture.ts).
 export { type Block, BlockModel } from "./delete/blocks.fixture.ts";
 export { entriesLeftBehind } from "./delete/left-in-entries.ts";
+export { valuesLeftBehind } from "./delete/left-values.ts";
 export { oldPlanForTests } from "./delete/positions.ts";
 export {
   cancellationReplayForTests,

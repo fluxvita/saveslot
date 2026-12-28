@@ -2655,6 +2655,17 @@ interface LogVerifyResult {
         owed: Array<{ seq: number; path: string; item: ItemId; deletion?: ItemId }>;
         inconsistent: Array<{ seq: number; path: string; item: ItemId }>;
       };
+  /** Copies of a value that deletions carried out left behind: a block that has a value of a field of a row a write gave, where a write of that field on that row
+   *  was cleared by a deletion carried out and no write still there on the row states that value. Not problems, but the content is still in the log and goes into exports and backups.
+   *  copy: carried, a write that took the value over from another; results and restated, those blocks of an earlier deletion or cancellation; entries, an item's entry one of those gave.
+   *  left: those the log shows to be so; untold: the same, but the field's type, dimension, unit or precision changed between the copy and a write still there, whose value cannot be compared with it.
+   *  Not counted: what a pending deletion lists. A proposed/<k> entry may be in left_in_entries too. Positions only, never content. In server mode, per tenant. */
+  left_values?:         // given from 0.7.0; earlier services do not have it
+    | { failed: true }    // could not be worked out; the rest of the result stands
+    | {
+        left: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
+        untold: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
+      };
 }
 
 interface LogReconcileResult {

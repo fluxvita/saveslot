@@ -54,6 +54,13 @@ export interface HealthBody {
     | { readonly state: "computing" | "failed" }
     | { readonly state: "done"; readonly owed: number; readonly inconsistent: number };
   /**
+   * How many copies of a value deletions carried out left behind (04-contract-types §8.4
+   * `left_values`), worked out at the same times and in the same way. Counts only.
+   */
+  readonly left_values?:
+    | { readonly state: "computing" | "failed" }
+    | { readonly state: "done"; readonly left: number; readonly untold: number };
+  /**
    * The last residue clean-up of the home's tenant not done, while it is so (02-architecture §7
    * «Physical erasure on time»): from which tombstone, why, when, when it is tried again (none for a missing
    * grant); what held a wait (each holder's kind, database, pid, name and since, as the server

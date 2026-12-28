@@ -25,6 +25,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { valuesLeftBehind } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
 
@@ -257,10 +258,17 @@ export const cancel = async (id: string): Promise<void> => {
     request: { content: JSON.stringify({ id, decision: "cancel" }) },
   } as never);
 };
-/** Carries the deletion out, once its grace period is over. */
-export const carryOut = async (id: string): Promise<void> => {
+/**
+ * Carries the deletion out, once its grace period is over. It leaves no copy behind (04 §8.4), unless
+ * an earlier release confirmed it (`earlier`): what it listed then is all it clears.
+ */
+export const carryOut = async (id: string, by?: "earlier"): Promise<void> => {
   second += 2 * 86_400;
   await executeDeletion(s.store, anchor, { tenant: TENANT, id, now: now() } as never);
+  const { left, untold } = await s.store.read((tx) => valuesLeftBehind(tx));
+  expect(untold).toEqual([]);
+  if (by === undefined) expect(left).toEqual([]);
+  else expect(left.length).toBeGreaterThan(0);
 };
 /** The one deletion pending. */
 export const pendingDeletion = async (): Promise<string> => {

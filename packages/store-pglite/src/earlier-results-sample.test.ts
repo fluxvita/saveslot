@@ -71,7 +71,9 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
       expect(await readsGiving(on, "quince")).toEqual(before);
       await replaysTheSame();
       const last = await remove(from);
-      for (const id of [...earlier, last]) await carryOut(id);
+      // The deletion 0.6.1 confirmed leaves copies of its own word ("medlar"): it listed fewer blocks.
+      for (const id of [...earlier, last])
+        await carryOut(id, state === "pending" ? "earlier" : undefined);
       expect(await holding("quince")).toEqual([]);
       expect(await readsGiving(on, "quince")).toEqual([]);
       expect(await exported()).not.toContain("quince");

@@ -92,6 +92,7 @@ import {
   localCallers,
   localEntriesLeftBehind,
   localLogEnd,
+  localValuesLeftBehind,
   mismatchesOf,
   openLocalTenant,
   probeLocalTenant,
@@ -457,30 +458,52 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   // with one dep and the deletion events' blocks); the tenant's other reads and writes queue
   // behind it for that long, as behind any read, and the request that started none of this waits
   // on nothing.
+  // The copies of a value they left behind, at the same times: a read of its own, so that one
+  // failing leaves the other, starting from the tombstones' positions.
   let leftInEntries: HealthBody["left_in_entries"];
+  let leftValues: HealthBody["left_values"];
   let leftRun = 0;
-  const workOutLeftInEntries = () => {
+  const workOutLeft = () => {
     const t = tenant;
     if (t === undefined || gate.importing) return;
     const run = ++leftRun;
-    leftInEntries = { state: "computing" };
-    gate
-      .use(() => localEntriesLeftBehind(t))
-      .then(
+    const part = <R>(
+      read: () => Promise<R>,
+      set: (r: R | undefined) => void,
+      failed: "left_in_entries_failed" | "left_values_failed",
+    ) =>
+      gate.use(read).then(
         (r) => {
-          if (run === leftRun)
-            leftInEntries = {
-              state: "done",
-              owed: r.owed.length,
-              inconsistent: r.inconsistent.length,
-            };
+          if (run === leftRun) set(r);
         },
         (e: unknown) => {
-          if (run === leftRun) leftInEntries = { state: "failed" };
+          if (run === leftRun) set(undefined);
           // A tenant closed by a stop or an import is no failure to tell.
-          if (state === "ready") say("left_in_entries_failed", { code: codeOf(e) });
+          if (state === "ready") say(failed, { code: codeOf(e) });
         },
       );
+    leftInEntries = { state: "computing" };
+    leftValues = { state: "computing" };
+    void part(
+      () => localEntriesLeftBehind(t),
+      (r) => {
+        leftInEntries =
+          r === undefined
+            ? { state: "failed" }
+            : { state: "done", owed: r.owed.length, inconsistent: r.inconsistent.length };
+      },
+      "left_in_entries_failed",
+    );
+    void part(
+      () => localValuesLeftBehind(t),
+      (r) => {
+        leftValues =
+          r === undefined
+            ? { state: "failed" }
+            : { state: "done", left: r.left.length, untold: r.untold.length };
+      },
+      "left_values_failed",
+    );
   };
   let importRun: Promise<unknown> | undefined;
   /** Aborts the import still reading its body: a stop does not wait on a client that stalled. */
@@ -901,6 +924,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       // As this process was started, whatever config.toml says now (./low-memory.ts).
       low_memory: runsLowMemory(),
       ...(leftInEntries !== undefined ? { left_in_entries: leftInEntries } : {}),
+      ...(leftValues !== undefined ? { left_values: leftValues } : {}),
       ...((r) => (r !== undefined ? { residue: residueHealth(r) } : {}))(
         tenant === undefined ? undefined : residue.notDone(tenant.tenant),
       ),
@@ -952,7 +976,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     });
     // The imported log may hold entries an earlier release left: worked out again once the gate
     // is free, whichever way the import ended.
-    void held.then(workOutLeftInEntries, workOutLeftInEntries);
+    void held.then(workOutLeft, workOutLeft);
     return held;
   };
   const importHeld = async (body: AsyncIterable<Uint8Array>, at: string) => {
@@ -1184,7 +1208,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     state = "ready";
     served = true;
     say("ready");
-    workOutLeftInEntries();
+    workOutLeft();
     let probing = false;
     probe = setInterval(() => {
       const t = tenant;
@@ -1244,7 +1268,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
             if ("highWaterError" in r)
               say("high_water_not_advanced", { code: codeOf(r.highWaterError) });
             void residue.afterDue(t.tenant, r);
-            if (r.executed.length > 0) workOutLeftInEntries();
+            if (r.executed.length > 0) workOutLeft();
           },
           (e: unknown) => {
             executing = false;
