@@ -9,6 +9,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  type FirstWriteReceipt,
   flushReads,
   history,
   pending,
@@ -25,6 +26,7 @@ import {
   registerActors,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
@@ -147,9 +149,9 @@ const ctx = (
     confirmation: null,
   });
 
-type Receipt = Awaited<ReturnType<typeof write>>;
+type Receipt = FirstWriteReceipt;
 async function w(params: unknown, actor = USER): Promise<Receipt> {
-  return write(s.store, ctx({ actor }), params);
+  return write(s.store, ctx({ actor }), params).then(asFirst);
 }
 /** A write by the user at the slot's version (setup: no read to fall back to). */
 const w1 = (params: Record<string, unknown>) => w({ sv: 1, ...params });

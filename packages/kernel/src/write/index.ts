@@ -9,7 +9,14 @@ export {
   writeInTx,
 } from "./pipeline.ts";
 export * from "./plan.ts";
-export type { FieldResult, OpReceipt, PendingRef, WriteReceipt } from "./receipt.ts";
+export type {
+  FieldResult,
+  FirstWriteReceipt,
+  OpReceipt,
+  PendingRef,
+  ReplayedWriteReceipt,
+  WriteReceipt,
+} from "./receipt.ts";
 export * from "./record.ts";
 export { findRequest, requestKeyOf } from "./request-key.ts";
 export * from "./resolve.ts";

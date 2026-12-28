@@ -22,6 +22,7 @@ import {
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 60_000;
@@ -71,18 +72,20 @@ const pipeline = { windows: { requestKey: 600_000, idempotencyKey: 86_400_000 } 
 
 /** Writes `params` as the user. */
 const send = (params: unknown) =>
-  s.store.write((tx) =>
-    writeInTx(tx, {
-      actor: USER as never,
-      task: null,
-      now: now(),
-      ...pipeline,
-      visibility: { kind: "all" },
-      params,
-      newId,
-      reads: readBufferOf(s.store),
-    }),
-  );
+  s.store
+    .write((tx) =>
+      writeInTx(tx, {
+        actor: USER as never,
+        task: null,
+        now: now(),
+        ...pipeline,
+        visibility: { kind: "all" },
+        params,
+        newId,
+        reads: readBufferOf(s.store),
+      }),
+    )
+    .then(asFirst);
 
 /** Resolves as the user; the refusal's code and detail, if refused. */
 async function resolve(params: unknown): Promise<Record<string, unknown>> {

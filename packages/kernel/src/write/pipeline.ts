@@ -198,6 +198,7 @@ import {
   deletedReceipt,
   externalKeyOf,
   type FallbackOrigin,
+  type FirstWriteReceipt,
   intervalOut,
   keySummary,
   type OpReceipt,
@@ -3998,7 +3999,7 @@ async function writeIn(
       unrecorded: await unrecordedOps(),
       valuedBefore,
       appended: appendedEvents(step.events),
-    })) as WriteReceipt,
+    })) as FirstWriteReceipt,
     step.derived,
     receiptNames,
     slot.name,
@@ -4162,9 +4163,8 @@ async function unrecordedOp(
         ? { skip_reason: "ref_skipped" as const, ref_op: x.refOp }
         : { skip_reason: "revoked" as const, revoked_by: x.revokedBy as OpNumber }
       : {}),
-    // No `fields`: nothing of it was judged into the log. The kernel's OpReceipt has them always
-    // (the type compromise until receipts become a strict union); the contract check in
-    // write-by-external-key.test.ts holds the JSON to the contract.
+    // No `fields`: nothing of it was judged into the log. The kernel's OpReceipt has them always;
+    // the contract check in write-by-external-key.test.ts holds the JSON to the contract.
   } as OpReceipt;
 }
 

@@ -123,11 +123,7 @@ export type FieldResultCode = FieldStatus | "noop";
  */
 export type TimelineResultCode = Exclude<FieldResultCode, "noop"> | "dropped" | "removed";
 
-/**
- * 04-contract-types §5.1 `FieldResult`: a field's result in a write receipt. In a replay
- * (`replayed`) that lists `deleted_content`, any key but `result` may be absent, required ones too:
- * a deletion took what it was read from. Look at `replayed` before reading them.
- */
+/** 04-contract-types §5.1 `FieldResult`: a field's result in a write's first receipt. */
 export type FieldResult =
   | {
       result: "applied";
@@ -158,6 +154,25 @@ export type FieldResult =
       impact?: AwaitingImpact;
     }
   | { result: "awaiting"; item: ItemId; impact: AwaitingImpact };
+
+/**
+ * 04-contract-types §5.1 `ReplayedFieldResult`: a field's result in a replayed receipt. Any key but
+ * `result` may be absent: a deletion took what it was read from since, and `omitted` lists
+ * `deleted_content`.
+ */
+export type ReplayedFieldResult =
+  | Exclude<FieldResult, { result: "candidate" | "awaiting" }>
+  | {
+      result: "candidate";
+      item?: ItemId;
+      valid?: Interval;
+      effective?: Value | null;
+      current_ver?: Ver;
+      by?: { seq: Seq; actor: Actor };
+      previous?: ConflictDetail["previous"];
+      impact?: AwaitingImpact;
+    }
+  | { result: "awaiting"; item?: ItemId; impact?: AwaitingImpact };
 
 /**
  * 04-contract-types §5.1 `ResolvedInterval`: the interval a state-table field resolved to. In a
@@ -215,8 +230,8 @@ export interface HiddenOpPremiseResult {
   since?: Seq;
 }
 
-/** 04-contract-types §5.1 `OpResult`. */
-export interface OpResult {
+/** 04-contract-types §5.1 `OpResultBase`: what an op's result has in a first and a replayed receipt. */
+export interface OpResultBase {
   target: TargetRef;
   /** Temporary name. */
   as?: string;
@@ -233,16 +248,6 @@ export interface OpResult {
   existing_keys?: EntityKeyText[];
   /** With `created_entity`: similar existing keys, at most 5. */
   similar_keys?: Array<{ key: EntityKeyText; match: "fold" | "affix" | "edit"; revoked?: true }>;
-  /** Per field (`"*"` for existence); on state tables an array of interval results. */
-  fields?: Record<
-    FieldName | "*",
-    | FieldResult
-    | Array<
-        // A noop part has no interval: it only says the field did not change (the log keeps no span).
-        | Extract<FieldResult, { result: "noop" }>
-        | (Exclude<FieldResult, { result: "noop" }> & { valid: Interval })
-      >
-  >;
   /** State tables: the interval each field resolved to. */
   resolved?: Record<FieldName | "*", ResolvedInterval>;
   undo?: {
@@ -255,6 +260,29 @@ export interface OpResult {
   /** One per requested premise; `[]` when cleared. */
   premises?: OpPremiseResult[];
   premise_covered?: number;
+}
+
+/** 04-contract-types §5.1 `OpResult`: an op's result in a first receipt. */
+export interface OpResult extends OpResultBase {
+  /** Per field (`"*"` for existence); on state tables an array of interval results. */
+  fields?: Record<
+    FieldName | "*",
+    | FieldResult
+    | Array<
+        // A noop part has no interval: it only says the field did not change (the log keeps no span).
+        | Extract<FieldResult, { result: "noop" }>
+        | (Exclude<FieldResult, { result: "noop" }> & { valid: Interval })
+      >
+  >;
+}
+
+/** 04-contract-types §5.1 `ReplayedOpResult`: an op's result in a replayed receipt. */
+export interface ReplayedOpResult extends OpResultBase {
+  /** As in `OpResult`; an interval a deletion took is absent. */
+  fields?: Record<
+    FieldName | "*",
+    ReplayedFieldResult | Array<ReplayedFieldResult & { valid?: Interval }>
+  >;
 }
 
 /** 04-contract-types §5.1 `DerivedChange`. */
@@ -323,14 +351,12 @@ export const WRITE_OMITTED = [
 /** 04-contract-types §5.1 a `WriteResult.omitted` value. */
 export type WriteOmitted = (typeof WRITE_OMITTED)[number];
 
-/** 04-contract-types §5.1 `WriteResult`. */
-export interface WriteResult extends CommonResult {
+/** 04-contract-types §5.1 `WriteResultBase`: what a first and a replayed receipt both have. */
+export interface WriteResultBase extends CommonResult {
   /** saved: all fields effective. pending: some became candidates or await confirmation. */
   status: "saved" | "pending";
   sv: Sv;
   seq?: Seq;
-  /** One per requested op; a replay gives only `op_index` for unrecorded external-key ops. */
-  ops: Array<OpResult | { op_index: number }>;
   /** At most 20. */
   derived: DerivedChange[];
   derived_total: number;
@@ -345,7 +371,6 @@ export interface WriteResult extends CommonResult {
     pending: number;
     skipped?: number;
   };
-  replayed?: true;
   /**
    * What the receipt leaves out. `deleted_content`, in a replay: content a deletion took, of this
    * write or of another its receipt referred to; with `original_deleted`, this write itself.
@@ -359,8 +384,33 @@ export interface WriteResult extends CommonResult {
   link?: string;
   /** Local mode: the same page's address alone (`/slots/…`), in place of `link`. */
   path?: string;
+}
+
+/** 04-contract-types §5.1 `FirstWriteResult`: the receipt of a write as it was made. */
+export interface FirstWriteResult extends WriteResultBase {
+  replayed?: never;
+  /** One per requested op. */
+  ops: OpResult[];
+  original_deleted?: never;
+}
+
+/**
+ * 04-contract-types §5.1 `ReplayedWriteResult`: the receipt of a write made before, given again to
+ * the same request. Rebuilt from the log: what a deletion took since is absent.
+ */
+export interface ReplayedWriteResult extends WriteResultBase {
+  replayed: true;
+  /** One per requested op; only `op_index` for an external-key op the log does not record. */
+  ops: Array<ReplayedOpResult | { op_index: number }>;
+  /** This write itself was deleted: nothing of its content is given. */
   original_deleted?: { deletion: ItemId };
 }
+
+/**
+ * 04-contract-types §5.1 `WriteResult`. Look at `replayed` before reading what only a first receipt
+ * always has: a candidate's or an awaiting part's keys, a part's interval.
+ */
+export type WriteResult = FirstWriteResult | ReplayedWriteResult;
 
 // ---------------------------------------------------------------------------------------------
 // §5.2 `resolve`
@@ -376,28 +426,29 @@ export interface ResolveParams extends WriteCommonParams, Omit<EvidenceOnOp, "ev
   note?: UntrustedText;
 }
 
-/** 04-contract-types §5.2 `ResolveResult`. */
-export interface ResolveResult extends CommonResult {
+/** 04-contract-types §5.2: the parts of a write's receipt that a decision's result gives. */
+type TriggeredWrite<W extends WriteResult> = Pick<
+  W,
+  | "seq"
+  | "sv"
+  | "ops"
+  | "derived"
+  | "derived_total"
+  | "pending"
+  | "superseded"
+  | "affected_reads"
+  | "premise_affected"
+  | "omitted"
+>;
+
+/** 04-contract-types §5.2 `ResolveResultBase`: what a first and a replayed result both have. */
+export interface ResolveResultBase extends CommonResult {
   id: ItemId;
   type: ItemType;
   decision: Decision;
   /** New version after resolving. */
   item_ver: ItemVer;
   status: "resolved";
-  /** The decision triggered a write. */
-  write?: Pick<
-    WriteResult,
-    | "seq"
-    | "sv"
-    | "ops"
-    | "derived"
-    | "derived_total"
-    | "pending"
-    | "superseded"
-    | "affected_reads"
-    | "premise_affected"
-    | "omitted"
-  >;
   /**
    * `take_previous`: the writes it took back or hid, as the item's details listed them at the version
    * the decision bound (`ConflictDetail.reverted_by_previous`).
@@ -451,6 +502,22 @@ export interface ResolveResult extends CommonResult {
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;
   };
-  replayed?: true;
-  omitted?: WriteResult["omitted"];
+  omitted?: WriteOmitted[];
 }
+
+/** 04-contract-types §5.2 `FirstResolveResult`: the result of a decision as it was made. */
+export interface FirstResolveResult extends ResolveResultBase {
+  replayed?: never;
+  /** The decision triggered a write. */
+  write?: TriggeredWrite<FirstWriteResult>;
+}
+
+/** 04-contract-types §5.2 `ReplayedResolveResult`: the same decision sent again. */
+export interface ReplayedResolveResult extends ResolveResultBase {
+  replayed: true;
+  /** The write the decision triggered, as a replayed receipt gives it. */
+  write?: TriggeredWrite<ReplayedWriteResult>;
+}
+
+/** 04-contract-types §5.2 `ResolveResult`. As with `WriteResult`, look at `replayed` first. */
+export type ResolveResult = FirstResolveResult | ReplayedResolveResult;

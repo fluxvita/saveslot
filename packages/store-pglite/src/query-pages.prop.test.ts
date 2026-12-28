@@ -27,6 +27,7 @@ import { COMPILED_V1, createSlotEvents, queryInTx } from "@fluxvita/saveslot-ker
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 300_000 });
@@ -546,7 +547,8 @@ const ctx = () =>
     now: `2026-11-15T0${Math.floor(++minute / 60) % 10}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
     confirmation: null,
   });
-const w = (params: Record<string, unknown>) => write(s.store, ctx(), { sv: 1, ...params });
+const w = (params: Record<string, unknown>) =>
+  write(s.store, ctx(), { sv: 1, ...params }).then(asFirst);
 
 type Data = {
   notes: { key: string; n: number | null }[];

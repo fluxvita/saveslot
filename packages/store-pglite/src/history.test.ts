@@ -8,6 +8,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  type FirstWriteReceipt,
   history,
   newReadId,
   query,
@@ -17,6 +18,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { COMPILED_V1, createSlotEvents, DRAFT, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -92,9 +94,9 @@ const ctx = (
     now: o.now ?? clock(),
     confirmation: null,
   });
-type Receipt = Awaited<ReturnType<typeof write>>;
+type Receipt = FirstWriteReceipt;
 const w = (params: Record<string, unknown>, actor = USER): Promise<Receipt> =>
-  write(s.store, ctx({ actor }), { sv: 1, ...params });
+  write(s.store, ctx({ actor }), { sv: 1, ...params }).then(asFirst);
 const h = (params: Record<string, unknown>, o: Parameters<typeof ctx>[0] = {}) =>
   history(s.store, ctx(o), params) as unknown as Promise<Record<string, unknown>>;
 async function refused(params: unknown, o: Parameters<typeof ctx>[0] = {}) {

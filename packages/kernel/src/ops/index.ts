@@ -1,5 +1,9 @@
 export {
+  type FirstResolveReceipt,
+  type FirstWriteReceipt,
   type ReceiptWarning,
+  type ReplayedResolveReceipt,
+  type ReplayedWriteReceipt,
   type ResolveReceipt,
   WriteError,
   type WriteReceipt,

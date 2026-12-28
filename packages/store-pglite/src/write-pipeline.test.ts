@@ -33,6 +33,7 @@ import {
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 60_000;
@@ -120,17 +121,19 @@ async function send(
   o: { actor?: string; task?: string | null; window?: number; keyWindow?: number } = {},
 ) {
   try {
-    return await s.store.write((tx) =>
-      writeInTx(tx, {
-        actor: (o.actor ?? USER) as never,
-        task: o.task ?? null,
-        now: now(),
-        windows: { requestKey: o.window ?? 600_000, idempotencyKey: o.keyWindow ?? 86_400_000 },
-        visibility: { kind: "all" },
-        params,
-        newId,
-        reads: readBufferOf(s.store),
-      }),
+    return asFirst(
+      await s.store.write((tx) =>
+        writeInTx(tx, {
+          actor: (o.actor ?? USER) as never,
+          task: o.task ?? null,
+          now: now(),
+          windows: { requestKey: o.window ?? 600_000, idempotencyKey: o.keyWindow ?? 86_400_000 },
+          visibility: { kind: "all" },
+          params,
+          newId,
+          reads: readBufferOf(s.store),
+        }),
+      ),
     );
   } catch (e) {
     const x = e as { code?: string; detail?: Record<string, unknown> };
@@ -1674,6 +1677,7 @@ describe("ver: a new version when a cell changes, its value or where it comes fr
     const item = r.pending[0] as { id: string; item_ver?: string };
     const x = await resolve({ id: item.id, decision: "take_previous", item_ver: item.item_ver });
     if (x.write === undefined) throw new Error("take_previous wrote nothing");
+    if (x.replayed === true) throw new Error("take_previous was sent before");
     return { seq: x.write.seq, ver: x.write.ops[0]?.ver as string };
   };
   const putEntity = (entity: string, ver: string, b: string) =>

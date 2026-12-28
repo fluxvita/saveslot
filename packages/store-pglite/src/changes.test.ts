@@ -9,6 +9,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  type FirstWriteReceipt,
   history,
   loadRsql,
   query,
@@ -19,6 +20,7 @@ import {
 import { derivedSchema, rule } from "@fluxvita/saveslot-kernel/rsql-testing";
 import { createSlotEvents, registerActors, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -51,9 +53,9 @@ const ctx = (
     now: o.now ?? clock(),
     confirmation: null,
   });
-type Receipt = Awaited<ReturnType<typeof write>>;
+type Receipt = FirstWriteReceipt;
 const w = (params: Record<string, unknown>, actor = USER): Promise<Receipt> =>
-  write(s.store, ctx({ actor }), { sv: 1, ...params });
+  write(s.store, ctx({ actor }), { sv: 1, ...params }).then(asFirst);
 type Result = Record<string, unknown>;
 const h = (params: Record<string, unknown>, o: Parameters<typeof ctx>[0] = {}) =>
   history(s.store, ctx(o), { mode: "changes", ...params }) as unknown as Promise<Result>;

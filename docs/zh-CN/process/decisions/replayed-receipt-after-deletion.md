@@ -61,3 +61,15 @@
 - `04-contract-types.md`：重放时可能没有的键，`omitted` 的说明。
 - `03-data-model/03-deletion.md`「撤回与宽限期」：重发时，别的写入被删对回执的影响。
 - `05-surfaces.md`：缺少这些内容时的文字。`06-cli.md` 不用改：CLI 的回执不读这些键。
+
+## 7. 0.7.0 的类型（#1515）
+
+第 4 节留给 0.7.0 的拆分，拆成这样：
+
+- `WriteResult` 是 `FirstWriteResult | ReplayedWriteResult`，以 `replayed` 区分：首次回执没有这个键，重放的为 `true`。首次回执的键照旧必有；重放的回执里，候选与待确认的 `item`、`effective`、`current_ver`、`previous`、`impact`，以及各段的 `valid` 可以没有。只在重放时才有的两样也归到那一边：`ops` 里只有下标的一项，`original_deleted`。
+- `ResolveResult` 同样拆成两种，`write` 取对应的那一种。
+- 不在类型里把键与 `omitted` 是否列了 `deleted_content` 绑在一起：`omitted` 是数组，TypeScript 不能按它的元素收窄。
+- 传输的 JSON 不变，变的只是 TypeScript 类型。内核导出的类型一起拆，否则核对「服务给的结果合乎契约」的那个类型检查看不出重放时的缺项。
+- **其余带 `replayed` 的结果不拆**，核对过：`delete` 与撤回删除重放时，重建不出的列表给空的并列入 `omitted`，键都在；整个 slot 的删除，重放不给的键已写成可以没有；`schema_draft` 与 Artifact 的三个写操作，重放时必有的键都给。`delete` 与撤回删除重放时给的值对不对，仍归 #1516。
+
+调用方要做的：读这些键之前先看 `replayed`；写了 `interface X extends WriteResult`（或 `ResolveResult`）的，改成 `type X = WriteResult & { … }`，或继承两种里的一种，因为接口不能继承联合类型。

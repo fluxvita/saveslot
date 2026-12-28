@@ -19,8 +19,8 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  type FirstResolveReceipt,
   KERNEL_TABLES,
-  type ResolveReceipt,
   readBufferOf,
   readEvents,
   readTail,
@@ -35,6 +35,7 @@ import {
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -137,17 +138,19 @@ interface SendOptions {
 /** Sends `params` through the pipeline as `actor`; the error, if refused. */
 async function send(params: unknown, o: SendOptions = {}) {
   try {
-    return await s.store.write((tx) =>
-      writeInTx(tx, {
-        actor: (o.actor ?? USER) as never,
-        task: o.task ?? null,
-        now: now(),
-        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
-        visibility: { kind: "all" },
-        params,
-        newId,
-        reads: readBufferOf(s.store),
-      }),
+    return asFirst(
+      await s.store.write((tx) =>
+        writeInTx(tx, {
+          actor: (o.actor ?? USER) as never,
+          task: o.task ?? null,
+          now: now(),
+          windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+          visibility: { kind: "all" },
+          params,
+          newId,
+          reads: readBufferOf(s.store),
+        }),
+      ),
     );
   } catch (e) {
     const x = e as { code?: string; detail?: Record<string, unknown> };
@@ -160,7 +163,7 @@ async function send(params: unknown, o: SendOptions = {}) {
 async function resolve(
   params: unknown,
   o: SendOptions = {},
-): Promise<ResolveReceipt & Record<string, unknown>> {
+): Promise<FirstResolveReceipt & Record<string, unknown>> {
   try {
     return (await s.store.write((tx) =>
       resolveInTx(tx, {

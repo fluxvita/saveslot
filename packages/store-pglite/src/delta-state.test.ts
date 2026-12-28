@@ -22,6 +22,7 @@ import {
   targetDelta,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -43,7 +44,8 @@ const ctx = () =>
     now: `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
     confirmation: null,
   });
-const w = (params: Record<string, unknown>) => write(s.store, ctx(), { sv: 1, ...params });
+const w = (params: Record<string, unknown>) =>
+  write(s.store, ctx(), { sv: 1, ...params }).then(asFirst);
 
 const table = (name: string) =>
   COMPILED.tables.find((t) => t.name === name && t.kind === "base") as never as Parameters<
