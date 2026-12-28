@@ -219,7 +219,15 @@ async function located(
   tx: ReadTx,
   params: Obj,
   named: NamedTable,
+  mode: undefined,
+  held: CompiledBaseTable,
+): Promise<Target>;
+async function located(
+  tx: ReadTx,
+  params: Obj,
+  named: NamedTable,
   mode?: "changes",
+  held?: CompiledBaseTable,
 ): Promise<Target | TableTarget> {
   if (named.table.kind === "derived") {
     if (mode === "changes") throw invalid("derived_table", "table");
@@ -245,7 +253,8 @@ async function located(
     throw invalid("missing", kind === "state" ? "entity" : "row");
   }
   const v = get(params, first);
-  const { versions } = physical(t);
+  const holding = held ?? t;
+  const { versions } = physical(holding);
   const known = async (id: string) =>
     (await tx.query(`SELECT 1 FROM ${versions} WHERE row_id = $1 LIMIT 1`, [id])).rows.length > 0;
   // Located by key, the target is still an entity (04-contract-types §9 `not_found`).
@@ -287,8 +296,11 @@ async function located(
     }
   }
   let ids: Set<string> | undefined;
-  for (const [, f] of named_) {
-    const k = keysOf(v).find((x) => fold(x) === fold(f.name)) as string;
+  for (const [fieldId, as] of named_) {
+    const k = keysOf(v).find((x) => fold(x) === fold(as.name)) as string;
+    // The cells are the holding table's, so its definition of the field reads them.
+    const f = holding.fields.find((x) => x.id === fieldId);
+    if (f === undefined) throw notFound();
     const r = normalizeValue(f, get(v, k), { op: 0, name: f.name, zone: named.slot.timezone });
     if (!r.ok) throw invalid("malformed", `entity_key/${k}`);
     // Compare each stored key value, decoded from all its columns (a zoned date-time has two: the
@@ -299,7 +311,7 @@ async function located(
     const cells = await tx.query<Record<string, string | null>>(
       `SELECT DISTINCT v.row_id, ${columns.map((c, i) => `${c} AS v${i}`).join(", ")}
          FROM ${versions} v WHERE v.field_id = $1
-           AND NOT ${cellWithheld("v", await withholdingIn(tx), t)}`,
+           AND NOT ${cellWithheld("v", await withholdingIn(tx), holding)}`,
       [f.id],
     );
     const want = canonicalize(r.value as JsonValue);
@@ -313,7 +325,7 @@ async function located(
     );
     ids = ids === undefined ? hit : new Set([...ids].filter((x) => hit.has(x)));
   }
-  const at = await chooseHolder(tx, t, [...(ids ?? [])].sort(cmpText) as EntityId[]);
+  const at = await chooseHolder(tx, holding, [...(ids ?? [])].sort(cmpText) as EntityId[]);
   if (at.shared !== undefined)
     throw new ReadError("invalid_argument", "several entities hold this key", {
       reason: "entity_key_shared",
@@ -699,6 +711,15 @@ function droppedOf(slot: VisibleSlot, then: CompiledSchema): CompiledTable[] {
   return out;
 }
 
+/** A dropped table as a version had it, and as the last version that had it did. */
+interface DroppedThen extends NamedTable {
+  /**
+   * The last definition: its physical table has every row the table ever had. A row first written
+   * after a switch rebuilt the table is not in the physical table of the version before.
+   */
+  readonly held: CompiledTable;
+}
+
 /** A dropped table as the version covering the point `as_of` names has it, by the name given. */
 async function droppedAt(
   tx: ReadTx,
@@ -707,7 +728,7 @@ async function droppedAt(
   slots: readonly VisibleSlot[],
   d: DroppedTable,
   bare: string,
-): Promise<NamedTable | undefined> {
+): Promise<DroppedThen | undefined> {
   const seq = await pointFor(tx, input, params, slots, d);
   if (seq === undefined) return undefined;
   const sv = await svAsOf(tx, d.slot.slot, seq, d.slot.sv);
@@ -715,8 +736,16 @@ async function droppedAt(
   const then = await compiledAt(tx, d.slot.slot, sv);
   const was = then === undefined ? undefined : droppedOf(d.slot, then).find((x) => x.id === d.id);
   if (was === undefined || fold(was.name) !== fold(bare)) return undefined;
-  return { slot: d.slot, table: was };
+  const last = sv === d.lastSv ? then : await compiledAt(tx, d.slot.slot, d.lastSv);
+  const held = last === undefined ? was : droppedOf(d.slot, last).find((x) => x.id === d.id);
+  return { slot: d.slot, table: was, held: held ?? was };
 }
+
+/** Looks for the target in a dropped table: as `located`, among all the rows it ever had. */
+const locatedIn = (tx: ReadTx, params: Obj, x: DroppedThen): Promise<Target> =>
+  x.table.kind === "base" && x.held.kind === "base"
+    ? located(tx, params, { slot: x.slot, table: x.table }, undefined, x.held)
+    : located(tx, params, { slot: x.slot, table: x.table });
 
 /**
  * The record point `as_of` names, read for dropped table `d`; undefined when it names none
@@ -767,30 +796,37 @@ export async function asOfTarget(tx: ReadTx, input: HistoryInput, params: Obj): 
   if (typeof name !== "string" || name === "") return located(tx, params, await now());
   const [s, bare] = splitTableName(name);
   const among = s === undefined ? slots : slots.filter((x) => fold(x.name) === fold(s));
-  const was: NamedTable[] = [];
-  for (const d of await droppedNamed(tx, among, bare)) {
-    const at = await droppedAt(tx, input, params, slots, d, bare);
-    if (at !== undefined) was.push(at);
-  }
-  const [first, second] = was;
-  if (first === undefined) return located(tx, params, await now());
+  const dropped = async () => {
+    const was: DroppedThen[] = [];
+    for (const d of await droppedNamed(tx, among, bare)) {
+      const at = await droppedAt(tx, input, params, slots, d, bare);
+      if (at !== undefined) was.push(at);
+    }
+    return was;
+  };
   if (has(params, "row") || has(params, "entity")) {
-    let refusal: ReadError | undefined;
-    for (const x of was) {
+    // An ID is in one table only: in the one there now first, so that a read of it does not take
+    // the slot's earlier definitions.
+    let refusal: ReadError;
+    try {
+      return await located(tx, params, await now());
+    } catch (e) {
+      if (!(e instanceof ReadError)) throw e;
+      refusal = e;
+    }
+    for (const x of await dropped()) {
       try {
-        return await located(tx, params, x);
+        return await locatedIn(tx, params, x);
       } catch (e) {
         if (!(e instanceof ReadError)) throw e;
-        refusal ??= e;
+        if (refusal.code === "unknown_table") refusal = e;
       }
     }
-    const other = await now().catch((e: unknown) => {
-      if (e instanceof ReadError && e.code === "unknown_table") return undefined;
-      throw e;
-    });
-    if (other === undefined) throw refusal;
-    return located(tx, params, other);
+    throw refusal;
   }
+  const was = await dropped();
+  const [first, second] = was;
+  if (first === undefined) return located(tx, params, await now());
   // Another slot's table of the name, there now, is as good a reading of a bare name.
   const elsewhere = slots.flatMap((slot) =>
     s === undefined && slot !== first.slot
@@ -803,7 +839,7 @@ export async function asOfTarget(tx: ReadTx, input: HistoryInput, params: Obj): 
         ...new Set([...was, ...elsewhere].map((h) => `${h.slot.name}.${h.table.name}`)),
       ].sort(),
     });
-  return located(tx, params, first);
+  return locatedIn(tx, params, first);
 }
 
 /**

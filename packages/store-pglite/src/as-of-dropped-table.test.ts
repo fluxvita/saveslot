@@ -254,6 +254,103 @@ describe.each(KINDS)("as_of on a dropped table, %s", (kind) => {
   );
 });
 
+describe("a table rebuilt before it was dropped", () => {
+  /** The table with `memo` added: a change that makes it a new physical table. */
+  const rebuilt = async (first: Op, table: string, fields: readonly Op[]) =>
+    draft([{ ...first, id: table, fields }]);
+  const fieldIds = async () =>
+    JSON.parse(
+      (
+        await rows<{ body: string }>(
+          "SELECT structure::text AS body FROM catalog WHERE structure::jsonb ->> 'name' = 'notes'",
+        )
+      )[0]?.body as string,
+    ).fields as { id: string; name: string }[];
+  /** Each read before the drop and after it: the same answer, but for the read's own ID. */
+  const alike = async (reads: readonly (readonly [unknown, Op])[], drop: () => Promise<void>) => {
+    const all = async () => {
+      const out: Any[] = [];
+      for (const [at, on] of reads) {
+        const { read: _, ...r } = await asOf(at, on);
+        out.push(r);
+      }
+      return out;
+    };
+    const before = await all();
+    await drop();
+    expect(await all()).toEqual(before);
+    return before;
+  };
+
+  it.each(KINDS)(
+    "%s: rows written before and after the rebuild, at a moment before it and after: as before the drop",
+    async (kind) => {
+      await draft([notes(kind), RUNS]);
+      const old = targetOf(await w("one", [added(kind, "one")]));
+      const early = await seq();
+      const [id] = await tableId("notes");
+      const ids = await fieldIds();
+      await rebuilt(notes(kind), id as string, [
+        ...notes(kind).fields.map((f) => ({ ...f, id: ids.find((x) => x.name === f.name)?.id })),
+        text("memo"),
+      ]);
+      const young = targetOf(await w("two", [added(kind, "two")]));
+      const late = await seq();
+      const r = await alike(
+        [
+          [early, old],
+          [early, young],
+          [late, old],
+          [late, young],
+        ],
+        () => draft([], ["notes"]),
+      );
+      expect(r.map(bodies)).toEqual([["one"], [], ["one"], ["two"]]);
+      expect(r.map((x) => x.sv)).toEqual([1, 1, 2, 2]);
+    },
+    T,
+  );
+
+  it(
+    "located by key, the key's field renamed at the rebuild: by the name it had at the moment",
+    async () => {
+      const fields = [text("body", { required: true }), text("topic", { required: true })];
+      const table = { ...notes("state"), fields, entity_key: ["topic"] };
+      const put = (key: Op, body: string): Op => ({
+        table: "notes",
+        intent: "update",
+        entity_key: key,
+        set: { body },
+        valid_from: "2026-01-04",
+      });
+      await draft([table, RUNS]);
+      await w("one", [put({ topic: "jam" }, "one")]);
+      const early = await seq();
+      const [id] = await tableId("notes");
+      const ids = await fieldIds();
+      const known = (name: string) => ids.find((x) => x.name === name)?.id;
+      await rebuilt({ ...table, entity_key: ["subject"] }, id as string, [
+        { ...fields[0], id: known("body") },
+        { ...fields[1], id: known("topic"), name: "subject" },
+        text("memo"),
+      ]);
+      await w("two", [put({ subject: "tea" }, "two")]);
+      const late = await seq();
+      await draft([], ["notes"]);
+      const key = (k: Op) => ({ table: "notes", entity_key: k });
+      const one = await asOf(early, key({ topic: "jam" }));
+      expect([one.sv, bodies(one)]).toEqual([1, ["one"]]);
+      // Not there yet at that moment, and known all the same.
+      const two = await asOf(early, key({ topic: "tea" }));
+      expect([two.sv, two.rows]).toEqual([1, []]);
+      expect(bodies(await asOf(late, key({ subject: "tea" })))).toEqual(["two"]);
+      await refused(asOf(late, key({ topic: "tea" })), "invalid_argument");
+      await refused(asOf(early, key({ topic: "salt" })), "not_found");
+    },
+    T,
+  );
+});
+
 describe("as_of and the name", () => {
   /** `notes` with a row, dropped, and another table of the name with a row. */
   async function reused() {
