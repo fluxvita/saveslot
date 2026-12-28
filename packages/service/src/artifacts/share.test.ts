@@ -231,11 +231,12 @@ const update = async (id: string, spec: unknown) => {
   await artifactUpdate(call({ artifact: id, base_rev: `${rev}.0`, spec }));
 };
 const newId = (p: "sh" | "vw") => `${p}_${String(++n).padStart(16, "0")}`;
+const indexed = async () => true;
 /** Shares `artifact` as it is with a new viewer. */
 const share = async (artifact: string) => {
   const { hash } = await shareableNow(call(), artifact);
   const s = { share: newId("sh"), viewer: newId("vw") };
-  await writeShare(call(), { artifact, ...s, hash });
+  await writeShare(call(), { artifact, ...s, hash, indexed });
   return s;
 };
 const see = (
@@ -735,6 +736,55 @@ describe("what cannot be shared", () => {
   );
 
   it(
+    "a table only counted, none of its fields named: covered, or refused when it is a linked one",
+    async () => {
+      const steps = {
+        name: "steps",
+        kind: "linked",
+        description: "steps, from the watch",
+        link: { provider: "channels", target: "watch/steps" },
+      };
+      await change((ts) => [...ts, steps]);
+      const counting = (from: string) =>
+        create({
+          spec_version: 1,
+          title: "How many",
+          queries: { q: { sql: `SELECT count(*) AS n FROM ${from}` } },
+          blocks: [{ id: "l", type: "list", query: "q", column: "n" }],
+        });
+      expect(await refusal(shareableNow(call(), await counting("steps")))).toMatchObject({
+        reason: "share_linked_table",
+        tables: [{ name: "steps" }],
+      });
+      // A derived rule that only counts, by which a table could be read and not told, is refused.
+      for (const from of ["spend", "steps"])
+        await expect(
+          change((ts) => [
+            ...ts,
+            steps,
+            {
+              name: "how_many",
+              kind: "derived",
+              description: "how many rows",
+              rule: { sql: `SELECT count(*) AS n FROM ${from}`, time_dependency: "now" },
+              fields: [{ name: "n", description: "how many" }],
+            },
+          ]),
+        ).rejects.toMatchObject({ code: "not_in_this_version" });
+      const id = await counting("spend");
+      expect(Object.keys((await shareableNow(call(), id)).content.tables)).toEqual([ids["t1"]]);
+      const s = await share(id);
+      expect((await see(s)).queries.q.rows).toEqual([["1"]]);
+      await change((ts) => {
+        ts[0]?.fields.push(field(undefined, "tip") as never);
+        return [...ts, steps];
+      });
+      expect(await see(s)).toEqual({ share: s.share, available: false });
+    },
+    T,
+  );
+
+  it(
     "a query that does not bind any more: not newly shared; a share made is paused, with no way to resume",
     async () => {
       const id = await create();
@@ -775,7 +825,7 @@ describe("written once, ended for good", () => {
     async () => {
       const id = await create();
       const { hash } = await shareableNow(call(), id);
-      const o = { artifact: id, share: newId("sh"), viewer: newId("vw"), hash };
+      const o = { artifact: id, share: newId("sh"), viewer: newId("vw"), hash, indexed };
       expect(await refusal(writeShare(call(), { ...o, hash: "1.other" }))).toMatchObject({
         code: "confirmation_mismatch",
         reason: "changed",
@@ -793,7 +843,7 @@ describe("written once, ended for good", () => {
     async () => {
       const [id, other] = [await create(), await create()];
       const { hash } = await shareableNow(call(), id);
-      const o = { artifact: id, share: newId("sh"), viewer: newId("vw"), hash };
+      const o = { artifact: id, share: newId("sh"), viewer: newId("vw"), hash, indexed };
       const first = await writeShare(call(), o);
       await update(id, {
         ...SPEC,
@@ -820,7 +870,7 @@ describe("written once, ended for good", () => {
       const id = await create();
       const s = await share(id);
       const { hash } = await shareableNow(call(), id);
-      const next = { artifact: id, share: newId("sh"), viewer: s.viewer, hash };
+      const next = { artifact: id, share: newId("sh"), viewer: s.viewer, hash, indexed };
       expect(await refusal(writeShare(call(), next))).toMatchObject({
         code: "invalid_argument",
         reason: "already_has_access",
@@ -832,6 +882,34 @@ describe("written once, ended for good", () => {
       await writeShare(call(), next);
       expect((await ownShares(call(), id)).map((x) => x.share.id)).toEqual([next.share]);
       expect(await shareNow(call(), s.share)).toMatchObject({ state: "withdrawn" });
+    },
+    T,
+  );
+
+  it(
+    "a share for the same viewer whose index row is gone, as after an older control database: ended, and the new one written; the viewer's other Artifact is left",
+    async () => {
+      const [id, other] = [await create(), await create()];
+      const viewer = newId("vw");
+      const write = async (artifact: string, index: (share: string) => Promise<boolean>) => {
+        const { hash } = await shareableNow(call(), artifact);
+        const share = newId("sh");
+        await writeShare(call(), { artifact, share, viewer, hash, indexed: index });
+        return { share, viewer };
+      };
+      const kept = await write(other, indexed);
+      const old = await write(id, indexed);
+      const asked: string[] = [];
+      const next = await write(id, async (x) => {
+        // Asked once the share is seen, and before anything is changed.
+        expect(await shareNow(call(), x)).toMatchObject({ state: "active" });
+        asked.push(x);
+        return false;
+      });
+      expect(asked).toEqual([old.share]);
+      expect(await shareNow(call(), old.share)).toMatchObject({ state: "withdrawn" });
+      expect(await refusal(see(old))).toMatchObject({ reason: "share" });
+      for (const x of [next, kept]) expect((await see(x)).queries.total.status).toBe("ok");
     },
     T,
   );
@@ -851,11 +929,13 @@ describe("written once, ended for good", () => {
         share: { content: null, withdrawnAt: NOW },
       });
       const { hash } = await shareableNow(call(), id);
-      expect(await refusal(writeShare(call(), { artifact: id, ...s, hash }))).toMatchObject({
+      expect(
+        await refusal(writeShare(call(), { artifact: id, ...s, hash, indexed })),
+      ).toMatchObject({
         reason: "share_withdrawn",
       });
       const next = { share: newId("sh"), viewer: s.viewer };
-      await writeShare(call(), { artifact: id, ...next, hash });
+      await writeShare(call(), { artifact: id, ...next, hash, indexed });
       expect((await see(next)).share).toBe(next.share);
       // Kept 30 days, then gone.
       const clean = (now: string) =>

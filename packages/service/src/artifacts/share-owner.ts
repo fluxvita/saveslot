@@ -132,7 +132,11 @@ async function confirmed(
   c: ArtifactCall,
   artifact: string,
   accepts: (s: Shared) => boolean,
-  target: { readonly share: string; readonly viewer?: string },
+  target: {
+    readonly share: string;
+    readonly viewer?: string;
+    readonly indexed?: (share: string) => Promise<boolean>;
+  },
 ): Promise<StoredShare> {
   const s = settingOf(c.tenant);
   const restores = await restoresOf(c);
@@ -143,10 +147,13 @@ async function confirmed(
     );
     if (was !== undefined) return writtenAlready(was, { artifact, viewer }, restores);
   }
+  /** Shares of the viewer seen in force and found to have no index row: they give no access. */
+  const orphans = new Set<string>();
   for (;;) {
     const found = await seen(c, s, artifact);
     const shared = await shareable(c, found);
     if (!accepts(shared)) throw changed();
+    let other: string | undefined;
     const done = await c.tenant.store.write(async (tx) => {
       const slot = await liveSlot(tx, found.artifact.slot);
       return withAppStorage(tx, s.role, async (a) => {
@@ -167,12 +174,15 @@ async function confirmed(
           await reconfirmShare(a, was.id, what);
         } else {
           if (was !== undefined) return writtenAlready(was, { artifact, viewer }, restores);
-          // At most one for each viewer. One made void by a restore gives no access: it ends here.
-          for (const x of await sharesOf(a, artifact)) {
-            if (x.viewer !== viewer) continue;
-            if (x.restores === restores)
-              throw refused("already_has_access", "this account has a share of it already");
-            await endShare(a, x.id, c.ctx.now);
+          // At most one for each viewer. One made void by a restore, or without its index row,
+          // gives no access: it ends here.
+          const before = (await sharesOf(a, artifact)).find((x) => x.viewer === viewer);
+          if (before !== undefined) {
+            if (before.restores === restores && !orphans.has(before.id)) {
+              other = before.id;
+              return undefined;
+            }
+            await endShare(a, before.id, c.ctx.now);
           }
           await insertShare(a, { id: target.share, artifact, viewer, restores, ...what });
         }
@@ -180,10 +190,21 @@ async function confirmed(
       });
     });
     if (done !== undefined) return done;
+    // Its index row is read once the share was seen, outside the tenant's transaction: the row is
+    // always written first, so none found now is none.
+    if (other !== undefined) {
+      if (target.indexed === undefined || (await target.indexed(other)))
+        throw refused("already_has_access", "this account has a share of it already");
+      orphans.add(other);
+    }
   }
 }
 
-/** Writes the share `id` for `viewer`, when what is shared still has the hash confirmed. */
+/**
+ * Writes the share `share` for `viewer`, when what is shared still has the hash confirmed.
+ * `indexed`: whether a share has its index row in the control database, asked of another share the
+ * viewer has of the Artifact.
+ */
 export const writeShare = (
   c: ArtifactCall,
   o: {
@@ -191,9 +212,14 @@ export const writeShare = (
     readonly share: string;
     readonly viewer: string;
     readonly hash: string;
+    readonly indexed: (share: string) => Promise<boolean>;
   },
 ): Promise<StoredShare> =>
-  confirmed(c, o.artifact, (s) => s.hash === o.hash, { share: o.share, viewer: o.viewer });
+  confirmed(c, o.artifact, (s) => s.hash === o.hash, {
+    share: o.share,
+    viewer: o.viewer,
+    indexed: o.indexed,
+  });
 
 /** What the owner gives back to resume the share as it was shown: of this share and this hash. */
 const acceptanceOf = (share: string, hash: string): string =>

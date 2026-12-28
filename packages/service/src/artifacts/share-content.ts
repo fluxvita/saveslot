@@ -128,6 +128,9 @@ export async function sharedNow(
     if (t.kind === "linked")
       linked.set(`${id} ${via ?? ""}`, { name: t.name, ...(via !== undefined ? { via } : {}) });
     if (t.kind !== "derived") return true;
+    // Its upstream is told by the fields it reads. A rule reading none (`count(*)` alone) does not
+    // compile; were one there, what it reads could not be told.
+    if (t.rule.depends_on.length === 0) return false;
     return t.rule.depends_on.every((d) => take(d.table, via ?? t.name, seen));
   };
   for (const [name, q] of Object.entries(spec.queries)) {
