@@ -1218,8 +1218,8 @@ Sending and confirming, when a front end in the browser starts them, are verifie
 |---|---|
 | There is no such invitation | `not_found` (`invitation`) |
 | Withdrawn | `invitation_withdrawn` |
-| It has a result ID, valid in the tenant | Nothing else is checked, the time is recorded and the result is returned: sending the request again after a lost answer gets the same |
-| It has a result ID that has ended; or it is recorded as written and the tenant does not have it (the tenant was restored to before it) | `invitation_used` |
+| It has a result ID, valid in the tenant, and the kind's row in the control database is still there | Nothing else is checked, the time is recorded and the result is returned: sending the request again after a lost answer gets the same |
+| It has a result ID that has ended, or the kind's row in the control database is gone (this access is being taken away); or it is recorded as written and the tenant does not have it (the tenant was restored to before it) | `invitation_used` |
 | Past its time, whether or not anybody accepted it or it stopped half way | `invitation_expired` |
 | Nobody accepted it | `invitation_not_accepted` |
 | The person's account is gone or disabled, or their tenant is being deleted | `invitee_unavailable` |

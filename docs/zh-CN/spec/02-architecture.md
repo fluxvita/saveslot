@@ -1219,8 +1219,8 @@ interface AnchorStore {
 |---|---|
 | 没有这份邀请 | `not_found`（`invitation`） |
 | 已撤回 | `invitation_withdrawn` |
-| 记着结果 ID，它在租户里有效 | 不再核别的，补记时刻，返回它：应答丢了重发，得到的相同 |
-| 记着结果 ID，它已经结束；或记着写进租户了，而租户里没有它（租户恢复到了那之前） | `invitation_used` |
+| 记着结果 ID，它在租户里有效，种类在控制面的那一行也还在 | 不再核别的，补记时刻，返回它：应答丢了重发，得到的相同 |
+| 记着结果 ID，它已经结束，或种类在控制面的那一行已经不在（这份访问正在撤掉）；或记着写进租户了，而租户里没有它（租户恢复到了那之前） | `invitation_used` |
 | 过了期限，不论有没有人接受、是不是停在半途 | `invitation_expired` |
 | 没人接受 | `invitation_not_accepted` |
 | 对方的账户不在、停用，或 TA 的租户在删除中 | `invitee_unavailable` |
