@@ -67,17 +67,18 @@ describe("the step from format 8 to 9", () => {
         "actor",
         "read_at",
       ]);
-      await made.write((tx) => toFormat8InTx(tx));
-      const tables = () =>
-        made.read(async (tx) =>
-          (
-            await tx.query<{ t: string }>(
-              `SELECT tablename AS t FROM pg_tables
-               WHERE tablename IN ('affected_marks', 'possibly_affected') ORDER BY tablename`,
-            )
-          ).rows.map((x) => x.t),
-        );
-      expect(await tables()).toEqual(["possibly_affected"]);
+      // Listed in the transaction that steps back: the PostgreSQL backend refuses a later
+      // transaction on a store whose format is no longer the one it opened.
+      const tables = await made.write(async (tx) => {
+        await toFormat8InTx(tx);
+        return (
+          await tx.query<{ t: string }>(
+            `SELECT tablename AS t FROM pg_tables
+             WHERE tablename IN ('affected_marks', 'possibly_affected') ORDER BY tablename`,
+          )
+        ).rows.map((x) => x.t);
+      });
+      expect(tables).toEqual(["possibly_affected"]);
       await made.close();
       const up = await testBackend().open(ref(dir));
       try {
