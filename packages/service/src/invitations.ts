@@ -43,6 +43,23 @@ export interface Invitation {
   readonly given: Readonly<Record<string, string>>;
 }
 
+/** Refuses one more of `kind` when {@link OPEN_INVITATIONS} are open. */
+async function roomForOne(tx: ReadTx, tenant: TenantId, kind: InvitationKind): Promise<void> {
+  const open = await tx.query<{ wait: unknown }>(
+    `SELECT ceil(extract(epoch FROM expires_at::timestamptz - now())) AS wait FROM invitations
+       WHERE tenant = $1 AND kind = $2 AND status <> 'withdrawn' AND written_at IS NULL
+         AND expires_at > ${CLOCK}
+       ORDER BY expires_at`,
+    [tenant, kind],
+  );
+  if (open.rows.length >= OPEN_INVITATIONS) {
+    throw new ContractError("rate_limited", "too many invitations of this kind are open", {
+      reason: "quota",
+      retry_after: Math.max(1, Number(open.rows[0]?.wait)),
+    });
+  }
+}
+
 /** How a result stands in the tenant now. */
 export type ResultState = "valid" | "ended" | "absent";
 
@@ -258,19 +275,7 @@ export class Invitations {
           reason: "account_disabled",
         });
       }
-      const open = await tx.query<{ wait: unknown }>(
-        `SELECT ceil(extract(epoch FROM expires_at::timestamptz - now())) AS wait FROM invitations
-           WHERE tenant = $1 AND kind = $2 AND status <> 'withdrawn' AND written_at IS NULL
-             AND expires_at > ${CLOCK}
-           ORDER BY expires_at`,
-        [o.tenant, o.kind],
-      );
-      if (open.rows.length >= OPEN_INVITATIONS) {
-        throw new ContractError("rate_limited", "too many invitations of this kind are open", {
-          reason: "quota",
-          retry_after: Math.max(1, Number(open.rows[0]?.wait)),
-        });
-      }
+      await roomForOne(tx, o.tenant, o.kind);
       const r = await tx.query<InvitationRow>(
         `INSERT INTO invitations (id, tenant, kind, token_hash, sent_by, status, created_at, expires_at,
              ${columns.join(", ")})
@@ -290,6 +295,11 @@ export class Invitations {
       );
       return { invitation: invitationOf(r.rows[0] as InvitationRow), token };
     });
+  }
+
+  /** Refused as `send` would be now, when as many as may be are open; `send` judges it again. */
+  checkRoom(tenant: TenantId, kind: InvitationKind): Promise<void> {
+    return this.#db.read((tx) => roomForOne(tx, tenant, kind));
   }
 
   /** What the page shows the person logged in for the link's token. Changes nothing. */

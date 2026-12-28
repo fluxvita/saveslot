@@ -126,7 +126,7 @@ export class SharingOperations {
     const id = text(p, "id");
     const r =
       o.operation === "artifact.share_invite"
-        ? await this.#sharing.gives(o.tenant, id)
+        ? await this.#sharing.invitable(o.tenant, id)
         : await this.#sharing.confirmable(o.tenant, id, named(p), text(p, "acceptance"));
     return r as unknown as PendingParams;
   }

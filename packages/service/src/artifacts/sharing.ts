@@ -31,7 +31,7 @@ import { readShare } from "./share-storage.ts";
 export interface ArtifactSharingDeps {
   readonly db: ControlDb;
   readonly pool: Pick<TenantPool, "use">;
-  readonly invitations: Pick<Invitations, "send">;
+  readonly invitations: Pick<Invitations, "send" | "checkRoom">;
   readonly access: Pick<InvitationAccess, "list" | "check" | "confirm" | "withdraw" | "takeAway">;
   /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
   readonly role: string;
@@ -109,12 +109,17 @@ export class ArtifactSharing {
     });
   }
 
-  /** What sharing the Artifact gives now, for the person who confirms it: refused as `invite` is. */
-  async gives(tenant: TenantId, artifact: string): Promise<RecordedShare> {
-    return (await this.#offered(tenant, artifact)).gives;
+  /** What an invitation is recorded as, once `invite` would not refuse it as it stands. */
+  async invitable(tenant: TenantId, artifact: string): Promise<RecordedShare> {
+    const { gives } = await this.#offered(tenant, artifact);
+    await this.#d.invitations.checkRoom(tenant, "artifact");
+    return gives;
   }
 
-  /** The same with what it was worked out from, which an `acceptance` is then judged by. */
+  /**
+   * What sharing the Artifact gives now, for the person who confirms it, refused when it cannot be
+   * shared; with what it was worked out from, which an `acceptance` is then judged by.
+   */
   #offered(
     tenant: TenantId,
     artifact: string,

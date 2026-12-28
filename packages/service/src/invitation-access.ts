@@ -123,8 +123,8 @@ export class InvitationAccess {
 
   /**
    * Refuses what `confirm` would refuse now, for one asked for in a browser and confirmed elsewhere
-   * later (13-web-viewer/08-reverification «3.1 Initiating»). Nothing is locked or written:
-   * `confirm` judges it all again.
+   * later (13-web-viewer/08-reverification «3.1 Initiating»), and one confirmed already. Nothing is
+   * locked or written: `confirm` judges it all again.
    */
   async check(o: {
     readonly tenant: TenantId;
@@ -135,19 +135,30 @@ export class InvitationAccess {
   }): Promise<void> {
     const i = await this.#read(o.tenant, o.id);
     if (i === undefined) throw notFound();
-    if (i.state === "withdrawn") throw withdrawn();
-    if (i.state === "used") throw invalid("invitation_used", "the invitation was used");
-    if (i.state === "expired") throw invalid("invitation_expired", "the invitation has expired");
+    const kind = this.#kind(i.kind);
     const user = i.acceptedBy;
-    if (user === undefined) throw invalid("invitation_not_accepted", "nobody accepted it");
-    if (!(await this.#d.db.read((tx) => accountActive(tx, user, ""))))
-      throw invalid("invitee_unavailable", "the account that accepted it cannot be used");
-    const covers =
-      o.covers ?? (await this.#d.pool.use(o.tenant, (t) => this.#kind(i.kind).tenant.covers(t, i)));
-    if (acceptanceOf(i, user, covers) !== o.acceptance)
-      throw new ContractError("confirmation_mismatch", "what is confirmed has changed", {
-        reason: "changed",
-      });
+    const { active, tenants } = await this.#d.db.read(async (tx) => ({
+      active: user !== undefined && (await accountActive(tx, user, "")),
+      tenants: await tenantsOf(tx, i.tenant, user, ""),
+    }));
+    const done = await this.#d.pool.use(o.tenant, async (t) =>
+      this.#judge(
+        {
+          // Each on its own: the tenant is never read with this transaction open.
+          control: (fn) => this.#d.db.read(fn),
+          ask: this.#asking(t),
+        },
+        kind,
+        i,
+        {
+          active,
+          tenants,
+          covers: o.covers ?? (user === undefined ? undefined : await kind.tenant.covers(t, i)),
+          acceptance: o.acceptance,
+        },
+      ),
+    );
+    if (done !== undefined) throw used();
   }
 
   /** Confirms who accepted: from here they have the access. Sent again, the same answer. */
@@ -224,17 +235,7 @@ export class InvitationAccess {
     const user = seen.acceptedBy;
     // §12 «Lock order»: the account, the directory rows by ID, the invitation, (tenant, user).
     const active = user !== undefined && (await accountActive(tx, user));
-    const rows = await tx.query<{
-      id: string;
-      owner: string;
-      state: string;
-      cell: string;
-      database: string;
-    }>(
-      `SELECT id, owner, state, cell, database FROM tenants WHERE id = $1 OR owner = $2
-         ORDER BY id FOR SHARE`,
-      [seen.tenant, user ?? null],
-    );
+    const tenants = await tenantsOf(tx, seen.tenant, user, "FOR SHARE");
     const locked = await tx.query(
       "SELECT 1 FROM invitations WHERE tenant = $1 AND id = $2 FOR UPDATE",
       [seen.tenant, seen.id],
@@ -248,12 +249,7 @@ export class InvitationAccess {
     const row = r.rows[0];
     if (locked.rows.length === 0 || row === undefined) throw notFound();
     const i = invitationOf(row);
-    const here = rows.rows.find((x) => x.id === seen.tenant);
-    if (here === undefined || frozen(here.state)) {
-      throw new ContractError("unauthenticated", "the tenant is being deleted", {
-        reason: "account_disabled",
-      });
-    }
+    const here = ownTenant(tenants, seen.tenant);
     const { ref } = entry;
     if (
       i.acceptedBy !== user ||
@@ -264,48 +260,18 @@ export class InvitationAccess {
       throw new StartOver();
     }
 
-    const ask = this.#asking(t);
-    if (i.state === "withdrawn") throw withdrawn();
-    if (i.resultId !== undefined) {
-      const resultId = i.resultId;
-      const has = await kind.control.has(tx, i);
-      const state = await ask((read) => kind.tenant.state(read, i, resultId));
-      if (has && state === "valid" && user !== undefined) {
-        await markWritten(tx, i.id, resultId);
-        return { invitation: confirmedOf(i, resultId), user, resultId, written: true };
-      }
-      if (!has || state === "ended" || i.state === "used") {
-        throw invalid("invitation_used", "the invitation was used");
-      }
+    const written = await this.#judge({ control: (fn) => fn(tx), ask: this.#asking(t) }, kind, i, {
+      active,
+      tenants,
+      covers,
+      acceptance,
+    });
+    if (written !== undefined) {
+      const { resultId } = written;
+      await markWritten(tx, i.id, resultId);
+      return { invitation: confirmedOf(i, resultId), user: written.user, resultId, written: true };
     }
-    if (i.state === "expired") throw invalid("invitation_expired", "the invitation has expired");
-    if (user === undefined) throw invalid("invitation_not_accepted", "nobody accepted it");
-    if (!active || rows.rows.some((x) => x.owner === user && frozen(x.state))) {
-      throw invalid("invitee_unavailable", "the account that accepted it cannot be used");
-    }
-    if (acceptanceOf(i, user, covers) !== acceptance) {
-      throw new ContractError("confirmation_mismatch", "what is confirmed has changed", {
-        reason: "changed",
-      });
-    }
-    if (here.owner === user) throw invalid("invitee_is_owner", "the tenant is their own");
-    const other = await kind.control.other(tx, i, user);
-    if (other !== undefined) {
-      if ((await ask((read) => kind.tenant.state(read, i, other))) === "valid") {
-        throw invalid("already_has_access", "they have this access already");
-      }
-      const unfinished = await tx.query<{ id: string }>(
-        `SELECT id FROM invitations WHERE tenant = $1 AND kind = $2 AND result_id = $3
-           AND status = 'used' AND written_at IS NULL`,
-        [i.tenant, i.kind, other],
-      );
-      if (unfinished.rows[0] !== undefined) {
-        throw invalid("invitation_unfinished", "another invitation to them stopped half way", {
-          invitation: unfinished.rows[0].id,
-        });
-      }
-    }
-    await ask((read) => kind.tenant.check(read, i, user));
+    if (user === undefined) throw notAccepted();
 
     // One stopped half way keeps its ID. Its row is written again: what the kind records in it of
     // the tenant (how often it was restored) may have changed since.
@@ -318,7 +284,72 @@ export class InvitationAccess {
     return { invitation: confirmedOf(i, resultId), user, resultId, written: false };
   }
 
-  /** Reads of the tenant in step 1, given up together once their time is over. */
+  /**
+   * Whether `i` can be confirmed, refused in the specification's order; what it gave when that is in
+   * force already. The one judgement of `check` and of step 1, which reads under its locks.
+   */
+  async #judge(
+    read: {
+      /** Reads the control database. */
+      readonly control: <T>(fn: (tx: ReadTx) => Promise<T>) => Promise<T>;
+      /** Reads the tenant. */
+      readonly ask: <T>(fn: (tx: ReadTx) => Promise<T>) => Promise<T>;
+    },
+    kind: AccessKind,
+    i: Invitation,
+    o: {
+      /** The account that accepted can be used. */
+      readonly active: boolean;
+      readonly tenants: readonly TenantRow[];
+      readonly covers: unknown;
+      readonly acceptance: string;
+    },
+  ): Promise<{ readonly user: UserId; readonly resultId: string } | undefined> {
+    const { control, ask } = read;
+    const user = i.acceptedBy;
+    const here = ownTenant(o.tenants, i.tenant);
+    if (i.state === "withdrawn") throw withdrawn();
+    if (i.resultId !== undefined) {
+      const resultId = i.resultId;
+      const has = await control((tx) => kind.control.has(tx, i));
+      const state = await ask((tx) => kind.tenant.state(tx, i, resultId));
+      if (has && state === "valid" && user !== undefined) return { user, resultId };
+      if (!has || state === "ended" || i.state === "used") throw used();
+    }
+    if (i.state === "expired") throw invalid("invitation_expired", "the invitation has expired");
+    if (user === undefined) throw notAccepted();
+    if (!o.active || o.tenants.some((x) => x.owner === user && frozen(x.state))) {
+      throw invalid("invitee_unavailable", "the account that accepted it cannot be used");
+    }
+    if (acceptanceOf(i, user, o.covers) !== o.acceptance) {
+      throw new ContractError("confirmation_mismatch", "what is confirmed has changed", {
+        reason: "changed",
+      });
+    }
+    if (here.owner === user) throw invalid("invitee_is_owner", "the tenant is their own");
+    const other = await control((tx) => kind.control.other(tx, i, user));
+    if (other !== undefined) {
+      if ((await ask((tx) => kind.tenant.state(tx, i, other))) === "valid") {
+        throw invalid("already_has_access", "they have this access already");
+      }
+      const unfinished = await control((tx) =>
+        tx.query<{ id: string }>(
+          `SELECT id FROM invitations WHERE tenant = $1 AND kind = $2 AND result_id = $3
+             AND status = 'used' AND written_at IS NULL`,
+          [i.tenant, i.kind, other],
+        ),
+      );
+      if (unfinished.rows[0] !== undefined) {
+        throw invalid("invitation_unfinished", "another invitation to them stopped half way", {
+          invitation: unfinished.rows[0].id,
+        });
+      }
+    }
+    await ask((tx) => kind.tenant.check(tx, i, user));
+    return undefined;
+  }
+
+  /** Reads of the tenant for a judgement, given up together once their time is over. */
   #asking(t: OpenTenant): <T>(fn: (tx: ReadTx) => Promise<T>) => Promise<T> {
     const until = performance.now() + (this.#d.tenantReadWaitMs ?? TENANT_READ_WAIT_MS);
     return async (fn) => {
@@ -628,9 +659,43 @@ function confirmedOf(i: Invitation, resultId: string): Invitation {
   const { accountName: _, ...rest } = i;
   return { ...rest, resultId, state: "used" };
 }
+interface TenantRow {
+  readonly id: string;
+  readonly owner: string;
+  readonly state: string;
+  readonly cell: string;
+  readonly database: string;
+}
+/** The directory's rows of `tenant` and of the tenant `user` owns, by ID. */
+async function tenantsOf(
+  tx: ReadTx,
+  tenant: TenantId,
+  user: UserId | undefined,
+  lock: "FOR SHARE" | "",
+): Promise<readonly TenantRow[]> {
+  const r = await tx.query<TenantRow>(
+    `SELECT id, owner, state, cell, database FROM tenants WHERE id = $1 OR owner = $2
+       ORDER BY id ${lock}`,
+    [tenant, user ?? null],
+  );
+  return r.rows;
+}
+/** The tenant's own row; refused when it is being deleted. */
+function ownTenant(rows: readonly TenantRow[], tenant: TenantId): TenantRow {
+  const here = rows.find((x) => x.id === tenant);
+  if (here === undefined || frozen(here.state)) {
+    throw new ContractError("unauthenticated", "the tenant is being deleted", {
+      reason: "account_disabled",
+    });
+  }
+  return here;
+}
+
 const frozen = (state: string) => state === "deleting" || state === "purging";
 const notFound = () =>
   new ContractError("not_found", "no such invitation", { reason: "invitation" });
+const used = () => invalid("invitation_used", "the invitation was used");
+const notAccepted = () => invalid("invitation_not_accepted", "nobody accepted it");
 const withdrawn = () => invalid("invitation_withdrawn", "the invitation was withdrawn");
 /** The tenant could not be opened now, as the pool and its storage say it. */
 const cannotOpen = (e: unknown) =>
