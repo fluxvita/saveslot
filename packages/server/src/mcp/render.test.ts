@@ -3290,7 +3290,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(outside(text)).toContain(`${PI("K")} deletion · slot ledger · `);
     expect(text).toContain(" · open · opened 3 h ago (2026-11-11T09:12:30Z) by ");
     expect(text).toContain(
-      "  Deletes 2 sources and 3 rows, recomputing 1 derived value · it can be cancelled until 2026-11-12T09:12:30Z, unless a row it changes is written to",
+      "  Deletes 2 sources and 3 rows, recomputing 1 derived value · it can be cancelled until 2026-11-12T09:12:30Z, unless a row it changes is written to or named as a premise",
     );
     expect(text).toContain("  Where it stands:");
     expect(text).toContain(
@@ -3552,7 +3552,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     };
     const text = renderStrict("deletion_apply", receipt);
     expect(text).toContain(
-      `Deletion confirmed · ${PI("K")} (version iv_${"K".repeat(16)}.42.0) · #42 · it can be cancelled until 2026-11-12T09:12:30Z, unless a row it changes is written to: pending_resolve ${PI("K")} cancel`,
+      `Deletion confirmed · ${PI("K")} (version iv_${"K".repeat(16)}.42.0) · #42 · it can be cancelled until 2026-11-12T09:12:30Z, unless a row it changes is written to or named as a premise: pending_resolve ${PI("K")} cancel`,
     );
     expect(text).toContain("If the user may change their mind, cancel first, then write");
     expect(text).toContain("Deleted 1 source; 1 row affected; 0 derived values recomputed");

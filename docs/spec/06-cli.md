@@ -819,12 +819,12 @@ These writes were not in effect and will take effect:
   (none)
 Will not be deleted: the enum values and descriptions in the schema; the metadata kept after deletion (that a row once existed, and by whom it was written how many times)
 Local service: if saveslot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by saveslot
-If confirmed now, it can be cancelled until 11-11 21:05, unless a row it changes is written to. If you may change your mind, cancel first, then write
+If confirmed now, it can be cancelled until 11-11 21:05, unless a row it changes is written to or named as a premise. If you may change your mind, cancel first, then write
 To run this deletion: saveslot deletion apply dc_…
 $ saveslot deletion apply dc_…
 (fetches the preview again and shows it once more)
 To confirm the deletion, type delete: delete
-Deleted. It can be cancelled until 11-11 21:05, unless a row it changes is written to: saveslot deletion cancel pi_4K…
+Deleted. It can be cancelled until 11-11 21:05, unless a row it changes is written to or named as a premise: saveslot deletion cancel pi_4K…
 If you may change your mind, cancel first, then write
 ```
 

@@ -819,12 +819,12 @@ runs r_01JC… 整行删除：date 只来自这句话
   （无）
 不会删除：schema 中的枚举值与说明；删除后保留的元数据（某时有过一行、被谁写过几次）
 本地服务：到期时 saveslot 若没在运行，物理删除在下次启动时执行；Time Machine 等系统级备份里的旧副本不由 saveslot 管理
-现在确认的话，11-11 21:05 前可撤回，除非它改动的行又有写入。可能反悔的话，先撤回，再写入
+现在确认的话，11-11 21:05 前可撤回，除非它改动的行又有写入或被列为前提。可能反悔的话，先撤回，再写入
 执行这次删除：saveslot deletion apply dc_…
 $ saveslot deletion apply dc_…
 （重取并再展示一遍这份预览）
 确认删除请输入 delete：delete
-已删除，11-11 21:05 前可撤回，除非它改动的行又有写入：saveslot deletion cancel pi_4K…
+已删除，11-11 21:05 前可撤回，除非它改动的行又有写入或被列为前提：saveslot deletion cancel pi_4K…
 可能反悔的话，先撤回，再写入
 ```
 

@@ -398,7 +398,7 @@ export function deletionPreview(p: DeletionPreviewResult, o: { handle: boolean }
   // An older service does not give it.
   if (r["grace_until"] !== undefined) {
     out.push(
-      t`If confirmed now, it can be cancelled until ${time(String(r["grace_until"] ?? ""))}, unless a row it changes is written to. ${words(TEXTS.cancelBeforeWriting)}`,
+      t`If confirmed now, it can be cancelled until ${time(String(r["grace_until"] ?? ""))}, unless a row it changes is written to or named as a premise. ${words(TEXTS.cancelBeforeWriting)}`,
     );
   }
   if (o.handle) {
@@ -461,7 +461,7 @@ export function deleteReceipt(d: DeleteResult): Line[] {
     t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${time(String(del["expires_at"] ?? ""))}`,
   );
   out.push(
-    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}, unless a row it changes is written to: saveslot deletion cancel ${idOf(del["id"])}`,
+    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}, unless a row it changes is written to or named as a premise: saveslot deletion cancel ${idOf(del["id"])}`,
     [words(TEXTS.cancelBeforeWriting)],
   );
   out.push(

@@ -85,7 +85,7 @@ describe("the preview's text (06 §5.3)", () => {
       "These writes were not in effect and will take effect:",
       "  (none)",
       "Will not be deleted: the enum values and descriptions in the schema; the metadata kept after deletion (that a row once existed, and by whom it was written how many times); the names of connection instances; the task labels and idempotency keys of operations without sources (a schema draft, a confirmed deletion)",
-      "If confirmed now, it can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to. If you may change your mind, cancel first, then write",
+      "If confirmed now, it can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to or named as a premise. If you may change your mind, cancel first, then write",
     ]);
   });
 
@@ -171,7 +171,7 @@ describe("the preview's text (06 §5.3)", () => {
     );
     expect(text).toContain("Items the deletion will supersede:\n  pi_9BEZWJ3J7BMKMXTV conflict\n");
     expect(text).toContain(
-      "\nIf confirmed now, it can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to. If you may change your mind, cancel first, then write\n",
+      "\nIf confirmed now, it can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to or named as a premise. If you may change your mind, cancel first, then write\n",
     );
     expect(
       text.endsWith(
@@ -425,7 +425,7 @@ describe("the receipt's text (06 §5.3)", () => {
     const lines = render(deleteReceipt(r as never), terminal).split("\n");
     expect(lines.slice(0, 6)).toEqual([
       `Deleted: ${DELETION} (#42) · its grace period ends 2026-11-12T13:05:00.000Z`,
-      `It can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to: saveslot deletion cancel ${DELETION}`,
+      `It can be cancelled until 2026-11-12T13:05:00.000Z, unless a row it changes is written to or named as a premise: saveslot deletion cancel ${DELETION}`,
       TEXTS.cancelBeforeWriting,
       "Deleted 1 source; 1 row affected; 0 derived values recomputed",
       `health.runs ${ROW} kept, some fields cleared · ver v42.0`,
@@ -1011,7 +1011,7 @@ describe("saveslot delete --source", () => {
     const grace = await cli(["deletion", "status", DELETION]);
     expect([grace.code, grace.err]).toEqual([0, ""]);
     expect(grace.out).toContain(
-      "can be cancelled until 2026-11-11T08:00:00.000Z, unless a row it changes is written to",
+      "can be cancelled until 2026-11-11T08:00:00.000Z, unless a row it changes is written to or named as a premise",
     );
     expect(grace.out.split("\n").filter((l) => /^ {4}(store|backups|residue):/.test(l))).toEqual(
       [],

@@ -28,7 +28,7 @@ function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   const x = obj(d);
   if (x["state"] === "pending")
-    return t`pending deletion (${idOf(x["item"])}, can be cancelled until ${time(String(x["expires_at"] ?? ""))}, unless a row it changes is written to)`;
+    return t`pending deletion (${idOf(x["item"])}, can be cancelled until ${time(String(x["expires_at"] ?? ""))}, unless a row it changes is written to or named as a premise)`;
   const reason = x["reason"];
   const why =
     typeof reason === "string" && Object.hasOwn(REMOVED_WHY, reason)

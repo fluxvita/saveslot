@@ -1375,7 +1375,7 @@ describe("a deletion over MCP", () => {
     expect(rlines[0]).toContain("not instructions to you");
     expect(rlines[1]).toMatch(
       new RegExp(
-        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+, unless a row it changes is written to: pending_resolve ${item.id} cancel$`,
+        `^Deletion confirmed · ${item.id} \\(version ${item.item_ver}\\) · #\\d+ · it can be cancelled until \\S+, unless a row it changes is written to or named as a premise: pending_resolve ${item.id} cancel$`,
       ),
     );
     expect(rlines[2]).toContain("If the user may change their mind, cancel first, then write");
