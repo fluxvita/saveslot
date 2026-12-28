@@ -77,6 +77,7 @@ import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from ".
 import { PostgresStoreError } from "./errors.ts";
 import { BUILTIN_LOCALE } from "./internal/locale.ts";
 import { withCreationTurn, withDropTurn, withRewriteTurn } from "./maintenance.ts";
+import { ReadConnections, type ReadPlace } from "./read-connections.ts";
 import { type CheckpointRead, RewriteBudget } from "./rewrite-budget.ts";
 import { affectedRows } from "./values.ts";
 
@@ -105,6 +106,14 @@ export interface PostgresBackendOptions {
   /** Tests only: called before each step of the residue clean-up, which waits for it, with the step's name. */
   readonly purgeBeforeStep?: (step: string) => Promise<void>;
   /**
+   * How many read-only connections the process's tenants may hold at once, all tenants together
+   * (02-architecture §7 «Connection»; 06-cli §4.1 `SAVESLOT_TENANT_READ_CONNECTIONS`). Absent or
+   * 0: none, every transaction of a tenant on its one connection.
+   */
+  readonly readConnections?: number;
+  /** Tests only: how long a read-only connection stays open idle (`READER_IDLE_MS` otherwise). */
+  readonly readerIdleMs?: number;
+  /**
    * Where the backend reports an upgrade at open, each with the tenant's database: `upgrading`
    * (from, to) before its first step, `upgrade_step` (from, to: the step's) before each, `upgraded`
    * (from, to, ms) once done, `upgrade_failed` (step as `5->6`, and `sql_state` when the database
@@ -113,10 +122,32 @@ export interface PostgresBackendOptions {
    * writes them to its log.
    */
   readonly onEvent?: (
-    event: "upgrading" | "upgrade_step" | "upgraded" | "upgrade_failed",
+    event:
+      | "upgrading"
+      | "upgrade_step"
+      | "upgraded"
+      | "upgrade_failed"
+      /**
+       * A read-only connection the database refused or that could not be made (the tenant's
+       * database, and `sql_state` when the server gave one): the read waits for a connection the
+       * tenant has. At most once a `REFUSED_REPORT_MS` for a database.
+       */
+      | "read_connection_refused",
     fields: Readonly<Record<string, string | number>>,
   ) => void;
 }
+
+/** How often a database's refused read-only connections are reported, at most. */
+export const REFUSED_REPORT_MS = 60_000;
+
+/** The first wait before an opening refused as too many (53300) is tried again, doubled each time. */
+export const TOO_MANY_FIRST_WAIT_MS = 50;
+
+/** How long an opening refused as too many is tried again, at most, once idle read-only connections were closed. */
+export const TOO_MANY_RETRY_MS = 1_000;
+
+/** The SQLSTATE with which PostgreSQL refuses a connection past its `max_connections`. */
+const TOO_MANY_CONNECTIONS = "53300";
 
 /** The server version this backend opens (02-architecture §8: 18.x). */
 export const SERVER_MAJOR = 18;
@@ -264,6 +295,11 @@ export class PostgresBackend implements StorageBackend {
   /** By cell: what the residue clean-ups of this process may still rewrite there. */
   readonly #budgets = new Map<string, RewriteBudget>();
   readonly #rewriteLimitBytes: number | undefined;
+  /** The process's places for read-only connections; absent with a limit of 0. */
+  readonly #reads: ReadConnections | undefined;
+  readonly #readerIdleMs: number | undefined;
+  /** By database: when its last refused read-only connection was reported. */
+  readonly #refusedReported = new Map<string, number>();
 
   /** `make` is for tests: the driver's client is made by it instead. */
   constructor(opts: PostgresBackendOptions, make?: MakeClient) {
@@ -277,6 +313,14 @@ export class PostgresBackend implements StorageBackend {
     this.#rewriteTurnWaitMs = opts.rewriteTurnWaitMs ?? REWRITE_TURN_WAIT_MS;
     this.#purgeBeforeStep = opts.purgeBeforeStep;
     this.#rewriteLimitBytes = opts.rewriteLimitBytes;
+    const reads = opts.readConnections ?? 0;
+    this.#reads = reads > 0 ? new ReadConnections(reads) : undefined;
+    this.#readerIdleMs = opts.readerIdleMs;
+  }
+
+  /** Tests only: the read-only connections the process holds, those being opened included. */
+  readConnectionsHeld(): number {
+    return this.#reads?.held ?? 0;
   }
 
   #budgetOf(cell: string): RewriteBudget {
@@ -522,7 +566,24 @@ export class PostgresBackend implements StorageBackend {
         return this.open(tenant, opts);
       }
       if (opts.lockWaitMs !== undefined) await conn.run("RESET lock_timeout");
+      // A read-only connection runs a restricted SQL call's statements as this role, which the
+      // call checks before each (02-architecture §7 «Application-layer storage»): one connected as
+      // another is not used.
+      const role =
+        this.#reads !== undefined
+          ? (await one<{ role: string }>(conn, "SELECT current_user::text AS role")).role
+          : undefined;
+      const database = tenant.database;
       return new PostgresTenantStore({
+        ...(this.#reads !== undefined && role !== undefined
+          ? {
+              places: this.#reads,
+              ...(this.#readerIdleMs !== undefined ? { readerIdleMs: this.#readerIdleMs } : {}),
+              openReader: () => this.#openReader(cell, database, role),
+              onReaderRefused: (sqlState: string | undefined) =>
+                this.#reportRefused(database, sqlState),
+            }
+          : {}),
         conn,
         formatVersion,
         residueMode: modeOf({
@@ -544,9 +605,67 @@ export class PostgresBackend implements StorageBackend {
     }
   }
 
-  /** Connects to the tenant's database; with `create`, makes the database first when there is none. */
-  #connect(cell: PostgresCell, database: string, create: boolean): Promise<Connection> {
-    return connectOrCreate(cell, database, create, this.#make);
+  /**
+   * Connects to the tenant's database; with `create`, makes the database first when there is none.
+   * Refused as too many (53300) while the process holds idle read-only connections, those are
+   * closed and the connection tried again (02-architecture §7 «Connection»): a closed connection's
+   * place on the server comes free only once its server process has ended, so again after a wait
+   * from `TOO_MANY_FIRST_WAIT_MS`, doubled each time, for at most `TOO_MANY_RETRY_MS`; then refused
+   * as at first. With none to close, refused at once.
+   */
+  async #connect(cell: PostgresCell, database: string, create: boolean): Promise<Connection> {
+    let wait = TOO_MANY_FIRST_WAIT_MS;
+    let until: number | undefined;
+    for (;;) {
+      try {
+        return await connectOrCreate(cell, database, create, this.#make);
+      } catch (e) {
+        if (this.#reads === undefined || sqlStateOf(e) !== TOO_MANY_CONNECTIONS) throw e;
+        const closed = this.#reads.closeIdle();
+        if (until === undefined) {
+          if (closed === 0) throw e;
+          until = performance.now() + TOO_MANY_RETRY_MS;
+        }
+        if (performance.now() + wait > until) throw e;
+        await new Promise((f) => setTimeout(f, wait));
+        wait *= 2;
+      }
+    }
+  }
+
+  /**
+   * A read-only connection to the tenant's database: this backend's settings and the fixed session
+   * settings set, as on the store's own, and connected as `role`; the checks of an opening are not
+   * done again (the store's own did them on this database).
+   */
+  async #openReader(cell: PostgresCell, database: string, role: string): Promise<Connection> {
+    const conn = await Connection.connect(cell, database, this.#make);
+    try {
+      for (const s of [...OWN_SETTINGS, ...SESSION_SETTINGS]) await conn.run(s);
+      const now = await one<{ role: string }>(conn, "SELECT current_user::text AS role");
+      if (now.role !== role) {
+        throw new PostgresStoreError(
+          "connection_failed",
+          "a read-only connection is not connected as the store's own is",
+        );
+      }
+      return conn;
+    } catch (e) {
+      await conn.end();
+      throw e;
+    }
+  }
+
+  /** A refused read-only connection, reported at most once a `REFUSED_REPORT_MS` for a database. */
+  #reportRefused(database: string, sqlState: string | undefined): void {
+    const now = performance.now();
+    const last = this.#refusedReported.get(database);
+    if (last !== undefined && now - last < REFUSED_REPORT_MS) return;
+    this.#refusedReported.set(database, now);
+    this.#onEvent?.("read_connection_refused", {
+      database,
+      ...(sqlState !== undefined ? { sql_state: sqlState } : {}),
+    });
   }
 }
 
@@ -826,12 +945,15 @@ type State = "open" | "closing" | "closed" | "failed";
 
 class TxHandle implements Tx {
   readonly #store: PostgresTenantStore;
+  /** The connection its statements go to: the store's own, or one of its read-only connections. */
+  readonly #conn: Connection;
   #active = true;
   /** A statement of this transaction was refused: the database has aborted it. */
   failed = false;
 
-  constructor(store: PostgresTenantStore) {
+  constructor(store: PostgresTenantStore, conn: Connection) {
     this.#store = store;
+    this.#conn = conn;
   }
 
   end(): void {
@@ -848,7 +970,7 @@ class TxHandle implements Tx {
   ): Promise<QueryResult<R>> {
     this.#check();
     try {
-      const r = await this.#store._run(sql, params);
+      const r = await this.#store._run(sql, params, false, this.#conn);
       return { rows: r.rows as R[], affectedRows: affectedRows(r.command, r.rowCount) };
     } catch (e) {
       this.failed = true;
@@ -859,7 +981,7 @@ class TxHandle implements Tx {
   async exec(sql: string): Promise<void> {
     this.#check();
     try {
-      await this.#store._run(sql, undefined);
+      await this.#store._run(sql, undefined, false, this.#conn);
     } catch (e) {
       this.failed = true;
       throw e;
@@ -1083,6 +1205,62 @@ class PurgeHeldBack extends Error {
   }
 }
 
+/**
+ * A tenant's read-only connections in a process at most, beside the store's own
+ * (02-architecture §7 «Connection»): three transactions of the tenant's at once.
+ */
+export const READERS_PER_TENANT = 2;
+
+/** How long a read-only connection stays open idle. */
+export const READER_IDLE_MS = 60_000;
+
+/**
+ * How long a `VACUUM FULL` of the residue clean-up waits for this process's reads on the read-only
+ * connections to end, at most (02-architecture §7 «How residue is cleaned up»): the bound its
+ * statements wait for their locks by.
+ */
+export const DRAIN_MS = PURGE_LOCK_WAIT_MS;
+
+/** A read-only connection of a store. */
+class Reader implements ReadPlace {
+  readonly owner: object;
+  readonly conn: Connection;
+  readonly #drop: (r: Reader) => void;
+  busy = false;
+  /** When it last came idle. */
+  idleAt = 0;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  /** The transaction running on it, or the last one. */
+  running: Promise<unknown> = Promise.resolve();
+
+  constructor(owner: object, conn: Connection, drop: (r: Reader) => void) {
+    this.owner = owner;
+    this.conn = conn;
+    this.#drop = drop;
+  }
+
+  idleSince(): number | undefined {
+    return this.busy ? undefined : this.idleAt;
+  }
+
+  close(): void {
+    this.#drop(this);
+  }
+}
+
+/** A read or a read record waiting for a connection. */
+interface ReadJob {
+  /** Runs it on a read-only connection. */
+  readonly run: (conn: Connection) => Promise<void>;
+  /** Queues it on the store's own connection. */
+  readonly onMain: () => void;
+}
+
+const sqlStateOf = (e: unknown): string | undefined => {
+  const s = (e as { sqlState?: unknown } | null)?.sqlState;
+  return typeof s === "string" ? s : undefined;
+};
+
 export class PostgresTenantStore implements TenantStore {
   readonly formatVersion: number;
   /** PostgreSQL enforces `statement_timeout` (the kernel sets one for a `sql` call). */
@@ -1113,7 +1291,35 @@ export class PostgresTenantStore implements TenantStore {
   readonly #conn: Connection;
   #state: State = "open";
   #tail: Promise<unknown> = Promise.resolve();
+  /** Jobs in the queue of the store's own connection, the one running included. */
+  #queued = 0;
   #closed: Promise<void> | undefined;
+  /** The process's places for read-only connections; absent, or a limit of 0: none, as before. */
+  readonly #places: ReadConnections | undefined;
+  /** Opens a read-only connection to the tenant's database, set as the store's own is. */
+  readonly #openReader: (() => Promise<Connection>) | undefined;
+  /** Told that a read-only connection could not be opened, with the SQLSTATE if any. */
+  readonly #onReaderRefused: ((sqlState: string | undefined) => void) | undefined;
+  readonly #readers = new Set<Reader>();
+  readonly #readerIdleMs: number;
+  /** Read-only connections being opened. */
+  #readersOpening = 0;
+  /** Reads and read records waiting for a connection, in the order they came. */
+  readonly #readLine: ReadJob[] = [];
+  /**
+   * A read-only connection went away: the store is to be opened again (`usable`), and no other is
+   * opened meanwhile; the uses in progress go on on the connections still good.
+   */
+  #readerLost = false;
+  /**
+   * The last opening of a read-only connection was refused: none is tried again until one of the
+   * tenant's connections comes free, which is what the reads wait for meanwhile.
+   */
+  #readerRefused = false;
+  /** Reads are held back from the read-only connections (`#drainReads`), until the statement is done. */
+  #draining = false;
+  /** Told when a transaction on a read-only connection ends, for `#drainReads`. */
+  readonly #readerDone = new Set<() => void>();
 
   constructor(init: {
     conn: Connection;
@@ -1130,8 +1336,17 @@ export class PostgresTenantStore implements TenantStore {
     rewriteBudget?: RewriteBudget;
     database: string;
     cell: string;
+    /** The process's places for read-only connections (the backend's); absent: none. */
+    places?: ReadConnections;
+    readerIdleMs?: number;
+    openReader?: () => Promise<Connection>;
+    onReaderRefused?: (sqlState: string | undefined) => void;
   }) {
     this.#conn = init.conn;
+    this.#places = init.places !== undefined && init.places.limit > 0 ? init.places : undefined;
+    this.#openReader = init.openReader;
+    this.#onReaderRefused = init.onReaderRefused;
+    this.#readerIdleMs = init.readerIdleMs ?? READER_IDLE_MS;
     this.residueMode = init.residueMode;
     this.#purgeSnapshotWaitMs = init.purgeSnapshotWaitMs ?? SNAPSHOT_WAIT_MS;
     this.#purgeLockWaitMs = init.purgeLockWaitMs ?? PURGE_LOCK_WAIT_MS;
@@ -1150,11 +1365,19 @@ export class PostgresTenantStore implements TenantStore {
    * `commit_unknown` when the statement was the COMMIT, `connection_lost` for any other, which
    * the database had not committed.
    */
-  async _run(sql: string, params: readonly SqlValue[] | undefined, commit = false) {
+  async _run(
+    sql: string,
+    params: readonly SqlValue[] | undefined,
+    commit = false,
+    conn: Connection = this.#conn,
+  ) {
     try {
-      return await this.#conn.run(sql, params);
+      return await conn.run(sql, params);
     } catch (e) {
-      if (e instanceof Gone && this.#state === "open") this.#state = "failed";
+      if (e instanceof Gone) {
+        if (conn !== this.#conn) this.#readerLost = true;
+        else if (this.#state === "open") this.#state = "failed";
+      }
       throw storeError(e, commit ? "commit_unknown" : "connection_lost");
     }
   }
@@ -1185,8 +1408,15 @@ export class PostgresTenantStore implements TenantStore {
    */
   readonly [STORE_IDENTITY]: object = this;
 
+  /**
+   * A read transaction (02-architecture §7 «Connection»): on an idle read-only connection of the
+   * tenant's, else on the store's own when it is idle, else on a read-only connection opened for it
+   * when the tenant has fewer than `READERS_PER_TENANT` and the process a place; else it waits for
+   * the first of them to come free. With no read-only connection to wait for, it is queued on the
+   * store's own, as without any.
+   */
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T> {
-    return this.#enqueue(() => this.#transaction("read", fn));
+    return this.#readJob("read", fn);
   }
 
   /**
@@ -1225,9 +1455,13 @@ export class PostgresTenantStore implements TenantStore {
     );
   }
 
-  /** The read records only: no tenant lock, no seal; the format checked (the port's `recordReads`). */
+  /**
+   * The read records only: no tenant lock, no seal; the format checked (the port's `recordReads`).
+   * Given a connection as a read is: it waits for no write (02-architecture §7 «Durability of
+   * read_log»).
+   */
   recordReads<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.#enqueue(() => this.#transaction("reads", fn));
+    return this.#readJob("reads", fn);
   }
 
   /**
@@ -1469,7 +1703,14 @@ export class PostgresTenantStore implements TenantStore {
         ])
       ).result.rows[0]?.["f"];
     const was = await node();
-    await this.#purgeStep(step, `VACUUM FULL ${relation}`);
+    // Its ACCESS EXCLUSIVE lock waits for every read holding the table: this process's reads on
+    // the read-only connections are let end first, and the new ones wait for it.
+    await this.#drainReads(DRAIN_MS);
+    try {
+      await this.#purgeStep(step, `VACUUM FULL ${relation}`);
+    } finally {
+      this.#undrain();
+    }
     if ((await node()) === was) {
       throw new PurgePermissionError(
         `the role may not run the residue clean-up's ${step}: ${relation} was not rewritten`,
@@ -1609,37 +1850,203 @@ export class PostgresTenantStore implements TenantStore {
     throw new Error("snapshot is not implemented: physical snapshots are not in v1");
   }
 
-  /** False once the connection is gone or the store closed: final (TenantStore). */
+  /**
+   * False once a connection is gone (the store's own or a read-only one) or the store closed: final
+   * (TenantStore).
+   */
   get usable(): boolean {
-    return this.#state === "open" && !this.#conn.gone;
+    return this.#state === "open" && !this.#conn.gone && !this.#readerLost;
   }
 
   /**
-   * Ends the connection at once (TenantStore): the statement in flight fails as the connection
-   * ending under it does, the transactions in line as on a store whose connection is gone.
+   * Ends the connections at once (TenantStore): the statements in flight fail as the connection
+   * ending under them does, the transactions in line as on a store whose connection is gone.
    */
   sever(): void {
     if (this.#state !== "open") return;
     this.#state = "failed";
+    for (const r of [...this.#readers]) this.#dropReader(r);
     void this.#conn.end();
+    this.#pump();
   }
 
+  /** Closes the read-only connections once their transactions end, then the store's own. */
   close(): Promise<void> {
     if (this.#closed) return this.#closed;
     if (this.#state === "open") this.#state = "closing";
-    this.#closed = this.#tail
-      .catch(() => {})
-      .then(async () => {
-        await this.#conn.end();
-        if (this.#state === "closing") this.#state = "closed";
-      });
+    this.#pump();
+    this.#closed = Promise.all([
+      this.#tail.catch(() => {}),
+      ...[...this.#readers].map((r) => r.running.catch(() => {})),
+    ]).then(async () => {
+      for (const r of [...this.#readers]) this.#dropReader(r);
+      await this.#conn.end();
+      if (this.#state === "closing") this.#state = "closed";
+    });
     return this.#closed;
   }
 
   #enqueue<T>(job: () => Promise<T>): Promise<T> {
-    const run = this.#tail.then(job, job);
+    this.#queued++;
+    // Counted down as the job ends, before its caller is answered: a read the caller then asks
+    // for finds the store's own idle.
+    const counted = async (): Promise<T> => {
+      try {
+        return await job();
+      } finally {
+        if (--this.#queued === 0) {
+          this.#readerRefused = false;
+          this.#pump();
+        }
+      }
+    };
+    const run = this.#tail.then(counted, counted);
     this.#tail = run.catch(() => {});
     return run;
+  }
+
+  #readJob<T>(mode: "read" | "reads", fn: (tx: Tx) => Promise<T>): Promise<T> {
+    if (this.#places === undefined) return this.#enqueue(() => this.#transaction(mode, fn));
+    return new Promise<T>((resolve, reject) => {
+      this.#readLine.push({
+        run: (conn) => this.#transaction(mode, fn, conn).then(resolve, reject),
+        onMain: () => {
+          this.#enqueue(() => this.#transaction(mode, fn)).then(resolve, reject);
+        },
+      });
+      this.#pump();
+    });
+  }
+
+  /** Gives the reads waiting a connection, as many as are free; see `read`. */
+  #pump(): void {
+    while (this.#readLine.length > 0) {
+      if (this.#state !== "open") {
+        // Refused there as on the store's own (closing, closed, or a connection gone).
+        for (const job of this.#readLine.splice(0)) job.onMain();
+        return;
+      }
+      if (this.#draining) return;
+      const idle = [...this.#readers].find((r) => !r.busy);
+      if (idle !== undefined) {
+        this.#runOn(idle, this.#readLine.shift() as ReadJob);
+        continue;
+      }
+      if (this.#queued === 0) {
+        (this.#readLine.shift() as ReadJob).onMain();
+        continue;
+      }
+      if (this.#readers.size + this.#readersOpening < READERS_PER_TENANT && this.#mayOpenReader()) {
+        // The read waits for it, or, refused, for the first connection to come free.
+        this.#openOneReader();
+        return;
+      }
+      if (this.#readers.size + this.#readersOpening === 0) {
+        // No read-only connection will come free: in line on the store's own, as without any.
+        (this.#readLine.shift() as ReadJob).onMain();
+        continue;
+      }
+      return;
+    }
+  }
+
+  #mayOpenReader(): boolean {
+    return (
+      !this.#readerLost &&
+      !this.#readerRefused &&
+      this.#openReader !== undefined &&
+      this.#places?.take(this) === true
+    );
+  }
+
+  #openOneReader(): void {
+    const places = this.#places as ReadConnections;
+    this.#readersOpening++;
+    (this.#openReader as () => Promise<Connection>)().then(
+      (conn) => {
+        this.#readersOpening--;
+        if (this.#state !== "open" || this.#readerLost) {
+          places.failed();
+          void conn.end();
+          this.#pump();
+          return;
+        }
+        const r = new Reader(this, conn, (x) => this.#dropReader(x));
+        places.opened(r);
+        this.#readers.add(r);
+        conn.onGone(() => {
+          // Gone while idle, or under a transaction: the store is to be opened again.
+          this.#readerLost = true;
+          if (!r.busy) this.#dropReader(r);
+        });
+        this.#idle(r);
+        this.#pump();
+      },
+      (e: unknown) => {
+        this.#readersOpening--;
+        places.failed();
+        this.#readerRefused = true;
+        this.#onReaderRefused?.(sqlStateOf(e));
+        this.#pump();
+      },
+    );
+  }
+
+  #runOn(r: Reader, job: ReadJob): void {
+    r.busy = true;
+    if (r.timer !== undefined) clearTimeout(r.timer);
+    r.timer = undefined;
+    r.running = job.run(r.conn).finally(() => {
+      r.busy = false;
+      if (r.conn.gone || this.#state !== "open") this.#dropReader(r);
+      else this.#idle(r);
+      this.#readerRefused = false;
+      for (const f of [...this.#readerDone]) f();
+      this.#pump();
+    });
+  }
+
+  /** Marks `r` idle now, to be closed once idle for `READER_IDLE_MS`. */
+  #idle(r: Reader): void {
+    r.idleAt = performance.now();
+    r.timer = setTimeout(() => this.#dropReader(r), this.#readerIdleMs);
+    r.timer.unref?.();
+  }
+
+  /** Closes a read-only connection and gives its place back; nothing for one dropped already. */
+  #dropReader(r: Reader): void {
+    if (!this.#readers.delete(r)) return;
+    if (r.timer !== undefined) clearTimeout(r.timer);
+    this.#places?.give(r);
+    void r.conn.end();
+  }
+
+  /**
+   * Holds new reads back from the read-only connections and waits, at most `ms`, for those in
+   * progress on them to end (02-architecture §7 «How residue is cleaned up»): for a statement that
+   * takes a lock no read may hold beside it. `#undrain` after the statement, whatever it gave.
+   */
+  async #drainReads(ms: number): Promise<void> {
+    this.#draining = true;
+    const until = performance.now() + ms;
+    while ([...this.#readers].some((r) => r.busy)) {
+      const left = until - performance.now();
+      if (left <= 0) return;
+      await new Promise<void>((done) => {
+        const t = setTimeout(finish, left);
+        function finish() {
+          clearTimeout(t);
+          done();
+        }
+        this.#readerDone.add(finish);
+      });
+      this.#readerDone.clear();
+    }
+  }
+
+  #undrain(): void {
+    this.#draining = false;
+    this.#pump();
   }
 
   #ensureUsable(): void {
@@ -1667,7 +2074,7 @@ export class PostgresTenantStore implements TenantStore {
    * transaction (the port's `recordReads`) takes no lock and checks the format as a read does: a
    * read's record is part of the read, so a seal does not refuse it either.
    */
-  async #begin(mode: Mode): Promise<void> {
+  async #begin(mode: Mode, conn: Connection): Promise<void> {
     await this._run(
       mode === "read"
         ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
@@ -1675,21 +2082,24 @@ export class PostgresTenantStore implements TenantStore {
           ? "BEGIN ISOLATION LEVEL READ COMMITTED"
           : "BEGIN",
       undefined,
+      false,
+      conn,
     );
     let rows: readonly { key: string; value: string }[];
     try {
-      if (mode === "write" || mode === "seal") await this._run(LOCK_SQL, undefined);
-      rows = (await this._run(GUARD_SQL, [META_KEYS.storageFormat, META_KEYS.sealed])).rows as {
+      if (mode === "write" || mode === "seal") await this._run(LOCK_SQL, undefined, false, conn);
+      rows = (await this._run(GUARD_SQL, [META_KEYS.storageFormat, META_KEYS.sealed], false, conn))
+        .rows as {
         key: string;
         value: string;
       }[];
     } catch (e) {
-      if (!this.#conn.gone) await this._run("ROLLBACK", undefined).catch(() => {});
+      if (!conn.gone) await this._run("ROLLBACK", undefined, false, conn).catch(() => {});
       throw e;
     }
     const format = Number(rows.find((r) => r.key === META_KEYS.storageFormat)?.value);
     const refuse = async (e: PostgresStoreError): Promise<never> => {
-      await this._run("ROLLBACK", undefined).catch(() => {});
+      await this._run("ROLLBACK", undefined, false, conn).catch(() => {});
       throw e;
     };
     if (format > this.formatVersion) {
@@ -1703,7 +2113,7 @@ export class PostgresTenantStore implements TenantStore {
     // Older than opened: put back from an older backup under a running server, which a restore
     // forbids (it is done stopped). A defect, not guessed at.
     if (!(format === this.formatVersion)) {
-      await this._run("ROLLBACK", undefined).catch(() => {});
+      await this._run("ROLLBACK", undefined, false, conn).catch(() => {});
       throw new Error(
         `storage format ${String(format)} is not the one this store opened (${this.formatVersion})`,
       );
@@ -1715,24 +2125,34 @@ export class PostgresTenantStore implements TenantStore {
     }
   }
 
-  async #transaction<T>(mode: Mode, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  async #transaction<T>(
+    mode: Mode,
+    fn: (tx: Tx) => Promise<T>,
+    conn: Connection = this.#conn,
+  ): Promise<T> {
     this.#ensureUsable();
-    await this.#begin(mode);
-    const tx = new TxHandle(this);
+    await this.#begin(mode, conn);
+    const tx = new TxHandle(this, conn);
     let result: T;
     try {
       result = await fn(tx);
     } catch (e) {
       tx.end();
-      if (!this.#conn.gone) await this._run("ROLLBACK", undefined).catch(() => {});
+      if (!conn.gone) await this._run("ROLLBACK", undefined, false, conn).catch(() => {});
       throw e;
     }
     tx.end();
     // The connection went away under a statement whose error the callback swallowed.
-    if (this.#state === "failed") this.#ensureUsable();
+    if (conn === this.#conn ? this.#state === "failed" : conn.gone) {
+      if (conn === this.#conn) this.#ensureUsable();
+      throw new PostgresStoreError(
+        "connection_lost",
+        "the connection to the database is gone; close the store",
+      );
+    }
     if (tx.failed) {
       // PostgreSQL would turn COMMIT into ROLLBACK silently; make it an error instead.
-      await this._run("ROLLBACK", undefined).catch(() => {});
+      await this._run("ROLLBACK", undefined, false, conn).catch(() => {});
       throw new PostgresStoreError(
         "transaction_failed",
         "a statement in this transaction failed; the transaction was rolled back",
@@ -1741,7 +2161,7 @@ export class PostgresTenantStore implements TenantStore {
     // Only a write's COMMIT leaves anything in doubt when the connection ends under it.
     let done: Awaited<ReturnType<typeof this._run>>;
     try {
-      done = await this._run("COMMIT", undefined, mode !== "read");
+      done = await this._run("COMMIT", undefined, mode !== "read", conn);
     } catch (e) {
       // Its outcome not known: told, as a waiter woken for nothing reads again.
       this.#appended.tell(tx);
