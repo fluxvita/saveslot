@@ -374,8 +374,42 @@ export class InvitationAccess {
   // ---- the scan ----------------------------------------------------------------------------------
 
   /**
-   * One round: the names of those past their time are emptied, the results still to be ended are
-   * ended, and the rows are deleted `KEPT_DAYS` after their time, but for those not dealt with. What
+   * One stopped half way and past its time, which nobody can finish any more. Its result in the
+   * tenant after all: the access was given, and the time is recorded. Not there: withdrawn, as a
+   * person would, so that a step 2 still on its way ends what it writes.
+   */
+  async #settle(i: Invitation): Promise<void> {
+    const { resultId } = i;
+    if (resultId === undefined) return;
+    const k = this.#kind(i.kind);
+    const state = await this.#d.pool.use(
+      i.tenant,
+      (t) => t.store.read((tx) => k.tenant.state(tx, i, resultId)),
+      { internal: true },
+    );
+    await this.#d.db.write(async (tx) => {
+      const r = await tx.query(
+        `SELECT 1 FROM invitations WHERE id = $1 AND status = 'used' AND result_id = $2
+           AND written_at IS NULL FOR UPDATE SKIP LOCKED`,
+        [i.id, resultId],
+      );
+      if (r.rows.length === 0) return;
+      if (state === "valid" && (await k.control.has(tx, i))) {
+        await markWritten(tx, i.id, resultId);
+        return;
+      }
+      await k.control.remove(tx, i);
+      await tx.query(
+        `UPDATE invitations SET status = 'withdrawn', account_name = NULL, end_result = true
+           WHERE id = $1`,
+        [i.id],
+      );
+    });
+  }
+
+  /**
+   * One round: the names of those past their time are emptied, those stopped half way and past
+   * their time are settled, the results still to be ended are ended, and the rows are deleted `KEPT_DAYS` after their time, but for those not dealt with. What
    * another holds is left for the next round. A failure at one is told and does not stop the others.
    */
   async sweep(failed: (e: unknown, tenant?: TenantId) => void): Promise<void> {
@@ -395,18 +429,24 @@ export class InvitationAccess {
         ),
       ),
     );
-    await step(async () => {
-      const r = await this.#d.db.read((tx) =>
-        tx.query<InvitationRow>(
-          `SELECT ${INVITATION_COLUMNS} FROM invitations WHERE end_result ORDER BY tenant, id`,
-        ),
-      );
-      for (const i of r.rows.map(invitationOf)) {
-        // A kind this deployment no longer has: left as it is, its rows give nothing here.
-        if (this.#d.kinds[i.kind] === undefined) continue;
-        await step(() => this.#endIn(i, true), i.tenant);
-      }
-    });
+    // Those the tenant has to be opened for. A frozen one is not: the pool refuses it to the
+    // background. A kind this deployment no longer has is left as it is, its rows give nothing here.
+    const each = (where: string, fn: (i: Invitation) => Promise<void>) =>
+      step(async () => {
+        const r = await this.#d.db.read((tx) =>
+          tx.query<InvitationRow>(
+            `SELECT ${INVITATION_COLUMNS} FROM invitations WHERE ${where} AND tenant NOT IN (
+               SELECT id FROM tenants WHERE state IN ('deleting', 'purging')) ORDER BY tenant, id`,
+          ),
+        );
+        for (const i of r.rows.map(invitationOf)) {
+          if (this.#d.kinds[i.kind] !== undefined) await step(() => fn(i), i.tenant);
+        }
+      });
+    await each(`status = 'used' AND written_at IS NULL AND expires_at <= ${CLOCK}`, (i) =>
+      this.#settle(i),
+    );
+    await each("end_result", (i) => this.#endIn(i, true));
     await step(() =>
       this.#d.db.write((tx) =>
         tx.query(

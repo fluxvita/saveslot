@@ -466,6 +466,56 @@ describe("listing and the scan", () => {
     ]);
   });
 
+  it("stopped half way and past its time: withdrawn with the kind's row when the tenant has no result, recorded when it has", async () => {
+    const [none, given] = [await accepted(), await accepted(BEN)];
+    before = async () => {
+      throw new Error("stopped");
+    };
+    await expect(access.confirm(none.confirmation)).rejects.toThrow("stopped");
+    before = async () => {};
+    after = async () => {
+      throw new Error("stopped");
+    };
+    await expect(access.confirm(given.confirmation)).rejects.toThrow("stopped");
+    const failed: unknown[] = [];
+    // Not past their time: left to a person.
+    await access.sweep((e) => failed.push(e));
+    expect((await row(none.id))["status"]).toBe("used");
+    await sql("UPDATE invitations SET expires_at = $1", [
+      new Date(Date.now() - 86_400_000).toISOString(),
+    ]);
+    // The tenant frozen by its deletion: not opened, and nothing told.
+    await sql("UPDATE tenants SET state = 'deleting'");
+    opens = false;
+    await access.sweep((e) => failed.push(e));
+    expect(failed).toEqual([]);
+    // Not to be opened now: the rows stay for the next round.
+    await sql("UPDATE tenants SET state = 'active'");
+    await access.sweep((e) => failed.push(e));
+    expect(failed).toHaveLength(2);
+    expect((await sql("SELECT * FROM test_access")).rows).toHaveLength(2);
+    opens = true;
+    await access.sweep((e) => failed.push(e));
+    expect(failed).toHaveLength(2);
+    expect(await row(none.id)).toMatchObject({ status: "withdrawn", end_result: false });
+    expect(await row(given.id)).toMatchObject({ status: "used", written_at: expect.any(String) });
+    expect((await sql("SELECT person FROM test_access")).rows).toEqual([{ person: BEN }]);
+    expect(await having()).toEqual([BEN]);
+  });
+
+  it("settled while the result is on its way to the tenant: it is ended there", async () => {
+    const a = await accepted();
+    before = async () => {
+      await past(a.id, new Date(Date.now() - 86_400_000).toISOString());
+      await access.sweep((e) => {
+        throw e;
+      });
+    };
+    expect(await refusal(access.confirm(a.confirmation))).toBe("invitation_withdrawn");
+    expect(await results()).toMatchObject([{ ended: true }]);
+    expect(await having()).toEqual([]);
+  });
+
   it("empties the name past its time; deletes a row 30 days after it, but one not dealt with", async () => {
     const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
     const [recent, old, stalled, ending] = [
@@ -494,8 +544,8 @@ describe("listing and the scan", () => {
     // The result is not in the tenant, and past its time nothing can bring it: dealt with.
     opens = true;
     await access.sweep((e) => failed.push(e));
-    expect(failed).toHaveLength(1);
+    expect(failed).toHaveLength(2);
     const ids = (await sql("SELECT id FROM invitations")).rows.map((r) => r["id"]);
-    expect(new Set(ids)).toEqual(new Set([recent.id, stalled.id]));
+    expect(ids).toEqual([recent.id]);
   });
 });
