@@ -259,10 +259,13 @@ describe("the check notices", () => {
   });
 
   it("a premise's day that is not the one its op writes, by the slot's time zone", () => {
-    const head = (at: string, on: unknown) => ({
-      compiled: { timezone: "Asia/Shanghai" },
+    const head = (at: string, on: unknown, field = "f1") => ({
+      compiled: {
+        timezone: "Asia/Shanghai",
+        tables: [{ id: "t1", time: { type: "event", field: "f1" } }],
+      },
       "ops/0/target": { table: "t1", row: "r_1" },
-      "ops/0/set/f1": on,
+      [`ops/0/set/${field}`]: on,
       "ops/0/premise_valid/0": { at },
     });
     const late = { instant: "2026-01-04T16:01:00.000Z" };
@@ -271,6 +274,9 @@ describe("the check notices", () => {
     expect(reported(head("2026-01-04T16:01:00.000Z", late), {})).toEqual([]);
     expect(reported(head("2026-01-05", "2026-01-04"), {})).toHaveLength(1);
     expect(reported(head("2026-01-04", late), {})).toHaveLength(1);
+    // The same day in a field that is not the row's time: not what gave it.
+    expect(reported(head("2026-01-04", "2026-01-04", "f2"), {})).toHaveLength(1);
+    expect(reported(head("2026-01-05", late, "f2"), {})).toHaveLength(1);
   });
 
   it("a block of a kind it does not know that keeps a stretch", async () => {

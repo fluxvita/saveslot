@@ -107,6 +107,7 @@ const COMPILED = {
       physical: { table: "t_t7_v1" },
       fields: [
         { id: "f12", name: "at", type: "zoned_datetime", required: true, description: "when" },
+        { id: "f99", name: "title", type: "text", description: "what about" },
       ],
     },
     {
@@ -1031,6 +1032,107 @@ describe("the depending row's own business time", () => {
       // Open at the end, a's own: no deps, b's stop at 11-20 gives no end of it.
       expect((await premiseBlocks(w.seq))["ops/0/premise_valid/0"]).toEqual({
         during: { from: "2026-11-10" },
+      });
+    },
+    T,
+  );
+
+  it.each([
+    ["with nothing else written", {}],
+    ["beside a field changed", { title: "sync" }],
+  ] as const)(
+    "an event row's time written again as it is, %s: the day, with deps to what gave it",
+    async (_what, more) => {
+      const on = await aBudget();
+      const at = "2026-11-03T11:01:00-05:00[America/New_York]";
+      const first = await ok({
+        ops: [{ intent: "insert", table: "meetings", set: { at, title: "standup" } }],
+      });
+      const w = await ok({
+        ops: [
+          {
+            intent: "update",
+            table: "meetings",
+            row: first.ops[0]?.target.row,
+            ver: first.ops[0]?.ver,
+            set: { at, ...more },
+            premises: [on],
+          },
+        ],
+      });
+      const block = (await premiseBlocks(w.seq))["ops/0/premise_valid/0"] as {
+        at: string;
+        deps: { event: number }[];
+      };
+      expect(block.at).toBe("2026-11-04");
+      const base = await s.store.read(async (tx) => {
+        const r = await tx.query<{ seq: unknown }>(
+          "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+          [first.seq],
+        );
+        return Number(r.rows[0]?.seq);
+      });
+      expect(block.deps).toEqual([{ event: base, field: expect.any(String), k: 0 }]);
+    },
+    T,
+  );
+
+  it(
+    "an event row's time written again as an earlier op of the same request made it: deps to that op's",
+    async () => {
+      const on = await aBudget();
+      const first = await ok({
+        ops: [{ intent: "insert", table: "meetings", set: { at: "2026-10-20T10:00:00Z[UTC]" } }],
+      });
+      const target = { table: "meetings", row: first.ops[0]?.target.row };
+      const at = "2026-11-03T10:00:00Z[UTC]";
+      const w = await ok({
+        ops: [
+          { intent: "update", ...target, ver: first.ops[0]?.ver, set: { at } },
+          { intent: "update", ...target, set: { at, title: "sync" }, premises: [on] },
+        ],
+      });
+      const bases = await s.store.read(async (tx) => {
+        const r = await tx.query<{ seq: unknown }>(
+          "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
+          [w.seq],
+        );
+        return r.rows.map((x) => Number(x.seq));
+      });
+      expect((await premiseBlocks(w.seq))["ops/1/premise_valid/0"]).toEqual({
+        at: "2026-11-03",
+        deps: [{ event: bases[0], field: "f12", k: 0 }],
+      });
+    },
+    T,
+  );
+
+  it(
+    "an event row's time written again as an older version had it, changed since: deps to the older",
+    async () => {
+      const on = await aBudget();
+      const at = "2026-07-17T10:00:00Z[UTC]";
+      const first = await ok({ ops: [{ intent: "insert", table: "meetings", set: { at } }] });
+      const target = { table: "meetings", row: first.ops[0]?.target.row, ver: first.ops[0]?.ver };
+      const second = await ok({
+        ops: [{ intent: "correct", ...target, set: { at: "2026-08-20T10:00:00Z[UTC]" } }],
+      });
+      const w = await ok({
+        ops: [{ intent: "update", ...target, set: { at, title: "sync" }, premises: [on] }],
+      });
+      const baseOf = async (op: number) => {
+        const r = await s.store.read((tx) =>
+          tx.query<{ seq: unknown }>(
+            "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+            [op],
+          ),
+        );
+        return Number(r.rows[0]?.seq);
+      };
+      expect(await baseOf(second.seq)).toBeGreaterThan(await baseOf(first.seq));
+      expect((await premiseBlocks(w.seq))["ops/0/premise_valid/0"]).toEqual({
+        at: "2026-07-17",
+        deps: [{ event: await baseOf(first.seq), field: "f12", k: 0 }],
       });
     },
     T,
