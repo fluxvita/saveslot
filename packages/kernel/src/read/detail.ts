@@ -32,7 +32,13 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadRow } from "../audit/index.ts";
-import { cellsOfRows, cellValue, type StateCell, sourceItemsOfRows } from "../delta/sources.ts";
+import {
+  cellOf,
+  cellsOfRows,
+  cellValue,
+  type StateCell,
+  sourceItemsOfRows,
+} from "../delta/sources.ts";
 import { decodeColumns as decode } from "../request/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -267,7 +273,7 @@ async function refSummaries(
       if (state && live.length === 0) continue;
       const out: Record<string, Values[string]> = Object.create(null);
       for (const f of tb.fields) {
-        const c = live.find((x) => x.field_id === f.id && valued(x));
+        const c = cellOf(live, f.id);
         // A value a removed contribution gave then: not given (03-deletion «Version table»).
         if (c?.withheld === true) {
           partial.add(rid);

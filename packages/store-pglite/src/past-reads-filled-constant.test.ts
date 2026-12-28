@@ -47,7 +47,7 @@ const TIME = {
 type Kind = keyof typeof TIME;
 const text = (name: string, more: Op = {}) => ({ name, type: "text", description: name, ...more });
 
-async function draft(kind: Kind, fields: readonly Op[]) {
+async function draft(kind: Kind, fields: readonly Op[], more: readonly Op[] = []) {
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
@@ -66,6 +66,7 @@ async function draft(kind: Kind, fields: readonly Op[]) {
             ...fields,
           ],
         },
+        ...more,
       ],
     },
   } as never);
@@ -169,6 +170,66 @@ describe.each([true, false])("the constants' cells returned first: %s", (constan
             : { after: "unset" },
         },
       });
+    },
+    T,
+  );
+
+  it.each(["event", "state"] as const)(
+    "%s: the summary of a row a ref names gives the constant, now and as_of the switch",
+    async (kind) => {
+      const state = kind === "state";
+      const links = {
+        name: "links",
+        kind: "base",
+        description: "links",
+        time: { type: "none" },
+        fields: [
+          {
+            name: "to",
+            type: "ref",
+            required: true,
+            description: "the lift",
+            ref: { table: "lifts", target: state ? "entity" : "row" },
+          },
+        ],
+      };
+      await draft(kind, [text("a", { required: true }), text("b")], [links]);
+      const r = await w({
+        intent: "insert",
+        ...(state ? { valid_from: "2026-01-01" } : {}),
+        set: { a: "one", ...(state ? {} : { on: "2026-04-05" }) },
+      });
+      const t = r.ops[0].target;
+      const l = await w({
+        table: "links",
+        intent: "insert",
+        set: { to: state ? t.entity : t.row },
+      });
+      await draft(
+        kind,
+        [
+          text("a", { required: true }),
+          text("b", { required: true, backfill: { const: "unset" } }),
+        ],
+        [links],
+      );
+      const at = Number((await rows("SELECT max(op) AS op FROM log_events"))[0].op);
+      await lay(constantsFirst);
+      const summary = (x: Any) =>
+        x.rows.map((y: Any) => {
+          const { a, b } = y.detail.fields.to.ref.values;
+          return { a, b };
+        });
+      const now: Any = await query(s.store, ctx(), { table: "links", detail: "detailed" } as never);
+      const then: Any = await history(s.store, ctx(), {
+        table: "links",
+        row: l.ops[0].target.row,
+        mode: "as_of",
+        as_of: at,
+        detail: "detailed",
+      } as never);
+      const given = [{ a: "one", b: "unset" }];
+      expect({ now: summary(now), past: summary(then) }).toEqual({ now: given, past: given });
     },
     T,
   );
