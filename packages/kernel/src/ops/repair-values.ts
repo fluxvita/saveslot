@@ -37,6 +37,7 @@ import {
 } from "../log/index.ts";
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { detectPremises } from "../write/detect-premises.ts";
 import { WriteError } from "../write/errors.ts";
@@ -205,7 +206,7 @@ async function restatedBlocks(tx: ReadTx, rows: readonly WrongRow[]): Promise<Js
   for (const r of rows)
     for (const item of r.restate) {
       const g = await tx.query<{ body: string }>(
-        `SELECT c.body FROM base_sources b JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path
+        `SELECT c.body FROM base_sources b JOIN ${READABLE_CONTENT} c ON c.seq = b.given_seq AND c.path = b.given_path
          WHERE b.row_id = $1 AND b.event_seq = $2 AND b.field_id = $3 AND b.k = $4 AND b.n = 0
            AND c.body IS NOT NULL`,
         [r.id, item.event, item.target, item.k],

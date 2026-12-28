@@ -54,6 +54,9 @@ const linesOf = (name: string) =>
     .split("\n")
     .filter((l) => l !== "");
 
+/** In kg: 16 digits; 19 in g, past the 18 a number may have before the point. */
+const TOO_LARGE_IN_G = "9".repeat(16);
+
 let s: ReusableStore;
 let scratch: ReusableStore;
 let spare: ReusableStore;
@@ -552,6 +555,36 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     ).rejects.toMatchObject({ code: "invalid_argument", detail: { reason: "undo_target" } });
   });
 
+  it("a row with a value that does not convert is listed, left as it is, and the rest put right", async () => {
+    await end("carried out");
+    const row = rows.find((r) => r.kind === "none" && r.title === "both") as Row;
+    // Too large once in g. No version writes this; a row deleted at the switch can hold it.
+    await s.store.write(async (tx) => {
+      const r = await tx.query(
+        `UPDATE log_content c SET body = jsonb_set(c.body::jsonb, '{value,value}', to_jsonb($3::text))::text
+         FROM base_sources b
+         WHERE b.row_id = $1 AND b.field_id = $2 AND b.given_seq IS NULL AND c.seq = b.event_seq
+           AND c.path = 'fields/' || b.field_id || '/' || b.k RETURNING c.seq`,
+        [row.id, row.fields["amount"], TOO_LARGE_IN_G] as never,
+      );
+      expect(r.rows.length).toBeGreaterThan(0);
+    });
+    const shown = await repairValues(s.store, ctx());
+    const listed = { slot: "home", table: "none", row: row.id, fields: ["amount"] };
+    expect(shown.wrong).toHaveLength(9);
+    expect(shown.wrong.filter((x) => x.blocked !== undefined)).toEqual([
+      { ...listed, values: [], blocked: "not_convertible" },
+    ]);
+    const before = await reads(row);
+    await repairValues(s.store, ctx(), { confirm: shown.confirm as string });
+    expect(await reads(row)).toEqual(before);
+    expect((await repairValues(s.store, ctx())).wrong).toEqual([
+      { ...listed, values: [], blocked: "not_convertible" },
+    ]);
+    const { values } = (await logVerify(s.store, ctx())) as Any;
+    expect(values).toEqual({ wrong: [{ ...listed, blocked: "not_convertible" }], wrong_total: 1 });
+  });
+
   it("`values.repair` refreshes an open item on a row and marks a premise it changed", async () => {
     await end("carried out");
     const wrong = rows.find((r) => r.kind === "none" && r.title === "both") as Row;
@@ -583,11 +616,13 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
         },
       ],
     } as never);
-    expect((await rowNow(other)).premise_changed).toBeUndefined();
+    expect((await rowNow(other)).marks?.premise_changed).toBeUndefined();
     const { confirm } = await repairValues(s.store, ctx());
     const done = await repairValues(s.store, ctx(), { confirm: confirm as string });
     const op = done.repaired?.[0]?.op as number;
-    expect((await rowNow(other)).premise_changed).toMatchObject([{ reason: "correct", since: op }]);
+    expect((await rowNow(other)).marks?.premise_changed).toMatchObject([
+      { reason: "correct", since: op },
+    ]);
     // Every event of the operation, in the order 09-event-format §4.7 gives; the item is still open.
     const types = (await sql("SELECT type FROM log_events WHERE op = $1 ORDER BY seq", [op])).map(
       (x) => x.type,

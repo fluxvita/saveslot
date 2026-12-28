@@ -284,7 +284,7 @@ it(
       table: "daily",
       partition: id("2026-11-01"),
       group: { d: "2026-11-01" },
-      values: [{ field: "total", before: 50, after: 5 }],
+      values: [{ field: "total", before: "50", after: "5" }],
     });
     expect(by.get("2026-11-02")).toMatchObject({ whole: "extra" });
     expect(by.get("2026-11-03")).toMatchObject({ whole: "missing" });
