@@ -436,7 +436,7 @@ describe("reads as text: what the samples do not show", () => {
   it("a draft whose switch a deletion still pending holds up: not confirmable for now, why, both ways on, and reject; not asked for", () => {
     const item = sample("pending-schema-change-open");
     const said =
-      "annot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z), and it could not be cancelled after that. Confirm this same draft after it has run. Cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.";
+      "annot be confirmed for now: its switch rebuilds or first refers to a table a deletion still pending affects (pi_D3X7T10N0000AAAA; due 2026-11-19T12:40:00.000Z), and it could not be cancelled after that. Confirm this same draft after it has run. Cancelling it (pending_resolve pi_D3X7T10N0000AAAA cancel, which needs saveslot.delete) brings back what it removed: do it only if the user asks.";
     const blocked = {
       reason: "pending_deletion",
       deletions: ["pi_D3X7T10N0000AAAA"],
@@ -483,7 +483,7 @@ describe("reads as text: what the samples do not show", () => {
       id: undefined,
     });
     expect(line).toContain(
-      "· cannot be confirmed for now: its switch rebuilds, drops or first refers to a table",
+      "· cannot be confirmed for now: its switch rebuilds or first refers to a table",
     );
     expect(line).not.toContain("decide with");
   });

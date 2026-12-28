@@ -38,17 +38,6 @@ export function tablesFilled(
   });
 }
 
-/** The tables rebuilt, and the base tables it drops: a deletion in its grace period holds such a switch up. */
-export function tablesCutOff(before: CompiledSchema, after: CompiledSchema): string[] {
-  const dropped = before.tables
-    .filter(
-      (t) => t.kind === "base" && !after.tables.some((x) => x.id === t.id && x.kind === "base"),
-    )
-    .map((t) => t.id);
-  const cut = new Set<string>([...dropped, ...tablesRebuilt(before, after)]);
-  return before.tables.map((t) => t.id as string).filter((id) => cut.has(id));
-}
-
 /**
  * Whether rows of `table` may be referred to (`TableShape.referable`): a ref field of the slot names
  * it in any of `versions`, every version of the slot that took effect (a reference written under an

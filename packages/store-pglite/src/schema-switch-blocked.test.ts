@@ -1,7 +1,8 @@
 // A switch that would take a pending deletion's cancellation away (03-data-model/03-deletion.md
 // «Cancelling a deletion and the grace period»; 07-schema-evolution «Judged again at
-// confirmation»): refused while a deletion that affects a row of a table it rebuilds or drops is in
-// its grace period, and gone ahead with once it is cancelled or carried out. A draft can be opened,
+// confirmation»): refused while a deletion that affects a row of a table it rebuilds is in
+// its grace period, and gone ahead with once it is cancelled or carried out; one that drops the table
+// is not held up (what becomes of the deletion after it: delete-dropped-table.test.ts). A draft can be opened,
 // shown and rejected meanwhile. Fictional IDs and values.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -208,8 +209,12 @@ const CHANGES = {
     document(1, [table("trips", kind)], { drop_tables: ["plans"] }),
 } as const;
 
+const REBUILDS = (Object.keys(CHANGES) as (keyof typeof CHANGES)[]).filter(
+  (c) => c !== "the table dropped",
+);
+
 describe.each(Object.keys(KINDS) as Kind[])("a table of kind %s", (kind) => {
-  it.each(Object.keys(CHANGES) as (keyof typeof CHANGES)[])(
+  it.each(REBUILDS)(
     "%s: refused while a deletion on it is pending; once it is cancelled, the same draft goes ahead",
     async (change) => {
       await start(kind);
@@ -222,7 +227,7 @@ describe.each(Object.keys(KINDS) as Kind[])("a table of kind %s", (kind) => {
     T,
   );
 
-  it.each(Object.keys(CHANGES) as (keyof typeof CHANGES)[])(
+  it.each(REBUILDS)(
     "%s: the draft opened first, two deletions confirmed after it; once both are carried out, it goes ahead",
     async (change) => {
       await start(kind);
@@ -251,6 +256,19 @@ describe.each(Object.keys(KINDS) as Kind[])("a table of kind %s", (kind) => {
     },
     T,
   );
+
+  it.each(["before", "after"] as const)(
+    "the table dropped, the draft opened %s the deletion was confirmed: not held up, and the cancellation is still there",
+    async (when) => {
+      await start(kind);
+      const drop = () => open(CHANGES["the table dropped"](kind));
+      const early = when === "before" ? await drop() : undefined;
+      const { id } = await remove("plans-TWO");
+      await goesAhead((early ?? (await drop())).id);
+      await cancel(id);
+    },
+    T,
+  );
 });
 
 it(
@@ -258,7 +276,7 @@ it(
   async () => {
     await start("none");
     const d = await remove("plans-TWO");
-    const item = await open(CHANGES["the table dropped"]("none"));
+    const item = await open(CHANGES["a required field with a backfill"]("none"));
     await heldUp(item.id, [d]);
     await decide(item.id, "reject");
     expect((await shown(item.id)).status).toBe("resolved");
@@ -460,9 +478,7 @@ it.each(["state", "none"] as const)(
   T,
 );
 
-it.each(
-  (Object.keys(CHANGES) as (keyof typeof CHANGES)[]).filter((c) => c !== "the table dropped"),
-)(
+it.each(REBUILDS)(
   "%s: a source that wrote the table before is no longer deleted, one of another table is",
   async (change) => {
     await start("none");

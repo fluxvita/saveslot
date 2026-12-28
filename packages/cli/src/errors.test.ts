@@ -162,7 +162,7 @@ describe("an error's text (06 §6.3)", () => {
       expires_at: "2026-11-11T21:05:00.000Z",
     });
     expect(text(e)).toContain(
-      "cannot be made for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: submit it again after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V)",
+      "cannot be made for now: its switch rebuilds or first refers to a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: submit it again after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V)",
     );
   });
 

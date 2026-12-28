@@ -2410,8 +2410,8 @@ function blockedBy(
 }
 
 /**
- * A draft whose switch a deletion still pending holds up (05 §6 `pending_list`): it would rebuild,
- * drop or first refer to a table the deletion affects, which could then not be cancelled. A draft
+ * A draft whose switch a deletion still pending holds up (05 §6 `pending_list`): it would rebuild
+ * or first refer to a table the deletion affects, which could then not be cancelled. A draft
  * that waits stays as it is; one that would apply at once was `refused`, and nothing is kept of it.
  */
 function switchBlockedBy(
@@ -2423,7 +2423,7 @@ function switchBlockedBy(
   const ids = arr(deletions);
   const one = ids.length <= 1;
   const which = ids.length > 0 ? t` (${whichAndDue(ids, expiresAt)})` : [];
-  return t`its switch rebuilds, drops or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. ${refused ? t`Submit it again` : t`Confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids, mayCancel) : []}`;
+  return t`its switch rebuilds or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. ${refused ? t`Submit it again` : t`Confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids, mayCancel) : []}`;
 }
 
 const whichAndDue = (ids: readonly unknown[], expiresAt: unknown): Part[] =>
@@ -2734,7 +2734,7 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
     // Blocked by a deletion still pending: no decision named, and the detail says which deletion.
     const decide =
       open && x["blocked"] === true && x["type"] === "schema_change" && mayDecide(x["type"], who)
-        ? t` · cannot be confirmed for now: its switch rebuilds, drops or first refers to a table a deletion still pending affects (pending_show ${idOf(x["id"])} says which); it can be rejected`
+        ? t` · cannot be confirmed for now: its switch rebuilds or first refers to a table a deletion still pending affects (pending_show ${idOf(x["id"])} says which); it can be rejected`
         : open && x["blocked"] === true && x["type"] !== "schema_change"
           ? t` · no decision for now: a deletion still pending affects its target (pending_show ${idOf(x["id"])} says which)`
           : open && x["type"] === "deletion"
