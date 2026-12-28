@@ -259,12 +259,19 @@ export const cancel = async (id: string): Promise<void> => {
   } as never);
 };
 /**
+ * Carries the deletion out, once its grace period is over, and checks nothing: what the makers of
+ * samples use, which run on the code of an earlier release, without `valuesLeftBehind`.
+ */
+export const carryOutUnchecked = async (id: string): Promise<void> => {
+  second += 2 * 86_400;
+  await executeDeletion(s.store, anchor, { tenant: TENANT, id, now: now() } as never);
+};
+/**
  * Carries the deletion out, once its grace period is over. It leaves no copy behind (04 §8.4), unless
  * an earlier release confirmed it (`earlier`): what it listed then is all it clears.
  */
 export const carryOut = async (id: string, by?: "earlier"): Promise<void> => {
-  second += 2 * 86_400;
-  await executeDeletion(s.store, anchor, { tenant: TENANT, id, now: now() } as never);
+  await carryOutUnchecked(id);
   const { left, untold } = await s.store.read((tx) => valuesLeftBehind(tx));
   expect(untold).toEqual([]);
   if (by === undefined) expect(left).toEqual([]);

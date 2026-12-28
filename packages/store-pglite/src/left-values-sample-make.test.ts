@@ -20,7 +20,7 @@ import {
   type Any,
   BACK,
   cancel,
-  carryOut,
+  carryOutUnchecked,
   ctx,
   KINDS,
   type Kind,
@@ -102,7 +102,7 @@ async function converted(r: Row, later: boolean) {
     const x = await load(other);
     await step({ revert: { undo: x.seq } });
   }
-  await carryOut(await remove(90));
+  await carryOutUnchecked(await remove(90));
   await loadIn("g", 2);
   sv = 3;
   if (later) await load("5");
@@ -120,7 +120,7 @@ const HISTORIES: Record<
       const quince = requests();
       await BACK.undo(r);
       await BACK.undo(r);
-      await carryOut(await remove(quince));
+      await carryOutUnchecked(await remove(quince));
     },
   },
   // An earlier deletion makes the write-back take "quince"; then the source of that is deleted.
@@ -132,8 +132,8 @@ const HISTORIES: Record<
       await OPEN["a conflict"](r);
       const first = await remove(medlar);
       const second = await remove(quince);
-      await carryOut(first);
-      await carryOut(second);
+      await carryOutUnchecked(first);
+      await carryOutUnchecked(second);
     },
   },
   "earlier-cancelled": {
@@ -142,7 +142,7 @@ const HISTORIES: Record<
     run: async (r) => {
       const { quince, medlar } = await twoWords(r, 2);
       await cancel(await remove(medlar));
-      await carryOut(await remove(quince));
+      await carryOutUnchecked(await remove(quince));
     },
   },
   // The same with an item open on a stretch narrower than the value.
@@ -157,8 +157,8 @@ const HISTORIES: Record<
       await r.set("latex", { ...NARROW, ver: seen, acknowledge: [] });
       const first = await remove(medlar);
       const second = await remove(quince);
-      await carryOut(first);
-      await carryOut(second);
+      await carryOutUnchecked(first);
+      await carryOutUnchecked(second);
     },
   },
   // The field converted after the deletion; every write is from before it.
@@ -173,7 +173,7 @@ const HISTORIES: Record<
       await r.set("quince");
       const quince = requests();
       await BACK.undo(r);
-      await carryOut(await remove(quince));
+      await carryOutUnchecked(await remove(quince));
     },
   },
   // Nothing left: both sources in one deletion.
@@ -182,7 +182,7 @@ const HISTORIES: Record<
     gone: ["quince", "medlar"],
     run: async (r) => {
       const { quince, medlar } = await twoWords(r, 1);
-      await carryOut(await remove(quince, medlar));
+      await carryOutUnchecked(await remove(quince, medlar));
     },
   },
   // Copies there, but not of a deleted value only: another write states the same word.
@@ -196,7 +196,7 @@ const HISTORIES: Record<
       await BACK.undo(r);
       await r.set("medlar");
       await r.set("quince");
-      await carryOut(await remove(quince));
+      await carryOutUnchecked(await remove(quince));
     },
   },
 };
