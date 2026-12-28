@@ -220,6 +220,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: {
         tablesOf: 1,
         readPositionIndex: 5,
+        readDecisionsCiting: 1,
         readOnlyCancelled: 2,
         readDeletionPositions: 1,
       },
