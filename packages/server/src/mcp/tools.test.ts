@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import {
   LINKED_TOOLS,
   NOT_IN_THIS_VERSION,
+  SLOT_DOCUMENT_GUIDE,
   TOOL_LISTED_WITH,
   TOOL_SCOPES,
   toolsOfScopes,
@@ -1268,6 +1269,31 @@ group("scope", () => {
     }
     expect(tool("channel_list").operation).toBe("channels.list");
     expect(tool("channel_tables").operation).toBe("channels.tables");
+  });
+
+  // An agent decides whether to ask right after it lists the sources, and copies the `link` it is
+  // given: both are said there, to the effect of slot_change's Precondition (05 §4.3 «Exception»).
+  it("channel_list and channel_tables: only adding linked tables is not asked about first, said where slot_change is listed", () => {
+    const names = (scopes: Parameters<typeof principal>[0]) =>
+      new Set(toolsFor(principal(scopes), { linked: true }).map((t) => t.name));
+    const read = names(["saveslot.read"]);
+    const schema = names(["saveslot.read", "saveslot.schema"]);
+    for (const name of ["channel_list", "channel_tables"] as const) {
+      expect(describe(tool(name), schema).description).toMatch(
+        /slot_change.*don't ask, just tell the user after\.$/,
+      );
+      expect(describe(tool(name), read).description).not.toMatch(/slot_change|don't ask/);
+    }
+    expect(describe(tool("channel_list"), schema).description).toContain(
+      "only adding linked tables",
+    );
+    expect(describe(tool("channel_tables"), schema).description).toContain('`kind: "linked"`');
+    const { document } = describe(tool("slot_change"), schema).inputSchema.properties as Record<
+      string,
+      { description: string }
+    >;
+    expect(document?.description).toContain('A linked table: `kind: "linked"`');
+    expect(SLOT_DOCUMENT_GUIDE).toMatch(/^- A linked table .*`kind: "linked"`/m);
   });
 
   it("a call of a tool without its scope needs that scope; anything else needs nothing", () => {
