@@ -195,6 +195,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
     },
+    "apply/resettle.ts": {
+      why: "apply: the block that gave an item a `values.resettled` restates, a block a pending deletion lists included: whether the event is accepted goes by the log, not by what is visible now, and only its `sources` and `deps` are compared",
+      readers: { givenEarlier: 1 },
+    },
     "upgrade/format-8-activity.ts": {
       why: "the step to format 8: each connection's latest range change (`principal`, metadata)",
       readers: { activity7To8: 1 },
