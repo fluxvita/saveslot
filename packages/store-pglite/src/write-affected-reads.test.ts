@@ -757,6 +757,37 @@ describe("possibly_affected marks and a privacy deletion", () => {
   );
 
   it(
+    "set aside by two deletions: the first cancelled moves it to the second; that one cancelled, in effect again",
+    async () => {
+      const a = await run("2026-11-03", 5);
+      await reading({ table: "runs" }, B);
+      // One correction said twice: deleting either source takes it away.
+      const w2 = await writing(
+        [{ intent: "correct", table: "runs", row: a.target.row, ver: a.ver, set: { km: 6 } }],
+        A,
+        {
+          evidence: [
+            { kind: "user_message", text: "no, it was 6 km" },
+            { kind: "user_message", text: "six km, really" },
+          ],
+        },
+      );
+      expect(await stored()).toEqual([{ lifted_by: null, since: w2.seq }]);
+      const first = await deleteSaid("no, it was 6 km");
+      const second = await deleteSaid("six km, really");
+      expect(await stored()).toEqual([{ lifted_by: first, since: w2.seq }]);
+      // The second still takes 6 away: 5 holds, and the mark waits on it.
+      await cancel(first);
+      expect(await stored()).toEqual([{ lifted_by: second, since: w2.seq }]);
+      expect(await shown(a.target.row)).toBeUndefined();
+      await cancel(second);
+      expect(await stored()).toEqual([{ lifted_by: null, since: w2.seq }]);
+      expect(await shown(a.target.row)).toBe("correct");
+    },
+    T,
+  );
+
+  it(
     "set aside, and the deletion carried out: gone",
     async () => {
       const { row } = await readThenCorrected();
