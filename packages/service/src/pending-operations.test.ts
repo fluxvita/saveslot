@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
+import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import {
   initOAuthTables,
   type OAuthStore,
@@ -349,6 +350,52 @@ describe("in the control database only", () => {
     const now = await Promise.all(ids.map((p) => b.ops.get(USER, p.id)));
     expect(now.map((p) => p?.status)).toEqual(want);
   });
+
+  // PostgreSQL only: a store is one connection, on which writes wait for each other anyway.
+  it.skipIf(TEST_BACKEND !== "postgres")(
+    "two at once on two connections: the second waits for the first, and is not one too many",
+    async () => {
+      for (let i = 1; i < PENDING_LIMIT; i++) await b.ops.begin(asked());
+      const second = await secondConnection(join(root, String(n - 1)));
+      try {
+        let release!: () => void;
+        const gate = new Promise<void>((r) => {
+          release = r;
+        });
+        let reached!: () => void;
+        const there = new Promise<void>((r) => {
+          reached = r;
+        });
+        // The last there is room for, recorded and not yet committed.
+        const held = new ControlPendingOperations({
+          write: (fn) =>
+            db.write(async (tx) => {
+              const r = await fn(tx);
+              reached();
+              await gate;
+              return r;
+            }),
+        });
+        const first = held.begin(asked());
+        await there;
+        let answered = false;
+        const other = new ControlPendingOperations(second)
+          .begin(asked({ asker: viewer("s2") }))
+          .catch((e: unknown) => e)
+          .finally(() => {
+            answered = true;
+          });
+        await new Promise((r) => setTimeout(r, 300));
+        const waited = !answered;
+        release();
+        await first;
+        expect([waited, await other]).toEqual([true, refused("limit")]);
+        expect(await b.ops.waiting(USER)).toHaveLength(PENDING_LIMIT);
+      } finally {
+        await second.close();
+      }
+    },
+  );
 
   it("a sign-out and a request at once leave nothing waiting", async () => {
     for (let i = 0; i < 5; i++) {

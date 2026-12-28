@@ -74,6 +74,8 @@ export const TESTED = [
   "packages/service/src/web-sessions.test.ts",
   // What web sessions ask for that waits for confirmation: its table, then both ends of it.
   "packages/service/src/pending-operations.test.ts",
+  // Connections issued after a recent sign-in: the limit held by two connections at once.
+  "packages/service/src/recent-login.test.ts",
   // Two processes' stores of one tenant reaching the same due deletion: carried out once.
   "packages/service/src/due-deletions-processes.test.ts",
   // The residue clean-up's lock across server processes: an advisory lock on the control database.

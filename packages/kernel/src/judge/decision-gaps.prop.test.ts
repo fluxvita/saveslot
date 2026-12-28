@@ -8,7 +8,7 @@ import type { BizPoint } from "@fluxvita/saveslot-contract-core";
 import { evaluateLog, type Op, type TableSchema } from "@fluxvita/saveslot-reference";
 import { Hits, propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFailed } from "vitest";
 import { type Decision, judged } from "./scenarios.fixture.ts";
 
 const RUNS = propRuns(1000);
@@ -99,6 +99,9 @@ describe("decisions on a group whose writes corroborate one field and change the
     ["event", { kind: "event", required: ["f2"], groups: [["f2", "f3"]] }],
   ] as [string, TableSchema][])("%s table: as the reference evaluator judges them", (_, schema) => {
     const isState = schema.kind === "state";
+    // Told on any failure: fast-check tells it of a counterexample only, not of the counts below.
+    const seed = SEED ?? Math.floor(Math.random() * 2 ** 31);
+    onTestFailed(() => console.log(`${schema.kind} table: PROP_SEED=${seed}`));
     // About 4.5% of the samples hit on a state table and 2.6% on an event table.
     const hits = new Hits(0.005);
     let missing = 0;
@@ -155,13 +158,15 @@ describe("decisions on a group whose writes corroborate one field and change the
       ),
       {
         numRuns: RUNS,
-        ...(SEED !== undefined ? { seed: SEED } : {}),
+        seed,
         ...(PATH ? { path: PATH, endOnFailure: true } : {}),
       },
     );
     hits.check();
-    // Only a state table has days without a value.
     if (process.env["JUDGE_STATS"]) console.log(schema.kind, { missing });
-    expect(missing > 0).toBe(isState);
+    // Only a state table has days without a value. How many samples come to a required field left
+    // out there is by chance, none at times; the fixed cases of both reasons are in
+    // decision-gaps.test.ts.
+    if (!isState) expect(missing).toBe(0);
   });
 });
