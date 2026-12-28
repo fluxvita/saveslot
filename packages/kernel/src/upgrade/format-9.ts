@@ -14,10 +14,15 @@
 // by nothing. The step may drop what 0.6 has because this release is a stop-all upgrade («Steps
 // only add»: no process of the previous version runs any more).
 //
+// It adds the index of `external_keys` by the row that yielded a key: a write to a table with an
+// external key looks entries up by it, once an op, and read the whole table without it. Few rows
+// ever yield a key, so the index holds only those.
+//
 // Format 9 is not settled until the first tag that writes it. Until then a store already at 9 (a
 // development build's) does not run this step again and lacks what is added here after it was made:
 // such stores are rebuilt, not upgraded, and no sample of format 9 is made.
 
+import { EXTERNAL_KEYS_YIELDED_DDL } from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 
 /** The step's change of `base_sources`. */
@@ -25,4 +30,15 @@ export async function dropCorroborationEnds8To9(tx: UpgradeTx): Promise<void> {
   await tx.query("ALTER TABLE base_sources DROP COLUMN corroboration_ends");
 }
 
-export const STEP_8_TO_9: UpgradeStep = { from: 8, run: dropCorroborationEnds8To9 };
+/** The step's change of `external_keys`. */
+export async function yieldedIndex8To9(tx: UpgradeTx): Promise<void> {
+  await tx.query(EXTERNAL_KEYS_YIELDED_DDL);
+}
+
+export const STEP_8_TO_9: UpgradeStep = {
+  from: 8,
+  run: async (tx) => {
+    await dropCorroborationEnds8To9(tx);
+    await yieldedIndex8To9(tx);
+  },
+};

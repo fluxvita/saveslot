@@ -8,6 +8,7 @@ import {
   activity7To8,
   dropCorroborationEnds8To9,
   toFormat7InTx,
+  yieldedIndex8To9,
 } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 
@@ -44,11 +45,13 @@ export async function stepGivesTheSame(
 ): Promise<void> {
   const had = want ?? (await activityFilled(s));
   // One transaction, which leaves the format the store was opened with: a PostgreSQL store checks
-  // it at the start of each. The step from 8 drops the column the way back put in.
+  // it at the start of each. The step from 8 drops the column the way back put in and
+  // makes the index it took away.
   await s.write(async (tx) => {
     await toFormat7InTx(tx);
     await activity7To8(tx);
     await dropCorroborationEnds8To9(tx);
+    await yieldedIndex8To9(tx);
     await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
       String(STORAGE_FORMAT_VERSION),
       META_KEYS.storageFormat,

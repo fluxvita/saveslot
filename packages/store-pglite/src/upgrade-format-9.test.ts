@@ -1,5 +1,7 @@
 // The step from storage format 8 to 9 (kernel upgrade/format-9.ts): `base_sources` loses the column
-// `corroboration_ends`, and has then the columns, in order, of a store made at this format.
+// `corroboration_ends`, and has then the columns, in order, of a store made at this format;
+// `external_keys` gains the index by `yielded_row`, and the indexes are those of such a store. With
+// the index, neither lookup by `yielded_row` reads the whole table.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,9 +21,20 @@ const columns = async (s: TenantStore) =>
     )
   ).rows.map((r) => r.c);
 
+/** Every index of the kernel's schema, by its definition. */
+const indexes = async (s: TenantStore) =>
+  (
+    await s.read((tx) =>
+      tx.query<{ d: string }>(
+        "SELECT indexdef AS d FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexdef",
+      ),
+    )
+  ).rows.map((r) => r.d);
+
 let root: string;
 let ref: { readonly kind: "pglite"; readonly dir: string };
 let fresh: string[];
+let freshIndexes: string[];
 const formatOf = async (s: TenantStore) =>
   Number(
     (
@@ -37,6 +50,7 @@ beforeEach(async () => {
   ref = { kind: "pglite", dir: join(root, "tenant") };
   const made = await testBackend().open(ref, { create: true });
   fresh = await columns(made);
+  freshIndexes = await indexes(made);
   await made.write((tx) => toFormat8InTx(tx));
   await made.close();
 }, T);
@@ -47,15 +61,17 @@ const upgraded = async () => {
   try {
     expect(await formatOf(up)).toBe(STORAGE_FORMAT_VERSION);
     expect(await columns(up)).toEqual(fresh);
+    expect(await indexes(up)).toEqual(freshIndexes);
   } finally {
     await up.close();
   }
 };
 
 it(
-  "drops the column, the others as a new store has them; opened again, nothing to do",
+  "drops the column and adds the index, the rest as a new store has them; opened again, nothing to do",
   async () => {
     expect(fresh).not.toContain("corroboration_ends");
+    expect(freshIndexes.filter((d) => d.includes("(yielded_row)"))).toHaveLength(1);
     await upgraded();
     await upgraded();
   },
@@ -87,6 +103,42 @@ it(
         sqlState: "22012",
       });
     await upgraded();
+  },
+  T,
+);
+
+it(
+  "a key's lookups by the row that yielded it use the index, not the whole table",
+  async () => {
+    const up = await testBackend().open(ref);
+    try {
+      await up.write((tx) =>
+        tx.query(
+          `INSERT INTO external_keys (table_id, key_values, holder_row, yielded_row, state)
+           SELECT 'tb_' || (i % 3), '["' || i || '"]', 'r_' || i,
+                  CASE WHEN i % 1000 = 0 THEN 'y_' || i END, 'present'
+             FROM generate_series(1, 30000) i`,
+        ),
+      );
+      await up.write((tx) => tx.query("ANALYZE external_keys"));
+      // As write/receipt.ts and write/pipeline.ts (`yieldedTo`) ask.
+      for (const where of ["(holder_row = $2 OR yielded_row = $2)", "yielded_row = $2"]) {
+        const plan = (
+          await up.read((tx) =>
+            tx.query<Record<string, string>>(
+              `EXPLAIN SELECT holder_row FROM external_keys WHERE table_id = $1 AND ${where}`,
+              ["tb_1", "y_1000"],
+            ),
+          )
+        ).rows
+          .map((r) => Object.values(r)[0])
+          .join("\n");
+        expect(plan).toContain("external_keys_yielded");
+        expect(plan).not.toContain("Seq Scan");
+      }
+    } finally {
+      await up.close();
+    }
   },
   T,
 );

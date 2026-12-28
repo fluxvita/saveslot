@@ -118,7 +118,7 @@ export { toFormat6InTx } from "./upgrade/format-6.fixture.ts";
 export { toFormat7InTx } from "./upgrade/format-7.fixture.ts";
 export { toFormat8InTx } from "./upgrade/format-8.fixture.ts";
 export { activity7To8 } from "./upgrade/format-8-activity.ts";
-export { dropCorroborationEnds8To9 } from "./upgrade/format-9.ts";
+export { dropCorroborationEnds8To9, yieldedIndex8To9 } from "./upgrade/format-9.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,
