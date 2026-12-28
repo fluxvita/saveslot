@@ -44,7 +44,7 @@
 // with both ops by key and deletion events is refused as not modelled (deletions meeting sync are
 // P3).
 //
-// Not modelled in this first version: schema switches and constant backfill, premises, `ref`
+// Not modelled in this first version: premises, `ref`
 // fields and high impact ②, system rulings, deletion of evidence and deletion by row (07-scope-v1:
 // later), `deps`.
 
@@ -73,6 +73,15 @@ export interface NumberShape {
   readonly factor?: string;
   readonly scale: number;
   readonly rounding: Rounding;
+}
+
+/** A field's constraints in the new version, as far as a constant `backfill` is judged by them. */
+export interface Constraint {
+  readonly required?: boolean;
+  /** Bounds as exact decimal text, in the field's new unit. */
+  readonly min?: string;
+  readonly max?: string;
+  readonly values?: readonly string[];
 }
 
 /** How one field's values cross the switch. */
@@ -203,9 +212,9 @@ export interface ConfirmOp extends OpBase {
 }
 
 /**
- * A schema switch that rebuilt the table (`schema.switched`, 09 §5.5), without a constant `backfill`
- * (not modelled in a log). What was written before it is judged on the old version, its values are
- * converted here, and what follows is judged on the converted ones (03-deletion «Replay rules»).
+ * A schema switch that rebuilt the table (`schema.switched`, 09 §5.5). What was written before it is
+ * judged on the old version, its values are converted here, and what follows is judged on the
+ * converted ones (03-deletion «Replay rules»).
  */
 export interface SwitchOp extends OpBase {
   readonly kind: "switch";
@@ -224,6 +233,14 @@ export interface SwitchOp extends OpBase {
    * model does not know. Absent: all of it.
    */
   readonly superseded?: readonly { readonly event: Seq; readonly target: FieldId | "existence" }[];
+  /** The new version's constraints, by field: where a constant `backfill` gives a value. */
+  readonly constraints?: Readonly<Partial<Record<FieldId, Constraint>>>;
+  /**
+   * The constant `backfill`, by field, as a value of the new version. Where it gives one is as
+   * first evaluated; a deletion takes a stretch of a state table with any source of one of its
+   * ends (03-deletion «Other», the row for the constant `backfill`), and none is given again.
+   */
+  readonly backfill?: Readonly<Partial<Record<FieldId, FieldValue>>>;
 }
 
 export type Op = WriteOp | RevokeOp | UndoOp | ResolveOp | ConfirmOp | SwitchOp;
