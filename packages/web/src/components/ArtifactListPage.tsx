@@ -35,11 +35,14 @@ export function ArtifactListPage({
   client,
   locale,
   onOpenArtifact,
+  onOpenShared,
   onUnauthorized,
 }: {
   readonly client: WebClient;
   readonly locale: ViewerLocale;
   readonly onOpenArtifact: (id: string) => void;
+  /** To what others share with this account; none in local mode, which has no sharing. */
+  readonly onOpenShared: (() => void) | undefined;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
@@ -120,6 +123,11 @@ export function ArtifactListPage({
         <div>
           <h1>{s.listHeading}</h1>
           <p className="wv-list-sub">{s.listSubtitle}</p>
+          {onOpenShared !== undefined && (
+            <button type="button" className="wv-crumb-link" onClick={onOpenShared}>
+              {s.shared.heading}
+            </button>
+          )}
         </div>
         <button
           type="button"

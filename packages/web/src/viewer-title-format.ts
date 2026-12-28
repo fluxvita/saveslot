@@ -20,6 +20,8 @@ export function routeTitle(locale: ViewerLocale, kind: ViewerRoute["kind"]): str
     pending_item: null,
     artifacts: s.listHeading,
     artifact: null,
+    shared_list: s.shared.heading,
+    shared: null,
     reads: s.readsHeading,
     connections: s.connectionsHeading,
     not_found: s.notFoundTitle,
