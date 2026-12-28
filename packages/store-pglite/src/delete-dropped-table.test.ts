@@ -755,8 +755,8 @@ describe.each(["executed", "cancelled"] as const)(
   },
 );
 
-// The deletion closes the item, not the drop; cancelled, the revoke is on a table nothing refers to
-// any more, and is judged anew.
+// Only a revoke of the whole row awaits its referrers' confirmation, and its words are an operation
+// source: without them it still awaits (03-deletion «Operation source»), and the drop closes its item.
 it.each(["executed", "cancelled"] as const)(
   "a revoke awaiting its referrers' confirmation, its own words deleted, then both tables dropped: the deletion %s",
   async (how) => {
@@ -771,11 +771,11 @@ it.each(["executed", "cancelled"] as const)(
     const r = await w("we said revokeword", [{ ...on, intent: "revoke", ver: a.ops[0].ver }]);
     expect(r.pending[0].reason).toBe("referenced_row");
     const d = await confirm(await preview("revokeword"));
-    const closed = await items();
-    expect(closed).toEqual(["awaiting_confirmation superseded"]);
+    expect(await items()).toEqual(["awaiting_confirmation open"]);
     await same();
     await draft([RUNS], ["meals", "dishes"]);
-    expect(await items()).toEqual(closed);
+    const closed = await items();
+    expect(closed).toEqual(["awaiting_confirmation superseded"]);
     await same();
     await end(how, d.deletion.id);
     expect(await items()).toEqual(closed);

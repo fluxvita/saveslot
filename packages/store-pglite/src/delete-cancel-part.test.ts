@@ -320,7 +320,7 @@ it.each([
 );
 
 it(
-  "dropping the table in the grace period is refused, so the deletion can still be cancelled (07-scope-v1 «Two more cases of cancelling a deletion»)",
+  "the table dropped in the grace period: the deletion can still be cancelled, its item not opened again (03-deletion «Rows of a table dropped since»)",
   async () => {
     await candidate("trips");
     const id = await remove(PLACE);
@@ -335,19 +335,19 @@ it(
     } as never);
     const [item] = await rows("SELECT id FROM pending_items WHERE type = 'schema_change'");
     const i: Any = await pending(s.store, ctx(), { id: item.id });
-    const confirm = async () =>
-      resolve$(s.store, ctx(), {
-        id: item.id,
-        item_ver: i.item_ver,
-        decision: "confirm",
-      } as never);
-    const refused: Any = await confirm().catch((e) => e);
-    expect({ code: refused.code, reason: refused.detail?.reason }).toEqual({
-      code: "invalid_argument",
-      reason: "pending_deletion_target",
-    });
+    const dropped: Any = await resolve$(s.store, ctx(), {
+      id: item.id,
+      item_ver: i.item_ver,
+      decision: "confirm",
+    } as never);
+    expect(dropped.schema.switched).toBe(true);
+    const open = () => rows("SELECT type FROM pending_items WHERE state = 'open' ORDER BY type");
+    // The deletion itself, waiting for its time; the row's item closed with the table.
+    expect(await open()).toEqual([{ type: "deletion" }]);
+    await sameFromEmpty();
     await cancel(id);
-    expect(((await confirm()) as Any).schema.switched).toBe(true);
+    expect(await open()).toEqual([]);
+    await sameFromEmpty();
   },
   T,
 );
