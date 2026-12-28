@@ -1057,6 +1057,22 @@ export class TenantPool {
   }
 
   /**
+   * The rows of the index of shares that a withdrawal or an Artifact's deletion left behind
+   * (12-artifacts/06-sharing «6. Where it is stored»), with the clean-up below. Never throws.
+   */
+  async #tidyShares(tenant: TenantId, store: TenantStore): Promise<void> {
+    try {
+      await this.options.control.artifactShares?.tidy(
+        tenant,
+        store,
+        this.options.appRole ?? DEFAULT_APP_ROLE,
+      );
+    } catch (e) {
+      this.#requestsCleanupFailed(tenant, e);
+    }
+  }
+
+  /**
    * The hourly clean-up of expired Artifact idempotency records (./artifact-requests.ts) in each
    * tenant open now, as a use; a closed tenant is not opened for it (its next opening cleans up).
    * Never throws: a failure is reported (`onRequestsCleanupFailed`) and the rest go on; the pool
@@ -1078,6 +1094,7 @@ export class TenantPool {
               now,
               (e) => this.#requestsCleanupFailed(tenant, e),
             );
+            await this.#tidyShares(tenant, t.store);
           },
           // The service's own upkeep, not a request's: not counted against the tenant's bound, so
           // a busy tenant does not keep its expired records (02-architecture §5 «Rate limiting and quotas»).
@@ -1627,7 +1644,7 @@ export class TenantPool {
           this.options.appRole ?? DEFAULT_APP_ROLE,
           this.#now(),
           (e) => this.#requestsCleanupFailed(tenant, e),
-        );
+        ).then(() => this.#tidyShares(tenant, store));
       const slot = this.#slot(tenant);
       slot.frozen = frozen;
       // One storage object for as long as the tenant is open: what the kernel keeps by storage

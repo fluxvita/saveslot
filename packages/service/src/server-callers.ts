@@ -164,6 +164,9 @@ function servedTenant(
       intervals: PROCESS_INTERVALS,
       ...(t.app instanceof AppStorageUnavailable ? { unavailable: t.app.reason } : {}),
       ...(o.control.artifactRegister !== undefined ? { register: o.control.artifactRegister } : {}),
+      deleted: async (artifact) => {
+        await o.control.artifactShares?.dropArtifact(tenant, artifact).catch(() => {});
+      },
       ...(o.artifactLink !== undefined ? { link: o.artifactLink } : {}),
     },
     ...(o.viewerLink !== undefined ? { viewer: o.viewerLink } : {}),

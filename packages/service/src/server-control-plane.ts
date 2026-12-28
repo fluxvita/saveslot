@@ -33,7 +33,9 @@ import {
 import type { ArtifactRegister } from "./artifact-register.ts";
 import { serverArtifactRegister } from "./artifact-register-server.ts";
 import { ARTIFACT_SHARE_INDEX } from "./artifact-share-index.ts";
+import { artifactShareRows } from "./artifacts/share-index.ts";
 import type {
+  ArtifactShareRows,
   CredentialEntry,
   DeletionDeclared,
   DeletionWaiting,
@@ -664,12 +666,14 @@ export class ServerControlPlane implements ServerControl {
   readonly #db: ControlDb;
   readonly anchors: AnchorStore;
   readonly artifactRegister: ArtifactRegister;
+  readonly artifactShares: ArtifactShareRows;
   readonly names: TenantNaming;
 
   private constructor(db: ControlDb) {
     this.#db = db;
     this.anchors = new ControlAnchorStore(db);
     this.artifactRegister = serverArtifactRegister(db);
+    this.artifactShares = artifactShareRows(db);
     this.names = tenantNaming(db);
   }
 

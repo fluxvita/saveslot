@@ -15,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../../test-backend/src/second-connection.fixture.ts";
 import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
+import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
 import { ContractError } from "../contract-error.ts";
 import type { UserId } from "../control-plane.ts";
 import { CursorKeys } from "../cursor.ts";
@@ -31,14 +32,14 @@ import {
 import { initControlPlane } from "../server-control-plane.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { CheckIntervals } from "./interval.ts";
-import type { ArtifactCall } from "./reads.ts";
+import { type ArtifactCall, artifactGet } from "./reads.ts";
 import { artifactAccess } from "./share-access.ts";
 import { sharedEvaluate } from "./share-evaluate.ts";
-import { indexedShares, standingOf } from "./share-index.ts";
+import { artifactShareRows, indexedShares, standingOf } from "./share-index.ts";
 import { SHARES_MAX } from "./share-storage.ts";
 import { SharedWithMe } from "./shared.ts";
 import { ArtifactSharing } from "./sharing.ts";
-import { artifactCreate, artifactUpdate } from "./writes.ts";
+import { artifactCreate, artifactDelete, artifactUpdate } from "./writes.ts";
 
 type Loose = ReturnType<typeof JSON.parse>;
 
@@ -795,6 +796,38 @@ describe("an Artifact shared by an invitation", () => {
     );
 
     it(
+      "an Artifact deleted by its operation: all its rows go, another's stay",
+      async () => {
+        await confirm(await accepted());
+        const other = await create();
+        const stays = (await confirm(await accepted(ANN, other))).resultId;
+        const told: string[] = [];
+        const remove = async (id: string, deleted: (a: string) => Promise<void>) => {
+          const c = call();
+          const artifacts = {
+            ...(c.tenant.artifacts as NonNullable<typeof c.tenant.artifacts>),
+            register: new FileArtifactRegister(artifactRegisterFile(join(root, "home", "control"))),
+            deleted,
+          };
+          const got = (await artifactGet({ ...c, params: { artifact: id } })) as Loose;
+          await artifactDelete({
+            ...c,
+            tenant: { ...c.tenant, artifacts },
+            params: { artifact: id, base_rev: got.artifact.rev_token },
+          });
+        };
+        const drop = artifactShareRows(db).dropArtifact;
+        await remove(artifact, async (a) => {
+          told.push(a);
+          await drop(t.tenant, a);
+        });
+        expect(told).toEqual([artifact]);
+        expect((await index()).map((r) => r.share)).toEqual([stays]);
+      },
+      T,
+    );
+
+    it(
       "stopped half way stays, one from before a restore too: it was never given",
       async () => {
         const id = await accepted();
@@ -819,6 +852,10 @@ describe("an Artifact shared by an invitation", () => {
         );
         await sql("UPDATE artifact_share_index SET restore_count = -1");
         expect(await standing()).toEqual([[c.resultId, "restored"]]);
+        // The Artifact is not there after the restore: no list of its shares is left to take it off.
+        await app((a) => a.query(`DELETE FROM ${S}.artifacts WHERE id = $1`, [artifact]));
+        expect(await standing()).toEqual([]);
+        expect(await index()).toEqual([]);
       },
       T,
     );

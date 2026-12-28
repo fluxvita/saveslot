@@ -2451,6 +2451,46 @@ describe("the clean-up of expired Artifact idempotency records (02-architecture 
   );
 
   it(
+    "the share index's rows left behind go on opening and every hour; another tenant's stay",
+    async () => {
+      const [e, other] = [await tenantOf(owner()), await tenantOf(owner())];
+      const failed: unknown[] = [];
+      const p = pool(60_000, { onRequestsCleanupFailed: (_t, err) => failed.push(err) });
+      const row = (share: string, tenant: string, restores: number) =>
+        control.write((tx) =>
+          tx.query("INSERT INTO artifact_share_index VALUES ($1, $1, 'A', $2, $1, 'vw', $3, $4)", [
+            share,
+            tenant,
+            restores,
+            NOW,
+          ]),
+        );
+      const rows = async () =>
+        (
+          await control.read((tx) =>
+            tx.query<{ share: string }>(
+              "SELECT share FROM artifact_share_index WHERE tenant IN ($1, $2) ORDER BY share",
+              [e.id, other.id],
+            ),
+          )
+        ).rows.map((r) => r.share);
+      const of = (name: string) => `${name}-${e.id}`;
+      await row(of("a-left"), e.id, 0);
+      // From before a restore, its Artifact not there after it.
+      await row(of("b-restored"), e.id, -1);
+      await row(of("c-other"), other.id, 0);
+      await p.use(e.id, async () => {});
+      expect(await rows()).toEqual([of("c-other")]);
+      await row(of("a-left"), e.id, 0);
+      await p.cleanUpArtifactRequests(NOW);
+      expect(await rows()).toEqual([of("c-other")]);
+      expect(failed).toEqual([]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "every hour in the tenants open, without opening a closed one or holding an idle one open",
     async () => {
       const open = await tenantOf(owner());
