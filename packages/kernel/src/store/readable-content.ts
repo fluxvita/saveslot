@@ -201,8 +201,8 @@ export const cellWithheld = (v: string, withholding: boolean, t: CompiledBaseTab
 
 /**
  * SQL: whether existence item `x` (an alias of `log_content`: an `existence/<k>` or a restatement of
- * one) brings the row back; else it revokes. The item says it, not its event: a write-back carries
- * the intent of what it takes back, and one event may hold both kinds (09-event-format §5.7).
+ * one) brings the row back; else it revokes. The item says it, not its event: a revert's
+ * intent is its caller's, or that of what it takes back (09-event-format §6.2).
  */
 const restores = (x: string): string =>
   `COALESCE((${x}.body::jsonb ->> 'restored')::boolean, FALSE)`;

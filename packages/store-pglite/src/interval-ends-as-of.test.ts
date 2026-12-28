@@ -1512,10 +1512,12 @@ describe("a field's no value a removed revoke caused (#651)", () => {
     const d = deleteRevoke ? await deleteSource("DELETED none from 11-10 to 11-20") : undefined;
     return { entity, fSeq, d };
   };
+  /** The entity's version, read on a day outside the revoke: today is inside its gap. */
   const verNow = async (entity: string): Promise<string> =>
-    (((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[]).find(
-      (y) => y.entity === entity,
-    ).ver;
+    (
+      ((await query(s.store, ctx(), { table: "budget", at: "2026-11-08" } as never)) as Any)
+        .rows as Any[]
+    ).find((y) => y.entity === entity).ver;
   const gapRows = (r: Any) =>
     (r.rows as Any[]).filter(
       (x) => x.values.amount === "6000" && x.values.note !== "n" && x.valid_from !== "2026-11-05",
@@ -1623,26 +1625,59 @@ describe("a field's no value a removed revoke caused (#651)", () => {
   );
 
   it(
-    "an undone write that had filled a revoke's gap: the undo writes a revoke back, and it counts",
+    "an undone undo of a revoke, sent as an update: it writes the revoke back, and that counts",
     async () => {
-      // The gap 11-10..11-20 is the revoke's; 6000 over 11-05..11-25 filled it; that is undone.
-      const { entity, fSeq } = await setUp(false);
+      const a = await w("5000 and a note from october", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        set: { amount: "5000", note: "n" },
+      });
+      const entity = a.ops[0].target.entity as string;
+      const r = await w("DELETED none from 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
       const u = await confirmFirst(
-        await w("undo the 6000", { entity, ver: await verNow(entity), revert: { undo: fSeq } }),
+        await w("undo the none", { entity, ver: await verNow(entity), revert: { undo: r.seq } }),
       );
-      expect(await revokesOn(entity, opOf(u))).toContainEqual([
+      // The caller states the intent, so the event does not say `revoke`.
+      const back = await confirmFirst(
+        await w("undo the undo", {
+          intent: "update",
+          entity,
+          ver: await verNow(entity),
+          revert: { undo: opOf(u) },
+        }),
+      );
+      expect(await revokesOn(entity, opOf(back))).toContainEqual([
         "2026-11-10",
         "2026-11-20",
-        opOf(u),
+        opOf(back),
       ]);
-      // Filled again, with the revoke's words deleted: the note's no value is not given.
-      const again = await fill(entity, "7000");
+      const f = await fill(entity, "6000");
       await deleteSource("DELETED none from 11-10 to 11-20");
-      const inGap = (await asOf(entity, opOf(again))).rows.filter(
-        (x: Any) => x.values.amount === "7000" && x.values.note !== "n",
+      const inGap = (await asOf(entity, opOf(f))).rows.filter(
+        (x: Any) => x.values.amount === "6000" && x.values.note !== "n",
       );
       expect(inGap.length).toBeGreaterThan(0);
       for (const x of inGap) expect("note" in x.values).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    "an undone write that had filled a revoke's gap: the revoke counts as it was, none written back",
+    async () => {
+      const { entity, fSeq } = await setUp(false);
+      const before = await revokesOn(entity, fSeq);
+      expect(before.map((x) => x.slice(0, 2))).toEqual([["2026-11-10", "2026-11-20"]]);
+      const u = await confirmFirst(
+        await w("undo the 6000", { entity, ver: await verNow(entity), revert: { undo: fSeq } }),
+      );
+      expect(await revokesOn(entity, opOf(u))).toEqual(before);
     },
     T,
   );
