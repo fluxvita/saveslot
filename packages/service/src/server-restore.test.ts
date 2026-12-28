@@ -359,11 +359,13 @@ describe("restoreTenantFromBackup", () => {
       const phone = await connection(id, "phone");
       const laptop = await connection(id, "laptop");
       // The control database kept the revocation; the put-back log has the connection active.
-      await cp.anchors.putPrincipal(id, {
-        principal: phone,
-        state: "revoked",
-        scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
-      });
+      await cp.anchors.putPrincipals(id, [
+        {
+          principal: phone,
+          state: "revoked",
+          scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+        },
+      ]);
       await putBack(id, 2);
       const dropped: [string, string][] = [];
       const oauth = {
@@ -379,7 +381,11 @@ describe("restoreTenantFromBackup", () => {
         now: NOW,
         oauth,
       });
-      expect(r.reapplied).toEqual({ revoked: [{ id: phone, name: "phone" }], ranges: [] });
+      expect(r.reapplied).toEqual({
+        revoked: [{ id: phone, name: "phone" }],
+        ranges: [],
+        members: { revoked: [], changed: [] },
+      });
       expect(dropped).toEqual([[id, phone]]);
       expect(laptop).not.toBe(phone);
     },
@@ -800,8 +806,8 @@ describe("the anchor store the restore flow is given", () => {
         async putDeletion() {
           this.#calls.push("putDeletion");
         }
-        async putPrincipal() {
-          this.#calls.push("putPrincipal");
+        async putPrincipals() {
+          this.#calls.push("putPrincipals");
         }
         async removeDeletion() {
           this.#calls.push("removeDeletion");
@@ -834,7 +840,7 @@ describe("the anchor store the restore flow is given", () => {
       const members: Record<keyof AnchorStore, true> = {
         read: true,
         putDeletion: true,
-        putPrincipal: true,
+        putPrincipals: true,
         removeDeletion: true,
         advanceHighWater: true,
         beginRestore: true,

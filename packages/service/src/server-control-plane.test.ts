@@ -798,7 +798,7 @@ describe("the anchor store's writes are the control database's own", () => {
     async () => {
       const { cp } = await controlPlane();
       await cp.anchors.putDeletion(TENANT, deletionEntry(1));
-      await cp.anchors.putPrincipal(TENANT, principalEntry(1));
+      await cp.anchors.putPrincipals(TENANT, [principalEntry(1)]);
       await cp.anchors.advanceHighWater(TENANT, 5);
       await expect(cp.anchors.endRestore(TENANT, "rs_1", 9)).rejects.toMatchObject({
         code: "not_in_progress",

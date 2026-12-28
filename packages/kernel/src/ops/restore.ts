@@ -24,7 +24,13 @@
 // (`registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
 // thing come back.
 
-import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
+import {
+  type Instant,
+  isId,
+  type NodeId,
+  type Seq,
+  type TenantId,
+} from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, forgetRestores, readTail, recordedAt } from "../log/index.ts";
 import { loadRsql } from "../rules/index.ts";
@@ -33,7 +39,7 @@ import type { TenantStore } from "../store/ports.ts";
 import {
   ConnectionStateError,
   catchUpConnectionState,
-  impossibleConnections,
+  impossibleStates,
   type ReappliedState,
   reapplyConnectionState,
 } from "./connection-state.ts";
@@ -223,7 +229,7 @@ async function runFlow(
   }
   // A connection state normal running cannot leave: refused before anything changes, as the
   // registry's refusals are.
-  const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
+  const impossible = await o.store.read((tx) => impossibleStates(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
   // Whether a deletion is due yet is taken as of this restore's beginning, its event's time, or the
   // time the event will get while the log has none, so that the checks before writing and a restore
@@ -301,7 +307,7 @@ async function runFlow(
         logEnd: end?.seq ?? done.seq,
         resumed: false,
         eventWasThere: true,
-        reapplied: { revoked: [], ranges: [] },
+        reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
         deletions: NOTHING_REAPPLIED,
       };
     }
@@ -355,7 +361,11 @@ async function runFlow(
   );
   if (o.revokedCleanup !== undefined) {
     const { principals } = await o.anchor.read(o.tenant);
-    await o.revokedCleanup(principals.filter((e) => e.state === "revoked").map((e) => e.principal));
+    await o.revokedCleanup(
+      principals
+        .filter((e) => e.state === "revoked" && isId("connection", e.principal))
+        .map((e) => e.principal),
+    );
   }
 
   // Step 4.

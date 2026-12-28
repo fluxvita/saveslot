@@ -1768,11 +1768,13 @@ describe("carrying it out", () => {
       const o = a.entry.owner;
       // What a revocation writes (03-deletion «Connection state»), and the rest a tenant may have:
       // the Artifact deletion register, a confirmation page token, the viewer's code and session.
-      await cp.anchors.putPrincipal(a.tenant, {
-        principal: `ci_${"A".repeat(26)}`,
-        state: "revoked",
-        scopes: ["saveslot.read"],
-      });
+      await cp.anchors.putPrincipals(a.tenant, [
+        {
+          principal: `ci_${"A".repeat(26)}`,
+          state: "revoked",
+          scopes: ["saveslot.read"],
+        },
+      ]);
       // The deletion register's entries, of both kinds: a privacy deletion's and a whole slot's.
       const entry = {
         deletion: `pi_${"1".repeat(16)}`,

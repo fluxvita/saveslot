@@ -61,7 +61,8 @@ import {
   isCount,
   isName,
   newerEntry,
-  principalEntryProblem,
+  principalEntriesProblem,
+  withPrincipals,
 } from "./anchor-check.ts";
 
 /** The file operations this store uses. Replaceable in tests, to fail a step on purpose. */
@@ -282,15 +283,15 @@ class FileAnchorStore implements AnchorStore {
     });
   }
 
-  putPrincipal(tenant: TenantId, entry: PrincipalEntry): Promise<void> {
-    const p = principalEntryProblem(entry);
+  putPrincipals(tenant: TenantId, entries: readonly PrincipalEntry[]): Promise<void> {
+    const p = principalEntriesProblem(entries);
     if (p !== undefined) return reject("invalid_entry", `connection state: ${p}`);
-    const e = copyPrincipalEntry(entry);
-    return this.#update(tenant, (a) => {
-      const i = a.principals.findIndex((x) => x.principal === e.principal);
-      const principals = i < 0 ? [...a.principals, e] : a.principals.with(i, e);
-      return { anchor: { ...a, principals }, result: undefined };
-    });
+    if (entries.length === 0) return Promise.resolve();
+    const given = entries.map(copyPrincipalEntry);
+    return this.#update(tenant, (a) => ({
+      anchor: { ...a, principals: withPrincipals(a.principals, given) },
+      result: undefined,
+    }));
   }
 
   removeDeletion(tenant: TenantId, deletion: DeletionId): Promise<void> {

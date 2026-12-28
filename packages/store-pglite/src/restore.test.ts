@@ -301,7 +301,7 @@ describe("restoreTenant", () => {
         read: anchor.read.bind(anchor),
         beginRestore: anchor.beginRestore.bind(anchor),
         putDeletion: anchor.putDeletion.bind(anchor),
-        putPrincipal: anchor.putPrincipal.bind(anchor),
+        putPrincipals: anchor.putPrincipals.bind(anchor),
         advanceHighWater: anchor.advanceHighWater.bind(anchor),
         endRestore: async () => {
           throw new Error("crash before step 5");

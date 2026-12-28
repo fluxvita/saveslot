@@ -25,10 +25,11 @@ import {
   isName,
   newerEntry,
   type PrincipalEntry,
-  principalEntryProblem,
+  principalEntriesProblem,
   type ReadTx,
   type TenantRef,
   type Tx,
+  withPrincipals,
 } from "@fluxvita/saveslot-kernel";
 import type { ArtifactRegister } from "./artifact-register.ts";
 import { serverArtifactRegister } from "./artifact-register-server.ts";
@@ -1064,15 +1065,15 @@ class ControlAnchorStore implements AnchorStore {
     });
   }
 
-  putPrincipal(tenant: TenantId, entry: PrincipalEntry): Promise<void> {
-    const p = principalEntryProblem(entry);
+  putPrincipals(tenant: TenantId, entries: readonly PrincipalEntry[]): Promise<void> {
+    const p = principalEntriesProblem(entries);
     if (p !== undefined) return reject(`connection state: ${p}`);
-    const e = copyPrincipalEntry(entry);
-    return this.#update(tenant, (a) => {
-      const i = a.principals.findIndex((x) => x.principal === e.principal);
-      const principals = i < 0 ? [...a.principals, e] : a.principals.with(i, e);
-      return { anchor: { ...a, principals }, result: undefined };
-    });
+    if (entries.length === 0) return Promise.resolve();
+    const given = entries.map(copyPrincipalEntry);
+    return this.#update(tenant, (a) => ({
+      anchor: { ...a, principals: withPrincipals(a.principals, given) },
+      result: undefined,
+    }));
   }
 
   removeDeletion(tenant: TenantId, deletion: string): Promise<void> {
