@@ -400,7 +400,9 @@ export async function findRead(
 
 /**
  * The actor's reads under a task that read the target, latest first (buffered ones are later). Reads
- * as of a record time do not count: what they read was not in effect (04-contract §2).
+ * as of a record time do not count: what they read was not in effect (04-contract §2). Nor do those
+ * made for an account an Artifact is shared with, which the actor did not see
+ * (12-artifacts/06-sharing §4).
  */
 export async function readsOfTask(
   tx: ReadTx,
@@ -412,7 +414,8 @@ export async function readsOfTask(
 ): Promise<FoundRead[]> {
   const r = await tx.query<ReadRowSql>(
     `SELECT l.read_id, l.actor, l.task, l.at, l.pos, l.slot_id, l.table_id, l.valid FROM read_log l
-     WHERE l.actor = $1 AND l.task = $2 AND NOT l.historical AND EXISTS (SELECT 1 FROM read_log_rows x
+     WHERE l.actor = $1 AND l.task = $2 AND NOT l.historical AND l.origin->>'share' IS NULL
+       AND EXISTS (SELECT 1 FROM read_log_rows x
        WHERE x.read_id = l.read_id AND x.table_id = $3 AND x.target = $4)
      ORDER BY l.n DESC`,
     [actor, task, table, target],
@@ -424,6 +427,7 @@ export async function readsOfTask(
         e.actor === actor &&
         e.task === task &&
         e.historical !== true &&
+        e.origin?.share === undefined &&
         e.rows.some((x) => x.table === table && x.target === target),
     )
     .reverse()

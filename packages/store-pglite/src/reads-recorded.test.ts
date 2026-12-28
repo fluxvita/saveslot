@@ -9,11 +9,14 @@ import {
   createOpsContext,
   flushReads,
   history,
+  loadRsql,
   newReadId,
   query,
   type ReadEntry,
   ReadNotRecorded,
   readBufferOf,
+  readsList,
+  sql,
   type TenantStore,
   write,
   writeReads,
@@ -30,6 +33,7 @@ import { buildTenant, NOW, TENANT, USER } from "./testing/sql-tenant.fixture.ts"
 const T = 60_000;
 let s: ReusableStore;
 beforeAll(async () => {
+  await loadRsql();
   s = await openReusable("saveslot-reads-recorded-");
   await buildTenant(s);
 }, 300_000);
@@ -283,6 +287,93 @@ describe.skipIf(TEST_BACKEND !== "postgres")("on PostgreSQL (the server mode)", 
         await holding;
         await second.close();
       }
+    },
+    T,
+  );
+});
+
+describe("an evaluation for an account an Artifact is shared with (12-artifacts/06-sharing §4)", () => {
+  const ARTIFACT = `ar_${"6".repeat(16)}`;
+  const shared = {
+    artifact: ARTIFACT,
+    rev: 3,
+    share: `sh_${"7".repeat(16)}`,
+    viewer: `vw_${"8".repeat(16)}`,
+  };
+  const own = { artifact: ARTIFACT, rev: 3 };
+  const written = (): TenantStore =>
+    as(s.store, (fn) => {
+      const real = s.store as TenantStore;
+      return real.recordReads !== undefined ? real.recordReads(fn) : real.write(fn);
+    });
+  const lastReads = (t: string) =>
+    s.store.read(async (tx) => {
+      const r = await tx.query("SELECT kind FROM last_read WHERE task = $1", [t]);
+      return r.rows.length;
+    });
+  /** A write that gives no `sv`: it takes the one its caller last read, or is refused. */
+  const withoutSv = (store: TenantStore, t: string) =>
+    write(store, ctx(t), {
+      ops: [
+        {
+          intent: "insert",
+          table: "spend",
+          set: { date: "2026-11-06", category: "food", note: t },
+        },
+      ],
+    }).then(
+      () => "written",
+      (e: { code?: string; detail?: { reason?: string } }) => `${e.code} ${e.detail?.reason}`,
+    );
+
+  it.each([
+    ["written at once", written],
+    ["kept in the buffer", () => as(s.store)],
+  ])(
+    "%s: in the record with its share and viewer, and nothing the owner read",
+    async (_, open) => {
+      const store = open();
+      const text = { sql: "SELECT note FROM spend" };
+      // The same read made for the owner counts: what the share takes away is seen.
+      const mine = `own-${++task}`;
+      await sql(store, ctx(mine), text, { origin: own });
+      const theirs = `shared-${++task}`;
+      await sql(store, ctx(theirs), text, { origin: shared });
+      // As of what was last read under a task, before the reads are written and after.
+      const { rows } = (await query(s.store, ctx("row"), { table: "spend" })) as unknown as {
+        rows: { row: string }[];
+      };
+      const asOfTask = (on: TenantStore, t: string) =>
+        history(on, ctx(t), {
+          mode: "as_of",
+          table: "spend",
+          row: rows[0]?.row,
+          as_of: { task: t },
+        }).then(
+          () => "found",
+          (e: { code?: string }) => e.code,
+        );
+      expect(await asOfTask(store, mine)).toBe("found");
+      expect(await asOfTask(store, theirs)).toBe("not_found");
+      // `task_mismatch` when a case before this one read the slot under a task of its own.
+      expect(await withoutSv(store, theirs)).toMatch(/^read_first (no_read|task_mismatch)$/);
+      expect(await withoutSv(store, mine)).toBe("written");
+      // The wrapped store's own buffer, which the store under it does not flush: written here.
+      const kept = readBufferOf(store).take();
+      await s.store.write((tx) => writeReads(tx, kept));
+      expect(await asOfTask(s.store, mine)).toBe("found");
+      expect(await asOfTask(s.store, theirs)).toBe("not_found");
+      expect(await lastReads(mine)).toBeGreaterThan(0);
+      expect(await lastReads(theirs)).toBe(0);
+      expect(await logged(theirs)).toHaveLength(1);
+      const list = await readsList(s.store, ctx("list"), { of_task: theirs });
+      expect(list.reads.map((r) => r.origin)).toEqual([shared]);
+      const since = history(store, ctx(theirs), {
+        mode: "changes",
+        table: "spend",
+        since: "my_last_read",
+      });
+      await expect(since).rejects.toMatchObject({ code: "read_first" });
     },
     T,
   );
