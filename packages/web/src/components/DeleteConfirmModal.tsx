@@ -11,6 +11,7 @@ export function DeleteConfirmModal({
   title,
   baseRev,
   revCount,
+  sharing,
   locale,
   onClose,
   onDeleted,
@@ -22,6 +23,8 @@ export function DeleteConfirmModal({
   readonly title: string;
   readonly baseRev: string;
   readonly revCount: number;
+  /** What is known of whom it is shared with; none in local mode, which has no sharing. */
+  readonly sharing?: string | undefined;
   readonly locale: ViewerLocale;
   readonly onClose: () => void;
   readonly onDeleted: () => void;
@@ -68,6 +71,11 @@ export function DeleteConfirmModal({
 
         <div className="wv-drawer-body">
           <p className="wv-hint-text">{s.deleteWarning(title, revCount)}</p>
+          {sharing !== undefined && (
+            <p className="wv-hint-text" role="status">
+              {sharing}
+            </p>
+          )}
           {error !== null && (
             <div className="wv-banner wv-banner-bad" role="alert">
               <span>{error}</span>

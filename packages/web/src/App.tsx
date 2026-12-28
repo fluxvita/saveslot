@@ -540,6 +540,7 @@ export function App({
             artifactId={route.id}
             userId={state.session.user.id}
             serviceVersion={state.session.version}
+            shareable={state.session.mode === "server"}
             theme={theme}
             locale={locale}
             onBack={() => navigate(artifactsPath())}

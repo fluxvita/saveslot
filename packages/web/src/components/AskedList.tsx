@@ -10,24 +10,28 @@ import type { AskedStrings } from "../i18n-asked.ts";
 function titleOf(x: Asked, t: AskedStrings): string {
   if (x.kind === "connections.issue") return t.titleIssue(x.name);
   if (x.kind === "connections.update") return t.titleUpdate(x.name);
+  if (x.kind === "artifact.share_invite") return t.titleInvite(x.name);
+  if (x.kind === "artifact.share_confirm") return t.titleShare(x.name);
   return x.kind === "policy.set" ? t.titlePolicy(x.name) : t.export;
 }
 
 function doneText(x: Asked, t: AskedStrings): string {
   if (x.kind === "connections.issue") return t.doneIssue(x.name);
   if (x.kind === "connections.update") return t.doneUpdate(x.name);
+  if (x.kind === "artifact.share_invite") return t.doneInvite;
+  if (x.kind === "artifact.share_confirm") return t.doneShare(x.name);
   return x.kind === "policy.set" ? t.donePolicy(x.name) : t.doneExport;
 }
 
 function failedText(x: Asked, t: AskedStrings): string {
-  const words =
-    x.kind === "policy.set"
-      ? [t.failedPolicy]
-      : x.kind === "export"
-        ? [t.failedExport]
-        : x.kind === "connections.issue"
-          ? [t.failed, t.failedIssue]
-          : [t.failed];
+  const words = {
+    "connections.issue": [t.failed, t.failedIssue],
+    "connections.update": [t.failed],
+    "policy.set": [t.failedPolicy],
+    export: [t.failedExport],
+    "artifact.share_invite": [t.failedInvite],
+    "artifact.share_confirm": [t.failedShare],
+  }[x.kind];
   return [...words, t.failedReason].join(" ");
 }
 
@@ -51,6 +55,8 @@ function statusText(x: Asked, t: AskedStrings, locale: ViewerLocale): string {
       return failedText(x, t);
     case "unknown":
       if (x.kind === "policy.set") return t.unknownPolicy;
+      if (x.kind === "artifact.share_invite" || x.kind === "artifact.share_confirm")
+        return t.unknownShare;
       return x.kind === "export" ? t.unknownExport : t.unknown;
     default:
       return t.notDone[x.status];
