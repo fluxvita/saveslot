@@ -392,6 +392,36 @@ describe("confirming", () => {
 });
 
 describe("withdrawing", () => {
+  it("the kind took the access away before the time was recorded: the confirmation does not say it was given", async () => {
+    const a = await accepted();
+    after = async () => {
+      await sql("DELETE FROM test_access");
+    };
+    expect(await refusal(access.confirm(a.confirmation))).toBe("invitation_used");
+    expect(await results()).toMatchObject([{ ended: true }]);
+    expect(await row(a.id)).toMatchObject({ written_at: null });
+    after = async () => {};
+    expect(await refusal(access.confirm(a.confirmation))).toBe("invitation_used");
+    expect(await having()).toEqual([]);
+  });
+
+  it("the result not in the tenant: the mark stays until an hour past the invitation's time", async () => {
+    const a = await accepted();
+    before = async () => {
+      throw new Error("stopped");
+    };
+    await expect(access.confirm(a.confirmation)).rejects.toThrow("stopped");
+    await access.withdraw(TENANT, a.id);
+    const mark = async (minutes: number) => {
+      await past(a.id, new Date(Date.now() - minutes * 60_000).toISOString());
+      await access.sweep((e) => {
+        throw e;
+      });
+      return (await row(a.id))["end_result"];
+    };
+    expect([await mark(50), await mark(70)]).toEqual([true, false]);
+  });
+
   it("while the result is on its way to the tenant: it is ended there, and there is no access", async () => {
     const a = await accepted();
     before = async () => {
@@ -501,6 +531,18 @@ describe("listing and the scan", () => {
     expect(await row(given.id)).toMatchObject({ status: "used", written_at: expect.any(String) });
     expect((await sql("SELECT person FROM test_access")).rows).toEqual([{ person: BEN }]);
     expect(await having()).toEqual([BEN]);
+  });
+
+  it("confirmed in time, the result written just after it: the scan leaves it alone, and it is given", async () => {
+    const a = await accepted();
+    before = async () => {
+      await past(a.id, new Date(Date.now() - 60_000).toISOString());
+      await access.sweep((e) => {
+        throw e;
+      });
+    };
+    expect(await refusal(access.confirm(a.confirmation))).toBe("done");
+    expect(await having()).toEqual([ANN]);
   });
 
   it("settled while the result is on its way to the tenant: it is ended there", async () => {

@@ -38,6 +38,12 @@ import type { OpenTenant, TenantPool } from "./tenant-pool.ts";
 export const TENANT_READ_WAIT_MS = 5_000;
 /** How often step 1 starts over when who accepted or the tenant's database changed under it. */
 const TRIES = 5;
+/**
+ * How long past an invitation's time a step 2 begun before it may still be writing, with a wide
+ * margin: until then one stopped half way is not settled, and one whose result is not in the tenant
+ * keeps its mark. Without it, who confirmed in time would be told it was withdrawn.
+ */
+const SETTLED_AFTER = `expires_at::timestamptz <= clock_timestamp() - interval '1 hour'`;
 /** How long a row is kept after the invitation's time ran out. */
 const KEPT_DAYS = 30;
 
@@ -276,12 +282,16 @@ export class InvitationAccess {
       if (now?.state === "withdrawn") throw withdrawn();
       throw e;
     }
-    if (await this.#d.db.write((tx) => markWritten(tx, i.id, resultId))) return;
+    const done = await this.#record(kind, i, resultId);
+    if (done === "recorded") return;
     const now = await this.#read(i.tenant, i.id);
     // Another confirmation of the same result recorded it first.
-    if (now?.state === "used") return;
+    if (done === "passed" && now?.state === "used") return;
     await this.#end(t, i, resultId);
-    throw now === undefined ? notFound() : withdrawn();
+    if (now === undefined) throw notFound();
+    if (now.state === "withdrawn") throw withdrawn();
+    // The kind took the access away before the time was recorded.
+    throw invalid("invitation_used", "the access it gave was taken away");
   }
 
   // ---- withdrawing -------------------------------------------------------------------------------
@@ -309,15 +319,15 @@ export class InvitationAccess {
   }
 
   /**
-   * Ends the result, and clears the mark. Not there, the mark stays until the invitation's time ran
-   * out: a step 2 may be on its way with it.
+   * Ends the result, and clears the mark. Not there, the mark stays until {@link SETTLED_AFTER}: a
+   * step 2 may be on its way with it.
    */
   async #end(t: OpenTenant, i: Invitation, resultId: string): Promise<void> {
     const ended = await this.#kind(i.kind).tenant.end(t, i, resultId);
     await this.#d.db.write((tx) =>
       tx.query(
         `UPDATE invitations SET end_result = false
-           WHERE id = $1 AND result_id = $2 AND end_result AND ($3 OR expires_at <= ${CLOCK})`,
+           WHERE id = $1 AND result_id = $2 AND end_result AND ($3 OR ${SETTLED_AFTER})`,
         [i.id, resultId, ended === "ended"],
       ),
     );
@@ -343,7 +353,7 @@ export class InvitationAccess {
           const { resultId, acceptedBy } = i;
           if (resultId !== undefined) {
             const state = await t.store.read((tx) => k.tenant.state(tx, i, resultId));
-            if (state === "valid" && (await this.#recorded(k, i, resultId))) continue;
+            if (state === "valid" && (await this.#record(k, i, resultId)) === "recorded") continue;
           }
           const covered = i.state === "accepted" || i.state === "stalled" ? acceptedBy : undefined;
           out.push(
@@ -363,18 +373,33 @@ export class InvitationAccess {
     }
   }
 
-  /** Records that the result is in the tenant, only while the kind's row is still there. */
-  #recorded(k: AccessKind, i: Invitation, resultId: string): Promise<boolean> {
+  /**
+   * Records that the result is in the tenant, only while the kind's row is still there: without it
+   * there is no access, though the result was valid when it was looked at. "passed" is an
+   * invitation not at that step, or, with `skip`, held by another.
+   */
+  #record(
+    k: AccessKind,
+    i: Invitation,
+    resultId: string,
+    o: { readonly skip?: true } = {},
+  ): Promise<"recorded" | "no_row" | "passed"> {
     return this.#d.db.write(async (tx) => {
-      await tx.query("SELECT 1 FROM invitations WHERE id = $1 FOR UPDATE", [i.id]);
-      return (await k.control.has(tx, i)) && (await markWritten(tx, i.id, resultId));
+      const r = await tx.query(
+        `SELECT 1 FROM invitations WHERE id = $1 FOR UPDATE ${o.skip === true ? "SKIP LOCKED" : ""}`,
+        [i.id],
+      );
+      if (r.rows.length === 0) return "passed";
+      if (i.acceptedBy !== undefined) await lockAccess(tx, i.tenant, i.acceptedBy);
+      if (!(await k.control.has(tx, i))) return "no_row";
+      return (await markWritten(tx, i.id, resultId)) ? "recorded" : "passed";
     });
   }
 
   // ---- the scan ----------------------------------------------------------------------------------
 
   /**
-   * One stopped half way and past its time, which nobody can finish any more. Its result in the
+   * One stopped half way and past its time by {@link SETTLED_AFTER}, which nobody can finish. Its result in the
    * tenant after all: the access was given, and the time is recorded. Not there: withdrawn, as a
    * person would, so that a step 2 still on its way ends what it writes.
    */
@@ -387,6 +412,9 @@ export class InvitationAccess {
       (t) => t.store.read((tx) => k.tenant.state(tx, i, resultId)),
       { internal: true },
     );
+    if (state === "valid" && (await this.#record(k, i, resultId, { skip: true })) !== "no_row") {
+      return;
+    }
     await this.#d.db.write(async (tx) => {
       const r = await tx.query(
         `SELECT 1 FROM invitations WHERE id = $1 AND status = 'used' AND result_id = $2
@@ -394,10 +422,6 @@ export class InvitationAccess {
         [i.id, resultId],
       );
       if (r.rows.length === 0) return;
-      if (state === "valid" && (await k.control.has(tx, i))) {
-        await markWritten(tx, i.id, resultId);
-        return;
-      }
       await k.control.remove(tx, i);
       await tx.query(
         `UPDATE invitations SET status = 'withdrawn', account_name = NULL, end_result = true
@@ -443,7 +467,7 @@ export class InvitationAccess {
           if (this.#d.kinds[i.kind] !== undefined) await step(() => fn(i), i.tenant);
         }
       });
-    await each(`status = 'used' AND written_at IS NULL AND expires_at <= ${CLOCK}`, (i) =>
+    await each(`status = 'used' AND written_at IS NULL AND ${SETTLED_AFTER}`, (i) =>
       this.#settle(i),
     );
     await each("end_result", (i) => this.#endIn(i, true));
