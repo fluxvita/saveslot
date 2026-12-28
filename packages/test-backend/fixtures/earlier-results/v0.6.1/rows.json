@@ -40,5 +40,19 @@
       "entity": "e_CBA5PKPTADCZE0PHS7PR97Z45P"
     },
     "from": 2
+  },
+  "chain-none": {
+    "on": {
+      "table": "home.t",
+      "row": "r_MX9GQ153C3V5CSPBQ5ECXXPJF4"
+    },
+    "from": 2
+  },
+  "chain-event": {
+    "on": {
+      "table": "home.t",
+      "row": "r_RGCX01WM18ZAQH6WMPNT8M4WDZ"
+    },
+    "from": 2
   }
 }

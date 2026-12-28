@@ -922,6 +922,11 @@ const itemRef = (x: ItemRef): string => `${x.event}/${x.target}/${x.k}`;
 /**
  * The items whose block last given is a restatement among `listed`: this deletion clears it, and
  * gives the item again (09 §5.9 rule 2). A cancelled deletion's blocks do not count (§5.7).
+ *
+ * Only logs written before 0.6.2 need it. There an item was not restated when one it carries was, so
+ * its last block can be an older one than that of the item it takes its value from, and nothing else
+ * restates it (earlier-results-sample.test.ts, "chain"). In a log of this version the restatements
+ * go from item to item carried, and give the same without it.
  */
 function lastGivenIn(
   ctx: RowContext,
