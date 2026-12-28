@@ -25,7 +25,10 @@
 // derived values are not covered (`not_covered`).
 //
 // Values are compared as the premises compare them (`premiseDelta`): a position that does not
-// compare (deleted content) counts as changed, preferring to report too much.
+// compare (deleted content) counts as changed, preferring to report too much. So does a read whose
+// version lies in a stretch of the target's history a deletion carried out erased: what it saw
+// cannot be read back, so it is reached where this operation changed what it asked about, and a
+// mark on it stays.
 //
 // Each read reached gets a mark per target (`affected_marks`, storage format 9): on a state table
 // one per stretch of business time this operation changed within what the read asked about (cut at
@@ -56,7 +59,7 @@ import {
 import { type PremiseScope, premiseDelta, stateAt, type TargetState } from "../delta/index.ts";
 import type { NewEvent } from "../log/index.ts";
 import { decodeColumns } from "../request/index.ts";
-import { touchedByDeletion } from "../store/erased.ts";
+import { erasedStretches, inErasedStretch, touchedByDeletion } from "../store/erased.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import { readSlots } from "./reads.ts";
@@ -243,6 +246,8 @@ export async function impactOf(
     const after = await read(op);
     if (premiseDelta(before, after, {}).length === 0) continue;
     triggered = true;
+    // Read lazily: only a target with candidate reads needs its erased stretches.
+    let erased: readonly { from: number; to: number }[] | undefined;
     const fields = changedFields(before, after);
     const nowThen =
       (t.time.type === "state" && t.time.granularity === "date" ? ctx.today : ctx.now) ?? "";
@@ -257,6 +262,7 @@ export async function impactOf(
       [t.id, id],
     );
     if (r.rows.length === 0) continue;
+    erased ??= (await erasedStretches(tx, t.id, [id])).get(id) ?? [];
     restore ??= restoreAt(await restoreHistory(tx), op);
     excluded ??= await locatingReads(tx, actor, head);
     const seen = new Map<number, TargetState>();
@@ -292,13 +298,18 @@ export async function impactOf(
             : seenOfVer({ op: c.verOp, restoreCount: c.verRestore ?? 0 }, restore)?.seen;
       if (at === undefined || at >= op) continue;
       const possible = c.operation === "sql" && (c.target === null || !state);
-      const was = await stateSeen(at);
+      // Seen in an erased stretch: the value read cannot be read back, so it is taken as not the
+      // value now (more reported rather than fewer).
+      const unreadable = inErasedStretch(erased, at);
+      const was = unreadable ? undefined : await stateSeen(at);
       // By reason, the stretches reached (none on a row; `undefined` where they cannot be told).
       const reached = new Map<AffectedReason, { from: string; to: string | null }[] | undefined>();
       if (!state) {
         if (revoke) {
-          if (premiseDelta(was, after, {}).length > 0) reached.set("revoke", undefined);
+          if (was === undefined || premiseDelta(was, after, {}).length > 0)
+            reached.set("revoke", undefined);
         } else if (
+          was === undefined ||
           fields.some((f) => premiseDelta(was, before, { fields: [f as never] }).length === 0)
         ) {
           reached.set("correct", undefined);
@@ -306,8 +317,8 @@ export async function impactOf(
       } else {
         const scope = scopeOfRead(c.valid);
         const mine = premiseDelta(before, after, scope);
-        const fromSeen = premiseDelta(was, after, scope);
-        if (mine.length === 0 || fromSeen.length === 0) continue;
+        const fromSeen = was === undefined ? undefined : premiseDelta(was, after, scope);
+        if (mine.length === 0 || fromSeen?.length === 0) continue;
         // What this operation changed where the value now is not the one read (a stretch it set
         // back to what the read saw is not marked). A position that does not compare tells no
         // stretch: the whole target, preferring to report too much.
@@ -317,6 +328,7 @@ export async function impactOf(
         let stretches = told ? stretchesOf(mine) : [];
         if (
           stretches.length > 0 &&
+          fromSeen !== undefined &&
           fromSeen.every((d) => d.comparable && d.stretches !== undefined)
         ) {
           stretches = intersect(stretches, stretchesOf(fromSeen));
@@ -563,7 +575,8 @@ const markOf = (x: Record<string, unknown>): MarkOnTarget => ({
  * about (every field, its business time within the mark's stretch). `held`: all of it; `left`: a
  * state table's stretch restored in part, cut to the stretches that still differ; `differs`: none
  * of it, or a position that no longer compares (the read's version, or the value, in deleted
- * content: a mark is only taken off what can be compared).
+ * content, or the read's version in a stretch of history a deletion carried out erased: a mark is
+ * only taken off what can be compared).
  */
 type Verdict =
   | { readonly kind: "held" }
@@ -574,6 +587,16 @@ type Verdict =
 function judge(tx: ReadTx, op: OpNumber) {
   let restore: ReturnType<typeof restoreAt> | undefined;
   const states = new Map<string, TargetState>();
+  const erased = new Map<string, readonly { from: number; to: number }[]>();
+  const erasedOf = async (t: CompiledBaseTable, id: string) => {
+    const k = `${t.id}/${id}`;
+    let s = erased.get(k);
+    if (s === undefined) {
+      s = (await erasedStretches(tx, t.id, [id])).get(id) ?? [];
+      erased.set(k, s);
+    }
+    return s;
+  };
   const stateOf = async (t: CompiledBaseTable, id: string, v: number) => {
     const k = `${t.id}/${id}@${v}`;
     let s = states.get(k);
@@ -592,6 +615,9 @@ function judge(tx: ReadTx, op: OpNumber) {
         ? seenOfVer({ op: Number(parts[1]), restoreCount: Number(parts[2]) }, restore)?.seen
         : m.pos;
     if (at === undefined) return { kind: "differs" };
+    // Seen in a stretch of history a deletion carried out erased: nothing to compare with, so the
+    // mark stays (an absent row there is not what the read saw).
+    if (inErasedStretch(await erasedOf(t, m.target), at)) return { kind: "differs" };
     const state = t.time.type === "state";
     const scope = state ? markScope(m.valid, m.from, m.to) : {};
     if (scope === undefined) return { kind: "differs" };
@@ -680,8 +706,8 @@ export async function compareMarks(
   if (targets.length === 0) return;
   const byKey = new Map(targets.map((t) => [`${t.table.id}/${t.id}`, t.table]));
   const r = await tx.query<Record<string, unknown> & { lifted_by: string | null }>(
-    `${MARKS_ON_TARGETS} WHERE m.target = ANY($1)`,
-    [[...new Set(targets.map((t) => t.id))]] as never,
+    `${MARKS_ON_TARGETS} WHERE m.table_id = ANY($1) AND m.target = ANY($2)`,
+    [[...new Set(targets.map((t) => t.table.id))], [...new Set(targets.map((t) => t.id))]] as never,
   );
   if (r.rows.length === 0) return;
   const verdictOf = judge(tx, op);
