@@ -40,7 +40,6 @@ export {
   ListedUnknownForTests,
 } from "./delete/replay.fixture.ts";
 export { stateAt, targetDelta } from "./delta/index.ts";
-export { constantsNamedForTests } from "./judge/ends.ts";
 // One judgement on a state, for a test asking what a decision would do now.
 export { judgeOp } from "./judge/index.ts";
 export { removalOwnDepsOnlyForTests } from "./judge/others.ts";
@@ -53,7 +52,7 @@ export {
   scenario,
   shape,
 } from "./judge/scenarios.fixture.ts";
-export { RowState } from "./judge/state.ts";
+export { constantsNamedForTests, RowState } from "./judge/state.ts";
 // Which judged steps give a row a new version, as the version table has it.
 export { cellsOf, givesVersion, seenAsVersions, versionsOf } from "./judge/versions.fixture.ts";
 export { unsupportedProvider } from "./linked/provider.fixture.ts";
@@ -61,6 +60,7 @@ export { unsupportedProvider } from "./linked/provider.fixture.ts";
 // cannot tell it went missing (store-pglite format-6-log-tables.test).
 export { requiredPaths } from "./log/verify.ts";
 export { versionsAt } from "./ops/deletion.ts";
+export { DAY_BLOCKS, unsaidDaysOffForTests } from "./ops/deletion-days.ts";
 // A deletion plan's rows as a preview gives them (04-contract-types `DeletionRowResult`).
 export { previewRows } from "./ops/deletion-plan.ts";
 // What `log.reconcile` compares of each table's structure, read for the whole store (store-pglite

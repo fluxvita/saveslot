@@ -27,7 +27,9 @@ import { convertFieldValue, type TableMap } from "../apply/convert.ts";
 import { decodeStored } from "../apply/rebuild.ts";
 import { storedValid } from "../apply/write-base.ts";
 import { fillSources } from "../judge/across.ts";
+import { endsOf } from "../judge/ends.ts";
 import { type ItemRef, stateFromRecord } from "../judge/index.ts";
+import { constantsNamedNow, EVERYTHING } from "../judge/state.ts";
 import { pinPendingTargets } from "../pending/pending-targets.ts";
 import { compareDecimal } from "../schema/index.ts";
 import { physical, selectOf } from "../store/layout.ts";
@@ -150,7 +152,12 @@ export async function backfillBlocks(
       }
       // From the state as read before the switch, in the version switched from: a field this switch
       // drops may define "has a value" there.
-      const deps = fillSources(loaded.state, f.id as FieldId, storedValid(s.from, s.to));
+      const before = loaded.state;
+      const deps = constantsNamedNow()
+        ? endsOf(storedValid(s.from, s.to)).flatMap((p) =>
+            p === null ? [] : before.givers(p, f.id as FieldId, EVERYTHING),
+          )
+        : fillSources(before, f.id as FieldId, storedValid(s.from, s.to));
       out[`backfill/${to.id}/${f.id}/${n++}`] = {
         entity: s.entity,
         valid: s.to === null ? { from: s.from } : { from: s.from, to: s.to },

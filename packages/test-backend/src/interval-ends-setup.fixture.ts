@@ -21,7 +21,10 @@ const said = (x: UnnamedEnd) =>
     : `${x.path} of ${x.type} #${x.seq} keeps ${x.end}, which nothing its deps name stated: ${JSON.stringify(x.body)}`;
 
 if (onFromEnv() && /\/packages\/store-pglite\//.test(expect.getState().testPath ?? "")) {
-  const here: Findings & { off?: string } = { found: [], running: new Set() };
+  const here: Findings & { off?: string; report?: () => Promise<void> } = {
+    found: [],
+    running: new Set(),
+  };
   (globalThis as { [INTERVAL_ENDS]?: typeof here })[INTERVAL_ENDS] = here;
   const report = async () => {
     const checks = [...here.running];
@@ -37,6 +40,7 @@ if (onFromEnv() && /\/packages\/store-pglite\//.test(expect.getState().testPath 
       );
     }
   };
+  here.report = report;
   afterEach(report);
   afterAll(report);
 }

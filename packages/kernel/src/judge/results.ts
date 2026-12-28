@@ -128,7 +128,6 @@ function giverOn(state: RowState, f: FieldId, s: Interval): ItemRef | undefined 
 export function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
   const out: ItemRef[] = [];
   const segs = state.pieces([valid]);
-  const valued = state.decidingFields();
   const endingAt = (p: BizPoint, targets: readonly string[], constants: boolean) => {
     const found = state.items.filter(
       (x) =>
@@ -151,9 +150,7 @@ export function endGivers(state: RowState, f: FieldId, valid: IntervalSet): Item
         n !== undefined &&
         inner !== undefined &&
         state.hasValue(inner, EVERYTHING) !== state.hasValue(n, EVERYTHING);
-      const deciding = boundary
-        ? [...new Set([...valued, ...state.constantFields([inner, n], EVERYTHING)])]
-        : [];
+      const deciding = boundary ? state.boundaryFields([inner, n], EVERYTHING) : [];
       out.push(...endingAt(p, [f, "existence", ...deciding], boundary));
       for (const r of [f, ...deciding]) {
         for (const s of [inner, n]) {

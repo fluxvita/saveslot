@@ -109,6 +109,7 @@ import {
 } from "../write/record.ts";
 import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
+import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
@@ -123,6 +124,8 @@ export type RefusedKind =
   | "items_restored"
   | "succeeded_as_conflict"
   | "awaiting_not_a_write"
+  /** A day would stay in a block that does not say who stated it (ops/deletion-days.ts). */
+  | "day_without_source"
   /** Refused by the replay (judge/replay-deletion.ts), passed on with its kind. */
   | "revoke_conflict_cleared"
   | "revoke_noop_now_effective"
@@ -996,6 +999,22 @@ const cancellationsRefreshing = (prior: PriorLog, events: readonly StoredEvent[]
     .map((e) => e.header.seq);
 };
 
+/** The slot's pending deletions, each with the blocks it lists. */
+async function otherDeletions(tx: ReadTx, prior: PriorLog): Promise<OtherDeletion[]> {
+  const pending = prior.deletions.filter((d) => d.state === "pending");
+  if (pending.length === 0) return [];
+  const listed = new Map(pending.map((d) => [d.seq as number, new Set<string>()]));
+  const r = await tx.query<{ deletion_seq: unknown; seq: unknown; path: string }>(
+    "SELECT deletion_seq, seq, path FROM pending_blocks WHERE deletion_seq = ANY($1)",
+    [pending.map((d) => d.seq)] as never,
+  );
+  for (const b of r.rows) listed.get(Number(b.deletion_seq))?.add(`${Number(b.seq)} ${b.path}`);
+  return pending.map((d) => ({
+    deleted: d.deleted,
+    listed: listed.get(d.seq as number) as Set<string>,
+  }));
+}
+
 const itemRef = (x: ItemRef): string => `${x.event}/${x.target}/${x.k}`;
 
 /**
@@ -1197,6 +1216,8 @@ export async function planDeletionOf(
   /** Removal entries written before 0.5.1 whose ends rest on what this deletion takes away. */
   const removalEnds: BlockAddress[] = [];
   const clearedConstants: Restatement[] = [];
+  /** The rows with a constant this deletion clears, for the days it could leave behind. */
+  const withDays: DaysInput[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = lastTable(versions, tableId);
     if (table === undefined || table.kind !== "base") {
@@ -1511,6 +1532,17 @@ export async function planDeletionOf(
     }
     clearedConstants.push(...constantsGone);
     const goneAlone = [...restatedAlone, ...constantsGone];
+    if (constantsGone.length > 0) {
+      const days: DaysInput = {
+        row: id,
+        events,
+        prior: prior.events,
+        state: stateFromRecord(shape, records),
+        gone: constantsGone.map((x) => x.item),
+      };
+      withDays.push(days);
+      removalEnds.push(...unsaidAt(days, new Set(restatedAlone.map((x) => itemRef(x.item)))));
+    }
     for (const x of itemsResting(records, inputs.latest, deleted, goneAlone, everGiven))
       resting.add(x);
     // An end followed through a write-back an earlier version wrote needs what that one left out.
@@ -1605,6 +1637,16 @@ export async function planDeletionOf(
     };
   });
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
+  const otherPending = withDays.length === 0 ? [] : await otherDeletions(tx, prior);
+  for (const days of withDays)
+    if (leftAt(days, deleted, listed, otherPending).length > 0)
+      throw refuse(
+        "day_without_source",
+        "leaving a day in a block that does not say who stated it",
+        {
+          row: days.row,
+        },
+      );
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {
     throw refuse(

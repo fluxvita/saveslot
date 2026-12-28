@@ -30,7 +30,10 @@ import { constantsNamedForTests } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
+import {
+  checkEndsNow,
+  endsMayBeUnnamed,
+} from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -313,22 +316,21 @@ const property = (ending: boolean) => async () => {
       gone.map((x) => `%${x.words}%`),
     );
     expect(sources).toHaveLength(gone.length);
-    let binding: unknown;
+    let d: Any;
     try {
-      ({ binding } = await previewDeletion(s.store, {
+      const { binding } = await previewDeletion(s.store, {
         sources: sources.map((x) => x.id),
-      } as never));
+      } as never);
+      d = await confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${n}` } as never);
     } catch (e) {
       // Still refused whole (07-scope-v1 «7. Deletion»): an undo made after the switch of a write
-      // the constant lay over, which gives something back only once the constant is gone.
-      if ((e as Any)?.detail?.kind !== "item_numbered_anew") throw e;
+      // the constant lay over, which gives something back only once the constant is gone; and a
+      // write the deletion turns into a conflict's candidate, which would open an item.
+      const kind = (e as Any)?.detail?.kind;
+      if (kind !== "item_numbered_anew" && kind !== "succeeded_as_conflict") throw e;
       skipped++;
       return;
     }
-    const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
-      binding,
-      handle: `dc_${n}`,
-    } as never);
     const [p] = await rows<{ body: string }>(
       "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path = 'positions'",
     );
@@ -377,6 +379,12 @@ const property = (ending: boolean) => async () => {
     }
     await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
   };
+  const checked = async (...history: Parameters<typeof run>) => {
+    // One that failed before this has left its findings: they are not this one's.
+    await checkEndsNow().catch(() => {});
+    await run(...history);
+    await checkEndsNow();
+  };
   const runs = propRuns(ending ? 20 : 30);
   await fc.assert(
     fc.asyncProperty(
@@ -390,7 +398,7 @@ const property = (ending: boolean) => async () => {
       fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
       fc.constantFrom("executed" as const, "cancelled" as const),
       fc.boolean(),
-      run,
+      checked,
     ),
     {
       numRuns: runs,

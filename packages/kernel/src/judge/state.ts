@@ -137,6 +137,17 @@ export function givesFirstCreation(state: RowState, event: Seq): boolean {
   return req.length > 0 ? req.every((f) => given.has(f)) : given.size > 0;
 }
 
+let constantsNamed = false;
+/**
+ * Tests only: write what ends at a schema switch's constant as releases before 0.7.0 did. A block
+ * names the constant itself where it names what ends on that field, not what it rests on; and where
+ * the constant only gives the entity a value (`boundaryFields`), nothing.
+ */
+export function constantsNamedForTests(on: boolean): void {
+  constantsNamed = on;
+}
+export const constantsNamedNow = (): boolean => constantsNamed;
+
 /** A field's state on a stretch, as a token comparable for equality. */
 export const NO_VALUE = "no_value";
 /**
@@ -779,6 +790,15 @@ export class RowState {
     );
   }
 
+  /**
+   * The fields that a boundary between a value and none (`hasValueBoundary`) can come from, `sides`
+   * the stretches on its two sides: those that decide "has a value", and those a constant shows on.
+   * The one answer for whoever names what gives such a day.
+   */
+  boundaryFields(sides: readonly Interval[], at: Limit): readonly FieldId[] {
+    return [...new Set([...this.decidingFields(), ...this.constantFields(sides, at)])];
+  }
+
   /** Fields the row has items on that the table no longer has (a schema switch dropped them). */
   goneFields(): readonly FieldId[] {
     if (this.gone !== undefined) return this.gone;
@@ -924,9 +944,15 @@ export class RowState {
   givers(p: BizPoint, f: FieldId | "any", at: Limit): ItemRef[] {
     // At a value ↔ no value boundary the items of the fields defining "has a value" give it too, and a
     // schema switch's constants, which give their stretch a value (`hasValue`), and what lies over
-    // one and ends it there (`constantFields`).
+    // one and ends it there (`boundaryFields`).
     const boundary = this.isState && this.hasValueBoundary(p, at);
-    const over = new Set<Target>(boundary ? this.constantFields(this.around(p), at) : []);
+    const deciding = new Set<Target>(
+      !boundary
+        ? []
+        : constantsNamed
+          ? this.decidingFields()
+          : this.boundaryFields(this.around(p), at),
+    );
     return this.items
       .filter(
         (x) =>
@@ -936,7 +962,7 @@ export class RowState {
             x.target === f ||
             x.target === "existence" ||
             (boundary &&
-              (this.defines(x.target) || over.has(x.target) || x.schemaConst !== undefined))) &&
+              (deciding.has(x.target) || (x.schemaConst !== undefined && !constantsNamed)))) &&
           bounds(x.valid, p),
       )
       .map(refOf);

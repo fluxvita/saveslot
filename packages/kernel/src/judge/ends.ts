@@ -5,7 +5,7 @@
 import type { FieldId, OpNumber } from "@fluxvita/saveslot-contract-core";
 import { bounds, canonical, type Interval, type IntervalSet, within } from "../time/index.ts";
 import type { ItemRef, RecordedItem } from "./model.ts";
-import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
+import { constantsNamedNow, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
  * `refs` with what gave each of them its own end at one of `points`, followed through `deps` to the
@@ -239,8 +239,8 @@ const sameState = (a: FieldStateOf, b: FieldStateOf): boolean =>
  *
  * - where the field is given by the same item on both sides (or by none) and only whether the
  *   entity has a value changes (`overwrittenBy` splits on it), the fields that define "has a value"
- *   give it: on each, the item a reader sees on either side with the point as an end
- *   (`stateSources`);
+ *   give it, and those a schema switch's constant fills on either side (`boundaryFields`): on each,
+ *   the item a reader sees on either side with the point as an end (`stateSources`);
  * - a stretch no write gave (a gap without `op`) has no writer: the field's own state on either
  *   side, as `stateSources`; when no item on the field ends there, every item in effect that does:
  *   an undo of a revoke gives nothing back under a later write, of whatever field, so what it
@@ -280,8 +280,10 @@ export function overwrittenEnds(
       state.fieldState(e.field, outer, at),
     );
     if (same && state.hasValue(inner, at) !== state.hasValue(outer, at)) {
-      for (const d of state.table.fields)
-        if (state.defines(d)) out.push(...stateSources(state, at, d, p, inner, outer));
+      const deciding = constantsNamedNow()
+        ? state.decidingFields()
+        : state.boundaryFields([inner, outer], at);
+      for (const d of deciding) out.push(...stateSources(state, at, d, p, inner, outer));
     } else if (e.op === undefined) {
       const own = stateSources(state, at, e.field, p, inner, outer);
       out.push(
@@ -323,18 +325,9 @@ export function withoutConstants(state: RowState, deps: readonly ItemRef[]): Ite
   return out;
 }
 
-let constantsNamed = false;
-/**
- * Tests only: write what ends at a schema switch's constant as releases before 0.7.0 did, naming
- * the constant itself and not what it rests on.
- */
-export function constantsNamedForTests(on: boolean): void {
-  constantsNamed = on;
-}
-
 /** What gives a block's ends, as the log records it: see `withoutConstants`. */
 export const recordedDeps = (state: RowState, deps: readonly ItemRef[]): readonly ItemRef[] =>
-  constantsNamed ? deps : withoutConstants(state, deps);
+  constantsNamedNow() ? deps : withoutConstants(state, deps);
 
 /** `items` as the log records them, the `deps` of each by `recordedDeps`. */
 export const withoutConstantDeps = (

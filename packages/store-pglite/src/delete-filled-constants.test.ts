@@ -23,7 +23,11 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
+import {
+  constantsNamedForTests,
+  registerActors,
+  unsaidDaysOffForTests,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
@@ -1285,3 +1289,456 @@ describe.each(["none", "event", "state"] as const)(
     });
   },
 );
+
+// The entries of an item given again (`item.refreshed`, 09-event-format «item.refreshed»): a write
+// waiting for confirmation, and an undo that leaves its field without a value. The constant gives
+// the entity a value on a part of that gap, so the gap's stretch is cut where the constant stops or
+// begins, a day only the request deleted states. `old`: as releases before 0.7.0 wrote the entry,
+// with nothing that gives the day; cut on both sides, it named nothing at all.
+describe.each(
+  (["stops", "begins", "stops and begins again"] as const).flatMap((edge) =>
+    HOW.flatMap((how) => [false, true].map((old) => [edge, how, old] as const)),
+  ),
+)("a waiting write over a gap cut where a constant %s, %s, old %s", (edge, how, old) => {
+  it(
+    "the entry goes with the request that stated the day",
+    async () => {
+      if (old) endsMayBeUnnamed("entries as releases before 0.7.0 wrote them");
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said one", "2026-10-01", { amount: "1" });
+      await say("we said two", { valid_from: "2026-01-01", set: { amount: "2" } });
+      const [{ op: two }] = await rows("SELECT max(op) AS op FROM log_events");
+      await say("we said secretword", {
+        ...{
+          stops: { valid_from: "2026-05-05", valid_to: "2026-10-01" },
+          begins: { valid_from: "2026-01-01", valid_to: "2026-05-05" },
+          "stops and begins again": { valid_from: "2026-05-05", valid_to: "2026-07-07" },
+        }[edge],
+        set: { owner: "dora" },
+      });
+      await draft([budget([AMOUNT, FILLED])]);
+      const three = await w("we said three", [
+        {
+          table: "budget",
+          entity,
+          ver,
+          intent: "update",
+          valid_from: "2026-02-02",
+          valid_to: "2026-12-12",
+          set: { amount: "3" },
+        },
+      ]);
+      const waiting = three.ops[0].fields.amount[0].item;
+      expect(three.ops[0].fields.amount[0].result).toBe("awaiting");
+
+      constantsNamedForTests(old);
+      try {
+        // By another, who has not read the item: it is given again, not closed.
+        await w("we said back", [{ table: "budget", entity, revert: { undo: Number(two) } }], B);
+        for (const { id } of await rows(
+          "SELECT id FROM pending_items WHERE state = 'open' AND id <> $1",
+          [waiting],
+        )) {
+          const i: Any = await pending(s.store, ctx(B), { id } as never);
+          await resolve(s.store, ctx(B), {
+            id,
+            item_ver: i.item_ver,
+            decision: "confirm",
+          } as never);
+        }
+      } finally {
+        constantsNamedForTests(false);
+      }
+      // The entry in question is there, as the case has it.
+      const entries = (
+        await rows<{ body: string }>(
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.type = 'item.refreshed' AND c.path LIKE 'impact/%'`,
+        )
+      ).map((x) => JSON.parse(x.body));
+      const cut = entries.filter((x) => Object.values(x.valid ?? {}).includes("2026-05-05"));
+      expect(cut).toHaveLength(1);
+      expect(cut[0]).toMatchObject({ field: expect.any(String), gap: true });
+      const [{ event }] = await rows(
+        `SELECT e.seq AS event FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.type = 'write.base' AND c.path LIKE 'fields/%' AND c.body LIKE '%dora%'`,
+      );
+      expect((cut[0].deps ?? []).some((d: Any) => d.event === Number(event))).toBe(!old);
+      if (old && edge === "stops and begins again") expect(cut[0].deps ?? []).toEqual([]);
+
+      const before = await shown();
+      const d = await drop("secretword");
+      await finish(how, d.id, ["secretword", "dora", "2026-05-05", "2026-07-07"]);
+      if (how === "cancelled") expect(await shown()).toEqual(before);
+    },
+    T,
+  );
+});
+
+// Two deletions one after the other: the first gives a waiting write's entries again, one of them a
+// stretch without a value between two constants, both of whose ends the second one's request stated.
+// `old`: the entry as releases before 0.7.0 worked it out, with no `deps`.
+describe.each([false, true])("an entry the first of two deletions gave, old %s", (old) => {
+  it.each(["executed", "cancelled"] as const)(
+    "goes with the second, the first %s",
+    async (first) => {
+      if (old) endsMayBeUnnamed("entries as releases before 0.7.0 worked them out");
+      await draft([budget([AMOUNT, text("owner"), text("note")])]);
+      const seen = await start("we said wordone", "2020-05-02", { amount: "1" });
+      await say("we said two", {
+        valid_from: "2020-09-01",
+        valid_to: "2020-11-21",
+        set: { owner: "bo" },
+      });
+      await say("we said three", {
+        valid_from: "2020-07-25",
+        valid_to: "2020-09-04",
+        set: { amount: "3", note: null },
+      });
+      await say(
+        "we said wordfour",
+        { valid_from: "2021-02-12", valid_to: "2021-03-25", set: { owner: "dora", note: "n" } },
+        seen,
+      );
+      await say("we said five", {
+        valid_from: "2020-07-29",
+        valid_to: "2021-03-27",
+        set: { amount: "5", note: null },
+      });
+      await draft([budget([AMOUNT, FILLED, text("note")])]);
+      const before = await shown();
+      constantsNamedForTests(old);
+      let one: Any;
+      try {
+        one = await drop("wordone");
+      } finally {
+        constantsNamedForTests(false);
+      }
+      const bodies = (
+        await rows<{ body: string }>(
+          "SELECT body FROM log_content WHERE path LIKE 'impact/%' AND body LIKE '%2021-02-12%'",
+        )
+      ).map((x) => JSON.parse(x.body));
+      expect(bodies.some((x) => x.gap === true && ((x.deps ?? []).length === 0) === old)).toBe(
+        true,
+      );
+
+      const two = await drop("wordfour");
+      await same();
+      await end(first, one.id);
+      await same();
+      await end("executed", two.id);
+      expect(await holding(["wordfour", "dora", "2021-02-12", "2021-03-25"])).toEqual([]);
+      if (first === "executed") expect(await holding(["wordone", "2020-05-02"])).toEqual([]);
+      await same();
+      expect(before.length).toBeGreaterThan(0);
+    },
+    T,
+  );
+});
+
+// Two pending deletions that take one constant by the same contribution: a request with two sources,
+// each deletion one of them, the second another request as well. In any order of cancelling and
+// carrying out, what one carried out deleted is gone, and with both cancelled all is as it was.
+describe.each([
+  ["executed", "executed"],
+  ["executed", "cancelled"],
+  ["cancelled", "executed"],
+  ["cancelled", "cancelled"],
+] as const)("two deletions of the request stating a constant's day, %s and %s", (one, two) => {
+  it.each(["in order", "the second ended first"] as const)(
+    "%s",
+    async (order) => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said keepone", "2026-01-01", { amount: "1" });
+      const both = await w(
+        "",
+        [
+          {
+            table: "budget",
+            entity,
+            ver,
+            intent: "update",
+            valid_from: "2026-03-02",
+            valid_to: "2026-04-03",
+            set: { owner: "dora" },
+          },
+        ],
+        USER,
+        [
+          { kind: "user_message", text: "we said secretword" },
+          { kind: "user_message", text: "we said againword" },
+        ],
+      );
+      ver = both.ops[0].ver;
+      await say("we said otherword", {
+        valid_from: "2026-06-05",
+        valid_to: "2026-07-06",
+        set: { owner: "emil" },
+      });
+      await draft([budget([AMOUNT, FILLED])]);
+      const before = await shown();
+      const a = await drop("secretword");
+      const b = await drop("againword", "otherword");
+      expect([a.fills, b.fills]).toEqual([2, 3]);
+      const ends = [
+        [one, a],
+        [two, b],
+      ] as const;
+      for (const [how, d] of order === "in order" ? ends : [...ends].reverse()) {
+        await same();
+        // Not in this version: cancelling on a row a deletion carried out has touched.
+        if (how === "cancelled" && one === "executed" && d === b && order === "in order")
+          await expect(end(how, d.id)).rejects.toThrow(/a deletion carried out touched/);
+        else await end(how, d.id);
+      }
+      await same();
+      const first = ["dora", "2026-03-02", "2026-04-03"];
+      const second = ["otherword", "emil", "2026-06-05", "2026-07-06"];
+      const gone = [
+        ...(one === "executed" || two === "executed" ? first : []),
+        ...(one === "executed" ? ["secretword"] : []),
+        ...(two === "executed" ? ["againword", ...second] : []),
+      ];
+      expect(await holding(gone)).toEqual([]);
+      if (gone.length === 0) expect(await shown()).toEqual(before);
+    },
+    T,
+  );
+});
+
+// A log of a release before 0.7.0: the constant of a second switch names the constant of the first
+// where it begins or ends at it.
+describe.each(HOW)("a constant that names another constant, the deletion %s", (how) => {
+  it(
+    "goes with the request that stated the day they share",
+    async () => {
+      endsMayBeUnnamed("constants as releases before 0.7.0 recorded them");
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said keepone", "2026-01-01", { amount: "1", owner: "ann" });
+      await say("we said keeptwo", { valid_from: "2026-01-15", set: { owner: null } });
+      await say("we said secretword", { valid_from: "2026-03-02", set: { owner: "dora" } });
+      await draft([budget([AMOUNT, FILLED])]);
+      await draft([budget([AMOUNT, text("owner")])]);
+      // Emptied up to the day the first constant stops at.
+      await say("we said keepthree", { valid_from: "2026-02-20", set: { owner: null } });
+      constantsNamedForTests(true);
+      try {
+        await draft([budget([AMOUNT, FILLED])]);
+      } finally {
+        constantsNamedForTests(false);
+      }
+      const named = await rows(
+        `SELECT 1 FROM block_deps d JOIN log_content c ON c.seq = d.dep_event
+         WHERE d.path LIKE 'backfill/%' AND c.path LIKE 'backfill/%'`,
+      );
+      expect(named.length).toBeGreaterThan(0);
+      const before = await shown();
+      const d = await drop("secretword");
+      await finish(how, d.id, ["secretword", "dora", "2026-03-02"]);
+      if (how === "cancelled") expect(await shown()).toEqual(before);
+    },
+    T,
+  );
+});
+
+// What takes effect over such a gap at once, acknowledged (a write with every required field, or an
+// undo of the undo that left the gap): `ack/<j>` of its event keeps the stretch it overwrote, which
+// ends where the constant stops or begins. `old`: as releases before
+// 0.7.0 wrote it, with nothing that gives the day.
+describe.each(
+  (["stops", "begins", "stops and begins again"] as const).flatMap((edge) =>
+    HOW.flatMap((how) => [false, true].map((old) => [edge, how, old] as const)),
+  ),
+)("an acknowledged write over a gap cut where a constant %s, %s, old %s", (edge, how, old) => {
+  it.each(["a write", "an undo of the undo"] as const)(
+    "what %s says it overwrote goes with the request that stated the day",
+    async (by) => {
+      if (old) endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them");
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said one", "2026-10-01", { amount: "1" });
+      await say("we said two", { valid_from: "2026-01-01", set: { amount: "2" } });
+      const [{ op: two }] = await rows("SELECT max(op) AS op FROM log_events");
+      await say("we said secretword", {
+        ...{
+          stops: { valid_from: "2026-05-05", valid_to: "2026-10-01" },
+          begins: { valid_from: "2026-01-01", valid_to: "2026-05-05" },
+          "stops and begins again": { valid_from: "2026-05-05", valid_to: "2026-07-07" },
+        }[edge],
+        set: { owner: "dora" },
+      });
+      await draft([budget([AMOUNT, FILLED])]);
+      await w("we said back", [{ table: "budget", entity, revert: { undo: Number(two) } }]);
+      const [{ op: back }] = await rows("SELECT max(op) AS op FROM log_events");
+      for (const { id } of await rows("SELECT id FROM pending_items WHERE state = 'open'")) {
+        const i: Any = await pending(s.store, ctx(), { id } as never);
+        await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
+      }
+      const now: Any = await query(s.store, ctx(), { table: "budget", entity } as never);
+      constantsNamedForTests(old);
+      try {
+        const op =
+          by === "a write"
+            ? {
+                intent: "update",
+                valid_from: "2026-02-02",
+                valid_to: "2026-12-12",
+                set: { amount: "3", owner: "emil" },
+              }
+            : { revert: { undo: Number(back) } };
+        await w("we said three", [
+          { table: "budget", entity, ver: now.rows[0].ver, acknowledge: ["overwrite"], ...op },
+        ]);
+      } finally {
+        constantsNamedForTests(false);
+      }
+      const acks = (
+        await rows<{ body: string }>(
+          "SELECT body FROM log_content WHERE path LIKE 'ack/%' AND body LIKE '%2026-05-05%'",
+        )
+      ).map((x) => JSON.parse(x.body));
+      const [{ event }] = await rows(
+        `SELECT e.seq AS event FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.type = 'write.base' AND c.path LIKE 'fields/%' AND c.body LIKE '%dora%'`,
+      );
+      const unnamed = acks.filter((x) => !x.deps.some((d: Any) => d.event === Number(event)));
+      expect(acks.length).toBeGreaterThan(0);
+      expect(unnamed.length > 0).toBe(old);
+
+      const before = await shown();
+      const d = await drop("secretword");
+      await finish(how, d.id, ["secretword", "dora", "2026-05-05", "2026-07-07"]);
+      if (how === "cancelled") expect(await shown()).toEqual(before);
+    },
+    T,
+  );
+});
+
+// A write by one who had not seen the last change, into a gap that ends where a constant begins: its
+// own interval (`span/…`) is what stops there. `old`: as releases before 0.7.0 wrote it, naming
+// nothing. Found by a random search over whole histories.
+describe.each([false, true])("a stale write that stops where a constant does, old %s", (old) => {
+  const history = async () => {
+    if (old) endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them");
+    await draft([budget([AMOUNT, text("owner")])]);
+    const seen = await start("we said one", "2026-10-01", { amount: "1" });
+    await say("we said two", { valid_from: "2026-01-01", set: { amount: "2" } });
+    const [{ op: two }] = await rows("SELECT max(op) AS op FROM log_events");
+    await say("we said secretword", {
+      valid_from: "2026-05-05",
+      valid_to: "2026-07-07",
+      set: { owner: "dora" },
+    });
+    await draft([budget([AMOUNT, FILLED])]);
+    await w("we said back", [{ table: "budget", entity, revert: { undo: Number(two) } }]);
+    for (const { id } of await rows("SELECT id FROM pending_items WHERE state = 'open'")) {
+      const i: Any = await pending(s.store, ctx(), { id } as never);
+      await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
+    }
+    constantsNamedForTests(old);
+    try {
+      await say("we said keepone", { valid_from: "2026-01-09", set: { amount: "3" } }, seen);
+    } finally {
+      constantsNamedForTests(false);
+    }
+    const spans = (
+      await rows<{ body: string }>(
+        `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.type = 'write.base' AND c.path LIKE 'span/%' AND c.body LIKE '%2026-01-09%'`,
+      )
+    ).map((x) => JSON.parse(x.body));
+    const cut = spans.filter((x) => (x.valid ?? x.seen_valid)?.to === "2026-05-05");
+    expect(cut).toHaveLength(1);
+    expect((cut[0].deps ?? []).length === 0).toBe(old);
+  };
+
+  it.each(HOW)(
+    "its interval goes with the request that stated the day and is given again, %s",
+    async (how) => {
+      await history();
+      const before = await shown();
+      const d = await drop("secretword");
+      await finish(how, d.id, ["secretword", "dora", "2026-05-05", "2026-07-07"]);
+      if (how === "cancelled") expect(await shown()).toEqual(before);
+    },
+    T,
+  );
+
+  // A day a contribution that stays stated too is no day left behind: the safeguard, on its own here
+  // when the rule is off, does not refuse over it.
+  it.runIf(old).each([
+    ["on", "executed"],
+    ["on", "cancelled"],
+    ["off", "executed"],
+    ["off", "cancelled"],
+  ] as const)(
+    "a write that stays stated the same days: the deletion goes through, the rule %s, %s",
+    async (rule, how) => {
+      await history();
+      await say("we said keeptwo", {
+        valid_from: "2026-05-05",
+        valid_to: "2026-07-07",
+        set: { amount: "4", owner: "eve" },
+      });
+      const before = await shown();
+      unsaidDaysOffForTests(rule === "off");
+      try {
+        const d = await drop("secretword");
+        await finish(how, d.id, ["secretword", "dora"]);
+      } finally {
+        unsaidDaysOffForTests(false);
+      }
+      if (how === "cancelled") expect(await shown()).toEqual(before);
+    },
+    T,
+  );
+
+  // The other write that stated the days is going too: they do not stay by it.
+  it.runIf(old).each(["on", "off"] as const)(
+    "the other write that stated the days is in a pending deletion, the rule %s",
+    async (rule) => {
+      await history();
+      await say("we said keeptwo", {
+        valid_from: "2026-05-05",
+        valid_to: "2026-07-07",
+        set: { amount: "4", owner: "eve" },
+      });
+      const other = await drop("keeptwo");
+      unsaidDaysOffForTests(rule === "off");
+      try {
+        if (rule === "off") {
+          await expect(drop("secretword")).rejects.toMatchObject({
+            detail: { kind: "day_without_source", row: entity },
+          });
+          return;
+        }
+        const d = await drop("secretword");
+        await finish("executed", other.id, ["keeptwo"]);
+        await finish("executed", d.id, ["secretword", "dora", "2026-05-05", "2026-07-07"]);
+      } finally {
+        unsaidDaysOffForTests(false);
+      }
+    },
+    T,
+  );
+
+  // The safeguard, for a kind of block the rule would miss: refused, never carried out with the day
+  // left in the log.
+  it.runIf(old)(
+    "were it not found, the deletion is refused whole",
+    async () => {
+      await history();
+      const [{ n: events }] = await rows("SELECT count(*) AS n FROM log_events");
+      unsaidDaysOffForTests(true);
+      try {
+        await expect(drop("secretword")).rejects.toMatchObject({
+          detail: { reason: "not_implemented", kind: "day_without_source", row: entity },
+        });
+      } finally {
+        unsaidDaysOffForTests(false);
+      }
+      expect((await rows("SELECT count(*) AS n FROM log_events"))[0].n).toBe(events);
+    },
+    T,
+  );
+});
