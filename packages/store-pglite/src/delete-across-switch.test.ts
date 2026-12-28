@@ -21,7 +21,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { registerActors } from "@fluxvita/saveslot-kernel/testing";
+import { registerActors, valuesLeftBehind } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -166,22 +166,26 @@ const preview = async (...words: string[]): Promise<Any> =>
 const confirm = (p: Any, handle = "dc_1"): Promise<Any> =>
   confirmDeletion(s.store, anchor, ctx(), { binding: p.binding, handle } as never);
 /** Carries the deletion out, or cancels it. */
-const end = (how: "executed" | "cancelled", id: string): Promise<Any> =>
-  how === "executed"
-    ? executeDeletion(s.store, anchor, {
-        tenant: TENANT as never,
-        id: id as never,
-        now: now(),
-      } as never)
-    : cancelDeletion(
-        s.store,
-        anchor,
-        ctx() as never,
-        {
-          id,
-          request: { content: "cancel" },
-        } as never,
-      );
+const end = async (how: "executed" | "cancelled", id: string): Promise<Any> => {
+  if (how === "cancelled")
+    return cancelDeletion(
+      s.store,
+      anchor,
+      ctx() as never,
+      {
+        id,
+        request: { content: "cancel" },
+      } as never,
+    );
+  const r = await executeDeletion(s.store, anchor, {
+    tenant: TENANT as never,
+    id: id as never,
+    now: now(),
+  } as never);
+  // No copy left behind (04-contract-types §8.4): one across the switch may be past telling.
+  expect((await s.store.read((tx) => valuesLeftBehind(tx))).left).toEqual([]);
+  return r;
+};
 beforeAll(async () => {
   s = await openReusable("saveslot-delete-switched-");
   ra = await openReusable("saveslot-delete-switched-a-");

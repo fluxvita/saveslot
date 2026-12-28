@@ -23,6 +23,7 @@ import {
   type Finding,
   findings,
   leftInEntriesFinding,
+  leftValuesFinding,
   notReadyFix,
   notRunning,
 } from "./doctor.ts";
@@ -459,5 +460,22 @@ describe("entries left by deletions carried out before 0.5.0 (the local service'
       item: "entries left",
       says: "could not be worked out (left_in_entries_failed in the service log); saveslot verify lists them",
     });
+  });
+});
+
+describe("copies of a value deletions carried out left behind (the local service's /health)", () => {
+  it("none, or not given: nothing; some: a reminder that says where they still go", () => {
+    expect(leftValuesFinding(undefined)).toBeUndefined();
+    expect(leftValuesFinding({ state: "done", left: 0, untold: 0 })).toBeUndefined();
+    expect(leftValuesFinding({ state: "computing" })).toMatchObject({ verdict: "skipped" });
+    expect(leftValuesFinding({ state: "failed" })).toMatchObject({ verdict: "skipped" });
+    expect(leftValuesFinding({ state: "done", left: 2, untold: 1 })).toEqual({
+      verdict: "remind",
+      item: "copies left",
+      says: "deletions carried out left copies in the log: 2 of a deleted value and 1 that may be of one (the field was converted since); they still go into exports and backups; saveslot verify lists them",
+    });
+    expect(leftValuesFinding({ state: "done", left: 2, untold: 0 })?.says).toContain(
+      ": 2 of a deleted value; they",
+    );
   });
 });

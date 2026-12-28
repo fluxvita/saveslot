@@ -768,6 +768,31 @@ describe("verify (06 §4.8)", () => {
     ]);
     expect(verifyFound(left)).toBe(false);
   });
+  it("copies of a deleted value left behind: listed by position and kind, not problems", () => {
+    const left: LogVerifyResult = {
+      ...VERIFY,
+      left_values: {
+        left: [{ seq: 26, path: "fields/f2/0", copy: "carried" }],
+        untold: [{ seq: 33, path: "results/0/fields/f3/0", copy: "results" }],
+      },
+    };
+    expect(render(logVerified(left), terminal).split("\n")).toEqual([
+      "120 events · chain intact",
+      "  content removed by deletions: 2",
+      "  copies of a deleted value left behind: 1 left, 1 cannot be told; they still go into exports and backups",
+      "    left: #26 at 「fields/f2/0」 (「carried」)",
+      "    cannot be told, the field was converted since: #33 at 「results/0/fields/f3/0」 (「results」)",
+      "no problems found",
+    ]);
+    expect(verifyFound(left)).toBe(false);
+    const none = { ...VERIFY, left_values: { left: [], untold: [] } };
+    expect(render(logVerified(none), terminal)).toBe(render(logVerified(VERIFY), terminal));
+    const failed = { ...VERIFY, left_values: { failed: true as const } };
+    expect(render(logVerified(failed), terminal)).toContain(
+      "  copies of a deleted value left behind: could not be worked out",
+    );
+    expect(verifyFound(failed)).toBe(false);
+  });
 });
 
 /** Every string of `v` (keys too), with its path. */

@@ -246,6 +246,21 @@ export interface LogVerifyResult {
         owed: Array<{ seq: number; path: string; item: string; deletion?: string }>;
         inconsistent: Array<{ seq: number; path: string; item: string }>;
       };
+  /**
+   * Copies of a value deletions carried out left behind, not problems, though the content is still
+   * in the log and goes into exports and backups: `left` (no write still there on the row states
+   * the value) and `untold` (the same, but a write still there is from the other side of a change
+   * of the field's type, dimension, unit or precision, and is not compared). Positions only. Given
+   * from 0.7.0; earlier services do not have it.
+   */
+  left_values?: { failed: true } | { left: LeftValue[]; untold: LeftValue[] };
+}
+
+/** A block of `LogVerifyResult.left_values`, with what kind of copy it is. */
+export interface LeftValue {
+  seq: number;
+  path: string;
+  copy: "carried" | "results" | "restated" | "entries";
 }
 
 // ---------------------------------------------------------------------------------------------

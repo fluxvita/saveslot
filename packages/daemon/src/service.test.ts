@@ -155,6 +155,7 @@ describe("the service process", () => {
     const ready = await until(h, ["ready"], a);
     expect(Object.keys(ready).sort()).toEqual([
       "left_in_entries",
+      "left_values",
       "low_memory",
       "pid",
       "since",
@@ -171,6 +172,13 @@ describe("the service process", () => {
       left = (await health(h))?.body["left_in_entries"] as { state: string };
     }
     expect(left).toEqual({ state: "done", owed: 0, inconsistent: 0 });
+    // The copies of a value they left, in the same way.
+    let values = ready["left_values"] as { state: string };
+    for (let i = 0; values.state !== "done" && i < 200; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      values = (await health(h))?.body["left_values"] as { state: string };
+    }
+    expect(values).toEqual({ state: "done", left: 0, untold: 0 });
     // Spawned here without Node's option (`saveslot start` adds it: commands.test.ts).
     expect(ready).toMatchObject({
       state: "ready",
@@ -775,6 +783,7 @@ describe("the service in process", () => {
       expect(body).toMatchObject({ state: "ready", writer_lock: "held" });
       expect(Object.keys(body ?? {}).sort()).toEqual([
         "left_in_entries",
+        "left_values",
         "low_memory",
         "pid",
         "since",

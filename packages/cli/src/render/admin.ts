@@ -149,6 +149,22 @@ export function logVerified(r: LogVerifyResult): Line[] {
       );
     }
   }
+  // Copies of a value deletions carried out left behind: not problems either, by position only.
+  const values = obj(x["left_values"]);
+  if (values["failed"] === true)
+    out.push(t`  copies of a deleted value left behind: could not be worked out`);
+  const copies = arr(values["left"]).map(obj);
+  const untold = arr(values["untold"]).map(obj);
+  if (copies.length > 0 || untold.length > 0) {
+    out.push(
+      t`  copies of a deleted value left behind: ${num(copies.length)} left, ${num(untold.length)} cannot be told; they still go into exports and backups`,
+    );
+    const at = (c: Record<string, unknown>) =>
+      t`${op(c["seq"])} at ${untrusted(String(c["path"] ?? ""))} (${untrusted(String(c["copy"] ?? ""))})`;
+    for (const c of copies) out.push(t`    left: ${at(c)}`);
+    for (const c of untold)
+      out.push(t`    cannot be told, the field was converted since: ${at(c)}`);
+  }
   out.push(verifyFound(r) ? t`problems found` : t`no problems found`);
   return out;
 }

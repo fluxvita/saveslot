@@ -1,0 +1,39 @@
+{
+  "carried-none": ["26 fields/f2/0"],
+  "carried-event": ["26 fields/f3/0"],
+  "carried-state": ["26 fields/f2/0"],
+  "earlier-none": [
+    "29 fields/f2/0",
+    "35 fields/f2/0",
+    "40 restated/1",
+    "40 restated/2",
+    "40 results/0/fields/f2/0",
+    "41 current/0",
+    "41 previous/0"
+  ],
+  "earlier-event": [
+    "29 fields/f3/0",
+    "35 fields/f3/0",
+    "40 restated/1",
+    "40 restated/2",
+    "40 results/0/fields/f3/0",
+    "41 current/0",
+    "41 previous/0"
+  ],
+  "earlier-state": ["29 fields/f2/0", "35 fields/f2/0"],
+  "earlier-cancelled-none": ["30 restated/1", "30 results/0/fields/f2/0"],
+  "earlier-cancelled-event": ["30 restated/1", "30 results/0/fields/f3/0"],
+  "earlier-cancelled-state": [],
+  "narrow-state": ["33 fields/f2/0", "37 fields/f2/0", "43 current/0", "43 previous/0"],
+  "converted-none": ["33 fields/f3/0"],
+  "converted-written-none": ["33 fields/f3/0"],
+  "once-none": [],
+  "once-event": [],
+  "once-state": [],
+  "together-none": [],
+  "together-event": [],
+  "together-state": [],
+  "said-again-none": ["26 fields/f2/0", "30 ops/0/set/f2", "32 fields/f2/0"],
+  "said-again-event": ["26 fields/f3/0", "30 ops/0/set/f3", "32 fields/f3/0"],
+  "said-again-state": ["26 fields/f2/0", "30 ops/0/set/f2", "32 fields/f2/0"]
+}

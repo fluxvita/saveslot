@@ -40,6 +40,7 @@ import {
   restorePoint,
   resumeMigrations,
   runDueDeletions,
+  valuesLeftBehind,
 } from "@fluxvita/saveslot-kernel";
 import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
 import type { ArtifactRegister } from "./artifact-register.ts";
@@ -513,6 +514,11 @@ export function runLocalDueDeletions(t: LocalTenant, now: string = new Date().to
  */
 export function localEntriesLeftBehind(t: Pick<LocalTenant, "store">) {
   return t.store.read((tx) => entriesLeftBehind(tx));
+}
+
+/** The copies of a value deletions carried out left behind, in the same way (`left-values.ts`). */
+export function localValuesLeftBehind(t: Pick<LocalTenant, "store">) {
+  return t.store.read((tx) => valuesLeftBehind(tx));
 }
 
 /**

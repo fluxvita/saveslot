@@ -86,6 +86,56 @@ const n = (x: unknown) => Number(x);
 const parse = (s: string | null): Body | undefined =>
   s === null ? undefined : (JSON.parse(s) as Body);
 
+/**
+ * Schema switches by slot, each with the fields it converted (`table/field`): a change of type,
+ * dimension, unit or precision, read from its draft's `changes` (09 §5.5).
+ */
+export async function convertingSwitches(
+  tx: ReadTx,
+): Promise<Map<string, { seq: number; fields: ReadonlySet<string> }[]>> {
+  const converting = new Set([
+    "change_type",
+    "change_dimension",
+    "change_unit",
+    "change_precision",
+  ]);
+  const convertedBy = new Map<string, Set<string>>();
+  for (const r of (
+    await tx.query<{ target: string | null; changes: string | null }>(
+      `SELECT t.body AS target, ch.body AS changes
+       FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       JOIN log_content ch ON ch.seq = e.seq AND ch.path = 'changes'
+       WHERE e.type = 'schema.compiled'`,
+    )
+  ).rows) {
+    const draft = (parse(r.target) as { draft_id?: string } | undefined)?.draft_id;
+    if (draft === undefined || r.changes === null) continue;
+    const fields = new Set<string>();
+    for (const x of JSON.parse(r.changes) as {
+      target?: { table?: string; field?: string };
+      change?: string;
+    }[])
+      if (converting.has(x.change ?? "") && x.target?.field !== undefined)
+        fields.add(`${x.target.table ?? ""}/${x.target.field}`);
+    convertedBy.set(draft, fields);
+  }
+  const switches = new Map<string, { seq: number; fields: ReadonlySet<string> }[]>();
+  for (const r of (
+    await tx.query<{ seq: unknown; slot: string | null; target: string | null }>(
+      `SELECT e.seq, e.slot, t.body AS target
+       FROM log_events e LEFT JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       WHERE e.type = 'schema.switched' ORDER BY e.seq`,
+    )
+  ).rows) {
+    const draft = (parse(r.target) as { draft_id?: string } | undefined)?.draft_id;
+    const xs = switches.get(r.slot ?? "") ?? [];
+    xs.push({ seq: n(r.seq), fields: (draft && convertedBy.get(draft)) || new Set() });
+    switches.set(r.slot ?? "", xs);
+  }
+  return switches;
+}
+
 /** The entries carried-out deletions left behind, over the whole log, as of now. */
 export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
   const owed: LeftEntry[] = [];
@@ -188,48 +238,7 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
       }
     }
   }
-  // Schema switches by slot, each with the fields it converted (`table/field`): a change of type,
-  // dimension, unit or precision, read from its draft's `changes` (09 §5.5).
-  const converting = new Set([
-    "change_type",
-    "change_dimension",
-    "change_unit",
-    "change_precision",
-  ]);
-  const convertedBy = new Map<string, Set<string>>();
-  for (const r of (
-    await tx.query<{ target: string | null; changes: string | null }>(
-      `SELECT t.body AS target, ch.body AS changes
-       FROM log_events e
-       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
-       JOIN log_content ch ON ch.seq = e.seq AND ch.path = 'changes'
-       WHERE e.type = 'schema.compiled'`,
-    )
-  ).rows) {
-    const draft = (parse(r.target) as { draft_id?: string } | undefined)?.draft_id;
-    if (draft === undefined || r.changes === null) continue;
-    const fields = new Set<string>();
-    for (const x of JSON.parse(r.changes) as {
-      target?: { table?: string; field?: string };
-      change?: string;
-    }[])
-      if (converting.has(x.change ?? "") && x.target?.field !== undefined)
-        fields.add(`${x.target.table ?? ""}/${x.target.field}`);
-    convertedBy.set(draft, fields);
-  }
-  const switches = new Map<string, { seq: number; fields: ReadonlySet<string> }[]>();
-  for (const r of (
-    await tx.query<{ seq: unknown; slot: string | null; target: string | null }>(
-      `SELECT e.seq, e.slot, t.body AS target
-       FROM log_events e LEFT JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
-       WHERE e.type = 'schema.switched' ORDER BY e.seq`,
-    )
-  ).rows) {
-    const draft = (parse(r.target) as { draft_id?: string } | undefined)?.draft_id;
-    const xs = switches.get(r.slot ?? "") ?? [];
-    xs.push({ seq: n(r.seq), fields: (draft && convertedBy.get(draft)) || new Set() });
-    switches.set(r.slot ?? "", xs);
-  }
+  const switches = await convertingSwitches(tx);
   // The deletion each tombstone carried out, for attribution.
   const deletionAt = new Map<number, string>();
   for (const r of (

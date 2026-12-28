@@ -115,6 +115,32 @@ export function leftInEntriesFinding(
   };
 }
 
+/**
+ * The copies of a value deletions carried out left behind (`/health`'s `left_values`): a reminder,
+ * as above. The content is still in the log; nothing here says it will be cleared.
+ */
+export function leftValuesFinding(l: HealthBody["left_values"] | undefined): Finding | undefined {
+  if (l === undefined) return undefined;
+  if (l.state === "computing")
+    return { verdict: "skipped", item: "copies left", says: "still being worked out" };
+  if (l.state === "failed")
+    return {
+      verdict: "skipped",
+      item: "copies left",
+      says: "could not be worked out (left_values_failed in the service log)",
+    };
+  if (l.state !== "done" || (l.left === 0 && l.untold === 0)) return undefined;
+  const found = [
+    ...(l.left > 0 ? [`${l.left} of a deleted value`] : []),
+    ...(l.untold > 0 ? [`${l.untold} that may be of one (the field was converted since)`] : []),
+  ].join(" and ");
+  return {
+    verdict: "remind",
+    item: "copies left",
+    says: `deletions carried out left copies in the log: ${found}; they still go into exports and backups; saveslot verify lists them`,
+  };
+}
+
 /** A path's mode problem as `checkMode` says it; undefined when it is as it should be. */
 async function modeProblem(path: string, mode: 0o600 | 0o700): Promise<string | undefined> {
   try {
@@ -532,6 +558,8 @@ export async function findings(
     // Entries deletions carried out before 0.5.0 left behind: a reminder, not a failure.
     const left = leftInEntriesFinding(h.left_in_entries);
     if (left !== undefined) add(left);
+    const copies = leftValuesFinding(h.left_values);
+    if (copies !== undefined) add(copies);
     // The low-memory setting (./low-memory.ts): as the service was started, against config.toml
     // now. A reminder only: the service works either way.
     if (typeof h.low_memory === "boolean") {

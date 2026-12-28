@@ -70,10 +70,24 @@ export interface LogVerifyResult {
           readonly item: string;
         }[];
       };
+  /**
+   * Copies of a value deletions carried out left behind; not problems. Worked out by `log.verify`
+   * (../delete/left-values.ts `valuesLeftBehind`), `failed` as above.
+   */
+  readonly left_values:
+    | { readonly failed: true }
+    | { readonly left: readonly LeftValue[]; readonly untold: readonly LeftValue[] };
 }
 
-/** What the pure verifier gives: the result without the entries left behind, which need the store. */
-export type LogCheckResult = Omit<LogVerifyResult, "left_in_entries">;
+/** A copy of a deleted value: the block, and what kind of copy it is. */
+export interface LeftValue {
+  readonly seq: Seq;
+  readonly path: string;
+  readonly copy: "carried" | "results" | "restated" | "entries";
+}
+
+/** What the pure verifier gives: the result without what was left behind, which needs the store. */
+export type LogCheckResult = Omit<LogVerifyResult, "left_in_entries" | "left_values">;
 
 /** One row of `log_events`, with the `target` block's stored text (null when absent or removed). */
 export interface StoredEventRow {
