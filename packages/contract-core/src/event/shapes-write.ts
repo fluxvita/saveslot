@@ -1242,6 +1242,37 @@ function pageRequest(v: Json, at: string, issues: Issues): void {
   );
 }
 
+/**
+ * §5.7 `ops/<i>/op_sources`, `ops/<i>/valid_sources`: the older sources an op without a base write
+ * cites. Each is earlier than the head; the interval's are among the op's; the op has a target.
+ * `ops/<i>/valid` is not asked for: a deletion may have cleared it.
+ */
+const citations: EventRule = (paths, blocks, issues, at) => {
+  for (const p of paths) {
+    const m = /^(ops\/\d+)\/(op_sources|valid_sources)$/.exec(p);
+    if (m === null) continue;
+    const list = blocks[p];
+    if (!Array.isArray(list)) continue;
+    if (m[2] === "op_sources") {
+      check(paths.has(`${m[1]}/target`), p, "no such op", issues);
+      check(
+        list.every((s) => typeof s === "number" && s < at.seq),
+        p,
+        "a source not before the write",
+        issues,
+      );
+      continue;
+    }
+    const all = blocks[`${m[1]}/op_sources`];
+    check(
+      Array.isArray(all) && list.every((s) => all.includes(s)),
+      p,
+      "a source not in op_sources",
+      issues,
+    );
+  }
+};
+
 export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
   // §5.7: an emptied partition has no result, so neither a key nor a checksum; a partition with a
   // row has the checksum of its result.
@@ -1275,6 +1306,7 @@ export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
     oneRequestId(paths, blocks, issues, at);
     premises(paths, blocks, issues, at);
     baselines(paths, blocks, issues, at);
+    citations(paths, blocks, issues, at);
     const r = blocks["request"];
     const count = isObject(r) && int(r["op_count"]) ? r["op_count"] : undefined;
     if (count === undefined) return;

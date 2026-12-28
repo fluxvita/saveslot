@@ -87,6 +87,7 @@ import {
   type DeletionTarget,
   refusePremiseTime,
   refuseRowShapes,
+  rowOfOp,
   targetOf,
 } from "./deletion-plan.ts";
 import {
@@ -259,7 +260,13 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       reason: "inconsistent",
     });
   }
-  refusePremiseTime((head.blocks["positions"] ?? []) as { seq: number; path: string }[]);
+  await refusePremiseTime(
+    (head.blocks["positions"] ?? []) as { seq: number; path: string }[],
+    async (p) => {
+      const row = await rowOfOp(tx, p.seq, p.path.split("/")[1] as string);
+      return row !== undefined ? { row } : {};
+    },
+  );
   const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);

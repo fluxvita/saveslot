@@ -97,8 +97,25 @@ export async function restart(after = 0): Promise<void> {
   anchor = openFileAnchorStore(join(dir, `anchor-${++anchors}.json`));
 }
 
-/** One row with the field `word`; every request has a source of its own. */
-export async function row(kind: Kind) {
+const table = (name: string, kind: Kind) => ({
+  name,
+  kind: "base",
+  description: name,
+  time: TIME[kind],
+  fields: [
+    { name: "title", type: "text", required: true, description: "a title" },
+    ...(kind === "event"
+      ? [{ name: "on", type: "date", required: true, description: "the day" }]
+      : []),
+    { name: "word", type: "text", description: "a word" },
+  ],
+});
+
+/**
+ * One row with the field `word`; every request has a source of its own. With `beside`, another table
+ * of that kind too, `other`, holding nothing.
+ */
+export async function row(kind: Kind, beside?: Kind) {
   await createTenant(s.store, ctx());
   const agent = (await issueConnection(s.store, ctx(), { name: "agent", via: "token" })).id;
   await schemaDraft(s.store, ctx(), {
@@ -106,21 +123,7 @@ export async function row(kind: Kind) {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [
-        {
-          name: "t",
-          kind: "base",
-          description: "t",
-          time: TIME[kind],
-          fields: [
-            { name: "title", type: "text", required: true, description: "a title" },
-            ...(kind === "event"
-              ? [{ name: "on", type: "date", required: true, description: "the day" }]
-              : []),
-            { name: "word", type: "text", description: "a word" },
-          ],
-        },
-      ],
+      tables: [table("t", kind), ...(beside === undefined ? [] : [table("other", beside)])],
     },
   } as never);
   await policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" });

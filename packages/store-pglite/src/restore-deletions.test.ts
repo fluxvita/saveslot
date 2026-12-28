@@ -131,6 +131,13 @@ beforeEach(async () => {
           duplicate_keys: [["name"]],
           fields: [{ name: "name", type: "text", required: true, description: "who" }],
         },
+        {
+          name: "visits",
+          kind: "base",
+          description: "who stays, and from when",
+          time: { type: "state", granularity: "date" },
+          fields: [{ name: "name", type: "text", required: true, description: "who" }],
+        },
       ],
     },
   });
@@ -596,6 +603,61 @@ describe("a confirmation this version refuses on the restored log", () => {
         code: "deletion_again_not_implemented",
       });
       expect((await store.read((tx) => readTail(tx)))?.seq).toBe(end);
+    },
+    T,
+  );
+
+  it(
+    "refuses the restore as a whole: a premise's day by the source, in a write of another timeline",
+    async () => {
+      const source = await said("lunch at noon");
+      const seen = (await write(live.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "another lunch" }],
+        ops: [{ table: "lunches", intent: "insert", set: { amount: "12" } }],
+      })) as unknown as { ops: { target: { row: string }; ver: string }[] };
+      const at = { row: seen.ops[0]?.target.row, ver: seen.ops[0]?.ver };
+      const visit = (await write(live.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "Ana came" }],
+        ops: [
+          { table: "visits", intent: "insert", valid_from: "2026-01-01", set: { name: "Ana" } },
+        ],
+      })) as unknown as { ops: { target: { entity: string }; ver: string }[] };
+      const person = { entity: visit.ops[0]?.target.entity, ver: visit.ops[0]?.ver };
+      const early = await backup();
+      // Nothing changed, but a premise with a day: the older source is all this write rests on.
+      await write(live.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "source_ref", id: source }],
+        ops: [
+          {
+            table: "lunches",
+            intent: "update",
+            ...at,
+            set: { amount: "12" },
+            premises: [{ table: "visits", ...person, valid_at: "2026-07-17" }],
+          },
+        ],
+      } as never);
+      const late = await backup();
+      // The tenant goes on from the earlier backup, which lacks that write: the source is deleted.
+      const other = await putBack(early);
+      await restore(other);
+      const entry = await confirmed([source], other, "2026-11-12T10:00:00.000Z");
+
+      const store = await putBack(late);
+      const end = (await store.read((tx) => readTail(tx)))?.seq;
+      const before = await anchor.read(TENANT);
+      await expect(
+        restore(store, anchor, "2026-11-12T11:00:00.000Z" as never),
+      ).rejects.toMatchObject({
+        code: "deletion_again_not_implemented",
+        deletions: [entry.deletion],
+        kind: "premise",
+      });
+      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(end);
+      expect(await anchor.read(TENANT)).toEqual(before);
     },
     T,
   );

@@ -366,6 +366,8 @@ describe("a deletion's positions", () => {
         [1, "ops/1/valid"],
       ]),
       unsaid: new Set(),
+      cited: new Map(),
+      sameTime: new Map(),
     };
     const index: PositionIndex = {
       ...emptyIndex,
@@ -417,10 +419,11 @@ describe("a deletion's positions", () => {
       ]);
     });
 
-    it("an interval source: the interval, the field from it, the row_time premise resting on the interval; a premise with deps only by its deps", () => {
+    it("an interval source: the interval, the field from it, the row_time premises resting on the interval, the one whose other end is another write's (deps) too", () => {
       expect(at([24], ["27/f2", "27/f3"])).toEqual([
         "21 ops/0/premise_valid/0",
         "21 ops/0/premise_valid/1",
+        "21 ops/0/premise_valid/2",
         "21 ops/0/refs",
         "21 ops/0/set/f3",
         "21 ops/0/valid",
@@ -475,6 +478,92 @@ describe("a deletion's positions", () => {
     });
   });
 
+  it.each([false, true])(
+    "a row_time premise of an op whose time field is a no-op: by all the op's evidence, with deps (%s) or not",
+    (deps) => {
+      const at = (source: number, same: boolean) =>
+        paths(
+          positionsOf({
+            sources: [source],
+            deleted: new Set(),
+            restated: [],
+            index: {
+              ...emptyIndex,
+              operationSources: new Map([[60, [61]]]),
+              requestEvidence: new Map([[60, [61]]]),
+              heads: [
+                {
+                  op: 60,
+                  paths: ["ops/0/premises/0", "ops/0/premise_valid/0"],
+                  premiseRanges: new Map([["0/0", "row_time"]]),
+                  premiseDeps: new Set(deps ? ["0/0"] : []),
+                  timeBlock: new Map([[0, "ops/0/set/f3"]]),
+                  sameTime: new Map(same ? [[0, { row: "r1", field: "f3" }]] : []),
+                  unsaid: new Set(),
+                  cited: new Map([[0, { op: [22], valid: [] }]]),
+                },
+              ],
+            },
+            self: SELF,
+          }),
+        );
+      for (const source of [22, 61]) {
+        expect(at(source, true)).toContain("60 ops/0/premise_valid/0");
+        expect(at(source, false)).not.toContain("60 ops/0/premise_valid/0");
+      }
+    },
+  );
+
+  it.each([
+    ["the write that gave the row its day goes", { deleted: ["30/f3"] }, false, true],
+    ["it is restated", { restated: ["30/f3"] }, false, true],
+    ["the premise names it in deps: by those", { deleted: ["30/f3"] }, true, false],
+    ["another field of it goes", { deleted: ["30/f2"] }, false, false],
+    ["the day another row was given goes", { deleted: ["31/f3"] }, false, false],
+    ["a day given after goes", { deleted: ["70/f3"] }, false, false],
+    ["the day an earlier op of the request gave goes", { deleted: ["61/f3"] }, false, true],
+    ["the day a later op of the request gives goes", { deleted: ["63/f3"] }, false, false],
+  ])(
+    "a row_time premise of an op whose time field is a no-op, citing nothing deleted: %s",
+    (_, gone, deps, listed) => {
+      const { deleted = [], restated = [] } = gone as { deleted?: string[]; restated?: string[] };
+      const got = positionsOf({
+        sources: [29],
+        deleted: new Set(deleted),
+        restated: restated.map((x) => {
+          const [event, target] = x.split("/");
+          return { item: { event: Number(event), target, k: 0 }, carried: [], deps: [] };
+        }) as never,
+        index: {
+          ...emptyIndex,
+          bases: [
+            base({ event: 30, op: 28, row: "r1", targets: ["f2", "f3"] }),
+            base({ event: 31, op: 28, row: "r2", targets: ["f3"] }),
+            base({ event: 70, op: 69, row: "r1", targets: ["f3"] }),
+            base({ event: 61, op: 60, opIndex: 0, row: "r1", targets: ["f3"] }),
+            base({ event: 63, op: 60, opIndex: 2, row: "r1", targets: ["f3"] }),
+          ],
+          heads: [
+            {
+              op: 60,
+              paths: ["task", "ops/1/premises/0", "ops/1/premise_valid/0"],
+              premiseRanges: new Map([["1/0", "row_time"]]),
+              premiseDeps: new Set(deps ? ["1/0"] : []),
+              timeBlock: new Map([[1, "ops/1/set/f3"]]),
+              sameTime: new Map([[1, { row: "r1", field: "f3" }]]),
+              unsaid: new Set(),
+              cited: new Map(),
+            },
+          ],
+        },
+        self: SELF,
+      });
+      expect(paths(got).filter((p) => p.startsWith("60 "))).toEqual(
+        listed ? ["60 ops/1/premise_valid/0"] : [],
+      );
+    },
+  );
+
   it("any head event's identifiers: a resolution's task and request key with its api_call", () => {
     const index: PositionIndex = {
       ...emptyIndex,
@@ -487,6 +576,8 @@ describe("a deletion's positions", () => {
           premiseDeps: new Set(),
           timeBlock: new Map(),
           unsaid: new Set(),
+          cited: new Map(),
+          sameTime: new Map(),
         },
       ],
     };
@@ -507,6 +598,8 @@ describe("a deletion's positions", () => {
           premiseDeps: new Set(),
           timeBlock: new Map(),
           unsaid: new Set(),
+          cited: new Map(),
+          sameTime: new Map(),
         },
       ],
     };

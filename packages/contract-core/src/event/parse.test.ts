@@ -918,6 +918,7 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       "principal.scope_changed",
       "slot.policy_set",
       "schema.compiled",
+      "write.head",
       "deletion.confirmed",
     ]);
   });

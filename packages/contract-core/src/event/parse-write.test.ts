@@ -684,6 +684,8 @@ function patched(name: string, path: string, patch: Record<string, unknown>): Sa
 }
 const BAD_ID = "x_1";
 
+const HEAD_V = "header.v: 3 exactly with ops/<i>/op_sources, else 2 exactly with an origin";
+
 describe("parseEvent: a write made on a page (§5.6, §5.7)", () => {
   const HEAD = "write.head (on a page)";
   const SRC = "source.recorded (page action)";
@@ -694,14 +696,36 @@ describe("parseEvent: a write made on a page (§5.6, §5.7)", () => {
   };
 
   it("is at v = 2 exactly: with an origin, or of the kind page_action", () => {
-    expect(issues(parse(at(S(HEAD), 1)))).toEqual(["header.v: 2 exactly with an origin"]);
-    expect(issues(parse(without(S(HEAD), "origin")))).toEqual([
-      "header.v: 2 exactly with an origin",
-    ]);
+    expect(issues(parse(at(S(HEAD), 1)))).toEqual([HEAD_V]);
+    expect(issues(parse(without(S(HEAD), "origin")))).toEqual([HEAD_V]);
     expect(issues(parse(at(S(SRC), 1)))).toEqual(["header.v: 2 exactly with kind page_action"]);
     expect(issues(parse(at(S("source.recorded"), 2)))).toEqual([
       "header.v: 2 exactly with kind page_action",
     ]);
+  });
+
+  it("is at v = 3 exactly with ops/<i>/op_sources, an origin or not", () => {
+    const cites = (e: ReturnType<typeof S>) => withBlock(e, "ops/0/op_sources", [2, 1]);
+    expect(parse(at(cites(S(HEAD)), 3)).ok).toBe(true);
+    expect(parse(at(cites(without(S(HEAD), "origin")), 3)).ok).toBe(true);
+    expect(issues(parse(at(cites(S(HEAD)), 2)))).toEqual([HEAD_V]);
+    expect(issues(parse(at(S(HEAD), 3)))).toEqual([HEAD_V]);
+  });
+
+  it.each([
+    [{ "ops/0/op_sources": [] }, "ops/0/op_sources"],
+    [{ "ops/0/op_sources": [1, 1] }, "ops/0/op_sources: duplicate seq"],
+    [{ "ops/0/op_sources": [9_999_999] }, "ops/0/op_sources: a source not before the write"],
+    [{ "ops/0/op_sources": [1], "ops/7/op_sources": [1] }, "ops/7/op_sources: no such op"],
+    [
+      { "ops/0/op_sources": [1], "ops/0/valid_sources": [2] },
+      "ops/0/valid_sources: a source not in op_sources",
+    ],
+    [{ "ops/0/valid_sources": [1] }, "ops/0/valid_sources: a source not in op_sources"],
+  ])("the older sources it cites: %j is refused", (blocks, issue) => {
+    let e = S(HEAD);
+    for (const [p, b] of Object.entries(blocks)) e = withBlock(e, p, b);
+    expect(issues(parse(at(e, 3))).some((x) => x.startsWith(issue))).toBe(true);
   });
 
   it("has an op_index, and a request and no text", () => {

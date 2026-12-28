@@ -136,6 +136,8 @@ export const VOCABULARY = {
     { path: "ops/<n>/noop", kind: "meta", shape: "FieldIdList" },
     { path: "ops/<n>/explicit", kind: "meta", shape: "FieldIdList" },
     { path: "ops/<n>/valid", kind: "data", shape: "ValidParam" },
+    { path: "ops/<n>/op_sources", kind: "meta", shape: "SourceSeqList" },
+    { path: "ops/<n>/valid_sources", kind: "meta", shape: "SourceSeqList" },
     { path: "ops/<n>/revert", kind: "meta", shape: "OpRevert" },
     { path: "ops/<n>/acknowledge", kind: "meta", shape: "Acknowledge" },
     { path: "ops/<n>/named_fields", kind: "meta", shape: "FieldIdList" },

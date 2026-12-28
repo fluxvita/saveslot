@@ -423,14 +423,17 @@ export function parseEvent(
       issues,
     );
   }
-  // §5.6, §5.7: `write.head` is at v = 2 exactly with an `origin`, `source.recorded` exactly when
-  // its kind is `page_action`.
+  // §5.6, §5.7: `write.head` is at v = 3 exactly with an `ops/<i>/op_sources` (an `origin` or not),
+  // else at v = 2 exactly with an `origin`; `source.recorded` at 2 exactly when its kind is
+  // `page_action`.
   if (type === "write.head" || type === "source.recorded") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     check(
       pageEventVersion(type, blocks) === v,
       "header.v",
-      type === "write.head" ? "2 exactly with an origin" : "2 exactly with kind page_action",
+      type === "write.head"
+        ? "3 exactly with ops/<i>/op_sources, else 2 exactly with an origin"
+        : "2 exactly with kind page_action",
       issues,
     );
   }
@@ -606,14 +609,18 @@ export function premiseEventVersion(blocks: Readonly<Record<string, unknown>>): 
 }
 
 /**
- * The format version of a `write.head` or a `source.recorded` (§5.6, §5.7): 2 exactly with an
- * `origin`, or of the kind `page_action`; 1 otherwise, so every other write keeps its bytes.
+ * The format version of a `write.head` or a `source.recorded` (§5.6, §5.7): a head is at 3 exactly
+ * with an `ops/<i>/op_sources`, an `origin` or not; else 2 exactly with an `origin`, or of the
+ * kind `page_action`; 1 otherwise, so every other write keeps its bytes.
  */
 export function pageEventVersion(
   type: "write.head" | "source.recorded",
   blocks: Readonly<Record<string, unknown>>,
-): 1 | 2 {
-  if (type === "write.head") return "origin" in blocks ? 2 : 1;
+): 1 | 2 | 3 {
+  if (type === "write.head") {
+    if (Object.keys(blocks).some((p) => /^ops\/\d+\/op_sources$/.test(p))) return 3;
+    return "origin" in blocks ? 2 : 1;
+  }
   const t = blocks["target"];
   return isObject(t) && t["kind"] === "page_action" ? 2 : 1;
 }
