@@ -157,6 +157,10 @@ export async function sharedNow(
   return { sv: slot.sv, content, hash: shareHash(content), linked: [...linked.values()] };
 }
 
+/** `o[k]` when it is its own: a query or a parameter may have the name of a member every object has. */
+const own = <V>(o: Readonly<Record<string, V>>, k: string): V | undefined =>
+  Object.hasOwn(o, k) ? o[k] : undefined;
+
 /** The keys of both, each once, those of `a` first. */
 const keysOf = (a: object, b: object): string[] => [
   ...new Set([...Object.keys(a), ...Object.keys(b)]),
@@ -173,20 +177,21 @@ export function shareChanges(
 ): ShareChanges {
   const declared = <T extends object>(a: Readonly<Record<string, T>>, b: typeof a) =>
     keysOf(a, b)
-      .filter((k) => !same(a[k], b[k]))
-      .map((name) => ({
+      .map((name) => ({ name, was: own(a, name), now: own(b, name) }))
+      .filter((x) => !same(x.was, x.now))
+      .map(({ name, was, now }) => ({
         name,
-        ...(a[name] !== undefined ? { before: a[name] as never } : {}),
-        ...(b[name] !== undefined ? { after: b[name] as never } : {}),
+        ...(was !== undefined ? { before: was as never } : {}),
+        ...(now !== undefined ? { after: now as never } : {}),
       }));
   const columns = (a: ShareContent["columns"], b: ShareContent["columns"]) =>
     Object.entries(b).flatMap(([query, cs]) =>
-      cs.filter((c) => !(a[query] ?? []).includes(c)).map((column) => ({ query, column })),
+      cs.filter((c) => !(own(a, query) ?? []).includes(c)).map((column) => ({ query, column })),
     );
   const changed = new Map<string, string[]>();
   for (const id of keysOf(before.tables, after.tables)) {
-    const a = before.tables[id];
-    const b = after.tables[id];
+    const a = own(before.tables, id);
+    const b = own(after.tables, id);
     if (a === undefined || b === undefined)
       changed.set(id, [a === undefined ? "added" : "removed"]);
     else {
@@ -199,8 +204,9 @@ export function shareChanges(
   // A query as it was whose names mean other tables now, though each table is as it was: names
   // given to each other's tables.
   for (const [q, was] of Object.entries(before.names)) {
-    const now = after.names[q];
-    if (now === undefined || !same(before.queries[q], after.queries[q]) || same(was, now)) continue;
+    const now = own(after.names, q);
+    if (now === undefined || !same(own(before.queries, q), own(after.queries, q)) || same(was, now))
+      continue;
     for (const id of new Set([...was.tables, ...now.tables]))
       if (!changed.has(id)) changed.set(id, ["name"]);
   }

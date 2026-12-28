@@ -42,6 +42,14 @@ describe("a Spec given to another account", () => {
     expect(spec.blocks[0]).toHaveProperty("query", "kept_back");
   });
 
+  it("a field the Spec is not known to have is not given", () => {
+    expect(Object.keys(sharedView({ ...spec, later: "x" } as ArtifactSpec)).sort()).toEqual([
+      "blocks",
+      "spec_version",
+      "title",
+    ]);
+  });
+
   it("shown again, a hidden block binds its columns", () => {
     const shown = {
       ...spec,

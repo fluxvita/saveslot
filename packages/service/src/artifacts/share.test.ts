@@ -5,8 +5,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  cancelSlotDeletion,
+  confirmSlotDeletion,
   type LinkedProvider,
   linkedProviders,
+  previewSlotDeletion,
   resolve,
   type StorageBackend,
   schemaDraft,
@@ -476,6 +479,41 @@ describe("paused, resumed", () => {
     T,
   );
 
+  it(
+    "a query and a parameter with the name of a member of every object: said as added, and as removed",
+    async () => {
+      const id = await create();
+      const s = await share(id);
+      const more = {
+        ...SPEC,
+        params: {
+          ...SPEC.params,
+          constructor: { kind: "date_range", label: "Other", default: "today" },
+        },
+        queries: { ...SPEC.queries, constructor: { sql: "SELECT shop FROM spend" } },
+        blocks: [...SPEC.blocks, { id: "l", type: "list", query: "constructor", column: "shop" }],
+      };
+      await update(id, more);
+      const own = await standing(id);
+      expect(own.changes).toEqual({
+        queries: [{ name: "constructor", after: more.queries.constructor }],
+        params: [{ name: "constructor", after: expect.objectContaining({ label: "Other" }) }],
+        columns_added: [{ query: "constructor", column: "shop" }],
+        columns_removed: [],
+        tables: [],
+      });
+      await resumeShare(call(), { artifact: id, share: s.share, acceptance: own.acceptance });
+      expect((await see(s)).queries.constructor.rows).toEqual([["corner"]]);
+      await update(id, SPEC);
+      expect((await standing(id)).changes).toMatchObject({
+        queries: [{ name: "constructor", before: more.queries.constructor }],
+        params: [{ name: "constructor" }],
+        columns_removed: [{ query: "constructor", column: "shop" }],
+      });
+    },
+    T,
+  );
+
   it.each<[string, (ts: Tables) => unknown, object]>([
     [
       "a field renamed",
@@ -533,6 +571,8 @@ describe("paused, resumed", () => {
           description: "how much it was",
           aliases: ["cost"],
           label: { en: "Amount" },
+          min: "0",
+          max: "100000",
         });
       });
       const r = await see(s);
@@ -596,6 +636,29 @@ describe("paused, resumed", () => {
       const kinds = Object.values(content.tables).map((x) => x.kind);
       expect(kinds.sort()).toEqual(["base", "derived"]);
       expect(Object.keys(content.tables)).toContain(ids["t1"]);
+      // What it is computed from changed: the query and the derived table are as they were.
+      const s = await share(id);
+      expect((await see(s)).queries.q.status).toBe("ok");
+      const [by] = await t.store.read(async (tx) =>
+        (await visibleSlots(tx, { kind: "all" }))
+          .filter((x) => x.name === slot)
+          .flatMap((x) => x.compiled.tables.filter((y) => y.kind === "derived")),
+      );
+      await change((ts) => {
+        ts[0]?.fields.push(field(undefined, "tip") as never);
+        const d = derived(
+          by?.id,
+          "by_item",
+          "SELECT item AS item, sum(amount) AS total FROM spend GROUP BY item",
+          ["item", "total"],
+        );
+        const known = d.fields.map((f, i) => ({ ...f, id: by?.fields[i]?.id }));
+        return [...ts, { ...d, fields: known }];
+      });
+      expect(await see(s)).toEqual({ share: s.share, available: false });
+      expect((await standing(id)).changes.tables).toEqual([
+        { table: ids["t1"], name: "spend", changed: ["fields"] },
+      ]);
     },
     T,
   );
@@ -629,6 +692,43 @@ describe("what cannot be shared", () => {
         code: "invalid_argument",
         reason: "share_linked_table",
         tables: [{ name: "steps" }],
+      });
+    },
+    T,
+  );
+
+  it(
+    "a linked table read through a derived one: named, with the derived table the query reads",
+    async () => {
+      await change((ts) => [
+        ...ts,
+        {
+          name: "steps",
+          kind: "linked",
+          description: "steps, from the watch",
+          link: { provider: "channels", target: "watch/steps" },
+        },
+        {
+          name: "walked",
+          kind: "derived",
+          description: "days walked",
+          rule: {
+            sql: "SELECT day AS day, sum(steps) AS steps FROM steps GROUP BY day",
+            time_dependency: "now",
+          },
+          fields: ["day", "steps"].map((f) => ({ name: f, description: f })),
+        },
+      ]);
+      const id = await create({
+        spec_version: 1,
+        title: "Steps",
+        queries: { q: { sql: "SELECT day, steps FROM walked" } },
+        blocks: [{ id: "l", type: "chart", kind: "bar", query: "q", x: "day", y: ["steps"] }],
+      });
+      expect(await refusal(shareableNow(call(), id))).toEqual({
+        code: "invalid_argument",
+        reason: "share_linked_table",
+        tables: [{ name: "steps", via: "walked" }],
       });
     },
     T,
@@ -684,6 +784,54 @@ describe("written once, ended for good", () => {
       const first = await writeShare(call(), o);
       expect(await writeShare(call({}, "2026-12-12T19:00:00.000Z"), o)).toEqual(first);
       expect(await ownShares(call(), id)).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "written again after the Artifact changed: as it is; withdrawn since: said so; of another Artifact or viewer: not there",
+    async () => {
+      const [id, other] = [await create(), await create()];
+      const { hash } = await shareableNow(call(), id);
+      const o = { artifact: id, share: newId("sh"), viewer: newId("vw"), hash };
+      const first = await writeShare(call(), o);
+      await update(id, {
+        ...SPEC,
+        params: { period: { ...SPEC.params.period, default: "today" } },
+      });
+      expect(await writeShare(call(), o)).toEqual(first);
+      for (const wrong of [{ artifact: other }, { viewer: newId("vw") }])
+        expect(await refusal(writeShare(call(), { ...o, ...wrong }))).toEqual({
+          code: "not_found",
+          reason: "share",
+        });
+      await withdrawShare(call(), o.share);
+      expect(await refusal(writeShare(call(), o))).toMatchObject({
+        code: "invalid_argument",
+        reason: "share_withdrawn",
+      });
+    },
+    T,
+  );
+
+  it(
+    "a second share for the same viewer: refused; one a restore made void does not count",
+    async () => {
+      const id = await create();
+      const s = await share(id);
+      const { hash } = await shareableNow(call(), id);
+      const next = { artifact: id, share: newId("sh"), viewer: s.viewer, hash };
+      expect(await refusal(writeShare(call(), next))).toMatchObject({
+        code: "invalid_argument",
+        reason: "already_has_access",
+      });
+      expect(await shareNow(call(), next.share)).toBeUndefined();
+      await app((a) =>
+        a.query(`UPDATE ${S}.artifact_shares SET restore_count = -1 WHERE id = $1`, [s.share]),
+      );
+      await writeShare(call(), next);
+      expect((await ownShares(call(), id)).map((x) => x.share.id)).toEqual([next.share]);
+      expect(await shareNow(call(), s.share)).toMatchObject({ state: "withdrawn" });
     },
     T,
   );
@@ -790,6 +938,33 @@ describe("checked once more before it is given", () => {
       });
       expect(await refusal(see(s, { store }))).toEqual({ code: "not_found", reason: "share" });
       expect(ran).toBe(true);
+    },
+    T,
+  );
+
+  it.each([
+    ["for good: paused", false],
+    ["and put back: started again, and given", true],
+  ])(
+    "the slot frozen meanwhile, %s",
+    async (_, back) => {
+      const s = await share(await create());
+      let ran = 0;
+      const store = during(async () => {
+        ran++;
+        const c = () => call().ctx;
+        const slot_id = await t.store.read(
+          async (tx) =>
+            (await visibleSlots(tx, { kind: "all" })).find((x) => x.name === slot)?.slot as string,
+        );
+        const { binding } = await previewSlotDeletion(t.store, c(), { slot_id } as never);
+        const d = await confirmSlotDeletion(t.store, t.anchor, c(), { binding, handle: "dc_s" });
+        if (back) await cancelSlotDeletion(t.store, t.anchor, c(), { deletion: d.deletion.id });
+      });
+      const r = await see(s, { store });
+      expect(ran).toBe(1);
+      if (back) expect(r.queries.total.rows).toEqual([["12.5"]]);
+      else expect(r).toEqual({ share: s.share, available: false });
     },
     T,
   );

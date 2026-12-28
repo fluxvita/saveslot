@@ -38,7 +38,12 @@ import {
 import { readArtifact } from "./storage.ts";
 
 const refused = (
-  reason: "share_unavailable" | "share_linked_table" | "too_many_shares" | "share_withdrawn",
+  reason:
+    | "share_unavailable"
+    | "share_linked_table"
+    | "too_many_shares"
+    | "share_withdrawn"
+    | "already_has_access",
   message: string,
   more: Record<string, unknown> = {},
 ) => new ContractError("invalid_argument", message, { reason, ...more });
@@ -104,9 +109,24 @@ export async function shareNow(
 }
 
 /**
+ * The share `was`, of the ID a new one is to be written with, as the answer to writing it again;
+ * refused when it has ended, or is of another Artifact or viewer.
+ */
+function writtenAlready(
+  was: StoredShare,
+  o: { readonly artifact: string; readonly viewer: string },
+  restores: number,
+): StoredShare {
+  if (was.artifact !== o.artifact || was.viewer !== o.viewer) throw noShare();
+  if (!inForce(was, restores)) throw refused("share_withdrawn", "this share was withdrawn");
+  return was;
+}
+
+/**
  * Writes what the owner confirmed (§1 step 2, §3): a new share, or one confirmed again. The hash is
  * computed before the write transaction, which writes only while the revision and the schema
- * version are the ones it was computed from; otherwise it is computed again.
+ * version are the ones it was computed from; otherwise it is computed again. A new share's ID is
+ * looked up first: one written already is answered as it is, whatever the Artifact has become.
  */
 async function confirmed(
   c: ArtifactCall,
@@ -116,6 +136,13 @@ async function confirmed(
 ): Promise<StoredShare> {
   const s = settingOf(c.tenant);
   const restores = await restoresOf(c);
+  const { viewer } = target;
+  if (viewer !== undefined) {
+    const was = await c.tenant.store.read((tx) =>
+      withAppStorage(tx, s.role, (a) => readShare(a, target.share)),
+    );
+    if (was !== undefined) return writtenAlready(was, { artifact, viewer }, restores);
+  }
   for (;;) {
     const found = await seen(c, s, artifact);
     const shared = await shareable(c, found);
@@ -127,26 +154,28 @@ async function confirmed(
         const as = await readArtifact(a, artifact);
         if (as?.rev !== found.artifact.rev || slot?.sv !== shared.sv) return undefined;
         const was = await readShare(a, target.share);
-        if (was !== undefined && !inForce(was, restores))
-          throw refused("share_withdrawn", "this share was withdrawn");
         const what = {
           confirmedBy: c.ctx.actor,
           confirmedAt: c.ctx.now,
           hash: shared.hash,
           content: shareContentText(shared.content),
         };
-        if (target.viewer === undefined) {
+        if (viewer === undefined) {
+          if (was !== undefined && !inForce(was, restores))
+            throw refused("share_withdrawn", "this share was withdrawn");
           if (was === undefined || was.artifact !== artifact) throw noShare();
           await reconfirmShare(a, was.id, what);
-        } else if (was === undefined)
-          await insertShare(a, {
-            id: target.share,
-            artifact,
-            viewer: target.viewer,
-            restores,
-            ...what,
-          });
-        // Written already: as it is now, not a second one.
+        } else {
+          if (was !== undefined) return writtenAlready(was, { artifact, viewer }, restores);
+          // At most one for each viewer. One made void by a restore gives no access: it ends here.
+          for (const x of await sharesOf(a, artifact)) {
+            if (x.viewer !== viewer) continue;
+            if (x.restores === restores)
+              throw refused("already_has_access", "this account has a share of it already");
+            await endShare(a, x.id, c.ctx.now);
+          }
+          await insertShare(a, { id: target.share, artifact, viewer, restores, ...what });
+        }
         return readShare(a, target.share);
       });
     });

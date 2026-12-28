@@ -27,6 +27,18 @@ const GIVEN: Readonly<Record<BlockType, boolean>> = {
   funnel: true,
 };
 
+/**
+ * The top-level fields given to another account, but for `blocks`, given in part. Decided here as
+ * the block types are: a field added to the Spec does not compile until it is.
+ */
+const TOP: Readonly<Record<Exclude<keyof ArtifactSpec, "blocks">, boolean>> = {
+  spec_version: true,
+  title: true,
+  description: true,
+  params: true,
+  queries: false,
+};
+
 const given = (b: Block): boolean => GIVEN[b.type] && b.hidden !== true;
 
 /**
@@ -61,11 +73,11 @@ export function sharedColumns(spec: ArtifactSpec): Map<string, string[]> {
  * binds no column of).
  */
 export function sharedView(spec: ArtifactSpec): Omit<ArtifactSpec, "queries"> {
-  const { queries: _, blocks, ...rest } = spec;
   const names = sharedColumns(spec);
+  const top = Object.entries(spec).filter(([k]) => TOP[k as keyof typeof TOP] === true);
   return {
-    ...rest,
-    blocks: blocks.filter(given).map((b): Block => {
+    ...(Object.fromEntries(top) as Omit<ArtifactSpec, "queries" | "blocks">),
+    blocks: spec.blocks.filter(given).map((b): Block => {
       if (b.type === "insight") return { ...b, based_on: b.based_on.filter((q) => names.has(q)) };
       if ("query" in b && b.query !== undefined && !names.has(b.query)) {
         const { query: _q, ...left } = b;
