@@ -56,7 +56,7 @@ export interface LogItem {
 const unitIn = (u: readonly string[] | undefined): Unit =>
   u === undefined || u[0] === "existence" ? "existence" : { fields: u as FieldId[] };
 
-/** The item events that give an item's `current`, `previous` and `impact` groups, each whole. */
+/** The item events that give an item's groups of entries (all but its candidates), each whole. */
 const GIVES_GROUPS: ReadonlySet<string> = new Set([
   "item.created",
   "item.merged",
@@ -65,8 +65,8 @@ const GIVES_GROUPS: ReadonlySet<string> = new Set([
 
 /**
  * The entry blocks item `id` uses now, by `"<seq> <path>"`: its candidates, each by its index as
- * last given (not those a refresh dropped); and its previous values, current values and impact,
- * each group as the latest event giving it gave it. Those groups are given whole every time, zero
+ * last given (not those a refresh dropped); and its interval, previous, current and proposed values
+ * and impact, each group as the latest event giving it gave it. Those groups are given whole every time, zero
  * blocks an empty group (09-event-format «item.refreshed»), so a block an earlier event gave and a
  * later one did not is no longer in use.
  */
@@ -82,7 +82,7 @@ export function entryBlocksInUse(
     if ((e.blocks["target"] as { item?: string } | undefined)?.item !== id) continue;
     const given = new Map<string, string[]>();
     for (const p of Object.keys(e.blocks)) {
-      const m = /^(candidates|previous|current|impact)\/(\d+)$/.exec(p);
+      const m = /^(candidates|previous|current|proposed|impact|scope_valid)(?:\/(\d+))?$/.exec(p);
       if (m === null) continue;
       if (m[1] === "candidates") {
         if (!dropped.has(Number(m[2]))) candidates.set(p, e.header.seq);
@@ -91,7 +91,11 @@ export function entryBlocksInUse(
       given.set(m[1] as string, [...(given.get(m[1] as string) ?? []), `${e.header.seq} ${p}`]);
     }
     if (GIVES_GROUPS.has(e.header.type))
-      for (const g of ["previous", "current", "impact"]) groups.set(g, given.get(g) ?? []);
+      for (const g of ["previous", "current", "proposed", "impact", "scope_valid"]) {
+        // A merge gives no `proposed`, and an older one may give no `current`: the earlier stay.
+        const kept = e.header.type === "item.merged" && (g === "proposed" || g === "current");
+        if (!kept || given.has(g)) groups.set(g, given.get(g) ?? []);
+      }
   }
   return [...[...candidates].map(([p, seq]) => `${seq} ${p}`), ...[...groups.values()].flat()];
 }
@@ -218,6 +222,17 @@ export function itemsFromLog(
       x.standing = { kind: "superseded", reason: t.reason ?? "" };
     }
   }
+  // Whether awaiting item `x` holds `target` of the write that opened it. A write with candidates in
+  // several conflict items has a successor for each, of that item's unit; one on existence holds the
+  // fields that none of the others does.
+  const holds = (x: Mutable, target: string): boolean => {
+    const names = (u: Unit) =>
+      u !== "existence" && (u.fields as readonly string[]).includes(target);
+    if (x.unit !== "existence") return names(x.unit);
+    return ![...items.values()].some(
+      (y) => y.type === "awaiting_confirmation" && y.origin === x.origin && names(y.unit),
+    );
+  };
   // By the items' creation order: the first item an (event, target) is in is its original one (the
   // one it was in when written); the last, the one it is in now (a successor a deletion opened).
   const of = new Map<string, string>();
@@ -234,7 +249,7 @@ export function itemsFromLog(
       }
     } else {
       for (const y of [...(written?.items ?? []), ...state.items]) {
-        if (y.event === x.origin && y.status === "awaiting") {
+        if (y.event === x.origin && y.status === "awaiting" && holds(x, y.target)) {
           put(contributionKey(y.event, y.target), x.id);
         }
       }
@@ -253,10 +268,7 @@ export function itemsFromLog(
       if (items.get(id)?.type !== "conflict") continue;
       const at = key.indexOf("/");
       if (Number(key.slice(0, at)) !== x.origin) continue;
-      const target = key.slice(at + 1);
-      if (x.unit !== "existence" && !(x.unit.fields as readonly string[]).includes(target))
-        continue;
-      successor.set(key, x.id);
+      if (holds(x, key.slice(at + 1))) successor.set(key, x.id);
     }
   }
   // The (event, target)s left awaiting in no item by a deletion that turned the candidates of a
@@ -335,19 +347,33 @@ const refOut = (r: ItemRef) =>
     : { event: r.event, field: r.target, k: r.k };
 
 /**
- * Whether two candidate's blocks say the same. `deps` names what the intervals come from, as a set:
- * the order it was worked out in on another state of the row says nothing.
+ * What an entry says, as text to compare. `deps` names what the intervals come from, as a set: the
+ * order it was worked out in on another state of the row says nothing.
  */
+const said = (x: Readonly<Record<string, unknown>>): string =>
+  canonicalJson({
+    ...x,
+    deps: ((x["deps"] as readonly unknown[] | undefined) ?? []).map(canonicalJson).sort(),
+  });
+
+/** Whether two candidate's blocks say the same. */
 const sameCandidate = (
   a: Readonly<Record<string, unknown>>,
   b: Readonly<Record<string, unknown>>,
+): boolean => said(a) === said(b);
+
+/** Whether two sets of content blocks, by path, say the same. */
+const sameEntries = (
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>,
 ): boolean => {
-  const said = (x: Readonly<Record<string, unknown>>) =>
-    canonicalJson({
-      ...x,
-      deps: ((x["deps"] as readonly unknown[] | undefined) ?? []).map(canonicalJson).sort(),
-    });
-  return said(a) === said(b);
+  const all = (x: Readonly<Record<string, unknown>>) =>
+    canonicalJson(
+      Object.fromEntries(
+        Object.entries(x).map(([p, y]) => [p, said(y as Record<string, unknown>)]),
+      ),
+    );
+  return all(a) === all(b);
 };
 
 const hadOf = (x: LogItem, k: number): ReadonlySet<Target> => x.candidateHad.get(k) ?? new Set();
@@ -644,22 +670,22 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
  *
  * - an item every pending member of which leaves (an awaiting item the deletion opened) is
  *   superseded, reason `deletion_cancelled`;
- * - an item a deletion superseded whose members are pending again is put back (`restored_items`),
- *   its entries as they were: the state after gives each of its candidates as its blocks do, or
- *   the shape is refused; a candidate that has more of its fields again than its block (the
- *   deletion that took them cancelled while the item was superseded) is given again whole, and one
- *   dropped whole that is a candidate after is put back with it (`restored_candidates`);
+ * - an item a deletion superseded whose members are pending again is put back (`restored_items`);
+ *   a candidate dropped whole that is a candidate after is put back with it (`restored_candidates`);
  * - an open item members of which come back is refreshed, `entries_restored` (`entries_deleted`
- *   when some leave too): the candidates dropped whole put back (`restored_candidates`) and given
- *   again by index on the state after, as is a candidate part of which comes back or whose block
- *   last given is the deletion cancelled's;
+ *   when some leave too), the candidates dropped whole put back (`restored_candidates`);
+ * - of an item open after (open now, or put back), a candidate is given again by its index where it
+ *   comes back, whole or in part, where its block last given is the deletion cancelled's or says
+ *   something else than the state after, whichever event gave it, and where another pending deletion
+ *   lists that block; one that has more of its fields again than its block, whole;
  * - an open item the deletion cancelled refreshed only because an entry of it was on its list of
  *   positions (`cancelled`: the deletion's operation) is given again on the state after, with
  *   `entries_restored` and no `restored_candidates`: its contents read the cancelled deletion's
  *   blocks no more;
  * - any other item open after (open now, or restored) whose contents worked out on the state after
- *   differ from those it was last given is given again the same way: they were worked out on a
- *   state with another deletion of the row pending that is cancelled now, or before it.
+ *   differ from those it was last given, or are listed by another pending deletion, is given again
+ *   the same way: they were worked out on another state, with a deletion of the row pending that is
+ *   cancelled now or before, or without one confirmed since.
  *
  * A cancellation opens no item: a member whose kind after differs from its original item's, with no
  * successor of that kind, is refused (`cancellation_opens_item`).
@@ -730,9 +756,9 @@ export function cancellationItemEventsOf(input: {
     if (t.type === "awaiting_confirmation" && input.removes?.has(t.origin) === true)
       t.removes = true;
   }
-  // Whether another pending deletion lists a block: an item restored gives what it uses of these
-  // again, so that the deletion, carried out, does not take it from an open item. An item a
-  // deletion superseded was not refreshed for the deletions confirmed after it.
+  // Whether another pending deletion lists a block: the item gives what it uses of these again, so
+  // that the deletion, carried out, does not take it from an open item. An item a deletion
+  // superseded was not refreshed for the deletions confirmed after it.
   const listed = (at: Seq | undefined, path: string): boolean =>
     at !== undefined && input.listed?.has(`${at} ${path}`) === true;
   const supersededEvents: NewEvent[] = layer.superseded.map((item) => ({
@@ -792,16 +818,17 @@ export function cancellationItemEventsOf(input: {
         continue;
       }
       // Given again on the state after where the block last given is the deletion cancelled's (its
-      // refresh cut the candidate), or where part of it comes back; in an item restored, also where
-      // the block says something else than the state after, or another pending deletion lists it.
-      // Otherwise the block as given stands (09 §5.8: a refresh gives again only the candidates it
-      // names).
+      // refresh cut the candidate), where part of it comes back, where the block says something else
+      // than the state after (another deletion or an earlier cancellation gave it on a state that is
+      // no more), or where another pending deletion lists it. Otherwise the block as given stands
+      // (09 §5.8: a refresh gives again only the candidates it names).
       const at = x.candidateAt.get(k);
       const byCancelled = at !== undefined && input.opOf(at) === input.cancelled;
       if (
         byCancelled ||
         keys.some((key) => back.has(key) || left.has(key)) ||
-        (restoredNow.has(r.item) && (!sameCandidate(again, block) || listed(at, `candidates/${k}`)))
+        !sameCandidate(again, block) ||
+        listed(at, `candidates/${k}`)
       ) {
         regiven[`candidates/${k}`] = again;
       }
@@ -828,14 +855,11 @@ export function cancellationItemEventsOf(input: {
     const contents = contentBlocks(itemContents(after, { ...t, refs, dropped: stillDropped }, at));
     if (
       unlessSame.has(r.item) &&
-      !(
-        restoredNow.has(r.item) &&
-        entryBlocksInUse(r.item, input.events, x.dropped).some((b) => input.listed?.has(b) === true)
-      ) &&
+      !entryBlocksInUse(r.item, input.events, x.dropped).some((b) => input.listed?.has(b)) &&
       dropped.length === 0 &&
       restored.length === 0 &&
       Object.keys(regiven).length === 0 &&
-      canonicalJson(contents) === canonicalJson(contentsGiven(r.item, input.events))
+      sameEntries(contents, contentsGiven(r.item, input.events))
     )
       continue;
     refreshEvents.push({

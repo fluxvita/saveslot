@@ -59,6 +59,18 @@ describe("the entry blocks an item uses now", () => {
     expect(entryBlocksInUse(ITEM, events, new Set([0]))).toContain("20 candidates/1");
   });
 
+  it("its interval and proposed values: of the last event giving them, the latter not by a merge", () => {
+    const more = [
+      ev(16, "item.created", ITEM, ["current/0", "proposed/0", "scope_valid"]),
+      ev(20, "item.merged", ITEM, ["scope_valid"]),
+    ];
+    expect(entryBlocksInUse(ITEM, more, new Set()).sort()).toEqual(
+      ["16 current/0", "16 proposed/0", "20 scope_valid"].sort(),
+    );
+    const refreshed = [...more, ev(22, "item.refreshed", ITEM, ["current/0"])];
+    expect(entryBlocksInUse(ITEM, refreshed, new Set())).toEqual(["22 current/0"]);
+  });
+
   it("not another item's, nor blocks that are no entry", () => {
     const all = entryBlocksInUse(ITEM, events, new Set());
     expect(all.some((b) => b.startsWith("17 "))).toBe(false);
@@ -156,7 +168,7 @@ describe("a cancellation whose item layer opens an item", () => {
 // Another pending deletion can list an entry of a closed item that says the same on the state
 // after: it restated what the entry rests on, without changing what the entry says. Carried out, it
 // clears the block, so an item put back must not rest on it.
-describe("an item put back whose entries say what they said", () => {
+describe("an item put back, or open all along, whose entries say what they said", () => {
   const table = shape(EVENT);
   const write = (op: number, seen: number, value: string) => ({
     kind: "write",
@@ -176,7 +188,7 @@ describe("an item put back whose entries say what they said", () => {
       layer: {
         fates: new Map(),
         superseded: [],
-        restored: [ITEM],
+        restored: given.some((e) => e.header.type === "item.superseded") ? [ITEM] : [],
         refreshed: [],
         opened: [],
         unheld: [],
@@ -235,5 +247,37 @@ describe("an item put back whose entries say what they said", () => {
       "candidates/0": { event: 31 },
     });
     expect(e?.blocks["target"]).not.toHaveProperty("restored_candidates");
+  });
+
+  // The same item, never superseded.
+  const open = given.slice(0, 2);
+
+  it("open all along, none listed: nothing is given again", () => {
+    expect(put(open, [])).toEqual([]);
+  });
+
+  it("open all along, its candidate listed: given again by its index", () => {
+    const [e, ...more] = put(open, [`${at} candidates/0`]);
+    expect(more).toEqual([]);
+    expect(e?.blocks).toMatchObject({
+      target: { item: ITEM, cause: "entries_restored" },
+      "candidates/0": { event: 31 },
+    });
+  });
+
+  it("open all along, its candidate last given with another value: given again as it is", () => {
+    const other = open.map((e) =>
+      e.header.seq !== at
+        ? e
+        : {
+            ...e,
+            blocks: {
+              ...e.blocks,
+              "candidates/0": { event: 31, items: [{ field: "f2", k: 0, value: "9" }], deps: [] },
+            },
+          },
+    );
+    const [e] = put(other, []);
+    expect(e?.blocks["candidates/0"]).toMatchObject({ items: [{ value: "3" }] });
   });
 });

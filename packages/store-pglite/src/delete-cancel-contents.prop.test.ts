@@ -1,5 +1,5 @@
-// A cancellation leaves the row's pending items with the contents they would have had if the deletion
-// had never been confirmed, whatever other deletions of the row are still pending (03-deletion
+// A cancellation leaves the row's pending items with the contents worked out on the state after it,
+// whatever other deletions of the row are still pending (03-deletion
 // «Cancelling a deletion and the grace period»; 09-event-format «item.refreshed»
 // `entries_restored`). The history is that of delete-cancel-successor.test.ts, with one or two
 // candidates; two or three deletions of the entity's sources are confirmed in a random order, then

@@ -7,9 +7,8 @@
 //
 // - A cancellation goes through, or is refused naming the later deletions to cancel first; those
 //   cancelled, in that order, it goes through. Refused without naming any, after an earlier one was
-//   cancelled out of order, another of those left goes through, or all of them are refused for the
-//   entries another lists, which this version does not lift (#711). Cancelled latest first, each
-//   goes through, and whatever was deleted comes back.
+//   cancelled out of order, another of those left goes through. Cancelled latest first, each goes
+//   through, and whatever was deleted comes back.
 // - What a person sees (the row, the open items and their candidates) is that of the deletions left:
 //   the same as when the same ones were pending before, and with none left, as before the first.
 // - The log replays from empty to the same tables after every step.
@@ -305,16 +304,12 @@ describe.each([
         expect(await cancel(id)).toBeUndefined();
         await cancelled(id);
       } else {
-        // Another of those left goes through, or each is refused for the entries another lists
-        // (#711): the sample ends there.
+        // Another of those left goes through.
         let through: string | undefined;
         for (const { id: x } of left.filter((d) => d.id !== id))
           if (through === undefined && (await cancel(x)) === undefined) through = x;
-        if (through === undefined) {
-          count("each left refused for another (#711)");
-          return;
-        }
-        await cancelled(through);
+        expect(through).toBeDefined();
+        await cancelled(through as string);
       }
     }
     expect(views.get("[]")).toBe(await shown());
