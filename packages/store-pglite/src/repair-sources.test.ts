@@ -223,8 +223,13 @@ describe("one of them", () => {
     "a write to it at the same time, %s: the write or its refusal, and the row put right",
     async (_, writeFirst) => {
       await load(x);
+      // A write that comes first is refused as on the row before it is put right
+      // (`pending_deletion_target`); on PostgreSQL its reads go through the read-only connections,
+      // so it can be the one that comes first.
       const wrote = () =>
-        writeTo(x.table).catch((e) => expect(e.detail.reason).toBe("not_implemented"));
+        writeTo(x.table).catch((e) =>
+          expect(["not_implemented", "pending_deletion_target"]).toContain(e.detail.reason),
+        );
       const put = () => repairSources(s.store);
       const both = writeFirst ? [wrote(), put()] : [put(), wrote()];
       expect(await both[writeFirst ? 1 : 0]).toMatchObject({ failed: [] });

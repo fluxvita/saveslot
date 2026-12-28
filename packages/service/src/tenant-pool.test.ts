@@ -18,6 +18,7 @@ import {
   previewDeletion,
   previewSlotDeletion,
   type ReadEntry,
+  type ReadTx,
   readBufferOf,
   readTail,
   revokeConnection,
@@ -32,7 +33,11 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import {
+  TEST_BACKEND,
+  TEST_READ_CONNECTIONS,
+  testBackend,
+} from "../../test-backend/src/index.fixture.ts";
 import { TenantAdmission } from "./admission.ts";
 import {
   APP_FORMAT,
@@ -493,6 +498,159 @@ describe("TenantPool", () => {
       await p.closeAll();
     },
     T,
+  );
+
+  /**
+   * The tenant's database replaced while a read is in progress on one of its read-only connections
+   * (02-architecture §7 «Connection»): by an exclusive in this process, as an import swaps its
+   * staging database in, or under this process by another, as a restore swaps its candidate in.
+   * The read in progress ends on the database it began on; afterwards that connection is gone from
+   * the server, the store it belonged to answers no read and writes no read record, and the next
+   * use reads the new database.
+   */
+  describe.skipIf(TEST_BACKEND !== "postgres" || TEST_READ_CONNECTIONS === 0)(
+    "the database replaced while a read-only connection is lent",
+    () => {
+      const pidOf = async (tx: ReadTx) =>
+        Number((await tx.query<{ p: number }>("SELECT pg_backend_pid() AS p")).rows[0]?.p);
+      const alive = async (pid: number) =>
+        Number(
+          (
+            await control.read((tx) =>
+              tx.query<{ n: number }>(
+                "SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1",
+                [pid],
+              ),
+            )
+          ).rows[0]?.n,
+        ) === 1;
+
+      /** A staging database of tenant `e` whose genesis is written at `at`; its name. */
+      async function stagingAt(e: TenantEntry, at: string): Promise<string> {
+        const staging = `${databaseOf(e.id)}_staging`;
+        const s = await backend.open(
+          { kind: "postgres", cell: CELL, database: staging },
+          { create: true },
+        );
+        try {
+          await createTenant(
+            s,
+            createOpsContext({
+              tenant: e.id,
+              actor: e.owner,
+              trigger: null,
+              task: null,
+              visibility: { kind: "all" },
+              idempotency_key_window: 0,
+              idempotency_window: 0,
+              now: at,
+              confirmation: null,
+            }),
+          );
+        } finally {
+          await s.close();
+        }
+        return staging;
+      }
+
+      /**
+       * A use with a read held on a read-only connection (a write holding the store's own while
+       * the read starts): the store lent, the read's server process, its release, and the use.
+       */
+      async function lentRead(p: TenantPool, e: TenantEntry) {
+        let release = () => {};
+        const held = new Promise<void>((r) => {
+          release = r;
+        });
+        let lent: { store: TenantStore; pid: number; own: number } | undefined;
+        const use = p.use(e.id, async (t) => {
+          let writeDone = () => {};
+          const writing = new Promise<void>((r) => {
+            writeDone = r;
+          });
+          let own = 0;
+          const write = t.store.write(async (tx) => {
+            own = Number(
+              (await tx.query<{ p: number }>("SELECT pg_backend_pid() AS p")).rows[0]?.p,
+            );
+            await writing;
+          });
+          const read = t.store.read(async (tx) => {
+            lent = { store: t.store, pid: await pidOf(tx), own };
+            await held;
+            return (await readTail(tx))?.at;
+          });
+          await until(() => lent !== undefined);
+          writeDone();
+          await write;
+          return read;
+        });
+        await until(() => lent !== undefined);
+        const got = lent as NonNullable<typeof lent>;
+        expect(got.pid).not.toBe(got.own);
+        return { ...got, release, use };
+      }
+
+      async function afterwards(
+        p: TenantPool,
+        e: TenantEntry,
+        lent: Awaited<ReturnType<typeof lentRead>>,
+        later: string,
+      ) {
+        // The next use reads the new database; the store lent before is closed by then.
+        expect(await p.use(e.id, async (t) => (await t.store.read((tx) => readTail(tx)))?.at)).toBe(
+          later,
+        );
+        const end = performance.now() + 5_000;
+        while ((await alive(lent.pid)) && performance.now() < end) await sleep(20);
+        expect(await alive(lent.pid)).toBe(false);
+        await expect(lent.store.read((tx) => readTail(tx))).rejects.toBeDefined();
+        const record = lent.store.recordReads;
+        expect(record).toBeDefined();
+        await expect(record?.call(lent.store, async () => {})).rejects.toBeDefined();
+      }
+
+      it(
+        "by an exclusive, as an import's swap",
+        async () => {
+          const e: TenantEntry = await tenantOf(owner());
+          const p = pool();
+          const at = await p.use(e.id, async (t) => (await t.store.read((tx) => readTail(tx)))?.at);
+          const later = "2026-11-20T11:00:00.000Z";
+          await cp.setStaging(e.id, await stagingAt(e, later));
+          const lent = await lentRead(p, e);
+          // The exclusive waits for the use, and so for the read.
+          const swapped = p.exclusive(e.id, () => cp.swapInStaging(e.id));
+          await sleep(50);
+          lent.release();
+          expect(await lent.use).toBe(at);
+          await swapped;
+          await afterwards(p, e, lent, later);
+          await p.closeAll();
+        },
+        T,
+      );
+
+      it(
+        "under this process by another, as a restore's swap",
+        async () => {
+          const e: TenantEntry = await tenantOf(owner());
+          const p = pool();
+          const at = await p.use(e.id, async (t) => (await t.store.read((tx) => readTail(tx)))?.at);
+          const later = "2026-11-20T12:00:00.000Z";
+          await cp.setStaging(e.id, await stagingAt(e, later));
+          const lent = await lentRead(p, e);
+          // Another process swaps it in, not waiting for this one's use.
+          await cp.swapInStaging(e.id);
+          lent.release();
+          // Begun on the database it was lent on, the read ends there.
+          expect(await lent.use).toBe(at);
+          await afterwards(p, e, lent, later);
+          await p.closeAll();
+        },
+        T,
+      );
+    },
   );
 
   it(

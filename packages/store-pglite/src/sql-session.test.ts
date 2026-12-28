@@ -168,8 +168,8 @@ describe("the role the statement runs as", () => {
     read: `rd_${"0".repeat(16)}` as never,
     ...(role !== undefined ? { role } : {}),
   });
-  const ensureRole = (name: string, attrs: string) =>
-    s.store.write((tx) =>
+  const ensureRole = (name: string, attrs: string, on: ReusableStore = s) =>
+    on.store.write((tx) =>
       tx.query(
         `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${name}') THEN CREATE ROLE ${name} ${attrs}; END IF; END $$`,
       ),
@@ -193,21 +193,28 @@ describe("the role the statement runs as", () => {
   it("is not the session user: a login whose default role is the owner's (ALTER ROLE … SET role) runs as the owner, and is served", async () => {
     // A session-level role, as `ALTER ROLE … SET role` or `options=-c role=…` gives every session
     // of the login: current_user is the owner, session_user the login, at every statement.
-    await ensureRole("sql_session_owner", "NOLOGIN SUPERUSER");
-    await s.store.write((tx) => tx.query("SET ROLE sql_session_owner"));
+    // `SET ROLE` reaches the main connection alone, where a login's default role reaches every
+    // session: a store without read-only connections (PostgreSQL), so that each read is on it.
+    const own = await openReusable("saveslot-sqlsession-role-", {
+      buffered: true,
+      readConnections: 0,
+    });
+    await buildTenant(own);
+    await ensureRole("sql_session_owner", "NOLOGIN SUPERUSER", own);
+    await own.store.write((tx) => tx.query("SET ROLE sql_session_owner"));
     try {
-      const opened = await s.store.read((tx) => currentRole(tx));
-      const users = await s.store.read(
+      const opened = await own.store.read((tx) => currentRole(tx));
+      const users = await own.store.read(
         async (tx) =>
           (await tx.query<{ c: string; s: string }>("SELECT current_user AS c, session_user AS s"))
             .rows[0],
       );
       expect(opened).toBe("sql_session_owner");
       expect(users?.c).not.toBe(users?.s);
-      const r = await s.store.read((tx) => sqlInTx(tx, call(opened)));
+      const r = await own.store.read((tx) => sqlInTx(tx, call(opened)));
       expect(r.result.rows.length).toBeGreaterThan(0);
     } finally {
-      await s.store.write((tx) => tx.query("RESET ROLE"));
+      await own.close();
     }
-  });
+  }, 300_000);
 });
