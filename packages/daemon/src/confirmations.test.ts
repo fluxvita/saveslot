@@ -61,6 +61,8 @@ interface Deployment {
   readonly browser?: Browser;
   /** The deployer's front end (server mode). */
   readonly host?: Host;
+  /** `/v1` as another account, sam, signed in from the command line (server mode). */
+  readonly sam?: Call;
 }
 interface Host {
   /**
@@ -276,6 +278,9 @@ async function server(at_ = "server"): Promise<Deployment> {
     cells: new Set(["main"]),
     now: new Date().toISOString(),
   });
+  const otherSession = await store.write((tx) =>
+    writeUserSession(tx, other, { expiresAt: "2099-01-01T00:00:00.000Z" }),
+  );
   const browser: Browser = {
     login: async (o = {}) => {
       const cookie = randomBytes(24).toString("base64url");
@@ -395,6 +400,8 @@ async function server(at_ = "server"): Promise<Deployment> {
   return {
     log,
     browser,
+    sam: async (method, path, o = {}) =>
+      answer(await at(method, path, o, { host: own, authorization: `Bearer ${otherSession}` })),
     host: host_,
     rows: () =>
       store.read(async (tx) => {
@@ -679,6 +686,7 @@ describe.each([
         "/v1/confirmations/{}": [waits],
         "/v1/artifacts/{}": [made.json.artifact.id],
         "/v1/artifacts/{}/health": [made.json.artifact.id],
+        "/v1/artifacts/{}/shares": [made.json.artifact.id],
         "/v1/jobs/{}": ["none"],
       };
       const state = async () => ({
@@ -715,11 +723,15 @@ describe.each([
         "/v1/artifacts",
         "/v1/artifacts/{}",
         "/v1/artifacts/{}/health",
+        // Sharing is the server mode's: 501 otherwise.
+        ...(d.browser !== undefined ? ["/v1/artifacts/{}/shares", "/v1/shared"] : []),
         "/v1/session",
       ]);
       expect(answered["/v1/export"]).toBe(405);
       for (const p of Object.keys(answered))
-        expect([200, 400, 403, 404, 405]).toContain(answered[p]);
+        expect([200, 400, 403, 404, 405, ...(d.browser === undefined ? [501] : [])]).toContain(
+          answered[p],
+        );
       expect((await d.v1("POST", `/v1/confirmations/${waits}/reject`)).status).toBe(200);
     },
     T,
@@ -1336,4 +1348,261 @@ describe("what the deployer's front end asks for, server mode", () => {
       ]);
     expect(d.log.join("\n")).not.toContain("ps_logged");
   });
+});
+
+describe("sharing an Artifact with another account, server mode", () => {
+  let d: Deployment;
+  let b: Browser;
+  let web: Call;
+  let sam: Call;
+  let artifact: string;
+  let shares: string;
+  let n = 0;
+  const SQL = "SELECT b FROM notes WHERE b LIKE 'open%'";
+  const spec = (sql: string) => ({
+    spec_version: 1,
+    title: "Open <notes>",
+    queries: { rows: { sql } },
+    blocks: [{ id: "all", type: "list", query: "rows", column: "b" }],
+  });
+  beforeAll(async () => {
+    d = await server("sharing");
+    b = d.browser as Browser;
+    sam = d.sam as Call;
+    ({ web } = await d.signIn());
+    await makeSlot(d.v1, "ledger");
+    const w = await d.v1("POST", "/v1/writes", {
+      body: {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "two notes" }],
+        ops: ["open: fix the gate", "closed: paint"].map((x) => ({
+          intent: "insert",
+          table: "ledger.notes",
+          set: { b: x },
+        })),
+      },
+    });
+    expect(w.status, w.text).toBe(200);
+  }, T);
+  beforeEach(async () => {
+    const made = await d.v1("POST", "/v1/artifacts", {
+      // A new one each time: the same request again is answered with the one made before.
+      key: `artifact-${++n}`,
+      body: { slot: "ledger", spec: spec(SQL) },
+    });
+    expect(made.status, made.text).toBe(200);
+    artifact = made.json.artifact.id;
+    shares = `artifacts/${artifact}/shares`;
+  });
+
+  const field = (page: Answer, name: string) =>
+    new RegExp(`name="${name}" value="([^"]*)"`).exec(page.text)?.[1] ?? "";
+  const code = (page: Answer) => /<bdi>([0-9A-Z]{6})<\/bdi>/.exec(page.text)?.[1];
+  const refused = (r: Answer) => [r.status, r.json.error?.code, r.json.error?.reason];
+  const listed = async () => (await web("GET", `/web/${shares}`)).json;
+  const see = (share: string, o?: Sent) =>
+    sam("POST", `/v1/shared/${share}/evaluate`, o ?? { body: {} });
+  /** One asked for in the browser: its confirmation page. */
+  const page = (r: Answer) => {
+    expect(r.json.error?.code, r.text).toBe("reverification_required");
+    return new URL(r.json.error.confirm_url).pathname;
+  };
+  /** The page as a sign-in just made shows it, and the answer to what is pressed there. */
+  const press = async (path: string, choice = "do") => {
+    const cookie = await b.login();
+    const shown = await b.get(path, cookie);
+    const form = {
+      form_token: field(shown, "form_token"),
+      offered: field(shown, "offered"),
+      choice,
+    };
+    await b.read();
+    return { shown, done: await b.post(path, cookie, form) };
+  };
+  /** sam opens the link and accepts: the code the page gives. */
+  const accept = async (link: string) => {
+    const cookie = await b.login({ user: "other" });
+    const token = new URL(link).hash.slice(1);
+    const asks = await b.post("/invite", cookie, { token });
+    expect(asks.text).toContain("Open &lt;notes&gt;");
+    const r = await b.post("/invite", cookie, {
+      token,
+      form_token: field(asks, "form_token"),
+      decision: "accept",
+    });
+    expect(r.status, r.text).toBe(200);
+    return code(r);
+  };
+  /** Made and confirmed on the command line. */
+  const shared = async (): Promise<string> => {
+    await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
+    const [i] = (await listed()).invitations;
+    const r = await d.v1("POST", `/v1/${shares}/confirm`, {
+      body: { invitation: i.id, acceptance: i.acceptance },
+    });
+    expect(r.status, r.text).toBe(200);
+    return r.json.share;
+  };
+
+  it(
+    "asked for in the viewer and confirmed twice elsewhere; seen by the other account until it is withdrawn",
+    async () => {
+      const invite = page(await web("POST", `/web/${shares}`));
+      expect((await listed()).invitations).toEqual([]);
+      const made = await press(invite);
+      for (const x of ["Open &lt;notes&gt;", "ledger", "rows", ">Make the invitation</button>"])
+        expect(made.shown.text).toContain(x);
+      const link = /<code>([^<]+#[^<]+)<\/code>/.exec(made.done.text)?.[1] as string;
+      expect(made.done.text).toContain("Shown only this once");
+      expect(link).toMatch(/^http:\/\/127\.0\.0\.1:8080\/invite#/);
+      expect(d.log.join("\n")).not.toContain(new URL(link).hash.slice(1));
+      const said = await accept(link);
+
+      const [i] = (await listed()).invitations;
+      expect(i).toMatchObject({ status: "accepted", account: "sam", code: said, artifact });
+      expect((await sam("GET", "/v1/shared")).json).toEqual({ shared: [] });
+      const body = { invitation: i.id, acceptance: i.acceptance };
+      const confirm = page(await web("POST", `/web/${shares}/confirm`, { body }));
+      const waits = (await d.v1("GET", "/v1/confirmations")).text;
+      // The account and the code are not recorded.
+      expect(waits).toContain(i.id);
+      for (const x of ["sam", said as string]) expect(waits).not.toContain(x);
+      const { shown, done } = await press(confirm);
+      for (const x of ["<bdi>sam</bdi>", `<code>${said}</code>`, ">Share</button>"])
+        expect(shown.text).toContain(x);
+      expect([done.status, done.text.includes("sam")]).toEqual([200, true]);
+
+      const { shared: mine } = (await sam("GET", "/v1/shared")).json;
+      expect(mine).toEqual([
+        {
+          share: expect.stringMatching(/^sh_/),
+          title: "Open <notes>",
+          confirmed_at: expect.any(String),
+        },
+      ]);
+      const [{ share }] = mine;
+      const seen = await see(share);
+      expect(seen.headers["cache-control"]).toBe("no-store");
+      expect(seen.json.queries.rows.rows).toEqual([["open: fix the gate"]]);
+      expect(seen.text).not.toContain("SELECT");
+      expect(seen.text).not.toContain(artifact);
+      // By its share only, and only by the account it is for.
+      expect(refused(await sam("GET", `/v1/artifacts/${artifact}`))[0]).toBe(404);
+      expect(refused(await d.v1("POST", `/v1/shared/${share}/evaluate`, { body: {} }))).toEqual([
+        404,
+        "not_found",
+        "share",
+      ]);
+      // The owner's read record has it, as made through the share.
+      const reads = (await d.v1("GET", "/v1/reads")).json.reads;
+      expect(reads[0].origin).toMatchObject({ artifact, share });
+
+      const off = await web("DELETE", `/web/${shares}/${share}`);
+      expect(off.json).toEqual({ withdrawn: true, share });
+      expect((await web("DELETE", `/web/${shares}/${share}`)).json).toEqual(off.json);
+      expect(refused(await see(share))).toEqual([404, "not_found", "share"]);
+      expect((await sam("GET", "/v1/shared")).json).toEqual({ shared: [] });
+    },
+    T,
+  );
+
+  it(
+    "paused by a changed query: the page has the old and the new, and warns; resumed, seen again",
+    async () => {
+      const share = await shared();
+      const { artifact: now } = (await d.v1("GET", `/v1/artifacts/${artifact}`)).json;
+      const wide = "SELECT b FROM notes";
+      const r = await d.v1("PATCH", `/v1/artifacts/${artifact}`, {
+        body: { base_rev: now.rev_token, spec: spec(wide) },
+      });
+      expect(r.status, r.text).toBe(200);
+      expect((await see(share)).json).toEqual({ share, available: false });
+      const [paused] = (await listed()).shares;
+      expect(paused).toMatchObject({ share, state: "paused", account: "sam" });
+      const { shown } = await press(
+        page(
+          await web("POST", `/web/${shares}/confirm`, {
+            body: { share, acceptance: paused.acceptance },
+          }),
+        ),
+      );
+      for (const x of [SQL.replaceAll("'", "&#39;"), `<bdi>${wide}</bdi>`, "may see more rows"])
+        expect(shown.text).toContain(x);
+      expect((await listed()).shares).toEqual([
+        { share, state: "active", account: "sam", confirmed_at: expect.any(String) },
+      ]);
+      expect((await see(share)).json.queries.rows.rows).toHaveLength(2);
+    },
+    T,
+  );
+
+  it(
+    "withdrawn between asking and the page: nobody to name, so only a refusal is offered",
+    async () => {
+      await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
+      const [i] = (await listed()).invitations;
+      const path = page(
+        await web("POST", `/web/${shares}/confirm`, {
+          body: { invitation: i.id, acceptance: i.acceptance },
+        }),
+      );
+      expect((await web("DELETE", `/web/${shares}/${i.id}`)).json).toEqual({
+        withdrawn: true,
+        invitation: i.id,
+      });
+      const { shown, done } = await press(path);
+      expect(shown.text).not.toContain(">Share</button>");
+      expect(shown.text).toContain("can no longer be read");
+      expect(done.status).toBe(400);
+      expect(await listed()).toEqual({ invitations: [], shares: [] });
+    },
+    T,
+  );
+
+  it(
+    "what would be refused is refused at once and not recorded; the parameters of each held to their form",
+    async () => {
+      await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
+      const [i] = (await listed()).invitations;
+      const waiting = async () =>
+        (await d.v1("GET", "/v1/confirmations")).json.confirmations.length;
+      const before = await waiting();
+      const confirm = (body: unknown) => web("POST", `/web/${shares}/confirm`, { body });
+      expect(refused(await confirm({ invitation: i.id, acceptance: "another" }))).toEqual([
+        409,
+        "confirmation_mismatch",
+        "changed",
+      ]);
+      expect(refused(await confirm({ invitation: "in_none", acceptance: "x" }))).toEqual([
+        404,
+        "not_found",
+        "invitation",
+      ]);
+      expect(refused(await confirm({ share: "sh_none", acceptance: "x" }))).toEqual([
+        404,
+        "not_found",
+        "share",
+      ]);
+      expect(
+        refused(await confirm({ share: "sh_none", invitation: i.id, acceptance: "x" }))[2],
+      ).toBe("mutually_exclusive");
+      expect(refused(await confirm({ invitation: i.id }))[2]).toBe("missing");
+      expect(refused(await web("POST", "/web/artifacts/ar_none/shares"))[0]).toBe(404);
+      expect(refused(await d.v1("POST", `/v1/${shares}`, { body: { note: "x" } }))[0]).toBe(400);
+      expect(refused(await d.v1("GET", `/v1/${shares}?all=1`))[0]).toBe(400);
+      expect(await waiting()).toBe(before);
+      const c = (await d.v1("POST", "/v1/connections", { body: { name: "an agent" } })).json;
+      for (const [method, path] of [
+        ["GET", `/v1/${shares}`],
+        ["POST", `/v1/${shares}`],
+        ["DELETE", `/v1/${shares}/${i.id}`],
+        ["GET", "/v1/shared"],
+      ] as const)
+        expect((await d.v1(method, path, { token: c.token })).json.error).toMatchObject({
+          code: "insufficient_scope",
+          required_scope: "user_session",
+        });
+    },
+    T,
+  );
 });
