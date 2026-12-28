@@ -38,7 +38,7 @@ export async function actorsNow(tx: ReadTx, ids: readonly string[]): Promise<Map
     out.set(p.id, {
       kind: p.kind as Actor["kind"],
       id: p.id,
-      name: p.name ?? (p.kind === "user" && p.id === user?.id ? user.name : p.id),
+      name: p.name ?? (p.id === user?.id ? user.name : p.id),
       ...(p.state === "revoked" || p.state === "disabled" ? { state: p.state } : {}),
     });
   }
