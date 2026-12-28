@@ -13,6 +13,7 @@ Evaluation takes place **on the server only**. The viewing side requests only by
 | The owner | A user session | The tenant's user principal | The user principal | `artifact` |
 | The owner | A web session (the viewer, [`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1) | The tenant's user principal | None kept: the user is looking at their own data in the viewer | — |
 | An Agent | A connection (evaluation along with `artifact_get`, evaluation over `/v1`) | This connection, with its scope and slot range | The connection | `artifact` |
+| An account it is shared with | Its own session, by a share ([`06-sharing.md`](06-sharing.md)) | The user principal of the owner's tenant | The owner's user principal, with the share and the viewer ID | `artifact` + `share` + `viewer` (§6) |
 | The trial run at save time | The credential that started the save | The credential that started the save | The credential that started the save; none for a web session | `artifact` + `trial` (§6) |
 
 ## 2. Narrowing the visible range, and the cases where it cannot be seen
@@ -83,6 +84,8 @@ The type of the result is `ArtifactEvaluation` ([`../04-contract-types.md`](../0
     artifact: ArtifactId;
     rev: number;
     trial?: true;               // the trial run at save time
+    share?: ShareId;            // the share it was viewed by (06-sharing §4)
+    viewer?: ViewerId;          // the viewer ID, given together with share
   }
   ```
 

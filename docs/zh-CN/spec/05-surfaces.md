@@ -1073,6 +1073,12 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `PATCH /v1/artifacts/{id}` | `artifact.update` | 请求体 | `saveslot.artifact` | 200 |
 | `POST /v1/artifacts/{id}/restore` | `artifact.restore` | 请求体 | `saveslot.artifact` | 200 |
 | `DELETE /v1/artifacts/{id}` | `artifact.delete` | `base_rev` | `saveslot.artifact` | 200 |
+| `GET /v1/artifacts/{id}/shares` | `artifact.shares`（12-artifacts/06-sharing） | — | 用户会话 | 200 |
+| `POST /v1/artifacts/{id}/shares` | `artifact.share_invite` | — | 用户会话 | 200 |
+| `POST /v1/artifacts/{id}/shares/confirm` | `artifact.share_confirm` | 请求体 | 用户会话 | 200 |
+| `DELETE /v1/artifacts/{id}/shares/{share 或 invitation}` | `artifact.unshare` | — | 用户会话 | 200 |
+| `GET /v1/shared` | `shared.list` | `limit`、`cursor` | 用户会话 | 200 |
+| `POST /v1/shared/{share}/evaluate` | `shared.evaluate`；`If-None-Match` 的写法与回答同 `artifact.evaluate`；响应 `Cache-Control: no-store` | 请求体 | 用户会话 | 200 |
 | `POST /v1/claims`、`POST /v1/claims/{lease}/results`（后续） | `extract_claim`、`extract_submit`（`lease` 在路径里，请求体不重复） | 请求体 | `saveslot.read` + `saveslot.write` | 200 |
 | `GET /v1/jobs`、`GET /v1/jobs/{id}`（后续） | 作业 | — | `saveslot.read` | 200 |
 

@@ -13,6 +13,7 @@
 | 所有者 | 用户会话 | 租户的用户主体 | 用户主体 | `artifact` |
 | 所有者 | 网页会话（查看界面，[`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1） | 租户的用户主体 | 不记：用户本人在查看界面里看自己的数据 | — |
 | Agent | 连接实例（`artifact_get` 附带求值、`/v1` 求值） | 这个连接实例，按它的 scope 与 slot 范围 | 连接实例 | `artifact` |
+| 被分享的账户 | 自己的会话，凭共享授权（[`06-sharing.md`](06-sharing.md)） | 所有者租户的用户主体 | 所有者的用户主体，带授权与查看者 ID | `artifact` + `share` + `viewer`（§6） |
 | 保存时的试跑 | 发起保存的凭证 | 发起保存的凭证 | 发起保存的凭证；网页会话不记 | `artifact` + `trial`（§6） |
 
 ## 2. 可见范围的收窄与看不到的情形
@@ -83,6 +84,8 @@
     artifact: ArtifactId;
     rev: number;
     trial?: true;               // 保存时的试跑
+    share?: ShareId;            // 经哪份共享授权看的（06-sharing §4）
+    viewer?: ViewerId;          // 查看者 ID，与 share 一起给
   }
   ```
 

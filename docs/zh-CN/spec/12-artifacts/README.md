@@ -22,6 +22,8 @@
 | 区块 | 页面上的一个组件：按列名从某条查询的结果里取数据画出来 | [`02-blocks.md`](02-blocks.md) |
 | 绑定的列 | 区块引用到的查询结果列，按可逐项列举的规则得出 | [`02-blocks.md`](02-blocks.md) §1 |
 | 求值 | 按某个修订与一组参数执行全部查询、得到结果 | [`03-evaluation.md`](03-evaluation.md) |
+| 共享授权 | 一个 Artifact 对同一部署里另一个账户的许可，对方登录后看得到实时结果 | [`06-sharing.md`](06-sharing.md) |
+| 共享哈希 | 盖住查询、参数、绑定的列与引用表定义的哈希；不符时分享暂停 | [`06-sharing.md`](06-sharing.md) §3 |
 | 读取来源 | 读取记录里由服务端填写的字段，标明读取来自哪个 Artifact | [`03-evaluation.md`](03-evaluation.md) §6 |
 
 ## 标识
@@ -29,6 +31,8 @@
 | 标识 | 前缀 | 唯一范围 | 怎么生成 |
 |---|---|---|---|
 | Artifact | `ar_` | 租户内 | 80 位随机数，16 个字符 |
+| 共享授权 | `sh_` | 部署内 | 同上 |
+| 查看者 | `vw_` | 租户内 | 同上 |
 
 区块 ID、查询名、参数名由 Spec 的作者起，规则见 [`01-spec-format.md`](01-spec-format.md) §1。
 
@@ -47,7 +51,7 @@
 
 1. Agent 调 `artifact_blocks` 取区块目录与示例，再用 `slot_list` 看 slot 里有哪些表。
 2. Agent 写好 Spec，调 `artifact_create` 新建。服务端校验结构、以 Agent 的身份试跑每条查询、按列定义校验绑定；通过就生成修订 1，返回 Artifact ID 与链接。不通过就返回能定位的错误，Agent 按 `path` 改。
-3. 有人查看时，服务端以查看者的身份求值，渲染器按区块顺序画出来。
+3. 有人查看时，服务端以查看者的身份求值（别人分享来的，以所有者的身份，[`06-sharing.md`](06-sharing.md) §4），渲染器按区块顺序画出来。
 4. 别的 Agent 往 slot 里写了新数据；下一次查看时求值，看到新数据。
 5. 换图表类型、调顺序：任一有 `saveslot.artifact` 的 Agent 改 Spec，生成新修订。
 
@@ -60,3 +64,4 @@
 | [`03-evaluation.md`](03-evaluation.md) | 求值：以谁的身份、可见范围的收窄、参数、执行、结果、读取来源、新鲜度、限流、限额 |
 | [`04-lifecycle.md`](04-lifecycle.md) | 修订、删除、slot 被移除、隐私删除、schema 变化 |
 | [`05-actions.md`](05-actions.md) | 在页面上写数据：`record` 与 `worklist` 区块、启用、执行、操作记录与撤销 |
+| [`06-sharing.md`](06-sharing.md) | 分享给同一部署里的指定账户：共享哈希、暂停与恢复、对方看到什么、撤回 |

@@ -16,6 +16,9 @@ const LOOKUP_HELD_BACK = "record_lookup is not offered in this version (05 §1)"
 /** Administrative operations are the user's own, with a user session. */
 const ADMINISTRATIVE = "an administrative operation: no MCP tool (05 §1)";
 
+/** Sharing an Artifact is a person's decision, and what is shared is seen by a person. */
+const SHARING_NOT_ON_MCP = "sharing an Artifact has no MCP tool (12-artifacts/06-sharing)";
+
 /** Where a field is shown: on a tool, or nowhere in this version, and why. */
 export type Shown = { readonly tool: ToolName } | { readonly not: string };
 
@@ -73,6 +76,10 @@ export const UNTRUSTED_FIELDS = {
   },
   "ArtifactSummary.title": { tool: "artifact_list" },
   "ArtifactGetResult.note": { tool: "artifact_get" },
+  "ArtifactShare.account": { not: SHARING_NOT_ON_MCP },
+  "SharedEntry.title": { not: SHARING_NOT_ON_MCP },
+  "SharedEntry.from": { not: SHARING_NOT_ON_MCP },
+  "SharedOutcome.label": { not: SHARING_NOT_ON_MCP },
   "LookupMatched.term": { not: LOOKUP_HELD_BACK },
   "LookupMatched.value": { not: LOOKUP_HELD_BACK },
   "LookupAnswered.values": { not: LOOKUP_HELD_BACK },
