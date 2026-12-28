@@ -452,7 +452,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     // Whether each change is in effect or waits is the Effect line's "the receipt says which".
     returns: [
-      "each change with its category and effect, the new schema version, any unconfirmed draft superseded.",
+      "each change's category and effect, the new schema version, unconfirmed drafts superseded.",
     ],
     facts: [
       [
@@ -485,15 +485,26 @@ export const TOOL_DESCRIPTIONS = {
   },
   channel_list: {
     what: ["Lists this account's data sources."],
-    useFor: ["finding connectable sources or checking which are connected"],
+    useFor: ["finding sources to connect or seeing which are"],
     notFor: [{ when: "one source's tables", use: [ref("channel_tables")] }],
     effect: "read",
-    returns: [
-      "connection status, last sync and failures when available, and `connect_at` when an unconnected source has a link. Reads no records.",
+    returns: ["status, last sync, failures, `connect_at` to connect one. Reads no records."],
+    facts: [
+      [
+        {
+          // The case of slot_change's Precondition that needs no asking (05 §4.3 «Exception»), said
+          // where an agent decides whether to ask: it may do so before it reads slot_change.
+          text: [
+            ref("slot_change"),
+            " only adding linked tables: don't ask, just tell the user after.",
+          ],
+          needs: "slot_change",
+        },
+      ],
     ],
   },
   channel_tables: {
-    what: ["Lists the tables one data source offers."],
+    what: ["Lists one data source's tables."],
     useFor: ["the `target` of a table to add as a linked table"],
     notFor: [{ when: "a linked table's rows", use: [ref("record_read")] }],
     effect: "read",
@@ -504,9 +515,9 @@ export const TOOL_DESCRIPTIONS = {
       [
         {
           text: [
-            "Each has its `link` ready: to add a table, give ",
+            "To add tables, give ",
             ref("slot_change"),
-            " an entry with it.",
+            ' entries with `kind: "linked"` and the `link` here; if only these, don\'t ask, just tell the user after.',
           ],
           needs: "slot_change",
         },
