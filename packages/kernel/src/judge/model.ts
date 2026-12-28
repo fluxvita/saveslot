@@ -363,7 +363,8 @@ export interface RecordedItem {
   readonly constSource?: { readonly sv: number; readonly field: FieldId };
   /**
    * The event in whose version `content` is, where that is not the record's own: a deletion's, a
-   * cancellation's or a `values.resettled`'s that gave it since (09 §5.9, §5.14 `restated/<k>`), or the switch a replay took it through.
+   * cancellation's or a `values.resettled`'s that gave it since (09 §5.9, §5.14 `restated/<k>`), or
+   * the switch a replay took it through.
    */
   readonly contentAt?: Seq;
 }

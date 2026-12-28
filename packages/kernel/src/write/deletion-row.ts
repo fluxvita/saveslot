@@ -145,9 +145,10 @@ export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Pr
 }
 
 /**
- * The event in whose version a write is judged on the content `e` restated (09 §5.9 `restated/<k>`). With `v` 1 it
- * is as the item's own event gave it (a `values.resettled` has a `v` of its own, 5): either no switch since then rebuilt the table, or the event
- * is a cancellation of a release that did not convert.
+ * The event in whose version a write is judged on the content `e` restated (09 §5.9, §5.14
+ * `restated/<k>`). With `v` 1 it is as the item's own event gave it: either no switch since then
+ * rebuilt the table, or the event is a cancellation of a release that did not convert. A
+ * `values.resettled` (`v` 5) gives it in its own version.
  */
 export const givenIn = (e: StoredEvent, r: Restatement): Seq =>
   e.header.v === 1 ? r.item.event : e.header.seq;
