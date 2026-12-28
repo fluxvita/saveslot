@@ -52,6 +52,8 @@ export const UNTRUSTED_FIELDS = {
   "QueryOutcome.label": {
     not: "artifact_get shows a column's name and unit, not its display name",
   },
+  // The member that issued a connection, in `connections.list`: for a person who manages them.
+  "Connection.label": { not: "no tool lists connections" },
   "SourceRef.text": { tool: "history_show" },
   "SourcesListResult.excerpt": { tool: "source_find" },
   "SourcesListResult.name": { tool: "source_find" },

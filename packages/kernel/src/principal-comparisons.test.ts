@@ -166,6 +166,7 @@ const BY_SQL: Allowed = {
   "kernel/src/read/reads-list.ts": [1, "the filter `connection`"],
   "kernel/src/store/format-v1.ts": [1, "the kinds there are"],
   "kernel/src/upgrade/format-9.ts": [2, "the same; the issuer is a connection's"],
+  "service/src/invitation-tables.ts": [1, "the kind of an invitation, not of a principal"],
   "service/src/local-connections.ts": [1, "the connections a local credential may be for"],
   "service/src/oauth-server.ts": [
     2,

@@ -4,12 +4,7 @@
 // kept live.
 
 import { META_KEYS, STORAGE_FORMAT_VERSION, type TenantStore } from "@fluxvita/saveslot-kernel";
-import {
-  activity7To8,
-  dropCorroborationEnds8To9,
-  toFormat7InTx,
-  yieldedIndex8To9,
-} from "@fluxvita/saveslot-kernel/testing";
+import { activity7To8, STEP_8_TO_9, toFormat7InTx } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 
 /** The rows the step fills, in a fixed order. */
@@ -45,13 +40,11 @@ export async function stepGivesTheSame(
 ): Promise<void> {
   const had = want ?? (await activityFilled(s));
   // One transaction, which leaves the format the store was opened with: a PostgreSQL store checks
-  // it at the start of each. The step from 8 drops the column the way back put in and
-  // makes the index it took away.
+  // it at the start of each. The step from 8 undoes the rest of the way back.
   await s.write(async (tx) => {
     await toFormat7InTx(tx);
     await activity7To8(tx);
-    await dropCorroborationEnds8To9(tx);
-    await yieldedIndex8To9(tx);
+    await STEP_8_TO_9.run(tx, {} as never);
     await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
       String(STORAGE_FORMAT_VERSION),
       META_KEYS.storageFormat,
