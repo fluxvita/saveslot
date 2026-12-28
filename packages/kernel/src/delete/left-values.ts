@@ -9,8 +9,8 @@
 // - entries: an entry of an item that event's operation gave again.
 //
 // What still states a value: a write's item on the field that did not take it over, whatever its
-// status, and a constant a schema switch filled the field with (09 §5.5: the schema's, not cleared by
-// a deletion). A switch that converts the field (its type, dimension, unit or precision) writes no
+// status. (A constant a schema switch filled in does too, but this version makes no deletion on a
+// row holding one.) A switch that converts the field (its type, dimension, unit or precision) writes no
 // item again, so values from the two sides of one are not compared: with such a statement on the
 // other side the copy is `untold`, not `left`.
 //
@@ -173,41 +173,10 @@ export async function valuesLeftBehind(tx: ReadTx): Promise<LeftValues> {
       side: side(b.slot, b.tbl, field, seq),
     });
   }
-  if (copies.length === 0) return { left, untold };
-
-  // The constants schema switches filled in: stated on each row of the table.
-  const constants = new Map<string, { side: number; value: string }[]>();
-  for (const x of (
-    await tx.query<{ seq: unknown; slot: string | null; compiled: string }>(
-      `SELECT e.seq, e.slot, c.body AS compiled
-       FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
-         JOIN schema_versions v ON v.slot_id = e.slot
-           AND v.sv = (t.body::jsonb ->> 'to_version')::bigint
-         JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-       WHERE e.type = 'schema.switched' AND c.body LIKE '%"backfill"%' ORDER BY e.seq`,
-    )
-  ).rows)
-    for (const t of (
-      JSON.parse(x.compiled) as {
-        tables: { id: string; fields?: { id: string; backfill?: { const?: unknown } }[] }[];
-      }
-    ).tables)
-      for (const f of t.fields ?? [])
-        if (f.backfill !== undefined && "const" in f.backfill) {
-          const key = `${t.id}/${f.id}`;
-          const at = side(x.slot, t.id, f.id, Number(x.seq));
-          constants.set(key, [
-            ...(constants.get(key) ?? []),
-            { side: at, value: canon(f.backfill.const) },
-          ]);
-        }
   for (const { key, value, side: s, ...copy } of copies) {
     const by = stated.get(key);
-    const [table, , field] = key.split("/");
-    const filled = constants.get(`${table}/${field}`) ?? [];
-    if (filled.some((c) => c.side === s && c.value === value)) continue;
     if (by?.values.has(`${s} ${value}`)) continue;
-    const across = [...(by?.sides ?? []), ...filled.map((c) => c.side)].some((x) => x !== s);
+    const across = [...(by?.sides ?? [])].some((x) => x !== s);
     (across ? untold : left).push(copy);
   }
   return { left, untold };
