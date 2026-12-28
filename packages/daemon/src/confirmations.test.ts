@@ -1560,6 +1560,41 @@ describe("sharing an Artifact with another account, server mode", () => {
   );
 
   it(
+    "one more to who has it already, and one more than may be open: refused at once, not recorded",
+    async () => {
+      const waiting = async () =>
+        (await d.v1("GET", "/v1/confirmations")).json.confirmations.length;
+      const before = await waiting();
+      // Both accepted while neither is a share: who has it is not let accept another.
+      for (let k = 0; k < 2; k++) await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
+      const [first, i] = (await listed()).invitations;
+      const done = await d.v1("POST", `/v1/${shares}/confirm`, {
+        body: { invitation: first.id, acceptance: first.acceptance },
+      });
+      expect(done.status, done.text).toBe(200);
+      const again = { invitation: i.id, acceptance: i.acceptance };
+      expect(refused(await web("POST", `/web/${shares}/confirm`, { body: again }))).toEqual([
+        400,
+        "invalid_argument",
+        "already_has_access",
+      ]);
+      const made: string[] = [i.id];
+      for (;;) {
+        const r = await d.v1("POST", `/v1/${shares}`);
+        if (r.status !== 200) {
+          expect(refused(r)).toEqual([429, "rate_limited", "quota"]);
+          break;
+        }
+        made.push(r.json.id);
+      }
+      expect(refused(await web("POST", `/web/${shares}`))).toEqual([429, "rate_limited", "quota"]);
+      expect(await waiting()).toBe(before);
+      for (const id of made) expect((await d.v1("DELETE", `/v1/${shares}/${id}`)).status).toBe(200);
+    },
+    T,
+  );
+
+  it(
     "what would be refused is refused at once and not recorded; the parameters of each held to their form",
     async () => {
       await accept((await d.v1("POST", `/v1/${shares}`)).json.link);

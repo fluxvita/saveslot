@@ -45,7 +45,7 @@ import type { ConfirmTexts } from "./confirm-texts.ts";
 import { FORM_SECONDS, identityResponse, redirect } from "./consent.ts";
 import { signedInSince, signInOf } from "./fresh-login.ts";
 import { operationTexts } from "./operation-texts.ts";
-import { operationParams, operationResult } from "./operation-view.ts";
+import { type OtherAccount, operationParams, operationResult } from "./operation-view.ts";
 import { type Lang, oauthTexts } from "./texts.ts";
 
 /** The button that carries it out. */
@@ -164,7 +164,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
     const onPage = good || p.reloginFailed !== true;
     // Who it is for, as it is now. Not to be read, it is not offered: nobody confirms a share
     // without being told whose account it is.
-    const other =
+    const other: OtherAccount | undefined =
       p.kind === "artifact.share_confirm"
         ? await ctx.sharing
             ?.otherAccount(
@@ -173,7 +173,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
             )
             .catch((e: unknown) => {
               ctx.warn("confirmation_account_unread", { confirmation: p.id, error: errorKind(e) });
-              return undefined;
+              return { unread: true };
             })
         : undefined;
     const doable = good && (p.kind !== "artifact.share_confirm" || other?.account !== undefined);

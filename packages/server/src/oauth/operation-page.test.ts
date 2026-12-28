@@ -265,6 +265,8 @@ it("whose account a share is for cannot be read: only refusing is offered, and w
   expect(text).toContain("Weekly runs");
   expect(text).not.toContain(DO);
   expect(text).toContain('value="decline"');
+  expect(text).toContain("open this page again in a moment");
+  expect(text).not.toContain("robin's friend");
   expect(warned).toEqual([
     { event: "confirmation_account_unread", confirmation: id, error: "ECONNRESET" },
   ]);

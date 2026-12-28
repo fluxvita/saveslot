@@ -70,6 +70,8 @@ function policyHtml(t: OperationTexts, p: RecordedParams["policy.set"]): string 
 export interface OtherAccount {
   readonly account?: string;
   readonly code?: string;
+  /** It could not be read just now. */
+  readonly unread?: true;
 }
 
 /** Text on several lines, whole: nothing cut, and nothing in it that turns the reading direction. */
@@ -127,7 +129,7 @@ function shareHtml(t: OperationTexts, x: RecordedShare, to?: OtherAccount): stri
     to === undefined
       ? ""
       : to.account === undefined
-        ? `<dd><strong>${escapeHtml(s.nobody)}</strong></dd>`
+        ? `<dd><strong>${escapeHtml(to.unread === true ? s.unread : s.nobody)}</strong></dd>`
         : `${row(s.account, typedName(t, to.account))}${
             to.code === undefined
               ? ""

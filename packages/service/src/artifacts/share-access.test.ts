@@ -468,7 +468,9 @@ describe("an Artifact shared by an invitation", () => {
     "refused at the first step, nothing written: the Artifact gone, a query that does not bind, too many",
     async () => {
       const nothing = async (id: string, why: string) => {
-        expect(await refusal(confirm(id))).toBe(why);
+        const acceptance = await acceptanceOf(id);
+        expect(await refusal(access.check({ tenant: t.tenant, id, acceptance }))).toBe(why);
+        expect(await refusal(confirm(id, acceptance))).toBe(why);
         expect(
           (await sql("SELECT status, result_id FROM invitations WHERE id = $1", [id]))[0],
         ).toEqual({

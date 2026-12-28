@@ -66,9 +66,10 @@ export async function shareCommand(
   if (!o.yes && io.ask === undefined) throw new NotDone(TEXTS.shareNoTerminal);
   const c = await client();
   if (!o.yes) {
-    const { gives } = await c.artifacts.shares({ id: artifact });
-    // One that cannot be shared now is refused by the service, which says why in full.
-    if (gives !== undefined) await agreed(io, [...givesLines(gives), [words(TEXTS.shareAsk)]]);
+    const { gives, blocked } = await c.artifacts.shares({ id: artifact });
+    // Never without having shown what it gives: it may be there to share again by the next request.
+    if (gives === undefined) throw new Failed(blockedText(blocked), 5);
+    await agreed(io, [...givesLines(gives), [words(TEXTS.shareAsk)]]);
   }
   const r = await c.artifacts.invite({ id: artifact });
   return { json: r, lines: invitedLines(r), errLines: [[words(TEXTS.shareLinkOnce)]] };

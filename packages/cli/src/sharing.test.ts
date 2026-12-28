@@ -143,6 +143,14 @@ describe("share", () => {
     expect((await cli(["share", AR, "--yes"])).code).toBe(0);
     expect(changes()).toHaveLength(1);
   });
+
+  it("one that cannot be shared now: why, nobody asked, nothing sent", async () => {
+    list = { invitations: [], shares: [], blocked: "share_linked_table" };
+    const r = await cli(["share", AR], ["y"]);
+    expect([r.code, r.asked]).toEqual([5, []]);
+    expect(r.err).toContain(TEXTS.shareLinkedTable);
+    expect(changes()).toEqual([]);
+  });
 });
 
 it("shares: a line each; for a paused one, what changed, the SQL before and after", async () => {

@@ -30,6 +30,8 @@ export interface ShareTexts {
   readonly codeHint: string;
   /** The other account can no longer be read: the page cannot say who it is. */
   readonly nobody: string;
+  /** It could not be read just now; it may be there. */
+  readonly unread: string;
   readonly changes: string;
   readonly query: (name: string) => string;
   readonly param: (name: string) => string;
@@ -151,6 +153,8 @@ const EN: OperationTexts = {
       "The page where they accepted shows the same code. Ask them for it some other way; if it differs, or this is not the person you mean, refuse.",
     nobody:
       "Who accepted can no longer be read. Refuse it, look at the list of shares, then start again.",
+    unread:
+      "Who accepted could not be read just now. Nothing was done: open this page again in a moment.",
     changes: "Changed since you last confirmed",
     query: (name) => `Query ${name}`,
     param: (name) => `Parameter ${name}`,
@@ -253,7 +257,8 @@ const ZH: OperationTexts = {
     code: "对方的短码",
     codeHint:
       "对方接受邀请的页面上有同一个短码。请用别的方式向对方核对；对不上，或者不是你要给的人，就拒绝。",
-    nobody: "现在读不到是谁接受的。先拒绝，看一下分享列表，再重新发起。",
+    nobody: "已经读不到是谁接受的。先拒绝，看一下分享列表，再重新发起。",
+    unread: "暂时读不到是谁接受的。什么都没有做，过一会儿再打开这个页面。",
     changes: "上次确认之后改了什么",
     query: (name) => `查询 ${name}`,
     param: (name) => `参数 ${name}`,
