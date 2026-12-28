@@ -155,6 +155,7 @@ function servedTenant(
     store: t.store,
     anchor: o.control.anchors,
     retryOnLost,
+    ...(o.control.names !== undefined ? { names: o.control.names } : {}),
     ...(t.afterTombstones !== undefined ? { afterTombstones: t.afterTombstones } : {}),
     ...(o.linked !== undefined ? { linked: o.linked } : {}),
     artifacts: {

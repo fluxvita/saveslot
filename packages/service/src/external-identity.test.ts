@@ -238,7 +238,8 @@ describe("the external login's tables", () => {
       const indexed = await db.read((tx) =>
         tx.query<{ tablename: string }>(
           `SELECT tablename FROM pg_indexes
-             WHERE indexdef LIKE '%(expires_at)' ORDER BY tablename`,
+             WHERE indexdef LIKE '%(expires_at)' AND starts_with(tablename, 'external_')
+             ORDER BY tablename`,
         ),
       );
       expect(indexed.rows.map((r) => r.tablename)).toEqual([

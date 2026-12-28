@@ -595,6 +595,10 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
     { by: "tenant", params: () => ({}), frozen: userOnly("silent"), control: answered },
   ],
   "log.end": [{ by: "tenant", params: () => ({}), frozen: userOnly("silent"), control: answered }],
+  // The control database's names, with nothing of a slot; not served in the local mode at all
+  // (packages/daemon/src/server-contract.test.ts).
+  "tenants.list": [],
+  "tenants.rename": [],
   // Streamed, not one answer (`runExport`): its placeholders are held by store-pglite's
   // slot-deletion-apply.test.ts, its scope by `kernelCall` as every user session's operation.
   export: [],

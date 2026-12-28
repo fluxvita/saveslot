@@ -287,6 +287,33 @@ export interface LogReconcileResult {
 export type LogEndResult = { seq: Seq; recorded_at: Instant } | null;
 
 // ---------------------------------------------------------------------------------------------
+// §8 `tenants.list` (no parameters) and `tenants.rename` (server mode)
+
+/** 04-contract-types §8 `TenantsListResult`: the tenants this user can enter. */
+export interface TenantsListResult {
+  tenants: Array<{
+    tenant: string;
+    /** Whether it is the caller's own. */
+    own: boolean;
+    name?: UntrustedText;
+    /** The name the caller filled in for themselves; on their own tenant only. */
+    user_name?: UntrustedText;
+  }>;
+}
+
+/** 04-contract-types §8 `TenantsRenameParams`: at least one; null clears it. */
+export interface TenantsRenameParams {
+  name?: string | null;
+  user_name?: string | null;
+}
+
+export interface TenantsRenameResult {
+  tenant: string;
+  name?: UntrustedText;
+  user_name?: UntrustedText;
+}
+
+// ---------------------------------------------------------------------------------------------
 // §8.4 `export`
 
 /** 04-contract-types §8.4 `ExportParams`. */

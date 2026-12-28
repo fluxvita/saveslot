@@ -176,6 +176,8 @@ export const httpDriver =
             : "/v1/activity",
       },
       "log.verify": { method: "GET", path: "/v1/log/verify" },
+      "tenants.list": { method: "GET", path: "/v1/tenants" },
+      "tenants.rename": { method: "PATCH", path: "/v1/tenant", body: true },
       "log.end": { method: "GET", path: "/v1/log/end" },
       // A stream, not a JSON answer: the cases that use it read the body themselves.
       export: { method: "GET", path: "/v1/export" },

@@ -506,6 +506,8 @@ const ROUTES: readonly Route[] = [
     parts: ["slot"],
     params: ([slot], q) => activityParams(q, "tables", slot),
   }),
+  route("GET", "/v1/tenants", "tenants_list", { operation: "tenants.list" }),
+  route("PATCH", "/v1/tenant", "tenants_rename", { operation: "tenants.rename", body: true }),
   route("GET", "/v1/log/verify", "log_verify", { operation: "log.verify" }),
   route("GET", "/v1/log/end", "log_end", { operation: "log.end" }),
   // A list, or with `q` a search (05-surfaces §14); one source by its ID.

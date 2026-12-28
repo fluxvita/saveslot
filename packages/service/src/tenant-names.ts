@@ -2,18 +2,17 @@
 // people who get an invitation, and their own, for `Actor.name` (04-contract-types §1.6). In the
 // control database only: neither is in the log or exported.
 
-import type { ReadTx } from "@fluxvita/saveslot-kernel";
+import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
 import { ContractError } from "./contract-error.ts";
-import type { TenantId, UserId } from "./control-plane.ts";
+import type { TenantId, TenantNames, TenantNaming, UserId } from "./control-plane.ts";
 import { CONTROL } from "./oauth-client.ts";
-import type { ControlDb } from "./server-control-plane.ts";
 
 export const TENANT_NAME_MAX = 64;
 
-/** Those filled in. */
-export interface TenantNames {
-  readonly name?: string;
-  readonly userName?: string;
+/** The control database, as far as the names need it (the control plane, which has it, imports this). */
+interface NamesDb {
+  read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>;
+  write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
 }
 
 const frozen = (state: string | undefined) =>
@@ -71,12 +70,12 @@ async function namesIn(tx: ReadTx, tenant: TenantId, user: UserId): Promise<Tena
 }
 
 /** The names of `tenant` and of `user` in it. */
-export const tenantNames = (db: ControlDb, tenant: TenantId, user: UserId): Promise<TenantNames> =>
+export const tenantNames = (db: NamesDb, tenant: TenantId, user: UserId): Promise<TenantNames> =>
   db.read((tx) => namesIn(tx, tenant, user));
 
 /** `tenants.rename`; the two as they are then. */
 export async function renameTenant(
-  db: ControlDb,
+  db: NamesDb,
   tenant: TenantId,
   user: UserId,
   to: { readonly name?: string | null; readonly userName?: string | null },
@@ -111,3 +110,14 @@ export async function renameTenant(
     return namesIn(tx, tenant, user);
   });
 }
+
+export const tenantNaming = (db: NamesDb): TenantNaming => ({
+  of: (tenant, user) => tenantNames(db, tenant, user),
+  rename: (tenant, user, to) => renameTenant(db, tenant, user, to),
+});
+
+/** As the contract gives them. */
+export const namesOut = (n: TenantNames): { name?: string; user_name?: string } => ({
+  ...(n.name === undefined ? {} : { name: n.name }),
+  ...(n.userName === undefined ? {} : { user_name: n.userName }),
+});

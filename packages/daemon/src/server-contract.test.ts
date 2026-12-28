@@ -310,6 +310,39 @@ for (const shape of SHAPES) {
     );
 
     it(
+      "tenants.list and tenants.rename: the caller's own tenant and the names they filled in, for a user session only",
+      async () => {
+        const [a, b] = [await s.user(), await s.user()];
+        const tenant = (await s.cp?.tenantOf(a.user))?.id;
+        const listed = async (u: ShapeUser) => result(await http(u.session, "tenants.list", {}));
+        expect(await listed(a)).toEqual({ tenants: [{ tenant, own: true }] });
+        const names = { name: "Home", user_name: "Robin" };
+        expect(result(await http(a.session, "tenants.rename", names))).toEqual({
+          tenant,
+          ...names,
+        });
+        expect(await listed(a)).toEqual({ tenants: [{ tenant, own: true, ...names }] });
+        expect(JSON.stringify(await listed(b))).not.toMatch(/Home|Robin/);
+        expect(result(await http(a.session, "tenants.rename", { name: null }))).toEqual({
+          tenant,
+          user_name: "Robin",
+        });
+        expect(await http(a.session, "tenants.rename", {})).toEqual({
+          error: expect.objectContaining({ code: "invalid_argument", reason: "missing" }),
+        });
+        const issued = result(
+          await http(a.session, "connections.issue", { name: "reader", scopes: ["saveslot.read"] }),
+        );
+        for (const op of ["tenants.list", "tenants.rename"] as const) {
+          expect(await http(issued["token"] as string, op, {})).toEqual({
+            error: expect.objectContaining({ code: "insufficient_scope" }),
+          });
+        }
+      },
+      T,
+    );
+
+    it(
       "a long computation gives turns that last while another request is worked on, not for a long poll that waits",
       async () => {
         const u = await s.user();

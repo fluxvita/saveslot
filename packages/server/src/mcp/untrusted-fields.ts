@@ -13,6 +13,9 @@ import type { ToolName } from "./names.ts";
 /** record_lookup is held back in this version (05 §1): what it gives is shown nowhere. */
 const LOOKUP_HELD_BACK = "record_lookup is not offered in this version (05 §1)";
 
+/** Administrative operations are the user's own, with a user session. */
+const ADMINISTRATIVE = "an administrative operation: no MCP tool (05 §1)";
+
 /** Where a field is shown: on a tool, or nowhere in this version, and why. */
 export type Shown = { readonly tool: ToolName } | { readonly not: string };
 
@@ -80,6 +83,12 @@ export const UNTRUSTED_FIELDS = {
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },
+  // The names of a tenant and its user, and the account name of who accepted an invitation.
+  "TenantsListResult.name": { not: ADMINISTRATIVE },
+  "TenantsListResult.user_name": { not: ADMINISTRATIVE },
+  "TenantsRenameResult.name": { not: ADMINISTRATIVE },
+  "TenantsRenameResult.user_name": { not: ADMINISTRATIVE },
+  "InvitationBase.account": { not: ADMINISTRATIVE },
 } as const satisfies Record<string, Shown>;
 
 export type UntrustedField = keyof typeof UNTRUSTED_FIELDS;

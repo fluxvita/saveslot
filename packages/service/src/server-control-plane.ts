@@ -40,6 +40,7 @@ import type {
   ServerControl,
   TenantEntry,
   TenantId,
+  TenantNaming,
   UnconfirmedReason,
   UserId,
 } from "./control-plane.ts";
@@ -51,7 +52,9 @@ import {
   type TableFormatError,
   type UpgradeStep,
 } from "./control-tables.ts";
+
 import { INVITATION_TABLES, TENANT_NAME_COLUMN } from "./invitation-tables.ts";
+import { tenantNaming } from "./tenant-names.ts";
 
 /**
  * The control database as the service needs it: read and write transactions, as a tenant's, each
@@ -654,11 +657,13 @@ export class ServerControlPlane implements ServerControl {
   readonly #db: ControlDb;
   readonly anchors: AnchorStore;
   readonly artifactRegister: ArtifactRegister;
+  readonly names: TenantNaming;
 
   private constructor(db: ControlDb) {
     this.#db = db;
     this.anchors = new ControlAnchorStore(db);
     this.artifactRegister = serverArtifactRegister(db);
+    this.names = tenantNaming(db);
   }
 
   /** @internal Over a control database whose format was checked. */

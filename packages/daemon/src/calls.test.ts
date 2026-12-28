@@ -397,6 +397,15 @@ describe("connections in the contract's shape, and who may call what", () => {
     });
   });
 
+  it("tenants.list and tenants.rename are the server mode's", async () => {
+    for (const op of ["tenants.list", "tenants.rename"] as const) {
+      expect(await call(user, op, op === "tenants.list" ? {} : { name: "Home" })).toMatchObject({
+        refused: "not_in_this_version",
+        reason: "operation",
+      });
+    }
+  });
+
   it("no path not implemented and no internal error was met", () => {
     expect(warnings).toEqual([]);
   });
