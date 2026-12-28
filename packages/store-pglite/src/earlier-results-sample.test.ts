@@ -1,13 +1,18 @@
 // Logs 0.6.1 wrote with an earlier deletion on the row, pending or cancelled, whose blocks keep the
 // value a write-back took from another write (earlier-results-sample-make.test.ts made
 // packages/test-backend/fixtures/earlier-results/v0.6.1/): a deletion of that write made from now
-// on leaves the value nowhere, and its cancellation puts everything back.
+// on leaves the value nowhere, and its cancellation puts everything back. So it does with the row
+// settled again in between (09-event-format §5.14 `values.resettled`), which waits for the earlier
+// deletion to end.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   appendImportEvent,
+  appendOperation,
+  applyEvents,
+  eventsOf,
   importIntoStaging,
   query,
   writeExport,
@@ -54,6 +59,49 @@ async function imported(name: string): Promise<{ on: Any; from: number }> {
 }
 const wordNow = async (on: Any): Promise<unknown> =>
   ((await query(store(), ctx(), { table: "t", ...on } as never)) as Any).rows[0]?.values.word;
+/** Settles the row again from its contributions, copying the block that last gave each item. */
+async function settle(on: Any): Promise<number> {
+  const id = on.row ?? on.entity;
+  return store().write(async (tx) => {
+    const given = await tx.query<{ body: string }>(
+      `SELECT DISTINCT c.body, b.event_seq FROM base_sources b
+       JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path
+       WHERE b.row_id = $1 ORDER BY b.event_seq`,
+      [id],
+    );
+    const blocks = given.rows.map((x) => JSON.parse(x.body)).filter((b) => "value" in b);
+    expect(blocks).not.toEqual([]);
+    const at = now();
+    const o = await appendOperation(tx, {
+      actor: USER as never,
+      now: at as never,
+      events: [
+        {
+          type: "values.resettled",
+          v: 5,
+          slot: (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as never,
+          blocks: {
+            ctx: { now: at, today: at.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+            target: {},
+            "rows/0": {
+              table: (
+                await tx.query<{ table_id: string }>(
+                  "SELECT table_id FROM row_origins WHERE row_id = $1",
+                  [id],
+                )
+              ).rows[0]?.table_id,
+              [on.row === undefined ? "entity" : "row"]: id,
+              fields: [...new Set(blocks.map((b) => b.field))].sort(),
+            },
+            ...Object.fromEntries(blocks.map((b, k) => [`restated/${k}`, b])),
+          },
+        } as never,
+      ],
+    });
+    await applyEvents(tx, eventsOf(o));
+    return o.op;
+  });
+}
 const exported = async (): Promise<string> => {
   const out: string[] = [];
   await store().read((tx) =>
@@ -89,6 +137,37 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
     },
     240_000,
   );
+
+  it("settled again once the earlier deletion is withdrawn, then the source deleted", async () => {
+    const { on, from } = await imported(`${kind}-pending`);
+    const earlier = await pendingDeletion();
+    await expect(settle(on)).rejects.toThrow(
+      `rows/0: ${on.row ?? on.entity} is touched by a pending deletion (${earlier})`,
+    );
+    await cancel(earlier);
+    const before = await readsGiving(on, "quince");
+    await settle(on);
+    await replaysTheSame();
+    const first = await remove(from);
+    expect(await readsGiving(on, "quince")).toEqual([]);
+    await cancel(first);
+    expect(await readsGiving(on, "quince")).toEqual(before);
+    await carryOut(await remove(from));
+    expect(await holding("quince")).toEqual([]);
+    await replaysTheSame();
+  }, 240_000);
+
+  it("settled again once the earlier deletion is carried out", async () => {
+    const { on, from } = await imported(`${kind}-pending`);
+    await carryOut(await pendingDeletion());
+    const before = await readsGiving(on, "quince");
+    await settle(on);
+    expect(await readsGiving(on, "quince")).toEqual(before);
+    await replaysTheSame();
+    // The row's sources cannot be deleted from here on (09-event-format §5.9); nothing is written.
+    await expect(remove(from)).rejects.toThrow("a deletion carried out touched");
+    await replaysTheSame();
+  }, 240_000);
 });
 
 // Before 0.6.2 an item was not restated when one it carries was: the last write-back keeps the

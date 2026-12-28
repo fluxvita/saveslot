@@ -1,7 +1,8 @@
 // The `v` of a deletion by source and of its cancellation (09-event-format §5.9 «The `v` of a
 // per-source deletion»): higher where replaying the event takes the rules of a later release. Worked
 // out alike for the event appended and for the one applied, from metadata and the schema at it, so
-// that it is the same once everything the deletion lists has been cleared.
+// that it is the same once everything the deletion lists has been cleared. And the rows a deletion
+// touched, by the same metadata.
 
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import { CONTRIBUTION } from "../store/erased.ts";
@@ -22,6 +23,50 @@ export async function deletionMetadata(tx: ReadTx, seq: Seq): Promise<Blocks> {
 }
 
 /**
+ * The rows and entities the deletions of `events` touched, by ID, each with its table: those with a
+ * contribution in `positions`, and those of `results/<k>/target`.
+ */
+async function rowsTouched(
+  tx: ReadTx,
+  events: readonly Blocks[],
+): Promise<ReadonlyMap<string, string>> {
+  const rows = new Map<string, string>();
+  const seqs = new Set<Seq>();
+  for (const blocks of events) {
+    for (const x of (blocks["positions"] ?? []) as unknown as readonly { seq: Seq; path: string }[])
+      if (CONTRIBUTION.test(x.path)) seqs.add(x.seq);
+    for (const [path, t] of Object.entries(blocks))
+      if (RESULT_TARGET.test(path)) {
+        const x = t as unknown as { table: string; row?: string; entity?: string };
+        rows.set((x.row ?? x.entity) as string, x.table);
+      }
+  }
+  if (seqs.size > 0) {
+    const r = await tx.query<{ target_table: string; target_row: string }>(
+      `SELECT DISTINCT target_table, target_row FROM log_events WHERE type = 'write.base' AND seq = ANY($1)`,
+      [[...seqs]] as never,
+    );
+    for (const x of r.rows) rows.set(x.target_row, x.target_table);
+  }
+  return rows;
+}
+
+/** The deletions by source pending at this point of the log that touched each row, by its ID. */
+export async function pendingByRow(tx: ReadTx): Promise<ReadonlyMap<string, readonly string[]>> {
+  const pending = await tx.query<{ id: string; confirmed_seq: unknown }>(
+    `SELECT id, confirmed_seq FROM deletions
+     WHERE state = 'pending' AND kind = 'privacy' ORDER BY confirmed_seq`,
+  );
+  const by = new Map<string, string[]>();
+  for (const d of pending.rows)
+    for (const row of (
+      await rowsTouched(tx, [await deletionMetadata(tx, Number(d.confirmed_seq) as Seq)])
+    ).keys())
+      by.set(row, [...(by.get(row) ?? []), d.id]);
+  return by;
+}
+
+/**
  * The `v` of a deletion or a cancellation of `slot` before it is applied. `events`: its blocks, and
  * for a cancellation those of the deletion it cancels. `rebuilt`: higher only because a row touched
  * was written before a switch that rebuilt its table (the second case).
@@ -32,30 +77,8 @@ export async function deletionVersion(
   slot: string,
   events: readonly Blocks[],
 ): Promise<{ readonly v: number; readonly rebuilt: boolean }> {
-  const tables = new Set<string>();
-  /** The rows and entities touched, by ID, each with its table. */
-  const rows = new Map<string, string>();
-  const seqs = new Set<Seq>();
-  for (const blocks of events) {
-    for (const x of (blocks["positions"] ?? []) as unknown as readonly { seq: Seq; path: string }[])
-      if (CONTRIBUTION.test(x.path)) seqs.add(x.seq);
-    for (const [path, t] of Object.entries(blocks))
-      if (RESULT_TARGET.test(path)) {
-        const x = t as unknown as { table: string; row?: string; entity?: string };
-        tables.add(x.table);
-        rows.set((x.row ?? x.entity) as string, x.table);
-      }
-  }
-  if (seqs.size > 0) {
-    const r = await tx.query<{ target_table: string; target_row: string }>(
-      `SELECT DISTINCT target_table, target_row FROM log_events WHERE type = 'write.base' AND seq = ANY($1)`,
-      [[...seqs]] as never,
-    );
-    for (const x of r.rows) {
-      tables.add(x.target_table);
-      rows.set(x.target_row, x.target_table);
-    }
-  }
+  const rows = await rowsTouched(tx, events);
+  const tables = new Set(rows.values());
   const versions = await slotVersions(tx, slot);
   const current = versions.at(-1)?.compiled.tables ?? [];
   const base = new Set<string>(current.filter((t) => t.kind === "base").map((t) => t.id));

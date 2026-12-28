@@ -12,6 +12,11 @@
 // other cells than the store the log is of (K12). A field not listed is compared, and must settle
 // to what its open cells hold: the business row takes every field's value anew, and its cell would
 // keep the old one.
+//
+// No row a deletion still pending touched is listed. What the row holds then is what that deletion
+// leaves of it, and an item can have been given by a block a later deletion clears while the copy
+// here stays: a replay from empty would come to this event without the item. A deletion is pending by
+// its events before this one, never by the clock, so a replay finds the same.
 
 import {
   type CompiledBaseTable,
@@ -24,6 +29,7 @@ import {
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { canonical } from "../time/index.ts";
+import { pendingByRow } from "./deletion-version.ts";
 import { ApplyError, type Change } from "./model.ts";
 import { asText, decodeStored } from "./rebuild.ts";
 import { constsOf, type RestatedHere, type RowItem, rowItems } from "./row-items.ts";
@@ -83,6 +89,7 @@ export async function readResettled(
     const m = /^rows\/(\d+)$/.exec(path);
     return m === null ? [] : [{ n: Number(m[1]), v: v as Obj }];
   });
+  const pending = listed.length === 0 ? undefined : await pendingByRow(tx);
   for (const { n, v } of listed.sort((a, b) => a.n - b.n)) {
     const rowId = (v["row"] ?? v["entity"]) as string;
     const table = compiled?.tables.find((t) => t.id === v["table"]);
@@ -105,6 +112,12 @@ export async function readResettled(
       throw inconsistent(
         seq,
         `rows/${n}: no write before this event is on ${rowId} of ${table.id}`,
+      );
+    const blocked = pending?.get(rowId);
+    if (blocked !== undefined)
+      throw inconsistent(
+        seq,
+        `rows/${n}: ${rowId} is touched by a pending deletion (${blocked.join(", ")})`,
       );
     const items = await rowItems(tx, table.id, rowId, constsOf(tx, slot), seq, restated);
     const earlier = restated.size === 0 ? undefined : await givenEarlier(tx, rowId);
