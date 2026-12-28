@@ -969,4 +969,97 @@ describe("possibly_affected marks and a privacy deletion", () => {
     },
     T,
   );
+
+  it(
+    "a read whose version an execution erased: a later write that leaves no value does not take its mark off",
+    async () => {
+      // The entity has a value for September only. W1 gives 5 for October, saying so (filling a
+      // gap waits for confirmation); B reads 5; W2 corrects it to 6: B's mark.
+      const w0 = await writing([
+        {
+          intent: "update",
+          table: "budgets",
+          entity_key: { category: "food" },
+          set: { amount: 3 },
+          valid_from: "2026-09-01",
+          valid_to: "2026-10-01",
+        },
+      ]);
+      const entity = w0.ops[0]?.target.entity as string;
+      const w1 = (await writing(
+        [
+          {
+            intent: "update",
+            table: "budgets",
+            entity,
+            ver: w0.ops[0]?.ver,
+            set: { category: "food", amount: 5 },
+            valid_from: "2026-10-01",
+            valid_to: "2026-11-01",
+          },
+        ],
+        A,
+        said("five for october"),
+      )) as Receipt & { pending: { id: string; item_ver: string }[] };
+      const item = w1.pending[0];
+      await resolve(s.store, ctx(), {
+        id: item?.id,
+        decision: "confirm",
+        item_ver: item?.item_ver,
+      });
+      const october = async (as: string) =>
+        (await reading({ table: "budgets", valid_at: "2026-10-15" }, as)).rows.find(
+          (r) => r.entity === entity,
+        );
+      expect((await october(B)) as unknown).toMatchObject({ values: { amount: "5" } });
+      const w2 = await writing([
+        {
+          intent: "correct",
+          table: "budgets",
+          entity,
+          ver: (await october(A))?.ver,
+          set: { amount: 6 },
+          valid_from: "2026-10-01",
+          valid_to: "2026-11-01",
+        },
+      ]);
+      expect(await storedBy(w2.seq)).toEqual([{ lifted_by: null, since: w2.seq }]);
+      // W1's source deleted and the deletion carried out: what B read is erased history.
+      await execute(await deleteSaid("five for october"));
+      expect(await storedBy(w2.seq)).toEqual([{ lifted_by: null, since: w2.seq }]);
+      // W2 undone: October has no value. That is not what B read (5), which cannot be compared.
+      await writing([{ table: "budgets", entity, revert: { undo: w2.seq } }]);
+      expect(await october(A)).toBeUndefined();
+      expect(await storedBy(w2.seq)).toEqual([{ lifted_by: null, since: w2.seq }]);
+    },
+    T,
+  );
+
+  it(
+    "a read whose version an execution erased: a later correction of what it read reaches it",
+    async () => {
+      // km 8; an update adds a note from another source; B reads the row.
+      const a = await run("2026-11-03", 8);
+      await writing(
+        [{ intent: "update", table: "runs", row: a.target.row, ver: a.ver, set: { note: "easy" } }],
+        A,
+        said("it felt easy"),
+      );
+      await reading({ table: "runs" }, B);
+      // The note's source deleted and the deletion carried out: B's version is erased history.
+      await execute(await deleteSaid("it felt easy"));
+      const ver = (await reading({ table: "runs" }, A)).rows.find(
+        (r) => r.row === a.target.row,
+      )?.ver;
+      expect(ver).toBeDefined();
+      // A corrects km from 8 to 7: B read the wrong 8.
+      const w = await writing([
+        { intent: "correct", table: "runs", row: a.target.row, ver, set: { km: 7 } },
+      ]);
+      expect(w.affected_reads).toMatchObject({ count: 1, by_reason: { correct: 1 } });
+      expect(await storedBy(w.seq)).toEqual([{ lifted_by: null, since: w.seq }]);
+      expect(await shown(a.target.row)).toBe("correct");
+    },
+    T,
+  );
 });
