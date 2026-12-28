@@ -83,6 +83,11 @@ export interface PositionIndex {
   readonly sourceBlocks: readonly BlockAddress[];
   /** The present block paths of each event with a contribution taken away. */
   readonly eventPaths: ReadonlyMap<Seq, readonly string[]>;
+  /**
+   * The decisions citing the sources (`op_sources` of an `item.resolved`, §5.8), by operation
+   * number: an older source a decision cites is named nowhere else. Absent: none.
+   */
+  readonly decisions?: readonly Seq[];
   /** Each `source.recorded` of the operations citing the sources, by operation. */
   readonly operationSources: ReadonlyMap<Seq, readonly Seq[]>;
   /**
@@ -215,7 +220,7 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
 
   // 3. The raw parameters and identifiers of the operations citing the sources.
   const citing = index.bases.filter((b) => cites(b, sources));
-  const ops = new Set<Seq>(citing.map((b) => b.op));
+  const ops = new Set<Seq>([...citing.map((b) => b.op), ...(index.decisions ?? [])]);
   for (const [op, xs] of index.operationSources) if (hit(xs)) ops.add(op);
   for (const h of index.heads) {
     if (!ops.has(h.op)) continue;
@@ -433,8 +438,13 @@ export async function readPositionIndex(
       sources as never,
     ])
   ).rows.map((r) => Number(r.op));
+  const decisions = await readDecisionsCiting(tx, input.slot, srcSet);
   const ops = [
-    ...new Set([...ofSources, ...input.bases.filter((b) => cites(b, srcSet)).map((b) => b.op)]),
+    ...new Set([
+      ...ofSources,
+      ...input.bases.filter((b) => cites(b, srcSet)).map((b) => b.op),
+      ...decisions,
+    ]),
   ];
   const recorded = (
     await tx.query<{ seq: unknown; op: unknown; body: string | null }>(
@@ -572,6 +582,7 @@ export async function readPositionIndex(
   return {
     sourceBlocks,
     eventPaths,
+    ...(decisions.length > 0 ? { decisions } : {}),
     operationSources,
     requestEvidence,
     apiCalls,
@@ -581,6 +592,27 @@ export async function readPositionIndex(
     soleDep,
     ...(onlyCancelled.size > 0 ? { onlyCancelled } : {}),
   };
+}
+
+/**
+ * The operations of the slot's decisions that cite one of `sources` (`op_sources` of
+ * `item.resolved`, metadata). A decision after the source only: one cites what is there.
+ */
+async function readDecisionsCiting(
+  tx: ReadTx,
+  slot: string,
+  sources: ReadonlySet<Seq>,
+): Promise<Seq[]> {
+  if (sources.size === 0) return [];
+  const r = await tx.query<{ op: unknown; body: string }>(
+    `SELECT e.op, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'op_sources'
+     WHERE e.type = 'item.resolved' AND e.slot = $1 AND e.seq > $2 AND c.body IS NOT NULL
+     ORDER BY e.seq`,
+    [slot, Math.min(...sources)],
+  );
+  return r.rows
+    .filter((x) => (JSON.parse(x.body) as Seq[]).some((s) => sources.has(s)))
+    .map((x) => Number(x.op) as Seq);
 }
 
 /**
