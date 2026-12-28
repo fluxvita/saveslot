@@ -1304,6 +1304,8 @@ export class PostgresTenantStore implements TenantStore {
   readonly #readerIdleMs: number;
   /** Read-only connections being opened. */
   #readersOpening = 0;
+  /** Each read-only connection being opened: settled once it is in use, or closed again. */
+  readonly #readerOpens = new Set<Promise<void>>();
   /** Reads and read records waiting for a connection, in the order they came. */
   readonly #readLine: ReadJob[] = [];
   /**
@@ -1865,12 +1867,16 @@ export class PostgresTenantStore implements TenantStore {
   sever(): void {
     if (this.#state !== "open") return;
     this.#state = "failed";
-    for (const r of [...this.#readers]) this.#dropReader(r);
+    for (const r of [...this.#readers]) void this.#dropReader(r);
     void this.#conn.end();
     this.#pump();
   }
 
-  /** Closes the read-only connections once their transactions end, then the store's own. */
+  /**
+   * Closes the read-only connections once their transactions end, those still being opened
+   * included, then the store's own (02-architecture §7 «Connection»): resolved with none of them
+   * left, so that dropping the database after it is not held up by one of them.
+   */
   close(): Promise<void> {
     if (this.#closed) return this.#closed;
     if (this.#state === "open") this.#state = "closing";
@@ -1879,7 +1885,8 @@ export class PostgresTenantStore implements TenantStore {
       this.#tail.catch(() => {}),
       ...[...this.#readers].map((r) => r.running.catch(() => {})),
     ]).then(async () => {
-      for (const r of [...this.#readers]) this.#dropReader(r);
+      await Promise.all([...this.#readerOpens]);
+      await Promise.all([...this.#readers].map((r) => this.#dropReader(r)));
       await this.#conn.end();
       if (this.#state === "closing") this.#state = "closed";
     });
@@ -1962,14 +1969,13 @@ export class PostgresTenantStore implements TenantStore {
   #openOneReader(): void {
     const places = this.#places as ReadConnections;
     this.#readersOpening++;
-    (this.#openReader as () => Promise<Connection>)().then(
+    const opening = (this.#openReader as () => Promise<Connection>)().then(
       (conn) => {
         this.#readersOpening--;
         if (this.#state !== "open" || this.#readerLost) {
           places.failed();
-          void conn.end();
           this.#pump();
-          return;
+          return conn.end().catch(() => {});
         }
         const r = new Reader(this, conn, (x) => this.#dropReader(x));
         places.opened(r);
@@ -1977,7 +1983,7 @@ export class PostgresTenantStore implements TenantStore {
         conn.onGone(() => {
           // Gone while idle, or under a transaction: the store is to be opened again.
           this.#readerLost = true;
-          if (!r.busy) this.#dropReader(r);
+          if (!r.busy) void this.#dropReader(r);
         });
         this.#idle(r);
         this.#pump();
@@ -1990,6 +1996,8 @@ export class PostgresTenantStore implements TenantStore {
         this.#pump();
       },
     );
+    this.#readerOpens.add(opening);
+    void opening.finally(() => this.#readerOpens.delete(opening));
   }
 
   #runOn(r: Reader, job: ReadJob): void {
@@ -1998,7 +2006,7 @@ export class PostgresTenantStore implements TenantStore {
     r.timer = undefined;
     r.running = job.run(r.conn).finally(() => {
       r.busy = false;
-      if (r.conn.gone || this.#state !== "open") this.#dropReader(r);
+      if (r.conn.gone || this.#state !== "open") void this.#dropReader(r);
       else this.#idle(r);
       this.#readerRefused = false;
       for (const f of [...this.#readerDone]) f();
@@ -2014,11 +2022,11 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   /** Closes a read-only connection and gives its place back; nothing for one dropped already. */
-  #dropReader(r: Reader): void {
-    if (!this.#readers.delete(r)) return;
+  #dropReader(r: Reader): Promise<void> {
+    if (!this.#readers.delete(r)) return Promise.resolve();
     if (r.timer !== undefined) clearTimeout(r.timer);
     this.#places?.give(r);
-    void r.conn.end();
+    return r.conn.end().catch(() => {});
   }
 
   /**

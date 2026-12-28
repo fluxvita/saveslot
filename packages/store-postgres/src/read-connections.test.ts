@@ -451,6 +451,49 @@ describe.skipIf(cell === undefined)("against a server", () => {
     T,
   );
 
+  it(
+    "closing while a read-only connection is still being opened: it is closed before the close resolves",
+    async () => {
+      const db = pgs.name();
+      let slow = false;
+      // Connections to the tenant's database open or not yet ended. Once `slow` is set they take
+      // 300 ms to come up: the read-only one the second read asks for is still being opened when
+      // the store is closed.
+      const live = new Set<pg.Client>();
+      const make: MakeClient = (config) => {
+        const client = new pg.Client(config);
+        if (config.database !== db) return client;
+        const connect = client.connect.bind(client);
+        const end = client.end.bind(client);
+        const late = slow;
+        client.connect = (async () => {
+          if (late) await new Promise((f) => setTimeout(f, 300));
+          const c = await connect();
+          live.add(client);
+          return c;
+        }) as typeof client.connect;
+        client.end = (async () => {
+          live.delete(client);
+          await end();
+        }) as typeof client.end;
+        return client;
+      };
+      const b = backendWith(10, {}, make);
+      const s = await b.open(pgs.ref(db), { create: true });
+      slow = true;
+      const r = heldReads(s, 2);
+      await until(() => r.started() === 1);
+      const closing = s.close();
+      r.release();
+      // The read still waiting for a connection is refused as the store closes.
+      await r.done.catch(() => {});
+      await closing;
+      expect(live.size).toBe(0);
+      expect(b.readConnectionsHeld()).toBe(0);
+    },
+    T,
+  );
+
   it("the residue clean-up's VACUUM FULL waits for this process's reads on the read-only connections", async () => {
     let hold: Promise<unknown> | undefined;
     let s!: PostgresTenantStore;
