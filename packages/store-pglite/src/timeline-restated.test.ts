@@ -368,6 +368,58 @@ describe("timeline: an item a deletion gave again has what was given last", () =
     T,
   );
 
+  it.each(["a write", "a revoke"])(
+    "%s a deletion gave another interval, then deleted itself: removed, and neither its value nor a day of it shown",
+    async (what) => {
+      const table = "budget";
+      const a = await w("it is quince", [
+        { intent: "insert", table, ...FROM, set: { amount: "quince" } },
+      ]);
+      const target = { entity: a.ops[0].target.entity as string };
+      await w("it is STOPPER", [
+        { intent: "update", table, ...target, valid_from: "2026-11-09", set: { amount: "plum" } },
+      ]);
+      const from = { valid_from: "2026-11-03", acknowledge: ["overwrite"] };
+      const x = await w("it is ITS-OWN", [
+        what === "a write"
+          ? { intent: "update", table, ...target, ...from, set: { amount: "ITS-VALUE" } }
+          : { intent: "revoke", table, ...target, ...from },
+      ]);
+      const own = async () =>
+        parts(await timeline(table, target))
+          .filter((p) => p.seq === x.seq)
+          .map((p) => p.part);
+      const day = { valid_from: "2026-11-03" };
+      expect(await own()).toMatchObject([
+        { result: "applied", valid: { ...day, valid_to: "2026-11-09" } },
+      ]);
+      // Given again with no end, now that nothing stops it.
+      await deleteSource("it is STOPPER");
+      expect(await own()).toMatchObject([{ result: "applied", valid: { ...day, valid_to: null } }]);
+      // A deletion does not give a deleted item again (09-event-format, "Which items are
+      // restated"): what the first gave is still the last said of it, and is not to be read.
+      const del = await deleteSource("it is ITS-OWN");
+      const gone = async () => {
+        const [part, ...more] = await own();
+        expect(more).toEqual([]);
+        expect(part).toMatchObject({ result: "removed", removed: true });
+        expect(part).not.toHaveProperty("valid");
+        expect(part).not.toHaveProperty("after");
+        const all = JSON.stringify(await timeline(table, target));
+        expect(all).not.toContain("ITS-VALUE");
+        expect(all).not.toContain("2026-11-03");
+      };
+      await gone();
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: del.deletion.id,
+        now: "2026-11-20T08:00:00.000Z",
+      });
+      await gone();
+    },
+    T,
+  );
+
   // A part a write-back is split into would be in the deletion's restatements alone, and a timeline
   // goes by the parts the write has: when such a deletion is allowed, it has to give those too.
   it(
