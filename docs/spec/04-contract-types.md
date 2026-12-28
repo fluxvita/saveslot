@@ -805,6 +805,8 @@ interface TimelineField {
     result: TimelineResultCode;  // the latest one given prevails: the result at write time, or the result restated later by a privacy deletion
     no_value?: true;             // this item (a revert, taking the previous value) sets the field to no value (state table: over its interval)
     uncovered?: true;            // this item (a revert, taking the previous value) only makes the reverted write stop taking effect in this segment, and gives no value: this segment returns to the gap left by the revoke
+    /** Only on an item of "*": false = this item revokes the record (state table: over its interval), true = it brings the record back. It says what the item does; whether it is in effect is in result. The same sense as the after of "*" in ChangesResult, but as the latest one given has it, as for result: a privacy deletion can turn one into the other, and ChangesResult keeps the change as it was. Not given on any other item, nor when the log cannot tell. */
+    exists?: boolean;
     before?: Value; after?: Value;
     valid?: Interval;            // state table: the interval this item resolved to (the latest one given prevails: at write time, or re-resolved later by a privacy deletion)
     removed?: true;              // the content has been removed by a deletion; result is then removed

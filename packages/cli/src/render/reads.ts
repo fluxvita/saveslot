@@ -586,6 +586,9 @@ export function timelineResult(r: TimelineResult): Line[] {
       return join(
         changes.map((c0) => {
           const c = obj(c0);
+          // The words of `history changes`; without `exists`, only that existence is what changed.
+          if (f === "*")
+            return t`${typeof c["exists"] !== "boolean" ? fieldOf(f) : c["exists"] ? t`restored` : t`revoked`}${resultOf(c["result"])}${sourcesOf(c["sources"])}`;
           const change = Object.hasOwn(c, "before")
             ? t`${fieldValue(c["before"])} -> ${fieldValue(c["after"])}`
             : fieldValue(c["after"]);

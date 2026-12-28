@@ -658,6 +658,34 @@ describe("Viewer React rendering contracts", () => {
     expect(zhHtml).toContain("legacy_tag");
   });
 
+  it("says on a timeline entry whether the record was revoked or restored", () => {
+    const card = (star: TimelineEntry["fields"]["*"], locale: ViewerLocale) =>
+      renderToStaticMarkup(
+        createElement(TimelineEntryCard, {
+          entry: {
+            seq: 14,
+            recorded_at: "2026-12-14T08:00:00Z",
+            actor: { kind: "user", id: "u_1", name: "alex" },
+            intent: "revoke",
+            via: { undo: 12 },
+            fields: { "*": star },
+          } as TimelineEntry,
+          fieldMap: new Map(),
+          timeZone: "UTC",
+          locale,
+          onInspectSeq: () => {},
+          onOpenSource: () => {},
+        }),
+      );
+    const name = (html: string) => /class="wv-field-display">([^<]*)</.exec(html)?.[1];
+    expect(name(card({ result: "applied", exists: true }, "en"))).toBe("Restored");
+    expect(name(card({ result: "applied", exists: false }, "en"))).toBe("Revoked");
+    expect(name(card({ result: "applied", exists: true }, "zh-CN"))).toBe("恢复");
+    expect(name(card({ result: "applied", exists: false }, "zh-CN"))).toBe("撤销");
+    // A server that does not say which.
+    expect(name(card({ result: "applied" }, "en"))).toBe("Whether it exists");
+  });
+
   it("omits valid_from and valid_to from TableRecordsTab filter options on state tables", () => {
     const stateTable = MOCK_SLOTS.flatMap((slot) => slot.tables).find(
       (t) => t.table === "monthly_budgets",

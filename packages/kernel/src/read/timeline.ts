@@ -16,6 +16,7 @@ import { actorsNow } from "../pending/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
 import { contentThrough, mapsBetween, slotVersions, versionAt } from "../schema/index.ts";
 import { erasedStretches } from "../store/erased.ts";
+import { lastExistenceRestated } from "../store/existence-restated.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
 import { rowVer, versionOps } from "../store/version-ops.ts";
@@ -229,6 +230,14 @@ export async function timelineInTx(
     }
   };
   await loadItems(events.map((e) => e.seq));
+  // Whether an existence item revokes or restores, as a deletion's replay judged it again.
+  const existenceRestated = await lastExistenceRestated(
+    tx,
+    target.named.slot.slot,
+    events
+      .filter((e) => Object.keys(e.blocks).some((p) => p.startsWith("existence/")))
+      .map((e) => e.seq),
+  );
 
   // Values before: the cells each operation closed.
   const closed = await tx.query<Record<string, unknown>>(
@@ -504,8 +513,15 @@ export async function timelineInTx(
       // An item whose content a deletion removed (its `fields` block pending or cleared) is
       // `removed`, with `removed: true` below: its result is in that block, and the source table
       // holds no row of it (taken away, or never in effect: a candidate, an awaiting item).
+      // A revoke over an interval has its content in the span block instead (09 §5.7
+      // `span/existence/<k>`): with that removed, and no interval given since, so is the item.
+      const removed =
+        block.removed ||
+        (fieldId === "existence" &&
+          latest === undefined &&
+          e.blocks[`span/existence/${k}`]?.removed === true);
       const status = (
-        block.removed ? "removed" : (latest?.status ?? String(body["status"] ?? ""))
+        removed ? "removed" : (latest?.status ?? String(body["status"] ?? ""))
       ) as TimelineField["result"];
       // The item's interval: the latest given (source table), else the span block.
       let valid: Span | undefined;
@@ -526,7 +542,7 @@ export async function timelineInTx(
       widen(valid);
       const noValue = body["no_value"] === true;
       const uncovered = body["uncovered"] === true;
-      const hasValue = !noValue && !uncovered && "value" in body && !block.removed;
+      const hasValue = !noValue && !uncovered && "value" in body && !removed;
       const prior =
         fieldId === "existence" || status !== "applied"
           ? undefined
@@ -538,12 +554,17 @@ export async function timelineInTx(
         result: status,
         ...(noValue ? { no_value: true as const } : {}),
         ...(uncovered ? { uncovered: true as const } : {}),
+        // A revoke, or existence brought back (09 §5.7 `existence/<k>`), as it is now: like its
+        // result and interval, what the latest restatement says when there is one.
+        ...(fieldId === "existence" && block.body !== undefined
+          ? { exists: (existenceRestated.get(`${e.seq}/${k}`) ?? body)["restored"] === true }
+          : {}),
         ...(prior !== undefined ? { before: valueOut(prior) } : {}),
         ...(hasValue
           ? { after: valueOut(inCurrent(e.seq, fieldId, body["value"] as FieldValue)) }
           : {}),
         ...(valid !== undefined ? { valid: intervalOf(valid.from, valid.to, date) } : {}),
-        ...(block.removed ? { removed: true as const } : {}),
+        ...(removed ? { removed: true as const } : {}),
         // Existence has no value: a revoke over an interval has the interval's sources as its
         // value sources (09 §5.7 `valid_sources`, data), and every revoke and write-back its
         // operation's sources (`op_sources`, control: a revoke's evidence not taken as the

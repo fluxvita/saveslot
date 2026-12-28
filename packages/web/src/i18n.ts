@@ -276,6 +276,9 @@ export interface ViewerStrings extends UiStrings {
   rowHistoryNoValue: string;
   rowHistoryUncovered: string;
   rowHistoryRemoved: string;
+  rowHistoryExistence: string;
+  rowHistoryRecordRevoked: string;
+  rowHistoryRecordRestored: string;
   rowHistoryPremises: string;
   rowHistoryAsOfInputLabel: string;
   rowHistoryAsOfInputPlaceholder: string;
@@ -833,6 +836,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     rowHistoryNoValue: "无值",
     rowHistoryUncovered: "未覆盖",
     rowHistoryRemoved: "内容已删除",
+    rowHistoryExistence: "记录是否存在",
+    rowHistoryRecordRevoked: "撤销",
+    rowHistoryRecordRestored: "恢复",
     rowHistoryPremises: "前提",
     rowHistoryAsOfInputLabel: "操作序号或 RFC 3339 时间",
     rowHistoryAsOfInputPlaceholder: "例如 12 或 2026-12-10T08:00:00Z",
@@ -1486,6 +1492,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     rowHistoryNoValue: "No value",
     rowHistoryUncovered: "Uncovered",
     rowHistoryRemoved: "Removed",
+    rowHistoryExistence: "Whether it exists",
+    rowHistoryRecordRevoked: "Revoked",
+    rowHistoryRecordRestored: "Restored",
     rowHistoryPremises: "Premises",
     rowHistoryAsOfInputLabel: "Operation number or RFC 3339 instant",
     rowHistoryAsOfInputPlaceholder: "e.g. 12 or 2026-12-10T08:00:00Z",

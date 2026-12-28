@@ -342,6 +342,8 @@ export interface TimelineField {
   readonly result: FieldStatus | "dropped" | "removed";
   readonly no_value?: true;
   readonly uncovered?: true;
+  /** On an item of `"*"`: `false`, it revokes the record; `true`, it brings the record back. */
+  readonly exists?: boolean;
   readonly before?: ValueOut;
   readonly after?: ValueOut;
   readonly valid?: Interval;

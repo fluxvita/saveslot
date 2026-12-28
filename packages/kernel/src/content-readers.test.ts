@@ -192,8 +192,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { storedKeys: 1 },
     },
     "apply/row-items.ts": {
-      why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); each existence item's latest restatement, whether it is a restore or a revoke now, as apply/deletion.ts reads it (lastExistenceRestated); a version's compiled definition (metadata)",
-      readers: { rowItems: 2, lastExistenceRestated: 1, constsOf: 1 },
+      why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
+      readers: { rowItems: 2, constsOf: 1 },
     },
     "upgrade/format-8-activity.ts": {
       why: "the step to format 8: each connection's latest range change (`principal`, metadata)",
@@ -281,6 +281,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "store/erased.ts": {
       why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2), and whether a deletion carried out touched a row's events (a write's refusal as the replay's, `executed_deletion_on_row`): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
       readers: { touchedByDeletion: 3, executedTouching: 1 },
+    },
+    "store/existence-restated.ts": {
+      why: "each existence item's latest restatement, whether it is a restore or a revoke now, as apply/deletion.ts reads it: for settling a row's items (apply/row-items.ts), and for a timeline, which has to agree with the source table on it and gives of the block only that flag, never its body",
+      readers: { lastExistenceRestated: 1 },
     },
     "store/version-ops.ts": {
       why: "whether a deletion confirmation or cancellation at an erased stretch's start changed the row: its `results/*/target` (the row and its outcome), metadata no deletion lists",

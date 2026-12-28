@@ -1316,6 +1316,7 @@ describe("a revoke's operation sources (09 §5.7 `op_sources`; 03-deletion «Sou
       );
       expect(await starOf({ table: "ledger.notes", row }, r.seq)).toEqual({
         result: "applied",
+        exists: false,
         sources: { value: [], operation: [] },
       });
     },

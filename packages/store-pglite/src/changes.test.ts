@@ -70,11 +70,11 @@ async function refused(params: unknown, o: Parameters<typeof ctx>[0] = {}) {
 const changes = (r: Result) => r["changes"] as Record<string, unknown>[];
 
 /** Confirms the item a write left awaiting: the operation of the write it then makes. */
-async function confirm(receipt: Receipt): Promise<number> {
+async function confirm(receipt: Receipt, decision: object = { decision: "confirm" }) {
   const item = (receipt as unknown as { pending: { id: string; item_ver: string }[] }).pending[0];
   const r = (await resolve(s.store, ctx(), {
     id: item?.id,
-    decision: "confirm",
+    ...decision,
     item_ver: item?.item_ver,
   })) as unknown as { write: { seq: number } };
   return r.write.seq;
@@ -538,6 +538,71 @@ describe("the changes of a state table", () => {
     const r = await h({ table: "budgets", since: 0 });
     expect(seqs(r)).toEqual([ops["rent"], ops["gap"], ops["confirm"], ops["raise"], ops["budget"]]);
     expect(r["total"]).toBe(5);
+  });
+});
+
+describe("a record revoked or restored: the timeline says it as the changes do (04-contract-types `TimelineField.exists`)", () => {
+  /** Of one operation on a target: the changes' `*` with both sides, and the timeline's. */
+  const both = async (target: Record<string, unknown>, seq: number) => {
+    const starOf = (e: unknown) =>
+      [((e as { fields?: Record<string, unknown> })?.fields ?? {})["*"] ?? []].flat() as {
+        before?: boolean;
+        after?: boolean;
+        exists?: boolean;
+        valid?: unknown;
+      }[];
+    const c = await h({ ...target, since: seq - 1, until: seq });
+    const t = await h({ ...target, mode: "timeline" });
+    const entry = (t["entries"] as { seq: number }[]).find((e) => e.seq === seq);
+    for (const x of starOf(changes(c)[0])) expect(x.before).toBe(!x.after);
+    return {
+      changes: starOf(changes(c)[0]).map((x) => ({ exists: x.after, valid: x.valid })),
+      timeline: starOf(entry).map((x) => ({ exists: x.exists, valid: x.valid })),
+    };
+  };
+  const same = async (target: Record<string, unknown>, seq: number, want: unknown[]) =>
+    expect(await both(target, seq)).toEqual({ changes: want, timeline: want });
+
+  it("a row: revoked, the revoke undone, that undone, and a candidate on it taken", async () => {
+    const one = { table: "runs", row: run };
+    await same(one, ops["revoke"] as number, [{ exists: false }]);
+    await same(one, ops["restore"] as number, [{ exists: true }]);
+    const two = { table: "runs", row: run2 };
+    const gone = await w({ ops: [{ intent: "revoke", ...two }] });
+    const back = await w({ ops: [{ ...two, revert: { undo: gone.seq } }] });
+    // Both undos record "revoke": the intent does not tell the two apart.
+    const again = await w({ ops: [{ ...two, revert: { undo: back.seq } }] });
+    await same(two, back.seq, [{ exists: true }]);
+    await same(two, again.seq, [{ exists: false }]);
+    const late = await w({
+      ops: [{ intent: "update", ...two, ver: `v${ops["insert2"]}.0`, set: { feeling: "ok" } }],
+    });
+    const taken = await confirm(late, { decision: "take_candidate", candidate: 0 });
+    await same(two, taken, [{ exists: true }]);
+    // An item of a field says nothing of it.
+    const t = await h({ ...one, mode: "timeline" });
+    expect(JSON.stringify(t).match(/"exists"/g)).toHaveLength(2);
+  });
+
+  it("an entity: a stretch, and the whole of it, each item over its own stretch", async () => {
+    const gap = day("2026-11-12", "2026-11-14", "2026-11-13");
+    const target = { table: "budgets", entity: food };
+    await same(target, ops["gap"] as number, [{ exists: false, valid: gap }]);
+    const back = await w({ ops: [{ ...target, revert: { undo: ops["gap"] } }] });
+    await same(target, back.seq, [{ exists: true, valid: gap }]);
+    // The whole entity: the item is over the whole time, the changes over where it had a value.
+    const all = { table: "budgets", entity: rent };
+    const open = [{ exists: false, valid: { valid_from: null, valid_to: null } }];
+    const rev = await w({ ops: [{ intent: "revoke", ...all }] });
+    expect(await both(all, rev.seq)).toEqual({
+      changes: [{ exists: false, valid: day("2026-11-01", null) }],
+      timeline: open,
+    });
+    const undo = await w({ ops: [{ ...all, revert: { undo: rev.seq } }] });
+    expect(await both(all, undo.seq)).toEqual({
+      changes: [{ exists: true, valid: day("2026-11-01", null) }],
+      timeline: open.map((x) => ({ ...x, exists: true })),
+    });
   });
 });
 
