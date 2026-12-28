@@ -15,6 +15,7 @@ import {
   type CompiledSchema,
   hasPhysicalTable,
   isId,
+  principalKind,
   type Seq,
   wholeSlotTarget,
 } from "@fluxvita/saveslot-contract-core";
@@ -703,8 +704,7 @@ export async function activityInTx(
   if (has(params, "exclude_actor")) {
     const v = get(params, "exclude_actor");
     if (v === "self") exclude = c.actor;
-    else if (typeof v === "string" && (isId("user", v) || isId("connection", v) || v === "system"))
-      exclude = v;
+    else if (typeof v === "string" && principalKind(v) !== undefined) exclude = v;
     else throw invalid("malformed", "exclude_actor");
   }
   // The slots scanned: the caller's, or the one it names.

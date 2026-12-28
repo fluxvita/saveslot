@@ -595,6 +595,10 @@ export function parseEvent(
     ) {
       issues.push("principal: a member revokes no other member");
     }
+    const trigger = (header as Readonly<Record<string, Json>>)["trigger"];
+    if (trigger === "oauth_refresh_replay" && isObject(p) && isMemberId(p["principal"])) {
+      issues.push("principal: a member has no refresh token to be replayed");
+    }
   }
   // §5.3 «Versions»: a connection with `saveslot.artifact` is written at the type's next `v`
   // (`principal.registered` 2, `principal.scope_changed` 3), and one without it never is, so that

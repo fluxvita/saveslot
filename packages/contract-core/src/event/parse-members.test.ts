@@ -86,6 +86,7 @@ describe("a member's events", () => {
       () => register({ v: 1, actor: "system", trigger: "restore" }, connection),
     ],
     ["a connection's ID", () => register({}, { ...member, principal: CONN })],
+    ["a connection's ID, at v = 1", () => register({ v: 1 }, { ...member, principal: CONN })],
     [
       "a member's ID for a connection",
       () => register({ v: 1 }, { ...connection, principal: MEMBER }),
@@ -137,6 +138,10 @@ describe("a member's events", () => {
       () => revoke({ v: 3, actor: "system", trigger: "restore" }, MEMBER),
     ],
     ["v = 3 by the user", () => revoke({ v: 3 }, MEMBER)],
+    [
+      "a member revoked for a refresh token replayed",
+      () => revoke({ actor: "system", trigger: "oauth_refresh_replay" }, MEMBER),
+    ],
     [
       "a member as the actor of a rename",
       () => parse({ type: "principal.renamed", v: 1, actor: MEMBER }, { principal: CONN }, "x"),

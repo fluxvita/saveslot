@@ -1856,6 +1856,35 @@ async function actingMember(
   return m;
 }
 
+/**
+ * Stops unless every slot of the range `slots` (JSON; null: all) is in the log and not removed. A
+ * wholly deleted slot stays named in a range (its ID is never used again): one deleted already
+ * (`deleted_slot_ids`), or one a replay leaves unapplied (`deletedSlots`, its slot never made), is
+ * as good as a slot here (09 «Deleting a whole slot»).
+ */
+async function slotsInLog(
+  tx: Tx,
+  seq: Seq,
+  slots: string | null,
+  opts: ApplyOptions,
+): Promise<void> {
+  const ids = slots === null ? [] : (JSON.parse(slots) as string[]);
+  const others = ids.filter((id) => opts.deletedSlots?.has(id) !== true);
+  if (others.length === 0) return;
+  // A `slot.removed` takes its row out of `slots` when applied, so a count short of the list means
+  // one is missing or gone. This check relies on that; if removed slots ever stay as rows, filter
+  // them out here.
+  const list = others.map((_, i) => `$${i + 1}`).join(", ");
+  const found = await tx.query<{ n: unknown }>(
+    `SELECT count(*) AS n FROM (SELECT id FROM slots WHERE id IN (${list})
+       UNION SELECT slot_id FROM deleted_slot_ids WHERE slot_id IN (${list})) x`,
+    others,
+  );
+  if (Number(found.rows[0]?.n) !== others.length) {
+    throw new ApplyError("inconsistent", seq, "the range names a slot not in the log");
+  }
+}
+
 async function one(
   tx: Tx,
   seq: Seq,
@@ -1939,11 +1968,14 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "principal_insert": {
       const r = c.row;
-      if (r.issuer !== null && isId("member", r.issuer)) {
-        const m = await actingMember(tx, seq, r.issuer);
+      const byMember = r.issuer !== null && isId("member", r.issuer);
+      if (byMember) {
+        const m = await actingMember(tx, seq, r.issuer as string);
         if (!(JSON.parse(m.scopes ?? "[]") as string[]).includes("saveslot.connect"))
           throw new ApplyError("inconsistent", seq, `member ${r.issuer} may not issue connections`);
       }
+      // 09 §5.3: not asked of a connection the user issues, whose events earlier versions took.
+      if (byMember || r.kind === "member") await slotsInLog(tx, seq, r.slots, opts);
       await one(
         tx,
         seq,
@@ -1978,9 +2010,10 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
     case "principal_revoke": {
       const byMember = isId("member", c.actor);
       if (byMember) await actingMember(tx, seq, c.actor);
-      if (byMember || c.accountDeleted) {
-        const r = await tx.query<{ issuer: string | null }>(
-          "SELECT issuer FROM principals WHERE id = $1",
+      const ofMember = isId("member", c.id);
+      if (byMember || c.accountDeleted || ofMember) {
+        const r = await tx.query<{ issuer: string | null; state: string }>(
+          "SELECT issuer, state FROM principals WHERE id = $1",
           [c.id],
         );
         const issuer = r.rows[0]?.issuer ?? null;
@@ -1988,7 +2021,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         // member or a connection a member issued.
         const own = byMember
           ? c.id === c.actor || issuer === c.actor
-          : isId("member", c.id) || (issuer !== null && isId("member", issuer));
+          : ofMember || (issuer !== null && isId("member", issuer));
         if (!own)
           throw new ApplyError(
             "inconsistent",
@@ -1997,6 +2030,11 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
               ? `member ${c.actor} did not issue ${c.id}`
               : `${c.id} is neither a member nor issued by one`,
           );
+        // Nor does the kernel revoke again. Not asked of any other revocation of a connection: a
+        // log earlier versions took stays taken.
+        const state = r.rows[0]?.state;
+        if (state !== undefined && state !== "active")
+          throw new ApplyError("inconsistent", seq, `${c.id} is ${state} already`);
       }
       await one(
         tx,
@@ -2026,25 +2064,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       if (p.kind === "connection" && p.scopes !== c.scopes) {
         throw new ApplyError("inconsistent", seq, `the scopes of connection ${c.id} change`);
       }
-      const ids = c.slots === null ? [] : (JSON.parse(c.slots) as string[]);
-      // A wholly deleted slot stays named in a range (its ID is never used again): one deleted
-      // already (`deleted_slot_ids`), or one a replay leaves unapplied (`deletedSlots`, its slot
-      // never made), is as good as a slot here (09 «Deleting a whole slot»).
-      const others = ids.filter((id) => opts.deletedSlots?.has(id) !== true);
-      if (others.length > 0) {
-        // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
-        // from `slots` when applied, so a count short of the list means one is missing or gone.
-        // This check relies on that; if removed slots ever stay as rows, filter them out here.
-        const list = others.map((_, i) => `$${i + 1}`).join(", ");
-        const found = await tx.query<{ n: unknown }>(
-          `SELECT count(*) AS n FROM (SELECT id FROM slots WHERE id IN (${list})
-             UNION SELECT slot_id FROM deleted_slot_ids WHERE slot_id IN (${list})) x`,
-          others,
-        );
-        if (Number(found.rows[0]?.n) !== others.length) {
-          throw new ApplyError("inconsistent", seq, "the range names a slot not in the log");
-        }
-      }
+      await slotsInLog(tx, seq, c.slots, opts);
       await one(
         tx,
         seq,

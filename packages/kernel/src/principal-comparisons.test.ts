@@ -57,10 +57,7 @@ const BY_ID: Allowed = {
     "a new connection's ID has a connection's shape; a connection revokes only itself; a member issues within its own and revokes what it issued; any other must be the user, and who issued a connection is told to the user only",
   ],
   "kernel/src/ops/tenant.ts": [1, "only the user makes a tenant; any other is refused"],
-  "kernel/src/read/activity.ts": [
-    3,
-    "whether the caller is the user, any other held to its range; the shapes `exclude_actor` takes",
-  ],
+  "kernel/src/read/activity.ts": [1, "whether the caller is the user, any other held to its range"],
   "kernel/src/read/reads-list.ts": [1, "listing the reads is the user's; any other is refused"],
   "service/src/operations.ts": [
     1,
@@ -84,8 +81,8 @@ const BY_FIELD: Allowed = {
     "only a connection or a member is renamed or revoked by its event",
   ],
   "kernel/src/apply/apply.ts": [
-    4,
-    "a connection has an issuer; only a connection's or a member's range is changed, a connection's scopes never; any other stops apply",
+    5,
+    "a connection has an issuer; the slots a member is registered with are in the log; only a connection's or a member's range is changed, a connection's scopes never; any other stops apply",
   ],
   // The user only: any other is refused, or not given it.
   "kernel/src/ops/management.ts": [1, "management is the user's, valid now; any other is refused"],

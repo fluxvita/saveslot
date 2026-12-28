@@ -328,6 +328,36 @@ describe("a connection a member issues", () => {
     expect(await at(gym)).toContain("not_found");
   });
 
+  it("has the member's slots that are there now when none is given, and is refused with none", async () => {
+    await register({ connect: true, slots: [health, gym] });
+    const freeze = (id: string) =>
+      store.write((tx) => tx.query("UPDATE slots SET frozen_by = 'd' WHERE id = $1", [id]));
+    await freeze(gym);
+    expect((await issue(M, "a")).slots).toEqual([health]);
+    await freeze(health);
+    expect(await refusal(issue(M, "b"))).toMatchObject({ reason: "empty_slots" });
+  });
+
+  it("goes by the member's stored range, not by the context's", async () => {
+    await register({ connect: true });
+    const narrow = { ...ctx(M), visibility: { kind: "scoped", slots: [{ slot: health }] } };
+    const c = await issueConnection(store, narrow as never, { name: "a", via: "token" });
+    expect(c).not.toHaveProperty("slots");
+  });
+
+  it("is neither issued nor revoked by a member that is revoked", async () => {
+    await register({ connect: true });
+    const c = await issue(M, "a");
+    await store.write((tx) =>
+      tx.query("UPDATE principals SET state = 'revoked' WHERE id = $1", [M]),
+    );
+    const before = await tail();
+    const no = { code: "insufficient_scope", required_scope: "user_session" };
+    expect(await refusal(issue(M, "b"))).toMatchObject(no);
+    expect(await refusal(revokeConnection(store, anchor, ctx(M), { id: c.id }))).toMatchObject(no);
+    expect(await tail()).toBe(before);
+  });
+
   it("is revoked by it; another's is answered as one that does not exist, whatever its state", async () => {
     await register({ connect: true });
     await register({ id: N, label: "Sam", connect: true });
@@ -394,11 +424,17 @@ describe("a member revoked", () => {
     ["for its account deleted", "system", "revokeOnAccountDeletion", 3],
   ])("%s: its valid connections in order, then the member", async (_, actor, trigger, v) => {
     const { first, second, other, before } = await setUp();
+    const own = scratchAnchorStore();
     const run = () =>
       trigger === null
-        ? revokeMember(store, anchor, ctx(actor), { id: M })
-        : revokeOnAccountDeletion(store, anchor, ctx(actor, trigger), { id: M });
+        ? revokeMember(store, own, ctx(actor), { id: M })
+        : revokeOnAccountDeletion(store, own, ctx(actor, trigger), { id: M });
     await run();
+    const kept = await own.read(TENANT as never);
+    expect(kept.highWater).toBe(await tail());
+    const state = new Map(kept.principals.map((e) => [e.principal as string, e.state]));
+    expect([first.id, second.id].map((id) => state.get(id))).toEqual(["revoked", "revoked"]);
+    expect(state.has(other.id)).toBe(false);
     const evs = await eventsAfter(before);
     expect(
       evs.map((e) => {
@@ -428,6 +464,18 @@ describe("a member revoked", () => {
     await revokeOnAccountDeletion(store, anchor, system(), { id: M });
     // One the log does not have.
     await revokeOnAccountDeletion(store, anchor, system(), { id: N });
+    expect(await tail()).toBe(before);
+  });
+
+  it("by system only for its account deleted", async () => {
+    const { before } = await setUp();
+    const byAnother = ctx("system", "revokeOnRefreshReplay");
+    for (const run of [
+      () => revokeOnAccountDeletion(store, anchor, byAnother, { id: M }),
+      () => revokeMember(store, anchor, ctx("system", "revokeOnAccountDeletion"), { id: M }),
+      () => revokeOnAccountDeletion(store, anchor, ctx(USER), { id: M }),
+    ])
+      expect(await refusal(run())).toMatchObject({ code: "internal" });
     expect(await tail()).toBe(before);
   });
 
@@ -584,6 +632,72 @@ describe("apply stops at a member event the kernel does not write", () => {
     expect(await applied("system", revocation(users, accountDeleted))).toMatch(
       /neither a member nor issued by one/,
     );
+  });
+
+  describe("a principal that is not active revoked again", () => {
+    const states = ["revoked", "disabled"] as const;
+    const put = (id: string, state: string) => () =>
+      `UPDATE principals SET state = '${state}' WHERE id = '${id}'`;
+    const restored = { v: 2, trigger: "restore" };
+
+    it("a member, whoever revokes it", async () => {
+      for (const state of states)
+        for (const [actor, extra] of [
+          [USER, {}],
+          ["system", restored],
+          ["system", accountDeleted],
+        ] as const)
+          expect(await applied(actor, revocation(M, extra), put(M, state))).toMatch(
+            `is ${state} already`,
+          );
+    });
+
+    it("a connection a member issued, by the member or for its account deleted", async () => {
+      for (const state of states)
+        for (const [actor, extra] of [
+          [M, {}],
+          ["system", accountDeleted],
+        ] as const)
+          expect(await applied(actor, revocation(mine, extra), put(mine, state))).toMatch(
+            `is ${state} already`,
+          );
+    });
+
+    it("a connection at v = 1 or 2 is taken: earlier versions took it", async () => {
+      for (const id of [mine, users])
+        for (const [actor, extra] of [
+          [USER, {}],
+          [id, {}],
+          ["system", { trigger: "oauth_refresh_replay" }],
+          ["system", restored],
+        ] as const)
+          expect(await applied(actor, revocation(id, extra), put(id, "revoked"))).toBe("applied");
+    });
+  });
+
+  it("a slot not in the log in what a member is registered with, or registers", async () => {
+    const at = (e: { blocks: { principal: object } }, slots: string[]) => ({
+      ...e,
+      blocks: { ...e.blocks, principal: { ...e.blocks.principal, slots } },
+    });
+    const member = {
+      type: "principal.registered",
+      v: 3,
+      blocks: {
+        principal: { principal: N, kind: "member", scopes: ["saveslot.read"] },
+        name: { name: "Sam" },
+      },
+    };
+    const none = [`sl_${"0".repeat(16)}`];
+    expect(await applied(USER, at(member, none))).toMatch(/not in the log/);
+    expect(await applied(M, at(connection(FRESH), none))).toMatch(/not in the log/);
+    expect(await applied(USER, at(member, [health]))).toBe("applied");
+    expect(await applied(M, at(connection(FRESH), [health]))).toBe("applied");
+    // One deleted whole stays named in a range.
+    const gone = () => `INSERT INTO deleted_slot_ids (slot_id) VALUES ('${none[0]}')`;
+    expect(await applied(USER, at(member, none), gone)).toBe("applied");
+    // Of a connection the user issues it is not asked: earlier versions took it.
+    expect(await applied(USER, at(connection(FRESH), none))).toBe("applied");
   });
 
   it("a member never registered renamed, changed or revoked", async () => {
