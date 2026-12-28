@@ -107,6 +107,7 @@ const COMPILED = {
       physical: { table: "t_t7_v1" },
       fields: [
         { id: "f12", name: "at", type: "zoned_datetime", required: true, description: "when" },
+        { id: "f99", name: "title", type: "text", description: "what about" },
       ],
     },
     {
@@ -1032,6 +1033,46 @@ describe("the depending row's own business time", () => {
       expect((await premiseBlocks(w.seq))["ops/0/premise_valid/0"]).toEqual({
         during: { from: "2026-11-10" },
       });
+    },
+    T,
+  );
+
+  it.each([
+    ["with nothing else written", {}],
+    ["beside a field changed", { title: "sync" }],
+  ] as const)(
+    "an event row's time written again as it is, %s: the day, with deps to what gave it",
+    async (_what, more) => {
+      const on = await aBudget();
+      const at = "2026-11-03T11:01:00-05:00[America/New_York]";
+      const first = await ok({
+        ops: [{ intent: "insert", table: "meetings", set: { at, title: "standup" } }],
+      });
+      const w = await ok({
+        ops: [
+          {
+            intent: "update",
+            table: "meetings",
+            row: first.ops[0]?.target.row,
+            ver: first.ops[0]?.ver,
+            set: { at, ...more },
+            premises: [on],
+          },
+        ],
+      });
+      const block = (await premiseBlocks(w.seq))["ops/0/premise_valid/0"] as {
+        at: string;
+        deps: { event: number }[];
+      };
+      expect(block.at).toBe("2026-11-04");
+      const base = await s.store.read(async (tx) => {
+        const r = await tx.query<{ seq: unknown }>(
+          "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'",
+          [first.seq],
+        );
+        return Number(r.rows[0]?.seq);
+      });
+      expect(block.deps).toEqual([{ event: base, field: expect.any(String), k: 0 }]);
     },
     T,
   );

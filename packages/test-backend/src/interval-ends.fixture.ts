@@ -134,6 +134,17 @@ export class ReadLog {
     return this.#isNow(e.op, end);
   }
 
+  /** Whether a time field's value `x` is `end`, which may be in the granularity of another table. */
+  #says(x: Any, end: string, seq: number): boolean {
+    const text = String(x?.instant ?? x);
+    if (text === end) return true;
+    return (
+      /^\d{4}-\d{2}-\d{2}T/.test(text) &&
+      (Date.parse(text) === Date.parse(end) ||
+        this.#zones(seq).some((zone) => dayIn(zone, text) === end))
+    );
+  }
+
   /** Whether following `deps` from `items` reaches a contribution whose own op stated `end`. */
   #reaches(
     items: readonly Item[],
@@ -167,7 +178,7 @@ export class ReadLog {
           return true;
       }
       // A time field of an event table, which a premise's range may be taken from.
-      if (blocks?.get(`fields/${target}/${k}`)?.value === end) return true;
+      if (this.#says(blocks?.get(`fields/${target}/${k}`)?.value, end, upTo)) return true;
     }
     return out;
   }
@@ -199,17 +210,7 @@ export class ReadLog {
     // On an event table: a time field this op writes, which `at` gives in the target's granularity.
     if (blocks.get(`${op}/target`)?.entity !== undefined) return undefined;
     if (body.deps !== undefined) return false;
-    const written = [...blocks].flatMap(([p, x]) => {
-      const text = String(x?.instant ?? x);
-      return p.startsWith(`${op}/set/`) && /^\d{4}-\d{2}-\d{2}/.test(text) ? [text] : [];
-    });
-    return written.some(
-      (x) =>
-        x === end ||
-        (x.includes("T") &&
-          (Date.parse(x) === Date.parse(end) ||
-            this.#zones(seq).some((zone) => dayIn(zone, x) === end))),
-    );
+    return [...blocks].some(([p, x]) => p.startsWith(`${op}/set/`) && this.#says(x, end, seq));
   }
 
   /** The ends in the events of operations `ops` that nothing their block names stated. */

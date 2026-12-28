@@ -2487,8 +2487,9 @@ async function writeIn(
    * is not the op's own. A state row: the interval this op wrote, whatever became of it, the hull of
    * the interval each field it writes resolved to (a no-op's too: it writes that interval), or the
    * interval a restatement gives; `deps` the givers of the hull's ends where an end was resolved
-   * from another contribution, and only of those ends. An event row: its time field as written,
-   * else its value in effect after the op (`deps`: the origin items giving it). None (from now on):
+   * from another contribution, and only of those ends. An event row: its time field as written
+   * (`deps`, when that is a no-op, which leaves no block of its own: the origin items giving the
+   * value it is the same as), else its value in effect after the op (`deps`: the origin items giving it). None (from now on):
    * a timeless row, an empty time field, a state row's restatement or clearing without an interval.
    */
   const depTime =
@@ -2498,6 +2499,8 @@ async function writeIn(
       after: Limit,
       w: {
         readonly time?: unknown;
+        /** `time` is a no-op: where the value it is the same as is read. */
+        readonly sameAs?: Limit;
         /** Per field written (`any`: a restatement), its interval, the givers of its ends, where. */
         readonly spans?: readonly {
           readonly f: FieldId | "any";
@@ -2534,10 +2537,15 @@ async function writeIn(
           deps = unique(deps);
         }
       } else if (table.time.type === "event") {
+        const tf = table.time.field as FieldId;
         const written = pointOf(w.time);
-        if (written !== undefined) own = { at: written };
-        else {
-          const tf = table.time.field as FieldId;
+        if (written !== undefined) {
+          own = { at: written };
+          if (w.sameAs !== undefined) {
+            const st = state.pieces().map((s) => state.fieldState(tf, s, w.sameAs as Limit))[0];
+            if (st?.kind === "value") deps = sourceItemsOf(state, st.by);
+          }
+        } else {
           const st = state.pieces().map((s) => state.fieldState(tf, s, after))[0];
           const at = st?.kind === "value" ? pointOf(st.value) : undefined;
           if (st?.kind === "value" && at !== undefined) {
@@ -3799,6 +3807,10 @@ async function writeIn(
             : items.map((x) => ({ event: ownBase, target: x.target, k: x.k })),
         depValid: depTime(table, judged.state, after, {
           time: fields?.[(table.time as { field?: FieldId }).field as FieldId]?.value,
+          ...("noop" in j.record &&
+          j.record.noop.includes((table.time as { field?: FieldId }).field as FieldId)
+            ? { sameAs: seenAt }
+            : {}),
           spans,
         }),
       });
