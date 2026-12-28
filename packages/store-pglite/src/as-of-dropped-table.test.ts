@@ -12,10 +12,10 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  flushReads,
   history,
   previewDeletion,
   query,
-  readBufferOf,
   readTail,
   resolve,
   schemaDraft,
@@ -429,8 +429,14 @@ describe("as_of and the name", () => {
       await draft([RUNS, notes("state")]);
       const on = targetOf(await w("marmalade", [added("state", "marmalade")]));
       const r: Any = await query(s.store, ctx(undefined, "look"), { table: "notes" } as never);
-      const read = readBufferOf(s.store).entries().at(-1)?.read;
       expect(r.rows).toHaveLength(1);
+      // Kept in the buffer until a flush in the local mode, written at once in the server mode.
+      await flushReads(s.store, { ...ctx(), trigger: "flushReads" });
+      const [kept] = await rows<{ read_id: string }>(
+        "SELECT read_id FROM read_log WHERE task = 'look'",
+      );
+      const read = kept?.read_id;
+      expect(read).toMatch(/^rd_/);
       await draft([RUNS], ["notes"]);
       expect(bodies(await asOf({ read }, on))).toEqual(["marmalade"]);
       expect(bodies(await asOf({ task: "look" }, on))).toEqual(["marmalade"]);
