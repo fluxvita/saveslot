@@ -16,6 +16,7 @@ import type {
   CompiledBaseField,
   CompiledBaseTable,
   CompiledSchema,
+  CompiledTable,
   EntityId,
   FieldValue,
   Instant,
@@ -44,6 +45,7 @@ import {
   keysOf,
   normalizeValue,
   type Obj,
+  splitTableName,
 } from "../request/index.ts";
 import { computedAtRead } from "../rules/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
@@ -66,7 +68,14 @@ import { bizPoint, kindOf, recordMoment, type TableKind, taskOf } from "./params
 
 export { taskOf };
 
-import { cmpText, correctedWithin, type KeySpec, pendingDeletionMark, rangeOf } from "./rows.ts";
+import {
+  cmpText,
+  correctedWithin,
+  type KeySpec,
+  pendingDeletionMark,
+  pointOfPosition,
+  rangeOf,
+} from "./rows.ts";
 import {
   correctSpansOf,
   decode,
@@ -77,7 +86,13 @@ import {
   restoreCount,
   selectOf,
 } from "./select.ts";
-import { type NamedTable, resolveTableAt, type Visibility, visibleSlots } from "./slots.ts";
+import {
+  type NamedTable,
+  resolveTableAt,
+  type Visibility,
+  type VisibleSlot,
+  visibleSlots,
+} from "./slots.ts";
 import { statedBy, statedDays } from "./stated-days.ts";
 import {
   type AsOfResult,
@@ -189,7 +204,23 @@ export async function historyTarget(
   mode?: "changes",
 ): Promise<Target | TableTarget> {
   const slots = await visibleSlots(tx, visibility);
-  const named = await resolveTableAt(tx, get(params, "table"), "table", slots);
+  return located(tx, params, await resolveTableAt(tx, get(params, "table"), "table", slots), mode);
+}
+
+/** The target in the table named: its parameter checked against the table, and there. */
+async function located(tx: ReadTx, params: Obj, named: NamedTable): Promise<Target>;
+async function located(
+  tx: ReadTx,
+  params: Obj,
+  named: NamedTable,
+  mode: "changes" | undefined,
+): Promise<Target | TableTarget>;
+async function located(
+  tx: ReadTx,
+  params: Obj,
+  named: NamedTable,
+  mode?: "changes",
+): Promise<Target | TableTarget> {
   if (named.table.kind === "derived") {
     if (mode === "changes") throw invalid("derived_table", "table");
     // Computed when read: no operation made its rows, and it has no state as of a record time.
@@ -571,26 +602,235 @@ export function namedAsOf(
 /** A base table's physical name, as `baseTableDdl` makes it: checked before it goes into SQL. */
 const PHYSICAL_NAME = /^t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}$/;
 
-/** `namedAsOf` with version `sv`'s definition read from the log's content. */
-async function shownAs(
+/** Version `sv` of the slot as it was compiled, from the log's content. */
+async function compiledAt(
   tx: ReadTx,
-  slot: { slot: string; name: string; sv: number },
-  t: CompiledBaseTable,
+  slot: string,
   sv: number,
-): Promise<{ slot: string; table: CompiledBaseTable }> {
-  const now = { slot: slot.name, table: t };
-  if (sv === slot.sv) return now;
+): Promise<CompiledSchema | undefined> {
   const r = await tx.query<{ body: string | null }>(
     `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
      WHERE v.slot_id = $1 AND v.sv = $2`,
-    [slot.slot, sv],
+    [slot, sv],
   );
   const body = r.rows[0]?.body;
-  const shown = namedAsOf(body == null ? undefined : (JSON.parse(body) as CompiledSchema), now);
+  return body == null ? undefined : (JSON.parse(body) as CompiledSchema);
+}
+
+/** `namedAsOf` with version `sv`'s definition read from the log's content. */
+async function shownAs(
+  tx: ReadTx,
+  slot: VisibleSlot,
+  t: CompiledBaseTable,
+  sv: number,
+): Promise<{ slot: string; table: CompiledBaseTable; tables: readonly CompiledTable[] }> {
+  const now = { slot: slot.name, table: t };
+  if (sv === slot.sv) return { ...now, tables: slot.tables };
+  const then = await compiledAt(tx, slot.slot, sv);
+  const shown = namedAsOf(then, now);
   // Its physical table goes into SQL: checked first.
   if (shown.table !== t && !PHYSICAL_NAME.test(shown.table.physical.table))
     throw new ReadError("internal", "not a physical table name", { reason: "inconsistent" });
-  return shown;
+  // What its refs can name: the tables there now, and those that version has dropped since.
+  return { ...shown, tables: [...slot.tables, ...(then ? droppedOf(slot, then) : [])] };
+}
+
+/** Whether the caller's range has the table, by its ID: one dropped since is judged as before. */
+const inRange = (slot: VisibleSlot, table: string): boolean =>
+  slot.rangeTables === undefined || slot.rangeTables.has(table);
+
+/** A read `as_of: {read}` can name: of a table in the range, dropped since or not, or of none. */
+const readVisible = (slots: readonly VisibleSlot[], read: FoundRead): boolean => {
+  if (read.slot === null) return true;
+  const slot = slots.find((x) => x.slot === read.slot);
+  return slot !== undefined && (read.table === null || inRange(slot, read.table));
+};
+
+/** A table the slot had under a name in one of its versions, and has no more. */
+interface DroppedTable {
+  readonly slot: VisibleSlot;
+  readonly id: string;
+  /** The last version that has it. */
+  readonly lastSv: number;
+  /** The name given is the one it was dropped under, not one it had before a rename. */
+  readonly lastNamed: boolean;
+}
+
+/** The tables dropped since that slots `among` had under the name `bare`, in the caller's range. */
+async function droppedNamed(
+  tx: ReadTx,
+  among: readonly VisibleSlot[],
+  bare: string,
+): Promise<DroppedTable[]> {
+  const out: DroppedTable[] = [];
+  for (const slot of among) {
+    const r = await tx.query<{ table_id: string; sv: unknown; name: string }>(
+      // The versions' definitions, not the catalog, which has no linked table.
+      `SELECT t ->> 'id' AS table_id, v.sv, t ->> 'name' AS name
+       FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       CROSS JOIN LATERAL jsonb_array_elements(c.body::jsonb -> 'tables') t
+       WHERE v.slot_id = $1 AND v.state = 'retired' AND NOT (t ->> 'id' = ANY($2)) ORDER BY v.sv`,
+      [slot.slot, slot.compiled.tables.map((x) => x.id)] as never,
+    );
+    const byTable = new Map<string, { sv: number; name: string }[]>();
+    for (const x of r.rows)
+      if (inRange(slot, x.table_id))
+        byTable.set(x.table_id, [
+          ...(byTable.get(x.table_id) ?? []),
+          { sv: Number(x.sv), name: x.name },
+        ]);
+    for (const [id, versions] of byTable) {
+      if (!versions.some((v) => fold(v.name) === fold(bare))) continue;
+      const last = versions.at(-1) as { sv: number; name: string };
+      out.push({ slot, id, lastSv: last.sv, lastNamed: fold(last.name) === fold(bare) });
+    }
+  }
+  return out;
+}
+
+/** The slot's tables in version `sv` the caller can see and the slot no longer has. */
+function droppedOf(slot: VisibleSlot, then: CompiledSchema): CompiledTable[] {
+  const now = new Set<string>(slot.compiled.tables.map((x) => x.id));
+  const out = then.tables.filter((x) => !now.has(x.id) && inRange(slot, x.id));
+  // Their physical tables go into SQL: checked first.
+  for (const x of out)
+    if (x.kind === "base" && !PHYSICAL_NAME.test(x.physical.table))
+      throw new ReadError("internal", "not a physical table name", { reason: "inconsistent" });
+  return out;
+}
+
+/** A dropped table as the version covering the point `as_of` names has it, by the name given. */
+async function droppedAt(
+  tx: ReadTx,
+  input: HistoryInput,
+  params: Obj,
+  slots: readonly VisibleSlot[],
+  d: DroppedTable,
+  bare: string,
+): Promise<NamedTable | undefined> {
+  const seq = await pointFor(tx, input, params, slots, d);
+  if (seq === undefined) return undefined;
+  const sv = await svAsOf(tx, d.slot.slot, seq, d.slot.sv);
+  if (sv > d.lastSv) return undefined;
+  const then = await compiledAt(tx, d.slot.slot, sv);
+  const was = then === undefined ? undefined : droppedOf(d.slot, then).find((x) => x.id === d.id);
+  if (was === undefined || fold(was.name) !== fold(bare)) return undefined;
+  return { slot: d.slot, table: was };
+}
+
+/**
+ * The record point `as_of` names, read for dropped table `d`; undefined when it names none
+ * (missing, malformed, a read not there or not visible): refused then as for any table.
+ */
+async function pointFor(
+  tx: ReadTx,
+  input: HistoryInput,
+  params: Obj,
+  slots: readonly VisibleSlot[],
+  d: DroppedTable,
+): Promise<number | undefined> {
+  // A later page: the point resolved on the first one; the position is checked with the target.
+  if (has(params, "position")) return pointOfPosition(get(params, "position"));
+  const asOf = get(params, "as_of");
+  try {
+    if (!isObj(asOf)) return (await recordPoint(tx, asOf, "as_of", d.slot.timezone, [])).seq;
+    const id = get(asOf, "read");
+    if (typeof id === "string" && READ_ID.test(id)) {
+      const found = await findRead(tx, input.reads, id as ReadId);
+      return found !== undefined && readVisible(slots, found) ? found.pos : undefined;
+    }
+    const task = get(asOf, "task");
+    if (typeof task !== "string" || task === "") return undefined;
+    // The task's last read of the target, which is looked for in the table as it was last.
+    const last = await compiledAt(tx, d.slot.slot, d.lastSv);
+    const table =
+      last === undefined ? undefined : droppedOf(d.slot, last).find((x) => x.id === d.id);
+    if (table === undefined) return undefined;
+    const target = await located(tx, params, { slot: d.slot, table });
+    return (await readsOfTask(tx, input.reads, input.actor, task, d.id, target.id))[0]?.pos;
+  } catch (e) {
+    if (e instanceof ReadError) return undefined;
+    throw e;
+  }
+}
+
+/**
+ * The target of `as_of` (05-time «The return contract»). A table still there is named as in every
+ * other read. One dropped since is named by the name it has in the version covering the point, and
+ * read by that version's definition. Where the name gives both, a row or entity ID says which: it
+ * is in one table only. A key does not: the slot's dropped table is taken, whose name it was then.
+ */
+export async function asOfTarget(tx: ReadTx, input: HistoryInput, params: Obj): Promise<Target> {
+  const slots = await visibleSlots(tx, input.visibility);
+  const name = get(params, "table");
+  const now = () => resolveTableAt(tx, name, "table", slots);
+  if (typeof name !== "string" || name === "") return located(tx, params, await now());
+  const [s, bare] = splitTableName(name);
+  const among = s === undefined ? slots : slots.filter((x) => fold(x.name) === fold(s));
+  const was: NamedTable[] = [];
+  for (const d of await droppedNamed(tx, among, bare)) {
+    const at = await droppedAt(tx, input, params, slots, d, bare);
+    if (at !== undefined) was.push(at);
+  }
+  const [first, second] = was;
+  if (first === undefined) return located(tx, params, await now());
+  if (has(params, "row") || has(params, "entity")) {
+    let refusal: ReadError | undefined;
+    for (const x of was) {
+      try {
+        return await located(tx, params, x);
+      } catch (e) {
+        if (!(e instanceof ReadError)) throw e;
+        refusal ??= e;
+      }
+    }
+    const other = await now().catch((e: unknown) => {
+      if (e instanceof ReadError && e.code === "unknown_table") return undefined;
+      throw e;
+    });
+    if (other === undefined) throw refusal;
+    return located(tx, params, other);
+  }
+  // Another slot's table of the name, there now, is as good a reading of a bare name.
+  const elsewhere = slots.flatMap((slot) =>
+    s === undefined && slot !== first.slot
+      ? slot.tables.filter((x) => fold(x.name) === fold(bare)).map((table) => ({ slot, table }))
+      : [],
+  );
+  if (second !== undefined || elsewhere.length > 0)
+    throw invalid("ambiguous_table", "table", {
+      candidates: [
+        ...new Set([...was, ...elsewhere].map((h) => `${h.slot.name}.${h.table.name}`)),
+      ].sort(),
+    });
+  return located(tx, params, first);
+}
+
+/**
+ * The latest operation that dropped a table under the name `name` gives, from a slot in the
+ * caller's range: said with `unknown_table` in `history`, whose `as_of` reads the table at any
+ * operation before it.
+ */
+export async function droppedUnder(
+  tx: ReadTx,
+  visibility: Visibility,
+  name: string,
+): Promise<number | undefined> {
+  const [s, bare] = splitTableName(name);
+  const slots = await visibleSlots(tx, visibility);
+  const among = s === undefined ? slots : slots.filter((x) => fold(x.name) === fold(s));
+  let at: number | undefined;
+  for (const d of await droppedNamed(tx, among, bare)) {
+    if (!d.lastNamed) continue;
+    const r = await tx.query<{ op: unknown }>(
+      `SELECT min(e.op) AS op FROM schema_versions v JOIN log_events e ON e.seq = v.switched_seq
+       WHERE v.slot_id = $1 AND v.sv > $2 AND v.state IN ('current', 'retired')`,
+      [d.slot.slot, d.lastSv],
+    );
+    const op = r.rows[0]?.op;
+    if (op != null) at = Math.max(at ?? 0, Number(op));
+  }
+  return at;
 }
 
 /** A row's values by the names of `t`'s fields: only the fields `t` has. */
@@ -694,14 +934,10 @@ export async function asOfInTx(
       found = await findRead(tx, input.reads, id as ReadId);
       // A read out of the visible range is one that does not exist (04-contract §10;
       // 04-write-and-read «Visible scope»): a read of a table not visible, or of a slot not visible.
-      // A read of any visible table, in any slot, or of no table, gives its position.
-      const slots = found === undefined ? [] : await visibleSlots(tx, input.visibility);
-      const slot = found?.slot == null ? undefined : slots.find((x) => x.slot === found?.slot);
+      // A read of any visible table, one dropped since
+      // included, in any slot, or of no table, gives its position.
       const visible =
-        found !== undefined &&
-        (found.slot === null ||
-          (slot !== undefined &&
-            (found.table === null || slot.tables.some((x) => x.id === found?.table))));
+        found !== undefined && readVisible(await visibleSlots(tx, input.visibility), found);
       if (!visible)
         throw new ReadError("not_found", "no such read", { reason: "read", param: "as_of/read" });
     } else {
@@ -788,7 +1024,7 @@ export async function asOfInTx(
       revokedTargets(
         tx,
         src,
-        target.named.slot.tables,
+        shown.tables,
         values.map((v) => ({ values: v })),
         point.seq,
       );
@@ -816,7 +1052,7 @@ export async function asOfInTx(
       const erasedRefs = await erasedTargets(
         tx,
         src,
-        target.named.slot.tables,
+        shown.tables,
         segments.map((s) => ({ values: s.values })),
         point.seq,
       );
@@ -934,7 +1170,7 @@ export async function asOfInTx(
       const dangling = danglingOf(src, values, await gone([values]));
       // A ref target inside an erased stretch then: not revoked, and the row is partially deleted.
       const erasedRef =
-        (await erasedTargets(tx, src, target.named.slot.tables, [{ values }], point.seq)).size > 0;
+        (await erasedTargets(tx, src, shown.tables, [{ values }], point.seq)).size > 0;
       const marks: Marks = {
         ...(recorded.corrected ? { corrected: true as const } : {}),
         ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),
@@ -961,7 +1197,7 @@ export async function asOfInTx(
     const d = await rowDetails(tx, {
       table: src,
       fields: shown.table.fields as readonly CompiledBaseField[],
-      visible: target.named.slot.tables,
+      visible: shown.tables,
       page: sources.map((x) => ({
         id: target.id,
         ver: Number(recorded.op),

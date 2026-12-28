@@ -124,6 +124,11 @@ export interface ErrorDetails {
   name?: string;
   /** At most 3 visible names. */
   nearest?: string[];
+  /**
+   * `unknown_table` in `history`: a table was dropped under this name, by operation `seq` (the
+   * latest that did); `as_of` earlier than it reads the table.
+   */
+  dropped?: { seq: Seq };
 
   // not_found
   sources?: Array<{

@@ -17,6 +17,7 @@ import {
   type LinkedResolveAnswer,
   linkedProviders,
   readTail,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -369,6 +370,25 @@ describe("what may change on a linked table", () => {
         }),
       ]);
       expect(r.outcome).toBe("pending");
+      // Dropped, `history` as of before says of it what it says while it is there.
+      const [{ op }] = (
+        await s.store.read((tx) => tx.query<Any>("SELECT max(op) AS op FROM log_events"))
+      ).rows as [Any];
+      await resolve(s.store, ctx(), {
+        id: r.item.id,
+        decision: "confirm",
+        item_ver: r.item.item_ver,
+      } as never);
+      const e: Any = await history(s.store, ctx(), {
+        table: "health.sleep",
+        mode: "as_of",
+        as_of: Number(op),
+        row: `r_${"0".repeat(26)}`,
+      }).catch((x: unknown) => x);
+      expect(e).toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "linked_table", table: "sleep" },
+      });
     },
     T,
   );

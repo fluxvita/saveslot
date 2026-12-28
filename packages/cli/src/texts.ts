@@ -652,6 +652,9 @@ export const TEXTS = {
   detailValid: s("valid"),
   /** The revoke that left the stretch without a value (04-contract-types §9 `revoked_by`). */
   detailRevokedBy: s("revoked by"),
+  /** Before the operation that dropped a table of the name given, and after it: how to read it. */
+  droppedBy: s("A table of this name was dropped by operation"),
+  droppedRead: s("Read it with saveslot history as-of and an earlier point."),
   /** The bound a count passed (04-contract-types §9 ValidationDetail `max`, `min`). */
   detailMax: s("at most"),
   detailMin: s("at least"),

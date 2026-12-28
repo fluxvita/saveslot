@@ -565,6 +565,19 @@ async function fieldsOf(c: Client, tableName: string): Promise<Map<string, Field
   );
 }
 
+/**
+ * The fields of a table `history` reads: none known when no table has the name now, for it may have
+ * been dropped since. A key's values are then sent as written, and the answer is `history`'s own.
+ */
+async function fieldsThen(c: Client, tableName: string): Promise<Map<string, FieldInfo>> {
+  try {
+    return await fieldsOf(c, tableName);
+  } catch (e) {
+    if (e instanceof ContractCallError && e.code === "unknown_table") return new Map();
+    throw e;
+  }
+}
+
 /** `--key field=value` (repeatable): a state table's entity key, each value by its field's type. */
 function entityKey(o: Options, fields: ReadonlyMap<string, FieldInfo>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -1904,7 +1917,7 @@ async function historyTarget(
     throw new UsageError(bad);
   }
   return ownList(o, "key").length > 0
-    ? { entity_key: entityKey(o, await fieldsOf(c, tableName)) }
+    ? { entity_key: entityKey(o, await fieldsThen(c, tableName)) }
     : {};
 }
 

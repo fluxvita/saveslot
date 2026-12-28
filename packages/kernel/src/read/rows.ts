@@ -924,6 +924,18 @@ export interface PositionCheck {
   readonly version?: number;
 }
 
+/** The record point a position carries, before it is checked (`readPosition` does); or undefined. */
+export function pointOfPosition(text: unknown): number | undefined {
+  if (typeof text !== "string" || text.length > 16_384) return undefined;
+  try {
+    const o: unknown = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
+    const seq = isObj(o) ? get(o, "s") : undefined;
+    return typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A position, checked against the query, the restore count and the key types, its point (`seq`)
  * given back: everything but whether a deletion changed since it (`expireIfDeletionChanged`),

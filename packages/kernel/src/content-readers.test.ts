@@ -432,8 +432,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { formerVersions: 1, switchedVersionAt: 2 },
     },
     "read/history.ts": {
-      why: `${SCHEMA_TEXT}: shownAs, for the slot of a table resolved among visibleSlots`,
-      readers: { shownAs: 1 },
+      why: `${SCHEMA_TEXT}: compiledAt and droppedNamed, for slots among visibleSlots`,
+      readers: { compiledAt: 1, droppedNamed: 1 },
     },
     "read/notices.ts": {
       why: `${SCHEMA_TEXT}: changedBetween, for a slot of visibleSlots`,
