@@ -818,7 +818,7 @@ export function ArtifactDetailPage({
         <div className="wv-banner wv-banner-neutral" role="status">
           <span>{sharesNotice.join(" ")}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={() => openDrawer("share")}>
-            {s.shared.sharing}
+            {s.shared.view}
           </button>
         </div>
       )}
@@ -948,6 +948,7 @@ export function ArtifactDetailPage({
           client={client}
           artifactId={artifactId}
           title={displayTitle}
+          blocks={rawBlocks}
           shares={shares}
           asks={asks}
           place={place}

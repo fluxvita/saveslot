@@ -21,6 +21,8 @@ export interface SharedStrings {
 
   // The owner's side («Sharing one's own Artifact»).
   readonly sharing: string;
+  /** The button of the line above the Artifact. */
+  readonly view: string;
   readonly sharesUnread: string;
   /** Above the Artifact, what the owner has to see to; each with how many. */
   readonly pausedCount: (n: number) => string;
@@ -40,7 +42,10 @@ export interface SharedStrings {
   readonly notTakenBack: string;
   readonly confirm: string;
   readonly account: string;
+  /** Of a share: there is no code to compare. */
+  readonly accountOnly: string;
   readonly code: string;
+  readonly codeIs: (code: string) => string;
   readonly codeHint: string;
   readonly resume: string;
   /** By the refusal's `reason`. */
@@ -55,7 +60,8 @@ export interface SharedStrings {
   readonly absent: string;
   readonly columnsAdded: (list: string) => string;
   readonly columnsRemoved: (list: string) => string;
-  readonly tableChanged: (name: string, what: string) => string;
+  /** `what`: what `artifact.shares` says of it. */
+  readonly tableChanged: (name: string, what: readonly string[]) => string;
   readonly tableGone: (id: string) => string;
   readonly timezone: string;
 
@@ -90,6 +96,44 @@ export interface SharedStrings {
   readonly deleteUnread: string;
 }
 
+/** The parts of a table's definition, and whole sentences of the table, by what the service calls them. */
+interface TableWords {
+  readonly parts: Readonly<Record<string, string>>;
+  readonly whole: Readonly<Record<string, (table: string) => string>>;
+}
+const TABLE_ZH: TableWords = {
+  parts: { kind: "表的种类", fields: "字段", time: "时间", key: "键", rule: "派生规则" },
+  whole: {
+    name: (n) => `名字 ${n} 现在指向另一张表`,
+    added: (n) => `现在用到了表 ${n}`,
+    removed: (n) => `不再用到表 ${n}`,
+  },
+};
+const TABLE_EN: TableWords = {
+  parts: {
+    kind: "the kind of table",
+    fields: "fields",
+    time: "time",
+    key: "key",
+    rule: "derivation rule",
+  },
+  whole: {
+    name: (n) => `The name ${n} now means another table`,
+    added: (n) => `The table ${n} is now used`,
+    removed: (n) => `The table ${n} is no longer used`,
+  },
+};
+function tableWords(
+  table: string,
+  what: readonly string[],
+  t: TableWords,
+  comma: string,
+  changed: (parts: string) => string,
+): string {
+  const whole = what.length === 1 ? t.whole[what[0] as string] : undefined;
+  return whole?.(table) ?? changed(what.map((x) => t.parts[x] ?? x).join(comma));
+}
+
 export const SHARED_ZH: SharedStrings = {
   heading: "分享给我的",
   subtitle: "别的账户分享给你看的页面。名字是分享的人自己填的，SaveSlot 没有核实过。",
@@ -105,6 +149,7 @@ export const SHARED_ZH: SharedStrings = {
   notUpdated: (at) => `没能更新，显示的内容截至 ${at}。`,
 
   sharing: "分享",
+  view: "查看分享",
   sharesUnread: "读不到现在的分享情况，不知道有没有在分享。",
   pausedCount: (n) => `${n} 份分享已暂停，对方现在看不到。`,
   restoredCount: (n) => `${n} 份分享因为从备份恢复而失效，要重新分享。`,
@@ -130,8 +175,10 @@ export const SHARED_ZH: SharedStrings = {
   agentWords: "Agent 以后改的标题与文字，对方立刻看到。",
   notTakenBack: "撤回之前对方已经看到的，收不回来。",
   confirm: "确认分享",
-  account: "接受邀请的账户（名字由对方自己填写，SaveSlot 没有核实过）",
+  account: "接受邀请的账户（账户名来自对方的登录，可能是对方自己起的；请核对短码）",
+  accountOnly: "对方的账户（账户名来自对方的登录，可能是对方自己起的）",
   code: "对方的短码",
+  codeIs: (c) => `短码 ${c}`,
   codeHint:
     "对方接受邀请的页面上有同一个短码。请用别的方式向对方核对；对不上，或者不是你要给的人，就撤回这份邀请。",
   resume: "恢复分享",
@@ -153,7 +200,7 @@ export const SHARED_ZH: SharedStrings = {
   absent: "没有",
   columnsAdded: (x) => `多出的列：${x}`,
   columnsRemoved: (x) => `去掉的列：${x}`,
-  tableChanged: (n, what) => `表 ${n} 的定义改过：${what}`,
+  tableChanged: (n, what) => tableWords(n, what, TABLE_ZH, "、", (x) => `表 ${n} 的定义改过：${x}`),
   tableGone: (id) => `表 ${id} 已经不在`,
   timezone: "这个数据空间的时区改了。",
 
@@ -168,14 +215,14 @@ export const SHARED_ZH: SharedStrings = {
   invitationExpired: "已过期，没有生效。",
   shares: "分享的账户",
   noShares: "没有分享给任何人。",
-  accountUnknown: "读不出的账户",
+  accountUnknown: "查不到的账户",
   confirmedAt: (at) => `${at} 确认`,
   shareStates: {
     active: "对方看得到。",
     paused: "已暂停：会给出的内容变了，恢复之前对方看不到。",
     source_removed: "数据来源不在，对方现在看不到。",
     restored: "因为从备份恢复而失效，对方看不到；要重新分享。",
-    account_unknown: "这个账户已经不在，没有人能用这份分享。",
+    account_unknown: "查不到对方是哪个账户，多半已注销；没有人能用这份分享。",
   },
 
   withdraw: "撤回",
@@ -209,6 +256,7 @@ export const SHARED_EN: SharedStrings = {
   notUpdated: (at) => `Could not be updated. What is shown is as of ${at}.`,
 
   sharing: "Sharing",
+  view: "View sharing",
   sharesUnread: "How it is shared could not be read, so it is not known whether it is.",
   pausedCount: (n) =>
     n === 1
@@ -243,8 +291,12 @@ export const SHARED_EN: SharedStrings = {
   agentWords: "Titles and text an Agent changes later are shown to them at once.",
   notTakenBack: "What they saw before you withdraw it cannot be taken back.",
   confirm: "Confirm sharing",
-  account: "The account that accepted (the name is their own; SaveSlot has not verified it)",
+  account:
+    "The account that accepted (its name comes from how they sign in, and may be one they chose; compare the code)",
+  accountOnly:
+    "The other account (its name comes from how they sign in, and may be one they chose)",
   code: "Their code",
+  codeIs: (c) => `code ${c}`,
   codeHint:
     "The page where they accepted shows the same code. Ask them for it some other way; if it differs, or this is not the person you mean, withdraw this invitation.",
   resume: "Resume sharing",
@@ -268,7 +320,8 @@ export const SHARED_EN: SharedStrings = {
   absent: "Not there",
   columnsAdded: (x) => `Columns added: ${x}`,
   columnsRemoved: (x) => `Columns removed: ${x}`,
-  tableChanged: (n, what) => `The definition of the table ${n} changed: ${what}`,
+  tableChanged: (n, what) =>
+    tableWords(n, what, TABLE_EN, ", ", (x) => `The definition of the table ${n} changed: ${x}`),
   tableGone: (id) => `The table ${id} is gone`,
   timezone: "The time zone of the slot changed.",
 
@@ -284,7 +337,7 @@ export const SHARED_EN: SharedStrings = {
   invitationExpired: "Expired: nothing was shared.",
   shares: "Accounts",
   noShares: "It is shared with nobody.",
-  accountUnknown: "An account that cannot be read",
+  accountUnknown: "An account that cannot be found",
   confirmedAt: (at) => `Confirmed ${at}`,
   shareStates: {
     active: "They can see it.",
@@ -292,7 +345,8 @@ export const SHARED_EN: SharedStrings = {
     source_removed: "Its data source is gone: they cannot see it now.",
     restored:
       "Ended by a restore from a backup: they cannot see it, and it has to be shared again.",
-    account_unknown: "This account is no longer there: nobody can use this share.",
+    account_unknown:
+      "Which account this was cannot be found, most likely because it was closed; nobody can use this share.",
   },
 
   withdraw: "Withdraw",

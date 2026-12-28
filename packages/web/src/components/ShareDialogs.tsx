@@ -8,6 +8,7 @@ import type { WebError } from "../client.ts";
 import { useAsk, useFresh } from "../hooks/useAsked.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import type { SharedStrings } from "../i18n-shared.ts";
+import { titlesOf } from "../share-titles.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
 import { type AskDialogProps, askRefusal, Fresh } from "./AskDialogs.tsx";
 
@@ -48,6 +49,7 @@ export function ShareDialog({
   client,
   artifactId,
   title,
+  blocks,
   step,
   place,
   onDone,
@@ -56,6 +58,8 @@ export function ShareDialog({
   readonly artifactId: string;
   /** The Artifact's. */
   readonly title: string;
+  /** The Artifact's, to name its queries by. */
+  readonly blocks: readonly unknown[];
   readonly step: ShareStep;
   readonly place: string;
 }) {
@@ -110,7 +114,7 @@ export function ShareDialog({
           <>
             {about.account !== undefined && (
               <dl className="wv-share-facts">
-                <dt>{t.account}</dt>
+                <dt>{step.kind === "confirm" ? t.account : t.accountOnly}</dt>
                 <dd>{about.account}</dd>
                 {about.code !== undefined && (
                   <>
@@ -122,7 +126,7 @@ export function ShareDialog({
             )}
             {step.kind === "confirm" && <p className="wv-hint-text">{t.codeHint}</p>}
             {about.changes !== undefined && <Changes changes={about.changes} t={t} />}
-            <Gives gives={about.gives} t={t} />
+            <Gives gives={about.gives} blocks={blocks} t={t} />
             <ul className="wv-share-notes">
               {step.kind === "invite" && <li>{t.confirmLater}</li>}
               <li>{t.live}</li>
@@ -137,17 +141,29 @@ export function ShareDialog({
 }
 
 /** What the other account sees. */
-export function Gives({ gives, t }: { readonly gives: ShareGives; readonly t: SharedStrings }) {
+export function Gives({
+  gives,
+  blocks,
+  t,
+}: {
+  readonly gives: ShareGives;
+  readonly blocks: readonly unknown[];
+  readonly t: SharedStrings;
+}) {
   const queries = Object.entries(gives.columns);
   return (
     <dl className="wv-share-facts">
       <dt>{t.columns}</dt>
       {queries.length === 0 && <dd>{t.none}</dd>}
-      {queries.map(([query, columns]) => (
-        <dd key={query}>
-          <code>{query}</code>: {columns.join(", ")}
-        </dd>
-      ))}
+      {queries.map(([query, columns]) => {
+        const titles = titlesOf(query, blocks);
+        return (
+          <dd key={query}>
+            {titles.length > 0 ? titles.join(", ") : <code>{query}</code>}: {columns.join(", ")}
+            {titles.length > 0 && <code className="wv-share-query">{query}</code>}
+          </dd>
+        );
+      })}
       <dt>{t.params}</dt>
       <dd>{gives.params.length === 0 ? t.none : gives.params.join(", ")}</dd>
     </dl>
@@ -173,9 +189,7 @@ function Changes({ changes: c, t }: { readonly changes: ShareChanges; readonly t
         {c.columns_removed.length > 0 && <li>{t.columnsRemoved(columns(c.columns_removed))}</li>}
         {c.tables.map((x) => (
           <li key={x.table}>
-            {x.name === undefined
-              ? t.tableGone(x.table)
-              : t.tableChanged(x.name, x.changed.join(", "))}
+            {x.name === undefined ? t.tableGone(x.table) : t.tableChanged(x.name, x.changed)}
           </li>
         ))}
         {c.timezone && <li>{t.timezone}</li>}

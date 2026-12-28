@@ -21,6 +21,7 @@ export function ShareDrawer({
   client,
   artifactId,
   title,
+  blocks,
   shares,
   asks,
   place,
@@ -33,6 +34,8 @@ export function ShareDrawer({
   readonly client: WebClient;
   readonly artifactId: string;
   readonly title: string;
+  /** The Artifact's, to name its queries by. */
+  readonly blocks: readonly unknown[];
   readonly shares: Shares;
   /** What was asked for from this page. */
   readonly asks: readonly Asked[];
@@ -95,7 +98,7 @@ export function ShareDrawer({
                   <p className="wv-hint-text">{t.whyNot(now.blocked)}</p>
                 ) : (
                   <>
-                    <Gives gives={now.gives} t={t} />
+                    <Gives gives={now.gives} blocks={blocks} t={t} />
                     <div>
                       <button
                         type="button"
@@ -117,6 +120,7 @@ export function ShareDrawer({
                     <Entry
                       key={x.id}
                       name={x.account ?? t.nobodyYet}
+                      code={x.code}
                       state={invitationState(x, locale)}
                       at={x.created_at}
                       atWords={t.madeAt}
@@ -188,6 +192,7 @@ export function ShareDrawer({
           client={client}
           artifactId={artifactId}
           title={title}
+          blocks={blocks}
           step={open}
           place={place}
           locale={locale}
@@ -240,6 +245,7 @@ function invitationState(x: ArtifactInvitation, locale: ViewerLocale): string {
 
 function Entry({
   name,
+  code,
   state,
   at,
   atWords,
@@ -247,6 +253,8 @@ function Entry({
   children,
 }: {
   readonly name: string;
+  /** The code to tell the person by, of an invitation someone accepted. */
+  readonly code?: string | undefined;
   readonly state: string;
   readonly at: string | undefined;
   readonly atWords: (at: string) => string;
@@ -255,7 +263,12 @@ function Entry({
 }) {
   return (
     <article className="wv-share-entry">
-      <h4>{name}</h4>
+      <h4>
+        {name}
+        {code !== undefined && (
+          <span className="wv-share-code num">{getStrings(locale).shared.codeIs(code)}</span>
+        )}
+      </h4>
       <p>{state}</p>
       {at !== undefined && (
         <p className="wv-hint-text num" title={formatInstantFull(at, locale)}>

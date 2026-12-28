@@ -72,7 +72,9 @@ it(
     const page = await open(`/shared/${MOCK_SHARED.shown}`);
     await page.getByRole("heading", { level: 1, name: SPENDING.title }).waitFor();
     await page.getByText(t.unverified).waitFor();
-    await page.locator(".ss-card").first().waitFor();
+    // When the note was written, and not that data changed since: that is the owner's to know.
+    await page.locator(".ss-insight-meta", { hasText: /^Written / }).waitFor();
+    expect(await page.locator(".ss-insight-stale").count()).toBe(0);
     // Not a menu, a layout, a pending item, a record.
     expect(await button(page, s.moreActions).count()).toBe(0);
     expect(await button(page, s.editLayout).count()).toBe(0);
@@ -114,7 +116,8 @@ it(
     await notice.waitFor();
     expect(await notice.textContent()).toContain(t.acceptedCount(1));
     expect(await notice.textContent()).toContain(t.restoredCount(1));
-    await notice.getByRole("button", { name: t.sharing }).click();
+    await notice.getByRole("button", { name: t.view }).click();
+    await entry(page, "Robin").getByText(t.codeIs("K7M2QX")).waitFor();
     await entry(page, "Robin").getByRole("button", { name: t.confirm }).click();
     const d = dialog(page, t.confirm);
     await d.getByText("K7M2QX").waitFor();
@@ -152,10 +155,9 @@ it(
     const words = (await d.textContent()) ?? "";
     for (const x of [
       "WHERE amount < 100",
-      t.param("note"),
-      t.absent,
-      t.columnsAdded("by_category.merchant"),
-      t.tableChanged("ledger.expense", "fields"),
+      t.param("period"),
+      t.columnsAdded("by_category.total"),
+      t.tableChanged("ledger.expense", ["fields"]),
       t.timezone,
     ])
       expect(words).toContain(x);
@@ -209,7 +211,8 @@ it(
       });
     });
     await button(page, t.invite).click();
-    await d.getByText("category, total").waitFor();
+    // By the title of the block that shows it, and its query beside it.
+    await d.getByText("By category: category, total").waitFor();
     await d.getByText(t.confirmLater).waitFor();
     await d.getByRole("button", { name: s.asked.submit }).click();
     await d.getByText(t.inviteQuota).waitFor();

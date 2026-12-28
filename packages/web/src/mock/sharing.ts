@@ -9,6 +9,7 @@ import type {
   SharedEntry,
   SharedEvaluation,
   SharedOutcome,
+  ShareGives,
 } from "@fluxvita/saveslot-contract";
 import { ARTIFACTS, type MockArtifact } from "./fixtures.ts";
 
@@ -26,7 +27,7 @@ export const MOCK_SHARED = {
   notAvailable: `sh_${id16("2")}`,
   unread: `sh_${id16("3")}`,
 } as const;
-export const MOCK_INVITATION = `iv_${id16("1")}`;
+export const MOCK_INVITATION = `in_${id16("1")}`;
 export const MOCK_PAUSED = `sh_${id16("7")}`;
 export const MOCK_RESTORED = `sh_${id16("8")}`;
 
@@ -61,12 +62,22 @@ export const createMockSharing = (): MockSharing => ({
         queries: [
           {
             name: "by_category",
-            before: { sql: "SELECT category FROM ledger.expense WHERE amount < 100" },
-            after: { sql: "SELECT category FROM ledger.expense" },
+            before: {
+              sql: "SELECT category FROM ledger.expense WHERE amount < 100 GROUP BY category",
+            },
+            after: {
+              sql: "SELECT category, sum(amount) AS total FROM ledger.expense GROUP BY category",
+            },
           },
         ],
-        params: [{ name: "note", after: { type: "text" } }],
-        columns_added: [{ query: "by_category", column: "merchant" }],
+        params: [
+          {
+            name: "period",
+            before: { kind: "date_range", default: "this_month", max_days: 31 },
+            after: { kind: "date_range", default: "this_month", max_days: 90 },
+          },
+        ],
+        columns_added: [{ query: "by_category", column: "total" }],
         columns_removed: [],
         tables: [{ table: "t1", name: "ledger.expense", changed: ["fields"] }],
         timezone: true,
@@ -96,6 +107,16 @@ const errorOf = (status: number, code: string, more: Record<string, unknown> = {
   body: { error: { code, message: code, ...more } },
 });
 
+/** What the page of the first Artifact shows: every column of its queries. */
+const GIVES: ShareGives = {
+  columns: Object.fromEntries(
+    Object.entries(SPENDING.evaluation?.queries ?? {}).flatMap(([query, q]) =>
+      q.status === "ok" ? [[query, q.columns.map((c) => c.name)]] : [],
+    ),
+  ),
+  params: Object.keys(SPENDING.evaluation?.params ?? {}),
+};
+
 /** As another account gets it: only what is shown, and that there are marks but not how many. */
 function toShared(
   share: string,
@@ -120,6 +141,10 @@ function toShared(
           { status: "ok", columns, rows, ...(marks_summary !== undefined ? { marked: true } : {}) },
         ];
       }),
+    ),
+    // When it was written, not that data changed since.
+    blocks_meta: Object.fromEntries(
+      Object.entries(e.blocks_meta ?? {}).map(([id, { written_at }]) => [id, { written_at }]),
     ),
   };
 }
@@ -161,16 +186,14 @@ export function handleSharing(
     const body: ArtifactSharesResult = {
       invitations: mine ? sharing.invitations : [],
       shares: mine ? sharing.shares : [],
-      ...(mine
-        ? { gives: { columns: { by_category: ["category", "total"] }, params: ["month"] } }
-        : { blocked: "share_unavailable" }),
+      ...(mine ? { gives: GIVES } : { blocked: "share_unavailable" }),
     };
     return { status: 200, body };
   }
   if (own[2] === undefined && method === "POST")
     return ask("artifact.share_invite", () => {
       sharing.invitations.push({
-        id: `iv_${id16("2")}`,
+        id: `in_${id16("2")}`,
         artifact: artifact.summary.id,
         status: "waiting",
         created_at: "2026-12-14T10:00:00.000Z",

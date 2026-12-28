@@ -2520,6 +2520,14 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.wv-share-query,
+.wv-share-code {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ssui-ink-3);
+}
+
 .wv-share-notes {
   margin: 0;
   padding-left: 18px;

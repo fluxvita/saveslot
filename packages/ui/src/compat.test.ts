@@ -280,6 +280,7 @@ describe("the evaluation of an Artifact another account shares", () => {
     expect(html.match(/Includes disputed or unconfirmed data/g)).toHaveLength(1);
     expect(html).not.toContain("marked record");
     expect(html).toContain("Of [Block unavailable]");
+    expect(html).toMatch(/ss-insight-meta[^>]*><span[^>]*>Written /);
     expect(html).not.toContain("undefined");
     expect(html).not.toContain("ss-insight-stale");
   });
