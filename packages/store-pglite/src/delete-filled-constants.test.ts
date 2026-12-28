@@ -28,6 +28,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+import { settleAgain } from "./testing/settle-again.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
@@ -1198,4 +1199,89 @@ it.each([true, false])(
     await finish("executed", d.id, ["thirdword"]);
   },
   T,
+);
+
+// The constant is an item's value again by an undo, a deletion cancelled since restated it, and a
+// `values.resettled` copied that block (09-event-format.md §5.14): a later deletion goes on from it.
+describe.each(["none", "event", "state"] as const)(
+  "a constant an undo gave back, settled again since, time %s",
+  (kind) => {
+    const state = kind === "state";
+    const during = (from: string, to?: string) =>
+      state ? { valid_from: from, ...(to === undefined ? {} : { valid_to: to }) } : {};
+    const before = state
+      ? ["2026-01-05..2026-03-10 quince unset", "2026-03-10.. quince anna"]
+      : ["medlar unset"];
+    const withoutTwo = state ? ["2026-01-05.. quince null"] : ["quince unset"];
+    const TWO = "we said two";
+    const THREE = "we said three";
+    describe.each(HOW)("the deletion %s", (how) => {
+      it.each([
+        // On a state table the other request states the day too: it stays while that one does.
+        { words: [TWO], after: withoutTwo, copied: state, marks: [state ? "anna" : "medlar"] },
+        { words: [THREE], after: before, copied: true, marks: ["bob"] },
+        {
+          words: [TWO, THREE],
+          after: withoutTwo,
+          copied: true,
+          marks: ["bob", ...(state ? ["anna", "2026-03-10"] : ["medlar"])],
+        },
+      ])(
+        "$words",
+        async ({ words, after, copied, marks }) => {
+          await draft([budget([AMOUNT, text("owner")], kind)]);
+          const one = await w("we said one", [
+            {
+              table: "budget",
+              intent: "insert",
+              ...during("2026-01-05"),
+              set: { amount: "quince", ...(kind === "event" ? { on: "2026-01-05" } : {}) },
+            },
+          ]);
+          const on = one.ops[0].target;
+          const seen = async () =>
+            ((await query(s.store, ctx(), { table: "budget", ...on } as never)) as Any).rows[0].ver;
+          const go = async (said: string, op: Op) =>
+            w(said, [{ table: "budget", ...on, ver: await seen(), ...op }]);
+          if (state)
+            await go(TWO, { intent: "update", ...during("2026-03-10"), set: { owner: "anna" } });
+          else await go(TWO, { intent: "correct", set: { amount: "medlar" } });
+          await draft([budget([AMOUNT, FILLED], kind)]);
+          const three = await go(THREE, {
+            intent: "correct",
+            ...during("2026-01-05", "2026-03-10"),
+            set: { owner: "bob" },
+            acknowledge: ["overwrite"],
+          });
+          await w("we said back", [{ table: "budget", ...on, revert: { undo: three.seq } }]);
+          await end("cancelled", (await drop(THREE)).id);
+          expect(await shown()).toEqual(before);
+
+          const op = await settleAgain(s.store, on, { actor: USER, at: now() });
+          const [given] = await rows(
+            "SELECT body FROM log_content WHERE seq = $1 AND path = 'restated/0'",
+            [op],
+          );
+          expect(JSON.parse(given.body)).toMatchObject({
+            value: "unset",
+            sources: [{ kind: "schema_const" }],
+          });
+          expect(await shown()).toEqual(before);
+          await same();
+
+          const d = await drop(...words);
+          const [listed] = await rows(
+            "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path = 'positions' ORDER BY c.seq DESC LIMIT 1",
+          );
+          expect(
+            (JSON.parse(listed.body) as Any[]).some((x) => x.seq === op && x.path === "restated/0"),
+          ).toBe(copied);
+          expect(await shown()).toEqual(after);
+          await finish(how, d.id, [...words, ...marks]);
+          expect(await shown()).toEqual(how === "cancelled" ? before : after);
+        },
+        T,
+      );
+    });
+  },
 );
