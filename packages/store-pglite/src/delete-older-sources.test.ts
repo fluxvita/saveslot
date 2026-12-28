@@ -17,7 +17,6 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
-import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import {
   type Any,
   cancel,
@@ -487,9 +486,6 @@ describe("a deletion that would clear the business time of a premise is refused,
       ["the older source", "its own evidence"].map((e) => [w, e]),
     ),
   )("the day of a row given as it was, with %s changed, by %s", async (what, by) => {
-    endsMayBeUnnamed(
-      "the block does not say yet which contribution gave the day the write repeats",
-    );
     await restart();
     const r = await row("event", "state");
     const met = await send(
@@ -523,7 +519,12 @@ describe("a deletion that would clear the business time of a premise is refused,
       [seq],
     );
     expect(day.body).toContain(DAY);
-    expect(day.body).not.toContain("deps");
+    const [gave] = await rows("SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base'", [
+      made.seq,
+    ]);
+    expect(JSON.parse(day.body).deps).toEqual([
+      { event: Number(gave.seq), field: expect.any(String), k: 0 },
+    ]);
     expect(await refusal(cites ? older : 801)).toMatchObject({ kind: "premise", ops: [seq] });
     await replaysTheSame();
   });
@@ -531,9 +532,6 @@ describe("a deletion that would clear the business time of a premise is refused,
   it.each(["an earlier op of the request", "an earlier request"])(
     "a day %s gives, by an older source, and a later op repeats on its own evidence",
     async (by) => {
-      endsMayBeUnnamed(
-        "the block does not say yet which contribution gave the day the write repeats",
-      );
       await restart();
       const r = await row("event", "state");
       const met = await send(
@@ -573,17 +571,35 @@ describe("a deletion that would clear the business time of a premise is refused,
       const [of] = await rows("SELECT slot_id AS slot, seq FROM sources WHERE source_id = $1", [
         x.id,
       ]);
-      const listed = await store().read(async (tx) => {
-        const slot = of.slot;
-        const sources = [Number(of.seq)] as never;
-        const bases = await readCitations(tx, slot, sources);
-        const deleted = takenAway(bases, new Set(sources));
-        const index = await readPositionIndex(tx, { slot, sources, bases, deleted, restated: [] });
-        return positionsOf({ sources, deleted, restated: [], index, self: Infinity as never });
+      const path = `ops/${together ? 1 : 0}/premise_valid/0`;
+      const listed = async () => {
+        const found = await store().read(async (tx) => {
+          const slot = of.slot;
+          const sources = [Number(of.seq)] as never;
+          const bases = await readCitations(tx, slot, sources);
+          const deleted = takenAway(bases, new Set(sources));
+          const index = await readPositionIndex(tx, {
+            slot,
+            sources,
+            bases,
+            deleted,
+            restated: [],
+          });
+          return positionsOf({ sources, deleted, restated: [], index, self: Infinity as never });
+        });
+        return found.filter((p) => p.seq === seq).map((p) => p.path);
+      };
+      expect(await listed()).toContain(path);
+      // As a version before wrote it, which did not name what gave the day: found all the same.
+      const cleared = await store().write(async (tx) => {
+        await tx.query("DELETE FROM block_deps WHERE seq = $1 AND path = $2", [seq, path]);
+        return tx.query(
+          "UPDATE log_content SET body = (body::jsonb - 'deps')::text WHERE seq = $1 AND path = $2 AND body::jsonb ? 'deps' RETURNING seq",
+          [seq, path],
+        );
       });
-      expect(listed.filter((p) => p.seq === seq).map((p) => p.path)).toContain(
-        `ops/${together ? 1 : 0}/premise_valid/0`,
-      );
+      expect(cleared.rows).toHaveLength(1);
+      expect(await listed()).toContain(path);
     },
   );
 
