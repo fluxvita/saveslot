@@ -131,7 +131,7 @@ async function attempt(c: SharedCall): Promise<SharedEvaluateResult | undefined>
       queries: Object.fromEntries(Object.entries(spec.queries).filter(([q]) => columns.has(q))),
     },
     params: r.params,
-    origin: { artifact: artifact.id, rev: artifact.rev },
+    origin: { artifact: artifact.id, rev: artifact.rev, share: share.id, viewer: share.viewer },
     budgetMs: ARTIFACT_BUDGET_MS[s.mode],
     columns,
     ...(c.clock !== undefined ? { clock: c.clock } : {}),

@@ -2,11 +2,13 @@
 // other account sees», «6. Where it is stored»): found by the control database's index, of the
 // account asking only, and given by the owner's tenant. The tenant is borrowed here.
 
+import { sqlStateOf } from "@fluxvita/saveslot-kernel";
 import { ContractError } from "../contract-error.ts";
 import type { TenantId, UserId } from "../control-plane.ts";
 import type { CursorKeys } from "../cursor.ts";
 import { accountActive } from "../invitations.ts";
 import type { ControlDb } from "../server-control-plane.ts";
+import { errorKind } from "../tenant-deletion.ts";
 import { tenantNames } from "../tenant-names.ts";
 import { type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { invalid } from "./reads.ts";
@@ -28,7 +30,16 @@ export interface SharedDeps {
   readonly cursors: CursorKeys;
   /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
   readonly role: string;
+  /** The service log: why the control database could not be read, which the answer does not say. */
+  readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
 }
+
+/** One answer, whether it is the control database or the owner's tenant that cannot be read now. */
+const unread = () =>
+  new ContractError("unavailable", "it cannot be read now; try again", {
+    reason: "busy",
+    retry_after: BUSY_RETRY_AFTER,
+  });
 
 /** 04-contract-types §10.5 `SharedEntry`. */
 export interface ListedShared {
@@ -58,6 +69,21 @@ export class SharedWithMe {
     this.#d = deps;
   }
 
+  /** Reads the control database; one that cannot be read is told as an owner's tenant is. */
+  async #control<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (e) {
+      if (e instanceof ContractError) throw e;
+      const state = sqlStateOf(e);
+      this.#d.warn("shared_index_unread", {
+        error: errorKind(e),
+        ...(state !== undefined ? { sql_state: state } : {}),
+      });
+      throw unread();
+    }
+  }
+
   /** `shared.list`, the latest first. A share no longer in force is left out, so a page may be short. */
   async list(
     user: UserId,
@@ -71,15 +97,17 @@ export class SharedWithMe {
       after = this.#d.cursors.verify(o.cursor, user, o.now).split(" ");
       if (after.length !== 3 || after[0] !== "shared") throw invalid("cursor");
     }
-    const rows = await this.#d.db.read(async (tx) => {
-      const r = await tx.query<Row>(
-        `SELECT ${COLUMNS} FROM ${FROM}
-          WHERE x.user_id = $1 AND ($2::text IS NULL OR (x.created_at, x.share) < ($2, $3))
-          ORDER BY x.created_at DESC, x.share DESC LIMIT $4`,
-        [user, after[1] ?? null, after[2] ?? null, limit + 1],
-      );
-      return r.rows;
-    });
+    const rows = await this.#control(() =>
+      this.#d.db.read(async (tx) => {
+        const r = await tx.query<Row>(
+          `SELECT ${COLUMNS} FROM ${FROM}
+            WHERE x.user_id = $1 AND ($2::text IS NULL OR (x.created_at, x.share) < ($2, $3))
+            ORDER BY x.created_at DESC, x.share DESC LIMIT $4`,
+          [user, after[1] ?? null, after[2] ?? null, limit + 1],
+        );
+        return r.rows;
+      }),
+    );
     const page = rows.slice(0, limit);
     const shared: ListedShared[] = [];
     // One at a time: each may open a tenant.
@@ -99,8 +127,13 @@ export class SharedWithMe {
   }
 
   async #entry(row: Row): Promise<ListedShared | undefined> {
-    if (!(await this.#d.db.read((tx) => accountActive(tx, row.owner, "")))) return undefined;
-    const { userName } = await tenantNames(this.#d.db, row.tenant, row.owner);
+    const owner = await this.#control(async () =>
+      (await this.#d.db.read((tx) => accountActive(tx, row.owner, "")))
+        ? await tenantNames(this.#d.db, row.tenant, row.owner)
+        : undefined,
+    );
+    if (owner === undefined) return undefined;
+    const { userName } = owner;
     const known = { share: row.share, ...(userName !== undefined ? { from: userName } : {}) };
     try {
       const { title, confirmedAt } = await this.#d.pool.use(row.tenant, (t) =>
@@ -111,7 +144,7 @@ export class SharedWithMe {
         : { ...known, title, confirmed_at: confirmedAt };
     } catch (e) {
       if (e instanceof ContractError && e.code === "not_found") return undefined;
-      if (cannotRead(e)) return { ...known, unavailable: true };
+      if (tenantUnread(e)) return { ...known, unavailable: true };
       throw e;
     }
   }
@@ -121,14 +154,18 @@ export class SharedWithMe {
     user: UserId,
     o: Pick<SharedCall, "params" | "ifNoneMatch" | "clock" | "warn"> & { readonly share: string },
   ): ReturnType<typeof sharedEvaluate> {
-    const row = await this.#d.db.read(async (tx) => {
-      const r = await tx.query<Row>(
-        `SELECT ${COLUMNS} FROM ${FROM} WHERE x.share = $1 AND x.user_id = $2`,
-        [o.share, user],
-      );
-      const found = r.rows[0];
-      return found !== undefined && (await accountActive(tx, found.owner, "")) ? found : undefined;
-    });
+    const row = await this.#control(() =>
+      this.#d.db.read(async (tx) => {
+        const r = await tx.query<Row>(
+          `SELECT ${COLUMNS} FROM ${FROM} WHERE x.share = $1 AND x.user_id = $2`,
+          [o.share, user],
+        );
+        const found = r.rows[0];
+        return found !== undefined && (await accountActive(tx, found.owner, ""))
+          ? found
+          : undefined;
+      }),
+    );
     if (row === undefined) throw noShare();
     try {
       return await this.#d.pool.use(row.tenant, (t) =>
@@ -146,18 +183,14 @@ export class SharedWithMe {
           reason: "busy",
           retry_after: BUSY_RETRY_AFTER,
         });
-      if (cannotRead(e))
-        throw new ContractError("unavailable", "it cannot be read now; try again", {
-          reason: "busy",
-          retry_after: BUSY_RETRY_AFTER,
-        });
+      if (tenantUnread(e)) throw unread();
       throw e;
     }
   }
 }
 
 /** The owner's tenant, or what is kept in it of the Artifacts, cannot be opened for the moment. */
-const cannotRead = (e: unknown): boolean =>
+export const tenantUnread = (e: unknown): boolean =>
   e instanceof TenantPoolError ||
   (e as { name?: unknown } | null)?.name === "PostgresStoreError" ||
   (e instanceof ContractError && e.code === "unavailable");

@@ -120,6 +120,8 @@ describe("the page for accepting an invitation", () => {
     const busy = await post("ann", { token });
     expect(busy.status).toBe(503);
     expect(busy.headers.get("retry-after")).toBe("5");
+    b.read.fails = Object.assign(new Error("lost"), { name: "PostgresStoreError" });
+    expect((await post("ann", { token })).status).toBe(503);
     delete b.read.fails;
     expect((await post("ann", { token })).status).toBe(200);
   });

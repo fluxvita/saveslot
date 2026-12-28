@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  readsList,
   type StorageBackend,
   schemaDraft,
   type TenantStore,
@@ -107,6 +108,9 @@ const shares = async (of = artifact) =>
       ),
     )
   ).rows as { id: string; viewer: string; ended: boolean }[];
+/** What reading the control database for the account it is shared with fails with, when set. */
+let unread: Error | undefined;
+const warned: Record<string, string>[] = [];
 const refusal = async (p: Promise<unknown>) => {
   try {
     await p;
@@ -214,7 +218,13 @@ beforeAll(async () => {
     invitations,
   });
   sharing = new ArtifactSharing({ db, pool, invitations, access, role: DEFAULT_APP_ROLE });
-  mine = new SharedWithMe({ db, pool, cursors: keys, role: DEFAULT_APP_ROLE });
+  mine = new SharedWithMe({
+    db: { read: (fn) => (unread === undefined ? db.read(fn) : Promise.reject(unread)) },
+    pool,
+    cursors: keys,
+    role: DEFAULT_APP_ROLE,
+    warn: (event, fields) => warned.push({ event, ...fields }),
+  });
 }, T);
 afterAll(async () => {
   await db?.close();
@@ -546,6 +556,50 @@ describe("an Artifact shared by an invitation", () => {
     );
 
     it(
+      "an accepted invitation to an Artifact deleted since does not stop the list of another",
+      async () => {
+        const gone = await create();
+        await accepted(ANN, gone);
+        const id = await accepted(BEN);
+        await app((a) => a.query(`DELETE FROM ${S}.artifacts WHERE id = $1`, [gone]));
+        expect((await list()).invitations).toEqual([
+          expect.objectContaining({ id, status: "accepted", acceptance: expect.any(String) }),
+        ]);
+      },
+      T,
+    );
+
+    it(
+      "a share confirmed while the list is made has its account all the same",
+      async () => {
+        const id = await accepted();
+        let uses = 0;
+        const between = new ArtifactSharing({
+          db,
+          pool: {
+            // The second use is the one that reads the shares: the index has been read by then.
+            use: async (tenant, fn) => {
+              if (++uses === 2) await confirm(id);
+              return fn({
+                tenant,
+                owner: t.user,
+                store: t.store,
+                anchor: t.anchor,
+              } as OpenTenant);
+            },
+          },
+          invitations,
+          access,
+          role: DEFAULT_APP_ROLE,
+        });
+        expect((await between.list(t.tenant, artifact)).shares).toEqual([
+          expect.objectContaining({ state: "active", account: "A name" }),
+        ]);
+      },
+      T,
+    );
+
+    it(
       "the Artifact in the path decides: another's share or invitation is not there, and stays",
       async () => {
         const id = await accepted();
@@ -734,6 +788,52 @@ describe("an Artifact shared by an invitation", () => {
         await gone();
         await sql("UPDATE tenants SET state = 'active' WHERE id = $1", [t.tenant]);
         expect((await list()).shared).toHaveLength(1);
+      },
+      T,
+    );
+
+    it(
+      "recorded under the owner as made through the share, and not as what the owner read",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        const reads = async () =>
+          (await readsList(t.store, call().ctx, { limit: 100 })).reads as unknown as Loose[];
+        // `reads.list` writes the reads so far first.
+        const lastRead = async () => {
+          await reads();
+          return (await t.store.read((tx) => tx.query("SELECT * FROM last_read"))).rows;
+        };
+        const before = await lastRead();
+        await see(share);
+        const [row] = await index();
+        expect((await reads())[0]?.origin).toMatchObject({ artifact, share, viewer: row?.viewer });
+        expect(await lastRead()).toEqual(before);
+      },
+      T,
+    );
+
+    it.each(["evaluate", "list"] as const)(
+      "the control database not to be read, %s: the one answer for that, and the log says why",
+      async (what) => {
+        const { resultId: share } = await confirm(await accepted());
+        const text = "terminating connection to db-7.internal.example";
+        unread = Object.assign(new Error(text), {
+          name: "PostgresStoreError",
+          code: "connection_lost",
+          sqlState: "57P01",
+        });
+        warned.length = 0;
+        const e = await (what === "list" ? list() : see(share)).catch((x: unknown) => x);
+        unread = undefined;
+        expect(e).toBeInstanceOf(ContractError);
+        expect(e).toMatchObject({
+          code: "unavailable",
+          detail: { reason: "busy", retry_after: 1 },
+        });
+        expect((e as Error).message).not.toContain("db-7");
+        expect(warned).toEqual([
+          { event: "shared_index_unread", error: "connection_lost", sql_state: "57P01" },
+        ]);
       },
       T,
     );

@@ -90,7 +90,7 @@
 | 没有登录 | 照会话的规则请人登录 |
 | 授权不存在、属于别人、已撤回、Artifact 已删除、所有者的账户已停用或租户在删除中 | `not_found`（`share`） |
 | 分享暂停、引用的 slot 已被移除或被整个删除 | `{"share": "sh_…", "available": false}`，不说是哪一种，不给标题 |
-| 所有者的租户暂时打不开 | `unavailable`，带 `retry_after` |
+| 所有者的租户或控制库暂时读不了 | `unavailable`，带 `retry_after` |
 
 ## 5. 查看与撤回
 

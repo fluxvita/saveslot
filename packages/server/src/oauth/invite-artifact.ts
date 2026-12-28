@@ -1,7 +1,7 @@
 // What the page for accepting an invitation says of an Artifact (12-artifacts/06-sharing
 // «1. How a share is made»), in English and in Chinese as the page's own texts (invite-texts.ts).
 
-import { ContractError, TenantPoolError } from "@fluxvita/saveslot-service";
+import { ContractError, tenantUnread } from "@fluxvita/saveslot-service";
 import type { InvitationPage } from "./invite-page.ts";
 
 const EN = {
@@ -34,8 +34,7 @@ export const artifactInvitationPage = (
     } catch (e) {
       // Deleted since: the link is of no more use, as one withdrawn.
       if (e instanceof ContractError && e.code === "not_found") return "gone";
-      if (e instanceof TenantPoolError || (e instanceof ContractError && e.code === "unavailable"))
-        return "unavailable";
+      if (tenantUnread(e)) return "unavailable";
       throw e;
     }
   },

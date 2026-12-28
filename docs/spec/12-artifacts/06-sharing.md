@@ -90,7 +90,7 @@ Judged in this order: the share, then paused or source gone, then the parameters
 | Not signed in | Asked to sign in, by the rules of sessions |
 | There is no such share, it is someone else's, it was withdrawn, the Artifact was deleted, or the owner's account is disabled or their tenant is being deleted | `not_found` (`share`) |
 | The share is paused, or the referenced slot was removed or deleted as a whole | `{"share": "sh_…", "available": false}`; which one is not said, and no title is given |
-| The owner's tenant cannot be opened for the moment | `unavailable`, with `retry_after` |
+| The owner's tenant, or the control database, cannot be read for the moment | `unavailable`, with `retry_after` |
 
 ## 5. Listing and withdrawing
 

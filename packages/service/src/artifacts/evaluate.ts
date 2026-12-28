@@ -73,7 +73,14 @@ export interface EvaluationInput {
   readonly spec: ArtifactSpec;
   readonly params: Record<string, ResolvedParam>;
   /** The read origin of each query's read. */
-  readonly origin: { readonly artifact: string; readonly rev: number; readonly trial?: true };
+  readonly origin: {
+    readonly artifact: string;
+    readonly rev: number;
+    readonly trial?: true;
+    /** Made for an account it is shared with: not the owner's reading (06-sharing §4). */
+    readonly share?: string;
+    readonly viewer?: string;
+  };
   readonly budgetMs: number;
   readonly linked?: LinkedProviders;
   /** Milliseconds, for the budget; `performance.now` by default. */
