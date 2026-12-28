@@ -139,7 +139,12 @@ export function slotNamed(visible: readonly VisibleSlot[], want: string): Visibl
   return visible.find((v) => v.slot === want || foldAscii(v.name) === folded);
 }
 
-export function settingOf(t: ServedTenant): ArtifactSetting {
+/** What of a call finding an Artifact and reading its tenant takes. */
+export interface TenantCall extends Pick<ArtifactCall, "ctx" | "principal"> {
+  readonly tenant: Pick<ServedTenant, "tenant" | "store" | "anchor" | "artifacts">;
+}
+
+export function settingOf(t: Pick<ServedTenant, "artifacts">): ArtifactSetting {
   const s = t.artifacts;
   if (s === undefined)
     throw new ContractError("unavailable", "Artifacts are not served here", { reason: "starting" });
@@ -197,7 +202,11 @@ export async function callerSees(c: ArtifactCall, slot: string): Promise<boolean
   return (await c.tenant.store.read((tx) => liveSlot(tx, slot))) !== undefined;
 }
 
-export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<Seen> {
+export async function seen(
+  c: TenantCall,
+  s: Pick<ArtifactSetting, "role">,
+  id: unknown,
+): Promise<Seen> {
   if (id === undefined) throw missing("artifact");
   if (typeof id !== "string") throw invalid("artifact");
   // A string that is no Artifact's ID names none: the one answer, whatever it is.
@@ -253,7 +262,7 @@ export async function summaryOf(
   };
 }
 
-export const restoresOf = async (c: ArtifactCall): Promise<number> =>
+export const restoresOf = async (c: Pick<TenantCall, "tenant">): Promise<number> =>
   (await c.tenant.anchor.read(c.tenant.tenant)).restoreCount;
 
 // --- artifact.catalog --------------------------------------------------------------------------
