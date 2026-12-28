@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { type ReadTx, randomCrockford, type Tx } from "@fluxvita/saveslot-kernel";
 import { ContractError } from "./contract-error.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
-import { DATABASE_NOW, sqlInstant } from "./control-tables.ts";
+import { sqlInstant } from "./control-tables.ts";
 import { GIVEN_COLUMNS, type InvitationKind } from "./invitation-tables.ts";
 import { canonicalHash } from "./pending-operations.ts";
 import type { ControlDb } from "./server-control-plane.ts";
@@ -114,9 +114,12 @@ export type InvitationLook =
   /** Any other reason, in one wording. */
   | { readonly is: "gone" };
 
+/** The control database's clock as a statement runs, not as its transaction began: after a wait for a lock. */
+const CLOCK = sqlInstant("clock_timestamp()");
+
 const COLUMNS = `id, tenant, kind, sent_by, status, created_at, expires_at, accepted_by, account_name,
   result_id, written_at, member_label, member_scopes, member_slots, artifact,
-  expires_at <= ${DATABASE_NOW} AS past`;
+  expires_at <= ${CLOCK} AS past`;
 
 interface Row {
   readonly id: string;
@@ -240,7 +243,7 @@ export class Invitations {
       const open = await tx.query<{ wait: unknown }>(
         `SELECT ceil(extract(epoch FROM expires_at::timestamptz - now())) AS wait FROM invitations
            WHERE tenant = $1 AND kind = $2 AND status <> 'withdrawn' AND written_at IS NULL
-             AND expires_at > ${DATABASE_NOW}
+             AND expires_at > ${CLOCK}
            ORDER BY expires_at`,
         [o.tenant, o.kind],
       );
@@ -315,7 +318,7 @@ export class Invitations {
       if (found.is !== "open") return found;
       const r = await tx.query<Row>(
         `UPDATE invitations SET status = 'accepted', accepted_by = $2, account_name = $3
-           WHERE id = $1 AND status = 'sent' AND expires_at > ${DATABASE_NOW} RETURNING ${COLUMNS}`,
+           WHERE id = $1 AND status = 'sent' AND expires_at > ${CLOCK} RETURNING ${COLUMNS}`,
         [found.invitation.id, user, accountName],
       );
       const row = r.rows[0];

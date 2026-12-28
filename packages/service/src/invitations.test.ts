@@ -220,6 +220,34 @@ describe("accepting", () => {
     expect(await open.accept(second.token, BEN, "Ben")).toEqual({ is: "gone" });
   });
 
+  it.runIf(TEST_BACKEND === "postgres")(
+    "judges the time once it has the locks: one that ran out while it waited is not accepted",
+    async () => {
+      const { invitation, token } = await send();
+      await sql("UPDATE invitations SET expires_at = $2 WHERE id = $1", [
+        invitation.id,
+        new Date(Date.now() + 1_500).toISOString(),
+      ]);
+      const other = await secondConnection(dir);
+      try {
+        const held = Promise.withResolvers<void>();
+        const holding = other.write(async (tx) => {
+          await tx.query("SELECT 1 FROM invitations WHERE id = $1 FOR UPDATE", [invitation.id]);
+          held.resolve();
+          await tx.query("SELECT pg_sleep(3)");
+        });
+        await held.promise;
+        // Begun while the invitation is good: the row is locked for longer than that.
+        const accepted = open.accept(token, ANN, "Ann");
+        await holding;
+        expect(await accepted).toEqual({ is: "gone" });
+        expect(await states()).toEqual(["expired"]);
+      } finally {
+        await other.close();
+      }
+    },
+  );
+
   it("writes nothing for an account that is gone or disabled, or while the tenant is being deleted", async () => {
     const { token } = await send();
     await sql("UPDATE accounts SET state = 'disabled' WHERE id = $1", [ANN]);
