@@ -1769,7 +1769,7 @@ async function operate(o: RunOperation): Promise<unknown> {
     }
     // A read meeting its tenant's connection gone, nothing given yet: once more, opened again.
     // Or meeting a table another process dropped (its snapshot still had the slot): once more, on
-    // a new snapshot (02-architecture §7 «A read that meets a table another process dropped»). Or
+    // a new snapshot (02-architecture §7 «A read that meets a table another connection dropped»). Or
     // ended for a deadlock: the same («Dropping a table and a read can deadlock»).
     const cut = lostConnectionOf(e) === "connection_lost";
     const dropped = !cut && slotTableGone(e);

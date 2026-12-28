@@ -805,7 +805,7 @@ describe("a key the provider refuses", () => {
 });
 
 // A table not there (42P01), as a read on one process meets a slot's table another removed (02
-// §7 «A read that meets a table another process dropped»): only a read-only operation is done again, and only for a slot's
+// §7 «A read that meets a table another connection dropped»): only a read-only operation is done again, and only for a slot's
 // physical table; a write is answered busy and not done again; any other table not there is a
 // defect, internal, its relation named. The store refuses every statement so.
 describe("a table not there", () => {
