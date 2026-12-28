@@ -188,10 +188,12 @@ function take(limits: ClientFetchLimits, source: string, now: string): void {
   }
 }
 
-/** Whether a connection instance of the tenant already has this name (code point equality). */
+/** Whether a connection instance or a member of the tenant already has this name (code point equality). */
 export async function connectionNameTaken(store: TenantStore, name: string): Promise<boolean> {
   const r = await store.read((tx) =>
-    tx.query("SELECT 1 FROM principals WHERE kind = 'connection' AND name = $1", [name]),
+    tx.query("SELECT 1 FROM principals WHERE kind IN ('connection', 'member') AND name = $1", [
+      name,
+    ]),
   );
   return r.rows.length > 0;
 }

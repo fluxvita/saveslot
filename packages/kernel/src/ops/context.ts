@@ -29,6 +29,7 @@ export const INTERNAL_OPERATIONS = [
   "advanceHighWater",
   "closeTenant",
   "revokeOnRefreshReplay",
+  "revokeOnAccountDeletion",
 ] as const;
 export type InternalOperation = (typeof INTERNAL_OPERATIONS)[number];
 
@@ -240,7 +241,8 @@ export function createOpsContext(input: Json): OpsContext {
   const tenant = o["tenant"];
   if (!str(tenant) || !isId("tenant", tenant)) fail("tenant is not a tenant ID");
   const actor = o["actor"];
-  const isCaller = str(actor) && (isId("user", actor) || isId("connection", actor));
+  const isCaller =
+    str(actor) && (isId("user", actor) || isId("connection", actor) || isId("member", actor));
   if (!isCaller && actor !== "system") fail("actor is not a principal");
   const trigger = o["trigger"];
   if (actor === "system") {

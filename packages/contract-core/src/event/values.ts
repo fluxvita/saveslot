@@ -18,11 +18,16 @@ export type TenantId = `tn_${string}`;
 export type UserId = `u_${string}`;
 /** Connection instance ID: `ci_` + 26 characters. */
 export type ConnectionId = `ci_${string}`;
+/** Member ID: `mb_` + 26 characters. A new one at every registration, never the person's user ID. */
+export type MemberId = `mb_${string}`;
 /** The kernel itself as a principal: a fixed value, not a reserved value (§6). */
 export type SystemPrincipal = "system";
 /** Any principal that can be an event's `actor`. */
-export type PrincipalId = UserId | ConnectionId | SystemPrincipal;
-/** A principal that a caller authenticates as (everything but `system`). */
+export type PrincipalId = UserId | ConnectionId | MemberId | SystemPrincipal;
+/**
+ * A principal whose operations any type started by a caller may record. A member is not one: it
+ * registers and revokes principals only (§5.3).
+ */
 export type CallerId = UserId | ConnectionId;
 /** Node ID (`node_id`, §2.2): `n_` + 26 characters. */
 export type NodeId = `n_${string}`;
@@ -174,6 +179,7 @@ export const ID_PATTERNS = {
   tenant: new RegExp(`^tn_${CROCKFORD}{26}$`),
   user: new RegExp(`^u_${CROCKFORD}{26}$`),
   connection: new RegExp(`^ci_${CROCKFORD}{26}$`),
+  member: new RegExp(`^mb_${CROCKFORD}{26}$`),
   node: new RegExp(`^n_${CROCKFORD}{26}$`),
   slot: new RegExp(`^sl_${CROCKFORD}{16}$`),
   source: new RegExp(`^s_${CROCKFORD}{16}$`),
@@ -204,7 +210,8 @@ export function isId(kind: IdKind, s: string): boolean {
 export function principalKind(id: string): PrincipalKind | undefined {
   if (id === "system") return "system";
   if (isId("user", id)) return "user";
-  return isId("connection", id) ? "connection" : undefined;
+  if (isId("connection", id)) return "connection";
+  return isId("member", id) ? "member" : undefined;
 }
 
 /**

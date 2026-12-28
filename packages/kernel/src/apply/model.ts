@@ -79,7 +79,7 @@ export const internalDetailOf = (e: ApplyError) =>
 /** A row of `principals`, as apply writes it. JSON columns hold JCS text. */
 export interface PrincipalRow {
   readonly id: string;
-  readonly kind: "user" | "connection" | "system";
+  readonly kind: "user" | "connection" | "member" | "system";
   readonly name: string | null;
   readonly scopes: string | null;
   readonly slots: string | null;
@@ -87,6 +87,8 @@ export interface PrincipalRow {
   readonly client: string | null;
   readonly state: "active" | "revoked" | "disabled";
   readonly registered_seq: Seq;
+  /** A connection's issuer: the user principal or the member that registered it. */
+  readonly issuer: string | null;
 }
 
 /** A row of `pending_items`. */
@@ -188,9 +190,15 @@ export interface PhysicalTable {
 export type Change =
   | { readonly kind: "principal_insert"; readonly row: PrincipalRow }
   | { readonly kind: "principal_rename"; readonly id: string; readonly name: string | null }
-  | { readonly kind: "principal_revoke"; readonly id: string }
+  /** `accountDeleted`: at `v` = 3, a member or a connection a member issued only. */
+  | {
+      readonly kind: "principal_revoke";
+      readonly id: string;
+      readonly actor: string;
+      readonly accountDeleted: boolean;
+    }
   /**
-   * `principal.scope_changed`: the connection's scopes and slot range, as the event's `principal`
+   * `principal.scope_changed`: the principal's scopes and slot range, as the event's `principal`
    * block gives them (canonical JSON; `slots` null: all slots).
    */
   | {

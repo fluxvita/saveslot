@@ -27,6 +27,7 @@ import {
   type CompiledSchema,
   canonicalize,
   type EventType,
+  isId,
   type JsonValue,
   parseEvent,
   type Seq,
@@ -251,7 +252,7 @@ export function planEvent(ev: ApplyEvent, inputs: PlanInputs = {}): Change[] {
   const op = (ev.header["op"] as Seq | undefined) ?? ev.seq;
   const slot = ev.header["slot"] as string | undefined;
   const changes =
-    planPrincipals(type, ev.seq, block, present) ??
+    planPrincipals(type, ev, block, present) ??
     planSchema(type, ev.seq, slot, block, inputs, op, present) ??
     planItem(type, ev.seq, op, slot, present, paths, inputs) ??
     planBase(type, ev.seq, op, present, inputs, removedOf(ev)) ??
@@ -359,11 +360,13 @@ export function blockDeps(seq: Seq, present: Obj): BlockDepRow[] {
 
 function planPrincipals(
   type: EventType,
-  seq: Seq,
+  ev: ApplyEvent,
   block: (path: string) => Obj,
   present: Obj,
 ): Change[] | undefined {
-  const base = { name: null, scopes: null, slots: null, via: null, client: null };
+  const seq = ev.seq;
+  const actor = ev.header["actor"] as string;
+  const base = { name: null, scopes: null, slots: null, via: null, client: null, issuer: null };
   const nameOf = () => (present["name"] === undefined ? null : (block("name")["name"] as string));
   switch (type) {
     // §5.2: the two principals of a new tenant, and the current tenant ID.
@@ -405,14 +408,15 @@ function planPrincipals(
       const p = block("principal");
       const row: PrincipalRow = {
         id: p["principal"] as string,
-        kind: "connection",
+        kind: p["kind"] as "connection" | "member",
         name: nameOf(),
         scopes: canonicalize(p["scopes"] as JsonValue),
         slots: p["slots"] === undefined ? null : canonicalize(p["slots"] as JsonValue),
-        via: p["via"] as string,
+        via: (p["via"] as string | undefined) ?? null,
         client: (p["client"] as string | undefined) ?? null,
         state: "active",
         registered_seq: seq,
+        issuer: p["kind"] === "connection" ? actor : null,
       };
       return [{ kind: "principal_insert", row }];
     }
@@ -421,7 +425,14 @@ function planPrincipals(
         { kind: "principal_rename", id: block("principal")["principal"] as string, name: nameOf() },
       ];
     case "principal.revoked":
-      return [{ kind: "principal_revoke", id: block("principal")["principal"] as string }];
+      return [
+        {
+          kind: "principal_revoke",
+          id: block("principal")["principal"] as string,
+          actor,
+          accountDeleted: ev.header["trigger"] === "account_deleted",
+        },
+      ];
     case "principal.scope_changed": {
       const p = block("principal");
       return [
@@ -1824,6 +1835,56 @@ const headOf = async (tx: ReadTx, op: number) => (await headEventOf(tx, op)).hea
 
 // --- writing -----------------------------------------------------------------------------------
 
+/**
+ * The member that is an event's `actor` (09 §5.3): registered before it, and neither revoked nor
+ * disabled. `apply` stops otherwise, where a user or a connection never registered is taken as is.
+ */
+async function actingMember(
+  tx: Tx,
+  seq: Seq,
+  id: string,
+): Promise<{ readonly scopes: string | null }> {
+  const r = await tx.query<{ state: string; scopes: string | null }>(
+    "SELECT state, scopes FROM principals WHERE id = $1 AND kind = 'member'",
+    [id],
+  );
+  const m = r.rows[0];
+  if (m === undefined)
+    throw new ApplyError("inconsistent", seq, `the actor ${id} is a member never registered`);
+  if (m.state !== "active")
+    throw new ApplyError("inconsistent", seq, `the actor ${id} is a ${m.state} member`);
+  return m;
+}
+
+/**
+ * Stops unless every slot of the range `slots` (JSON; null: all) is in the log and not removed. A
+ * wholly deleted slot stays named in a range (its ID is never used again): one deleted already
+ * (`deleted_slot_ids`), or one a replay leaves unapplied (`deletedSlots`, its slot never made), is
+ * as good as a slot here (09 «Deleting a whole slot»).
+ */
+async function slotsInLog(
+  tx: Tx,
+  seq: Seq,
+  slots: string | null,
+  opts: ApplyOptions,
+): Promise<void> {
+  const ids = slots === null ? [] : (JSON.parse(slots) as string[]);
+  const others = ids.filter((id) => opts.deletedSlots?.has(id) !== true);
+  if (others.length === 0) return;
+  // A `slot.removed` takes its row out of `slots` when applied, so a count short of the list means
+  // one is missing or gone. This check relies on that; if removed slots ever stay as rows, filter
+  // them out here.
+  const list = others.map((_, i) => `$${i + 1}`).join(", ");
+  const found = await tx.query<{ n: unknown }>(
+    `SELECT count(*) AS n FROM (SELECT id FROM slots WHERE id IN (${list})
+       UNION SELECT slot_id FROM deleted_slot_ids WHERE slot_id IN (${list})) x`,
+    others,
+  );
+  if (Number(found.rows[0]?.n) !== others.length) {
+    throw new ApplyError("inconsistent", seq, "the range names a slot not in the log");
+  }
+}
+
 async function one(
   tx: Tx,
   seq: Seq,
@@ -1907,12 +1968,32 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "principal_insert": {
       const r = c.row;
+      const byMember = r.issuer !== null && isId("member", r.issuer);
+      if (byMember) {
+        const m = await actingMember(tx, seq, r.issuer as string);
+        if (!(JSON.parse(m.scopes ?? "[]") as string[]).includes("saveslot.connect"))
+          throw new ApplyError("inconsistent", seq, `member ${r.issuer} may not issue connections`);
+      }
+      // 09 §5.3: not asked of a connection the user issues, whose events earlier versions took.
+      if (byMember || r.kind === "member") await slotsInLog(tx, seq, r.slots, opts);
       await one(
         tx,
         seq,
-        `INSERT INTO principals (id, kind, name, scopes, slots, via, client, state, registered_seq)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`,
-        [r.id, r.kind, r.name, r.scopes, r.slots, r.via, r.client, r.state, r.registered_seq],
+        `INSERT INTO principals
+           (id, kind, name, scopes, slots, via, client, state, registered_seq, issuer)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (id) DO NOTHING`,
+        [
+          r.id,
+          r.kind,
+          r.name,
+          r.scopes,
+          r.slots,
+          r.via,
+          r.client,
+          r.state,
+          r.registered_seq,
+          r.issuer,
+        ],
         `principal ${r.id} is already registered`,
       );
       return;
@@ -1921,64 +2002,77 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await one(
         tx,
         seq,
-        "UPDATE principals SET name = $1 WHERE id = $2 AND kind = 'connection'",
+        "UPDATE principals SET name = $1 WHERE id = $2 AND kind IN ('connection', 'member')",
         [c.name, c.id],
-        `no connection ${c.id} to update`,
+        `no connection or member ${c.id} to update`,
       );
       return;
-    case "principal_revoke":
+    case "principal_revoke": {
+      const byMember = isId("member", c.actor);
+      if (byMember) await actingMember(tx, seq, c.actor);
+      const ofMember = isId("member", c.id);
+      if (byMember || c.accountDeleted || ofMember) {
+        const r = await tx.query<{ issuer: string | null; state: string }>(
+          "SELECT issuer, state FROM principals WHERE id = $1",
+          [c.id],
+        );
+        const issuer = r.rows[0]?.issuer ?? null;
+        // 09 §5.3: a member revokes itself or a connection it issued; an account deleted takes a
+        // member or a connection a member issued.
+        const own = byMember
+          ? c.id === c.actor || issuer === c.actor
+          : ofMember || (issuer !== null && isId("member", issuer));
+        if (!own)
+          throw new ApplyError(
+            "inconsistent",
+            seq,
+            byMember
+              ? `member ${c.actor} did not issue ${c.id}`
+              : `${c.id} is neither a member nor issued by one`,
+          );
+        // Nor does the kernel revoke again. Not asked of any other revocation of a connection: a
+        // log earlier versions took stays taken.
+        const state = r.rows[0]?.state;
+        if (state !== undefined && state !== "active")
+          throw new ApplyError("inconsistent", seq, `${c.id} is ${state} already`);
+      }
       await one(
         tx,
         seq,
-        "UPDATE principals SET state = 'revoked' WHERE id = $1 AND kind = 'connection'",
+        "UPDATE principals SET state = 'revoked' WHERE id = $1 AND kind IN ('connection', 'member')",
         [c.id],
-        `no connection ${c.id} to update`,
+        `no connection or member ${c.id} to update`,
       );
       return;
+    }
     case "principal_scope_change": {
-      // 09 §5.3 `principal.scope_changed`: an active connection registered before it; at `v` = 2,
-      // or 3 with `saveslot.artifact` («Versions»), its scopes stay as they are; every slot of the range is in the log and not removed (a
-      // removed slot is no longer in `slots`). The kernel writes none other: stop on it.
+      // 09 §5.3 `principal.scope_changed`: an active connection or member registered before it; a
+      // connection's scopes stay as they are, a member's may change; every slot of the range is in
+      // the log and not removed (a removed slot is no longer in `slots`). The kernel writes none
+      // other: stop on it.
       const r = await tx.query<{ kind: string; state: string; scopes: string | null }>(
         "SELECT kind, state, scopes FROM principals WHERE id = $1",
         [c.id],
       );
       const p = r.rows[0];
-      if (p?.kind !== "connection") {
-        throw new ApplyError("inconsistent", seq, `no connection ${c.id} to change`);
+      if (p?.kind !== "connection" && p?.kind !== "member") {
+        throw new ApplyError("inconsistent", seq, `no connection or member ${c.id} to change`);
       }
       if (p.state !== "active") {
-        throw new ApplyError("inconsistent", seq, `connection ${c.id} is ${p.state}`);
+        throw new ApplyError("inconsistent", seq, `${p.kind} ${c.id} is ${p.state}`);
       }
-      if (p.scopes !== c.scopes) {
+      if (p.kind === "connection" && p.scopes !== c.scopes) {
         throw new ApplyError("inconsistent", seq, `the scopes of connection ${c.id} change`);
       }
-      const ids = c.slots === null ? [] : (JSON.parse(c.slots) as string[]);
-      // A wholly deleted slot stays named in a range (its ID is never used again): one deleted
-      // already (`deleted_slot_ids`), or one a replay leaves unapplied (`deletedSlots`, its slot
-      // never made), is as good as a slot here (09 «Deleting a whole slot»).
-      const others = ids.filter((id) => opts.deletedSlots?.has(id) !== true);
-      if (others.length > 0) {
-        // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
-        // from `slots` when applied, so a count short of the list means one is missing or gone.
-        // This check relies on that; if removed slots ever stay as rows, filter them out here.
-        const list = others.map((_, i) => `$${i + 1}`).join(", ");
-        const found = await tx.query<{ n: unknown }>(
-          `SELECT count(*) AS n FROM (SELECT id FROM slots WHERE id IN (${list})
-             UNION SELECT slot_id FROM deleted_slot_ids WHERE slot_id IN (${list})) x`,
-          others,
-        );
-        if (Number(found.rows[0]?.n) !== others.length) {
-          throw new ApplyError("inconsistent", seq, "the range names a slot not in the log");
-        }
-      }
+      await slotsInLog(tx, seq, c.slots, opts);
       await one(
         tx,
         seq,
         // The seq of its latest range change, for activity (02 §8 `principals`, from format 8).
-        "UPDATE principals SET slots = $1, scope_seq = $3 WHERE id = $2 AND kind = 'connection'",
-        [c.slots, c.id, seq],
-        `no connection ${c.id} to update`,
+        `UPDATE principals SET slots = $1, scope_seq = $3, scopes = $4
+          WHERE id = $2 AND kind IN ('connection', 'member')`,
+        [c.slots, c.id, seq, c.scopes],
+        `no connection or member ${c.id} to update`,
       );
       return;
     }

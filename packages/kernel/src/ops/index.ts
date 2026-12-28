@@ -26,6 +26,7 @@ export * from "./import-finish.ts";
 export * from "./linked-registered.ts";
 export * from "./log.ts";
 export * from "./maintenance.ts";
+export * from "./members.ts";
 export {
   type MigrationStepResult,
   type MigrationStepTesting,

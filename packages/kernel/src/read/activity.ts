@@ -15,6 +15,7 @@ import {
   type CompiledSchema,
   hasPhysicalTable,
   isId,
+  principalKind,
   type Seq,
   wholeSlotTarget,
 } from "@fluxvita/saveslot-contract-core";
@@ -45,7 +46,7 @@ export interface ActivityEntry {
   readonly slot?: string;
   readonly actor: {
     readonly id: string;
-    readonly kind: "user" | "connection" | "system";
+    readonly kind: "user" | "connection" | "member" | "system";
     readonly name?: string;
   };
   readonly kind: ActivityKind;
@@ -515,6 +516,7 @@ async function entryOf(
   const { kind: actorKind, named } = byPrincipalKind(h.actor, {
     user: { kind: "user", named: false },
     connection: { kind: "connection", named: true },
+    member: { kind: "member", named: true },
     system: { kind: "system", named: false },
   } as const);
   if (named && !names.has(h.actor)) {
@@ -702,8 +704,7 @@ export async function activityInTx(
   if (has(params, "exclude_actor")) {
     const v = get(params, "exclude_actor");
     if (v === "self") exclude = c.actor;
-    else if (typeof v === "string" && (isId("user", v) || isId("connection", v) || v === "system"))
-      exclude = v;
+    else if (typeof v === "string" && principalKind(v) !== undefined) exclude = v;
     else throw invalid("malformed", "exclude_actor");
   }
   // The slots scanned: the caller's, or the one it names.

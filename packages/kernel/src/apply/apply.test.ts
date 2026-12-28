@@ -55,7 +55,7 @@ const reason = (ev: ApplyEvent) => {
   return "applied";
 };
 
-const base = { name: null, scopes: null, slots: null, via: null, client: null };
+const base = { name: null, scopes: null, slots: null, via: null, client: null, issuer: null };
 
 describe("planEvent", () => {
   it("genesis: the current tenant ID, the user and system principals", () => {
@@ -98,6 +98,7 @@ describe("planEvent", () => {
           client: "Claude Desktop",
           state: "active",
           registered_seq: 2,
+          issuer: USER,
         },
       },
     ]);
@@ -118,7 +119,7 @@ describe("planEvent", () => {
       planEvent(event("principal.renamed", { ctx, principal: p, name: { name: "x" } })),
     ).toEqual([{ kind: "principal_rename", id: CONN, name: "x" }]);
     expect(planEvent(event("principal.revoked", { ctx, principal: p }))).toEqual([
-      { kind: "principal_revoke", id: CONN },
+      { kind: "principal_revoke", id: CONN, actor: USER, accountDeleted: false },
     ]);
   });
 
@@ -171,9 +172,9 @@ describe("apply stops, never skips", () => {
   it("on a format version above the type's: unknown_version, not invalid (09 §1.6)", () => {
     const ev = event("principal.revoked", { ctx, principal: { principal: CONN } });
     expect(reason(ev)).toBe("applied");
-    // `principal.revoked` is known at 1 and 2 (2 only by `system` on a restore); 3 is above it.
-    expect(reason({ ...ev, header: { ...ev.header, v: 3 } })).toBe(
-      "unknown_version @2: apply stopped at seq 2: unknown format version 3",
+    // `principal.revoked` is known at 1 to 3 (2 and 3 only by `system`); 4 is above it.
+    expect(reason({ ...ev, header: { ...ev.header, v: 4 } })).toBe(
+      "unknown_version @2: apply stopped at seq 2: unknown format version 4",
     );
     // Not an integer, or below the first version: a malformed header.
     for (const v of [0, "2"]) {

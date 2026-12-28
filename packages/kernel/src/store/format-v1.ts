@@ -213,15 +213,16 @@ ${LOG_EVENTS_HEAD_INDEXES.join("\n")}`,
     reconciled: true,
     ddl: `CREATE TABLE principals (
   id ${T} PRIMARY KEY,
-  kind ${T} NOT NULL CHECK (kind IN ('user', 'connection', 'system')),
-  name ${T},                        -- user-given name of a connection
+  kind ${T} NOT NULL CHECK (kind IN ('user', 'connection', 'member', 'system')),
+  name ${T},                        -- user-given name of a connection; a member's label
   scopes ${T},                      -- JCS array of scopes
   slots ${T},                       -- JCS array of slot IDs; NULL = all slots
   via ${T},
   client ${T},
   state ${T} NOT NULL CHECK (state IN ('active', 'revoked', 'disabled')),
   registered_seq BIGINT NOT NULL,
-  scope_seq BIGINT                  -- seq of its latest principal.scope_changed (activity)
+  scope_seq BIGINT,                 -- seq of its latest principal.scope_changed (activity)
+  issuer ${T}                       -- a connection's: the user or member that registered it
 );`,
   },
   {

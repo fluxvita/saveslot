@@ -16,7 +16,7 @@
 import {
   type ConnectionId,
   isId,
-  type JsonValue,
+  type MemberId,
   type PrincipalId,
   type PrincipalVia,
   SCOPES,
@@ -24,8 +24,7 @@ import {
   type Seq,
   type SlotId,
 } from "@fluxvita/saveslot-contract-core";
-import { applyEvents, eventsOf } from "../apply/index.ts";
-import { appendOperation, type NewEvent, noteEffect, restoresOf } from "../log/index.ts";
+import { type NewEvent, noteEffect } from "../log/index.ts";
 import {
   digest,
   limitOf,
@@ -35,7 +34,6 @@ import {
   rangeOf,
   restoreCount,
 } from "../read/index.ts";
-import { RULESET_VERSION } from "../rules/version.ts";
 import type { AnchorStore, PrincipalEntry, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
@@ -44,6 +42,19 @@ import { OpsError } from "./errors.ts";
 import { type AfterCommit, advanceTo } from "./high-water.ts";
 import { newConnectionId } from "./ids.ts";
 import { begin, sameTenant } from "./management.ts";
+import {
+  appended,
+  commit,
+  ctxBlock,
+  duplicateName,
+  nameTaken,
+  notRemoved,
+  PRINCIPALS,
+  principal,
+  type Row,
+  sameRange,
+  slotsOf,
+} from "./principal-rows.ts";
 
 export interface IssueConnectionParams {
   readonly name: string;
@@ -72,6 +83,11 @@ export interface ConnectionRecord {
   readonly slots?: readonly SlotId[];
   readonly via: PrincipalVia;
   readonly client?: string;
+  /**
+   * The member that issued it, by its label now; absent for one the tenant's own user issued, and in
+   * what a member or a connection gets back (`toldTo`).
+   */
+  readonly member?: { readonly id: MemberId; readonly label: string };
   readonly state: "active" | "revoked" | "disabled";
   /** The `principal.registered` event. */
   readonly registered_seq: Seq;
@@ -93,20 +109,6 @@ export interface ConnectionRecord {
  */
 const DEFAULT_SCOPES: readonly Scope[] = ["saveslot.read", "saveslot.write", "saveslot.schema"];
 
-interface Row {
-  id: string;
-  kind: string;
-  name: string | null;
-  scopes: string | null;
-  slots: string | null;
-  via: string | null;
-  client: string | null;
-  state: "active" | "revoked" | "disabled";
-  registered_seq: unknown;
-  created_at: string;
-  revoked_at: string | null;
-}
-
 function record(r: Row): ConnectionRecord {
   // The column is shared with the user and system rows, which have no name; a connection's is
   // its registration's `name` block, which privacy deletion does not take (09 §5.3).
@@ -118,6 +120,9 @@ function record(r: Row): ConnectionRecord {
     ...(r.slots === null ? {} : { slots: JSON.parse(r.slots) as SlotId[] }),
     via: r.via as PrincipalVia,
     ...(r.client === null ? {} : { client: r.client }),
+    ...(r.issuer !== null && isId("member", r.issuer)
+      ? { member: { id: r.issuer as MemberId, label: r.issuer_name ?? r.issuer } }
+      : {}),
     state: r.state,
     registered_seq: Number(r.registered_seq),
     created_at: r.created_at,
@@ -125,57 +130,12 @@ function record(r: Row): ConnectionRecord {
   };
 }
 
-/** The principals' columns, with the times of their registration and revocation. */
-const PRINCIPALS = `SELECT p.*, r.at AS created_at,
-  (SELECT e.at FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
-   WHERE e.type = 'principal.revoked' AND c.body IS NOT NULL
-     AND (c.body::jsonb ->> 'principal') = p.id
-   ORDER BY e.seq DESC LIMIT 1) AS revoked_at
-  FROM principals p JOIN log_events r ON r.seq = p.registered_seq`;
-
-async function principal(tx: ReadTx, id: string): Promise<Row | undefined> {
-  const r = await tx.query<Row>(`${PRINCIPALS} WHERE p.id = $1`, [id]);
-  return r.rows[0];
+/** `r` as `actor` is told it: who issued it is for the user only (04-contract-types §8.1). */
+function toldTo(actor: PrincipalId, r: ConnectionRecord): ConnectionRecord {
+  if (isId("user", actor)) return r;
+  const { member: _, ...rest } = r;
+  return rest;
 }
-
-/** Whether another connection already holds `name` (revoked and disabled ones included). */
-async function nameTaken(tx: ReadTx, name: string, except?: string): Promise<boolean> {
-  // Code point comparison: the column's collation is "C" (UTF-8 bytes order and equality).
-  const r = await tx.query(
-    "SELECT 1 FROM principals WHERE kind = 'connection' AND name = $1 AND id <> $2",
-    [name, except ?? ""],
-  );
-  return r.rows.length > 0;
-}
-
-function duplicateName(): OpsError {
-  return new OpsError("invalid_argument", "another connection has this name", {
-    reason: "duplicate_name",
-    param: "name",
-  });
-}
-
-/** Appends `event` as an operation of its own; its operation number. */
-async function commit(
-  tx: Tx,
-  ctx: OpsContext,
-  actor: PrincipalId,
-  event: NewEvent,
-): Promise<number> {
-  const op = await appendOperation(tx, { actor, now: ctx.now, events: [event] });
-  await applyEvents(tx, eventsOf(op));
-  return op.op;
-}
-
-/** `result`, noted as appending the operation `seq` (log/effect.ts). */
-async function appended<T>(store: object, tx: ReadTx, result: T, seq: number): Promise<T> {
-  return noteEffect(result, { effect: "appended", seq, restores: await restoresOf(store, tx) });
-}
-
-const ctxBlock = (ctx: OpsContext): JsonValue => ({
-  now: ctx.now,
-  ruleset_version: RULESET_VERSION,
-});
 
 function scopesOf(given: readonly Scope[] | undefined): Scope[] {
   const scopes = given ?? DEFAULT_SCOPES;
@@ -199,34 +159,60 @@ function scopesOf(given: readonly Scope[] | undefined): Scope[] {
   return SCOPES.filter((s) => scopes.includes(s));
 }
 
-async function slotsOf(
+/**
+ * Who issues a connection, and what it is registered with (04-contract §12): the tenant's user, any
+ * scopes and slots; or a member with `saveslot.connect`, scopes and slots within its own now, read in
+ * this transaction and not taken from the context. A member that gives no scopes gives
+ * `saveslot.read`, the only one it can give; no slots, its own range.
+ */
+async function issuing(
   tx: ReadTx,
   ctx: OpsContext,
-  given: readonly SlotId[] | undefined,
-): Promise<SlotId[] | undefined> {
-  if (given === undefined) return undefined;
-  if (given.length === 0) {
-    throw new OpsError("invalid_argument", "slots is empty", {
-      reason: "empty_slots",
-      param: "slots",
+  params: Pick<IssueConnectionParams, "scopes" | "slots">,
+): Promise<{ actor: PrincipalId; scopes: Scope[]; slots: SlotId[] | undefined }> {
+  if (!isId("member", ctx.actor)) {
+    const actor = await begin(tx, ctx);
+    return {
+      actor,
+      scopes: scopesOf(params.scopes),
+      slots: await slotsOf(tx, ctx, params.slots),
+    };
+  }
+  await sameTenant(tx, ctx);
+  const m = await principal(tx, ctx.actor);
+  if (m?.kind !== "member" || m.state !== "active") {
+    throw new OpsError("insufficient_scope", "the member is not a valid one of this tenant", {
+      required_scope: "user_session",
     });
   }
-  const unique = [...new Set(given)].sort();
-  for (const slot of unique) {
-    const visible =
-      ctx.visibility.kind === "all" || ctx.visibility.slots.some((s) => s.slot === slot);
-    // A slot frozen by a whole slot's deletion is no slot (09 §5.9 «Deleting a whole slot»).
-    const exists =
-      (await tx.query("SELECT 1 FROM slots WHERE id = $1 AND frozen_by IS NULL", [slot])).rows
-        .length > 0;
-    if (!visible || !exists) {
-      throw new OpsError("not_found", `no slot ${slot}`, { reason: "slot", param: "slots" });
-    }
+  const own = JSON.parse(m.scopes ?? "[]") as string[];
+  const scopes = scopesOf(params.scopes ?? ["saveslot.read"]);
+  const missing = ["saveslot.connect", ...scopes].find((s) => !own.includes(s));
+  if (missing !== undefined) {
+    throw new OpsError("insufficient_scope", `the member does not have ${missing}`, {
+      required_scope: missing,
+    });
   }
-  return unique;
+  const range = m.slots === null ? undefined : (JSON.parse(m.slots) as SlotId[]);
+  const within: OpsContext =
+    range === undefined
+      ? { ...ctx, visibility: { kind: "all" } }
+      : { ...ctx, visibility: { kind: "scoped", slots: range.map((slot) => ({ slot })) } };
+  const slots =
+    params.slots === undefined && range !== undefined ? await existing(tx, range) : params.slots;
+  return { actor: ctx.actor, scopes, slots: await slotsOf(tx, within, slots) };
 }
 
-/** `connections.issue`: registers a new connection instance. */
+/** The slots of `ids` there now: neither removed nor frozen by a whole slot's deletion. */
+async function existing(tx: ReadTx, ids: readonly SlotId[]): Promise<SlotId[]> {
+  const r = await tx.query<{ id: SlotId }>(
+    "SELECT id FROM slots WHERE id = ANY($1) AND frozen_by IS NULL ORDER BY id",
+    [[...ids]] as never,
+  );
+  return r.rows.map((x) => x.id);
+}
+
+/** `connections.issue`: registers a new connection instance, by the user or by a member. */
 export async function issueConnection(
   store: TenantStore,
   ctx: OpsContext,
@@ -236,9 +222,7 @@ export async function issueConnection(
     throw new OpsError("internal", "client is given exactly when via is oauth");
   }
   return store.write(async (tx) => {
-    const actor = await begin(tx, ctx);
-    const scopes = scopesOf(params.scopes);
-    const slots = await slotsOf(tx, ctx, params.slots);
+    const { actor, scopes, slots } = await issuing(tx, ctx, params);
     if (await nameTaken(tx, params.name)) throw duplicateName();
     const id = params.id ?? newConnectionId();
     if (!isId("connection", id) || (await principal(tx, id)) !== undefined) {
@@ -259,7 +243,7 @@ export async function issueConnection(
         name: { name: params.name },
       },
     });
-    return appended(store, tx, record((await principal(tx, id)) as Row), seq);
+    return appended(store, tx, toldTo(actor, record((await principal(tx, id)) as Row)), seq);
   });
 }
 
@@ -280,16 +264,14 @@ export async function checkIssue(
   });
 }
 
-async function connection(tx: ReadTx, id: string): Promise<Row> {
+/** `issuer` given: one it did not issue is not found, as one that does not exist, whatever its state. */
+async function connection(tx: ReadTx, id: string, issuer?: string): Promise<Row> {
   const row = await principal(tx, id);
-  if (row?.kind !== "connection") {
+  if (row?.kind !== "connection" || (issuer !== undefined && row.issuer !== issuer)) {
     throw new OpsError("not_found", `no connection ${id}`, { reason: "connection", param: "id" });
   }
   return row;
 }
-
-const sameRange = (a: readonly SlotId[] | "all", b: readonly SlotId[] | "all") =>
-  a === "all" || b === "all" ? a === b : a.length === b.length && a.every((x) => b.includes(x));
 
 const inactive = (row: Row): OpsError =>
   new OpsError("invalid_argument", `connection ${row.id} is ${row.state}`, {
@@ -445,19 +427,9 @@ export function stateEntry(
   };
 }
 
-/** The slots of `ids` that are not removed, ascending; one frozen by a whole slot's deletion is not. */
-async function notRemoved(tx: ReadTx, ids: readonly SlotId[]): Promise<SlotId[]> {
-  const out: SlotId[] = [];
-  for (const id of [...ids].sort()) {
-    const r = await tx.query("SELECT 1 FROM slots WHERE id = $1", [id]);
-    if (r.rows.length > 0) out.push(id);
-  }
-  return out;
-}
-
 /**
  * Who revokes (09 §5.3): an active user session (`connections.revoke`); the connection itself,
- * and no other (its OAuth client revoked its grant); or `system`, in the internal operation
+ * and no other (its OAuth client revoked its grant); a member, for those it issued; or `system`, in the internal operation
  * `revokeOnRefreshReplay` only.
  */
 async function revoker(tx: ReadTx, ctx: OpsContext, id: ConnectionId): Promise<PrincipalId> {
@@ -480,12 +452,47 @@ async function revoker(tx: ReadTx, ctx: OpsContext, id: ConnectionId): Promise<P
     }
     return ctx.actor;
   }
+  if (isId("member", ctx.actor)) {
+    await sameTenant(tx, ctx);
+    const m = await principal(tx, ctx.actor);
+    if (m?.kind !== "member" || m.state !== "active") {
+      throw new OpsError("insufficient_scope", "the member is not a valid one of this tenant", {
+        required_scope: "user_session",
+      });
+    }
+    return ctx.actor;
+  }
   return begin(tx, ctx);
+}
+
+/** Appends the revocation of an active connection, its state in the anchor store first. */
+export async function revokeActive(
+  tx: Tx,
+  anchor: AnchorStore,
+  ctx: OpsContext,
+  actor: PrincipalId,
+  row: Pick<Row, "id" | "scopes" | "slots">,
+  event: Pick<NewEvent, "trigger" | "v">,
+): Promise<Seq> {
+  await anchor.putPrincipal(
+    ctx.tenant as TenantId,
+    stateEntry(
+      row.id,
+      "revoked",
+      JSON.parse(row.scopes ?? "[]") as Scope[],
+      row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]),
+    ),
+  );
+  return commit(tx, ctx, actor, {
+    type: "principal.revoked",
+    ...event,
+    blocks: { ctx: ctxBlock(ctx), principal: { principal: row.id } },
+  });
 }
 
 /**
  * Revokes a connection: `connections.revoke` by a user session, or the connection revoking itself,
- * or `system` for a replayed refresh token. Revoking a connection that is already revoked or
+ * or the member that issued it, or `system` for a replayed refresh token. Revoking a connection that is already revoked or
  * disabled appends nothing, whoever asks, and returns it as it is: a revoked connection writes
  * nothing more.
  */
@@ -499,25 +506,23 @@ export async function revokeConnection(
   let committed: Seq | undefined;
   const out = await store.write(async (tx) => {
     const actor = await revoker(tx, ctx, params.id);
-    const row = await connection(tx, params.id);
+    // Who issued it is judged before its state is answered, in this transaction.
+    const row = await connection(tx, params.id, isId("member", actor) ? actor : undefined);
     // Revoked or disabled already: nothing appended.
-    if (row.state !== "active") return noteEffect(record(row), { effect: "none" });
-    await anchor.putPrincipal(
-      ctx.tenant as TenantId,
-      stateEntry(
-        params.id,
-        "revoked",
-        JSON.parse(row.scopes ?? "[]") as Scope[],
-        row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]),
-      ),
+    if (row.state !== "active") {
+      return noteEffect(toldTo(actor, record(row)), { effect: "none" });
+    }
+    const seq = await revokeActive(
+      tx,
+      anchor,
+      ctx,
+      actor,
+      row,
+      actor === "system" ? { trigger: "oauth_refresh_replay" } : {},
     );
-    const seq = await commit(tx, ctx, actor, {
-      type: "principal.revoked",
-      ...(actor === "system" ? { trigger: "oauth_refresh_replay" as const } : {}),
-      blocks: { ctx: ctxBlock(ctx), principal: { principal: params.id } },
-    });
     committed = seq;
-    return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
+    const now = record((await principal(tx, params.id)) as Row);
+    return appended(store, tx, toldTo(actor, now), seq);
   });
   await advanceTo(anchor, ctx.tenant as TenantId, committed, o);
   return out;

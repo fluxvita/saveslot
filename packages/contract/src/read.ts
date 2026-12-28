@@ -231,8 +231,8 @@ export interface CatalogList extends CommonResult, PageResult {
   /** Who the caller is (04-contract section 10 `catalog`); MCP's slot_list does not show it. */
   caller: {
     actor: PrincipalId;
-    kind: "user" | "connection";
-    /** A connection's name; not given for a user session. */
+    kind: "user" | "member" | "connection";
+    /** A connection's name, or a member's label; not given for a user session. */
     name?: UntrustedText;
     /** Every scope for a user session. */
     scopes: Scope[];
@@ -905,8 +905,8 @@ export interface ActivityEntry {
   slot?: SlotName;
   actor: {
     id: PrincipalId;
-    kind: "user" | "connection" | "system";
-    /** A connection's current name; not given for a user or system. */
+    kind: "user" | "connection" | "member" | "system";
+    /** A connection's current name, or a member's label; not given for a user or system. */
     name?: UntrustedText;
   };
   kind: ActivityKind;

@@ -2,7 +2,12 @@
 // operation takes only a principal the log registered; a log that already holds others is applied
 // as it is, and an import and `log.reconcile`, which go through all of it, say which they are.
 
-import { isId, type PrincipalId } from "@fluxvita/saveslot-contract-core";
+import {
+  isId,
+  type PrincipalId,
+  type PrincipalKind,
+  principalKind,
+} from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import { LogAppendError } from "./build.ts";
 
@@ -23,15 +28,16 @@ export interface UnregisteredActors {
 const SHOWN = 100;
 
 /** The kind an ID's form says (09 §1.5), for a principal with no registration to say it. */
-export const kindOfId = (id: string): "system" | "connection" | "user" =>
-  id === "system" ? "system" : isId("connection", id) ? "connection" : "user";
+export const kindOfId = (id: string): PrincipalKind => principalKind(id) ?? "user";
 
 /** The refusal of an operation whose `actor` was never registered. */
 export function unregistered(actor: PrincipalId): LogAppendError {
   return new LogAppendError(
-    isId("connection", actor)
-      ? `the actor ${actor} is not registered in this tenant: a registered user registers it first (issueConnection with this id)`
-      : `the actor ${actor} is not registered in this tenant: write as its registered user, or as a connection that user issued (issueConnection)`,
+    isId("member", actor)
+      ? `the actor ${actor} is not registered in this tenant: a registered user registers the member first (registerMember)`
+      : isId("connection", actor)
+        ? `the actor ${actor} is not registered in this tenant: a registered user registers it first (issueConnection with this id)`
+        : `the actor ${actor} is not registered in this tenant: write as its registered user, or as a connection that user issued (issueConnection)`,
   );
 }
 

@@ -360,7 +360,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { appendImportEvent: 1 },
     },
     "ops/import-finish.ts": { why: META, readers: { runImport: 1 } },
-    "ops/principals.ts": { why: META, readers: { PRINCIPALS: 1 } },
+    "ops/principal-rows.ts": { why: META, readers: { PRINCIPALS: 1 } },
     // The slot's current policy block, written again whole with a new auto_apply.
     "ops/policy.ts": { why: META, readers: { policyBlock: 1 } },
     // A tombstone's `target` block: which deletion it carried out.

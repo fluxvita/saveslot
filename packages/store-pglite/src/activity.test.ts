@@ -573,8 +573,10 @@ describe("activity: what the review asked for", () => {
         param: "exclude_actor",
       });
       const all = await feed({});
-      const unknown = await feed({ exclude_actor: `u_${"Z".repeat(26)}` });
-      expect(unknown.entries.map((e: Any) => e.seq)).toEqual(all.entries.map((e: Any) => e.seq));
+      for (const kind of ["u", "ci", "mb"]) {
+        const unknown = await feed({ exclude_actor: `${kind}_${"Z".repeat(26)}` });
+        expect(unknown.entries.map((e: Any) => e.seq)).toEqual(all.entries.map((e: Any) => e.seq));
+      }
       const atEnd = await feed({ after: "end" });
       expect(atEnd).toMatchObject({
         entries: [],
