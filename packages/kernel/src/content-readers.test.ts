@@ -258,7 +258,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { entriesLeftBehind: 7, convertingSwitches: 3 },
     },
     "delete/left-values.ts": {
-      why: "the copies of a value carried-out deletions left behind (valuesLeftBehind, 04-contract-types §8.4 `left_values`): a write a pending deletion lists still states its value, so it reads `log_content` itself, and leaves the copies such a deletion lists out by `pending_blocks`; the tombstones' `positions`, the value blocks of the writes on the rows they cleared, and the value blocks deletion and cancellation operations gave (compared, never returned); it returns positions and kinds only",
+      why: "the copies of a value carried-out deletions left behind (valuesLeftBehind, 04-contract-types §8.4 `left_values`): a write a pending deletion lists still states its value, so it reads `log_content` itself, and leaves the copies such a deletion lists out by `pending_blocks`; the tombstones' `positions`, the value blocks of the writes on the rows they cleared, and the value blocks deletion and cancellation operations and `values.resettled` events gave (compared, never returned); it returns positions and kinds only",
       readers: { valuesLeftBehind: 3 },
     },
     "ops/deletion-plan.ts": {
