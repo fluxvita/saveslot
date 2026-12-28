@@ -20,8 +20,9 @@
 // - drops `possibly_affected`, the table it replaces, whose shape it cannot take. 0.6 never inserts
 //   into it, so the old table is empty in every store and nothing moves.
 //
-// The step may drop what 0.6 has because this release is a stop-all upgrade («Steps only add», «The
-// exception: tables a step replaces»: no process of the previous version runs any more).
+// The step may drop what 0.6 has because this release is a stop-all upgrade (02-architecture.md
+// «Steps only add», «The exception: tables a step replaces»: no process of the previous version runs
+// any more).
 //
 // It adds the index of `external_keys` by the row that yielded a key: a write to a table with an
 // external key looks entries up by it, once an op, and read the whole table without it. Few rows
