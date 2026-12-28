@@ -21,6 +21,7 @@ import type {
   FieldValue,
 } from "@fluxvita/saveslot-contract-core";
 import { segmentsOf as segmentsFrom } from "../delta/index.ts";
+import { cellOf } from "../delta/sources.ts";
 import { compare, rationalOf } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
@@ -82,7 +83,7 @@ async function cellsAsOf(
     : "NULL AS vf, NULL AS vt";
   const cols = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
   const r = await tx.query<Cell>(
-    `SELECT row_id, field_id, ${interval}, rec_from, revoked, no_value, ${cellWithheld("v", await withholdingIn(tx), t)} AS withheld,
+    `SELECT row_id, field_id, ${interval}, rec_from, src_event, revoked, no_value, ${cellWithheld("v", await withholdingIn(tx), t)} AS withheld,
        ${cols.join(", ")} FROM ${versions} v
      WHERE rec_from <= $1 AND (rec_to IS NULL OR rec_to > $1)${ids !== undefined ? " AND row_id = ANY($2)" : ""}`,
     (ids !== undefined ? [s, [...ids]] : [s]) as never,
@@ -297,7 +298,7 @@ export async function selectRowsAsOf(
     const values: Record<string, FieldValue> = Object.create(null);
     const withheld: string[] = [];
     for (const f of t.fields) {
-      const c = cells.find((x) => x.field_id === f.id);
+      const c = cellOf(cells, f.id);
       if (c?.withheld === true) withheld.push(f.id);
       else values[f.id] = c === undefined ? null : cellValue(f, c);
     }

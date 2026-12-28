@@ -10,7 +10,14 @@
 import type { CompiledBaseTable, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import { sameValue } from "./same-value.ts";
-import { cellsAt, cellValue, type Decode, type StateCell, sourceItemsAt } from "./sources.ts";
+import {
+  cellOf,
+  cellsAt,
+  cellValue,
+  type Decode,
+  type StateCell,
+  sourceItemsAt,
+} from "./sources.ts";
 
 export type { Decode, StateCell };
 
@@ -46,7 +53,7 @@ export function segmentsOf(
     const values: Record<FieldId, FieldValue> = Object.create(null);
     const source: Record<FieldId, SourceKey> = Object.create(null);
     for (const f of t.fields) {
-      const c = here.find((x) => x.field_id === f.id);
+      const c = cellOf(here, f.id);
       values[f.id] = c === undefined ? null : cellValue(f, c, o.decode);
       source[f.id] = c === undefined ? "" : (o.sourceOf?.(f.id, c) ?? "");
     }
@@ -94,7 +101,7 @@ export function stateFromCells(
         : "live";
   const fields: Record<FieldId, { value: FieldValue; source: SourceKey }> = Object.create(null);
   for (const f of t.fields) {
-    const c = cells.find((x) => x.field_id === f.id);
+    const c = cellOf(cells, f.id);
     fields[f.id] = {
       value: c === undefined ? null : cellValue(f, c, o.decode),
       source: c === undefined ? "" : (o.sourceOf?.(f.id, c) ?? ""),
