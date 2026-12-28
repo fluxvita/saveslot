@@ -88,7 +88,7 @@ import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
-import { givesItemsAgain } from "../store/restating.ts";
+import { GIVING_AGAIN, givesItemsAgain } from "../store/restating.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { takingTurns } from "../store/turns.ts";
 import { type Interval as Stretch, startOf, within } from "../time/index.ts";
@@ -941,7 +941,7 @@ function lastGivenIn(
   const last = new Map<string, string>();
   for (const e of prior.events) {
     if (cancelled.has(e.header.seq)) continue;
-    if (e.header.type !== "deletion.confirmed" && e.header.type !== "deletion.cancelled") continue;
+    if (!GIVING_AGAIN.includes(e.header.type)) continue;
     for (const { k, restatement } of restatementBlocks(ctx, e.blocks))
       last.set(itemRef(restatement.item), `${e.header.seq} restated/${k}`);
   }

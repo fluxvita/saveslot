@@ -8,6 +8,7 @@
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "./ports.ts";
 import { READABLE_CONTENT } from "./readable-content.ts";
+import { givesItemsAgain } from "./restating.ts";
 
 type Obj = Readonly<Record<string, JsonValue>>;
 
@@ -42,7 +43,7 @@ async function restatedIn(
   const r = await tx.query<{ seq: unknown; v: unknown; body: string }>(
     `SELECT e.seq, e.header::jsonb ->> 'v' AS v, c.body FROM log_events e
      ${readable ? `JOIN ${READABLE_CONTENT}` : "JOIN log_content"} c ON c.seq = e.seq
-     WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')
+     WHERE e.slot = $1 AND ${givesItemsAgain("e")}
        AND c.path LIKE 'restated/%' AND c.body IS NOT NULL
        AND (c.body::jsonb ->> 'event')::bigint = ANY($2)
        ${before === undefined ? "" : "AND e.seq < $3"}

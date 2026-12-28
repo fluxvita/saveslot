@@ -3,9 +3,16 @@
 // item was last given by: one that missed a type would read an item as an earlier event gave it,
 // and a deletion would leave behind what the later one gave.
 
+/** Their types. */
+export const GIVING_AGAIN: readonly string[] = [
+  "deletion.confirmed",
+  "deletion.cancelled",
+  "values.resettled",
+];
+
 /** SQL: whether log event `e` (an alias) is of a type that gives a field's item again. */
 export const givesItemsAgain = (e: string): string =>
-  `${e}.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')`;
+  `${e}.type IN (${GIVING_AGAIN.map((x) => `'${x}'`).join(", ")})`;
 
 /**
  * SQL: the ID of the row or entity block `c` (an alias of `log_content`) names as one its event
