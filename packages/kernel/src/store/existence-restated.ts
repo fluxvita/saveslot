@@ -8,10 +8,10 @@ import type { ReadTx } from "./ports.ts";
 type Obj = Readonly<Record<string, JsonValue>>;
 
 /**
- * The latest restatement of each existence item of events `events` (`<event>/<k>`) of slot `slot`,
- * of the deletion confirmations not cancelled and the cancellations before `before` (all, when
- * absent). A restatement of existence gives no content block (`given_seq` stays null), so the source
- * table does not say where it is.
+ * The latest restatement that says what it is (not one as dropped) of each existence item of events
+ * `events` (`<event>/<k>`) of slot `slot`, of the deletion confirmations not cancelled and the
+ * cancellations before `before` (all, when absent). A restatement of existence gives no content
+ * block (`given_seq` stays null), so the source table does not say where it is.
  *
  * Read by the row's slot, as apply.ts reads a deletion's own restatements: the index
  * `log_events_slot (slot, seq)` does not hold the event type, so the read walks the slot's events
@@ -43,7 +43,8 @@ export async function lastExistenceRestated(
   );
   for (const x of r.rows) {
     const b = JSON.parse(x.body) as Obj;
-    if (!("existence" in b)) continue;
+    // As dropped, it says that the item counts no more, not whether it was a restore or a revoke.
+    if (!("existence" in b) || b["status"] === "dropped") continue;
     out.set(`${b["event"] as number}/${b["existence"] as number}`, b);
   }
   return out;
