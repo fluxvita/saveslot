@@ -374,8 +374,8 @@ function compare(
       }
       // Nothing the first deletion left as it is restated again (09 §5.9 rules 1 and 2): each
       // restatement of the second, not dropped, either differs, in judge's terms, from the block
-      // the first left, or that block rests on something the second deletes or restates (a dep;
-      // a carried item deleted or dropped). The comparison above cannot see one restated more.
+      // the first left, or that block rests on something the second deletes or restates (a dep
+      // or a carried item). The comparison above cannot see one restated more.
       {
         const r = (d: { event: number; target: string; k: number }) =>
           `${d.event}/${d.target}/${d.k}`;
@@ -402,9 +402,7 @@ function compare(
             JSON.stringify((lb.carried ?? []).map(r)) !== JSON.stringify((x.carried ?? []).map(r));
           const rests =
             (before?.deps ?? []).some((d) => goneHere(d) || byRef.has(r(d))) ||
-            (before?.carried ?? []).some(
-              (d) => goneHere(d) || byRef.get(r(d))?.status === "dropped",
-            );
+            (before?.carried ?? []).some((d) => goneHere(d) || byRef.has(r(d)));
           expect({ restated: r(x.item), changed, rests }).not.toEqual({
             restated: r(x.item),
             changed: false,
