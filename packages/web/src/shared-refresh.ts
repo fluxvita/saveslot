@@ -21,7 +21,7 @@ export interface SharedState {
   readonly kind: "none" | "shown" | "unavailable" | "gone";
   /** With `shown` only. */
   readonly evaluation?: SharedEvaluation;
-  /** The parameters chosen; none, the Artifact's defaults. */
+  /** The parameters chosen last, also before their answer is there; none, the Artifact's defaults. */
   readonly params?: SharedParams;
   readonly checking: boolean;
   /** The last check failed: what is shown, when anything is, is from before it. */
@@ -48,6 +48,11 @@ export class SharedRefresh {
   #state: SharedState = { kind: "none", checking: false };
   #timer: ReturnType<typeof setTimeout> | undefined;
   #request: AbortController | undefined;
+  #running: Promise<void> | undefined;
+  /** One more with each `dispose`: a run begun before it does nothing more. */
+  #epoch = 0;
+  /** The parameters what is shown was evaluated with. */
+  #madeWith: SharedParams | undefined;
   #checkedAt = 0;
   /** Not before this moment: the service asked to wait. */
   #notBefore = 0;
@@ -79,19 +84,29 @@ export class SharedRefresh {
     return this.check();
   }
 
-  /** Evaluates now: the person's own refresh. */
+  /**
+   * Evaluates now, with the parameters chosen last: the person's own refresh. One at a time, since
+   * the share takes only one and giving a request up does not end it at the service: while one is on
+   * its way, that one.
+   */
   check(): Promise<void> {
-    return this.#evaluate(this.#state.params);
+    if (this.#disposed || this.#state.kind === "gone") return Promise.resolve();
+    this.#running ??= this.#run(this.#epoch);
+    return this.#running;
   }
 
-  /** Evaluates with other parameters; what is shown stays until the answer is there. */
+  /**
+   * Evaluates with other parameters; what is shown stays until the answer is there. While one is on
+   * its way, as soon as that one is answered, with those chosen last.
+   */
   choose(params: SharedParams): Promise<void> {
-    return this.#evaluate(params);
+    if (!this.#disposed && this.#state.kind !== "gone") this.#set({ ...this.#state, params });
+    return this.check();
   }
 
   /** The page went to the background, or came back. */
   seen() {
-    if (this.#disposed || this.#request !== undefined) return;
+    if (this.#disposed || this.#running !== undefined) return;
     if (this.#d.hidden()) {
       clearTimeout(this.#timer);
       return;
@@ -103,8 +118,10 @@ export class SharedRefresh {
   dispose() {
     this.#disposed = true;
     clearTimeout(this.#timer);
+    this.#epoch += 1;
     this.#request?.abort();
     this.#request = undefined;
+    this.#running = undefined;
     this.#set({ kind: "none", checking: false });
   }
 
@@ -115,50 +132,64 @@ export class SharedRefresh {
     this.#timer = setTimeout(() => void this.check(), wait);
   }
 
-  async #evaluate(params: SharedParams | undefined, again = false): Promise<void> {
-    if (this.#disposed || this.#state.kind === "gone") return;
+  async #run(epoch: number): Promise<void> {
     clearTimeout(this.#timer);
-    // One at a time: the share takes only one, and only the last asked for is shown.
-    this.#request?.abort();
-    const request = new AbortController();
-    this.#request = request;
-    const before = this.#state;
-    // The `etag` is of what is shown: not sent for parameters it was not made with.
-    const etag = params === before.params ? before.evaluation?.etag : undefined;
-    const chosen = params !== undefined ? { params } : {};
-    this.#set({ ...before, checking: true });
-    let next: SharedState;
-    try {
-      const r = await this.#d.evaluate({
-        ...chosen,
-        ...(etag !== undefined ? { etag } : {}),
-        signal: request.signal,
-      });
-      if (this.#request !== request) return;
-      if ("not_modified" in r)
-        next = { ...without(before), unchangedAt: new Date(this.#now()), checking: false };
-      else if ("available" in r) next = { kind: "unavailable", ...chosen, checking: false };
-      else next = { kind: "shown", evaluation: r, ...chosen, checking: false };
-    } catch (e) {
-      if (this.#request !== request) return;
-      if (e instanceof WebError && e.status === 401) {
+    for (;;) {
+      const { params, evaluation } = this.#state;
+      this.#set({ ...this.#state, checking: true });
+      // The `etag` is of what is shown: not sent for parameters it was not made with.
+      const etag = params === this.#madeWith ? evaluation?.etag : undefined;
+      let answer: SharedEvaluateResult | undefined;
+      let failed: unknown;
+      this.#request = new AbortController();
+      try {
+        answer = await this.#d.evaluate({
+          ...(params !== undefined ? { params } : {}),
+          ...(etag !== undefined ? { etag } : {}),
+          signal: this.#request.signal,
+        });
+      } catch (e) {
+        failed = e;
+      }
+      if (epoch !== this.#epoch) return;
+      const now = without(this.#state);
+      const refused = failed instanceof WebError ? failed : undefined;
+      if (refused?.status === 401) {
         this.dispose();
-        this.#d.onUnauthorized(e.login, e.reason);
+        this.#d.onUnauthorized(refused.login, refused.reason);
         return;
       }
-      // The Artifact takes other parameters than it did: with its defaults, once.
-      if (e instanceof WebError && e.code === "invalid_argument" && params !== undefined && !again)
-        return this.#evaluate(undefined, true);
-      if (e instanceof WebError && e.code === "not_found") next = { kind: "gone", checking: false };
-      else {
-        if (e instanceof WebError && e.code === "rate_limited" && e.retryAfter !== undefined)
-          this.#notBefore = this.#now() + e.retryAfter * 1000;
-        next = { ...without(before), failed: e, checking: false };
+      if (refused?.code === "not_found") return this.#end({ kind: "gone", checking: false });
+      const { params: chosen, ...rest } = now;
+      const kept = chosen !== undefined ? { params: chosen } : {};
+      if (answer !== undefined && "available" in answer)
+        return this.#end({ kind: "unavailable", ...kept, checking: false });
+      if (refused?.code === "rate_limited") {
+        // What was chosen is kept, and sent once the wait is over.
+        if (refused.retryAfter !== undefined)
+          this.#notBefore = this.#now() + refused.retryAfter * 1000;
+        return this.#end({ ...now, failed, checking: false });
       }
+      // Others were chosen meanwhile: what this one gave is no longer what is asked for.
+      if (chosen !== params) continue;
+      // The Artifact takes other parameters than it did: with its defaults.
+      if (refused?.code === "invalid_argument" && params !== undefined) {
+        this.#set(rest);
+        continue;
+      }
+      if (answer === undefined) return this.#end({ ...now, failed, checking: false });
+      if ("not_modified" in answer)
+        return this.#end({ ...now, unchangedAt: new Date(this.#now()), checking: false });
+      this.#madeWith = params;
+      return this.#end({ kind: "shown", evaluation: answer, ...kept, checking: false });
     }
+  }
+
+  #end(s: SharedState) {
+    this.#running = undefined;
     this.#request = undefined;
     this.#checkedAt = this.#now();
-    this.#set(next);
+    this.#set(s);
     const limited = this.#notBefore - this.#checkedAt;
     this.#wait(limited > 0 ? limited : CHECK_EVERY_MS);
   }

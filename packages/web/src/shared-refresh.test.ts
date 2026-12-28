@@ -145,6 +145,65 @@ it("other parameters: no etag of the ones before; no longer taken, the defaults,
   expect(page.state()).toMatchObject({ kind: "shown", failed: expect.any(WebError) });
 });
 
+it("chosen while one is on its way: one at a time, then only the last", async () => {
+  let answer: (r: SharedEvaluateResult) => void = () => {};
+  const asked: unknown[] = [];
+  const slow = new SharedRefresh({
+    evaluate: ({ params }) => {
+      asked.push(params);
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    },
+    hidden: () => false,
+    onUnauthorized: () => signedOut++,
+  });
+  const [b, c] = [{ who: "b" }, { who: "c" }];
+  const done = slow.open();
+  slow.choose(b);
+  slow.choose(c);
+  expect(asked).toEqual([undefined]);
+  expect(slow.state()).toMatchObject({ params: c, checking: true });
+  answer(made("a"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked).toEqual([undefined, c]);
+  answer(made("c"));
+  await done;
+  expect(slow.state()).toEqual({
+    kind: "shown",
+    evaluation: made("c"),
+    params: c,
+    checking: false,
+  });
+  // Left while one is on its way: its answer is not used, and it can be opened again.
+  slow.choose(b);
+  slow.dispose();
+  answer(made("b"));
+  await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS);
+  expect(slow.state()).toEqual({ kind: "none", checking: false });
+  void slow.open();
+  expect(asked).toHaveLength(4);
+  slow.dispose();
+});
+
+it("limited: what was chosen last is kept, and sent once the wait is over", async () => {
+  const [b, c] = [{ who: "b" }, { who: "c" }];
+  answers = [made("a"), made("b"), refused(429, "rate_limited", 1), made("c")];
+  await page.check();
+  await page.choose(b);
+  await page.choose(c);
+  // Still the evaluation of the one before, said not to be updated.
+  expect(page.state()).toMatchObject({
+    evaluation: { etag: "b" },
+    params: c,
+    failed: expect.any(WebError),
+  });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(sent.slice(1)).toEqual([{ params: b }, { params: c }, { params: c }]);
+  expect(page.state()).toMatchObject({ evaluation: { etag: "c" }, params: c });
+  expect(page.state()).not.toHaveProperty("failed");
+});
+
 it("signed out: nothing of it is kept, and no more is asked", async () => {
   answers = [made("a"), refused(401, "unauthenticated")];
   await page.check();

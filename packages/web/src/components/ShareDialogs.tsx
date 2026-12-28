@@ -35,11 +35,12 @@ function subjectOf(step: ShareStep, now: ArtifactSharesResult): Subject | undefi
     step.kind === "confirm"
       ? now.invitations.find((x) => x.id === step.id)
       : now.shares.find((x) => x.share === step.id);
-  if (found?.acceptance === undefined) return undefined;
+  // With nobody to name it is not offered, as where it is confirmed.
+  if (found?.acceptance === undefined || found.account === undefined) return undefined;
   return {
     gives: now.gives,
     acceptance: found.acceptance,
-    account: found.account ?? "",
+    account: found.account,
     ...("code" in found && found.code !== undefined ? { code: found.code } : {}),
     ...("changes" in found && found.changes !== undefined ? { changes: found.changes } : {}),
   };

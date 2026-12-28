@@ -2,8 +2,8 @@
 // 05-browsing.md «Sharing one's own Artifact»).
 
 /**
- * The titles of the blocks that show `query`: what a person knows it by on the page. Those it is the
- * query of; with none that has a title, those whose text it is in or that are based on it.
+ * The titles of the blocks that use `query`, as its own, in their text or as what they are based on:
+ * what a person knows it by on the page. One without a title is not in it.
  */
 export function titlesOf(query: string, blocks: readonly unknown[]): string[] {
   const shown = blocks.filter(
@@ -14,14 +14,11 @@ export function titlesOf(query: string, blocks: readonly unknown[]): string[] {
       typeof (b as Record<string, unknown>)["title"] === "string" &&
       (b as Record<string, unknown>)["title"] !== "",
   );
-  const own = shown.filter((b) => b["query"] === query);
-  const named =
-    own.length > 0
-      ? own
-      : shown.filter(
-          ({ based_on, body }) =>
-            (Array.isArray(based_on) && based_on.includes(query)) ||
-            (typeof body === "string" && body.includes(`{{${query}.`)),
-        );
+  const named = shown.filter(
+    ({ query: own, based_on, body }) =>
+      own === query ||
+      (Array.isArray(based_on) && based_on.includes(query)) ||
+      (typeof body === "string" && body.includes(`{{${query}.`)),
+  );
   return [...new Set(named.map((b) => b["title"] as string))];
 }

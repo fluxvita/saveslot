@@ -19,7 +19,7 @@ it("no key of the service's is shown for a table, in either language", () => {
   expect(en.tableChanged("expense", ["later"])).toContain("later");
 });
 
-it("a query goes by the blocks that show it, then by those it is in the text of, never by a hidden one", () => {
+it("a query goes by every block with a title that uses it, never by a hidden one", () => {
   const blocks = [
     { id: "a", type: "chart", title: "By category", query: "q" },
     { id: "b", type: "insight", title: "Note", based_on: ["q", "r"], body: "{{s.total}}" },
@@ -28,5 +28,11 @@ it("a query goes by the blocks that show it, then by those it is in the text of,
     null,
   ];
   const of = (q: string) => titlesOf(q, blocks);
-  expect(["q", "r", "s", "t", "u"].map(of)).toEqual([["By category"], ["Note"], ["Note"], [], []]);
+  expect(["q", "r", "s", "t", "u"].map(of)).toEqual([
+    ["By category", "Note"],
+    ["Note"],
+    ["Note"],
+    [],
+    [],
+  ]);
 });
