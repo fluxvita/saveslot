@@ -7,7 +7,7 @@
 // the tenant log's (`principals`: state, scopes, slot range), read on every request: a principal
 // revoked in the log is refused though its token's hash is still here.
 
-import type { AnchorStore, TenantRef } from "@fluxvita/saveslot-kernel";
+import type { AnchorStore, TenantRef, TenantStore } from "@fluxvita/saveslot-kernel";
 import type { ArtifactRegister } from "./artifact-register.ts";
 
 export type TenantId = `tn_${string}`;
@@ -131,6 +131,14 @@ export interface TenantNaming {
   ): Promise<TenantNames>;
 }
 
+/** What the control plane does of its own with the index of Artifacts shared (./artifacts/share-index.ts). */
+export interface ArtifactShareRows {
+  /** The rows of an Artifact that was deleted: its shares went with it. */
+  dropArtifact(tenant: TenantId, artifact: string): Promise<void>;
+  /** The rows of `tenant` compared with its shares once more, those missed deleted. */
+  tidy(tenant: TenantId, store: Pick<TenantStore, "read">, role: string): Promise<void>;
+}
+
 export interface ControlPlane {
   /** The tenants' anchor store (§8): one per control plane, every tenant in it. */
   readonly anchors: AnchorStore;
@@ -139,6 +147,8 @@ export interface ControlPlane {
    * control plane keeps none (a test's).
    */
   readonly artifactRegister?: ArtifactRegister;
+  /** The index of the Artifacts shared with other accounts; absent: the local mode. */
+  readonly artifactShares?: ArtifactShareRows;
   /** The names a user fills in (04-contract section 17 `tenants.rename`); absent: the local mode. */
   readonly names?: TenantNaming;
   tenant(id: TenantId): Promise<TenantEntry | undefined>;

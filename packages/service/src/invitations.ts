@@ -119,7 +119,7 @@ export type InvitationLook =
   /** It is this person's own tenant's. */
   | { readonly is: "own" }
   /** This person has what it gives already, by the kind's rows in the control database. */
-  | { readonly is: "has_already" }
+  | { readonly is: "has_already"; readonly kind: InvitationKind }
   /** The tenant that sent it cannot be used for now. */
   | { readonly is: "unavailable" }
   /** Any other reason, in one wording. */
@@ -203,8 +203,15 @@ async function usable(tx: Tx, tenant: string, lock: string): Promise<boolean> {
   return state !== undefined && state !== "deleting" && state !== "purging";
 }
 
-/** Whether the person's account row, of either kind of login, is there and enabled; locked shared. */
-export async function accountActive(tx: Tx, user: UserId): Promise<boolean> {
+/**
+ * Whether the person's account row, of either kind of login, is there and enabled; locked shared
+ * until `tx` ends, but where it is only looked at (`lock` empty).
+ */
+export async function accountActive(
+  tx: ReadTx,
+  user: UserId,
+  lock: "FOR SHARE" | "" = "FOR SHARE",
+): Promise<boolean> {
   for (const [table, key] of [
     ["accounts", "id"],
     ["external_users", "user_id"],
@@ -214,7 +221,7 @@ export async function accountActive(tx: Tx, user: UserId): Promise<boolean> {
     ]);
     if (made.rows[0]?.made !== true) continue;
     const r = await tx.query<{ state: string }>(
-      `SELECT state FROM ${table} WHERE ${key} = $1 FOR SHARE`,
+      `SELECT state FROM ${table} WHERE ${key} = $1 ${lock}`,
       [user],
     );
     if (r.rows.length > 0) return r.rows[0]?.state === "active";
@@ -315,7 +322,8 @@ export class Invitations {
     if (!served) return { is: "unavailable" };
     if (of.owner === user) return { is: "own" };
     if (mine) return { is: "accepted", invitation: i, code: shortCode(i.id, user) };
-    if ((await kind.control.other(tx, i, user)) !== undefined) return { is: "has_already" };
+    if ((await kind.control.other(tx, i, user)) !== undefined)
+      return { is: "has_already", kind: i.kind };
     return { is: "open", invitation: i };
   }
 

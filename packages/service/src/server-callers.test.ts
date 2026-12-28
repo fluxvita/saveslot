@@ -85,6 +85,33 @@ describe("the server mode's callers", () => {
     expect(seen[0]?.checkCredential).toBe(checkCredential);
   });
 
+  it("an Artifact deleted: its rows of the index of shares go; failing that does not fail the deletion", async () => {
+    const dropped: string[][] = [];
+    let fails = false;
+    const callers = serverCallers({
+      control: {
+        artifactShares: {
+          dropArtifact: async (...of: string[]) => {
+            dropped.push(of);
+            if (fails) throw new Error("not to be reached");
+          },
+        },
+      } as unknown as ControlPlane,
+      appRole: ROLE,
+      pool: pool().p,
+      identity,
+      now: () => "2026-11-21T08:00:00.000Z",
+      authenticate: async () => ({ tenant: TENANT, principal, release: () => {} }),
+    });
+    const caller = await callers.resolve("Bearer t");
+    if (!("use" in caller)) throw new Error("refused");
+    for (fails of [false, true]) await caller.use(async (t) => t.artifacts?.deleted?.("ar_1"));
+    expect(dropped).toEqual([
+      [TENANT, "ar_1"],
+      [TENANT, "ar_1"],
+    ]);
+  });
+
   it.each(["missing", "invalid", "revoked", "expired"] as const)(
     "a credential refused as %s comes back as it is, with no tenant lent",
     async (reason) => {

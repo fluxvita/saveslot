@@ -5,11 +5,10 @@
 
 import { createHash } from "node:crypto";
 import type { ShareChanges } from "@fluxvita/saveslot-contract";
-import { visibleSlots } from "@fluxvita/saveslot-kernel";
+import { restorePoint, visibleSlots } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, withAppStorage } from "../app-storage.ts";
 import { ContractError } from "../contract-error.ts";
 import {
-  type ArtifactCall,
   liveSlot,
   narrowed,
   restoresOf,
@@ -17,6 +16,7 @@ import {
   seen,
   settingOf,
   specOf,
+  type TenantCall,
 } from "./reads.ts";
 import {
   parseShareContent,
@@ -54,7 +54,7 @@ const changed = () =>
   });
 
 /** What sharing the Artifact gives now; undefined when it cannot be told. */
-async function now(c: ArtifactCall, found: Seen): Promise<Shared | undefined> {
+async function now(c: TenantCall, found: Seen): Promise<Shared | undefined> {
   if (found.slot === undefined) return undefined;
   const { spec } = specOf(found.artifact.spec);
   const ctx = { ...c.ctx, visibility: narrowed(c.ctx, found.slot.slot) };
@@ -62,7 +62,7 @@ async function now(c: ArtifactCall, found: Seen): Promise<Shared | undefined> {
 }
 
 /** The same, refused when the Artifact cannot be shared now (§2). */
-async function shareable(c: ArtifactCall, found: Seen): Promise<Shared> {
+async function shareable(c: TenantCall, found: Seen): Promise<Shared> {
   const shared = await now(c, found);
   if (shared === undefined)
     throw refused("share_unavailable", "its slot is gone, or a query does not bind");
@@ -76,7 +76,7 @@ async function shareable(c: ArtifactCall, found: Seen): Promise<Shared> {
  * acceptance includes (§1). `room`: refused too when it has as many shares as it may have.
  */
 export async function shareableNow(
-  c: ArtifactCall,
+  c: TenantCall,
   id: unknown,
   o: { readonly room?: true } = {},
 ): Promise<Shared> {
@@ -84,10 +84,11 @@ export async function shareableNow(
   const found = await seen(c, s, id);
   const shared = await shareable(c, found);
   if (o.room === true) {
-    const restores = await restoresOf(c);
-    const all = await c.tenant.store.read((tx) =>
-      withAppStorage(tx, s.role, (a) => sharesOf(a, found.artifact.id)),
-    );
+    // The restores as the tenant's own log has them: this is asked with only its storage at hand too.
+    const { restores, all } = await c.tenant.store.read(async (tx) => ({
+      restores: (await restorePoint(tx)).restoreCount,
+      all: await withAppStorage(tx, s.role, (a) => sharesOf(a, found.artifact.id)),
+    }));
     if (all.filter((x) => inForce(x, restores)).length >= SHARES_MAX)
       throw refused("too_many_shares", `an Artifact has at most ${SHARES_MAX} shares`);
   }
@@ -96,7 +97,7 @@ export async function shareableNow(
 
 /** What a share ID is now (§1): in force, ended (void after a restore counts), or not there. */
 export async function shareNow(
-  c: ArtifactCall,
+  c: TenantCall,
   id: string,
 ): Promise<{ readonly state: "active" | "withdrawn"; readonly share: StoredShare } | undefined> {
   const s = settingOf(c.tenant);
@@ -130,7 +131,7 @@ function writtenAlready(
  * looked up first: one written already is answered as it is, whatever the Artifact has become.
  */
 async function confirmed(
-  c: ArtifactCall,
+  c: TenantCall,
   artifact: string,
   accepts: (s: Shared) => boolean,
   target: {
@@ -215,7 +216,7 @@ async function confirmed(
  * viewer has of the Artifact, by its ID. What it throws is answered `unavailable`: it logs why.
  */
 export const writeShare = (
-  c: ArtifactCall,
+  c: TenantCall,
   o: {
     readonly artifact: string;
     readonly share: string;
@@ -238,17 +239,26 @@ const acceptanceOf = (share: string, hash: string): string =>
 
 /** Resumes a paused share: confirmed again as it is now, when `acceptance` is of that. */
 export const resumeShare = (
-  c: ArtifactCall,
+  c: TenantCall,
   o: { readonly artifact: string; readonly share: string; readonly acceptance: string },
 ): Promise<StoredShare> =>
   confirmed(c, o.artifact, (s) => acceptanceOf(o.share, s.hash) === o.acceptance, {
     share: o.share,
   });
 
-/** Ends the share `id`: from the commit on it gives nothing. Again, or not there: nothing done. */
-export async function withdrawShare(c: ArtifactCall, id: string): Promise<void> {
+/**
+ * Ends the share `id`: from the commit on it gives nothing. One that has ended already is answered
+ * the same; one not there is `absent`, and nothing is done.
+ */
+export async function withdrawShare(c: TenantCall, id: string): Promise<"ended" | "absent"> {
   const s = settingOf(c.tenant);
-  await c.tenant.store.write((tx) => withAppStorage(tx, s.role, (a) => endShare(a, id, c.ctx.now)));
+  return c.tenant.store.write((tx) =>
+    withAppStorage(tx, s.role, async (a) => {
+      if ((await readShare(a, id)) === undefined) return "absent";
+      await endShare(a, id, c.ctx.now);
+      return "ended";
+    }),
+  );
 }
 
 /** A share of the owner's list (§5), without who it is given to. */
@@ -261,7 +271,7 @@ export interface OwnShare {
 }
 
 /** The Artifact's shares in force, in the order they were confirmed, each with how it stands. */
-export async function ownShares(c: ArtifactCall, id: unknown): Promise<OwnShare[]> {
+export async function ownShares(c: TenantCall, id: unknown): Promise<OwnShare[]> {
   const s = settingOf(c.tenant);
   const found = await seen(c, s, id);
   const restores = await restoresOf(c);

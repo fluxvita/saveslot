@@ -1385,7 +1385,7 @@ interface AnchorStore {
   | `artifact_health_not_written` | 求值或健康检查之后写 Artifact 的 `health` 失败（04-contract §18「健康检查」）；调用照常应答，下一次按默认参数的求值再写：`code` |
   | `artifact_deleted_again` | 打开租户时，删除登记记为 `deleted` 的 Artifact 却在应用层存储里，再删一次：租户库被换成了更早的、恢复流程没察觉（12-artifacts/04-lifecycle §2）：`tenant`、`artifact` |
   | `affected_artifacts_unlisted` | `slots.remove`、`schema_draft`、`deletion_preview`（含 `preview_outdated` 带回的新预览）或 `delete` 的答复没带 `affected_artifacts`：应用层存储用不了，或者读列表失败（`operation`，以及 `reason`：`starting`、`outdated`、`no_format`、`unopened`，或 `failed` 并带上错误的 `code`；[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §3、§4、§5） |
-  | `artifact_requests_cleanup_failed` | 清理一个租户过期的 Artifact 幂等记录失败了（租户、错误的代码或名字，不写错误消息）；租户照常服务、照常关闭，下一次清理会删掉它们（§8「应用层存储」） |
+  | `artifact_requests_cleanup_failed` | 清理一个租户过期的 Artifact 幂等记录，或残留的共享索引行（[`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md) §6）失败了（租户、错误的代码或名字，不写错误消息）；租户照常服务、照常关闭，下一次清理会删掉它们（§8「应用层存储」） |
   | `trial_read_not_kept` | Artifact 试跑的一次读取没能记下（它的代码或错误的名字，不写错误消息）；保存的答复照常（§7「read_log 的持久性」） |
   | `tenant_format_too_new` | 租户的存储比这个进程认得的新（§7「锁与格式核对」） |
   | `tenant_deletion_started` | `server tenant delete` 发起了一次删除整个租户（`tenant`、`deletion`：删除编号）；删除已在进行、没有新发起的不记。由这条命令写在它自己的标准错误上，不在服务进程的日志里：控制面库丢了或读不出来时，它与下一条是唯一的来源，所以这条命令的输出要留存 |
@@ -1425,6 +1425,7 @@ interface AnchorStore {
   | `call_record_failed` | 这一分钟丢掉了调用记录（上一节「调用记录」） |
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
+  | `shared_index_unread` | `shared.list` 或 `shared.evaluate`（12-artifacts/06-sharing §4）读不了控制库，回了 `unavailable`（`error`：错误的代码或名字；`sql_state`：有的话） |
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
   | `linked_catalog` | `catalog` 向外部只读表的提供方要概况时提供方有缺陷：`linked_problem`（`key_refused`、`answer_shape` 或 `provider_error`）；`catalog` 照常回答，概况标为取不到 |
   | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定（`answer_shape`、`provider_error`、`key_refused`、`no_fields`、`too_many_fields`、`field_name`、`duplicate_field`、`field_type`、`description`、`enum_without_values`、`enum_values`、`aliases`、`quantity_without_unit`、`decimal_without_scale`、`scale`、`time_type`、`time_field`、`no_structure_version`、`structure_version`、`default_window`），不带提供方的文字，§4「外部只读表的提供方」） |

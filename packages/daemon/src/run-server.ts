@@ -48,6 +48,7 @@ import {
   type Api,
   type ApiContext,
   addSecurityHeaders,
+  artifactInvitationPage,
   clientFetcher,
   corsHeaders,
   createMcpAdapter,
@@ -75,6 +76,8 @@ import {
   ACTIVITY_WAIT_DEFAULTS,
   type AccessKinds,
   ActivityWaits,
+  ArtifactSharing,
+  artifactAccess,
   CallRecorder,
   type CellIdentity,
   CLIENT_PATH,
@@ -866,10 +869,19 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         throw e;
       },
     );
-    // The page for accepting an invitation is there on every deployment; no kind of access is defined
-    // yet, so no link opens (02-architecture §9 «Inviting and confirming»).
-    const kinds: AccessKinds = {};
-    const invitations = { service: new Invitations(db, kinds), gives: {} };
+    // The page for accepting an invitation is there on every deployment (02-architecture §9
+    // «Inviting and confirming»); an Artifact is the one kind of access there is.
+    const kinds: AccessKinds = { artifact: artifactAccess({ db, role: appRole }) };
+    let sharing: ArtifactSharing | undefined;
+    const invitations = {
+      service: new Invitations(db, kinds),
+      kinds: {
+        artifact: artifactInvitationPage((tenant, artifact) => {
+          if (sharing === undefined) throw new Error("the server is not started");
+          return sharing.title(tenant as TenantId, artifact);
+        }),
+      },
+    };
     // An Artifact's `link` (13-web-viewer/01-origins §2): the deployment's own template, else the
     // viewer origin's address when the viewer is on; neither, none.
     const artifactLink: ((id: string) => string) | undefined =
@@ -1660,6 +1672,13 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       pool: lending,
       kinds,
       invitations: invitations.service,
+    });
+    sharing = new ArtifactSharing({
+      db,
+      pool: lending,
+      invitations: invitations.service,
+      access: invitationAccess,
+      role: appRole,
     });
     let scanningDeletions = false;
     const scan = () => {

@@ -10,6 +10,7 @@ export { createMcpAdapter, handleMcp, type McpAdapter } from "./mcp/handler.ts";
 export { NOT_IN_THIS_VERSION, TOOLS, type Tool, type ToolName } from "./mcp/tools.ts";
 export * from "./oauth/consent.ts";
 export { addressRefused, CLIENT_FETCH_TIMEOUT_MS, clientFetcher } from "./oauth/fetch.ts";
+export { artifactInvitationPage } from "./oauth/invite-artifact.ts";
 export * from "./oauth/known-apps.ts";
 export * from "./oauth/origin.ts";
 export * from "./oauth/routes.ts";

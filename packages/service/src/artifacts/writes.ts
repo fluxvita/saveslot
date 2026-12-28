@@ -901,6 +901,7 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
     // reconciliation found the row gone): whatever it is now, the register says `deleted`.
     if (!(await register.correct(c.tenant.tenant, entry, "deleted")))
       await register.put(c.tenant.tenant, { ...entry, state: "deleted" });
+    await s.deleted?.(found.artifact.id);
     return { artifact: summary, revisions };
   });
 }

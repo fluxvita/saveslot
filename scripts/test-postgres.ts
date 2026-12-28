@@ -40,6 +40,8 @@ export const TESTED = [
   // Two invitations sent at once: the last place counted once, by the directory row's lock.
   "packages/service/src/invitation-access.test.ts",
   "packages/service/src/invitations.test.ts",
+  // What an invitation gives: the share in the tenant and its row in the control database.
+  "packages/service/src/artifacts/share-access.test.ts",
   "packages/service/src/oauth-server.test.ts",
   "packages/service/src/oauth-refresh.test.ts",
   "packages/service/src/oauth-device.test.ts",

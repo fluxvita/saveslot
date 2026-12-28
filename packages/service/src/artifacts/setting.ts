@@ -16,4 +16,9 @@ export interface ArtifactSetting {
   readonly intervals: CheckIntervals;
   /** The Artifact deletion register: absent, deletions are refused (`unavailable`). */
   readonly register?: ArtifactRegister;
+  /**
+   * Told once an Artifact is deleted: its rows of the index of shares go. It never throws; what it
+   * misses, the tenant's clean-up finds. Absent where nothing is shared (local mode).
+   */
+  readonly deleted?: (artifact: string) => Promise<void>;
 }

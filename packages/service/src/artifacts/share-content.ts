@@ -109,7 +109,7 @@ export const shareContentText = (c: ShareContent): string => canonical(c);
  * told: the slot is not there, or a query does not bind.
  */
 export async function sharedNow(
-  store: TenantStore,
+  store: Pick<TenantStore, "read">,
   ctx: OpsContext,
   spec: ArtifactSpec,
 ): Promise<Shared | undefined> {
@@ -137,7 +137,10 @@ export async function sharedNow(
   for (const [name, q] of Object.entries(spec.queries)) {
     let bound: Awaited<ReturnType<typeof analyzeSql>>;
     try {
-      bound = await analyzeSql(store, ctx, { sql: q.sql, paramCount: q.args?.length ?? 0 });
+      bound = await analyzeSql(store as TenantStore, ctx, {
+        sql: q.sql,
+        paramCount: q.args?.length ?? 0,
+      });
     } catch (e) {
       if (e instanceof ReadError && e.code !== "internal") return undefined;
       throw e;

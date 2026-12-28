@@ -20,19 +20,18 @@ import type {
 } from "@fluxvita/saveslot-contract";
 import type { OpsContext } from "@fluxvita/saveslot-kernel";
 import { withAppStorage } from "../app-storage.ts";
-import type { ServedTenant } from "../callers.ts";
 import { ContractError } from "../contract-error.ts";
 import type { CursorKeys } from "../cursor.ts";
 import { ARTIFACT_BUDGET_MS, evaluateQueries } from "./evaluate.ts";
 import { keyedHash, parseBaselines } from "./hashes.ts";
-import { invalid, liveSlot, narrowed, settingOf, specOf } from "./reads.ts";
+import { invalid, liveSlot, narrowed, settingOf, specOf, type TenantCall } from "./reads.ts";
 import { sharedNow } from "./share-content.ts";
 import { inForce, readShare } from "./share-storage.ts";
 import { readArtifact } from "./storage.ts";
 
 export interface SharedCall {
   /** The owner's tenant. */
-  readonly tenant: ServedTenant;
+  readonly tenant: TenantCall["tenant"];
   /** The context of the owner's user principal; its `now` is the evaluation instant. */
   readonly ctx: OpsContext;
   readonly cursors: CursorKeys;
@@ -50,7 +49,7 @@ export const noShare = () => new ContractError("not_found", "no such share", { r
 export const BUSY_RETRY_AFTER = 1;
 
 /** Where the evaluation stands: the share in force, its Artifact, the slot; or why there is none. */
-async function lookUp(c: SharedCall) {
+async function lookUp(c: Pick<SharedCall, "tenant" | "share" | "viewer">) {
   const s = settingOf(c.tenant);
   const restores = (await c.tenant.anchor.read(c.tenant.tenant)).restoreCount;
   const found = await c.tenant.store.read(async (tx) => {
@@ -132,7 +131,7 @@ async function attempt(c: SharedCall): Promise<SharedEvaluateResult | undefined>
       queries: Object.fromEntries(Object.entries(spec.queries).filter(([q]) => columns.has(q))),
     },
     params: r.params,
-    origin: { artifact: artifact.id, rev: artifact.rev },
+    origin: { artifact: artifact.id, rev: artifact.rev, share: share.id, viewer: share.viewer },
     budgetMs: ARTIFACT_BUDGET_MS[s.mode],
     columns,
     ...(c.clock !== undefined ? { clock: c.clock } : {}),
@@ -165,6 +164,22 @@ async function attempt(c: SharedCall): Promise<SharedEvaluateResult | undefined>
   // A key of its own for each share: two accounts cannot tell from it that they are given the same.
   const etag = keyedHash(c.cursors.derive(`artifact.share_etag.${share.id}`), out);
   return c.ifNoneMatch === etag ? { not_modified: true, etag } : { ...out, at: c.ctx.now, etag };
+}
+
+/**
+ * How the share stands, for the viewer's list (06-sharing «6. Where it is stored»): its title when
+ * it can be seen now, without running a query. `not_found` as an evaluation is.
+ */
+export async function sharedTitle(
+  c: Pick<SharedCall, "tenant" | "ctx" | "share" | "viewer">,
+): Promise<{ readonly confirmedAt: string; readonly title?: string }> {
+  const { share, artifact, slot } = await lookUp(c);
+  const known = { confirmedAt: share.confirmedAt };
+  if (slot === undefined) return known;
+  const { spec } = specOf(artifact.spec);
+  const ctx = { ...c.ctx, visibility: narrowed(c.ctx, slot.slot) };
+  const shared = await sharedNow(c.tenant.store, ctx, spec);
+  return shared?.hash === share.hash ? { ...known, title: spec.title } : known;
 }
 
 /** `shared.evaluate`, in the owner's tenant. */

@@ -41,15 +41,30 @@ export const INVITE_PATH = "/invite";
 /** Where a login comes back to (02-architecture §12: return addresses are under `/oauth/`). */
 export const INVITE_RETURN_PATH = "/oauth/invite";
 
-/** What an invitation gives, as its kind puts it: `label` is the kind's own text, `value` anyone's. */
-export type InvitationGives = (
-  i: Invitation,
-  lang: Lang,
-) => Promise<readonly { readonly label: string; readonly value: string }[]>;
+/** What the page says of one kind of access. */
+export interface InvitationPage {
+  /**
+   * What an invitation gives: `label` and `notes` are the kind's own texts, `value` anyone's.
+   * `gone`: what it would give is not there any more. `unavailable`: it cannot be read for now.
+   */
+  readonly gives: (
+    i: Invitation,
+    lang: Lang,
+  ) => Promise<
+    | {
+        readonly lines: readonly { readonly label: string; readonly value: string }[];
+        readonly notes?: readonly string[];
+      }
+    | "gone"
+    | "unavailable"
+  >;
+  /** To a person who has this access already; the page's own text otherwise. */
+  readonly hasAlready?: (lang: Lang) => string;
+}
 
 export interface InvitePageDeps {
   readonly service: Pick<Invitations, "look" | "accept">;
-  readonly gives: Partial<Readonly<Record<InvitationKind, InvitationGives>>>;
+  readonly kinds: Partial<Readonly<Record<InvitationKind, InvitationPage>>>;
 }
 
 /**
@@ -181,7 +196,10 @@ export async function handleInvite(
         });
       case "own":
       case "has_already": {
-        const text = look.is === "own" ? w.own : w.hasAlready;
+        const text =
+          look.is === "own"
+            ? w.own
+            : (ctx.invitations.kinds[look.kind]?.hasAlready?.(lang) ?? w.hasAlready);
         return send(
           409,
           `${title(w)}<p class="sub">${escapeHtml(text)}</p>${await formOf("")}`,
@@ -197,10 +215,11 @@ export async function handleInvite(
         );
       case "open": {
         const i = look.invitation;
-        const gives = ctx.invitations.gives[i.kind];
-        if (gives === undefined) throw new Error(`the page has no text for the kind ${i.kind}`);
+        const kind = ctx.invitations.kinds[i.kind];
+        if (kind === undefined) throw new Error(`the page has no text for the kind ${i.kind}`);
         const names = (await ctx.deps.control.names?.of(i.tenant, i.sentBy as never)) ?? {};
-        const lines = await gives(i, lang);
+        const given = await kind.gives(i, lang);
+        if (typeof given === "string") return show({ is: given });
         const buttons =
           `<div class="actions"><button type="submit" class="primary" name="decision" value="accept" data-busy="${escapeHtml(w.accepting)}">${escapeHtml(w.accept)}</button>` +
           `<button type="submit" name="decision" value="decline">${escapeHtml(w.decline)}</button></div>`;
@@ -211,7 +230,8 @@ export async function handleInvite(
             ...(problem === undefined ? [] : [note(problem, true)]),
             names.userName === undefined ? note(w.noName, true) : said(w.from, names.userName),
             ...(names.name === undefined ? [] : [said(w.tenant, names.name)]),
-            ...lines.map((l) => said(l.label, l.value)),
+            ...given.lines.map((l) => said(l.label, l.value)),
+            ...(given.notes ?? []).map((n) => note(n)),
             said(w.until, `${i.expiresAt.slice(0, 16).replace("T", " ")} UTC`),
             said(w.you, who.name),
             note([w.seesName, w.notYet].join(lang === "zh" ? "" : " ")),
