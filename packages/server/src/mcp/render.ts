@@ -5856,7 +5856,10 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
     }
     const ids = arr(error["deletions"]);
     // A cancellation refused, with the row's later pending deletions to cancel before it.
-    if (ids.length > 0 && error["kind"] === "cancellation_opens_item") {
+    if (
+      ids.length > 0 &&
+      ["cancellation_opens_item", "item_numbered_anew"].includes(error["kind"] as string)
+    ) {
       return t`Nothing was cancelled. Tell the user: later deletions touch the same records and are still in their grace period. Cancelling ${ids.length === 1 ? t`it` : t`them`} first (${join(
         ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
         t`, then `,

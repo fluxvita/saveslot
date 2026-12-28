@@ -341,8 +341,9 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         reason: "inconsistent",
       });
     }
+    const later = laterFirst(prior, d, withIt.touchedBy, events, logItems.orphans) ?? [];
     // An item index a restatement gives that the (event, target) did not have.
-    for (const r of result.replay.restated) {
+    const anew = result.replay.restated.find((r) => {
       const had = result.before.items.some(
         (x) => x.event === r.item.event && x.target === r.item.target && x.k === r.item.k,
       );
@@ -352,17 +353,20 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
           "items" in x &&
           x.items.some((y) => y.target === r.item.target && y.k === r.item.k),
       );
-      if (!had && !given) {
-        throw refuse("item_numbered_anew", "numbering an item anew", {
-          row: id,
-          item: `${r.item.event}/${r.item.target}/${r.item.k}`,
-        });
-      }
+      return !had && !given;
+    });
+    if (anew !== undefined) {
+      const e = refuse("item_numbered_anew", "numbering an item anew", {
+        row: id,
+        item: `${anew.item.event}/${anew.item.target}/${anew.item.k}`,
+      });
+      if (later.length === 0) throw e;
+      held ??= e;
+      continue;
     }
     // A candidate or an awaiting write the cancellation's replay leaves in an item an earlier
     // cancellation superseded (the item layer's `unheld`): this version puts no such item back
     // and opens none (07-scope «Cancellations in this version»).
-    const later = laterFirst(prior, d, withIt.touchedBy, events, logItems.orphans) ?? [];
     if (result.items.unheld.length > 0) {
       const e = refuse("cancellation_opens_item", "leaving a pending write in no open item", {
         row: id,
