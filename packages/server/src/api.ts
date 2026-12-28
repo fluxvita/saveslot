@@ -37,7 +37,6 @@ import {
   type CursorKeys,
   callRecord,
   contractError,
-  EXPORT_STALL_MS,
   IMPORT_BUSY_RETRY_AFTER,
   type KernelCall,
   kernelCall,
@@ -77,6 +76,7 @@ import {
   statusOut,
   waitingOut,
 } from "./confirmations.ts";
+import { streamExport } from "./export-stream.ts";
 import { header, isJson, readBody, readBodyText, readBytes, send } from "./http-io.ts";
 import { requestUrl } from "./request-host.ts";
 import { memberText } from "./spec-text.ts";
@@ -1269,7 +1269,15 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                     cursors: ctx.cursors,
                   });
                   if (p.kind === "export") {
-                    await streamExport(api, req, res, { ctx, tenant, call, finish, record, done });
+                    const end = await streamExport(req, res, {
+                      tenant,
+                      call,
+                      warn: ctx.warn,
+                      ...(ctx.exportStallMs !== undefined ? { stallMs: ctx.exportStallMs } : {}),
+                      done,
+                    });
+                    record?.({ ok: true, complete: end === "whole" });
+                    finish(200);
                     return STREAMED;
                   }
                   return runOperation({
@@ -1438,7 +1446,14 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             try {
               // The export is written while the tenant is lent: its read runs on the tenant's store.
               if (operation === "export") {
-                await streamExport(api, req, res, { ctx, tenant, call, finish, record });
+                const end = await streamExport(req, res, {
+                  tenant,
+                  call,
+                  warn: ctx.warn,
+                  ...(ctx.exportStallMs !== undefined ? { stallMs: ctx.exportStallMs } : {}),
+                });
+                record?.({ ok: true, complete: end === "whole" });
+                finish(200);
                 return STREAMED;
               }
               return await runOperation({
@@ -1560,87 +1575,4 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
     res.end();
   });
   return true;
-}
-
-/**
- * `export`: the log's NDJSON, written as it is read (never held whole), in one chunked 200. A
- * failure before the first line is an ordinary error answer. A failure after it cannot change the
- * status already sent: the connection is cut, which the reader sees as a cut-off answer, and the
- * manifest's counts let it tell. The caller going away stops the read: the next line's write
- * throws inside the read transaction, which rolls back.
- */
-async function streamExport(
-  _api: Api,
-  req: IncomingMessage,
-  res: ServerResponse,
-  o: {
-    readonly ctx: ApiContext;
-    readonly tenant: ServedTenant;
-    readonly call: KernelCall;
-    readonly finish: (status: number) => void;
-    /** Its call record: written when the stream ends, whole (`complete`) or cut off. */
-    readonly record: ((end: CallEnd) => void) | undefined;
-    /** Told once the answer has begun: an export approved is done from then on. */
-    readonly done?: () => Promise<void>;
-  },
-): Promise<void> {
-  let started = false;
-  // The connection, not the request: a request whose body was read is itself `destroyed`.
-  const gone = () => res.destroyed || res.writableEnded || req.socket.destroyed;
-  try {
-    await runExport({
-      tenant: o.tenant,
-      call: o.call,
-      warn: o.ctx.warn,
-      sink: async (line) => {
-        if (gone()) throw new Error("the reader went away");
-        if (!started) {
-          started = true;
-          res.writeHead(200, {
-            "content-type": "application/x-ndjson",
-            "cache-control": "no-store",
-          });
-          await o.done?.();
-        }
-        // Written as bytes, never as a string: the response counts what it holds in bytes, but
-        // the socket counts a string in characters. With text outside ASCII the response can
-        // report itself full while the socket, below its own mark, never asks for a drain, so
-        // none would come, and a reader still reading would be cut at the stall time.
-        if (!res.write(Buffer.from(line, "utf8"))) {
-          // The reader has not taken what was written: wait for it, outside any transaction (the
-          // kernel opens one per step), but not for ever.
-          await new Promise<void>((resolve, reject) => {
-            const stall = setTimeout(() => {
-              cleanup();
-              reject(new Error("the reader stopped reading"));
-            }, o.ctx.exportStallMs ?? EXPORT_STALL_MS);
-            const onClose = () => {
-              cleanup();
-              reject(new Error("the reader went away"));
-            };
-            const onDrain = () => {
-              cleanup();
-              resolve();
-            };
-            const cleanup = () => {
-              clearTimeout(stall);
-              res.off("close", onClose);
-              res.off("drain", onDrain);
-            };
-            res.once("close", onClose);
-            res.once("drain", onDrain);
-          });
-        }
-      },
-    });
-    res.end();
-    o.record?.({ ok: true, complete: true });
-    o.finish(200);
-  } catch (e) {
-    if (!started) throw e;
-    // Cut off: no end chunk, so no reader takes the stream for whole.
-    res.destroy();
-    o.record?.({ ok: true, complete: false });
-    o.finish(200);
-  }
 }

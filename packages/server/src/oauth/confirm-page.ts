@@ -52,7 +52,7 @@ import {
   readForm,
   redirect,
 } from "./consent.ts";
-import { operationPage } from "./operation-page.ts";
+import { operationPage, usedForDownload } from "./operation-page.ts";
 import { originGuard } from "./origin.ts";
 import { PENDING_ITEM } from "./pending-item-kind.ts";
 import { langOf, oauthTexts } from "./texts.ts";
@@ -130,10 +130,18 @@ export async function handleConfirm(
   if (tenant === undefined || tenant.state !== "active" || tenant.id !== entry.tenant) {
     return say(t, res, 403, t.tenant);
   }
-  if (!confirmationLive(entry, now)) return say(t, res, 410, stateOf(t, entry));
+  const lang = langOf(req.headers["accept-language"]);
+  if (!confirmationLive(entry, now)) {
+    const began =
+      ctx.pending === undefined
+        ? undefined
+        : await usedForDownload(ctx.pending, entry, who.user, lang);
+    return say(t, res, 410, began ?? stateOf(t, entry));
+  }
   if (entry.kind === "operation" && ctx.pending !== undefined) {
     return operationPage({
       ...{
+        req,
         res,
         ctx,
         confirmations,
@@ -146,7 +154,7 @@ export async function handleConfirm(
         t,
         now,
       },
-      lang: langOf(req.headers["accept-language"]),
+      lang,
     });
   }
   if (isReturn) {

@@ -148,6 +148,8 @@ SELECT pg_reload_conf();
 
 **让代理先断开它到 SaveSlot 的空闲连接。** SaveSlot 会关掉空闲满 80 秒的连接。反向代理或负载均衡器保留它到 SaveSlot 的空闲连接的时间要设得比这短，例如 60 秒：连接正被 SaveSlot 关掉时，代理在上面发来的请求会失败。不要以为默认值一定够短：nginx 默认保留 60 秒，Caddy 默认 2 分钟。Caddy 在 `reverse_proxy` 的 `transport http` 块里写 `keepalive 60s`。
 
+**让代理容得下停顿的下载。** 用户可以在确认页上下载导出的文件，浏览器询问存到哪里时可能停止接收。SaveSlot 会等 5 分钟，代理自己的时限可能更短：nginx 的 `send_timeout` 默认 60 秒。要让人慢慢选，就把 `/confirm/` 下的地址设成 5 分钟；断开的下载要重新发起。
+
 **停止要给够时间。** SaveSlot 收到终止信号之后先照常服务 `SAVESLOT_SHUTDOWN_DRAIN` 秒（缺省 10），让负载均衡器把它摘掉；再等进行中的请求做完，至多 `SAVESLOT_SHUTDOWN_TIMEOUT` 秒（缺省 30）；最后至多 10 秒关掉租户、放锁。容器的终止宽限期不要短于这三段之和：Kubernetes 默认的 `terminationGracePeriodSeconds` 是 30 秒，按缺省值要设到 50 秒以上；`docker stop` 默认只等 10 秒，用 compose 的 `stop_grace_period` 加长（[`deploy/compose.yaml`](../../../deploy/compose.yaml) 里已写）。宽限期一到，进程被强行结束，还没落盘的读取记录随之丢失。
 
 **控制面库短暂断开时，服务器自己接回去。** 托管 PostgreSQL 做主备切换或重启时，控制面库的连接会断几秒。SaveSlot 这时不退出：先切断自己打开着的租户连接、停止接新请求（`/ready` 回 503，`/health` 报 `starting`、原因 `control_database_lost`，请求回可重试的 503），正在写的请求回可重试的错误，客户端重试即可；同时重连，至多 30 秒。连上并确认这期间没有别的会话独占过控制面库（例如有人跑了 `server restore`），就接着服务，日志里有一条 `control_database_reconnected`。30 秒内没接回去，或这期间有人独占过，它照旧以退出码 7 退出（日志 `control_database_given_up` 带着原因），这时进程管理器要立即把它拉起来。

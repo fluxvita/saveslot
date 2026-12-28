@@ -1219,7 +1219,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     return error(403, "reverification_required", {
       pending: body.id,
       expires_at: body.expires_at,
-      ...(scenario.mode === "server" && kind !== "export"
+      ...(scenario.mode === "server"
         ? { confirm_url: `https://saveslot.example/confirm/${body.id}` }
         : {}),
     });

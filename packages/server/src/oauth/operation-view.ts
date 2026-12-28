@@ -64,10 +64,7 @@ function policyHtml(t: OperationTexts, p: RecordedParams["policy.set"]): string 
   return out.join("");
 }
 
-/**
- * The parameters recorded, as a `dl`; `scope` words a permission. None for `export`: its page
- * sends to the command line.
- */
+/** The parameters recorded, as a `dl`; `scope` words a permission. */
 export function operationParams(
   t: OperationTexts,
   p: PendingOperation,
@@ -95,8 +92,14 @@ export function operationParams(
       const x = params as RecordedParams["policy.set"];
       return `<dl>${row(t.slot, typedName(t, x.slot.name))}${policyHtml(t, x)}</dl>`;
     }
-    case "export":
-      return "";
+    case "export": {
+      const x = params as RecordedParams["export"];
+      const said = [
+        ...(x.after_seq !== undefined ? [t.exportAfter(x.after_seq)] : []),
+        ...(x.include_pending_deletion ? [t.exportPending] : []),
+      ];
+      return said.length === 0 ? "" : list(said.map(escapeHtml));
+    }
   }
 }
 

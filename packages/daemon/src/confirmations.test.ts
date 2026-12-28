@@ -982,14 +982,85 @@ describe("the page that confirms it, server mode", () => {
     expect(await statusOf(wider.json.error.pending)).toBe("failed");
   });
 
-  it("an export: refused there, carried out on the command line only", async () => {
-    const r = await web("POST", "/web/export", { body: {} });
-    const page = path(r.json.error.confirm_url);
-    const cookie = await b.login();
-    const shown = await b.get(page, cookie);
-    expect(shown.text).toContain(`saveslot approve ${r.json.error.pending}`);
-    expect(shown.text).not.toContain('value="do"');
-    expect((await press(page, cookie, "decline")).status).toBe(200);
+  describe("an export", () => {
+    const askExport = async (body: object = {}) => {
+      const r = await web("POST", "/web/export", { body });
+      expect(r.json.error?.code, r.text).toBe("reverification_required");
+      return { id: r.json.error.pending as string, page: path(r.json.error.confirm_url) };
+    };
+    const events = (text: string) => text.split("\n").slice(1);
+
+    it("downloaded from the page, once: the file the command line gives", async () => {
+      const { id, page } = await askExport();
+      const cookie = await b.login();
+      const shown = await b.get(page, cookie);
+      for (const x of [
+        "Export all of your data",
+        ">Download</button>",
+        "The file is not encrypted",
+        `saveslot approve ${id}`,
+      ])
+        expect(shown.text).toContain(x);
+      const form = await fields(shown, "do");
+      const r = await b.post(page, cookie, form);
+      expect(r.status, r.text).toBe(200);
+      expect(r.headers["content-type"]).toBe("application/x-ndjson");
+      expect(r.headers["content-disposition"]).toMatch(
+        /^attachment; filename="saveslot-export-\d{4}-\d{2}-\d{2}\.ndjson"$/,
+      );
+      expect(r.headers["cache-control"]).toBe("no-store");
+      expect(r.headers["x-content-type-options"]).toBe("nosniff");
+      const direct = (await d.v1("GET", "/v1/export")).text;
+      expect(events(r.text)).toEqual(events(direct));
+      expect(events(r.text).length).toBeGreaterThan(2);
+      expect(await statusOf(id)).toBe("executed");
+      // The button is still there in the browser: pressed again, or the page opened again.
+      for (const again of [await b.post(page, cookie, form), await b.get(page, cookie)]) {
+        expect(again.status).toBe(410);
+        expect(again.headers["content-disposition"]).toBeUndefined();
+        expect(again.text).toContain("The download was started from here before");
+      }
+      // Nothing of the file in the log, or in an answer to who asked.
+      const hash = JSON.parse(events(direct)[0] as string).h.hash as string;
+      expect(d.log.join("\n")).not.toContain(hash);
+      expect((await web("GET", `/web/confirmations/${id}`)).text).not.toContain(hash);
+    });
+
+    it("what was asked for is what is given: from a position, with what waits to be deleted", async () => {
+      const { page } = await askExport({ after_seq: 2, include_pending_deletion: true });
+      const cookie = await b.login();
+      const shown = await b.get(page, cookie);
+      expect(shown.text).toContain("Only what was written after position 2");
+      expect(shown.text).toContain("Includes what waits to be deleted");
+      const r = await b.post(page, cookie, await fields(shown, "do"));
+      const direct = await d.v1("GET", "/v1/export?after_seq=2&include_pending_deletion=true");
+      expect(events(r.text)).toEqual(events(direct.text));
+    });
+
+    it("not under a sign-in from before, nor one that carried out another", async () => {
+      const [x, y] = [await askExport(), await askExport()];
+      const old = await b.login({ ago: 60_000 });
+      const shown = await b.get(x.page, old);
+      expect(shown.text).toContain(AGAIN);
+      expect(shown.text).not.toContain(">Download</button>");
+      const form = { ...(await fields(shown, "do")), offered: "do decline" };
+      expect((await b.post(x.page, old, form)).status).toBe(403);
+      const cookie = await b.login();
+      const forms = [
+        await fields(await b.get(x.page, cookie), "do"),
+        await fields(await b.get(y.page, cookie), "do"),
+      ];
+      const both = await Promise.all([
+        b.post(x.page, cookie, forms[0] as never),
+        b.post(y.page, cookie, forms[1] as never),
+      ]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 403]);
+      expect(both.filter((r) => r.headers["content-disposition"] !== undefined)).toHaveLength(1);
+      const lost = both[0]?.status === 403 ? x : y;
+      expect(await statusOf(lost.id)).toBe("waiting");
+      expect((await press(lost.page, await b.login(), "decline")).status).toBe(200);
+      expect(await statusOf(lost.id)).toBe("rejected");
+    });
   });
 });
 

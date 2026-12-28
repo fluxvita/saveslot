@@ -174,7 +174,7 @@ export const ASKED_ZH: AskedStrings = {
 
   export: "导出",
   exportWhat: "导出全部数据空间的数据和源数据原文。不含等待删除的内容、Artifact 和读取记录。",
-  exportWhere: "只能在命令行执行：在终端运行 `saveslot approve`，由你指定写到哪个文件。",
+  exportWhere: "确认之后，文件由确认的地方给你，不经过这一页。",
 
   heading: "等待确认的操作",
   titleIssue: (n) => `签发连接「${n}」`,
@@ -194,7 +194,7 @@ export const ASKED_ZH: AskedStrings = {
     `已签发「${n}」。令牌只在你确认的地方显示了一次；没存下来，就吊销这个连接再签发。`,
   doneUpdate: (n) => `已改「${n}」的数据空间范围。`,
   donePolicy: (n) => `已改「${n}」的策略。`,
-  doneExport: "导出已开始，有没有写完看终端。",
+  doneExport: "下载已开始，有没有写完看确认的地方：浏览器或终端。",
   failed: "没有得到成功的结果，但它可能已经生效。先看连接列表，再决定要不要重新发起。",
   failedIssue: "列表里已有这个连接、而你没见到它的令牌时，吊销它再签发。",
   failedPolicy: "没有得到成功的结果，但它可能已经生效。先看下面当前的策略，再决定要不要重新发起。",
@@ -297,8 +297,7 @@ export const ASKED_EN: AskedStrings = {
   export: "Export",
   exportWhat:
     "Exports the data and the source data in full of every slot, without what waits to be deleted, Artifacts and the read records.",
-  exportWhere:
-    "It is carried out on the command line only: run `saveslot approve` in a terminal, and say there which file to write.",
+  exportWhere: "Where you confirm it, you are given the file; it does not come to this page.",
 
   heading: "Operations to confirm",
   titleIssue: (n) => `Issue the connection “${n}”`,
@@ -318,7 +317,8 @@ export const ASKED_EN: AskedStrings = {
     `“${n}” is issued. Its token was shown once, where you confirmed it; if you did not keep it, revoke this connection and issue another.`,
   doneUpdate: (n) => `The slot range of “${n}” is changed.`,
   donePolicy: (n) => `The policy of “${n}” is changed.`,
-  doneExport: "The export has begun; the terminal says whether it was written to the end.",
+  doneExport:
+    "The download has begun; whether the file is whole is said where you confirmed it, by the browser or the terminal.",
   failed:
     "No successful result came back, but it may have taken effect. Look at the list of connections before asking again.",
   failedIssue:

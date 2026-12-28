@@ -987,7 +987,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 
 其余操作（读、`resolve` 各类型、`delete`（整个 slot 的删除除外）、`schema_draft`）连接实例按 scope 也能做，用户会话全都能做。例外是 slot 策略 `undo_revoke_others` 为 `user_confirms` 时，事项详情的 `user_session_only` 列出的确认与处理，以及策略的 `user_session_only` 含它时，拿掉或改掉东西的 `schema_change` 事项的确认：会去掉别的主体写下的值的撤回、撤销的 `confirm`，以及效果相同的 `take_candidate`、`take_previous`、已标记事项的 `revoke`，只有用户会话能做（契约「待处理事项」）；`reject`、`keep_effective`、`keep` 连接实例照旧能做。
 
-网页查看界面的网页会话（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)）主体是用户，先发布的范围里只能做 Artifact 的操作；完整的设计里，它能做上表里的 `connections.revoke`、`connections.update`（改名与收窄 slot 范围）、`slots.remove`、`reads.list`；`connections.issue`、放宽 slot 范围的 `connections.update`、`policy.set`、`export` 只能发起，在查看界面之外用 `saveslot approve` 确认之后才执行（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)）；其余几项它不提供。
+网页查看界面的网页会话（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md)）主体是用户，先发布的范围里只能做 Artifact 的操作；完整的设计里，它能做上表里的 `connections.revoke`、`connections.update`（改名与收窄 slot 范围）、`slots.remove`、`reads.list`；`connections.issue`、放宽 slot 范围的 `connections.update`、`policy.set`、`export` 只能发起，在查看界面之外用 `saveslot approve`（服务器模式也可以在确认页上）确认之后才执行（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md)）；其余几项它不提供。
 
 **边界如实写明**：本地的用户会话凭证是本机文件，与当前系统用户同权限的程序——包括有 shell 的 Agent——能读到它，也能直接运行 `saveslot`；SaveSlot 防不住这一类程序，与它们能直接读写数据目录是同一个边界（[`02-architecture.md`](02-architecture.md) §10）。上表的限制挡住的是只经 MCP / HTTP、或凭连接实例令牌运行 CLI 的 Agent。要让某个 Agent 碰不到这些操作，就不给它访问 `~/.saveslot/` 的 shell 权限。
 

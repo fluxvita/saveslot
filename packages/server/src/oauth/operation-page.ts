@@ -9,7 +9,7 @@
 // one else can make, so that a sign-in that came back no newer is told from a first visit.
 
 import { randomBytes } from "node:crypto";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   CONFIRM_CLICK_DELAY_MS,
   CONFIRM_PATH,
@@ -27,12 +27,15 @@ import {
   PageClaimRefused,
   type PendingOperation,
   type Principal,
+  type RecordedParams,
+  recordedExport,
   runOperation,
   type Scope,
   tokenHash,
   UserSessionError,
 } from "@fluxvita/saveslot-service";
 import { carryOut, rejectOne } from "../confirmations.ts";
+import { streamExport } from "../export-stream.ts";
 import type { ConfirmPageContext } from "./confirm-context.ts";
 import { DECLINE, formBinding, page, say, send } from "./confirm-html.ts";
 import type { ConfirmTexts } from "./confirm-texts.ts";
@@ -48,10 +51,41 @@ const DO = "do";
 const SIGN_IN = "sign_in";
 const AGAIN = "again";
 
+/**
+ * How long a download waits for the browser to take what was written. Longer than for a program
+ * (EXPORT_STALL_MS): a browser may stop taking it while it asks whether, or where, to save the file.
+ */
+export const DOWNLOAD_STALL_MS = 5 * 60_000;
+/** A download's answer: a file and no page, which leaves the page it was asked for on in place. */
+const fileHeaders = (now: string) => ({
+  "content-disposition": `attachment; filename="saveslot-export-${now.slice(0, 10)}.ndjson"`,
+  "x-content-type-options": "nosniff",
+});
+
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 const utc = (at: string) => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
 
+/**
+ * Whether what is said of an operation is that its download began, not that the file is there. From
+ * its claim on: a button pressed twice asks again before the first answer has begun.
+ */
+const beganDownload = (p: Pick<PendingOperation, "kind" | "status"> | undefined) =>
+  p?.kind === "export" && (p.status === "executing" || p.status === "executed");
+
+/** For a link already used: that a download began from it. Undefined: nothing of its own to say. */
+export async function usedForDownload(
+  pending: ControlPendingOperations,
+  entry: ConfirmationEntry,
+  user: CurrentUser["user"],
+  lang: Lang,
+): Promise<string | undefined> {
+  if (entry.kind !== "operation" || entry.usedAt === undefined) return undefined;
+  const p = await pending.get(user, entry.object);
+  return beganDownload(p) ? operationTexts(lang).downloadBegan : undefined;
+}
+
 export interface OperationPage {
+  readonly req: IncomingMessage;
   readonly res: ServerResponse;
   readonly ctx: ConfirmPageContext;
   readonly confirmations: Confirmations;
@@ -75,9 +109,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
   if (p === undefined || p.tenant !== o.entry.tenant || p.paramsHash !== o.entry.version) {
     return say(t, res, 404, w.gone);
   }
-  // An export's page only sends to the command line: its file is not given here.
-  const words = p.kind === "export" ? undefined : w.of[p.kind];
-  const heading = words?.title ?? w.exportTitle;
+  const words = w.of[p.kind];
+  const heading = words.title;
   // Where the user came from, by the deployment's settings, never by the request.
   const from = ctx.returnTo?.[p.asker.from];
   const backTo =
@@ -86,7 +119,9 @@ export async function operationPage(o: OperationPage): Promise<number> {
       : `<p><a href="${escapeHtml(from)}">${escapeHtml(w.back[p.asker.from])}</a></p>`;
   const tell = (status: number, message: string) =>
     send(res, status, page(t, `<p role="alert">${escapeHtml(message)}</p>${backTo}`, heading));
-  if (p.status !== "waiting") return tell(410, w.closed);
+  const closed = (x: PendingOperation | undefined) =>
+    tell(410, beganDownload(x) ? w.downloadBegan : w.closed);
+  if (p.status !== "waiting") return closed(p);
 
   const newer = signedInSince(who, p.createdAt);
   const signIn = signInOf(who);
@@ -123,8 +158,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
     if (token === undefined || back === undefined || !(await confirmations.show(e, now))) {
       return tell(410, t.expired);
     }
-    const onPage = words !== undefined && (good || p.reloginFailed !== true);
-    const offered = words !== undefined && good ? `${DO} ${DECLINE}` : DECLINE;
+    const onPage = good || p.reloginFailed !== true;
+    const offered = good ? `${DO} ${DECLINE}` : DECLINE;
     const formToken = randomBytes(32).toString("base64url");
     await ctx.deps.store.putForm(
       tokenHash(formToken),
@@ -145,7 +180,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
       para(started),
       para(t.signedInAs(who.name)),
       operationParams(w, p, (s) => scopes[s as Scope] ?? s),
-      ...(words === undefined ? [] : [para(words.consequence)]),
+      para(words.consequence),
+      ...(p.kind === "export" && onPage ? [para(w.downloadOr(p.id))] : []),
       ...(!onPage
         ? [para(w.commandLine(p.id))]
         : good
@@ -157,7 +193,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
       `<form method="post" action="${CONFIRM_PATH}${escapeHtml(token)}" autocomplete="off">`,
       `<input type="hidden" name="form_token" value="${escapeHtml(formToken)}">`,
       `<input type="hidden" name="offered" value="${offered}">`,
-      ...(words !== undefined && good ? [button(DO, words.action)] : []),
+      ...(good ? [button(DO, words.action)] : []),
       button(DECLINE, w.refuse),
       "</form>",
     ];
@@ -205,8 +241,12 @@ export async function operationPage(o: OperationPage): Promise<number> {
     return tell(200, w.refused);
   }
 
-  if (choice !== DO || words === undefined) return tell(400, t.form);
-  if (!(await usable())) return show(o.entry, 403, w.again);
+  if (choice !== DO) return tell(400, t.form);
+  if (!(await usable())) {
+    // The signing in may have been used by this very form, sent a moment before.
+    const at = await pending.get(who.user, p.id);
+    return at?.status === "waiting" ? show(o.entry, 403, w.again) : closed(at);
+  }
   let claimed: PendingOperation;
   try {
     claimed = await ctx.identity.inLogin(who.user, who.session, now, (tx) =>
@@ -226,7 +266,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
     if (!(e instanceof PageClaimRefused)) throw e;
     if (e.why === "login_used") return show(o.entry, 403, w.again);
     if (e.why === "form") return show(o.entry, 400, t.formAgain);
-    return e.why === "link" ? linkNotUsed() : tell(410, w.closed);
+    if (e.why === "link") return linkNotUsed();
+    return closed(await pending.get(who.user, p.id));
   }
 
   const { userCaller, cursors, windows } = ctx;
@@ -239,8 +280,27 @@ export async function operationPage(o: OperationPage): Promise<number> {
     const result = await carryOut<unknown, Principal>(
       { pending, warn: ctx.warn, by: "page", use: (fn) => caller.use(fn) },
       claimed,
-      (_, tenant, principal) => {
+      async (_, tenant, principal, done) => {
         begun = true;
+        if (p.kind === "export") {
+          const call = kernelCall({
+            principal,
+            tenant,
+            operation: "export",
+            body: recordedExport(p.params as unknown as RecordedParams["export"]),
+            now,
+            windows,
+            cursors,
+          });
+          return streamExport(o.req, res, {
+            tenant,
+            call,
+            warn: ctx.warn,
+            stallMs: DOWNLOAD_STALL_MS,
+            headers: fileHeaders(now),
+            done,
+          });
+        }
         return runOperation({
           tenant,
           cursors,
@@ -259,6 +319,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
         });
       },
     );
+    // The file was the answer, whole or cut off.
+    if (p.kind === "export") return 200;
     return send(res, 200, page(t, `${operationResult(w, p, result)}${backTo}`, heading));
   } catch (e) {
     if (!begun) {
@@ -286,6 +348,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
       confirmation: p.id,
       error: e instanceof Error ? e.name : "unknown",
     });
-    return tell(500, w.unsure);
+    // An export throws only before its first line; after it, the connection is cut instead.
+    return tell(500, p.kind === "export" ? w.noFile : w.unsure);
   }
 }
