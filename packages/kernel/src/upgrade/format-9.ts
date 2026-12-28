@@ -18,8 +18,9 @@
 // - drops `possibly_affected`, the table it replaces, whose shape it cannot take. 0.6 never inserts
 //   into it, so the old table is empty in every store and nothing moves.
 //
-// The step may drop what 0.6 has because this release is a stop-all upgrade («Steps only add», «The
-// exception: tables a step replaces»: no process of the previous version runs any more).
+// The step may drop what 0.6 has because this release is a stop-all upgrade (02-architecture.md
+// «Steps only add», «The exception: tables a step replaces»: no process of the previous version runs
+// any more).
 //
 // Format 9 is not settled until the first tag that writes it. Until then a store already at 9 (a
 // development build's) does not run this step again and lacks what is added here after it was made:
