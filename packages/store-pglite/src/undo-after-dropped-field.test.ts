@@ -169,7 +169,13 @@ describe.each(["state", "timeless"] as const)("a %s table whose field was droppe
       });
       const { replayed, ...again } = await decide(id, "take_previous", d.item_ver);
       expect(replayed).toBe(true);
-      expect(again).toEqual(r);
+      // A write that changed a value on a state table: its impact query is left out of a replay.
+      const { affected_reads, ...written } = r.write;
+      expect(again).toEqual(
+        affected_reads === undefined
+          ? r
+          : { ...r, write: { ...written, omitted: ["affected_reads"] } },
+      );
       expect(JSON.stringify(r)).not.toMatch(/"f\d+"/);
       expect(await detail(id)).toMatchObject({ status: "resolved", sv: 2 });
       await replaysTheSame();
