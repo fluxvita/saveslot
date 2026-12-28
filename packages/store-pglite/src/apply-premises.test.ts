@@ -434,30 +434,6 @@ describe("apply of write premises", () => {
     },
     T,
   );
-
-  it(
-    "a repointing, which comes with deletion, is not applied yet",
-    async () => {
-      const tail = (await store.read(readTail))?.seq ?? 0;
-      const e = await at(tail + 1, [
-        filler as never,
-        {
-          type: "premise.changed",
-          blocks: {
-            "targets/0": {
-              table: "t2",
-              entity: TA,
-              by_event: tail + 1,
-              repointed: [{ op: 20, i: 0, j: 0 }],
-            },
-          },
-        },
-      ]).catch((x: unknown) => x);
-      expect(e).toBeInstanceOf(ApplyError);
-      expect((e as ApplyError).reason).toBe("not_implemented");
-    },
-    T,
-  );
 });
 
 /** A premise on TA's f2 from now on, from #10. */

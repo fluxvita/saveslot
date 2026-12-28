@@ -1174,12 +1174,23 @@ export interface PremiseDeclRef {
   readonly j: Index;
 }
 
-/** `premise.changed` `targets/<k>` (meta). The three lists are absent when empty. */
+/**
+ * `premise.changed` `targets/<k>` (meta). The three lists are absent when empty. Only a cancelled
+ * deletion gives `since` (with `reason`): the mark is as it was without the deletion. Absent, it is
+ * this operation, and a repointed one's reason `deleted`.
+ */
 export type PremiseTargetBlock = TableTarget & {
   readonly by_event: Seq;
-  readonly changed?: readonly (PremiseDeclRef & { readonly reason: PremiseReason })[];
+  readonly changed?: readonly (PremiseDeclRef & {
+    readonly reason: PremiseReason;
+    readonly since?: OpNumber;
+  })[];
   readonly matched?: readonly PremiseDeclRef[];
-  readonly repointed?: readonly PremiseDeclRef[];
+  readonly repointed?: readonly (PremiseDeclRef &
+    (
+      | { readonly since?: never; readonly reason?: never }
+      | { readonly since: OpNumber; readonly reason: PremiseReason }
+    ))[];
 };
 
 // =============================================================================================

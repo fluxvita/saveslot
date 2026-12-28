@@ -532,7 +532,7 @@ const SAMPLES: Record<string, Sample> = {
     },
   },
   "premise.changed": {
-    header: member("premise.changed", 44),
+    header: { ...member("premise.changed", 44), v: 2 },
     blocks: {
       "targets/0": {
         table: "t3",
@@ -543,6 +543,19 @@ const SAMPLES: Record<string, Sample> = {
         repointed: [{ op: 19, i: 0, j: 2 }],
       },
       "targets/1": { table: "t2", entity: ENTITY, by_event: 28, matched: [{ op: 23, i: 0, j: 1 }] },
+    },
+  },
+  // What a cancelled deletion gives: marks since earlier operations (§5.10).
+  "premise.changed (cancelled deletion)": {
+    header: { ...member("premise.changed", 44), v: 2 },
+    blocks: {
+      "targets/0": {
+        table: "t3",
+        row: ROW,
+        by_event: 27,
+        changed: [{ op: 20, i: 0, j: 0, reason: "update", since: 21 }],
+        repointed: [{ op: 19, i: 0, j: 2, since: 22, reason: "correct" }],
+      },
     },
   },
   "write.derived emptied": {
@@ -822,6 +835,34 @@ describe("parseEvent: a write's blocks, value by value", () => {
       "targets/1: none of changed, matched, repointed",
     ],
     ["premise.changed", "targets/0", { by_event: 0 }, "targets/0: by_event"],
+    ...(
+      [
+        [{ since: 21 }, "since and reason together"],
+        [{ reason: "deleted" }, "since and reason together"],
+        [{ since: 0, reason: "deleted" }, "since"],
+        [{ since: 21, reason: "other" }, "reason"],
+      ] as const
+    ).map(
+      ([keys, why]) =>
+        [
+          "premise.changed",
+          "targets/0",
+          { repointed: [{ op: 19, i: 0, j: 2, ...keys }] },
+          `targets/0.repointed[0]: ${why}`,
+        ] as [string, string, Record<string, unknown>, string],
+    ),
+    [
+      "premise.changed",
+      "targets/0",
+      { matched: [{ op: 23, i: 1, j: 0, since: 24 }] },
+      "targets/0.matched[0]: unknown key since",
+    ],
+    [
+      "premise.changed",
+      "targets/0",
+      { changed: [{ op: 20, i: 0, j: 0, reason: "update", since: 999 }] },
+      "targets/0: since not before this operation",
+    ],
     [
       "write.head",
       "ops/0/target",
@@ -1463,6 +1504,25 @@ describe("parseEvent: rules between the blocks of one write event", () => {
     );
   });
 
+  it("premise.changed: at v = 2 exactly with a repointed declaration or a since", () => {
+    const why = "header.v: 2 exactly with a repointed declaration or a since";
+    const v = (s: Sample, n: number): Sample => ({ ...s, header: { ...s.header, v: n } });
+    const only = (lists: object): Sample => ({
+      ...S("premise.changed"),
+      blocks: { "targets/0": { table: "t3", row: ROW, by_event: 27, ...lists } },
+    });
+    const d = { op: 20, i: 0, j: 0 };
+    for (const [lists, at] of [
+      [{ matched: [d] }, 1],
+      [{ changed: [{ ...d, reason: "update" }] }, 1],
+      [{ changed: [{ ...d, reason: "update", since: 21 }] }, 2],
+      [{ repointed: [d] }, 2],
+    ] as const) {
+      expect(parse(v(only(lists), at))).toMatchObject({ ok: true });
+      expect(issues(parse(v(only(lists), 3 - at)))).toEqual([why]);
+    }
+  });
+
   it("premise.changed: one block for each target, at least one", () => {
     const pc = S("premise.changed");
     expect(issues(parse(without(without(pc, "targets/0"), "targets/1")))).toContain(
@@ -1481,7 +1541,7 @@ describe("parseEvent: rules between the blocks of one write event", () => {
     const pc = S("premise.changed");
     const at = (reason: string) =>
       parse(
-        withBlock(pc, "targets/0", {
+        withBlock({ ...pc, header: { ...pc.header, v: 1 } }, "targets/0", {
           table: "t3",
           row: ROW,
           by_event: 27,

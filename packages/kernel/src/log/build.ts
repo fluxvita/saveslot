@@ -33,6 +33,7 @@ import {
   type NodeId,
   type PrincipalId,
   pageEventVersion,
+  premiseEventVersion,
   type RestoreId,
   type Seq,
   type SlotId,
@@ -410,7 +411,8 @@ export function buildOperation(tail: LogTail | undefined, input: NewOperation): 
 
 /**
  * An event's format version: as given, or for an item event as its blocks call for (09 §1.6:
- * `itemEventVersion`), as a write's page origin does (`pageEventVersion`), or for a connection's registration or range change as its scopes call for
+ * `itemEventVersion`), as a write's page origin does (`pageEventVersion`) and
+ * a premise's repointing or `since` (`premiseEventVersion`), or for a connection's registration or range change as its scopes call for
  * (§5.3 «Versions»: with `saveslot.artifact`, the next `v` after the type's first), otherwise the
  * type's first (1, or for a type added later the event format version that introduces it, §1.7).
  */
@@ -428,5 +430,6 @@ function versionOf(e: NewEvent): number {
   if (e.type === "item.created" || e.type === "item.refreshed") return itemEventVersion(e.blocks);
   if (e.type === "write.head" || e.type === "source.recorded")
     return pageEventVersion(e.type, e.blocks);
+  if (e.type === "premise.changed") return premiseEventVersion(e.blocks);
   return Math.min(...FORMAT_VERSIONS[e.type]);
 }

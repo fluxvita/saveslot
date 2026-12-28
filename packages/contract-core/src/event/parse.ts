@@ -434,6 +434,16 @@ export function parseEvent(
       issues,
     );
   }
+  // §5.10: `premise.changed` is at v = 2 exactly when it repoints a mark or gives a `since`.
+  if (type === "premise.changed") {
+    const v = (header as Readonly<Record<string, Json>>)["v"];
+    check(
+      premiseEventVersion(blocks) === v,
+      "header.v",
+      "2 exactly with a repointed declaration or a since",
+      issues,
+    );
+  }
   // §5.5: a `schema.compiled` is at v = 5 exactly when it uses a `label` (in its definition, or a
   // `change_labels`), else at v = 4 exactly when a linked table's field has aliases, else at v = 3 exactly when it uses a linked table (in its definition,
   // or a `change_link_target`), else at v = 2 exactly when it uses the slot's description (in its
@@ -576,6 +586,23 @@ export function itemEventVersion(blocks: Readonly<Record<string, unknown>>): 1 |
       ([k, b]) => k.startsWith("impact/") && isObject(b) && b["field"] === "existence",
     );
   return uses ? 2 : 1;
+}
+
+/**
+ * The `v` a `premise.changed` with these blocks is written at (§5.10): 2 with a `repointed`
+ * declaration, or one of `changed` with a `since`; else 1.
+ */
+export function premiseEventVersion(blocks: Readonly<Record<string, unknown>>): 1 | 2 {
+  const newer = Object.values(blocks).some((b) => {
+    if (typeof b !== "object" || b === null) return false;
+    const t = b as { readonly changed?: unknown; readonly repointed?: unknown };
+    return (
+      t.repointed !== undefined ||
+      (Array.isArray(t.changed) &&
+        t.changed.some((d) => typeof d === "object" && d !== null && "since" in d))
+    );
+  });
+  return newer ? 2 : 1;
 }
 
 /**

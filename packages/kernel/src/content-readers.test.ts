@@ -181,7 +181,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { physicalDefinitions: 1, noValueSources: 1, run: 1 },
     },
     "apply/deletion-version.ts": {
-      why: "which rows a deletion being cancelled touched, for its cancellation's `v`: its confirmation's `positions` and `results/<k>/target` (metadata)",
+      why: "which rows a deletion or a cancellation touched, for a cancellation's `v` and a premise's mark: its `target`, `positions` and `results/<k>/target` (metadata)",
       readers: { deletionMetadata: 1 },
     },
     "apply/derived-ahead.ts": {

@@ -106,7 +106,7 @@
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
-| 5 | 版本 4，加上 0.7.0 开始读懂的：在 Artifact 页面上做的写入，0.7.0 只读、不写：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7），`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。再加上只有 0.7.0 的规则才能重放的按来源删除，0.7.0 自己也写：`deletion.confirmed` 的 `v` = 3，`deletion.cancelled` 的 `v` = 2，情形逐条列在 §5.9。再加上一种事件 `values.resettled`（`v` = 5，§5.14） |
+| 5 | 版本 4，加上 0.7.0 开始读懂的：在 Artifact 页面上做的写入，0.7.0 只读、不写：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7），`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。再加上只有 0.7.0 的规则才能重放的按来源删除，0.7.0 自己也写：`deletion.confirmed` 的 `v` = 3，`deletion.cancelled` 的 `v` = 2，情形逐条列在 §5.9。还有这类删除给写入的前提带来的变化，0.7.0 只读、不写：`premise.changed` 的 `v` = 2，带 `repointed` 或 `since` 时写（§5.10）。再加上一种事件 `values.resettled`（`v` = 5，§5.14） |
 
 - **一种形状归第一个读懂它的发布版**，因新规则而加的 `v` 也一样：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -1665,6 +1665,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 |---|---|
 | 碰到的行里，有一行所在的表不是这个 slot 当前版本里的基础表 | 0.7.0 |
 | 碰到的行里，有一行的某条 `write.base` 事件早于一次重建了它所在表的切换，而那次重建不只是加了没有 `backfill` 的可选字段 | 0.7.0 |
+| `positions` 列着某条前提声明的业务时间（`ops/<i>/premise_valid/<j>`，§5.7）；撤回的，看被撤回的那次删除的 `positions`。这样的事件 0.7.0 只读、不写 | 0.7.0 |
 
 - 碰到的行在这里只从元数据块取：`positions` 列着它的贡献块的行，与 `results/<k>/target` 给出的行；撤回的，另加被撤回的那次删除碰到的行。不读 `restated/<k>`，重放时它可能已被清掉。这样不会漏行：被重述的行，或者有贡献列在 `positions` 里，或者因"存在"被重述而列在 `results` 里。
 - 每种情形只凭日志里的元数据与那一刻的 schema 判定，所以这次删除列出的内容全部清掉之后再判，结果相同。
@@ -1756,14 +1757,26 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 |---|---|
 | `table`、`row` / `entity` | 前提目标 |
 | `by_event` | 使它变化的事件：本操作里那条 `write.base` 的 `seq`（几条都改到这个目标时取最早的那条；它不参与 `apply`，只供展示）；由删除引起时是 `deletion.confirmed` / `deletion.cancelled` 的 `seq`；由 schema 切换引起时是 `schema.switched` 的 `seq`；由重新落账引起时是 `values.resettled` 的 `seq` |
-| `changed` | 由"没变"转为"已变"的声明。声明用（操作号 `op`，op 下标 `i`，声明下标 `j`）指明（§5.7）。`reason` 逐条给（状态类表上同一次写入对不同的声明可以是不同的原因），取值见 §6.8；`since` 就是本操作号，不另记 |
+| `changed` | 由"没变"转为"已变"的声明。声明用（操作号 `op`，op 下标 `i`，声明下标 `j`）指明（§5.7）。`reason` 逐条给（状态类表上同一次写入对不同的声明可以是不同的原因），取值见 §6.8；`since` 就是本操作号，不另记，只有撤回删除可以给出更早的 `since`，即造成这次变化的那次操作 |
 | `matched` | 由"已变"转回"没变"的声明（现在的值又与所见的值相同，且所见版本上的值读得到） |
-| `repointed` | 只出现在删除确认与撤回删除里：保持"已变"、`since` 改为本操作号、`reason` 改为 `deleted` 的声明 |
+| `repointed` | 只出现在删除确认与撤回删除里：保持"已变"、`since` 与 `reason` 改掉的声明：不带这两个键时，`since` 是本操作号，`reason` 是 `deleted`；撤回删除可以给出这两个键，同在同缺 |
 
 - **schema 切换里的 `premise.changed`**：新版删除了某条声明所声明的字段（含随表删除的字段）时，"没变"的声明转为"已变"，`reason` 是 `schema_switched`，`since` 是本操作号；`by_event` 是 `schema.switched` 的 `seq`；每个受影响的前提目标一块，只有 `changed`。已经是"已变"的声明不动（`since`、`reason` 保持）；声明了几个字段、只删其中一个的，这条声明同样转为"已变"；声明不扩成整行。切换本身不重判任何别的声明（不撤标记、不改指）：`migrate` 让值在新版里重新相等时，撤标记发生在之后下一次改到这个前提目标的操作里，照常规检测比较。标记里列的字段只列当前版本里还在的。
 - `changed`、`matched`、`repointed` 三个键各自为空时各自不出现；三个都空的前提目标不出块（每块至少有其一）。每个有变化的前提目标一块，`k` 从 0 起。
 - **全是元数据**，第一版不随任何删除清除；它留下的信息见 §9.2。
+- **`v`**：有前提目标带 `repointed`，或 `changed` 里有一条带 `since` 时是 2，否则是 1。
 - `apply`：按 `changed` / `matched` / `repointed` 改 `premise_decls` 里对应声明的状态、原因与 `since`。别的什么都不做。
+- **`v` = 2 时 `apply` 核对什么**：不比较值，只核对记录与日志相符。每一条都只读元数据，所以内容清掉之后重放，判得相同；有一条不符，`apply` 就停下，报不一致：
+  - `changed` 里的声明此前是"没变"，`matched` 与 `repointed` 里的此前是"已变"；这条声明的前提目标就是这一块的目标。
+  - `repointed` 只在删除确认与撤回删除里，`since` 只在撤回删除里。
+  - `since` 早于本操作，晚于这条声明的所见位置；所见位置按声明那一刻的恢复点换算（与 `ops/<i>/premises/<j>` 的 `ver` 相同，§5.7）。
+  - `since` 指的那次操作，按 `reason` 所说的方式改过这个前提目标：
+
+| `reason` | 那次操作 |
+|---|---|
+| `correct`、`update`、`revoke`、`retroactive`、`plan_changed` | 有一条以这个前提目标为目标的 `write.base` |
+| `deleted` | 是删除确认或撤回删除，且碰到的行里有这个前提目标（"碰到的行"按 §5.9 定逐条删除的 `v` 时的取法：没有改变任何值的删除不出 `results`，仍然碰到了这一行）；或者是删除确认，且 `positions` 列着这条声明的 `premise_valid`。就本事件这一刻而言，它不能是已撤回的删除的确认 |
+| `schema_switched` | 含有 `schema.switched`（由 `resolve` 确认的切换里，它不是头事件） |
 
 ### 5.11 第一版产生事件的操作一览
 

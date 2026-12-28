@@ -14,8 +14,10 @@
 // are only added and written over, never deleted.
 //
 // Not here, with deletion (P3): the indices a deletion's restatement numbers anew (covered with the
-// item they split from), a range taken from content a deletion lists (the whole time line from then),
-// and `repointed`.
+// item they split from). A range whose business time a deletion lists is the whole time line from
+// then: nothing is kept for it, the detection finds it from the pending deletions' blocks, or from
+// the time gone (../write/detect-premises.ts). What a `premise.changed` at `v` = 2 says of earlier
+// operations is checked before it is applied (./premise-changes.ts).
 
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
@@ -204,22 +206,26 @@ export function planBasePremises(
   return edges.length > 0 ? [{ kind: "premise_edges", rows: edges }] : [];
 }
 
-/** `premise.changed` (§5.10): each declaration's state, reason and `since` as recorded. */
-export function planPremiseChanged(seq: Seq, op: Seq, present: Obj): Change[] {
+/**
+ * `premise.changed` (§5.10): each declaration's state, reason and `since` as recorded; with none
+ * recorded, since this operation, and a repointed one's reason is `deleted`.
+ */
+export function planPremiseChanged(op: Seq, present: Obj): Change[] {
   const rows: PremiseStateChange[] = [];
   for (const [path, v] of Object.entries(present)) {
     if (!/^targets\/\d+$/.test(path)) continue;
     const t = v as Obj;
-    if (t["repointed"] !== undefined)
-      throw new ApplyError("not_implemented", seq, `${path}: repointed comes with deletion`);
-    for (const d of (t["changed"] ?? []) as readonly Obj[])
+    for (const d of [
+      ...((t["changed"] ?? []) as readonly Obj[]),
+      ...((t["repointed"] ?? []) as readonly Obj[]),
+    ])
       rows.push({
         op: d["op"] as Seq,
         op_index: d["i"] as number,
         decl_index: d["j"] as number,
         state: "changed",
-        reason: d["reason"] as string,
-        since: op,
+        reason: (d["reason"] as string | undefined) ?? "deleted",
+        since: (d["since"] as Seq | undefined) ?? op,
       });
     for (const d of (t["matched"] ?? []) as readonly Obj[])
       rows.push({

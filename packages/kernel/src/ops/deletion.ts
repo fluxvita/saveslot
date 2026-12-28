@@ -88,6 +88,7 @@ import {
   type PreviewRow,
   planDeletion,
   previewRows,
+  refusePremiseTime,
   targetOf,
 } from "./deletion-plan.ts";
 import { type RegistryRefusal, registerIntent } from "./deletion-registry.ts";
@@ -1268,6 +1269,7 @@ export async function appendDeletion(
   /** The derived writes appended after it (./deletion-derived.ts). */
   readonly derived: readonly DerivedWrite[];
 }> {
+  refusePremiseTime(plan.positions);
   const listed = plan.rows.filter((r) => r.result.result.listed);
   const items = plan.itemEvents(d.newId);
   const blocks = {
@@ -1374,6 +1376,7 @@ async function touchesDerived(tx: ReadTx, plan: DeletionPlan): Promise<boolean> 
  * `preview_outdated`. Any other plan is returned as it is.
  */
 export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<DeletionPlan> {
+  refusePremiseTime(plan.positions);
   if (!(await touchesDerived(tx, plan))) return plan;
   const tail = await readTail(tx);
   // Who appends the trial: the tenant's user as it is now (an import disables those

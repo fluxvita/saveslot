@@ -935,11 +935,16 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
         `${at}.${k}`,
         issues,
         (d, dat, dis) => {
-          if (!keys(d, dat, ["op", "i", "j", ...extra], [], dis)) return;
+          const since = k === "changed" ? ["since"] : k === "repointed" ? ["since", "reason"] : [];
+          if (!keys(d, dat, ["op", "i", "j", ...extra], since, dis)) return;
           check(int(d["op"]), dat, "op", dis);
           check(int(d["i"]), dat, "i", dis);
           check(int(d["j"]), dat, "j", dis);
-          if (k === "changed") check(oneOf(PREMISE_REASONS, d["reason"]), dat, "reason", dis);
+          if (k === "changed" || "reason" in d)
+            check(oneOf(PREMISE_REASONS, d["reason"]), dat, "reason", dis);
+          if ("since" in d) check(seq(d["since"]), dat, "since", dis);
+          if (k === "repointed")
+            check("since" in d === "reason" in d, dat, "since and reason together", dis);
           named.push(`${d["op"]}/${d["i"]}/${d["j"]}`);
         },
         true,
@@ -1431,6 +1436,8 @@ export const WRITE_EVENT_RULES: Readonly<Record<string, EventRule>> = {
             check((d["op"] as number) <= at.op, p, "a declaration after this operation", issues);
             check((d["op"] as number) >= 1, p, "a declaration of no operation", issues);
           }
+          if (int(d["since"]))
+            check((d["since"] as number) < at.op, p, "since not before this operation", issues);
           const id = `${String(d["op"])}/${String(d["i"])}/${String(d["j"])}`;
           const first = decls.get(id);
           check(

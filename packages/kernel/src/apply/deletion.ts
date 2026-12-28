@@ -24,8 +24,7 @@
 // table is what the results say, checked, never another state worked out silently.
 //
 // Refused with `not_implemented`, each a case of its own: a schema constant (`backfill` and
-// `schema_const` sources are not applied in this version); a premise declaration's business time
-// listed (premises with deletion); a key field listed on a table with an external key (keys with
+// `schema_const` sources are not applied in this version); a key field listed on a table with an external key (keys with
 // deletion); a restatement numbering a new item. `deletion.cancelled` goes the same way
 // (`planDeletionCancelled`), each item's judgement the one the log last gives without the
 // cancelled deletion's blocks. Not here: the tombstone.
@@ -539,8 +538,6 @@ export function planDeletionConfirmed(
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   for (const p of positions) {
     if (/^backfill\//.test(p.path)) throw notYet(seq, "on a schema constant's backfill");
-    if (/^ops\/\d+\/premise_valid\/\d+$/.test(p.path))
-      throw notYet(seq, "of a premise declaration's business time");
   }
   return [
     ...planRows(seq, present, input, listed, "deletion"),

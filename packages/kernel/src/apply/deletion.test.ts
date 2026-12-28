@@ -595,19 +595,24 @@ describe("the plan of a deletion.confirmed", () => {
     ]);
   });
 
+  it("a premise declaration's business time listed: pending as any block, nothing else differs", () => {
+    const listed = { seq: 21, path: "ops/0/premise_valid/0" };
+    const e = event();
+    const positions = [...(e["positions"] as JsonValue[]), listed];
+    const without = planDeletionConfirmed(SELF, event(), INPUT);
+    const withIt = planDeletionConfirmed(SELF, { ...e, positions }, INPUT);
+    const pending = (cs: readonly Change[]) => cs.filter((c) => c.kind === "pending_blocks");
+    const rest = (cs: readonly Change[]) => cs.filter((c) => c.kind !== "pending_blocks");
+    expect(pending(withIt)).toMatchObject([{ positions }]);
+    expect(rest(withIt)).toEqual(rest(without));
+  });
+
   describe("not applied in this version: refused, not worked out", () => {
     const withPosition = (path: string, seq = 22) => {
       const e = event();
       e["positions"] = [...(e["positions"] as JsonValue[]), { seq, path }];
       return e;
     };
-    it("a premise declaration's business time listed", () => {
-      stops(
-        () => planDeletionConfirmed(SELF, withPosition("ops/0/premise_valid/0", 21), INPUT),
-        "not_implemented",
-        /premise declaration/,
-      );
-    });
     it("a schema constant's backfill listed", () => {
       stops(
         () => planDeletionConfirmed(SELF, withPosition("backfill/t2/f2/0", 5), INPUT),
