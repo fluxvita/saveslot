@@ -6249,7 +6249,7 @@ describe("runServer: the cell's server told apart", () => {
 });
 
 // Two processes on one tenant, one removing a slot while the other reads it (02-architecture §7
-// «A read that meets a table another process dropped», «Dropping a table waits a bounded time»): the reading process's store holds its read
+// «A read that meets a table another connection dropped», «Dropping a table waits a bounded time»): the reading process's store holds its read
 // transaction at a statement on the slot's physical table, before it runs or after. PostgreSQL only:
 // PGlite has one connection to a database.
 describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by another process", () => {

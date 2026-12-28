@@ -51,6 +51,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SHUTDOWN_DRAIN",
   "SAVESLOT_SHUTDOWN_TIMEOUT",
   "SAVESLOT_TENANT_CONNECTIONS",
+  "SAVESLOT_TENANT_READ_CONNECTIONS",
   "SAVESLOT_TENANT_IDLE",
   "SAVESLOT_RESIDUE_REWRITE_LIMIT_MB",
   "SAVESLOT_APP_ROLE",
@@ -189,9 +190,15 @@ export interface ServerConfig {
   readonly shutdown: { readonly drainSeconds: number; readonly timeoutSeconds: number };
   /**
    * The open tenants of this process (02-architecture §7 «Connection»): at most `maxOpen` at once, each
-   * on its own connection; one unused for `idleSeconds` is closed.
+   * on its own connection; one unused for `idleSeconds` is closed. Beside those, at most
+   * `readConnections` read-only connections, all tenants together (0: none); absent,
+   * `DEFAULT_TENANTS.readConnections` (the configuration read from the environment always has it).
    */
-  readonly tenants: { readonly maxOpen: number; readonly idleSeconds: number };
+  readonly tenants: {
+    readonly maxOpen: number;
+    readonly idleSeconds: number;
+    readonly readConnections?: number;
+  };
   /**
    * How much the residue clean-up may rewrite on the cell before a checkpoint passes, where it does
    * the steps on the tenants' own databases only (02-architecture §7 «How residue is cleaned up»).
@@ -217,14 +224,15 @@ export interface ServerConfig {
  * default max_connections of 100, for one process with the connection budget, with room for the control
  * database, imports and operators; more processes take a lower value or a higher max_connections.
  */
-export const DEFAULT_TENANTS = { maxOpen: 50, idleSeconds: 300 } as const;
+export const DEFAULT_TENANTS = { maxOpen: 50, idleSeconds: 300, readConnections: 10 } as const;
 
 /** The residue clean-up's bound on rewriting, in megabytes, and the most it takes (a terabyte). */
 export const DEFAULT_RESIDUE_REWRITE_LIMIT_MB = 64;
 export const MAX_RESIDUE_REWRITE_LIMIT_MB = 1_048_576;
 
-/** The largest values the two take. */
+/** The largest values they take. */
 export const MAX_TENANT_CONNECTIONS = 10_000;
+export const MAX_TENANT_READ_CONNECTIONS = 10_000;
 export const MAX_TENANT_IDLE_SECONDS = 86_400;
 
 /** The shutdown's defaults, in seconds (06-cli §4.1 «Server mode configuration»). */
@@ -740,6 +748,12 @@ export function readServerConfig(
   const idleSeconds =
     take("SAVESLOT_TENANT_IDLE", false, within(MAX_TENANT_IDLE_SECONDS)) ??
     DEFAULT_TENANTS.idleSeconds;
+  const readConnections =
+    take("SAVESLOT_TENANT_READ_CONNECTIONS", false, (s) => {
+      if (!/^[0-9]{1,9}$/.test(s) || Number(s) > MAX_TENANT_READ_CONNECTIONS)
+        throw new Bad(`not an integer of 0 to ${MAX_TENANT_READ_CONNECTIONS}`);
+      return Number(s);
+    }) ?? DEFAULT_TENANTS.readConnections;
   const residueRewriteLimitMb =
     take("SAVESLOT_RESIDUE_REWRITE_LIMIT_MB", false, (s) => {
       if (!/^[0-9]{1,9}$/.test(s) || Number(s) > MAX_RESIDUE_REWRITE_LIMIT_MB)
@@ -832,7 +846,7 @@ export function readServerConfig(
         }
       : {}),
     shutdown: { drainSeconds, timeoutSeconds },
-    tenants: { maxOpen, idleSeconds },
+    tenants: { maxOpen, idleSeconds, readConnections },
     residueRewriteLimitMb,
     appRole,
     deletionGraceSeconds,

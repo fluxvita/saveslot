@@ -422,7 +422,7 @@ PGlite has one trait: there is only one connection at a time, and it can do only
 
 This brings a cost to be aware of: **one very slow query blocks the writes of this tenant**, for as long as the query timeout at most. And the timeout can be implemented only by terminating the whole worker, which amounts to crashing and restarting the database once. So SaveSlot's main line of defense is placed beforehand: the cost is estimated before a write and a write that is too large is rejected directly; derivation rules and read-only SQL reject costly forms at compile time. Termination on timeout is only the last resort, and whether to enable it depends on the experiment results.
 
-Server mode uses native PostgreSQL and does not have this limit, but the first version likewise lets read-only SQL and writes share one connection and run serially.
+Server mode uses native PostgreSQL and does not have this limit: writes queue on each user's one main connection, and reads (read-only SQL included) may also borrow up to two read-only connections, so several reads of one user can run at the same time.
 
 ### When read records are flushed to disk
 

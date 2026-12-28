@@ -350,8 +350,9 @@ describe("connections.list and log.verify (04-contract §17)", () => {
   });
 
   it("both are for user sessions only: a connection instance is refused", async () => {
-    for (const p of [listConnections(store, ctx(desk, 10)), logVerify(store, ctx(desk, 10))]) {
-      expect(await refusal(p)).toEqual({
+    // Each called in its turn: started together, the second could be refused before it is awaited.
+    for (const call of [listConnections, logVerify]) {
+      expect(await refusal(call(store, ctx(desk, 10)))).toEqual({
         code: "insufficient_scope",
         required_scope: "user_session",
       });

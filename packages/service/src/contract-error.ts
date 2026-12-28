@@ -225,7 +225,7 @@ export function missingRelation(e: unknown): string | undefined {
 
 /**
  * Whether `e` is a slot's physical table not there: one another process dropped under a read
- * whose snapshot still had the slot (02-architecture §7 «A read that meets a table another process dropped»). Told by the
+ * whose snapshot still had the slot (02-architecture §7 «A read that meets a table another connection dropped»). Told by the
  * table's name in the message, whatever its language. Any other table not there is a defect, not
  * this.
  */
@@ -245,7 +245,7 @@ export const deadlocked = (e: unknown): boolean => sqlStateIn(e) === "40P01";
 
 /**
  * A read-only operation that met its tenant's connection gone, a table another process dropped
- * (02-architecture §7 «A read that meets a table another process dropped») or a deadlock, nothing given yet: the caller's use lends the tenant
+ * (02-architecture §7 «A read that meets a table another connection dropped») or a deadlock, nothing given yet: the caller's use lends the tenant
  * once more (opened again when its store is no longer usable) and runs it again, once
  * (server-callers.ts).
  */
@@ -339,7 +339,7 @@ export function contractError(
     });
   }
   // A read that met a table another process dropped, again on its second try; a removal whose
-  // tables were not dropped within their wait (02-architecture §7 «A read that meets a table another process dropped»,
+  // tables were not dropped within their wait (02-architecture §7 «A read that meets a table another connection dropped»,
   // «Dropping a table waits a bounded time»): nothing was changed, and to retry is the answer.
   const state = sqlStateIn(e);
   const gone = slotTableGone(e);

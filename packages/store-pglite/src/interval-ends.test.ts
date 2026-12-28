@@ -289,6 +289,7 @@ function byHand() {
   let tell: AppendListener = () => {};
   const store = {
     read: s.store.read.bind(s.store),
+    write: s.store.write.bind(s.store),
     listen: (fn: AppendListener) => {
       tell = fn;
       return () => {};
@@ -303,6 +304,50 @@ function byHand() {
   };
   return { to, checked };
 }
+
+it("runs a store's checks one after another, and a write asked for meanwhile after them", async () => {
+  // A read-only connection beside the store's own would otherwise run two checks at once (they share
+  // the log read), or let the next write commit before a check read the state its write left.
+  const order: string[] = [];
+  const ends: (() => void)[] = [];
+  let tell: AppendListener = () => {};
+  const store = {
+    read: async () => {
+      order.push("check");
+      await new Promise<void>((r) => ends.push(r));
+      order.push("checked");
+      // As a store closed under it: nothing is read, nothing found.
+      throw Object.assign(new Error("closed"), { code: "store_closed" });
+    },
+    write: async () => {
+      order.push("write");
+    },
+    listen: (fn: AppendListener) => {
+      tell = fn;
+      return () => {};
+    },
+  };
+  const to = { found: [], running: new Set<Promise<void>>() };
+  watch(store as unknown as TenantStore, to);
+  const heads = (seq: number) => [{ seq }] as unknown as Parameters<AppendListener>[0];
+  // With no check queued, a write is asked for at once.
+  void store.write();
+  expect(order).toEqual(["write"]);
+  tell(heads(1));
+  tell(heads(2));
+  const written = store.write();
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  await settle();
+  expect(order).toEqual(["write", "check"]);
+  ends.shift()?.();
+  await settle();
+  expect(order).toEqual(["write", "check", "checked", "check"]);
+  ends.shift()?.();
+  await written;
+  expect(order).toEqual(["write", "check", "checked", "check", "checked", "write"]);
+  await Promise.all(to.running);
+  expect(to.found).toEqual([]);
+});
 
 /** a from 2025-01-05, b from 03-09, then c from 02-11 to b's day. */
 async function threeWrites() {

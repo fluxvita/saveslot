@@ -8,6 +8,7 @@ import {
   CONNECTOR_CORE,
   EXCLUDED,
   outsideTheList,
+  READS_OFF,
   TESTED,
   testFilesOf,
   vitestArgs,
@@ -23,6 +24,14 @@ const ASKS_FOR_POSTGRES =
   /testCell\(|TEST_BACKEND"?\]?\s*[!=]==?\s*"postgres"|"postgres"\s*[!=]==?\s*[\w.[\]"]*TEST_BACKEND|SAVESLOT_TEST_POSTGRES_URL/;
 
 describe("the run on PostgreSQL", () => {
+  it("runs again with the read-only connections off only files of its list", () => {
+    expect(READS_OFF.length).toBeGreaterThan(0);
+    for (const f of READS_OFF) {
+      expect(existsSync(resolve(REPO, f)), f).toBe(true);
+      expect(TESTED.includes(f), f).toBe(true);
+    }
+  });
+
   it("leaves out files that exist, are tests of what it runs, and each for a reason", () => {
     expect(EXCLUDED.length).toBeGreaterThan(0);
     for (const x of EXCLUDED) {

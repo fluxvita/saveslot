@@ -232,7 +232,8 @@ describe("a change judged without being made", () => {
     const id = `ci_${"0".repeat(26)}`;
     const before = await tail();
     const both = async (x: Promise<unknown>, y: Promise<unknown>) => {
-      const [judged, made] = [await refusal(x), await refusal(y)];
+      // Either may be refused first: both are handled from the start.
+      const [judged, made] = await Promise.all([refusal(x), refusal(y)]);
       expect(judged).toEqual(made);
       return (judged as Any).reason;
     };

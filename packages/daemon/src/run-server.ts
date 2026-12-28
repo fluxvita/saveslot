@@ -157,7 +157,12 @@ import {
 } from "@fluxvita/saveslot-store-postgres";
 import { identityRequest, readForm, sendIdentityResponse } from "./identity-http.ts";
 import { ReconnectingControlDatabase } from "./reconnecting-control.ts";
-import { type DatabaseAt, type ServerConfig, TENANT_REQUESTS_MAX } from "./server-config.ts";
+import {
+  type DatabaseAt,
+  DEFAULT_TENANTS,
+  type ServerConfig,
+  TENANT_REQUESTS_MAX,
+} from "./server-config.ts";
 import { cellDeletions, DELETION_SCAN_MS } from "./server-deletions.ts";
 import { openIdentity, readIdentity } from "./server-identity.ts";
 import { readKnownApps } from "./server-known-apps.ts";
@@ -469,16 +474,20 @@ export function cellDiscarder(config: ServerConfig): DiscardDatabase {
 /**
  * The one cell's storage backend for a server command, its storage format upgrades written to `log`
  * (02-architecture §8): `upgrading`, `upgrade_step`, `upgraded`, and `upgrade_failed` with the step
- * and the SQLSTATE, each with the tenant's database; never the database's message. `formatUpgrade`
- * is for tests only.
+ * and the SQLSTATE, each with the tenant's database; never the database's message; and
+ * `read_connection_refused` with the database and its SQLSTATE (02-architecture §9). With
+ * `readConnections`, the process's places for read-only connections (§7 «Connection»).
+ * `formatUpgrade` is for tests only.
  */
 export function cellBackend(
   config: ServerConfig,
   log: (event: string, fields: Readonly<Record<string, string>>) => void,
   formatUpgrade?: PostgresBackendOptions["formatUpgrade"],
+  o: { readonly readConnections?: number } = {},
 ): PostgresBackend {
   return new PostgresBackend({
     cells: { [config.cellName]: config.cell },
+    ...(o.readConnections !== undefined ? { readConnections: o.readConnections } : {}),
     rewriteLimitBytes: config.residueRewriteLimitMb * 1024 * 1024,
     onEvent: (event, fields) =>
       log(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)]))),
@@ -884,7 +893,13 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             throw e;
           });
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
-    const cellStorage = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
+    // Serving, a tenant's reads may take read-only connections beside its own (02-architecture
+    // §7 «Connection»); the one-off commands keep to the one.
+    const cellStorage =
+      o.backend ??
+      cellBackend(config, warn, o.testing?.formatUpgrade, {
+        readConnections: config.tenants.readConnections ?? DEFAULT_TENANTS.readConnections,
+      });
     // The residue clean-up's grants on the cell's instance, checked once at start on its
     // maintenance database (02-architecture §7 «Privileges residue cleanup needs on PostgreSQL»):
     // any missing, a warning; the server starts all the same. Not asked: not warned of.
@@ -902,11 +917,19 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     stores = new SeverableBackend(cellStorage);
     const backend = stores.backend;
     const cursors = await CursorKeys.fromFile(config.handleKeyFile);
+    // A control database connection a request waits for: the imports' holders and the first step
+    // of confirming an invitation. Refused as too many, the PostgreSQL backend makes room by closing
+    // its idle read-only connections and tries again (02-architecture §7 «Connection»).
+    const roomy = cellStorage as { withRoom?: <T>(open: () => Promise<T>) => Promise<T> };
+    const openControlWithRoom = () =>
+      typeof roomy.withRoom === "function"
+        ? roomy.withRoom(() => openControl(config.control))
+        : openControl(config.control);
     // The imports' holders across processes (02-architecture §8 «Format versions, export, import and restore»): a
     // connection of the control database of each import's own, its lock released with it.
     const holders = controlImportHolders({
       db,
-      open: () => openControl(config.control),
+      open: openControlWithRoom,
       // Once a process: its holder connections fall back to the server's own keepalive.
       onKeepaliveRefused: (sqlState) =>
         warn("keepalive_refused", {
@@ -1632,7 +1655,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     const lending = pool;
     const invitationAccess = new InvitationAccess({
       db,
-      connect: () => openControl(config.control),
+      connect: openControlWithRoom,
       control,
       pool: lending,
       kinds,

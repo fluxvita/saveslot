@@ -1,6 +1,7 @@
 // A deletion's replay lets others have their turn (`takingTurns`): what may come in between. Another
-// tenant is answered before the deletion is done; a read of the deletion's own tenant waits
-// for all of it; a store lost meanwhile keeps nothing of it. Here others have a turn after every step,
+// tenant is answered before the deletion is done; a read of the deletion's own tenant sees none of
+// it or all of it (it waits for it, or, on a read-only connection, reads the snapshot from before
+// it); a store lost meanwhile keeps nothing of it. Here others have a turn after every step,
 // not every 20 ms, and the test says what happens in one. Fictional values.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -146,7 +147,7 @@ describe("what comes in between", () => {
   }, T);
 
   it(
-    "another tenant is answered, and the tenant's own read waits for the whole change",
+    "another tenant is answered, and the tenant's own read sees none of the change or all of it",
     async () => {
       const anchor = anchorOf();
       const { at, sources } = await filled(mine.store);
@@ -154,7 +155,7 @@ describe("what comes in between", () => {
       await draft(other.store, OTHER);
       let notes = 0;
       /** Runs `f`; in its first turn another tenant writes and reads, and this one's read begins. */
-      const during = async <R>(f: () => Promise<R>, after: unknown) => {
+      const during = async <R>(f: () => Promise<R>, before: unknown, after: unknown) => {
         const from = others.turns;
         let own: Promise<unknown> | undefined;
         others.now = async () => {
@@ -168,11 +169,12 @@ describe("what comes in between", () => {
           );
           expect(await goals(other.store, OTHER)).toHaveLength(notes);
           own = goals(mine.store);
-          // Not awaited here: a store runs one transaction at a time, so it waits for the operation.
+          // Not awaited here: on the main connection it waits for the operation; on a read-only
+          // connection (PostgreSQL) it reads the snapshot from before it, without waiting.
         };
         const out = await f();
         expect(others.turns).toBeGreaterThan(from);
-        expect(await own).toEqual(after);
+        expect([before, after]).toContainEqual(await own);
         expect(await goals(mine.store)).toEqual(after);
         return out;
       };
@@ -180,9 +182,11 @@ describe("what comes in between", () => {
       const { binding } = await during(
         () => previewDeletion(mine.store, { sources: [swim as string] }),
         ALL,
+        ALL,
       );
       await during(
         () => confirmDeletion(mine.store, anchor, ctx(), { binding, handle: "dc_1" }),
+        ALL,
         WITHOUT_SWIM,
       );
       await during(
@@ -191,6 +195,7 @@ describe("what comes in between", () => {
             id: binding.deletion,
             request: { content: "keep it" },
           } as never),
+        WITHOUT_SWIM,
         ALL,
       );
       // An ordinary write on the row while a deletion on it is pending replays it too.
@@ -209,6 +214,7 @@ describe("what comes in between", () => {
             valid_from: "2026-10-22",
             set: { goal: "climb" },
           }),
+        two,
         [...two, ["2026-10-22", "climb"]],
       );
       expect(notes).toBe(4);

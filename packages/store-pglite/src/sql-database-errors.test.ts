@@ -82,7 +82,7 @@ describe("a statement the database refuses", () => {
   });
 
   // Another process's doing, not the statement's: the host does the read again (02-architecture §7
-  // «A read that meets a table another process dropped», «Dropping a table and a read can deadlock»).
+  // «A read that meets a table another connection dropped», «Dropping a table and a read can deadlock»).
   it.each(["42P01", "40P01"])(
     "with SQLSTATE %s is passed on as it is, for the host",
     async (state) => {

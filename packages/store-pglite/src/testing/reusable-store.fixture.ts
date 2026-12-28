@@ -205,15 +205,18 @@ export async function reusable<S extends TenantStore>(
 /**
  * `buffered`: the store keeps its reads' records in the read buffer on either backend, as PGlite's
  * does (PostgreSQL's `recordReads` hidden), for a test of what a read records, which looks at the
- * buffer; when a record is written is reads-recorded.test.ts's.
+ * buffer; when a record is written is reads-recorded.test.ts's. `readConnections`: the test
+ * backend's option of that name (PostgreSQL only).
  */
 export async function openReusable(
   prefix: string,
-  o: { readonly buffered?: boolean } = {},
+  o: { readonly buffered?: boolean; readonly readConnections?: number } = {},
 ): Promise<ReusableStore> {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const dir = join(root, "tenant");
-  const store = await testBackend().open({ kind: "pglite", dir }, { create: true });
+  const store = await testBackend(
+    o.readConnections !== undefined ? { readConnections: o.readConnections } : {},
+  ).open({ kind: "pglite", dir }, { create: true });
   const r = await reusable(store);
   if (o.buffered === true) r.buffered(true);
   return {

@@ -267,7 +267,7 @@ const RUNTIME_WORDS: Readonly<Record<string, string>> = {
 /**
  * Refusals no statement that passed the check causes: a deadlock with another transaction (40P01),
  * and a table not there (42P01), dropped by another process after this transaction's snapshot
- * (02-architecture §7 «A read that meets a table another process dropped»).
+ * (02-architecture §7 «A read that meets a table another connection dropped»).
  */
 const NOT_THE_STATEMENT = new Set(["40P01", "42P01"]);
 

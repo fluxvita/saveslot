@@ -51,7 +51,7 @@ describe("the server mode's configuration", () => {
       trustedProxies: [],
       allowedOrigins: [],
       shutdown: { drainSeconds: 10, timeoutSeconds: 30 },
-      tenants: { maxOpen: 50, idleSeconds: 300 },
+      tenants: { maxOpen: 50, idleSeconds: 300, readConnections: 10 },
       residueRewriteLimitMb: 64,
       appRole: "saveslot_app",
       tenantRequestsMax: 16,
@@ -122,6 +122,8 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_SHUTDOWN_TIMEOUT", "3601", "not an integer of 0 to 3600"],
     ["SAVESLOT_TENANT_CONNECTIONS", "0", "not an integer of 1 to 10000"],
     ["SAVESLOT_TENANT_CONNECTIONS", "10001", "not an integer of 1 to 10000"],
+    ["SAVESLOT_TENANT_READ_CONNECTIONS", "-1", "not an integer of 0 to 10000"],
+    ["SAVESLOT_TENANT_READ_CONNECTIONS", "10001", "not an integer of 0 to 10000"],
     ["SAVESLOT_TENANT_IDLE", "0", "not an integer of 1 to 86400"],
     ["SAVESLOT_TENANT_IDLE", "5m", "not an integer of 1 to 86400"],
     ["SAVESLOT_RESIDUE_REWRITE_LIMIT_MB", "64MB", "not an integer of 0 to 1048576"],
@@ -430,7 +432,14 @@ describe("the server mode's configuration", () => {
     expect(
       readServerConfig({ ...GOOD, SAVESLOT_TENANT_CONNECTIONS: "200", SAVESLOT_TENANT_IDLE: "60" })
         .tenants,
-    ).toEqual({ maxOpen: 200, idleSeconds: 60 });
+    ).toEqual({ maxOpen: 200, idleSeconds: 60, readConnections: 10 });
+  });
+
+  it("read-only connections: at most SAVESLOT_TENANT_READ_CONNECTIONS in the process, 10 unset, 0 for none", () => {
+    const of = (v: string) =>
+      readServerConfig({ ...GOOD, SAVESLOT_TENANT_READ_CONNECTIONS: v }).tenants.readConnections;
+    expect(readServerConfig(GOOD).tenants.readConnections).toBe(10);
+    expect([of("0"), of("25"), of("10000")]).toEqual([0, 25, 10000]);
   });
 
   it("what the residue clean-up may rewrite at once: SAVESLOT_RESIDUE_REWRITE_LIMIT_MB, 64 unset, 0 for nothing", () => {

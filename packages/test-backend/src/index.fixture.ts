@@ -99,6 +99,21 @@ function derivedRecheckFromEnv(): boolean {
 export const TEST_DERIVED_RECHECK = derivedRecheckFromEnv();
 setRecheckRecomputed(TEST_DERIVED_RECHECK);
 
+/**
+ * The read-only connections a process of the PostgreSQL backend holds (`readConnections`): 10, as a
+ * server runs by default, unless SAVESLOT_TEST_READ_CONNECTIONS names another limit; 0 for the
+ * cases scripts/test-postgres.ts runs again with them off (READS_OFF).
+ */
+function readConnectionsFromEnv(): number {
+  const v = process.env["SAVESLOT_TEST_READ_CONNECTIONS"];
+  if (v === undefined || v === "") return 10;
+  if (/^(0|[1-9][0-9]{0,3})$/.test(v)) return Number(v);
+  throw new Error(`SAVESLOT_TEST_READ_CONNECTIONS must be a whole number from 0, not "${v}"`);
+}
+
+/** The read-only connections of the test backend on PostgreSQL. */
+export const TEST_READ_CONNECTIONS = readConnectionsFromEnv();
+
 export type TestBackendKind = "pglite" | "postgres";
 
 function kindFromEnv(): TestBackendKind {
@@ -122,7 +137,10 @@ export const databaseOf = (dir: string): string =>
  * stands for it. The directory is made as PGlite makes it, and one that is not there is no
  * storage, so that what tests do around a store (make it, look for it, remove it) goes on working.
  */
-function postgresInPlaceOfPglite(formatUpgrade: PgliteBackendOptions["formatUpgrade"]) {
+function postgresInPlaceOfPglite(
+  formatUpgrade: PgliteBackendOptions["formatUpgrade"],
+  readConnections: number,
+) {
   const cell = cellFromEnv();
   if (cell === undefined) {
     throw new Error(
@@ -135,6 +153,8 @@ function postgresInPlaceOfPglite(formatUpgrade: PgliteBackendOptions["formatUpgr
   }
   const backend = new PostgresBackend({
     cells: { [CELL]: cell },
+    // As a server runs it: the suites on PostgreSQL go through the read-only connections too.
+    readConnections,
     ...(formatUpgrade !== undefined
       ? { formatUpgrade: { format: formatUpgrade.format, steps: formatUpgrade.steps } }
       : {}),
@@ -185,6 +205,12 @@ export interface TestBackendOptions extends PgliteBackendOptions {
    * Default true; false for a test whose subject is making a storage.
    */
   readonly template?: boolean;
+  /**
+   * The read-only connections on PostgreSQL: `TEST_READ_CONNECTIONS` unless given. 0 for a test
+   * that changes a session of the main connection only and reads what it changed (a `SET ROLE`
+   * standing for a login's default role, which a real login gives every session).
+   */
+  readonly readConnections?: number;
 }
 
 /**
@@ -211,8 +237,11 @@ export function testBackend(opts: TestBackendOptions = {}): PgliteBackend {
 
 function backendOf(opts: TestBackendOptions): PgliteBackend {
   if (TEST_BACKEND === "postgres")
-    return postgresInPlaceOfPglite(opts.formatUpgrade) as unknown as PgliteBackend;
-  const { template = true, ...rest } = opts;
+    return postgresInPlaceOfPglite(
+      opts.formatUpgrade,
+      opts.readConnections ?? TEST_READ_CONNECTIONS,
+    ) as unknown as PgliteBackend;
+  const { template = true, readConnections: _, ...rest } = opts;
   const o = { durability: TEST_DURABILITY, analyze: TEST_ANALYZE, ...rest };
   const root = process.env[TEMPLATES_ENV];
   if (!template || root === undefined || root === "") return new PgliteBackend(o);
