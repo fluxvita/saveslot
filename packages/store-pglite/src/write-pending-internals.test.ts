@@ -341,7 +341,7 @@ const REFS = {
 };
 
 it(
-  "a row whose pending deletion's replay answered at its confirmation and refuses after a schema switch makes its table referred to: a write that missed the deletion is refused as before (case (2)), not answered not_found",
+  "a row a pending deletion took away by a revoke, its table first referred to after: the replay answers as it did, and a write that missed the deletion is refused as before",
   async () => {
     const { w, del } = await setup(ROWS);
     const r0 = await w(
@@ -356,7 +356,7 @@ it(
     expect(r.ops[0].fields["*"].result).toBe("candidate");
     // Deleting W1's source puts the revoke in effect; the table is referred to by no version yet,
     // so the confirmation's replay answers.
-    const d = await del("W1 one");
+    await del("W1 one");
     const replays = () =>
       s.store.read(async (tx) => {
         const c = await contextOf(tx, row);
@@ -364,35 +364,21 @@ it(
         return (await rowRecords(tx, c, row, asWritten)) !== undefined;
       });
     expect(await replays()).toBe(true);
-    // A table referring to rows: from now on the replay refuses the revoke whose conflict the
-    // deletion clears, on a table referred to. This version refuses the change meanwhile; an
-    // earlier one made it, as here with the deletion out of the pending ones' sight.
-    const refer = () =>
-      schemaDraft(s.store, ctx(), {
-        document: { slot: "ledger", base_version: 1, timezone: "UTC", tables: [ROWS, REFS] },
-      });
-    await expect(refer()).rejects.toMatchObject({
-      detail: { reason: "pending_deletion_target", param: "document", deletions: [d] },
+    /** A write that missed the deletion: how it is refused. */
+    const missed = () =>
+      w([{ table: "rows", intent: "correct", row, ver: v0, set: { b: "7" } }], "S seven").then(
+        () => "taken",
+        (x: Any) => ({ code: x.code, ...x.detail }),
+      );
+    const before = await missed();
+    expect(before).toMatchObject({ code: expect.stringMatching(/^(revoked|not_found)$/) });
+    // A table referring to rows, once the revoke is written: nothing referred to the row then, and
+    // the replay puts the revoke in effect as before.
+    await schemaDraft(s.store, ctx(), {
+      document: { slot: "ledger", base_version: 1, timezone: "UTC", tables: [ROWS, REFS] },
     });
-    const state = (to: string) =>
-      s.store.write((tx) => tx.query("UPDATE deletions SET state = $1 WHERE id = $2", [to, d]));
-    await state("executed");
-    await refer();
-    await state("pending");
-    expect(await replays()).toBe(false);
-    const out = await w(
-      [{ table: "rows", intent: "correct", row, ver: v0, set: { b: "7" } }],
-      "S seven",
-    ).then(
-      () => "taken",
-      (x: Any) => ({ code: x.code, ...x.detail }),
-    );
-    expect(out).toEqual({
-      code: "internal",
-      reason: "not_implemented",
-      param: "ops/0/ver",
-      deletions: [d],
-    });
+    expect(await replays()).toBe(true);
+    expect(await missed()).toEqual(before);
   },
   T,
 );

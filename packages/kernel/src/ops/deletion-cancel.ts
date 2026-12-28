@@ -284,7 +284,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       });
     }
     await refuseRowShapes(tx, table, id);
-    const shape = replayShape(table, versions);
+    const shape = replayShape(table, slotShapes);
     const isState = shape.kind === "state";
     const ctx: RowContext = {
       ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),

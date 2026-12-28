@@ -32,8 +32,8 @@
 //   (apply does not number items anew);
 // - `referenced_revoke_awaiting`: an affected row refers to a row whose revoke awaits for its
 //   referrers (high impact ②), or such a revoke, undecided, is on an affected row;
-//   `revoke_conflict_cleared`, `revoke_noop_now_effective`: on a table that may be referred to, a
-//   revoke that takes effect in the replay where, when written, it was a candidate whose conflict
+//   `revoke_conflict_cleared`, `revoke_noop_now_effective`: on a table that could be referred to
+//   when it was written, a revoke that takes effect in the replay where, when written, it was a candidate whose conflict
 //   the deletion clears, or a no-op (the row revoked already). A revoke awaits only for high
 //   impact ②, so an awaiting one is the kind above (03-deletion «High-impact (recomputed)»: who
 //   refers to it is other rows', which the replay of the affected rows does not see). The replay
@@ -42,7 +42,7 @@
 //   policy.md §4), a revoke also awaits for `other_writer`, judged again in the replay:
 //   `revoke_noop_other_writer`, a revoke a no-op when written that would take effect removing
 //   another principal's values (no item to await in); `revoke_awaiting_now_effective`, on a table
-//   that may be referred to, an awaiting revoke whose item lists no referrer that would take
+//   that could be referred to when it was written, an awaiting revoke whose item lists no referrer that would take
 //   effect (high impact ② is other rows'), naming its item.
 
 import { createHash } from "node:crypto";
@@ -1211,10 +1211,10 @@ export async function planDeletionOf(
       });
     }
     await refuseRowShapes(tx, table, id, () => premisesStop(tx, id, { slot, seqs, bases }));
-    // Whether the table may be referred to, by every version the slot has had: the replay refuses a
-    // revoke a candidate or a no-op when written that takes effect, on such a table
+    // From when on the table may be referred to, by every version the slot has had: the replay
+    // refuses a revoke a candidate or a no-op when written since then that takes effect
     // (`revoke_conflict_cleared`, `revoke_noop_now_effective`).
-    const shape = replayShape(table, versions);
+    const shape = replayShape(table, slotShapes);
     const isState = shape.kind === "state";
     const ctx: RowContext = {
       ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),

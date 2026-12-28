@@ -28,12 +28,13 @@
 // a write by external key (its sync baseline in a replay is the deletion phase's, with the key
 // index's freezing); a write that added a key to a row (the key index's part of a deletion); an
 // undecided revoke awaiting for its referrers (high impact ②, judged again by the deletion phase);
-// on a table that may be referred to, a revoke whose conflict the deletion clears (the same).
+// on a table that could be referred to when it was written (`referableWhen`), a revoke whose conflict
+// the deletion clears (the same).
 // `other_writer` (decision record undo-of-another-writer-by-policy.md §4), given `ReplayOthers`, is
 // judged again like any high-impact cause: an undecided undo or revoke a connection proposed under
 // `user_confirms` that would take effect awaits while it still removes another principal's
 // stretches; refused, a revoke a no-op when written that would (`revoke_noop_other_writer`), and on
-// a table that may be referred to, an awaiting revoke whose item lists no referrer that would take
+// a table that could be referred to when it was written, an awaiting revoke whose item lists no referrer that would take
 // effect (`revoke_awaiting_now_effective`).
 
 import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
@@ -620,7 +621,15 @@ function inputOf(
   } as WriteInput;
 }
 
-/** An awaiting revoke a replay would put in effect, on a table that may be referred to. */
+/**
+ * Whether the table could be referred to when event `event` was written (`TableShape.referable`):
+ * before that, a revoke put in effect at its own number had no referrer to await, whatever refers
+ * to the row since. Undefined: not given, which the replay refuses where it decides.
+ */
+const referableWhen = (table: TableShape, event: number): boolean | undefined =>
+  typeof table.referable === "number" ? event > table.referable : table.referable;
+
+/** An awaiting revoke a replay would put in effect, on a table that could be referred to. */
 interface Blocked {
   readonly op: number;
   readonly event: number;
@@ -649,8 +658,8 @@ const refusedRevokes = (blocked: readonly Blocked[]) =>
  * revoke after one (in a grace period) is judged with those after its version seen among its L.
  * `latest`: the blocks the log last gave (see `LatestGiven`); by default the records as written.
  *
- * Awaiting revokes the replay (`replayIn`) would put in effect on a table that may be referred to
- * are refused together: every one of the row named (`events`), the first as the refusal's `op` and
+ * Awaiting revokes the replay (`replayIn`) would put in effect on a table that could be referred
+ * to when they were written are refused together: every one of the row named (`events`), the first as the refusal's `op` and
  * `event`. Where another shape stops the replay before one, that one stands: the first refusal is
  * the earliest; after one, the revokes' refusal stands.
  */
@@ -924,8 +933,8 @@ function* replayIn(
         : judgeRevoke(state, input, options);
     // A revoke that was a candidate when written, its conflict gone with the deletion: whether
     // it now awaits for its referrers (high impact ②, never judged when written: a stale write is a
-    // candidate first) needs other rows', which a replay does not see. On a table that may be
-    // referred to, refused; the deletion phase judges it again with them.
+    // candidate first) needs other rows', which a replay does not see. On a table that
+    // could be referred to when it was written, refused; the deletion phase judges it again with them.
     if (
       r.kind === "revoke" &&
       r.items.some((x) => x.target === "existence" && x.status === "candidate") &&
@@ -933,7 +942,7 @@ function* replayIn(
     ) {
       // Whether the table may be referred to must be given (`replayShape`): taken as no here, a
       // revoke awaiting for its referrers would be put into effect without them.
-      if (table.referable === undefined) {
+      if (referableWhen(table, r.event) === undefined) {
         throw new JudgeError(
           "invalid",
           "a deletion's replay needs to know whether the table may be referred to",
@@ -945,7 +954,7 @@ function* replayIn(
     }
     if (
       r.kind === "revoke" &&
-      table.referable === true &&
+      referableWhen(table, r.event) === true &&
       r.items.some((x) => x.target === "existence" && x.status === "candidate") &&
       !judged.items.some((x) => x.target === "existence" && x.status === "candidate")
     ) {
@@ -958,20 +967,20 @@ function* replayIn(
     // A revoke that was a no-op when written (the row revoked already: no existence item), in effect
     // in the replay: as with a candidate whose conflict the deletion clears, whether it awaits for
     // its referrers (high impact ②) needs other rows', which a replay does not see (03-deletion
-    // «High-impact (recomputed)»). On a table that may be referred to, refused.
+    // «High-impact (recomputed)»). On a table that could be referred to when it was written, refused.
     if (
       r.kind === "revoke" &&
       !r.items.some((x) => x.target === "existence") &&
       judged.items.some((x) => x.target === "existence" && x.status === "applied")
     ) {
-      if (table.referable === undefined) {
+      if (referableWhen(table, r.event) === undefined) {
         throw new JudgeError(
           "invalid",
           "a deletion's replay needs to know whether the table may be referred to",
           { op: r.op },
         );
       }
-      if (table.referable === true) {
+      if (referableWhen(table, r.event) === true) {
         throw new JudgeError(
           "not_implemented",
           "a deletion's replay of a revoke that was a no-op when written and takes effect, on a table referred to",
@@ -1007,14 +1016,14 @@ function* replayIn(
         // nothing away, and the item closes as its content is deleted.
         removedByRecord(state, { ...r, items: judged.items }).removes.length > 0
       ) {
-        if (table.referable === undefined) {
+        if (referableWhen(table, r.event) === undefined) {
           throw new JudgeError(
             "invalid",
             "a deletion's replay needs to know whether the table may be referred to",
             { op: r.op },
           );
         }
-        if (table.referable === true) {
+        if (referableWhen(table, r.event) === true) {
           // Refused (`replayDeletion`), every such revoke of the row named: this one kept awaiting
           // as written, the replay goes on to find the others.
           blocked.push({ op: r.op, event: r.event });

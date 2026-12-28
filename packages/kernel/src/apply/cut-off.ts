@@ -1,9 +1,8 @@
 // What a switch of version does to the deletions of a table's rows (07-scope-v1 «7. Deletion»).
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
-import type { ReadTx } from "../store/ports.ts";
 import { addsOptionalFieldsOnly, tableMapOf, tightenedOf } from "./convert.ts";
-import { slotVersions } from "./shapes.ts";
+import type { SlotVersion } from "./shapes.ts";
 
 /**
  * The base tables a switch from `before` to `after` gives a new physical table otherwise than by
@@ -39,14 +38,14 @@ export function tablesFilled(
 }
 
 /**
- * Whether rows of `table` may be referred to (`TableShape.referable`): a ref field of the slot names
- * it in any of `versions`, every version of the slot that took effect (a reference written under an
- * earlier one stays in the log; under a draft that never took effect none can be written). Better
- * refuse more than judge a revoke again without its referrers.
+ * From when on rows of `table` may be referred to (`TableShape.referable`): the event of the switch
+ * to the first of `versions`, those of the slot that took effect, in which a ref field names it;
+ * false: none does. A later version without the field changes nothing: a reference written before it
+ * stays in the log.
  */
-export function referableIn(versions: readonly CompiledSchema[], table: string): boolean {
-  return versions.some((v) =>
-    v.tables.some(
+export function referableSince(versions: readonly SlotVersion[], table: string): number | false {
+  const first = versions.find((v) =>
+    v.compiled.tables.some(
       (t) =>
         t.kind === "base" &&
         (t as CompiledBaseTable).fields.some(
@@ -54,23 +53,5 @@ export function referableIn(versions: readonly CompiledSchema[], table: string):
         ),
     ),
   );
-}
-
-/**
- * The base tables of `before` that a switch to `after` lets be referred to for the first time in the
- * slot. A deletion's replay then refuses some of the revokes on them (`referableIn`), so one still
- * pending might not be cancelled any more.
- */
-export async function tablesFirstReferred(
-  tx: ReadTx,
-  before: CompiledSchema,
-  after: CompiledSchema,
-): Promise<string[]> {
-  const added = before.tables
-    .filter((t) => t.kind === "base")
-    .map((t) => t.id)
-    .filter((id) => referableIn([after], id) && !referableIn([before], id));
-  if (added.length === 0) return [];
-  const versions = (await slotVersions(tx, before.slot)).map((v) => v.compiled);
-  return added.filter((id) => !referableIn(versions, id));
+  return first === undefined ? false : (first.switchedSeq as number);
 }

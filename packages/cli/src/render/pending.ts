@@ -155,14 +155,13 @@ export function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknow
 
 /**
  * A draft whose switch a deletion still pending holds up (06 §5.1): it would rebuild
- * or first refer to a table the deletion affects, which could then not be cancelled. A draft
- * that waits stays as it is; one that would apply at once was `refused`, and nothing is kept of it.
+ * a table the deletion affects, which could then not be cancelled. The draft stays as it is.
  */
-export function switchBlockedBy(deletions: unknown, expiresAt: unknown, refused = false): Line {
+export function switchBlockedBy(deletions: unknown, expiresAt: unknown): Line {
   const ids = arr(deletions);
   const one = ids.length <= 1;
   const all = (x: (id: unknown) => Part[]) => join(ids.map(x), t`, `);
-  return t`cannot be ${refused ? t`made` : t`confirmed`} for now: its switch rebuilds or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`} (${all((x) => [idOf(x)])}; due ${one ? [] : t`at the latest `}${time(String(expiresAt ?? ""))}), and ${one ? t`it` : t`they`} could not be cancelled after that: ${refused ? t`submit it again` : t`confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}; cancelling ${one ? t`it` : t`them`} (${all((x) => t`saveslot deletion cancel ${idOf(x)}`)}) brings back what ${one ? t`it` : t`they`} removed`;
+  return t`cannot be confirmed for now: its switch rebuilds a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`} (${all((x) => [idOf(x)])}; due ${one ? [] : t`at the latest `}${time(String(expiresAt ?? ""))}), and ${one ? t`it` : t`they`} could not be cancelled after that: confirm this same draft after ${one ? t`it has run` : t`they have all run`}; cancelling ${one ? t`it` : t`them`} (${all((x) => t`saveslot deletion cancel ${idOf(x)}`)}) brings back what ${one ? t`it` : t`they`} removed`;
 }
 
 /** `saveslot pending` (06 §4.5, §5.1): oldest first, each with how long it has been open. */
@@ -183,7 +182,7 @@ export function pendingList(r: PendingListResult, now: Date): Line[] {
   const out: Line[] = [t`${num(items.length)} pending items`];
   for (const x of items) {
     out.push(
-      t`${idOf(x["id"])} ${codeOf(x["type"], TYPES)} · ${itemTarget(x["target"], x["slot"])} · ${codeOf(x["reason"], REASONS)} · ${state(x)}${x["overdue"] === true ? t` · overdue: past its time, not yet deleted` : []}${x["blocked"] !== true ? [] : x["type"] === "schema_change" ? t` · cannot be confirmed for now: its switch rebuilds or first refers to a table a deletion still pending affects (pending show says which)` : t` · no decision for now: a deletion still pending affects its target (pending show says which)`}`,
+      t`${idOf(x["id"])} ${codeOf(x["type"], TYPES)} · ${itemTarget(x["target"], x["slot"])} · ${codeOf(x["reason"], REASONS)} · ${state(x)}${x["overdue"] === true ? t` · overdue: past its time, not yet deleted` : []}${x["blocked"] !== true ? [] : x["type"] === "schema_change" ? t` · cannot be confirmed for now: its switch rebuilds a table a deletion still pending affects (pending show says which)` : t` · no decision for now: a deletion still pending affects its target (pending show says which)`}`,
     );
   }
   const next = str((r as unknown as R)["next_cursor"]);

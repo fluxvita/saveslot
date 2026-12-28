@@ -844,7 +844,7 @@ describe("Viewer React rendering contracts", () => {
         locale: "en",
       }),
     );
-    expect(draftHtml).toContain("rebuilds or first refers to a table a pending deletion affects");
+    expect(draftHtml).toContain("rebuilds a table a pending deletion affects");
     expect(draftHtml).toContain(`href="/pending/${MOCK_PENDING_4_ID}"`);
     expect(draftHtml).not.toContain("No decisions can be submitted");
 
