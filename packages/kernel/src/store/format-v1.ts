@@ -31,9 +31,10 @@
  * key index `entity_keys`, and the log's tables `log_events` and `log_content` in place of `events` and `content`, hashes and
  * checksums stored as bytes (../upgrade/log-tables.ts). 7: `read_log.origin`, the read origin the
  * service gives a read made for an Artifact (../upgrade/format-7.ts). 8: what `activity` reads
- * (../upgrade/format-8.ts). 9: `base_sources` without the column `corroboration_ends`; it
- * also keeps out the releases that do not know a `page_action` (../upgrade/format-9.ts). A store of format 5 or later
- * is upgraded in place (../upgrade); an older one is refused, not migrated.
+ * (../upgrade/format-8.ts). 9: `base_sources` without the column `corroboration_ends`, and the index
+ * of `external_keys` by `yielded_row`; it also keeps out the releases that do not know a
+ * `page_action` (../upgrade/format-9.ts). A store of format 5 or later is upgraded in place
+ * (../upgrade); an older one is refused, not migrated.
  */
 export const STORAGE_FORMAT_VERSION = 9;
 
@@ -63,6 +64,10 @@ export const SESSION_SETTINGS = [
   // String literals printed into restricted SQL keep backslashes as they are (11 «Processing steps» 8).
   "SET standard_conforming_strings = on",
 ] as const;
+
+/** The key index by the row that yielded a key: few entries have one. Also what format 9 adds. */
+export const EXTERNAL_KEYS_YIELDED_DDL =
+  "CREATE INDEX external_keys_yielded ON external_keys (yielded_row) WHERE yielded_row IS NOT NULL;";
 
 /** `erased_stretches`: the same statement where the tables are made and where format 6 adds it. */
 /**
@@ -508,7 +513,8 @@ CREATE INDEX deletions_due ON deletions (state, due_at);`,
   frozen_by ${T},                   -- JCS array of deletion IDs; unfrozen when empty
   PRIMARY KEY (table_id, key_values)
 );
-CREATE INDEX external_keys_holder ON external_keys (holder_row);`,
+CREATE INDEX external_keys_holder ON external_keys (holder_row);
+${EXTERNAL_KEYS_YIELDED_DDL}`,
   },
   {
     // decisions/table-indexes-format-6.md §3: one row an entity of a state table with
