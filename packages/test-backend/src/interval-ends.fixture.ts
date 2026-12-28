@@ -12,7 +12,7 @@
 // a state table by an op that writes nothing. Not seen: a day two writes stated, the
 // block naming only one of them (`delete-days-left.prop.test.ts` in store-pglite is for that).
 
-import type { ReadTx, TenantStore } from "@fluxvita/saveslot-kernel";
+import type { ReadTx, TenantStore, Tx } from "@fluxvita/saveslot-kernel";
 
 // biome-ignore lint/suspicious/noExplicitAny: blocks read as JSON
 type Any = any;
@@ -271,8 +271,12 @@ export interface Findings {
 
 /**
  * Checks each operation appended to `store` from now on into `to`. Told by the store's own notice
- * of a commit, it queues one read behind the write and wraps nothing, so the write's caller goes on
- * when it did. The log read is kept from one check to the next while storage is the same and still
+ * of a commit, it starts one read, so the write's caller goes on when it did. The checks of a store
+ * run one after another, as they share the log read; a write asked for while one is queued or
+ * running waits for it, so that each check reads the state its write left, as it did when a
+ * tenant's reads and writes took turns on one connection: a read-only connection beside the
+ * store's own would otherwise let the next write commit first, and a block it clears would not be
+ * checked. A reusable store's `reset` is such a write. The log read is kept from one check to the next while storage is the same and still
  * has the event it ends at; a test that puts another log in its place has it read again from the
  * start. The event's hash does not tell that alone: it is of the headers, and a test that puts its
  * log and its clock back writes the same headers over other content. Emptying the table gives it a
@@ -280,6 +284,10 @@ export interface Findings {
  */
 export function watch(store: TenantStore, to: Findings): void {
   const read = store.read.bind(store);
+  const write = store.write.bind(store);
+  // The last check queued, settled either way; `queued` while one has not ended.
+  let last: Promise<void> = Promise.resolve();
+  let queued = 0;
   let log = new ReadLog();
   let end: { readonly seq: number; readonly hash: string; readonly file: string } | undefined;
   const check = (ops: ReadonlySet<number>) =>
@@ -306,12 +314,25 @@ export function watch(store: TenantStore, to: Findings): void {
       to.found.push(...log.unnamed(ops));
     });
   store.listen?.((heads) => {
-    const p = check(new Set(heads.map((h) => h.seq))).catch((e: { code?: unknown }) => {
-      // The store closed or taken over before the read ran: that operation is not checked.
-      if (!GONE.has(e.code)) throw e;
-    });
+    const ops = new Set(heads.map((h) => h.seq));
+    queued += 1;
+    const p = last
+      .then(() => check(ops))
+      .catch((e: { code?: unknown }) => {
+        // The store closed or taken over before the read ran: that operation is not checked.
+        if (!GONE.has(e.code)) throw e;
+      })
+      .finally(() => {
+        queued -= 1;
+      });
+    last = p.catch(() => {});
     to.running.add(p);
     // Reported at the test's end; not as an unhandled rejection before it.
     p.catch(() => {});
+  });
+  // With no check to wait for, the write is asked for at once, in the order its caller asked it.
+  Object.assign(store, {
+    write: <T>(fn: (tx: Tx) => Promise<T>): Promise<T> =>
+      queued === 0 ? write(fn) : last.then(() => write(fn)),
   });
 }
