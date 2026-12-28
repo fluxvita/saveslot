@@ -118,6 +118,8 @@ const SPEC_PATHS: ReadonlyArray<readonly [string, string, "meta" | "data"]> = [
   ["write.head", "ops/0/noop", "meta"],
   ["write.head", "ops/0/explicit", "meta"],
   ["write.head", "ops/0/valid", "data"],
+  ["write.head", "ops/0/op_sources", "meta"],
+  ["write.head", "ops/0/valid_sources", "meta"],
   ["write.head", "ops/0/revert", "meta"],
   ["write.head", "ops/0/acknowledge", "meta"],
   ["write.head", "ops/0/named_fields", "meta"],

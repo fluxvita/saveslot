@@ -197,6 +197,13 @@ export interface OpEncoding {
   readonly sources: readonly Seq[];
   readonly validSources?: readonly Seq[];
   readonly opSources?: readonly Seq[];
+  /**
+   * Of the op's evidence, the sources recorded before this operation (cited by `source_ref`), in
+   * order. Those its `write.base` does not list are recorded in that event's `op_sources`, or, for
+   * an op without one, all of them in the head's `ops/<i>/op_sources` (09 §5.7), so that deleting
+   * one finds the operation.
+   */
+  readonly older?: readonly Seq[];
   /** By field, the sources `evidence_by_field` maps it to; a field not here has `sources`. */
   readonly fieldSources?: Readonly<Partial<Record<FieldId, readonly Seq[]>>>;
   /** The fields `evidence_by_field` points at, in the table's order (`ops/<i>/explicit`). */
@@ -447,7 +454,13 @@ export function encodeOp(
 
   const items: { type: "item.created" | "item.merged"; blocks: Blocks }[] = [];
   const written = r.items.length > 0 || r.kind === "undo";
-  if (!written) return { head, items };
+  const older = e.older ?? [];
+  if (!written) {
+    if (older.length > 0) head[`ops/${i}/op_sources`] = [...older];
+    const ofInterval = older.filter((s) => e.validSources?.includes(s) === true);
+    if (ofInterval.length > 0) head[`ops/${i}/valid_sources`] = ofInterval;
+    return { head, items };
+  }
 
   const base: Blocks = {
     target: {
@@ -463,7 +476,15 @@ export function encodeOp(
   };
   if (e.validSources !== undefined && e.validSources.length > 0)
     base["valid_sources"] = [...e.validSources];
-  if (e.opSources !== undefined && e.opSources.length > 0) base["op_sources"] = [...e.opSources];
+  const listed = new Set<unknown>([
+    ...(e.validSources ?? []),
+    ...(e.opSources ?? []),
+    ...Object.entries(base).flatMap(([p, b]) =>
+      p.startsWith("sources/") ? (b as { source?: Seq }[]).map((x) => x.source) : [],
+    ),
+  ]);
+  const opSources = [...(e.opSources ?? []), ...older.filter((s) => !listed.has(s))];
+  if (opSources.length > 0) base["op_sources"] = opSources;
   r.ack.forEach((a, k) => {
     base[`ack/${k}`] = ackOut(a);
   });

@@ -10,8 +10,9 @@
 //      `ops/<i>/set/<f>` by that field's value sources in op i, `ops/<i>/valid` by its interval's
 //      sources (an interval nobody gave has none and is never listed: `HeadBlocks.unsaid`),
 //      `ops/<i>/refs` by all of op i's evidence, `ops/<i>/premise_valid/<j>` without `deps` as the block it comes from (§5.7: `given` all the op's evidence, `row_time` the
-//      op's own time block); any head event's `task`, `request_key`, `idempotency` by every
-//      source of the operation (§5.1). "All of op i's evidence" is its `api_call`, what its base
+//      op's own time block, or all the op's evidence where its time field is a no-op); any head event's `task`, `request_key`, `idempotency` by every
+//      source of the operation (§5.1), those cited without a value resting on them too
+//      (`op_sources` of a base write, a write head or an `item.resolved`). "All of op i's evidence" is its `api_call`, what its base
 //      writes cite, and every other source the operation recorded (the request's evidence and the
 //      ops' inline evidence, which the log does not tell apart: more, never less);
 //   4. blocks whose `deps` name a contribution taken away (by (event, target), not by index) or a
@@ -70,11 +71,24 @@ export interface HeadBlocks {
    */
   readonly timeBlock: ReadonlyMap<number, string>;
   /**
+   * The ops on an event table whose time field is a no-op (`ops/<i>/noop`, §5.7): no block of the
+   * write holds the day a `row_time` premise took from it.
+   */
+  readonly sameTime: ReadonlySet<number>;
+  /**
    * The ops whose `ops/<i>/valid` has neither end as the caller's: from now to the next change, or
    * a correction's span. Such a block has no source when the op's base write has no interval
    * sources either (§5.7). A caller may write the next change out: that base write has them.
    */
   readonly unsaid: ReadonlySet<number>;
+  /**
+   * The older sources an op without a base write cites (`ops/<i>/op_sources`, §5.7), by `i`, and
+   * those its interval comes from (`ops/<i>/valid_sources`).
+   */
+  readonly cited: ReadonlyMap<
+    number,
+    { readonly op: readonly Seq[]; readonly valid: readonly Seq[] }
+  >;
 }
 
 /** What `positionsOf` works on, read by `readPositionIndex`. */
@@ -223,16 +237,19 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
   const citing = index.bases.filter((b) => cites(b, sources));
   const ops = new Set<Seq>([...citing.map((b) => b.op), ...(index.decisions ?? [])]);
   for (const [op, xs] of index.operationSources) if (hit(xs)) ops.add(op);
+  for (const h of index.heads) if ([...h.cited.values()].some((x) => hit(x.op))) ops.add(h.op);
   for (const h of index.heads) {
     if (!ops.has(h.op)) continue;
     // The operation cites a deleted source (it is in `ops`): its identifiers go (§5.1).
     for (const p of h.paths) if (HEAD_IDS.has(p)) add(h.op, p);
     const basesOf = (i: number) => index.bases.filter((b) => b.op === h.op && b.opIndex === i);
-    const evidence = (i: number) => [
+    /** The op's own evidence, recorded with it, and what its base writes cite. */
+    const recorded = (i: number) => [
       ...basesOf(i).flatMap(allCited),
       ...(index.apiCalls.get(`${h.op}/${i}`) ?? []),
       ...(index.requestEvidence.get(h.op) ?? []),
     ];
+    const evidence = (i: number) => [...recorded(i), ...(h.cited.get(i)?.op ?? [])];
     const listed = new Set<string>();
     const listIf = (p: string, yes: boolean) => {
       if (!yes) return;
@@ -258,9 +275,17 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
         const i = Number(valid[1]);
         const given = basesOf(i).filter((b) => b.valid !== null);
         // Neither end given: nobody's words, so no source and never listed. Without a base write
-        // (every field a no-op) the log does not say whether an end was given: by all the evidence.
+        // (every field a no-op) the log does not say whether an end was given: by all the op's own
+        // evidence, and the older sources its interval comes from (`valid_sources` of the head).
         if (h.unsaid.has(i) && given.length === 0 && basesOf(i).length > 0) continue;
-        listIf(p, hit(given.length > 0 ? given.flatMap((b) => b.valid ?? []) : evidence(i)));
+        listIf(
+          p,
+          hit(
+            given.length > 0
+              ? given.flatMap((b) => b.valid ?? [])
+              : [...recorded(i), ...(h.cited.get(i)?.valid ?? [])],
+          ),
+        );
         continue;
       }
       const refs = /^ops\/(\d+)\/refs$/.exec(p);
@@ -270,12 +295,18 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
       const pv = /^ops\/(\d+)\/premise_valid\/(\d+)$/.exec(p);
       if (pv === null) continue;
       const ij = `${pv[1]}/${pv[2]}`;
-      if (h.premiseDeps.has(ij)) continue; // by its deps (4.)
       const i = Number(pv[1]);
+      if (h.premiseDeps.has(ij) && !h.sameTime.has(i)) continue; // by its deps (4.)
       const range = h.premiseRanges.get(ij);
-      // `given`: all the op's evidence. `row_time` from the op's own writing: as that block (§5.7).
+      // `given`: all the op's evidence. `row_time` from the op's own writing: as that block (§5.7);
+      // from a time field given as it was, which leaves no block: all the op's evidence.
       const time = h.timeBlock.get(i);
-      listIf(p, range === "row_time" ? time !== undefined && listed.has(time) : hit(evidence(i)));
+      listIf(
+        p,
+        range === "row_time" && !h.sameTime.has(i)
+          ? time !== undefined && listed.has(time)
+          : hit(evidence(i)),
+      );
     }
   }
 
@@ -440,11 +471,13 @@ export async function readPositionIndex(
     ])
   ).rows.map((r) => Number(r.op));
   const decisions = await readDecisionsCiting(tx, input.slot, srcSet);
+  const unused = await readHeadsCiting(tx, input.slot, srcSet);
   const ops = [
     ...new Set([
       ...ofSources,
       ...input.bases.filter((b) => cites(b, srcSet)).map((b) => b.op),
       ...decisions,
+      ...unused,
     ]),
   ];
   const recorded = (
@@ -474,7 +507,8 @@ export async function readPositionIndex(
     await tx.query<{ seq: unknown; path: string; body: string | null }>(
       `SELECT c.seq, c.path,
          CASE WHEN c.path LIKE 'ops/%/premises/%' OR c.path LIKE 'ops/%/premise_valid/%'
-           OR c.path LIKE 'ops/%/target' OR c.path LIKE 'ops/%/valid'
+           OR c.path LIKE 'ops/%/target' OR c.path LIKE 'ops/%/valid' OR c.path LIKE 'ops/%/noop'
+           OR c.path LIKE 'ops/%/op_sources' OR c.path LIKE 'ops/%/valid_sources'
            OR c.path = 'request' THEN c.body ELSE NULL END AS body
        FROM log_events e JOIN ${rawContentOf("$1")} c ON c.seq = e.seq
        WHERE e.seq = ANY($1) AND e.seq = e.op AND c.body IS NOT NULL
@@ -488,7 +522,9 @@ export async function readPositionIndex(
     const premiseRanges = new Map<string, string>();
     const premiseDeps = new Set<string>();
     const timeBlock = new Map<number, string>();
+    const noop = new Map<number, readonly string[]>();
     const unsaid = new Set<number>();
+    const cited = new Map<number, { op: readonly Seq[]; valid: readonly Seq[] }>();
     // The version the request was read in: a write head's `request.sv`.
     const request = rows.find((r) => r.path === "request");
     const sv = request?.body == null ? undefined : (JSON.parse(request.body) as Obj)["sv"];
@@ -514,6 +550,17 @@ export async function readPositionIndex(
           unsaid.add(Number(valid[1]));
         continue;
       }
+      const same = /^ops\/(\d+)\/noop$/.exec(r.path);
+      if (same !== null) {
+        noop.set(Number(same[1]), b as unknown as string[]);
+        continue;
+      }
+      const by = /^ops\/(\d+)\/(op|valid)_sources$/.exec(r.path);
+      if (by !== null) {
+        const x = cited.get(Number(by[1])) ?? { op: [], valid: [] };
+        cited.set(Number(by[1]), { ...x, [by[2] as "op" | "valid"]: b as unknown as Seq[] });
+        continue;
+      }
       const m = /^ops\/(\d+)\/(premises|premise_valid)\/(\d+)$/.exec(r.path);
       if (m === null) continue;
       const ij = `${m[1]}/${m[3]}`;
@@ -526,7 +573,13 @@ export async function readPositionIndex(
       premiseRanges,
       premiseDeps,
       timeBlock,
+      sameTime: new Set(
+        [...noop]
+          .filter(([i, fields]) => fields.some((f) => timeBlock.get(i) === `ops/${i}/set/${f}`))
+          .map(([i]) => i),
+      ),
       unsaid,
+      cited,
     });
   }
 
@@ -614,6 +667,28 @@ async function readDecisionsCiting(
   return r.rows
     .filter((x) => (JSON.parse(x.body) as Seq[]).some((s) => sources.has(s)))
     .map((x) => Number(x.op) as Seq);
+}
+
+/**
+ * The slot's writes with an op that has no base write and cites one of `sources`
+ * (`ops/<i>/op_sources` of a write head, metadata). A write after the source only, as above.
+ */
+async function readHeadsCiting(
+  tx: ReadTx,
+  slot: string,
+  sources: ReadonlySet<Seq>,
+): Promise<Seq[]> {
+  if (sources.size === 0) return [];
+  const r = await tx.query<{ seq: unknown; body: string }>(
+    `SELECT e.seq, c.body FROM log_events e
+     JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'ops/%/op_sources'
+     WHERE e.type = 'write.head' AND e.slot = $1 AND e.seq > $2 AND c.body IS NOT NULL
+     ORDER BY e.seq`,
+    [slot, Math.min(...sources)],
+  );
+  return r.rows
+    .filter((x) => (JSON.parse(x.body) as Seq[]).some((s) => sources.has(s)))
+    .map((x) => Number(x.seq) as Seq);
 }
 
 /**

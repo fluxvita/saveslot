@@ -359,7 +359,7 @@ export const HEADER_RULES = {
  * `slot.policy_set`, `schema.compiled` and
  * `principal.revoked` also at 2, `schema.compiled` at 3, 4 and 5 too; `slot.policy_set` at 3
  * (`undo_revoke_others`) and 4 (`user_session_only`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`);
- * `write.head` at 2 (`origin`) and `source.recorded` at 2 (`page_action`); `premise.changed` at 2
+ * `write.head` at 2 (`origin`) and 3 (`ops/<i>/op_sources`) and `source.recorded` at 2 (`page_action`); `premise.changed` at 2
  * (`repointed`, `since`).
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
@@ -381,7 +381,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "schema.switched": [1],
   "schema.migration_failed": [1],
   "source.recorded": [1, 2],
-  "write.head": [1, 2],
+  "write.head": [1, 2, 3],
   "write.base": [1],
   "write.derived": [1],
   "item.created": [1, 2],
@@ -464,12 +464,13 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
     "schema.compiled": [5],
   },
   // 5: what 0.7.0 reads: a write made on the page of an Artifact, its `origin` (§5.7) and its
-  // sources of kind `page_action` (§5.6); and a deletion by source, or its cancellation, that takes
+  // sources of kind `page_action` (§5.6); an op with no base write that cites an older source
+  // (`ops/<i>/op_sources`, §5.7); and a deletion by source, or its cancellation, that takes
   // that release's rules to replay (§5.9), with the marks of premises it repoints or gives back
   // (§5.10); and the values an older version left wrong, put right.
   {
     "source.recorded": [2],
-    "write.head": [2],
+    "write.head": [2, 3],
     "deletion.confirmed": [3],
     "deletion.cancelled": [2],
     "premise.changed": [2],

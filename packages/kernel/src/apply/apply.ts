@@ -95,6 +95,7 @@ import {
   type PrincipalRow,
   RebuildFailed,
 } from "./model.ts";
+import { checkCitedOnce, checkOlderSources } from "./older-sources.ts";
 import { checkPageSources } from "./page-action.ts";
 import { checkPremiseChanges } from "./premise-changes.ts";
 import {
@@ -2876,6 +2877,14 @@ export async function applyEvents(
       // A head applied in this call is the one its operation's write.base events ask for: kept as
       // given, so that they do not read back from the log the head this call holds already.
       if (p.type === "write.head") heads.set(tx, { op: ev.seq, head: p, stored: ev });
+      if (p.type === "write.head")
+        await checkOlderSources(tx, ev.seq, ev.header["slot"] as string | undefined, p.present);
+      else if (p.type === "write.base")
+        checkCitedOnce(
+          ev.seq,
+          p.present,
+          (await headOf(tx, Number(ev.header["op"] ?? ev.seq)))?.present,
+        );
       // A write made on a page (09 §5.6): its sources go together, and only under its `origin`.
       if (p.type === "write.head" && p.present["origin"] !== undefined)
         await checkPageSources(tx, ev.seq, p.present);

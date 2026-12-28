@@ -3637,6 +3637,7 @@ async function writeIn(
       ...(verToken !== undefined ? { verToken } : {}),
       sv,
       sources: sourcesOf(o),
+      older: sourcesOf(o).filter((s) => s < op),
       ...(o.evidenceByField !== undefined
         ? {
             fieldSources: Object.fromEntries(

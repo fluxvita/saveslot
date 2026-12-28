@@ -114,6 +114,8 @@ describe("event format versions (§1.7)", () => {
     // A write made on a page (§5.6, §5.7): version 5.
     expect(eventFormatVersion("write.head", 1)).toBe(1);
     expect(eventFormatVersion("write.head", 2)).toBe(5);
+    // An op without a base write that cites an older source (§5.7): version 5.
+    expect(eventFormatVersion("write.head", 3)).toBe(5);
     expect(eventFormatVersion("source.recorded", 2)).toBe(5);
     // Values put right (§5.14), a type added after the first version: from 5 on.
     expect(eventFormatVersion("values.resettled", 5)).toBe(5);

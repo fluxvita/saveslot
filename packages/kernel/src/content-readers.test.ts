@@ -180,6 +180,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the step to format 6: the compiled definitions of the versions made current (metadata), as stored, to build each physical table's indexes as replay does; which items a deletion's restatement gives as having no value (noValueSources: whether the block an item's source rows name holds `no_value` or `uncovered` and no `value`, never the value), to write their source rows as apply does; the result targets of deletion confirmations and cancellations (metadata), to fill deletion_versions as apply does (run)",
       readers: { physicalDefinitions: 1, noValueSources: 1, run: 1 },
     },
+    "apply/older-sources.ts": {
+      why: "the older sources a write head says it cites: their own `target` (the kind; metadata), which stays once a source is deleted",
+      readers: { checkOlderSources: 1 },
+    },
     "apply/deletion-version.ts": {
       why: "which rows a deletion or a cancellation touched, for a cancellation's `v` and a premise's mark: its `target`, `positions` and `results/<k>/target` (metadata)",
       readers: { deletionMetadata: 1 },
@@ -230,6 +234,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         tablesOf: 1,
         readPositionIndex: 5,
         readDecisionsCiting: 1,
+        readHeadsCiting: 1,
         readOnlyCancelled: 2,
         readDeletionPositions: 1,
       },
@@ -269,6 +274,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/deletion-plan.ts": {
       why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); the entries and scopes written before 0.5.1 that a deletion lists by their ends (removalEntriesResting, #1119): `impact/<k>` and `scope_valid` on the row, pending blocks included on purpose (a block another pending deletion lists must still be listed by this one, or cancelling that deletion leaves it behind), only their intervals, kind, field, `op` and `gap` read, to list them; the row's revert write-backs' `span/*` blocks written before 0.5.1 (writeBacksResting, #1171), pending blocks included on purpose for the same reason, only whether they are there; the row's item entries (`impact`, `current`, `previous`) that keep an end a deleted write stated, written before 0.6.1 (endsResting, #1521), pending blocks included on purpose for the same reason, only their interval and `deps` read, to list them; the blocks deletions and cancellations on the row gave, themselves or in the item events of their operation (givenResting), pending blocks included on purpose for the same reason, only their `deps` read and, on a state table, an item entry's field, value and interval, compared to tell which item gives the value, to list them; whether a switch's `tables/<t>` block is there (checksumsInvalidated), one another pending deletion lists included, to list it too, never what it holds; with, metadata, the item's `target` (its ID) and its creation's `target` (the origin event), never a value; else metadata (compiled)",
       readers: {
+        rowOfOp: 1,
         awaitingReferredBy: 1,
         removalEntriesResting: 3,
         writeBacksResting: 1,

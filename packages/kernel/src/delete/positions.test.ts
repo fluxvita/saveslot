@@ -366,6 +366,8 @@ describe("a deletion's positions", () => {
         [1, "ops/1/valid"],
       ]),
       unsaid: new Set(),
+      cited: new Map(),
+      sameTime: new Set(),
     };
     const index: PositionIndex = {
       ...emptyIndex,
@@ -475,6 +477,42 @@ describe("a deletion's positions", () => {
     });
   });
 
+  it.each([false, true])(
+    "a row_time premise of an op whose time field is a no-op: by all the op's evidence, with deps (%s) or not",
+    (deps) => {
+      const at = (source: number, same: boolean) =>
+        paths(
+          positionsOf({
+            sources: [source],
+            deleted: new Set(),
+            restated: [],
+            index: {
+              ...emptyIndex,
+              operationSources: new Map([[60, [61]]]),
+              requestEvidence: new Map([[60, [61]]]),
+              heads: [
+                {
+                  op: 60,
+                  paths: ["ops/0/premises/0", "ops/0/premise_valid/0"],
+                  premiseRanges: new Map([["0/0", "row_time"]]),
+                  premiseDeps: new Set(deps ? ["0/0"] : []),
+                  timeBlock: new Map([[0, "ops/0/set/f3"]]),
+                  sameTime: new Set(same ? [0] : []),
+                  unsaid: new Set(),
+                  cited: new Map([[0, { op: [22], valid: [] }]]),
+                },
+              ],
+            },
+            self: SELF,
+          }),
+        );
+      for (const source of [22, 61]) {
+        expect(at(source, true)).toContain("60 ops/0/premise_valid/0");
+        expect(at(source, false)).not.toContain("60 ops/0/premise_valid/0");
+      }
+    },
+  );
+
   it("any head event's identifiers: a resolution's task and request key with its api_call", () => {
     const index: PositionIndex = {
       ...emptyIndex,
@@ -487,6 +525,8 @@ describe("a deletion's positions", () => {
           premiseDeps: new Set(),
           timeBlock: new Map(),
           unsaid: new Set(),
+          cited: new Map(),
+          sameTime: new Set(),
         },
       ],
     };
@@ -507,6 +547,8 @@ describe("a deletion's positions", () => {
           premiseDeps: new Set(),
           timeBlock: new Map(),
           unsaid: new Set(),
+          cited: new Map(),
+          sameTime: new Set(),
         },
       ],
     };

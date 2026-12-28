@@ -106,7 +106,7 @@
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
-| 5 | 版本 4，加上 0.7.0 开始读懂的：在 Artifact 页面上做的写入，0.7.0 只读、不写：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7），`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。再加上只有 0.7.0 的规则才能重放的按来源删除，0.7.0 自己也写：`deletion.confirmed` 的 `v` = 3，`deletion.cancelled` 的 `v` = 2，情形逐条列在 §5.9。还有这类删除给写入的前提带来的变化，0.7.0 只读、不写：`premise.changed` 的 `v` = 2，带 `repointed` 或 `since` 时写（§5.10）。再加上一种事件 `values.resettled`（`v` = 5，§5.14） |
+| 5 | 版本 4，加上 0.7.0 开始读懂的：在 Artifact 页面上做的写入，0.7.0 只读、不写：`write.head` 的 `v` = 2，带 `origin` 时写（§5.7），`source.recorded` 的 `v` = 2，`kind` 是 `page_action` 时写（§5.6）。0.7.0 自己也写的有两样：`write.head` 的 `v` = 3，没有基础写入的 op 引用了更早的源数据时写（§5.7）；以及只有 0.7.0 的规则才能重放的按来源删除：`deletion.confirmed` 的 `v` = 3，`deletion.cancelled` 的 `v` = 2，情形逐条列在 §5.9。还有这类删除给写入的前提带来的变化，0.7.0 只读、不写：`premise.changed` 的 `v` = 2，带 `repointed` 或 `since` 时写（§5.10）。再加上一种事件 `values.resettled`（`v` = 5，§5.14） |
 
 - **一种形状归第一个读懂它的发布版**，因新规则而加的 `v` 也一样：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -442,7 +442,7 @@
 | `request_key` | 数 | `{"key": <字符串>}` | 服务端由"连接实例 + 任务 + 规范化请求"算出的请求键。规范化请求含请求给出的版本（写入目标的与前提的）；兜底补上的不在其内（04-contract 第 14 节） |
 | `idempotency` | 数 | `{"key": <字符串>, "fingerprint": <哈希>}` | 调用方显式给的幂等键，与请求内容的指纹（按整个请求体算） |
 
-`task`、`request_key`、`idempotency` 只出现在调用方发起的头事件里。它们的来源：本操作的全部 `source.recorded` 事件，与被 `source_ref` 引用、并出现在本操作事件里的源数据（某个进了事件的 op 的 `sources/<字段ID>/<k>`、`valid_sources` 或 `op_sources` 列着它；操作是一次 `resolve` 时，`item.resolved` 的 `op_sources` 列着它）。其中任何一条被隐私删除，这三个块随之删除。没被任何进了事件的 op 用到的 `source_ref` 段不在其内：本操作没有记下对它的引用，请求里只有那条源数据的 ID，删掉它之后本操作里没有它的残留。宽限期内 `request_key` 与 `idempotency` 仍参与查重。同一个头事件里 `request_key` 与 `idempotency` 至多出现一个：调用方给了显式幂等键就只记 `idempotency`。
+`task`、`request_key`、`idempotency` 只出现在调用方发起的头事件里。它们的来源：本操作的全部 `source.recorded` 事件，与被 `source_ref` 引用、并出现在本操作事件里的源数据（某个进了事件的 op 的 `sources/<字段ID>/<k>`、`valid_sources` 或 `op_sources` 列着它，或写入头的 `ops/<i>/op_sources` 列着它（§5.7）；操作是一次 `resolve` 时，`item.resolved` 的 `op_sources` 列着它）。其中任何一条被隐私删除，这三个块随之删除。没被任何进了事件的 op 用到的 `source_ref` 段不在其内：本操作没有记下对它的引用，请求里只有那条源数据的 ID，删掉它之后本操作里没有它的残留。宽限期内 `request_key` 与 `idempotency` 仍参与查重。同一个头事件里 `request_key` 与 `idempotency` 至多出现一个：调用方给了显式幂等键就只记 `idempotency`。
 
 **只含按来源键 op 的 `write` 不记 `request_key`**：来源键本身让重发幂等（同样的内容再交一遍，结果是 `unchanged`），服务端不为这种请求算请求键。调用方给了显式幂等键、且请求产生了事件时，照旧记 `idempotency`；请求没产生事件时什么都不记。含普通 op 的请求照旧记 `request_key`。
 
@@ -881,12 +881,14 @@
 | path | 种类 | 内容 | 来源 |
 |---|---|---|---|
 | `request` | 元 | `{"sv": <整数>, "sv_basis": "explicit" \| "fallback", "op_count": <整数>}`：请求带的 schema 版本，它是调用方带的还是按读取记录兜底取得的，以及请求里 op 的总数（含没进事件的） | — |
-| `origin` | 元 | `{"artifact": "ar_…", "rev": <整数>}`：这次写入是在哪个 Artifact 的哪个修订的页面上做的；`rev` 不小于 1。只由服务端写。不是页面上的写入时不出现。有它的写 `v` = 2，没有的写 `v` = 1 | — |
+| `origin` | 元 | `{"artifact": "ar_…", "rev": <整数>}`：这次写入是在哪个 Artifact 的哪个修订的页面上做的；`rev` 不小于 1。只由服务端写。不是页面上的写入时不出现。写入头的 `v`：有 `ops/<i>/op_sources` 的写 3，不论有没有 `origin`；否则有 `origin` 的写 2；都没有的写 1 | — |
 | `ops/<i>/target` | 元 | 见下 | — |
 | `ops/<i>/set/<字段ID>` | 数 | 这个字段的**原始值**（§1.3）。只对不是无操作的字段记。来源键的键字段只在得到键的那次写入里记（按来源键新增，或补键） | 该字段在这个 op 里引用的全部证据（同时需要）；键字段：这个 op 的全部证据 |
 | `ops/<i>/noop` | 元 | 这个 op 里无操作的字段 ID 列表：`["f4"]`。按来源键命中已有行时，键字段也列在这里。没有无操作字段时不出现 | — |
 | `ops/<i>/explicit` | 元 | 这个 op 里按字段显式指向了证据的字段 ID 列表（`evidence_by_field` 的键，不含 `valid`；按表的字段顺序）：`["f2"]`。只用于同值判断：其中与所见版本同值的字段是佐证，不是无操作；重放与删除重放按它恢复判定的输入。没有显式字段时不出现 | — |
 | `ops/<i>/valid` | 数 | 区间参数的原始写法，见下 | `evidence_by_field` 的 `valid` 映射到的证据；没映射就是这个 op 的全部证据。起止都没给的没有来源，见下 |
+| `ops/<i>/op_sources` | 元 | 这个 op 用 `source_ref` 引用的更早的源数据：`[<源数据事件的 seq>]`，按证据的次序，不重复。只在这个 op 没有 `write.base`、又引用了更早的源数据时有，见下「没有基础写入的 op 引用的来源」 | — |
+| `ops/<i>/valid_sources` | 元 | 其中区间参数出自的那些：`[<源数据事件的 seq>]`。判据与 `write.base` 的 `valid_sources` 相同，一条都没有时不出现 | — |
 | `ops/<i>/revert` | 元 | `{"undo_op": <操作号>, "include_later": <布尔>}` | — |
 | `ops/<i>/acknowledge` | 元 | `["overwrite"]` | — |
 | `ops/<i>/named_fields` | 元 | 这个 op 里按名字引用的字段 ID 列表，供改名预览统计 | — |
@@ -938,7 +940,14 @@
 
 `corrected_span` 是意图为 `correct` 而起止都没传时的写法：区间取该字段包含"现在"、以挡点为界的那一段。`next_change` 与 `corrected_span` 解析出的端点是机械判定的结果，删除重放时按删除后的状态重新解析。但端点本身是由别的贡献求得的值（停在谁给出的挡点上），所以解析结果记在 `write.base` 的 `span/<字段ID>/<k>` 块里并带 `deps`（§3.5；给出挡点的贡献两侧都算）；给出挡点的贡献被删、或解析结果被删除重放改掉时，旧块清除，由删除事件的 `restated/<k>` 给出新值（§5.9）。
 
-**起止都没给的，这一块没有来源**：它记的是补上的默认写法，不是谁说的话，隐私删除不列它（§9.4）。两条都满足才算：两端是 `now` 与 `next_change`，或都是 `corrected_span`；这个 op 有 `write.base`，其中没有 `valid_sources`。调用方自己写明 `next_change` 的有 `valid_sources`，照旧按来源列。没有 `write.base` 的 op（全部字段都是无操作）看不出起止是不是调用方给的，按这个 op 的全部证据列；没有哪一项贡献要用它，清掉不影响重放。
+**起止都没给的，这一块没有来源**：它记的是补上的默认写法，不是谁说的话，隐私删除不列它（§9.4）。两条都满足才算：两端是 `now` 与 `next_change`，或都是 `corrected_span`；这个 op 有 `write.base`，其中没有 `valid_sources`。调用方自己写明 `next_change` 的有 `valid_sources`，照旧按来源列。没有 `write.base` 的 op，日志看不出起止是不是调用方给的：按它自己带的全部证据列，不看映射；引用的更早的源数据只在 `ops/<i>/valid_sources` 列着时才算。没有哪一项贡献要用它，清掉不影响重放。
+
+**没有基础写入的 op 引用的来源。** 引用（`source_ref`）不产生事件。有 `write.base` 的 op，引用的每条更早的源数据都记在那条事件里：`sources/<字段ID>/<k>`、`valid_sources`，两处都没列到的记进它的 `op_sources`。没有 `write.base` 的 op（例如全部字段都是无操作，或在没有区间的表上撤销一个已撤销的行）记在写入头的 `ops/<i>/op_sources` 与 `ops/<i>/valid_sources` 里。这样删除其中任何一条时，都找得到这次操作里出自它的内容（§5.9）。自己带的证据不列：它们是本操作的 `source.recorded`。
+
+- 解析时核对：列表不空、不重复，每个 `seq` 小于本事件的；有 `ops/<i>/op_sources` 必有 `ops/<i>/target`；`ops/<i>/valid_sources` 是同一个 op 的 `op_sources` 的一部分。`ops/<i>/valid` 可以已被清空，不要求它在。
+- `apply` 核对：列出的都是同一个 slot 的 `source.recorded`，`kind` 不是 `api_call` 或 `page_action`；同一个 op 有 `write.base` 时，写入头不能有它的 `op_sources`，引用只记在一处。这两块不落进任何表。
+- 之前的版本没有记这些引用，删除那条源数据时找不到那些操作，也不能补。
+- 按来源键写入、结果是 `unchanged` 或 `skipped` 的 op 不进事件，它引用的来源没有地方记；同一请求里有普通 op 时，请求键含它交来的内容（§9.5）。
 
 `ops/<i>/baseline`：按来源键写入时，判定用的所见版本按字段取，每个字段取它自己的同步基线位置（[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「按来源键写入」）。这一块只含字段 ID 与操作号，是写入时的日志位置，删除重放照记录用它，与兜底取得的 `ver` 同样处理。
 
@@ -971,6 +980,7 @@
 |---|---|---|
 | `given` | 调用方给的 `valid_at` / `valid_during` | 这个 op 的全部证据 |
 | `row_time`，出自这个 op 自己写下的时间字段或区间 | 依赖行这次写下的时间值（不论这一部分生效、成了候选还是进了待确认） | 与那一块相同（`ops/<i>/set/<字段ID>` 或 `ops/<i>/valid`）；那一块没有来源的，这一块也没有 |
+| `row_time`，依赖行在事件类表上，这个 op 写明了时间字段而值与原来相同（`ops/<i>/noop` 列着它） | 依赖行在 op 之后的时间值 | 这个 op 的全部证据：没有别的块记着这个值 |
 | `row_time`，出自别的贡献（这个 op 没写时间字段，或区间端点按 `next_change` / `corrected_span` 解析而来） | 依赖行在 op 之后的时间值 | 块里带 `deps`，指向给出它的贡献（§3.5） |
 
 取自依赖行的范围在声明时定下，之后依赖行的时间被改，这条声明的范围不跟着变。这一块被某次删除确认列入位置列表起（不等到墓碑），这条声明的范围按整条时间线处理（宁可多报），并在那次删除的检测里按整条时间线重判一次，变化写进同一操作的 `premise.changed`；撤回那次删除时范围恢复（仍被别的待执行删除列出的除外），同样重判一次（[`03-data-model/02-integrity-and-records.md`](03-data-model/02-integrity-and-records.md)「写入的前提」的「检测」）。墓碑只清空 `premise_decls` 里业务时间的副本。
@@ -997,7 +1007,7 @@
 | `existence/<k>` | 元 | 对"存在"的一项贡献，与字段一样按项记（事件类表、无时间表恒为 `k = 0`）。撤销：`{"status": …, "scope": "whole" \| "interval"}`；恢复存在（回掉一次撤销时的写回项）：另带 `"restored": true`。见下 | — |
 | `span/existence/<k>` | 数 | `scope` 为 `interval` 的那一项的区间：撤销的区间，或恢复存在的区间。回掉写回的项靠本块的 `deps` 记出处，所以写回落在整段时间上时也是 `interval`，区间写 `{}`；被别的项切开时可以起点开口，写 `{"to": …}`（§1.2）。只有调用方给的整体撤销是 `whole`、没有本块。见下 | 调用方给的撤销：`valid_sources`（调用方给的带区间的撤销总有这个块），另加本块的 `deps`；回掉写回的项：本块的 `deps` |
 | `valid_sources` | 元 | 区间参数的来源：`[<源数据事件的 seq>]`。状态类表上带区间参数的基础写入（写入与撤销）总有这个块：`evidence_by_field` 的 `valid` 映射到的段，没映射就是这个 op 的全部证据（没带证据时是它的 `api_call`）。不带区间参数的（状态类表上不给起点终点的写入、纠错的默认区间 `corrected_span`、整体撤销）没有这个块 | — |
-| `op_sources` | 元 | 操作来源：`[<源数据事件的 seq>]`。`undo` 的基础写入：这次请求的证据（没带时是它的 `api_call`）。调用方给的撤销：它的证据里不作区间来源的段，整体撤销是全部证据（没带时是它的 `api_call`）。一条都没有时不出现；之前的事件可能没有这个块 | — |
+| `op_sources` | 元 | 操作来源：`[<源数据事件的 seq>]`。`undo` 的基础写入：这次请求的证据（没带时是它的 `api_call`）。调用方给的撤销：它的证据里不作区间来源的段，整体撤销是全部证据（没带时是它的 `api_call`）。写入：用 `source_ref` 引用、而 `sources/<字段ID>/<k>` 与 `valid_sources` 都没有列到的更早的源数据（没有哪个值出自它，但请求键、临时名与前提日期出自这个 op 的全部证据）。一条都没有时不出现；之前的事件可能没有这个块 | — |
 | `duplicate` | 数 | 疑似重复的判定：`{"matched": [<行 ID>], "keys": [<字段 ID>], "deps": […]}`。`matched` 是命中的行：1 到 10 个，各出现一次，不含这一行自己，按最近写入排（被比中行上最后一次生效写入的操作号降序）；`keys` 是命中的那一组 `duplicate_keys`，非空、各字段一次。只在新增且已生效的行上有（目标是行，不是实体）。写入时判一次，之后不重算 | `deps`：被比中的那些行在这些字段上当时生效的贡献 |
 | `ack/<j>` | 数 | `acknowledge` 确认覆盖的一段：原来有值时 `{"field": "f2", "valid": {…}, "value": …, "op": <写下这一段的操作号>, "deps": […]}`；原来没有值时 `{"field": "f2", "valid": {…}, "no_value": true, "deps": […]}`，没有 `value` 与 `op`。`no_value` 与 `fields/<f>/<k>` 里的同名键同义：这一段原来没有值，不区分是实体无值还是字段没有贡献。`value` 与 `no_value` 恰有其一 | `deps`：写下这一段的贡献（原来有值时），给出这一段两端的贡献，这一段在一次撤销之内时另含那次撤销；这一段的端点是同一条 `write.base` 在这个字段上、盖着这一段的某一项的端点时，另含那一项；回退（撤回、回到合并基）的写回自己不说出任何日期，不写那一项，写它的这个端点来自的那些项（§3.5） |
 | `revert` | 元 | **回退记录**：这次写入回掉了哪几次操作在哪些目标上的改动，见下。`revert: {undo}` 与 `take_previous` 的基础写入都带它，形状相同。只有事件 `seq`、操作号与目标（字段 ID 或"存在"），不含下标与区间 | — |
@@ -1634,7 +1644,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 |---|---|
 | 被删的源数据 | `text` / `file` / `request` / `stated_at` |
 | 这些来源的贡献 | `write.base` 的 `fields/*/*`、`sources/*/*`、`literal/*/*`、`span/*/*`、带区间撤销的 `span/existence/*` |
-| 原始传参与操作标识 | `write.head` 的 `ops/<i>/set/*`、`ops/<i>/valid`（起止都没给的不列，§5.7）、`ops/<i>/refs`，以及来源与它们相同的 `ops/<i>/premise_valid/*`；相关操作的 `task`、`request_key`、`idempotency` |
+| 原始传参与操作标识（引用更早的源数据、又没有基础写入的 op，经写入头的 `ops/<i>/op_sources` 找到，§5.7） | `write.head` 的 `ops/<i>/set/*`、`ops/<i>/valid`（起止都没给的不列，§5.7）、`ops/<i>/refs`，以及来源与它们相同的 `ops/<i>/premise_valid/*`；相关操作的 `task`、`request_key`、`idempotency` |
 | `deps` 里有被删或被重述的贡献的块（§3.5） | 别的写入的 `span/*/*`、`span/existence/*`、`ack/*`、`duplicate`；带 `deps` 的 `ops/<i>/premise_valid/*`；事项的条目块与 `scope_valid`；更早的删除事件的 `results/*/fields/*/*`、`results/*/existence`、`restated/*`，沿搬运一项一项才追到的也算 |
 | `deps` 里有被删的贡献的补值段（被重述不算，§3.5 规则 1 的例外） | `schema.switched` 的 `backfill/*/*/*` |
 | `carried` 指向被删或被重述（无论结果）的贡献的项 | 搬运项的 `fields/*/*`、`sources/*/*`（搬运项没有 `literal` 块；它的 `span` 已在上一行） |
@@ -2254,7 +2264,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 - 它们的来源是**本次请求的证据**：本次请求的任何一段证据被隐私删除，它们随之清除。它们**不随**"无操作字段所同值的那个旧来源"清除。
 - 所以有这样一种情形：用户说过一句话 A（记下值 X），后来另一次请求原样带回了 X、并带着另一句话 B 的证据。隐私删除 A 之后，X 在全库的值、原文、区间里都检索不到；但那次请求的请求键还在，它是一个含 X 的哈希。
 - **按来源键写入的请求也在这条边界内**，有两种：
-  - **含普通 op 的请求**照旧记请求键，按原始请求体算，其中按来源键 op 的内容（包括 `unchanged`、`skipped`、没进事件的那些 op 交来的记录）同样进了这个哈希。它们只随这次请求自己的证据删除：一条同步来的记录被隐私删除之后，宽限期内下一次同步若仍交来它、又与普通 op 同在一个请求里，它的内容就进了一个新的请求键。连接器把按来源键的 op 与普通 op 分开请求即可避开。
+  - **含普通 op 的请求**照旧记请求键，按原始请求体算，其中按来源键 op 的内容（包括 `unchanged`、`skipped`、没进事件的那些 op 交来的记录）同样进了这个哈希。它们只随这次请求自己的证据删除：一条同步来的记录被隐私删除之后，宽限期内下一次同步若仍交来它、又与普通 op 同在一个请求里，它的内容就进了一个新的请求键。没进事件的 op 用 `source_ref` 引用的更早的源数据，这次请求里没有别的 op 引用时哪里都没有记（§5.7）：删除它不清掉这个请求键。连接器把按来源键的 op 与普通 op 分开请求即可避开。
   - **连接器的显式幂等键**：调用方给了 `idempotency_key`、且请求产生了事件时，指纹按整个请求体算，含没进事件的 op 的内容，规则同上。连接器用来源键就已幂等，一般不必再给显式幂等键。
   - 只含按来源键 op 的请求不记请求键（§5.1），没有这个问题；全部 op 都没进事件的请求什么都不留。
 - **看得出什么**：拿到这个租户存储的人，如果已经知道那次请求的其余全部内容，可以用猜测的 X 重算哈希来比对。哈希本身推不出 X。
