@@ -1556,6 +1556,31 @@ class Replay {
     return out;
   }
 
+  /**
+   * See `Recorded.lines`: those of what operation `n`, a decision or a revert, wrote back on one
+   * target. It says no day itself: each end is of the items in effect before it or of those it
+   * decided. A day none of them ends at is left out: not told apart, as an item's own.
+   */
+  linesOfWriteBack(
+    n: OpNumber,
+    back: readonly Item[],
+  ): Map<Point, { own: false; by: Set<string> }> {
+    const decided = this.decidedItems.get(n);
+    const out = new Map<Point, { own: false; by: Set<string> }>();
+    for (const p of endpoints(back.map((x) => x.valid))) {
+      const by = this.items.filter(
+        (x) =>
+          x.op < n &&
+          (effective(x.status) || decided?.has(etKey(x.event, x.target)) === true) &&
+          endsAt(x, p) &&
+          (x.target === back[0]?.target || x.target === "existence"),
+      );
+      if (by.length > 0)
+        out.set(p, { own: false, by: new Set(by.map((x) => etKey(x.event, x.target))) });
+    }
+    return out;
+  }
+
   /** Whether day `p` of contribution `key` is still given by someone who stands. */
   given(key: string, p: Point): boolean {
     const line = this.rec.lines.get(key)?.get(p);
@@ -3212,6 +3237,10 @@ class Replay {
       groups.set(key, [...(groups.get(key) ?? []), x]);
     }
     for (const [key, xs] of groups) {
+      if (o.kind !== "write" && o.kind !== "revoke") {
+        const lines = this.linesOfWriteBack(o.op, xs);
+        if (lines.size > 0) rec.lines.set(key, lines);
+      }
       rec.writeTime.set(
         key,
         xs.map((x) => ({ k: x.k, valid: x.valid, status: x.status, content: x.content })),
