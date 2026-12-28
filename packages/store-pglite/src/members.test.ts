@@ -348,11 +348,20 @@ describe("a connection a member issues", () => {
     for (const c of [active, revoked, disabled]) expect(await at(c.id)).toBe(none);
     expect(await stateOf(active.id)).toBe("active");
     const before = await tail();
-    expect(await revokeConnection(store, anchor, ctx(M), { id: mine.id })).toMatchObject({
-      state: "revoked",
-    });
-    await revokeConnection(store, anchor, ctx(M), { id: mine.id });
+    // Told as `connections.issue` tells it: without the issuer, which is for the user only.
+    for (const _ of ["revoked", "again"]) {
+      const r = await revokeConnection(store, anchor, ctx(M), { id: mine.id });
+      expect(r).toMatchObject({ id: mine.id, state: "revoked" });
+      expect(r).not.toHaveProperty("member");
+    }
     expect(await tail()).toBe(before + 1);
+    // One that revokes itself is told as little; the user is told.
+    const own = await issue(M, "own");
+    const itself = await revokeConnection(store, anchor, ctx(own.id), { id: own.id });
+    expect(itself).not.toHaveProperty("member");
+    expect(await revokeConnection(store, anchor, ctx(USER), { id: own.id })).toMatchObject({
+      member: { id: M },
+    });
   });
 
   it("its range is changed by the user, not by the member", async () => {

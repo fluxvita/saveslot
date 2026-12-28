@@ -83,7 +83,10 @@ export interface ConnectionRecord {
   readonly slots?: readonly SlotId[];
   readonly via: PrincipalVia;
   readonly client?: string;
-  /** The member that issued it, by its label now; absent for one the tenant's own user issued. */
+  /**
+   * The member that issued it, by its label now; absent for one the tenant's own user issued, and in
+   * what a member or a connection gets back (`toldTo`).
+   */
   readonly member?: { readonly id: MemberId; readonly label: string };
   readonly state: "active" | "revoked" | "disabled";
   /** The `principal.registered` event. */
@@ -125,6 +128,13 @@ function record(r: Row): ConnectionRecord {
     created_at: r.created_at,
     ...(r.state === "revoked" && r.revoked_at !== null ? { revoked_at: r.revoked_at } : {}),
   };
+}
+
+/** `r` as `actor` is told it: who issued it is for the user only (04-contract-types §8.1). */
+function toldTo(actor: PrincipalId, r: ConnectionRecord): ConnectionRecord {
+  if (isId("user", actor)) return r;
+  const { member: _, ...rest } = r;
+  return rest;
 }
 
 function scopesOf(given: readonly Scope[] | undefined): Scope[] {
@@ -233,8 +243,7 @@ export async function issueConnection(
         name: { name: params.name },
       },
     });
-    const { member: _, ...issued } = record((await principal(tx, id)) as Row);
-    return appended(store, tx, issued, seq);
+    return appended(store, tx, toldTo(actor, record((await principal(tx, id)) as Row)), seq);
   });
 }
 
@@ -500,7 +509,9 @@ export async function revokeConnection(
     // Who issued it is judged before its state is answered, in this transaction.
     const row = await connection(tx, params.id, isId("member", actor) ? actor : undefined);
     // Revoked or disabled already: nothing appended.
-    if (row.state !== "active") return noteEffect(record(row), { effect: "none" });
+    if (row.state !== "active") {
+      return noteEffect(toldTo(actor, record(row)), { effect: "none" });
+    }
     const seq = await revokeActive(
       tx,
       anchor,
@@ -510,7 +521,8 @@ export async function revokeConnection(
       actor === "system" ? { trigger: "oauth_refresh_replay" } : {},
     );
     committed = seq;
-    return appended(store, tx, record((await principal(tx, params.id)) as Row), seq);
+    const now = record((await principal(tx, params.id)) as Row);
+    return appended(store, tx, toldTo(actor, now), seq);
   });
   await advanceTo(anchor, ctx.tenant as TenantId, committed, o);
   return out;

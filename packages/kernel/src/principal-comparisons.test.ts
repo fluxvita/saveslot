@@ -53,8 +53,8 @@ const BY_ID: Allowed = {
   "kernel/src/ops/context.ts": [3, "who may call at all; an unknown one is refused"],
   "kernel/src/ops/members.ts": [1, "a new member's ID has a member's shape"],
   "kernel/src/ops/principals.ts": [
-    6,
-    "a new connection's ID has a connection's shape; a connection revokes only itself; a member issues within its own and revokes what it issued; any other must be the user",
+    7,
+    "a new connection's ID has a connection's shape; a connection revokes only itself; a member issues within its own and revokes what it issued; any other must be the user, and who issued a connection is told to the user only",
   ],
   "kernel/src/ops/tenant.ts": [1, "only the user makes a tenant; any other is refused"],
   "kernel/src/read/activity.ts": [
