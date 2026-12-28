@@ -27,6 +27,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 180_000 });
@@ -43,6 +44,7 @@ const TIME = {
 
 let s: ReusableStore;
 let scratch: ReusableStore;
+let spare: ReusableStore;
 let dir: string;
 let anchor: Any;
 let minute = 0;
@@ -97,10 +99,12 @@ const carryOut = (id: string) => {
 beforeAll(async () => {
   s = await openReusable("saveslot-resettled-delete-");
   scratch = await openReusable("saveslot-resettled-delete-scratch-");
+  spare = await openReusable("saveslot-resettled-delete-spare-");
 }, 180_000);
 afterAll(async () => {
   await s?.close();
   await scratch?.close();
+  await spare?.close();
 }, 180_000);
 beforeEach(async () => {
   await s.reset();
@@ -217,6 +221,9 @@ async function settledAgain(
 
 it.each(KINDS)("on a table of kind %s: listed, hidden, given back, and cleared", async (kind) => {
   const { op, mid, word } = await settledAgain(kind);
+  // The event last: replayed from empty, exported and imported, and through the upgrade step that
+  // fills the activity list from the log.
+  await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
   const holds = () =>
     sql("SELECT seq, path FROM log_content WHERE body LIKE '%quince%' ORDER BY seq, path");
   expect((await holds()).map((x) => `${Number(x.seq)} ${x.path}`)).toContain(`${op} restated/0`);
@@ -247,6 +254,7 @@ it.each(KINDS)("on a table of kind %s: listed, hidden, given back, and cleared",
       table_name,
     ).toEqual([]);
   expect(await word()).toBeNull();
+  await scratch.reset();
   const r = await reconcileLog({ live: s.store, scratch: scratch.store });
   expect(r.mismatches).toEqual([]);
   expect(r.mismatches_total).toBe(0);
