@@ -38,6 +38,7 @@ import {
   candidatesOut,
   closingOf,
   droppedFieldsOf,
+  entriesInVersion,
   entriesOnFields,
   type ItemEntries,
   impactOut,
@@ -857,7 +858,13 @@ async function detailOf(
   const own = inVersion.table;
   const e =
     own?.kind === "base"
-      ? entriesOnFields(written, (id) => own.fields.some((f) => f.id === id))
+      ? entriesOnFields(
+          // The current version is 1: there was no switch.
+          place.slot.sv === 1
+            ? written
+            : entriesInVersion(written, await slotVersions(tx, place.slot.slot), sv),
+          (id) => own.fields.some((f) => f.id === id),
+        )
       : written;
   const at = { slot: place.slot.slot, sv };
   const n = namingOf(inVersion.table, who, inVersion.slot);

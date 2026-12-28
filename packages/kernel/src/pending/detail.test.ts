@@ -21,6 +21,7 @@ const entries: ItemEntries = {
   matched: [],
   opOfEvent: new Map(),
   actorOfOp: new Map(),
+  givenBy: new Map(),
 };
 
 const referrer = (table: string, row: string, field: string) => ({
