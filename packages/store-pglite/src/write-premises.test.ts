@@ -1078,6 +1078,36 @@ describe("the depending row's own business time", () => {
   );
 
   it(
+    "an event row's time written again as an earlier op of the same request made it: deps to that op's",
+    async () => {
+      const on = await aBudget();
+      const first = await ok({
+        ops: [{ intent: "insert", table: "meetings", set: { at: "2026-10-20T10:00:00Z[UTC]" } }],
+      });
+      const target = { table: "meetings", row: first.ops[0]?.target.row };
+      const at = "2026-11-03T10:00:00Z[UTC]";
+      const w = await ok({
+        ops: [
+          { intent: "update", ...target, ver: first.ops[0]?.ver, set: { at } },
+          { intent: "update", ...target, set: { at, title: "sync" }, premises: [on] },
+        ],
+      });
+      const bases = await s.store.read(async (tx) => {
+        const r = await tx.query<{ seq: unknown }>(
+          "SELECT seq FROM log_events WHERE op = $1 AND type = 'write.base' ORDER BY seq",
+          [w.seq],
+        );
+        return r.rows.map((x) => Number(x.seq));
+      });
+      expect((await premiseBlocks(w.seq))["ops/1/premise_valid/0"]).toEqual({
+        at: "2026-11-03",
+        deps: [{ event: bases[0], field: "f12", k: 0 }],
+      });
+    },
+    T,
+  );
+
+  it(
     "an event row's time field of zoned_datetime: its instant, a day on a date target",
     async () => {
       const on = await aBudget();
