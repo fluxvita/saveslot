@@ -558,15 +558,9 @@ describe.each(["none_required", "one_required"])("%s, a day two contributions aw
           const y = step[1] as string;
           if (step[0] === "-") ids[y] = await confirm(y);
           else if (step[0] === "!") await carryOut(ids[y] as string);
-          else if (y === "A" && name === "one_required" && between.length === 0) {
-            // With a required field the first deletion closed the undo's item, which the second one
-            // lists: the first is not cancelled before the second is.
-            await expect(cancel(ids[y] as string)).rejects.toMatchObject({
-              code: "internal",
-              detail: { reason: "not_implemented" },
-            });
-            return;
-          } else await cancel(ids[y] as string);
+          // With a required field the first deletion closed the undo's item, which the second one
+          // lists: cancelled before the second is, the first gives the item's entries again.
+          else await cancel(ids[y] as string);
         }
         expect(await left(["2025-02-04", "2025-09-13"])).toEqual({ blocks: [], exported: [] });
       },
@@ -576,10 +570,10 @@ describe.each(["none_required", "one_required"])("%s, a day two contributions aw
 });
 
 // The first deletion gives an item's entries again, the second closes the item, the third lists the
-// entries: the second is not cancelled before the third is, and the refusal names the third.
+// entries: the second is cancelled while the third is pending, or after it, and gives them again.
 describe("an item given again, then closed, then listed", () => {
   const set = (v: string) => ({ x: v, y: v });
-  it.each([
+  describe.each([
     [
       "none_required",
       [
@@ -599,32 +593,29 @@ describe("an item given again, then closed, then listed", () => {
       ],
       "B C A",
     ],
-  ] as [string, Said[], string][])(
-    "%s",
-    async (name, writes, order) => {
-      const gave = await said(name, writes);
-      const last = gave[writes.at(-1)?.[0] as string];
-      const undo = {
-        entity: gave["A"].target.entity,
-        ver: last.ver ?? gave["C"].ver,
-        revert: { undo: gave["C"].seq },
-      };
-      await said(name, [["U", undo]]);
-      const [first, second, third] = order.split(" ") as [string, string, string];
-      const ids: Record<string, string> = {};
-      for (const x of [first, second, third]) ids[x] = await confirm(x);
-      const refused = await cancel(ids[second] as string).then(
-        () => undefined,
-        (e) => e,
-      );
-      expect(refused).toMatchObject({ code: "internal", detail: { reason: "not_implemented" } });
-      expect(JSON.stringify(refused.detail)).toContain(ids[third]);
-      await cancel(ids[third] as string);
-      await cancel(ids[second] as string);
-      await carryOut(ids[first] as string);
-      const day = { A: "2025-04-22", B: "2025-04-22" }[first] as string;
-      expect(await left([day])).toEqual({ blocks: [], exported: [] });
-    },
-    T,
-  );
+  ] as [string, Said[], string][])("%s", (name, writes, order) => {
+    it.each(["pending", "cancelled"])(
+      "the third %s",
+      async (state) => {
+        const gave = await said(name, writes);
+        const last = gave[writes.at(-1)?.[0] as string];
+        const undo = {
+          entity: gave["A"].target.entity,
+          ver: last.ver ?? gave["C"].ver,
+          revert: { undo: gave["C"].seq },
+        };
+        await said(name, [["U", undo]]);
+        const [first, second, third] = order.split(" ") as [string, string, string];
+        const ids: Record<string, string> = {};
+        for (const x of [first, second, third]) ids[x] = await confirm(x);
+        if (state === "cancelled") await cancel(ids[third] as string);
+        await cancel(ids[second] as string);
+        await carryOut(ids[first] as string);
+        if (state === "pending") await carryOut(ids[third] as string);
+        const day = { A: "2025-04-22", B: "2025-04-22" }[first] as string;
+        expect(await left([day])).toEqual({ blocks: [], exported: [] });
+      },
+      T,
+    );
+  });
 });

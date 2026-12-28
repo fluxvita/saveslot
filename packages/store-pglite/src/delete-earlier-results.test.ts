@@ -8,6 +8,7 @@ import {
   BACK,
   cancel,
   carryOut,
+  FIRST,
   holding,
   KINDS,
   OPEN,
@@ -197,6 +198,37 @@ describe.each(KINDS)("a table of kind %s, entries a cancellation alone gave", (k
       if (then === "cancelled") await cancel(first);
       else await carryOut(first);
       await carryOut(second);
+      expect(await holding("quince")).toEqual([]);
+      expect(await readsGiving(r.on, "quince")).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+// Found by delete-earlier-results.prop.test.ts, seed 1352712919: the cancellation puts the item back
+// while a deletion lists its entries, and gives them again under that deletion, which takes the row
+// back to "quince". What it gave goes with the source of "quince".
+describe.each(KINDS)("a table of kind %s, an item put back under another deletion", (kind) => {
+  it.each(["cancelled", "carried out"])(
+    "the other deletion is %s",
+    async (then) => {
+      const r = await row(kind);
+      const quince = await FIRST["a candidate adopted"](r);
+      await r.set("medlar");
+      const medlar = requests();
+      await BACK.undo(r);
+      await OPEN["a conflict"](r);
+      const closing = await remove(requests());
+      const other = await remove(medlar);
+      await cancel(closing);
+      expect((await holding("quince")).map((x) => x.at)).toContain("item.refreshed current/0");
+      const last = await remove(quince);
+      expect(await readsGiving(r.on, "quince")).toEqual([]);
+      await replaysTheSame();
+      if (then === "cancelled") await cancel(other);
+      else await carryOut(other);
+      await carryOut(last);
       expect(await holding("quince")).toEqual([]);
       expect(await readsGiving(r.on, "quince")).toEqual([]);
       await replaysTheSame();
