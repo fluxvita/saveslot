@@ -1536,6 +1536,14 @@ describe("what 05 §6 asks for", () => {
     expect(outside(e)).not.toContain("spending");
   });
 
+  it("a table dropped since: the operation, and that history_as_of reads it before that", () => {
+    const e = { code: "unknown_table", param: "table", name: "notes", nearest: [] };
+    expect(renderError({ ...e, dropped: { seq: 40 } })).toContain(
+      "Operation #40 dropped a table of this name: history_as_of reads it, with an as_of earlier than #40.",
+    );
+    expect(renderError(e)).not.toContain("dropped");
+  });
+
   it("errors: what was refused, the nearest names, the details, the message inside, the next step", () => {
     const u = renderError(ERRORS["error_unknown_table"] as R);
     expect(u).toContain("Refused: unknown_table · parameter");

@@ -5463,6 +5463,12 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
       )}`,
     );
   }
+  // `history` on a table dropped since: what still reads it.
+  const drop = error["dropped"];
+  if (isObj(drop) && typeof drop["seq"] === "number")
+    lines.push(
+      t`Operation #${num(drop["seq"])} dropped a table of this name: history_as_of reads it, with an as_of earlier than #${num(drop["seq"])}.`,
+    );
   // An undo of a write whose changes were all on fields dropped since: which.
   const gone = arr(error["dropped_fields"]);
   if (gone.length > 0)

@@ -147,6 +147,11 @@ export function describeError(
         ...(typeof message === "string" ? t`: ${untrusted(message)}` : []),
       ],
     ];
+    // `history` on a table dropped since: what still reads it, as the MCP text says it.
+    const dropped = Object.hasOwn(e.body, "dropped") ? e.body["dropped"] : undefined;
+    const by = (dropped as { seq?: unknown } | null | undefined)?.seq;
+    if (typeof by === "number")
+      lines.push(t`  ${words(TEXTS.droppedBy)} #${num(by)}. ${words(TEXTS.droppedRead)}`);
     // Each detail (a compile failure's positions among them, 06 §4.3 slot create; a write's fields
     // without a value, by op, table, field and stretch, 04-contract-types §9): its code, and where
     // it is. The stretch is written as reads write periods (open at the start, or all time).

@@ -791,6 +791,24 @@ describe("history", () => {
     });
   });
 
+  it("history as-of --key of a name no table has now: asked all the same, the value as written", async () => {
+    bodies.length = 0;
+    answer = (req, res) =>
+      req.method === "GET"
+        ? json(res, 404, {
+            error: { code: "unknown_table", message: "unknown table", name: "old" },
+          })
+        : json(res, 200, AS_OF);
+    const r = await cli(["history", "as-of", "old", "--key", "category=food", "#5"]);
+    expect(r.code).toBe(0);
+    expect(bodies.at(-1)).toEqual({
+      table: "old",
+      entity_key: { category: "food" },
+      mode: "as_of",
+      as_of: 5,
+    });
+  });
+
   it("history as-of --key: the entity by its key, the point last", async () => {
     answering();
     bodies.length = 0;

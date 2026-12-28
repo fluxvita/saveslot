@@ -71,6 +71,20 @@ describe("an error's text (06 §6.3)", () => {
     ]);
   });
 
+  it("a table dropped since: the operation, and that history as-of reads it before that", () => {
+    const e = new ContractCallError(404, {
+      code: "unknown_table",
+      message: 'unknown table "notes"',
+      name: "notes",
+      dropped: { seq: 40 },
+    });
+    expect(text(e).split("\n")).toEqual([
+      'error unknown_table: 「unknown table "notes"」',
+      "  A table of this name was dropped by operation #40. Read it with saveslot history as-of and an earlier point.",
+      "  See the tables with saveslot slot list.",
+    ]);
+  });
+
   it("an import refused for placeholders without their content: export again with the pending content, the confirmation's seq", () => {
     const e = new ContractCallError(400, {
       code: "import_rejected",
