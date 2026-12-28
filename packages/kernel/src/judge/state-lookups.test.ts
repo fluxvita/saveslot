@@ -9,15 +9,33 @@ import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { canonical, type Interval, within } from "../time/index.ts";
+import { acrossSwitches } from "./across.ts";
 import { JudgeError } from "./errors.ts";
+import { advance } from "./fates.fixture.ts";
+import { itemsByRecords } from "./fates.ts";
 import { judgeOp } from "./judge.ts";
-import type { Judgement, OpRecord, TableShape } from "./model.ts";
-import { contributionKey, replayDeletion } from "./replay-deletion.ts";
+import type {
+  FillItem,
+  Judgement,
+  OpRecord,
+  RowCrossing,
+  SwitchRecord,
+  TableShape,
+} from "./model.ts";
+import {
+  cancellationResult,
+  contributionKey,
+  type DeletionResult,
+  deletionResult,
+  replayDeletion,
+} from "./replay-deletion.ts";
+import { givenByRecords, onlyCancelledGave } from "./restate.ts";
 import {
   type Decision,
   deletedContributions,
   judged,
   scenario,
+  shape,
   toInput,
 } from "./scenarios.fixture.ts";
 import { EVERYTHING, type Item, type Limit, later, NO_VALUE, RowState, work } from "./state.ts";
@@ -593,16 +611,37 @@ describe("a state gone on from the one before, against the state made anew", () 
     sameAsAnew(tried, apart(table, records, [back], regs));
   });
 
-  it("starts over with a schema switch's constant", () => {
+  it("goes on over a schema switch's constant, which a write before the switch does not cover", () => {
     const { table, records } = recordsOf([...two, write(40, 20, 6, 8, { f2: "5" })]);
     const last = goneOn(
       table,
       [...records.slice(0, 2), switched(30, 2, null), ...records.slice(2)],
       askAll,
     );
-    expect(isFollowing(last)).toBe(false);
-    // Seen by a limit before the switch too.
+    expect(isFollowing(last)).toBe(true);
+    // Seen by a limit before the switch too, over what was written before it.
     expect(last.token("f3" as FieldId, { from: day(6), to: day(8) }, { upTo: 10 })).toBe('v:"c"');
+    // As of fewer items first, and then as of more, the constant among those since or after them.
+    const on = new RowState(table, last.records);
+    for (const upTo of [0, 10, 20, 30, 40]) {
+      on.changePoints("f3" as FieldId, { upTo });
+      const anew = new RowState(table, last.records);
+      for (const f of FIELDS)
+        expect(on.changePoints(f, { upTo }), `${f} ${upTo}`).toEqual(
+          anew.changePoints(f, { upTo }),
+        );
+    }
+    const over = goneOn(
+      table,
+      [
+        ...records.slice(0, 2),
+        switched(30, 2, 9),
+        ...recordsOf([write(40, 20, 4, 6, { f2: "1", f3: "z" })]).records,
+      ],
+      askAll,
+    );
+    expect(over.token("f3" as FieldId, { from: day(4), to: day(6) }, EVERYTHING)).toBe('v:"z"');
+    expect(over.token("f3" as FieldId, { from: day(6), to: day(9) }, EVERYTHING)).toBe('v:"c"');
   });
 
   it("starts over with items not in the order written", () => {
@@ -803,6 +842,186 @@ describe("a state gone on from the one before, against the state made anew", () 
   });
 });
 
+// Writes, revokes and undos on either side of a schema switch that fills a constant in, then the
+// deletion of a source and its cancellation: each judged and replayed going on from the state before,
+// and with every state made anew.
+it("gives a row a switch filled a constant into the same, written, deleted from and cancelled", () => {
+  const F3 = "f3" as FieldId;
+  const from: TableShape = { ...shape({ ...STATE, required: ["f2"] }), referable: false };
+  const to: TableShape = { ...shape({ ...STATE, required: ["f2", "f3"] }), referable: false };
+  const step = fc.record({
+    kind: fc.constantFrom("write", "write", "write", "write", "revoke", "undo"),
+    back: fc.constantFrom(0, 0, 0, 1, 2),
+    from: fc.nat({ max: 12 }),
+    length: fc.constantFrom(2, 4, 7, null),
+    sets: fc.constantFrom(["f2"], ["f3"], ["f2", "f3"]),
+    value: fc.constantFrom("1", "2", "3"),
+  });
+  // One for both runs: the records compared hold it.
+  const convert: RowCrossing["convert"] = (_, c) => c;
+  const seen = new Map<string, number>();
+  const count = (k: string, when = true) => when && seen.set(k, (seen.get(k) ?? 0) + 1);
+  fc.assert(
+    fc.property(
+      fc.array(step, { minLength: 1, maxLength: 5 }),
+      fc.array(step, { maxLength: 5 }),
+      fc.nat({ max: 9 }),
+      (before, after, pick) => {
+        const run = () => {
+          const ops: Op[] = [];
+          const kinds: string[] = [];
+          let state = new RowState(from, []);
+          let onFilled = 0;
+          const say = (o: Op) => {
+            try {
+              state = judgeOp(state, toInput(o)).state;
+            } catch (e) {
+              if (e instanceof JudgeError) return;
+              throw e;
+            }
+            ops.push(o);
+            kinds.push(`${state.records.some((r) => r.kind === "schema_switch")} ${o.kind}`);
+            if (isFollowing(state) && state.items.some((x) => x.schemaConst !== undefined))
+              onFilled++;
+          };
+          const take = (x: (typeof before)[number], op: number) => {
+            const was = ops[Math.max(0, ops.length - 1 - x.back)] as Op;
+            const common = { op, event: op + 1, seen: was.op };
+            if (x.kind === "undo")
+              return say({
+                kind: "undo",
+                ...common,
+                target: was.op,
+                includeLater: false,
+                acknowledge: ["overwrite"],
+              } as Op);
+            const valid = days(x.from, x.length === null ? null : x.from + x.length);
+            if (x.kind === "revoke")
+              return say({
+                kind: "revoke",
+                ...common,
+                valid,
+                validSources: [`S${op}`],
+                acknowledge: ["overwrite"],
+              } as unknown as Op);
+            say({
+              ...write(op, was.op, 0, null, Object.fromEntries(x.sets.map((f) => [f, x.value]))),
+              valid,
+              acknowledge: ["overwrite"],
+            } as unknown as Op);
+          };
+          say(write(10, 0, 3, null, { f2: "0" }));
+          before.forEach((x, i) => {
+            take(x, 20 + i * 10);
+          });
+          // What the switch fills: wherever the row has a value and the field none.
+          const bare = state
+            .pieces()
+            .filter(
+              (p) =>
+                state.hasValue(p, EVERYTHING) &&
+                state.fieldState(F3, p, EVERYTHING).kind !== "value",
+            );
+          const fills = canonical(bare).map(
+            (v, k): FillItem => ({
+              target: F3,
+              k,
+              status: "applied",
+              valid: [v],
+              content: { kind: "value", value: "unset" },
+              deps: [],
+              schemaConst: { sv: 2, field: F3 },
+            }),
+          );
+          const crossing = {
+            op: 100,
+            event: 101,
+            from,
+            to,
+            convert,
+            closes: new Set(),
+            fills,
+          } as RowCrossing;
+          state = new RowState(to, acrossSwitches([crossing], state.records));
+          after.forEach((x, i) => {
+            take(x, 110 + i * 10);
+          });
+          const { records } = state;
+          const written = ops.filter((o) => o.kind !== "undo");
+          const gone = deletedContributions(
+            ops,
+            new Set([`S${(written[pick % written.length] as Op).op}`]),
+            true,
+          );
+          const given = itemsByRecords(new RowState(to, records));
+          const refused = (e: unknown) => {
+            if (e instanceof JudgeError) return { refused: e.message };
+            throw e;
+          };
+          const shown = (d: DeletionResult) => ({
+            records: d.replay.records,
+            restated: d.replay.restated,
+            result: d.result,
+          });
+          const out = { records, kinds, onFilled, fills: fills.length };
+          try {
+            const deleted = deletionResult(to, records, gone, new Set(), given, () => []);
+            const back = cancellationResult(
+              to,
+              records,
+              new Set(),
+              gone,
+              advance(given, deleted.items),
+              onlyCancelledGave(givenByRecords(records), deleted.replay.restated),
+              new Set(
+                deleted.replay.restated
+                  .filter((x) => x.status !== "dropped")
+                  .map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
+              ),
+              () => [],
+              {
+                cancelledOp: Number.MAX_SAFE_INTEGER,
+                coveredSince: Number.MAX_SAFE_INTEGER,
+                keptEffective: new Set<string>(),
+                effectiveSince: () => 0,
+              },
+            );
+            return { ...out, deleted: shown(deleted), back: shown(back) };
+          } catch (e) {
+            return { ...out, ...refused(e) };
+          }
+        };
+        const { onFilled, ...on } = run();
+        const { onFilled: _, ...anew } = anewEach(run).result;
+        expect(on).toEqual(anew);
+        if (on.fills === 0) return;
+        for (const k of new Set(on.kinds)) count(k);
+        count("gone on over a constant", onFilled > 0);
+        count("deleted and cancelled", "back" in on);
+        const left =
+          "deleted" in on ? on.deleted.records.find((x) => x.kind === "schema_switch") : undefined;
+        count(
+          "a constant taken away",
+          left !== undefined && (left as SwitchRecord).items.length < on.fills,
+        );
+        count(
+          "an undo in what is replayed",
+          "back" in on && on.kinds.some((k) => k.endsWith("undo")),
+        );
+      },
+    ),
+    { numRuns: propRuns(400), seed: 908 },
+  );
+  for (const k of [
+    ...["write", "revoke", "undo"].flatMap((x) => [`false ${x}`, `true ${x}`]),
+    "gone on over a constant",
+    "deleted and cancelled",
+    "a constant taken away",
+    "an undo in what is replayed",
+  ])
+    expect(seen.get(k) ?? 0, k).toBeGreaterThan(20);
+}, 260_000);
+
 describe("a deletion's replay on a row written many times", () => {
   /** Items and pieces gone through when the last write is deleted, each write starting a day after the last. */
   const cost = (n: number): number => {
@@ -821,6 +1040,28 @@ describe("a deletion's replay on a row written many times", () => {
     const [a, b] = [cost(40), cost(80)];
     expect(a).toBeGreaterThan(0);
     // Twice the writes: twice as many, where the square is four times.
+    expect(b / a).toBeLessThan(2.5);
+    expect(b).toBeLessThan(40 * 80);
+  });
+
+  it("the same going on over a constant a schema switch filled in, where each write is judged", () => {
+    const over = (n: number): number => {
+      const ops = Array.from({ length: n }, (_, i) =>
+        write((i + 1) * 10, i * 10, i, null, { f2: String(i) }),
+      );
+      const { table, steps } = judged(STATE, ops, []);
+      const records = steps.map((x) => x.judgement.record);
+      records.splice(2, 0, switched(20, 3, 6));
+      const before = work.items;
+      let s = new RowState(table, []);
+      for (const r of records) {
+        s = s.append(r);
+        askAll(s);
+      }
+      return work.items - before;
+    };
+    const [a, b] = [over(40), over(80)];
+    expect(a).toBeGreaterThan(0);
     expect(b / a).toBeLessThan(2.5);
     expect(b).toBeLessThan(40 * 80);
   });

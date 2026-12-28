@@ -367,13 +367,16 @@ export class RowState {
   private readonly impacts: Kept<readonly BizPoint[]> = new Map();
   /**
    * Whether what holds as of the first n items differs from what held as of fewer only where the
-   * items between lie. State tables, the items in the order written, with no schema switch's
-   * constant (seen by every limit) and no registration of a revert (it takes away an item written
-   * earlier, wherever that lies). Which limits see the first so many: `limitKey`.
+   * items between lie. State tables, the items in the order written, with no registration of a
+   * revert (it takes away an item written earlier, wherever that lies). A schema switch's constant
+   * is seen by every limit, so what holds as of the first n items has it, wherever it is among
+   * them; it is no difference between two limits. Which limits see the first so many: `limitKey`.
    */
   private readonly follows: boolean;
   private ownPoints: readonly BizPoint[] | undefined;
   private gone: readonly FieldId[] | undefined;
+  /** The fields a schema switch's constant was filled in, whatever lies over it. */
+  private filled: readonly FieldId[] | undefined;
 
   constructor(
     table: TableShape,
@@ -424,25 +427,25 @@ export class RowState {
         // Those of `base` are.
         if (base !== undefined && i < base.items.length) return true;
         const prev = this.items[i - 1];
-        return (
-          x.schemaConst === undefined &&
-          (prev === undefined || prev.op < x.op || (prev.op === x.op && prev.index <= x.index))
-        );
+        return prev === undefined || prev.op < x.op || (prev.op === x.op && prev.index <= x.index);
       });
     if (base === undefined || !this.follows) return;
+    const added = this.items.slice(base.items.length);
     // What `base` worked out as of so many of its items holds here: they are the first of these.
-    // What it did as of a limit by itself may not: the request may have one more op here.
+    // What it did as of a limit by itself may not: the request may have one more op here. Nothing
+    // does once a constant is added, which every limit sees.
     const hand = <V>(kept: Kept<V>, to: Kept<V>) => {
       for (const [f, of] of kept) {
         const counted = [...of].filter(([key]) => typeof key === "number");
         to.set(f, new Map(counted.slice(-HANDED_ON)));
       }
     };
-    hand(base.lastOns, this.lastOns);
-    hand(base.changes, this.changes);
-    hand(base.impacts, this.impacts);
+    if (added.every((x) => x.schemaConst === undefined)) {
+      hand(base.lastOns, this.lastOns);
+      hand(base.changes, this.changes);
+      hand(base.impacts, this.impacts);
+    }
     if (base.ownPoints !== undefined) {
-      const added = this.items.slice(base.items.length);
       this.ownPoints = withEnds(
         base.ownPoints,
         added.flatMap((x) => x.valid),
@@ -624,12 +627,29 @@ export class RowState {
     return keep(this.lastOns, f, key, { points, on });
   }
 
-  /** `lastOn` with the items written `since`: each that counts gives every piece it covers. */
+  /**
+   * `lastOn` with the items written `since`: each that counts gives every piece it covers, but
+   * those a schema switch's constant written after it gives. A constant is in `was` already.
+   */
   private laidOver(f: FieldId, was: LastOn, since: readonly Item[]): LastOn {
     let { points, on } = was;
+    const constant = this.items.findLast((x) => x.schemaConst !== undefined && x.target === f);
     for (const x of since) {
       work.items++;
-      if (!this.gives(x, f)) continue;
+      if (!this.gives(x, f) || x.schemaConst !== undefined) continue;
+      if (constant !== undefined && later(constant, x)) {
+        const cutHere = withEnds(points, x.valid);
+        const had = { points, on };
+        on = Array.from({ length: cutHere.length + 1 }, (_, i) => {
+          work.items++;
+          const from = cutHere[i - 1] ?? null;
+          const by = had.on[from === null ? 0 : upTo(had.points, from)];
+          const over = by === undefined || later(x, by);
+          return over && within({ from, to: cutHere[i] ?? null }, x.valid) ? x : by;
+        });
+        points = cutHere;
+        continue;
+      }
       for (const v of x.valid) {
         // The points and pieces before its start and after its end stay, cut there.
         const head = v.from === null ? 0 : upTo(points, v.from);
@@ -748,7 +768,10 @@ export class RowState {
    * lie there gives a boundary between a value and none as well.
    */
   constantFields(segs: readonly Interval[], at: Limit): readonly FieldId[] {
-    return this.table.fields.filter((f) =>
+    this.filled ??= this.table.fields.filter((f) =>
+      this.items.some((x) => x.schemaConst !== undefined && x.target === f),
+    );
+    return this.filled.filter((f) =>
       segs.some((seg) => {
         const s = this.fieldState(f, seg, at);
         return s.kind === "value" && s.by.schemaConst !== undefined;
