@@ -4232,6 +4232,9 @@ export function evaluateLog(
     if (e.kind === "switch") {
       // As the log has it: what this switch closed stays closed in every later replay.
       for (const x of prev.openOn(e.closes ?? [])) {
+        const s = e.superseded;
+        if (s !== undefined && !s.some((y) => y.event === x.event && y.target === x.target))
+          continue;
         if (x.awaiting) rec.switchClosedAwaiting.add(x.event);
         else rec.switchClosed.add(etKey(x.event, x.target));
       }

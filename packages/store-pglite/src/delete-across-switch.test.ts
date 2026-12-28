@@ -227,9 +227,9 @@ const changed = (kind: Kind, r: Any, set: Op, seen: Any = r, day = DAY): Op => {
   };
 };
 /** The version mark of what `r` wrote, as read now. */
-const verOf = async (r: Any): Promise<string> => {
+const verOf = async (r: Any, actor = USER): Promise<string> => {
   const t = r.ops[0].target;
-  const read: Any = await query(s.store, ctx(), { table: "lifts" } as never);
+  const read: Any = await query(s.store, ctx(actor), { table: "lifts" } as never);
   return read.rows.find(
     (x: Any) => x[t.row === undefined ? "entity" : "row"] === (t.row ?? t.entity),
   ).ver;
@@ -596,6 +596,142 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
       await end("cancelled", d.deletion.id);
       expect(await shown()).toMatchObject([{ note: "marmalade" }]);
       expect(await items()).toEqual([`conflict ${at}`]);
+      await same();
+    },
+    T,
+  );
+
+  // Closed by a later write of its own writer, before the switch: the switch superseded nothing.
+  it.each([
+    ["a field grouped with it removed", true, "both"],
+    ["a field grouped with it removed", true, "the first"],
+    ["the unit of another changed", false, "both"],
+    ["the unit of another changed", false, "the first"],
+  ] as const)(
+    "a conflict overwritten before a switch, %s (%s), and %s of the other sides deleted: the candidate takes effect",
+    async (_, drops, which) => {
+      const both = { together: [["note", "extra"]] };
+      await draft([{ ...lifts(kind, FIRST), ...both }]);
+      const a = await w("we said keepword", [
+        added(kind, { load: "1.24", note: "honey", extra: "one" }),
+      ]);
+      await w("we said secretword", [changed(kind, a, { note: "mint" })]);
+      await w("we said jamword", [changed(kind, a, { note: "jam" })], A);
+      expect(await items()).toEqual(["conflict open"]);
+      const seen = { ops: [{ ver: await verOf(a, A) }] };
+      const c = await w("we said jellyword", [changed(kind, a, { note: "jelly" }, seen)], A);
+      const reasons = async () =>
+        (
+          await rows<{ r: string }>(
+            `SELECT c.body::jsonb ->> 'reason' AS r FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+             WHERE e.type = 'item.superseded' ORDER BY e.seq`,
+          )
+        ).map((x) => x.r);
+      expect(await reasons()).toEqual(["overwritten"]);
+      await draft([
+        drops
+          ? { ...lifts(kind, [kg, text("note")]), drop_fields: ["extra"] }
+          : { ...lifts(kind, [TO.unit.load, text("note"), text("extra")]), ...both },
+      ]);
+      expect(await reasons()).toEqual(["overwritten"]);
+      const before = await shown();
+      const p = await preview(...(which === "both" ? ["secretword", "jellyword"] : ["secretword"]));
+      // A field removed since is not told of, by its ID least of all.
+      expect(JSON.stringify(p.preview)).toContain(which === "both" ? '"note":"jam"' : '"rows"');
+      expect(JSON.stringify(p.preview)).not.toMatch(drops ? /"f\d+"|"one"/ : /"f\d+"/);
+      const d = await confirm(p);
+      expect(await shown()).toMatchObject([{ note: which === "both" ? "jam" : "jelly" }]);
+      await same();
+      if (which === "both") {
+        await end("cancelled", d.deletion.id);
+        expect(await shown()).toEqual(before);
+      } else {
+        await end("executed", d.deletion.id);
+        await w("take it back", [undoing(a, c)]);
+        expect(await shown()).toMatchObject([{ note: "jam" }]);
+      }
+      expect(await items()).toEqual(["conflict superseded"]);
+      await same();
+    },
+    T,
+  );
+
+  // Closed by a write that had read it, the item is not opened again, a switch or not.
+  it.each([
+    ["grouped", "both", "both"],
+    ["grouped", "both", "one"],
+    ["alone", "one", "both"],
+    ["alone", "one", "one"],
+  ] as const)(
+    "a conflict overwritten on a field %s when written (%s, then %s), and only what overwrote it deleted: the other side reads, and no item opens",
+    async (_, first, then) => {
+      const one = lifts(kind, FIRST);
+      const both = { ...one, together: [["note", "extra"]] };
+      await draft([first === "both" ? both : one]);
+      const a = await w("we said keepword", [
+        added(kind, { load: "1.24", note: "honey", extra: "one" }),
+      ]);
+      await w("we said mintword", [changed(kind, a, { note: "mint" })]);
+      await w("we said jamword", [changed(kind, a, { note: "jam" })], A);
+      const seen = { ops: [{ ver: await verOf(a, A) }] };
+      await w("we said jellyword", [changed(kind, a, { note: "jelly" }, seen)], A);
+      expect(await items()).toEqual(["conflict superseded"]);
+      if (then !== first) await draft([then === "both" ? both : one]);
+      await draft([{ ...lifts(kind, [kg, text("note")]), drop_fields: ["extra"] }]);
+      const before = await shown();
+      const d = await confirm(await preview("jellyword"));
+      expect(await shown()).toMatchObject([{ note: "mint" }]);
+      expect(await items()).toEqual(["conflict superseded"]);
+      await same();
+      await end("cancelled", d.deletion.id);
+      expect(await shown()).toEqual(before);
+      expect(await items()).toEqual(["conflict superseded"]);
+      await same();
+    },
+    T,
+  );
+
+  it.each(kind === "state" ? ["a field it gave removed", "a unit changed"] : [])(
+    "a write awaiting confirmation overwritten before a switch, %s, and what it was over deleted: it takes effect",
+    async (what) => {
+      await draft([lifts(kind, FIRST)]);
+      const low = await w("we said lowword", [
+        added(kind, { load: "1.24", note: "marmalade", extra: "one" }, "2026-01-04"),
+      ]);
+      const mid = await w("we said secretword", [
+        changed(kind, low, { note: "honey" }, low, "2026-03-08"),
+      ]);
+      const over = (set: Op, seen: Any) => ({
+        ...changed(kind, low, set, seen, "2026-02-10"),
+        valid_to: "2026-05-20",
+      });
+      // Over the change of 03-08: of high impact.
+      await w("we said treacleword", [over({ note: "treacle", extra: "two" }, mid)], A);
+      expect(await items()).toEqual(["awaiting_confirmation open"]);
+      // Its writer, having read it, writes the same days again.
+      const seen = { ops: [{ ver: await verOf(low, A) }] };
+      await w(
+        "we said jellyword",
+        [
+          {
+            ...over({ note: "jelly" }, seen),
+            valid_to: "2026-02-20",
+          },
+        ],
+        A,
+      );
+      expect(await items()).toEqual(["awaiting_confirmation superseded"]);
+      await draft([
+        what === "a unit changed"
+          ? lifts(kind, [TO.unit.load, text("note"), text("extra")])
+          : { ...lifts(kind, [kg, text("note")]), drop_fields: ["extra"] },
+      ]);
+      const before = await shown();
+      const d = await confirm(await preview("secretword", "jellyword"));
+      expect((await shown()).map((x) => x.note)).toEqual(["marmalade", "treacle", "marmalade"]);
+      await same();
+      await end("cancelled", d.deletion.id);
+      expect(await shown()).toEqual(before);
       await same();
     },
     T,

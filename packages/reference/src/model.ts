@@ -218,6 +218,12 @@ export interface SwitchOp extends OpBase {
    * (09 §6.6 `schema_switched`).
    */
   readonly closes?: readonly FieldId[];
+  /**
+   * What the log has it supersede, by (event, target): of what is open on `closes` here, an item
+   * may have been closed before the switch, by a later write whose writer had read it, which the
+   * model does not know. Absent: all of it.
+   */
+  readonly superseded?: readonly { readonly event: Seq; readonly target: FieldId | "existence" }[];
 }
 
 export type Op = WriteOp | RevokeOp | UndoOp | ResolveOp | ConfirmOp | SwitchOp;

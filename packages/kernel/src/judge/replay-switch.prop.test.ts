@@ -112,7 +112,9 @@ describe("a deletion replayed through a switch gives what the reference gives", 
             fc.nat(),
             fc.nat(),
             fc.nat(),
-            h.track(({ ops, decisions }, where, pickA, pickB) => {
+            // Of what is open at the switch, the items closed before it, which it did not supersede.
+            fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+            h.track(({ ops, decisions }, where, pickA, pickB, overwritten) => {
               // Decisions placed on the log without the switch; one that no longer holds is left out.
               const all = judged(
                 was,
@@ -140,11 +142,31 @@ describe("a deletion replayed through a switch gives what the reference gives", 
               let state = emptyState(from);
               let records: OpRecord[] = [];
               let crossed = false;
+              let superseded: readonly { event: Seq; target: Target }[] = [];
               const kept: Op[] = [];
               for (const o of all) {
                 if (o.op > at && !crossed) {
                   crossed = true;
-                  records = acrossSwitches([crossing], records);
+                  const open = new RowState(from, records).openOn(crossing.closes, crossing.units);
+                  superseded = [...open.decided, ...open.closedAwaiting].filter(
+                    (x) => overwritten[x.event % 4] !== true,
+                  );
+                  const its = (xs: typeof open.decided) =>
+                    xs.filter((x) => superseded.some((y) => y.event === x.event));
+                  records = acrossSwitches(
+                    [
+                      {
+                        ...crossing,
+                        superseded: {
+                          candidates: new Set(
+                            its(open.decided).map((x) => contributionKey(x.event, x.target)),
+                          ),
+                          awaiting: new Set(its(open.closedAwaiting).map((x) => x.event)),
+                        },
+                      },
+                    ],
+                    records,
+                  );
                   state = new RowState(to, records);
                 }
                 let now = o;
@@ -174,7 +196,10 @@ describe("a deletion replayed through a switch gives what the reference gives", 
                     if (!crossed && x.status === "candidate")
                       candidates.set(
                         contributionKey(now.event, x.target),
-                        x.target === "existence" ? [] : (was.groups?.[0] ?? [x.target]),
+                        mine.some((y) => y.target === x.target && y.onExistence) ||
+                          x.target === "existence"
+                          ? []
+                          : (was.groups?.[0] ?? [x.target]),
                       );
                   state = r.state;
                   kept.push(now);
@@ -197,6 +222,7 @@ describe("a deletion replayed through a switch gives what the reference gives", 
                   ...(removes ? { f3: { kind: "drop" } } : {}),
                 } as NonNullable<SwitchOp["conversions"]>,
                 closes: [...crossing.closes],
+                superseded,
               };
               const last = Math.max(Math.ceil(at), ...kept.map((o) => Math.max(o.op, o.event)));
               const log: LogEntry[] = [
@@ -232,6 +258,20 @@ describe("a deletion replayed through a switch gives what the reference gives", 
                   throw e;
                 }
                 expect(listed(mine.state.items)).toEqual(listed(ref.items));
+                // And which of the candidates are superseded, by a switch or a decision.
+                const closed = (xs: readonly { event: number; target: Target }[]) =>
+                  [...new Set(xs.map((x) => `${x.event}/${x.target}`))].sort();
+                const candidates = mine.state.items.filter(
+                  (x) => x.status === "candidate" && !mine.state.inUnit(x, "existence"),
+                );
+                const keys = new Set(closed(candidates));
+                expect(
+                  closed(candidates.filter((x) => mine.state.closedCandidate(x.event, x.target))),
+                ).toEqual(
+                  closed(
+                    ref.items.filter((x) => x.status === "candidate" && x.closed === true),
+                  ).filter((x) => keys.has(x)),
+                );
                 if (
                   [...taken].some((k) => Number(k.slice(0, k.indexOf("/"))) < at) &&
                   kept.some((o) => o.op > at)

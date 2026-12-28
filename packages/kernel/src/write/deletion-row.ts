@@ -23,7 +23,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { acrossSwitches } from "../judge/across.ts";
 import type { CancellationRecord, DeletionRecord, OpRecord, Restatement } from "../judge/index.ts";
-import { contributionKey, type ItemUnits } from "../judge/model.ts";
+import { contributionKey, type ItemUnits, type SwitchSuperseded } from "../judge/model.ts";
 import type { ReplayOthers } from "../judge/replay-deletion.ts";
 import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
 import { takenAway } from "../judge/taken.ts";
@@ -160,14 +160,51 @@ function itemUnits(events: readonly StoredEvent[], before: Seq): ItemUnits {
     }
     const unit = units.get(t.item);
     if (unit === undefined) continue;
-    for (const [path, b] of Object.entries(e.blocks)) {
-      if (!/^candidates\/\d+$/.test(path)) continue;
-      const c = b as { event: number; items?: { field?: FieldId }[] };
-      for (const y of c.items ?? [])
-        candidates.set(contributionKey(c.event as Seq, y.field ?? "existence"), unit);
-    }
+    for (const key of candidateKeys(e)) candidates.set(key, unit);
   }
   return { candidates, awaiting };
+}
+
+/**
+ * What the switch at `at` superseded on the row, by its `item.superseded` events: `events`, all the
+ * row's, as a deletion or cancellation opens items too.
+ */
+function supersededBy(events: readonly StoredEvent[], at: Seq): SwitchSuperseded {
+  const targetOf = (e: StoredEvent) =>
+    (e.blocks["target"] ?? {}) as {
+      item?: string;
+      type?: string;
+      reason?: string;
+      by_event?: number;
+      origin_event?: number;
+    };
+  const items = events.filter((e) => e.header.type.startsWith("item."));
+  const gone = new Set(
+    items
+      .map(targetOf)
+      .filter((t) => t.reason === "schema_switched" && t.by_event === at)
+      .map((t) => t.item),
+  );
+  const candidates = new Set<string>();
+  const awaiting = new Set<Seq>();
+  for (const e of items) {
+    const t = targetOf(e);
+    if (e.header.seq >= at || !gone.has(t.item)) continue;
+    if (e.header.type === "item.created" && t.type === "awaiting_confirmation")
+      awaiting.add((t.origin_event ?? 0) as Seq);
+    for (const key of candidateKeys(e)) candidates.add(key);
+  }
+  return { candidates, awaiting };
+}
+
+/** The contributions an item event gives as candidates, by `contributionKey`. */
+function candidateKeys(e: StoredEvent): string[] {
+  return Object.entries(e.blocks)
+    .filter(([path]) => /^candidates\/\d+$/.test(path))
+    .flatMap(([, b]) => {
+      const c = b as { event: number; items?: { field?: FieldId }[] };
+      return (c.items ?? []).map((y) => contributionKey(c.event as Seq, y.field ?? "existence"));
+    });
 }
 
 /** Why a row with earlier deletions is not read in this version. */
@@ -237,7 +274,11 @@ export function rowInputs(
     const t = executed.blocks["target"] as { deletion?: string } | undefined;
     return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
   }
-  const crossings = (ctx.crossings ?? []).map((x) => ({ ...x, units: itemUnits(own, x.event) }));
+  const crossings = (ctx.crossings ?? []).map((x) => ({
+    ...x,
+    units: itemUnits(own, x.event),
+    superseded: supersededBy(events, x.event),
+  }));
   const records = acrossSwitches(crossings, decodeRecords(ctx, own));
   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
   // A value an event gave, as the tables have it: converted by every switch after that event. Where

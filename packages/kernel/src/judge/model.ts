@@ -524,6 +524,20 @@ export interface Crossing {
   readonly closes: ReadonlySet<FieldId>;
   /** The units of the items open on the row by then, as recorded; without it, all by `from`. */
   readonly units?: ItemUnits;
+  /**
+   * What the switch superseded, by the log (`item.superseded` with `reason` `schema_switched`):
+   * an item closed before it, by a later write for one, is not among them. Without it, what is
+   * open on `closes`.
+   */
+  readonly superseded?: SwitchSuperseded;
+}
+
+/** The contributions of the items a switch superseded. */
+export interface SwitchSuperseded {
+  /** By `contributionKey`. */
+  readonly candidates: ReadonlySet<string>;
+  /** The writes awaiting. */
+  readonly awaiting: ReadonlySet<Seq>;
 }
 
 /**

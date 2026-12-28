@@ -165,6 +165,30 @@ describe("a deletion by source across a schema switch", () => {
       expect(status(after).find((x) => x.startsWith("3/f2"))).toContain(then);
     });
 
+    it(`${kind}: a candidate whose item was closed before the switch was not superseded by it`, () => {
+      const none: TableSchema = { ...schema, required: [] };
+      const both: TableSchema = { ...none, groups: [["f2", "f3"] as FieldId[]] };
+      const log = (superseded?: SwitchOp["superseded"]): LogEntry[] => [
+        put(1, { f2: "honey", f3: "a" }, at(0)),
+        put(2, { f2: "mint" }, { ...at(1), seen: 1 }),
+        put(3, { f2: "jam" }, { ...at(2), seen: 1 }),
+        put(4, { f2: "jelly" }, { ...at(2), seen: 3 }),
+        {
+          ...change(5, none, { f3: { kind: "drop" } }, ["f3"]),
+          ...(superseded !== undefined ? { superseded } : {}),
+        },
+      ];
+      const reads = (x: LogEntry[], ...gone: string[]) =>
+        evaluateLog(both, [...x, del(6, ...gone)]).final.fields["f2" as FieldId]?.at(-1)?.value;
+      expect(reads(log([]), "S2", "S4")).toBe("jam");
+      expect(reads(log(), "S2", "S4")).toBe("honey");
+      // Pending at the switch in the replay: superseded there, the item it had closed or not.
+      expect(reads(log([]), "S4")).toBe("mint");
+      // Taken back later, what was written before it reads.
+      const undone = [...log([]), { kind: "undo", op: 5.5, event: 5.5, target: 4 } as LogEntry];
+      expect(reads(undone, "S2")).toBe("jam");
+    });
+
     it(`${kind}: an undo after a field was removed gives that field nothing back`, () => {
       const none: TableSchema = { ...schema, required: [] };
       const log: LogEntry[] = [

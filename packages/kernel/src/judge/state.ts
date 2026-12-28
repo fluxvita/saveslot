@@ -34,6 +34,7 @@ import {
   type ItemStatus,
   type ItemUnits,
   type OpRecord,
+  type SwitchSuperseded,
   type TableShape,
   type Target,
   type Unit,
@@ -1131,7 +1132,7 @@ export class RowState {
       (x) =>
         x.status === "candidate" &&
         on(conflictOf(x) ?? units?.awaiting.get(x.event) ?? unitNow(x.target)) &&
-        x.onExistence !== true &&
+        !this.inUnit(x, "existence") &&
         !this.closedCandidate(x.event, x.target),
     );
     const waiting = this.items.filter(
@@ -1153,6 +1154,21 @@ export class RowState {
     return {
       decided: decided.map(only),
       closedAwaiting: waiting.filter((x) => closing.has(x.event)).map(only),
+    };
+  }
+
+  /** The candidates and the writes awaiting of the items a switch superseded, as the log has them. */
+  supersededBy(x: SwitchSuperseded): ReturnType<RowState["openOn"]> {
+    const only = (y: Item): DecidedItem => ({ event: y.event, target: y.target });
+    return {
+      decided: this.items
+        .filter(
+          (y) => y.status === "candidate" && x.candidates.has(contributionKey(y.event, y.target)),
+        )
+        .map(only),
+      closedAwaiting: this.items
+        .filter((y) => y.status === "awaiting" && x.awaiting.has(y.event))
+        .map(only),
     };
   }
 
