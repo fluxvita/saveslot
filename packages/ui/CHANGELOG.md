@@ -1,5 +1,35 @@
 # @fluxvita/saveslot-ui
 
+## 0.6.2
+
+### Patch Changes
+
+- 634ffde: A time read from a `zoned_datetime` field is shown as a time in an Artifact's tables, cards, lists, timelines, boards and texts: in the time zone of the reader's device, with its year (`Dec 18, 2026, 14:59`). Before, these blocks showed its UTC text (`2026-12-18T06:59:04.000Z`), which reads as the local time. Hovering over it in a table or on a board gives it to the second, with the time zone. Dates are calendar days and do not change with the reader. The query's result is unchanged: the column's type is still `unknown`, and the zone the value was written with is not in it.
+- 66d6885: A table cell of an Artifact is drawn in the color of its tone again: with `tone_column`, `good`, `warn` and `bad` only made the text bold. The block catalog and the JSON Schema of the table block now name the three values.
+  
+  The time at the head of an Artifact page reads "Queried …" instead of "Data as of …". It is when the queries ran; the data may have been written long before.
+- 8b12372: Deleting sources and cancelling some of those deletions now gives the same state whatever order it was done in. Before, where a conflict had been settled by taking a candidate that partly repeated the value already there, the order could change which write a day was recorded as coming from, and later writes to that row could be refused with an internal error.
+  
+  Where the value chosen in a conflict reaches further once a source is deleted, over a value somebody gave there later or over days somebody revoked, the preview and the receipt now list each such stretch with the value before (`null` for revoked days) and after (`now_overridden`), on the command line, over MCP and in the viewer. A deletion that put a pending write in effect could be impossible to cancel only because the sources of that write came out in another order; it can be cancelled now.
+  
+  **When upgrading:** a deletion confirmed before the upgrade and still pending can make such a row wait. A write to it, or another deletion that touches it, is refused with `pending_deletion_target`, which names the deletion and says when it is due. Nothing has to be done: the row takes writes again once the deletion is carried out, at most 24 hours after it was confirmed, or once it is cancelled. Other rows are not affected. After a backup from before the upgrade is restored, a deletion the restore confirms again has seven days from then.
+- Updated dependencies [0143fdd]
+- Updated dependencies [c36def6]
+- Updated dependencies [38ffdd4]
+- Updated dependencies [cf3c191]
+- Updated dependencies [acd8637]
+- Updated dependencies [14f3d80]
+- Updated dependencies [05a8a00]
+- Updated dependencies [a360904]
+- Updated dependencies [b5d8bb4]
+- Updated dependencies [9d02edb]
+- Updated dependencies [96cc9e8]
+- Updated dependencies [66d6885]
+- Updated dependencies [8b12372]
+- Updated dependencies [f4d3e52]
+  - @fluxvita/saveslot-contract@0.6.2
+  - @fluxvita/saveslot-artifact@0.6.2
+
 ## 0.6.1
 
 ### Patch Changes
