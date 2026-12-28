@@ -7,7 +7,7 @@ The Artifact components of SaveSlot. The web viewer renders Artifacts with them,
 - `ParamsBar` and `Freshness`, with `paramsShown` and `currentParams` (the parameters shown and their current values).
 - `LayoutEditor`: the display part of a Spec only; it emits the `artifact.update` to send.
 - `getStrings`, `buildEChartsTheme`, `isParamDecl`.
-- The types their properties take, from the contract and the Spec: `ArtifactEvaluation`, `ParamValue`, `ParamDecl`, `ArtifactPatchOp`. A host imports them from the root entry; it need not depend on the packages they come from.
+- The types their properties take, from the contract and the Spec: `ArtifactEvaluation`, `SharedEvaluation` (an Artifact another account shares), `ShownEvaluation` (either), `ParamValue`, `ParamDecl`, `ArtifactPatchOp`. A host imports them from the root entry; it need not depend on the packages they come from.
 - Entry points besides the root: `./i18n` (texts and value formatting), `./chart-theme`, `./icons`, `./layout-patch` (the editor's JSON Patch builders), `./version` (`UI_VERSION`, the package's version), and `./styles.css`.
 
 Their styles are in `@fluxvita/saveslot-ui/styles.css`: the theme's custom properties (`--ssui-*`), the blocks', and the controls'.

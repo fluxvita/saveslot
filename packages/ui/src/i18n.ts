@@ -159,6 +159,8 @@ export interface UiStrings {
   chartEvenBars: (why: "same_date" | "tight") => string;
   openPendingItem: (itemId: string) => string;
   marksSummary: (total: number, parts: string[], partiallyDeletedOnly?: boolean) => string;
+  /** The same where the number is not given. */
+  marksUncounted: string;
   marksBreakdown: {
     disputed: (n: number) => string;
     awaiting: (n: number) => string;
@@ -273,6 +275,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
         ? `含 ${total} 条有争议或待确认的数据（${parts.join(" · ")}）`
         : `含 ${total} 条有争议或待确认的数据`;
     },
+    marksUncounted: "含有争议或待确认的数据",
     marksBreakdown: {
       disputed: (n) => `${n} 冲突`,
       awaiting: (n) => `${n} 待确认`,
@@ -388,6 +391,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
       const head = total === 1 ? "1 marked record" : `${total} marked records`;
       return parts.length > 0 ? `${head} (${parts.join(" · ")})` : head;
     },
+    marksUncounted: "Includes disputed or unconfirmed data",
     marksBreakdown: {
       disputed: (n) => `${n} disputed`,
       awaiting: (n) => `${n} awaiting`,
@@ -943,7 +947,10 @@ export function makeValueAxisFormatter(
   return base;
 }
 
-export type MarksSummaryInput = SqlResult["marks_summary"];
+/** `marked`: of a shared Artifact, that there is disputed or awaiting data, with no number given. */
+export type MarksSummaryInput =
+  | (NonNullable<SqlResult["marks_summary"]> & { marked?: true })
+  | undefined;
 
 export interface NormalizedMarks {
   readonly disputed: number;
@@ -952,6 +959,7 @@ export interface NormalizedMarks {
   readonly premiseChanged: number;
   readonly possiblyAffected: number;
   readonly partiallyDeleted: boolean;
+  readonly marked?: true;
   readonly items: readonly string[];
   readonly total: number;
 }
@@ -971,7 +979,7 @@ export function normalizeMarks(marks: MarksSummaryInput | undefined): Normalized
   const items = Array.isArray(marks.items) ? marks.items : [];
   const countSum = disputed + awaiting + flagged + premiseChanged + possiblyAffected;
   const total = countSum > 0 ? countSum : items.length;
-  if (total <= 0 && !partiallyDeleted) return null;
+  if (total <= 0 && !partiallyDeleted && marks.marked !== true) return null;
   return {
     disputed,
     awaiting,
@@ -979,6 +987,7 @@ export function normalizeMarks(marks: MarksSummaryInput | undefined): Normalized
     premiseChanged,
     possiblyAffected,
     partiallyDeleted,
+    ...(marks.marked === true ? { marked: true as const } : {}),
     items,
     total,
   };

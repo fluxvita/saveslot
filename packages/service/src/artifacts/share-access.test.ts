@@ -837,6 +837,8 @@ describe("an Artifact shared by an invitation", () => {
         const entry = { share, title: "Spending", confirmed_at: expect.any(String) };
         expect(await list()).toEqual({ shared: [entry] });
         expect(await list(BEN)).toEqual({ shared: [] });
+        const unnamed = (await see(share)) as Loose;
+        expect(unnamed).not.toHaveProperty("from");
         await sql(
           "INSERT INTO principal_names (tenant, principal, name) VALUES ($1, $2, 'The sharer')",
           [t.tenant, t.user],
@@ -844,6 +846,12 @@ describe("an Artifact shared by an invitation", () => {
         expect(await list()).toEqual({ shared: [{ ...entry, from: "The sharer" }] });
         const seen = (await see(share)) as Loose;
         expect(seen.queries.rows.rows).toEqual([["lunch"]]);
+        // The name is part of what is given: another one is a change, with the same data.
+        expect(seen.from).toBe("The sharer");
+        expect(await mine.evaluate(ANN, { share, ifNoneMatch: unnamed.etag })).toMatchObject({
+          from: "The sharer",
+          etag: seen.etag,
+        });
         expect(await mine.evaluate(ANN, { share, ifNoneMatch: seen.etag })).toEqual({
           not_modified: true,
           etag: seen.etag,

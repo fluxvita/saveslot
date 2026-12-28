@@ -200,6 +200,7 @@ export class SharedWithMe {
       }),
     );
     if (row === undefined) throw noShare();
+    const { userName } = await this.#control(() => tenantNames(this.#d.db, row.tenant, row.owner));
     // Counted only for a share that is theirs: no one else can use up its places.
     const leave = this.#oneAtATime.enter(row.share);
     if (leave === undefined) throw limited();
@@ -215,6 +216,7 @@ export class SharedWithMe {
           ...this.#as(t),
           cursors: this.#d.cursors,
           viewer: row.viewer,
+          ...(userName !== undefined ? { from: userName } : {}),
         }),
       );
     } catch (e) {

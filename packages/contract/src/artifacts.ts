@@ -454,6 +454,8 @@ export type SharedOutcome =
 
 export interface SharedEvaluation {
   share: ShareId;
+  /** The name the sharer gave themselves, not verified; absent when none. */
+  from?: UntrustedText;
   /** The evaluation instant. */
   at: Instant;
   view: SharedView;
