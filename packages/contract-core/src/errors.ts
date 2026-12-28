@@ -95,7 +95,7 @@ export const DOMAIN_ERROR_REASONS = {
     "too_many_artifacts",
     "unknown_block_type",
     "queries_need_agent",
-    // Sharing an Artifact (12-artifacts/06-sharing §1, §2).
+    // Sharing an Artifact (12-artifacts/06-sharing «2. What cannot be shared»).
     "too_many_shares",
     "already_has_access",
     "share_withdrawn",

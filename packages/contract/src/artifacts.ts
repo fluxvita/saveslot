@@ -309,7 +309,10 @@ export type ShareId = string;
 /** `"vw_"` and 16 characters, unique within the tenant; not a user ID. */
 export type ViewerId = string;
 
-/** What changed since a share was last confirmed (12-artifacts/06-sharing §5). */
+/**
+ * What changed since a share was last confirmed (12-artifacts/06-sharing
+ * «5. Listing and withdrawing»).
+ */
 export interface ShareChanges {
   /** No `before`: added; no `after`: removed. Each as the Spec declares it. */
   queries: Array<{

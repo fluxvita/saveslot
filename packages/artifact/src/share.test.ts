@@ -1,4 +1,5 @@
-// What of a Spec another account is given (12-artifacts/06-sharing §4). Fictional data.
+// What of a Spec another account is given (12-artifacts/06-sharing
+// «4. What the other account sees»). Fictional data.
 
 import { describe, expect, it } from "vitest";
 import type { ArtifactSpec } from "./schema.ts";

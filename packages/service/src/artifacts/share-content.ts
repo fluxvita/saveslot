@@ -1,6 +1,7 @@
-// The share hash (12-artifacts/06-sharing §3): what decides the data another account can get from
-// a shared Artifact, taken together and hashed. A share keeps the hash and what it covered; an
-// evaluation compares, and the owner is shown what changed before confirming it again.
+// The share hash (12-artifacts/06-sharing «3. The share hash»): what decides the data another
+// account can get from a shared Artifact, taken together and hashed. A share keeps the hash and
+// what it covered; an evaluation compares, and the owner is shown what changed before confirming
+// it again.
 
 import { createHash } from "node:crypto";
 import type { ArtifactSpec, ParamDecl, QueryDecl } from "@fluxvita/saveslot-artifact";
@@ -57,7 +58,7 @@ export interface Shared {
   readonly sv: number;
   readonly content: ShareContent;
   readonly hash: string;
-  /** Not empty: it cannot be shared (06-sharing §2). */
+  /** Not empty: it cannot be shared (06-sharing «2. What cannot be shared»). */
   readonly linked: readonly LinkedUse[];
 }
 
@@ -170,7 +171,8 @@ const keysOf = (a: object, b: object): string[] => [
 ];
 
 /**
- * What changed from `before` to `after`, for the owner to see what they confirm (06-sharing §5).
+ * What changed from `before` to `after`, for the owner to see what they confirm (06-sharing
+ * «5. Listing and withdrawing»).
  * Never empty for two contents that differ. `nameOf`: a table's name now; none for one gone.
  */
 export function shareChanges(

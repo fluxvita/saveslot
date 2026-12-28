@@ -1,6 +1,7 @@
 // Shares as their owner makes, sees and ends them, in the owner's tenant (12-artifacts/06-sharing
-// §1, §2, §5). Who the other account is, the invitations and the index rows are the control
-// database's, and are not known here.
+// «1. How a share is made», «2. What cannot be shared», «5. Listing and withdrawing»). Who the
+// other account is, the invitations and the index rows are the control database's, and are not
+// known here.
 
 import { createHash } from "node:crypto";
 import type { ShareChanges } from "@fluxvita/saveslot-contract";

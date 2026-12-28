@@ -1,5 +1,6 @@
-// What of a Spec another account is given when its Artifact is shared (12-artifacts/06-sharing §4):
-// the blocks shown to it, the columns these bind, and the Spec with everything else taken out.
+// What of a Spec another account is given when its Artifact is shared (12-artifacts/06-sharing
+// «4. What the other account sees»): the blocks shown to it, the columns these bind, and the
+// Spec with everything else taken out.
 
 import { blockBindings, templateBindings } from "./bindings.ts";
 import type { ArtifactSpec, Block, BlockType } from "./schema.ts";

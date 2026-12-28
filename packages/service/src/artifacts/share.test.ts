@@ -1,4 +1,4 @@
-// Sharing an Artifact, in the owner's tenant (12-artifacts/06-sharing §1–§5, §7): what the share
+// Sharing an Artifact, in the owner's tenant (12-artifacts/06-sharing): what the share
 // hash covers, what the other account is given, when it is paused, resumed and ended. Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";

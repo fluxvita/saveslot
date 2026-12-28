@@ -1,12 +1,12 @@
-// Shares in application-layer storage (12-artifacts/06-sharing §6, table `artifact_shares`), in a
-// transaction that uses it (`withAppStorage`). A share holds no user ID and no name of the other
-// account: the control database's index does.
+// Shares in application-layer storage (12-artifacts/06-sharing «6. Where it is stored», table
+// `artifact_shares`), in a transaction that uses it (`withAppStorage`). A share holds no user ID
+// and no name of the other account: the control database's index does.
 
 import { APP_SCHEMA, type AppTx } from "../app-storage.ts";
 
 const S = APP_SCHEMA;
 
-/** At most this many shares in force for one Artifact (06-sharing §1). */
+/** At most this many shares in force for one Artifact (06-sharing «1. How a share is made»). */
 export const SHARES_MAX = 20;
 /** How long a withdrawn share is kept, so that a confirmation sent again is refused (§5). */
 export const WITHDRAWN_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -102,7 +102,7 @@ export async function reconfirmShare(
 
 /**
  * Ends a share: the instant kept, what it covered cleared. Ending one again changes nothing, and
- * one that is not there is no error (06-sharing §1).
+ * one that is not there is no error (06-sharing «1. How a share is made»).
  */
 export async function endShare(a: AppTx, id: string, at: string): Promise<void> {
   await a.query(

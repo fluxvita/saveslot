@@ -135,8 +135,9 @@ const FORMAT_1: readonly string[] = [
 
 /** The steps from each earlier format to the next; a schema made now goes through them too. */
 const STEPS: Readonly<Record<number, readonly string[]>> = {
-  // 1 → 2: Artifacts shared with a named account (12-artifacts/06-sharing §6). No user ID and no
-  // name of the other account in it. `content` is what the hash covers, cleared at the withdrawal.
+  // 1 → 2: Artifacts shared with a named account (12-artifacts/06-sharing
+  // «6. Where it is stored»). No user ID and no name of the other account in it. `content` is
+  // what the hash covers, cleared at the withdrawal.
   1: [
     `CREATE TABLE ${S}.artifact_shares (
   id ${T} PRIMARY KEY,

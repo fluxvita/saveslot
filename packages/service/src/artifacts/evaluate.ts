@@ -86,8 +86,9 @@ export interface EvaluationInput {
    */
   readonly deferReads?: (entry: ReadEntry) => void;
   /**
-   * The columns each query's outcome keeps, by query name (12-artifacts/06-sharing §4), taken
-   * before the outcomes are cut to size; all of them when not given.
+   * The columns each query's outcome keeps, by query name (12-artifacts/06-sharing
+   * «4. What the other account sees»), taken before the outcomes are cut to size; all
+   * of them when not given.
    */
   readonly columns?: ReadonlyMap<string, readonly string[]>;
 }

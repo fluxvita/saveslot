@@ -98,7 +98,7 @@ export async function settleArtifactRegister(o: {
           `UPDATE ${S}.artifact_revisions SET baselines = NULL WHERE baselines IS NOT NULL`,
         );
         // Every share made before is void: one withdrawn after the backup would come back with it
-        // (06-sharing §7).
+        // (06-sharing «7. Other changes»).
         await a.query(`DELETE FROM ${S}.artifact_shares`);
         const back = await a.query<{ id: string; rev: number; spec: string }>(
           `SELECT a.id, a.rev, r.spec FROM ${S}.artifacts a

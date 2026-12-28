@@ -1,6 +1,7 @@
 // The evaluation of a shared Artifact for the account it is shared with (12-artifacts/06-sharing
-// §3, §4): run as the user of the owner's tenant, compared with what the owner confirmed before any
-// query runs, checked once more before anything is given, and given cut down to what was shared.
+// «3. The share hash», «4. What the other account sees»): run as the user of the owner's tenant,
+// compared with what the owner confirmed before any query runs, checked once more before anything
+// is given, and given cut down to what was shared.
 //
 // The caller has found the owner's tenant by the control database's index, and gives the viewer ID
 // of the row: a share of another viewer is no share of theirs.
