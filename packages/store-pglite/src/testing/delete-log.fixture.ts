@@ -1,4 +1,4 @@
-// The row history the delete-log properties write into storage (delete-log.prop.test.ts,
+// The row history the delete-log properties write into storage (delete-log-*.prop.test.ts,
 // restore-deletions.prop.test.ts): the compiled slot with an event (timeless) and a state table,
 // the decoy row and the filler heads, the scenario's ops renamed to the sources of their own
 // operations, and the reads both compare against the reference evaluator: the row as the version

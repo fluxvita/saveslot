@@ -282,7 +282,7 @@ describe.each([
         expectNoGuard(e);
         if (!(e instanceof WriteError) || o.current === undefined) throw e;
         // A write on days the entity has no value, without the required field: the request is invalid,
-        // a check the reference evaluator does not model (delete-log.prop.test.ts).
+        // a check the reference evaluator does not model (delete-log-check.fixture.ts).
         if (e.code === "validation_failed" && isState && o.set !== undefined && !("f2" in o.set)) {
           count("refused: the required field not given where there is no value");
           return undefined;

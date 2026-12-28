@@ -28,7 +28,7 @@ export {
 export * from "./apply/slot.fixture.ts";
 // The states of a target at a version position, and their comparison.
 // The block model of a row's deletions: each one's list of positions by 09 §3.5 rule 1, apart from
-// the delete operation's code (store-pglite delete-log.prop).
+// the delete operation's code (store-pglite testing/delete-log-check.fixture.ts).
 export { type Block, BlockModel } from "./delete/blocks.fixture.ts";
 export { entriesLeftBehind } from "./delete/left-in-entries.ts";
 export { oldPlanForTests } from "./delete/positions.ts";

@@ -25,7 +25,7 @@ describe("state table", () => {
   ])(
     "with the stated days apart, %s: no read gives a day only deleted content states",
     async (_, table) => {
-      const { seen, checkSample } = tableCheck(table, true);
+      const { seen, unknownPaths, checkSample } = tableCheck(table, true);
       await fc.assert(
         fc.asyncProperty(
           scenario(true),
@@ -45,6 +45,8 @@ describe("state table", () => {
             : {}),
         },
       );
+      // Every position listed is one the block model has, or is left out by name (`SKIPPED`).
+      expect([...unknownPaths]).toEqual([]);
       if (RUNS >= 60)
         expect({
           days: seen.daysChecked > 0,

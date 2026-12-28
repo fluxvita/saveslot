@@ -5,7 +5,8 @@
 // from an export, not from the positions or the `deps`, so that a dep left out of a block shows.
 // Also: carrying a deletion out changes no value a reader sees, and the log replayed from empty
 // gives the same tables (K12). The values against the reference evaluator are
-// replay-deletion.prop.test.ts and delete-log.prop.test.ts. Fictional names.
+// replay-deletion.prop.test.ts and the delete-log properties (testing/delete-log-check.fixture.ts).
+// Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
