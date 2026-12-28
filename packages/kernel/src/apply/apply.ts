@@ -1779,7 +1779,10 @@ async function keyFromOf(
  * The operation's `write.head`, parsed, if its first event is one: read once an operation in a
  * transaction, however many of its `write.base` events ask (a request of N ops would otherwise read
  * and parse a head growing with N, N times). The last operation asked is kept, by transaction, for
- * one call of `applyEvents`: a head's blocks do not change while its own operation is applied.
+ * one call of `applyEvents`, so the entry can outlast its operation within the call. That does no
+ * harm: an operation's head is asked for by its own events only (`write.base`, `source.recorded`).
+ * A deletion's events, which hold a head's blocks or give them back, do not ask for it; one that
+ * did would have to drop the entry first.
  */
 const heads = new WeakMap<
   ReadTx,
