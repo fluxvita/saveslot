@@ -18,6 +18,8 @@ import {
   readBufferOf,
   readTail,
   reconcileLog,
+  resolve,
+  schemaDraft,
 } from "@fluxvita/saveslot-kernel";
 import { COMPILED_V1, createSlotEvents, SLOT, writeInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -535,6 +537,86 @@ describe("a premise.changed at v = 2 the log does not bear out stops apply", () 
       );
       await cancellation(x, back(cancelled), 2, D3);
       expect(await decl()).toMatchObject({ state: "changed", reason: "deleted", since: cancelled });
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "since the values settled again (values.resettled) on the target: applied; on another row, stops",
+    async () => {
+      const x = await declared();
+      const other = await send({
+        sv: 1,
+        ops: [{ intent: "insert", table: "entities", set: { b: "o" }, valid_from: "2026-10-01" }],
+      });
+      const settle = (entity: string) =>
+        append([
+          {
+            type: "values.resettled",
+            v: 5,
+            blocks: {
+              ctx: ctxBlock(),
+              target: {},
+              "rows/0": { table: "t2", entity, fields: ["f2"] },
+            },
+          },
+        ]);
+      const settled = await settle(x.y);
+      const another = await settle(other.ops[0].target.entity);
+      await confirmation(x, { changed: [{ ...x.ref, reason: "deleted" }] });
+      const back = (since: number, reason: string) =>
+        cancellation(x, { repointed: [{ ...x.ref, since, reason }] });
+      expect(await stops(() => back(another, "correct"))).toContain("did not change the target");
+      expect(await stops(() => back(settled, "update"))).toContain("did not change the target");
+      await back(settled, "correct");
+      expect(await decl()).toMatchObject({ state: "changed", reason: "correct", since: settled });
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "since a switch a person confirmed, which is not its operation's head: applied",
+    async () => {
+      const x = await declared();
+      const ctx = () =>
+        createOpsContext({
+          tenant: TENANT,
+          actor: USER,
+          trigger: null,
+          task: null,
+          visibility: { kind: "all" },
+          idempotency_key_window: 86_400_000,
+          idempotency_window: 600_000,
+          now: now(),
+          confirmation: null,
+        });
+      const d = (await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "ledger",
+          base_version: 1,
+          timezone: "Asia/Shanghai",
+          drop_tables: ["entities"],
+          tables: [],
+        },
+      })) as R;
+      await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: d.item.item_ver,
+      });
+      const marked = await decl();
+      expect(marked).toMatchObject({ state: "changed", reason: "schema_switched" });
+      const types = await s.store.read((tx) =>
+        tx.query("SELECT type FROM log_events WHERE op = $1 ORDER BY seq", [marked.since] as never),
+      );
+      expect(types.rows[0]).toEqual({ type: "item.resolved" });
+      await confirmation(x, { repointed: [x.ref] });
+      await cancellation(x, {
+        repointed: [{ ...x.ref, since: marked.since, reason: "schema_switched" }],
+      });
+      expect(await decl()).toMatchObject({ reason: "schema_switched", since: marked.since });
       await replaysTheSame();
     },
     T,

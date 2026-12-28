@@ -1774,7 +1774,7 @@ The judgement is made online, once, at the time: comparing "the value now" with 
 
 | `reason` | that operation |
 |---|---|
-| `correct`, `update`, `revoke`, `retroactive`, `plan_changed` | has a `write.base` whose target is this premise target |
+| `correct`, `update`, `revoke`, `retroactive`, `plan_changed` | has a `write.base` whose target is this premise target; for `correct`, also a `values.resettled` whose `rows/<k>` list it (§5.14) |
 | `deleted` | is a deletion confirmation or a cancelled deletion with this premise target among the rows touched (as §5.9 defines them for the `v` of a per-source deletion: a deletion that changed no value has no `results` and still touched the row), or a deletion confirmation whose `positions` list the `premise_valid` of this declaration; as of this event, it is not the confirmation of a cancelled deletion |
 | `schema_switched` | contains a `schema.switched` (which is not the head event when the switch is confirmed by a `resolve`) |
 

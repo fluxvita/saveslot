@@ -1774,7 +1774,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | `reason` | 那次操作 |
 |---|---|
-| `correct`、`update`、`revoke`、`retroactive`、`plan_changed` | 有一条以这个前提目标为目标的 `write.base` |
+| `correct`、`update`、`revoke`、`retroactive`、`plan_changed` | 有一条以这个前提目标为目标的 `write.base`；`correct` 还可以是 `rows/<k>` 列着它的 `values.resettled`（§5.14） |
 | `deleted` | 是删除确认或撤回删除，且碰到的行里有这个前提目标（"碰到的行"按 §5.9 定逐条删除的 `v` 时的取法：没有改变任何值的删除不出 `results`，仍然碰到了这一行）；或者是删除确认，且 `positions` 列着这条声明的 `premise_valid`。就本事件这一刻而言，它不能是已撤回的删除的确认 |
 | `schema_switched` | 含有 `schema.switched`（由 `resolve` 确认的切换里，它不是头事件） |
 

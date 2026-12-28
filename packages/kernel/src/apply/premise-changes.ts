@@ -22,6 +22,13 @@ export async function checkPremiseChanges(
   const fail = (path: string, what: string) =>
     new ApplyError("inconsistent", ev.seq, `${path}: ${what}`);
   const head = await headType(tx, ev.header["op"] as Seq);
+  // A deletion may list many declarations since the same operation: its metadata read once.
+  const read = new Map<Seq, ReturnType<typeof deletionMetadata>>();
+  const metadata = (seq: Seq) => {
+    const known = read.get(seq) ?? deletionMetadata(tx, seq);
+    read.set(seq, known);
+    return known;
+  };
   for (const [path, v] of Object.entries(present)) {
     if (!/^targets\/\d+$/.test(path)) continue;
     const t = v as Obj;
@@ -56,7 +63,7 @@ export async function checkPremiseChanges(
         )?.seen;
         if (seen === undefined || since <= seen)
           throw fail(at, "since not after the position seen");
-        if (!(await changedBy(tx, since, d["reason"] as string, target, d)))
+        if (!(await changedBy(tx, metadata, since, d["reason"] as string, target, d)))
           throw fail(at, `operation ${since} did not change the target (${String(d["reason"])})`);
       }
   }
@@ -66,9 +73,23 @@ const headType = async (tx: ReadTx, op: Seq): Promise<string | undefined> =>
   (await tx.query<{ type: string }>("SELECT type FROM log_events WHERE seq = $1 AND op = $1", [op]))
     .rows[0]?.type;
 
+/** Whether operation `op` is a `values.resettled` that lists `target` (09 §5.14). */
+async function resettledBy(tx: ReadTx, op: Seq, target: string): Promise<boolean> {
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'rows/%'
+     WHERE e.op = $1 AND e.type = 'values.resettled' AND c.body IS NOT NULL`,
+    [op],
+  );
+  return r.rows.some((x) => {
+    const row = JSON.parse(x.body) as Obj;
+    return (row["row"] ?? row["entity"]) === target;
+  });
+}
+
 /** Whether operation `since` is one that can have changed `target` for `reason` (09 §5.10). */
 async function changedBy(
   tx: ReadTx,
+  metadata: (seq: Seq) => ReturnType<typeof deletionMetadata>,
   since: Seq,
   reason: string,
   target: string,
@@ -89,11 +110,12 @@ async function changedBy(
           "SELECT 1 FROM log_events WHERE op = $1 AND type = 'write.base' AND target_row = $2 LIMIT 1",
           [since, target],
         )
-      ).rows.length > 0
+      ).rows.length > 0 ||
+      (reason === "correct" && (await resettledBy(tx, since, target)))
     );
   const type = await headType(tx, since);
   if (type === undefined || !DELETIONS.has(type)) return false;
-  const own = await deletionMetadata(tx, since);
+  const own = await metadata(since);
   // The deletion it confirms or cancels, as of this event.
   const d = await tx.query<{ confirmed_seq: unknown; state: string }>(
     "SELECT confirmed_seq, state FROM deletions WHERE id = $1",
@@ -109,7 +131,7 @@ async function changedBy(
     const listed = (own["positions"] ?? []) as unknown as readonly { seq: Seq; path: string }[];
     if (listed.some((x) => x.seq === decl["op"] && x.path === time)) return true;
   } else {
-    events.push(await deletionMetadata(tx, Number(deletion.confirmed_seq) as Seq));
+    events.push(await metadata(Number(deletion.confirmed_seq) as Seq));
   }
   // Touched, whether or not a value changed: a deletion that changed none gives no `results`, and
   // repoints a mark all the same.
