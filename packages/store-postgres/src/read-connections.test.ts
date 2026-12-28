@@ -580,14 +580,17 @@ describe.skipIf(cell === undefined)("against a server", () => {
     async () => {
       const b = backendWith(10);
       const s = await opened(b);
-      // The store's own held by a write; two reads on the two read-only connections.
+      // The store's own held by a write; a read on each of the two read-only connections, each
+      // released on its own, so that one connection comes free at a time.
       const w = gate();
       try {
         const writing = s.write(async () => {
           await w.opened;
         });
-        const r = heldReads(s, 2);
-        await until(() => r.started() === 2);
+        const r1 = heldReads(s, 1);
+        await until(() => r1.started() === 1);
+        const r2 = heldReads(s, 1);
+        await until(() => r2.started() === 1);
         const order: string[] = [];
         const later = [1, 2].map((i) =>
           s.read(async () => {
@@ -597,12 +600,17 @@ describe.skipIf(cell === undefined)("against a server", () => {
         const record = s.recordReads(async () => {
           order.push("record");
         });
-        r.release();
-        await r.done;
-        // All three run on the read-only connections, the store's own still held by the write.
+        // The one connection that comes free goes to the record, asked after both reads. Released
+        // together, the record and a read would start on two connections at once, in either order.
+        r1.release();
+        await r1.done;
         await record;
+        expect(order[0]).toBe("record");
+        // The reads then run on the read-only connections, the store's own still held by the write.
+        r2.release();
+        await r2.done;
         await Promise.all(later);
-        expect(order).toEqual(["record", "read 1", "read 2"]);
+        expect([...order].sort()).toEqual(["read 1", "read 2", "record"]);
         w.open();
         await writing;
       } finally {
