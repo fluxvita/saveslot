@@ -13,8 +13,8 @@
 // converts to the version it settles for.
 
 import type { CompiledSchema, FieldValue, JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
-import { lastExistenceRestated } from "../store/existence-restated.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { lastExistenceRestated } from "../store/restated.ts";
 import type { SettleItem } from "./settle.ts";
 import { storedValid } from "./write-base.ts";
 

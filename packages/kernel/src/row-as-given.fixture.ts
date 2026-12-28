@@ -11,23 +11,26 @@
 // Where pending deletions touch the row and their replay answers, the replay too: its state is the
 // one read as given, and its records are the ones the write path judges on.
 
-import { constsOf, rowItems } from "../apply/row-items.ts";
-import { type OpRecord, stateFromRecord } from "../judge/index.ts";
-import { EVERYTHING, effective, refKey } from "../judge/state.ts";
-import { stateCellsByGiver } from "../judge/versions.ts";
-import { openItemsOn } from "../pending/index.ts";
-import type { ReadTx } from "../store/ports.ts";
-import { restoreHistory } from "../store/restore-point.ts";
-import { canonical } from "../time/index.ts";
-import { compiledVersions, priorDeletions } from "./deletion-row.ts";
-import { WriteError } from "./errors.ts";
-import { trackedItems } from "./pipeline.ts";
-import { tableShape } from "./plan.ts";
-import { rowEvents } from "./reads.ts";
-import { decodeRecords, type RowContext } from "./record.ts";
-import { readRowRecords, recordsAsGiven } from "./row-as-given.ts";
-import { rowRecords } from "./row-replay.ts";
-import { recordsInShape } from "./switched.ts";
+import { constsOf, rowItems } from "./apply/row-items.ts";
+import { ReadBuffer } from "./audit/index.ts";
+import { type OpRecord, stateFromRecord } from "./judge/index.ts";
+import { EVERYTHING, effective, refKey } from "./judge/state.ts";
+import { stateCellsByGiver } from "./judge/versions.ts";
+import { openItemsOn } from "./pending/index.ts";
+import { visibleSlots } from "./read/slots.ts";
+import { timelineInTx } from "./read/timeline.ts";
+import type { ReadTx } from "./store/ports.ts";
+import { restoreHistory } from "./store/restore-point.ts";
+import { canonical, valueOut } from "./time/index.ts";
+import { compiledVersions, priorDeletions } from "./write/deletion-row.ts";
+import { WriteError } from "./write/errors.ts";
+import { trackedItems } from "./write/pipeline.ts";
+import { tableShape } from "./write/plan.ts";
+import { rowEvents } from "./write/reads.ts";
+import { decodeRecords, type RowContext } from "./write/record.ts";
+import { readRowRecords, recordsAsGiven } from "./write/row-as-given.ts";
+import { rowRecords } from "./write/row-replay.ts";
+import { recordsInShape } from "./write/switched.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: rows read as JSON
 type Any = any;
@@ -44,6 +47,12 @@ export interface AsGivenCheck {
   readonly openNotRead?: string[];
   /** Not read: the reader's `unknown`, or an error decoding. */
   readonly notRead?: string;
+  /**
+   * The items of the row's timeline (`history`, read/timeline.ts), by operation: field, result,
+   * value and, on a state table, interval, against those read as given. Those it gives as `removed`
+   * or `dropped` are no items here. Absent for a table dropped since, which has no timeline.
+   */
+  readonly timeline?: { readonly stored: string[]; readonly read: string[] };
   /**
    * Refused as the write path refuses it today, with the records as written too: a row the item
    * layer does not decode. No difference.
@@ -75,6 +84,7 @@ export const asGivenDiffers = (c: AsGivenCheck): boolean =>
   c.items !== undefined ||
   c.registrations !== undefined ||
   c.cells !== undefined ||
+  c.timeline !== undefined ||
   (c.replay !== undefined && c.replay !== "same") ||
   (c.openNotRead?.length ?? 0) > 0;
 
@@ -231,6 +241,8 @@ export async function checkRowsAsGiven(
           diff([...keys(rs), ...recs(r.records)], [...keys(state), ...recs(judged)]) ?? "same";
       }
     }
+    const timeline =
+      mode === "given" ? await timelineDiffers(tx, slot, compiled, id, records) : undefined;
     const ev = await rowEvents(tx, table, id, { includePendingDeletionBlocks: true });
     const open = await openItemsOn(tx, table, id);
     const tracked = trackedItems(
@@ -258,10 +270,95 @@ export async function checkRowsAsGiven(
       ...(registrations !== undefined ? { registrations } : {}),
       ...(cells !== undefined ? { cells } : {}),
       ...(replay !== undefined ? { replay } : {}),
+      ...(timeline !== undefined ? { timeline } : {}),
       openNotRead: [...openRefs].filter((x) => !stateOpen.has(x)).sort(),
     });
   }
   return out;
+}
+
+/** The row's timeline against its records read as given: `AsGivenCheck.timeline`. */
+async function timelineDiffers(
+  tx: ReadTx,
+  slot: string,
+  compiled: Any,
+  id: string,
+  records: readonly OpRecord[],
+): Promise<ReturnType<typeof diff>> {
+  const visible = (await visibleSlots(tx, { kind: "all" })).find((s) => s.slot === slot);
+  const table = visible?.tables.find((t) => t.id === compiled.id) as Any;
+  if (visible === undefined || table === undefined) return undefined;
+  const kind =
+    table.time.type === "state" ? "state" : table.time.type === "event" ? "event" : "timeless";
+  const names = new Map<string, string>(table.fields.map((f: Any) => [f.id, f.name]));
+  const input = {
+    actor: `u_${"0".repeat(26)}`,
+    task: null,
+    now: "2027-01-01T00:00:00.000Z",
+    visibility: { kind: "all" },
+    read: `rd_${"0".repeat(16)}`,
+    reads: new ReadBuffer(),
+  } as Any;
+  const { result } = await timelineInTx(
+    tx,
+    input,
+    { limit: 200 } as Any,
+    {
+      named: { slot: visible, table },
+      table,
+      kind,
+      id,
+    } as Any,
+  );
+  if (result.next_position !== undefined) return undefined;
+  const line = (op: number, name: string, status: string, content: string, valid: Any) =>
+    `${op} ${name} ${status} ${content}${kind === "state" ? ` ${valid?.[0] ?? ""}..${valid?.[1] ?? ""}` : ""}`;
+  const shown = (result.entries as Any[])
+    .filter((e) => e.via?.schema === undefined)
+    .flatMap((e) =>
+      Object.entries(e.fields as Record<string, Any>).flatMap(([name, v]) =>
+        (Array.isArray(v) ? v : [v])
+          .filter((x: Any) => x.result !== "removed" && x.result !== "dropped")
+          .map((x: Any) =>
+            line(
+              e.seq,
+              name,
+              x.result,
+              name === "*"
+                ? x.exists
+                  ? "restore"
+                  : "revoke"
+                : x.no_value
+                  ? "no_value"
+                  : x.uncovered
+                    ? "uncovered"
+                    : canonicalJson(x.after ?? null),
+              [x.valid?.valid_from, x.valid?.valid_to],
+            ),
+          ),
+      ),
+    )
+    .sort();
+  const read = (await recordsInShape(tx, compiled.id, id, records))
+    .flatMap((r) =>
+      "items" in r && (r as Any).kind !== "schema_switch"
+        ? r.items
+            .filter((x) => x.target === "existence" || names.has(x.target))
+            .map((x) =>
+              line(
+                r.op,
+                x.target === "existence" ? "*" : (names.get(x.target) as string),
+                x.status,
+                x.content.kind === "value"
+                  ? canonicalJson(valueOut(x.content.value) ?? null)
+                  : x.content.kind,
+                [x.valid[0]?.from, x.valid.at(-1)?.to],
+              ),
+            )
+        : [],
+    )
+    .sort();
+  return diff(shown, read);
 }
 
 /** JSON with object keys sorted, so that two equal records give one string. */

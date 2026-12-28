@@ -123,11 +123,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await s?.close();
 }, T);
-beforeEach(async () => {
-  await s.reset();
-  minute = 0;
-  dir = mkdtempSync(join(tmpdir(), "saveslot-timeline-restated-anchor-"));
-  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+const start = async () => {
   await createTenant(s.store, ctx());
   await schemaDraft(s.store, ctx(), {
     document: {
@@ -137,6 +133,13 @@ beforeEach(async () => {
       tables: [LUNCH, BUDGET, VISITS],
     },
   });
+};
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-timeline-restated-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await start();
 }, T);
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -279,6 +282,101 @@ describe("timeline: an item a deletion gave again has what was given last", () =
       expect(await amountOf(table, target, undo.seq)).toMatchObject([
         { result: "awaiting", after: "quince", valid: FROM },
       ]);
+    },
+    T,
+  );
+
+  it.each(KINDS)(
+    "$table: two deletions list the same undo: it stands through both, and through their cancellations",
+    async (kind) => {
+      const { table } = kind;
+      const { id, target, undos } = await changedAndUndone(kind, [
+        "MIDDLE-SECRET",
+        "OTHER-SECRET",
+        "another",
+      ]);
+      const before = (await timeline(table, target)).entries;
+      const last = async () => amountOf(table, target, undos[2] as number);
+      const one = await deleteSource("MIDDLE-SECRET");
+      const two = await deleteSource("OTHER-SECRET");
+      expect(await last()).toMatchObject([{ result: "applied", after: "quince" }]);
+      expect(JSON.stringify(await timeline(table, target))).not.toContain("SECRET");
+      await cancel(table, id, "OTHER-SECRET", two.deletion.id);
+      expect(await last()).toMatchObject([{ result: "applied", after: "quince" }]);
+      expect(JSON.stringify(await timeline(table, target))).not.toContain("MIDDLE-SECRET");
+      await cancel(table, id, "MIDDLE-SECRET", one.deletion.id);
+      expect((await timeline(table, target)).entries).toEqual(before);
+    },
+    T,
+  );
+
+  /**
+   * On `quince` from November 1: MIDDLE-SECRET over it; honey for ten days, a candidate against
+   * that; other over all, to `end`; and other undone.
+   */
+  async function candidateUnder(end?: string) {
+    const table = "budget";
+    const a = await w("it is quince", [
+      { intent: "insert", table, ...FROM, set: { amount: "quince" } },
+    ]);
+    const target = { entity: a.ops[0].target.entity as string };
+    await w("it is MIDDLE-SECRET", [
+      { intent: "update", table, ...target, ...FROM, set: { amount: "MIDDLE-SECRET" } },
+    ]);
+    const honey = await w("honey for ten days", [
+      {
+        intent: "update",
+        table,
+        ...target,
+        ver: a.ops[0].ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "honey" },
+      },
+    ]);
+    expect(honey.ops[0].fields.amount).toMatchObject([{ result: "candidate" }]);
+    const other = await w("it is other", [
+      {
+        intent: "correct",
+        table,
+        ...target,
+        ...FROM,
+        ...(end !== undefined ? { valid_to: end } : {}),
+        set: { amount: "other" },
+      },
+    ]);
+    await w("no, as it was", [{ table, ...target, revert: { undo: other.seq } }]);
+    return { table, target, honey, other };
+  }
+
+  it(
+    "only the result and the interval given again: they are the last given, the value its own",
+    async () => {
+      const { table, target, honey, other } = await candidateUnder();
+      await deleteSource("MIDDLE-SECRET");
+      expect(await amountOf(table, target, honey.seq)).toMatchObject([
+        { result: "applied", after: "honey", valid: { valid_from: "2026-11-10" } },
+      ]);
+      expect(await amountOf(table, target, other.seq)).toMatchObject([
+        {
+          result: "applied",
+          after: "other",
+          valid: { valid_from: "2026-11-01", valid_to: "2026-11-10" },
+        },
+      ]);
+    },
+    T,
+  );
+
+  // A part a write-back is split into would be in the deletion's restatements alone, and a timeline
+  // goes by the parts the write has: when such a deletion is allowed, it has to give those too.
+  it(
+    "a deletion that would split a write-back into parts is refused, so no timeline lacks one",
+    async () => {
+      await candidateUnder("2026-12-31");
+      await expect(deleteSource("MIDDLE-SECRET")).rejects.toMatchObject({
+        detail: { kind: "item_numbered_anew" },
+      });
     },
     T,
   );
