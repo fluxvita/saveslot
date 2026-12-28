@@ -128,7 +128,7 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
   let skipped = 0;
   const said = new Map<number, { words: string; days: string[] }>();
   const run = async (
-    first: { owner: boolean; at: number },
+    first: { owner: boolean; at: number; split: "none" | "any" | "first" },
     before: readonly Step[],
     after: readonly Step[],
     picks: readonly number[],
@@ -163,7 +163,7 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
       {
         intent: "insert",
         valid_from: zero,
-        set: { amount: "a00", ...(first.owner ? { owner: "o00" } : {}) },
+        set: { amount: "a00", ...(first.owner && first.split === "none" ? { owner: "o00" } : {}) },
       },
       [zero],
     );
@@ -212,6 +212,10 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
         [from, ...(to === undefined ? [] : [to])],
       );
     };
+    // Two filled stretches, told apart by construction: the field given on a part in the middle only;
+    // `first`: and the request deleted states the beginning of the earlier one alone.
+    if (first.split !== "none")
+      await take({ how: "write", at: first.at + 3, days: 2, set: ["owner"], clear: false });
     for (const x of before) await take(x).catch(refused);
     await draft(1, { required: true, backfill: { const: "unset" } });
     sv = 2;
@@ -238,7 +242,8 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
         .sort();
     const was = await table();
     const all = [...said.values()];
-    const gone = [...new Set(picks.map((p) => all[p % all.length] as (typeof all)[number]))];
+    const chosen = first.split === "first" ? [0] : picks;
+    const gone = [...new Set(chosen.map((p) => all[p % all.length] as (typeof all)[number]))];
     const sources = await rows<{ id: string }>(
       `SELECT DISTINCT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND (${gone.map((_, i) => `c.body LIKE $${i + 1}`).join(" OR ")})`,
@@ -301,7 +306,11 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
   const runs = propRuns(30);
   await fc.assert(
     fc.asyncProperty(
-      fc.record({ owner: fc.boolean(), at: fc.nat({ max: 11 }) }),
+      fc.record({
+        owner: fc.boolean(),
+        at: fc.nat({ max: 11 }),
+        split: fc.constantFrom("none" as const, "any" as const, "first" as const),
+      }),
       fc.array(step, { minLength: 1, maxLength: 6 }),
       fc.array(step, { maxLength: 2 }),
       fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
