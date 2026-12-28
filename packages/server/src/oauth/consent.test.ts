@@ -281,8 +281,21 @@ describe("the slot range (05-surfaces «Choosing the slot range»)", () => {
       }).toString(),
     });
     expect(r.status).toBe(200);
-    // The app is not told its range.
-    expect([to.href, await r.text()].join(" ")).not.toMatch(/sl_|health|range/);
+    // The app is not told its range: all it is given, whole. The random parts by their shape, not
+    // searched for a word: one may hold any few letters.
+    expect(`${to.origin}${to.pathname}${to.hash}`).toBe(REDIRECT);
+    expect(Object.fromEntries(to.searchParams)).toEqual({
+      code: expect.stringMatching(/^[\w-]{43}$/),
+      state: "st-1",
+      iss: EXT,
+    });
+    expect(await r.json()).toEqual({
+      access_token: expect.stringMatching(/^[a-z]+_[\w-]{43}$/),
+      token_type: "Bearer",
+      expires_in: expect.any(Number),
+      scope: "saveslot.read saveslot.write",
+      refresh_token: expect.stringMatching(/^[a-z]+_[\w-]{43}$/),
+    });
   };
   const LAST =
     "WHERE id = (SELECT id FROM principals WHERE via = 'oauth' ORDER BY registered_seq DESC LIMIT 1)";
