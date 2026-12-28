@@ -135,16 +135,16 @@ export interface DeletionEntry {
   readonly deletions?: readonly ListedDeletionRef[];
 }
 
-/** A connection instance's state, as `principals` has it. */
+/** A connection's or a member's state, as `principals` has it. */
 export const PRINCIPAL_STATES = ["active", "revoked", "disabled"] as const;
 export type PrincipalState = (typeof PRINCIPAL_STATES)[number];
 
 /**
- * One connection instance's latest state (03-deletion «Connection state»): kept for every connection the log
- * has a `principal.revoked` or `principal.scope_changed` of. No name, no content.
+ * The latest state of a connection or a member (03-deletion «Connection state»): kept for each the
+ * log has a `principal.revoked` or `principal.scope_changed` of. No name, no content.
  */
 export interface PrincipalEntry {
-  /** The connection's ID (`ci_…`). */
+  /** The ID of the connection (`ci_…`) or the member (`mb_…`). */
   readonly principal: string;
   readonly state: PrincipalState;
   readonly scopes: readonly string[];
@@ -155,7 +155,7 @@ export interface PrincipalEntry {
 /** Everything the anchor store holds for one tenant. */
 export interface Anchor {
   readonly deletions: readonly DeletionEntry[];
-  /** The connection state, one entry per connection instance, in the order first written. */
+  /** The connection state, one entry per connection or member, in the order first written. */
   readonly principals: readonly PrincipalEntry[];
   /** Highest `seq` known to have been allocated. Never decreases; never above the committed log end. */
   readonly highWater: Seq;
@@ -207,10 +207,12 @@ export interface AnchorStore {
   /** Adds an entry or replaces the entry with the same deletion ID as a whole. */
   putDeletion(tenant: TenantId, entry: DeletionEntry): Promise<void>;
   /**
-   * Adds the connection state of `entry.principal`, or replaces it as a whole. Written before the
-   * tenant transaction that records the change commits: it is never wider than the committed log.
+   * Adds the connection state of each entry's principal, or replaces it as a whole: all of them in
+   * one write, or none. An empty list writes nothing; a principal given twice, or any entry not of
+   * the port's shape, is refused (`invalid_entry`). Written before the tenant transaction that
+   * records the changes commits.
    */
-  putPrincipal(tenant: TenantId, entry: PrincipalEntry): Promise<void>;
+  putPrincipals(tenant: TenantId, entries: readonly PrincipalEntry[]): Promise<void>;
   /** Removes the entry with this deletion ID; nothing when there is none. */
   removeDeletion(tenant: TenantId, deletion: DeletionId): Promise<void>;
   /** Only increases; a lower value is ignored. */

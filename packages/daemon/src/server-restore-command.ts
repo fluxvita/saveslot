@@ -210,7 +210,7 @@ async function restoreHeld(
       return 5;
     }
     if (e instanceof ConnectionStateError) {
-      io.err(TEXTS.server.restoreConnectionStateImpossible(e.connections, e.beforeWriting));
+      io.err(TEXTS.server.restoreConnectionStateImpossible(e.principals, e.beforeWriting));
       return 5;
     }
     throw e;

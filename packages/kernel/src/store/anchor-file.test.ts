@@ -49,7 +49,7 @@ describe("the file", () => {
     const path = join(tempDir(), "anchor.json");
     const store = openFileAnchorStore(path);
     await store.putDeletion(TENANT, deletionEntry(1));
-    await store.putPrincipal(TENANT, principalEntry(1));
+    await store.putPrincipals(TENANT, [principalEntry(1)]);
     await store.advanceHighWater(TENANT, 4);
     expect(JSON.parse(fs.readFileSync(path, "utf8"))).toEqual({
       format: 2,
@@ -142,7 +142,7 @@ describe("format 1, from before the connection state", () => {
   it("is stored as format 2 by the next write, every tenant kept", async () => {
     const path = join(tempDir(), "anchor.json");
     fs.writeFileSync(path, JSON.stringify(v1));
-    await openFileAnchorStore(path).putPrincipal(TENANT, principalEntry(1));
+    await openFileAnchorStore(path).putPrincipals(TENANT, [principalEntry(1)]);
     expect(JSON.parse(fs.readFileSync(path, "utf8"))).toEqual({
       format: 2,
       generation: 4,

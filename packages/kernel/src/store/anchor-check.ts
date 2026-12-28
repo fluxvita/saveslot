@@ -234,7 +234,7 @@ export function principalEntryProblem(v: unknown): string | undefined {
   return undefined;
 }
 
-/** The first problem of a list of connection state entries, including two of one connection. */
+/** The first problem of a list of connection state entries, including two of one principal. */
 export function principalEntriesProblem(v: unknown): string | undefined {
   if (!Array.isArray(v)) return "not an array";
   const ids = new Set<unknown>();
@@ -302,6 +302,16 @@ export function copyPrincipalEntry(e: PrincipalEntry): PrincipalEntry {
     scopes: [...e.scopes],
     ...(e.slots !== undefined ? { slots: [...e.slots] } : {}),
   };
+}
+
+/** The connection state `held` with each of `entries` added, or in the place of its principal's. */
+export function withPrincipals(
+  held: readonly PrincipalEntry[],
+  entries: readonly PrincipalEntry[],
+): PrincipalEntry[] {
+  const by = new Map(held.map((e) => [e.principal, e]));
+  for (const e of entries) by.set(e.principal, copyPrincipalEntry(e));
+  return [...by.values()];
 }
 
 /** A deep copy of an anchor with exactly the port's keys. */

@@ -1337,7 +1337,7 @@ describe("the registry entry", () => {
       const failing = (failOn: string): AnchorStore => ({
         read: (t) => anchor.read(t),
         removeDeletion: (t, d) => anchor.removeDeletion(t, d),
-        putPrincipal: (t, e) => anchor.putPrincipal(t, e),
+        putPrincipals: (t, e) => anchor.putPrincipals(t, e),
         advanceHighWater: (t, q) => anchor.advanceHighWater(t, q),
         beginRestore: (t, r) => anchor.beginRestore(t, r),
         endRestore: (t, r, h) => anchor.endRestore(t, r, h),

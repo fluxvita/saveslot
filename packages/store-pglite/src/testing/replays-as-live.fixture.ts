@@ -49,7 +49,11 @@ export async function replaysAsLive(
   agrees("replayed from empty", await reconcileLog({ live, scratch: a.store }));
   // The replay taken back to format 7 and given the step's activity part: what it fills from the
   // log (table_activity, principals.scope_seq) is what apply kept live.
-  await stepGivesTheSame(a.store, await activityFilled(live));
+  // Not of a tenant with members: there were none at format 7, whose table refuses them.
+  const members = await live.read((tx) =>
+    tx.query("SELECT 1 FROM principals WHERE kind = 'member' LIMIT 1"),
+  );
+  if (members.rows.length === 0) await stepGivesTheSame(a.store, await activityFilled(live));
 
   const lines: string[] = [];
   await live.read((tx) =>

@@ -787,7 +787,7 @@ interface AnchorStore {
   read(tenant): Promise<Anchor>                                  // 从未写过的租户读到空锚点（没有登记、高水位 0、恢复次数 0）
   putDeletion(tenant, entry: DeletionEntry): Promise<void>      // 新增或整项覆盖
   removeDeletion(tenant, deletionId): Promise<void>              // 没有这一项时什么都不做
-  putPrincipals(tenant, entries: PrincipalEntry[]): Promise<void> // 连接状态：各项新增或整项覆盖；一次落盘，全有或全无
+  putPrincipals(tenant, entries: PrincipalEntry[]): Promise<void> // 连接状态：各项新增或整项覆盖；一次落盘，全有或全无；空列表什么都不写，同一主体给两次的拒绝
   advanceHighWater(tenant, seq): Promise<void>                   // 只增不减
   beginRestore(tenant, restoreId): Promise<Anchor>               // 置"恢复进行中"并把恢复次数加 1；已在进行中则原样返回
   endRestore(tenant, restoreId, highWater): Promise<void>        // 清"恢复进行中"，高水位取两者较大者；没有在进行中的恢复、或 ID 不同时拒绝

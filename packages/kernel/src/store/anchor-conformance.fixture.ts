@@ -81,14 +81,14 @@ export function anchorStoreConformance(
       });
     });
 
-    describe("putPrincipal", () => {
+    describe("putPrincipals", () => {
       it("adds entries in order and replaces the one of a connection as a whole", async () => {
         const { store } = await make();
-        await store.putPrincipal(TENANT, principalEntry(1));
-        await store.putPrincipal(TENANT, principalEntry(2, { state: "active", slots: [] }));
+        await store.putPrincipals(TENANT, [principalEntry(1)]);
+        await store.putPrincipals(TENANT, [principalEntry(2, { state: "active", slots: [] })]);
         const replaced = principalEntry(1, { state: "active" });
         const { slots: _, ...all } = replaced;
-        await store.putPrincipal(TENANT, all);
+        await store.putPrincipals(TENANT, [all]);
         expect((await store.read(TENANT)).principals).toEqual([
           all,
           principalEntry(2, { state: "active", slots: [] }),
@@ -96,12 +96,31 @@ export function anchorStoreConformance(
         expect((await store.read(OTHER)).principals).toEqual([]);
       });
 
+      it("writes several at once, all of them or none", async () => {
+        const { store } = await make();
+        const first = principalEntry(1);
+        await store.putPrincipals(TENANT, [first]);
+        const again = principalEntry(1, { state: "active" });
+        const bad = { ...principalEntry(3), state: "paused" } as unknown as PrincipalEntry;
+        await refuses(store.putPrincipals(TENANT, [again, bad]), "invalid_entry");
+        await refuses(store.putPrincipals(TENANT, [again, first]), "invalid_entry");
+        expect((await store.read(TENANT)).principals).toEqual([first]);
+        await store.putPrincipals(TENANT, []);
+        expect((await store.read(TENANT)).principals).toEqual([first]);
+        await store.putPrincipals(TENANT, [principalEntry(2), again, principalEntry(3)]);
+        expect((await store.read(TENANT)).principals).toEqual([
+          again,
+          principalEntry(2),
+          principalEntry(3),
+        ]);
+      });
+
       it("keeps every state of the port, apart from the deletion entries", async () => {
         const { store } = await make();
         await store.putDeletion(TENANT, deletionEntry(1));
         const states = ["active", "revoked", "disabled"] as const;
         for (const [i, state] of states.entries())
-          await store.putPrincipal(TENANT, principalEntry(i, { state }));
+          await store.putPrincipals(TENANT, [principalEntry(i, { state })]);
         const a = await store.read(TENANT);
         expect(a.principals.map((e) => e.state)).toEqual(states);
         expect(a.deletions).toEqual([deletionEntry(1)]);
@@ -121,7 +140,7 @@ export function anchorStoreConformance(
           patch === "extra"
             ? { ...principalEntry(1), name: "phone" }
             : { ...principalEntry(1), ...patch };
-        await refuses(store.putPrincipal(TENANT, bad as PrincipalEntry), "invalid_entry");
+        await refuses(store.putPrincipals(TENANT, [bad as PrincipalEntry]), "invalid_entry");
         expect((await store.read(TENANT)).principals).toEqual([]);
       });
     });
@@ -580,7 +599,7 @@ export function anchorStoreConformance(
 
       it.each<[string, (s: AnchorStore) => Promise<unknown>]>([
         ["a deletion entry", (s) => s.putDeletion(TENANT, deletionEntry(1))],
-        ["a connection state", (s) => s.putPrincipal(TENANT, principalEntry(1))],
+        ["a connection state", (s) => s.putPrincipals(TENANT, [principalEntry(1)])],
         [
           "a restore count",
           async (s) => {
@@ -698,7 +717,7 @@ export function anchorStoreConformance(
       const { store, reopen } = await make();
       if (reopen === undefined) return;
       await store.putDeletion(TENANT, deletionEntry(1));
-      await store.putPrincipal(TENANT, principalEntry(1));
+      await store.putPrincipals(TENANT, [principalEntry(1)]);
       await store.advanceHighWater(TENANT, 7);
       await store.beginRestore(TENANT, "rs_1");
       await store.beginImport(OTHER, "im_1");

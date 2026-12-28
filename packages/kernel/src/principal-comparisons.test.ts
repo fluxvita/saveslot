@@ -52,6 +52,7 @@ const BY_ID: Allowed = {
   ],
   "kernel/src/ops/context.ts": [3, "who may call at all; an unknown one is refused"],
   "kernel/src/ops/members.ts": [1, "a new member's ID has a member's shape"],
+  "kernel/src/ops/restore.ts": [1, "the clean-up after a restore is of connections only"],
   "kernel/src/ops/principals.ts": [
     7,
     "a new connection's ID has a connection's shape; a connection revokes only itself; a member issues within its own and revokes what it issued; any other must be the user, and who issued a connection is told to the user only",
@@ -96,6 +97,10 @@ const BY_FIELD: Allowed = {
   "service/src/auth.ts": [
     2,
     "a session's principal must be the user, a token's a connection; any other is not authenticated",
+  ],
+  "kernel/src/ops/connection-state.ts": [
+    3,
+    "a connection's scopes stay as issued; members go last",
   ],
   "kernel/src/ops/members.ts": [1, "a member by its ID; any other is not found"],
   "kernel/src/ops/principals.ts": [
@@ -154,7 +159,7 @@ const BY_SQL: Allowed = {
     6,
     "renamed, changed and revoked: a connection or a member; an import disables all but `system`, its user aside",
   ],
-  "kernel/src/ops/connection-state.ts": [2, "the connections' state only, no member's"],
+  "kernel/src/ops/connection-state.ts": [2, "the state kept is a connection's or a member's"],
   "kernel/src/ops/deletion.ts": [1, "the user a trial is written as"],
   "kernel/src/ops/members.ts": [1, "the connections a member issued"],
   "kernel/src/ops/principal-rows.ts": [1, "a name is one of a connection's or a member's"],

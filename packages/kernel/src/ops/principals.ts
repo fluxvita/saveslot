@@ -390,10 +390,9 @@ export async function changeConnectionSlots(
     // At `v` = 2, or 3 with `saveslot.artifact` (09 §5.3 «Versions»), the scopes stay: the current
     // ones, written in full.
     const scopes = JSON.parse(row.scopes ?? "[]") as Scope[];
-    await anchor.putPrincipal(
-      ctx.tenant as TenantId,
+    await anchor.putPrincipals(ctx.tenant as TenantId, [
       stateEntry(params.id, "active", scopes, slots),
-    );
+    ]);
     const seq = await commit(tx, ctx, actor, {
       type: "principal.scope_changed",
       blocks: {
@@ -412,7 +411,7 @@ export async function changeConnectionSlots(
   return out;
 }
 
-/** A connection's state as the anchor store keeps it (`slots` ascending; absent: all). */
+/** A connection's or a member's state as the anchor store keeps it (`slots` ascending; absent: all). */
 export function stateEntry(
   id: string,
   state: PrincipalEntry["state"],
@@ -465,29 +464,38 @@ async function revoker(tx: ReadTx, ctx: OpsContext, id: ConnectionId): Promise<P
   return begin(tx, ctx);
 }
 
-/** Appends the revocation of an active connection, its state in the anchor store first. */
+/**
+ * Appends the revocation of each of `rows`, active, in that order, an operation for each: their
+ * states in the anchor store first, in one write. The `seq` of the last.
+ */
 export async function revokeActive(
   tx: Tx,
   anchor: AnchorStore,
   ctx: OpsContext,
   actor: PrincipalId,
-  row: Pick<Row, "id" | "scopes" | "slots">,
+  rows: readonly [...Row[], Row],
   event: Pick<NewEvent, "trigger" | "v">,
 ): Promise<Seq> {
-  await anchor.putPrincipal(
+  await anchor.putPrincipals(
     ctx.tenant as TenantId,
-    stateEntry(
-      row.id,
-      "revoked",
-      JSON.parse(row.scopes ?? "[]") as Scope[],
-      row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]),
+    rows.map((row) =>
+      stateEntry(
+        row.id,
+        "revoked",
+        JSON.parse(row.scopes ?? "[]") as string[],
+        row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]),
+      ),
     ),
   );
-  return commit(tx, ctx, actor, {
-    type: "principal.revoked",
-    ...event,
-    blocks: { ctx: ctxBlock(ctx), principal: { principal: row.id } },
-  });
+  let seq = 0 as Seq;
+  for (const row of rows) {
+    seq = await commit(tx, ctx, actor, {
+      type: "principal.revoked",
+      ...event,
+      blocks: { ctx: ctxBlock(ctx), principal: { principal: row.id } },
+    });
+  }
+  return seq;
 }
 
 /**
@@ -517,7 +525,7 @@ export async function revokeConnection(
       anchor,
       ctx,
       actor,
-      row,
+      [row],
       actor === "system" ? { trigger: "oauth_refresh_replay" } : {},
     );
     committed = seq;

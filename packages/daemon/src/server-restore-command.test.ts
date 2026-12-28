@@ -466,7 +466,7 @@ describe("saveslot server restore", () => {
         restoreCount: 1,
         logEnd: 12,
         resumed: false,
-        reapplied: { revoked: [], ranges: [] },
+        reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
         deletions: { ...none, executed },
       });
     const lines = told(["pi_0000000000000001", "pi_0000000000000002"]).split("\n");
@@ -492,7 +492,7 @@ describe("saveslot server restore", () => {
         restoreCount: 1,
         logEnd: 12,
         resumed: false,
-        reapplied: { revoked: [], ranges: [] },
+        reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
         deletions: {
           confirmed: [W1, W4],
           executed: [P, W2, W3],
@@ -584,11 +584,13 @@ describe("saveslot server restore", () => {
       } finally {
         await store.close();
       }
-      await cp.anchors.putPrincipal(tenant, {
-        principal: phone,
-        state: "disabled",
-        scopes: ["saveslot.read"],
-      });
+      await cp.anchors.putPrincipals(tenant, [
+        {
+          principal: phone,
+          state: "disabled",
+          scopes: ["saveslot.read"],
+        },
+      ]);
       const first = await restore(["--tenant", tenant], { db: c.db });
       expect(first.code).toBe(5);
       expect(first.err).toContain(phone);

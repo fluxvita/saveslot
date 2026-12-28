@@ -122,7 +122,7 @@ const principalEvents = async (s: TenantStore) =>
 /** An anchor store that refuses every call of `method` (a connection state write by default). */
 function refusing(
   a: AnchorStore,
-  method: "putPrincipal" | "advanceHighWater" = "putPrincipal",
+  method: "putPrincipals" | "advanceHighWater" = "putPrincipals",
 ): { store: AnchorStore; tries: () => number } {
   let tries = 0;
   return {
@@ -271,8 +271,8 @@ describe("the opening", () => {
       );
       // A change whose transaction never committed: the anchor narrower than the log.
       const other = `ci_${"9".repeat(26)}`;
-      await fresh.putPrincipal(TENANT, { principal: phone, state: "revoked", scopes: SCOPES });
-      await fresh.putPrincipal(TENANT, { principal: other, state: "revoked", scopes: SCOPES });
+      await fresh.putPrincipals(TENANT, [{ principal: phone, state: "revoked", scopes: SCOPES }]);
+      await fresh.putPrincipals(TENANT, [{ principal: other, state: "revoked", scopes: SCOPES }]);
       const again = await reconcileDeletionRegistry({ store, anchor: fresh, tenant: TENANT });
       expect(again).toMatchObject({ kind: "agrees", connections: [phone] });
       const held = new Map((await fresh.read(TENANT)).principals.map((e) => [e.principal, e]));
@@ -350,6 +350,23 @@ describe("the opening", () => {
   );
 });
 
+it(
+  "a connection's scopes in the anchor other than the log's: refused before it begins",
+  async () => {
+    await anchor.putPrincipals(TENANT, [
+      { principal: phone, state: "active", scopes: ["saveslot.read"] },
+    ]);
+    const end = await tail(store);
+    const e = await restoreTenant({ store, anchor, tenant: TENANT, now: NOW }).catch(
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(ConnectionStateError);
+    expect((e as ConnectionStateError).principals).toEqual([phone]);
+    expect(await tail(store)).toBe(end);
+  },
+  T,
+);
+
 describe("the restore flow", () => {
   /**
    * The store as a backup left it, and the anchor as the live tenant left it after the backup:
@@ -361,12 +378,14 @@ describe("the restore flow", () => {
   async function afterTheBackup(): Promise<TenantStore> {
     const C = `sl_${"C".repeat(16)}`;
     const put = (principal: string, state: "active" | "revoked", slots?: string[]) =>
-      anchor.putPrincipal(TENANT, {
-        principal,
-        state,
-        scopes: SCOPES,
-        ...(slots === undefined ? {} : { slots: [...slots].sort() }),
-      });
+      anchor.putPrincipals(TENANT, [
+        {
+          principal,
+          state,
+          scopes: SCOPES,
+          ...(slots === undefined ? {} : { slots: [...slots].sort() }),
+        },
+      ]);
     await put(watch, "revoked", [A, B]);
     await put(phone, "active", [A]);
     await put(laptop, "active", [A, C]);
@@ -395,6 +414,7 @@ describe("the restore flow", () => {
           { id: phone, name: "phone" },
           { id: tablet, name: "tablet" },
         ],
+        members: { revoked: [], changed: [] },
       });
       // `laptop`'s range less the slot the restored log lacks is what it had: nothing to put back.
       expect((await principalEvents(restored)).slice(-3)).toEqual([
@@ -454,7 +474,10 @@ describe("the restore flow", () => {
           calls++;
         },
       });
-      expect(again).toMatchObject({ resumed: true, reapplied: { revoked: [], ranges: [] } });
+      expect(again).toMatchObject({
+        resumed: true,
+        reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
+      });
       expect(await principalEvents(restored)).toEqual(events);
       expect(calls).toBe(2);
     },
@@ -466,9 +489,12 @@ describe("the restore flow", () => {
     async () => {
       await change(store, laptop, [A, B]);
       // After the backup: `laptop` widened to all.
-      await anchor.putPrincipal(TENANT, { principal: laptop, state: "active", scopes: SCOPES });
+      await anchor.putPrincipals(TENANT, [{ principal: laptop, state: "active", scopes: SCOPES }]);
       const r = await restoreTenant({ store, anchor, tenant: TENANT, now: NOW });
-      expect(r.reapplied).toEqual({ revoked: [], ranges: [{ id: laptop, name: "laptop" }] });
+      expect(r.reapplied).toMatchObject({
+        revoked: [],
+        ranges: [{ id: laptop, name: "laptop" }],
+      });
       expect((await connections(store)).get(laptop)?.slots).toBeUndefined();
     },
     T,
@@ -727,10 +753,14 @@ describe("the restore flow", () => {
       await store.write((tx) =>
         tx.query("UPDATE principals SET state = 'disabled' WHERE id = $1", [watch]),
       );
-      await anchor.putPrincipal(TENANT, { principal: watch, state: "revoked", scopes: SCOPES });
+      await anchor.putPrincipals(TENANT, [{ principal: watch, state: "revoked", scopes: SCOPES }]);
       const before = await principalEvents(store);
       const r = await restoreTenant({ store, anchor, tenant: TENANT, now: NOW });
-      expect(r.reapplied).toEqual({ revoked: [], ranges: [] });
+      expect(r.reapplied).toEqual({
+        revoked: [],
+        ranges: [],
+        members: { revoked: [], changed: [] },
+      });
       expect(await principalEvents(store)).toEqual(before);
     },
     T,
@@ -740,14 +770,14 @@ describe("the restore flow", () => {
     "refuses before it begins, changing nothing, a connection the anchor has disabled and the log has active",
     async () => {
       const restored = store;
-      await anchor.putPrincipal(TENANT, { principal: phone, state: "disabled", scopes: SCOPES });
+      await anchor.putPrincipals(TENANT, [{ principal: phone, state: "disabled", scopes: SCOPES }]);
       const before = await anchor.read(TENANT);
       const end = await tail(restored);
       const e = await restoreTenant({ store: restored, anchor, tenant: TENANT, now: NOW }).catch(
         (x: unknown) => x,
       );
       expect(e).toBeInstanceOf(ConnectionStateError);
-      expect((e as ConnectionStateError).connections).toEqual([phone]);
+      expect((e as ConnectionStateError).principals).toEqual([phone]);
       expect((e as ConnectionStateError).beforeWriting).toBe(true);
       // No `tenant.restored`, no marker, the restore count as it was.
       expect(await tail(restored)).toBe(end);

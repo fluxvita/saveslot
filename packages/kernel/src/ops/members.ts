@@ -34,7 +34,7 @@ import {
   type Row,
   slotsOf,
 } from "./principal-rows.ts";
-import { revokeActive } from "./principals.ts";
+import { revokeActive, stateEntry } from "./principals.ts";
 
 /** A member as `principals` holds it. */
 export interface MemberRecord {
@@ -198,13 +198,17 @@ export async function changeMember(
         param: "slots",
       });
     }
+    const scopes = scopesOf(connect);
+    await anchor.putPrincipals(ctx.tenant as TenantId, [
+      stateEntry(params.id, "active", scopes, slots),
+    ]);
     const seq = await commit(tx, ctx, actor, {
       type: "principal.scope_changed",
       blocks: {
         ctx: ctxBlock(ctx),
         principal: {
           principal: params.id,
-          scopes: [...scopesOf(connect)],
+          scopes: [...scopes],
           ...(slots === undefined ? {} : { slots }),
         },
       },
@@ -235,8 +239,8 @@ async function revoker(tx: ReadTx, ctx: OpsContext, id: MemberId): Promise<Princ
 /**
  * Revokes a member and the connections it issued that are still valid, in one transaction: an
  * operation for each, the connections in the order they were registered and the member last (09
- * §5.3). One revoked or disabled already appends nothing and is returned as it is; `undefined` for
- * one `system` finds not in the log.
+ * §5.3), the state of all of them in the anchor store first. One revoked or disabled already
+ * appends nothing and is returned as it is; `undefined` for one `system` finds not in the log.
  */
 async function revoke(
   store: TenantStore,
@@ -258,12 +262,7 @@ async function revoke(
         ORDER BY p.registered_seq`,
       [id],
     );
-    for (const c of issued.rows) await revokeActive(tx, anchor, ctx, actor, c, event);
-    const seq = await commit(tx, ctx, actor, {
-      type: "principal.revoked",
-      ...event,
-      blocks: { ctx: ctxBlock(ctx), principal: { principal: id } },
-    });
+    const seq = await revokeActive(tx, anchor, ctx, actor, [...issued.rows, row], event);
     committed = seq;
     return appended(store, tx, record((await principal(tx, id)) as Row), seq);
   });

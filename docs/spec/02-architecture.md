@@ -786,7 +786,7 @@ interface AnchorStore {
   read(tenant): Promise<Anchor>                                  // a tenant that was never written reads as an empty anchor (no register entries, high-water mark 0, restore count 0)
   putDeletion(tenant, entry: DeletionEntry): Promise<void>      // add, or replace the whole entry
   removeDeletion(tenant, deletionId): Promise<void>              // does nothing when there is no such entry
-  putPrincipals(tenant, entries: PrincipalEntry[]): Promise<void> // connection state: add each, or replace the whole entry; in one write to disk, all of them or none
+  putPrincipals(tenant, entries: PrincipalEntry[]): Promise<void> // connection state: add each, or replace the whole entry; in one write to disk, all of them or none; an empty list writes nothing, a principal given twice is rejected
   advanceHighWater(tenant, seq): Promise<void>                   // only increases
   beginRestore(tenant, restoreId): Promise<Anchor>               // sets "restore in progress" and increments the restore count; if one is already in progress, returns it as it is
   endRestore(tenant, restoreId, highWater): Promise<void>        // clears "restore in progress", the high-water mark takes the larger of the two; rejected when no restore is in progress or the ID differs

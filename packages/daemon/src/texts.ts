@@ -986,8 +986,8 @@ export const TEXTS = {
       (search?.bound === true && code !== "deletion_again_not_implemented"
         ? ` The restore's search on the order of the deletions' steps reached its bound: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps).`
         : ""),
-    restoreConnectionStateImpossible: (connections: readonly string[], beforeWriting: boolean) =>
-      `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. ${beforeWriting ? "Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again" : `${RESTORE_BEGUN}. Check that the control database is the one this tenant was served from. ${RESTORE_AGAIN}`}`,
+    restoreConnectionStateImpossible: (principals: readonly string[], beforeWriting: boolean) =>
+      `error: the control database has these connections or members disabled while the restored database has them active, or has a connection with other scopes than the restored database, which normal running cannot leave: ${principals.join(", ")}. ${beforeWriting ? "Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again" : `${RESTORE_BEGUN}. Check that the control database is the one this tenant was served from. ${RESTORE_AGAIN}`}`,
     restored: (
       tenant: string,
       r: {
@@ -997,6 +997,10 @@ export const TEXTS = {
         readonly reapplied: {
           readonly revoked: readonly { readonly id: string; readonly name: string }[];
           readonly ranges: readonly { readonly id: string; readonly name: string }[];
+          readonly members: {
+            readonly revoked: readonly { readonly id: string; readonly name: string }[];
+            readonly changed: readonly { readonly id: string; readonly name: string }[];
+          };
         };
 
         readonly deletions: {
@@ -1038,6 +1042,18 @@ export const TEXTS = {
           : [
               "Slot range put back (the control database has another range than the restored database):",
               ...r.reapplied.ranges.map((c) => `  ${c.name} (${c.id})`),
+            ]),
+        ...(r.reapplied.members.revoked.length === 0
+          ? []
+          : [
+              "Members revoked again (revoked in the control database, not in the restored database):",
+              ...r.reapplied.members.revoked.map((m) => `  ${m.name} (${m.id})`),
+            ]),
+        ...(r.reapplied.members.changed.length === 0
+          ? []
+          : [
+              "Members' scopes or slot range put back (the control database has others than the restored database):",
+              ...r.reapplied.members.changed.map((m) => `  ${m.name} (${m.id})`),
             ]),
         ...(r.deletions.confirmed.length === 0
           ? []
