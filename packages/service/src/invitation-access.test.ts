@@ -545,6 +545,29 @@ describe("listing and the scan", () => {
     expect(await having()).toEqual([ANN]);
   });
 
+  it("settling after the time was recorded: the access stays", async () => {
+    const a = await accepted();
+    await access.confirm(a.confirmation);
+    await past(a.id, new Date(Date.now() - 86_400_000).toISOString());
+    await access.sweep((e) => {
+      throw e;
+    });
+    expect((await row(a.id))["status"]).toBe("used");
+    expect(await having()).toEqual([ANN]);
+  });
+
+  it("the kind's row gone before the time was recorded: listing ends the result and records nothing", async () => {
+    const a = await accepted();
+    after = async () => {
+      throw new Error("stopped");
+    };
+    await expect(access.confirm(a.confirmation)).rejects.toThrow("stopped");
+    await sql("DELETE FROM test_access");
+    await access.list(TENANT, "artifact");
+    expect(await results()).toMatchObject([{ ended: true }]);
+    expect(await row(a.id)).toMatchObject({ status: "used", written_at: null });
+  });
+
   it("settled while the result is on its way to the tenant: it is ended there", async () => {
     const a = await accepted();
     before = async () => {

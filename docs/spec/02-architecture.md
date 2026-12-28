@@ -1241,7 +1241,7 @@ Sending and confirming, when a front end in the browser starts them, are verifie
 | `used` | Used, and recorded as written to the tenant | No | `invitation_used`; the access it gave is taken away with the kind's own operation |
 | `withdrawn` | Withdrawn, or settled by the scan after its time | No | Returns the same result |
 
-The state is judged by the control database alone. Listing the invitations leaves out `used` and `withdrawn`. It reads them and ends that transaction; for those with a result ID it then opens the tenant and asks the kind, and one that is valid in the tenant has the time recorded in a transaction of its own (on the conditions of step 2, and with the kind's row still there) and is not listed this time. When the tenant cannot be opened, they are listed by their state in the control database.
+The state is judged by the control database alone. Listing the invitations leaves out `used` and `withdrawn`. It reads them and ends that transaction; for those with a result ID it then opens the tenant and asks the kind, and one that is valid in the tenant has the time recorded in a transaction of its own (on the conditions of step 2, the kind's row still there among them) and is not listed this time; when the kind's row is gone, the time is not recorded and the result is ended. When the tenant cannot be opened, they are listed by their state in the control database.
 
 **What is not written in the tenant yet gives no access**, and is finished only by a person who may give it confirming once more; nothing in the background makes it up, as access is not given when nobody is confirming it. After the 7 days it can no longer be finished. One that is written, with only the time still to be recorded, gives access already.
 

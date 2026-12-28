@@ -353,7 +353,11 @@ export class InvitationAccess {
           const { resultId, acceptedBy } = i;
           if (resultId !== undefined) {
             const state = await t.store.read((tx) => k.tenant.state(tx, i, resultId));
-            if (state === "valid" && (await this.#record(k, i, resultId)) === "recorded") continue;
+            const done = state === "valid" ? await this.#record(k, i, resultId) : undefined;
+            if (done === "recorded") continue;
+            // Its access was taken away: the result only holds a place. Failing to end it does not
+            // stop the listing; the scan ends it once the invitation is past its time.
+            if (done === "no_row") await this.#end(t, i, resultId).catch(() => {});
           }
           const covered = i.state === "accepted" || i.state === "stalled" ? acceptedBy : undefined;
           out.push(
