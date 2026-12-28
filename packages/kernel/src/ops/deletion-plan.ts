@@ -102,7 +102,6 @@ import {
   decodeDeletionRecords,
   type RowContext,
   refIn,
-  restatementBlocks,
   type StoredEvent,
 } from "../write/record.ts";
 import { crossingsOf } from "../write/switched.ts";
@@ -920,29 +919,6 @@ async function givenResting(
 const itemRef = (x: ItemRef): string => `${x.event}/${x.target}/${x.k}`;
 
 /**
- * The items whose block last given is a restatement among `listed`: this deletion clears it, and
- * gives the item again (09 §5.9 rule 2). A cancelled deletion's blocks do not count (§5.7).
- */
-function lastGivenIn(
-  ctx: RowContext,
-  prior: PriorLog,
-  listed: readonly BlockAddress[],
-): ReadonlySet<string> {
-  const at = new Set(listed.map((b) => `${b.seq} ${b.path}`));
-  const cancelled = new Set(
-    prior.deletions.filter((d) => d.state === "cancelled").map((d) => d.seq as number),
-  );
-  const last = new Map<string, string>();
-  for (const e of prior.events) {
-    if (cancelled.has(e.header.seq)) continue;
-    if (e.header.type !== "deletion.confirmed" && e.header.type !== "deletion.cancelled") continue;
-    for (const { k, restatement } of restatementBlocks(ctx, e.blocks))
-      last.set(itemRef(restatement.item), `${e.header.seq} restated/${k}`);
-  }
-  return new Set([...last].filter(([, b]) => at.has(b)).map(([item]) => item));
-}
-
-/**
  * Compatibility with logs written before 0.6.1 (#1171, #1628): a revert's write-back
  * (`span/<target>/<k>` of an undo, a merge-base revert or a confirmation of an undo) did not name
  * all it rests on: before 0.5.1, the write-backs of the reverts that bound what a covering write
@@ -1271,7 +1247,6 @@ export async function planDeletionOf(
           stateAfter,
           (ctx.crossings?.length ?? 0) > 0,
         );
-      const again = lastGivenIn(ctx, prior, given);
       result = await takingTurns(
         deletionSteps(
           shape,
@@ -1286,7 +1261,6 @@ export async function planDeletionOf(
             ? {
                 dep: (d) => takenHere(d) || byRef.has(ref(d)),
                 carried: (d) => takenHere(d) || byRef.has(ref(d)),
-                own: (d) => again.has(ref(d)),
               }
             : undefined,
           replayOthers,
