@@ -1360,6 +1360,51 @@ describe("carrying it out", () => {
   );
 
   it(
+    "takes out of the index of shares what it shares and what is shared with its user, once its grace period is over",
+    async () => {
+      const [gone, other, bare] = [await account(), await account(), await account()];
+      const share = (id: string, from: string, to: string) =>
+        control.write((tx) =>
+          tx.query(
+            `INSERT INTO artifact_share_index
+               (share, user_id, account_name, tenant, artifact, viewer, restore_count, created_at)
+             VALUES ($1, $2, 'someone', $3, 'ar_x', 'v', 0, 'a')`,
+            [id, to, from],
+          ),
+        );
+      await share("sh_1", gone.tenant, other.entry.owner);
+      await share("sh_2", other.tenant, gone.entry.owner);
+      await share("sh_3", other.tenant, bare.entry.owner);
+      await share("sh_4", other.tenant, "u_else");
+      const left = async () =>
+        (
+          await control.read((tx) =>
+            tx.query<{ share: string }>("SELECT share FROM artifact_share_index ORDER BY share"),
+          )
+        ).rows.map((r) => r.share);
+
+      const d = deletions();
+      await d.start({ tenant: gone.tenant }, { graceS: 3600 });
+      expect(await left()).toEqual(["sh_1", "sh_2", "sh_3", "sh_4"]);
+      expect(await d.carryOut(gone.tenant)).toBe("not_due");
+      await control.write((tx) =>
+        tx.query("UPDATE tenants SET deletion_due_at = deletion_started_at WHERE id = $1", [
+          gone.tenant,
+        ]),
+      );
+      expect(await d.carryOut(gone.tenant)).toMatchObject({ residue: "done" });
+      expect(await left()).toEqual(["sh_3", "sh_4"]);
+
+      // An account with no directory row: done where its deletion starts.
+      await control.write((tx) => tx.query("DELETE FROM tenants WHERE id = $1", [bare.tenant]));
+      await d.start({ user: bare.name }, { graceS: 0 });
+      expect(await accountThere(bare.name)).toBe(false);
+      expect(await left()).toEqual(["sh_4"]);
+    },
+    T,
+  );
+
+  it(
     "does not carry out a deletion whose freeze the tenant database lost: unconfirmed",
     async () => {
       const a = await account();
@@ -1796,6 +1841,13 @@ describe("carrying it out", () => {
           "INSERT INTO principal_names (tenant, principal, name) VALUES ($1, $2, $3)",
           [a.tenant, o, a.name],
         );
+        // An Artifact it shares.
+        await tx.query(
+          `INSERT INTO artifact_share_index
+             (share, user_id, account_name, tenant, artifact, viewer, restore_count, created_at)
+             VALUES ($1, 'u_else', 'someone', $2, 'ar_x', 'v', 0, $3)`,
+          [`sh_${a.tenant}`, a.tenant, NOW],
+        );
         await tx.query("INSERT INTO recent_login_issues VALUES ($1, 'ci_m', $2, $3, $3)", [
           a.tenant,
           o,
@@ -1853,6 +1905,7 @@ describe("carrying it out", () => {
           ["pending_operations", "tenant", a.tenant],
           ["recent_login_issues", "tenant", a.tenant],
           ["invitations", "tenant", a.tenant],
+          ["artifact_share_index", "tenant", a.tenant],
           ["principal_names", "tenant", a.tenant],
           ["credentials", "tenant", a.tenant],
           ["web_codes", "user_id", o],

@@ -1115,7 +1115,7 @@ describe("the control database's format 6: the due-time index over `intent` entr
   );
 });
 
-describe("the control database's format 7: the names and the invitations", () => {
+describe("the control database's format 7: the names, the invitations and the index of shares", () => {
   const addTenant = (db: TenantStore) =>
     db.write((tx) =>
       tx.query(
@@ -1126,7 +1126,7 @@ describe("the control database's format 7: the names and the invitations", () =>
   const shape = (db: TenantStore) =>
     db.read(async (tx) => {
       const of = async (sql: string) => (await tx.query<{ d: string }>(sql)).rows.map((r) => r.d);
-      const tables = "('invitations', 'principal_names', 'tenants')";
+      const tables = "('artifact_share_index', 'invitations', 'principal_names', 'tenants')";
       return {
         columns: await of(
           `SELECT concat_ws(' ', table_name, column_name, data_type, is_nullable, column_default) AS d
@@ -1149,11 +1149,14 @@ describe("the control database's format 7: the names and the invitations", () =>
       const cp = await initControlPlane(db);
       const made = await shape(db);
       expect(made.columns).toContain("tenants name text YES");
+      expect(made.columns).toContain("artifact_share_index share text NO");
       await addTenant(db);
       const before = await cp.tenant(TENANT);
       expect(before).toBeDefined();
       await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_6));
-      expect((await shape(db)).columns).not.toContain("tenants name text YES");
+      const old = (await shape(db)).columns;
+      expect(old).not.toContain("tenants name text YES");
+      expect(old.filter((c) => !c.startsWith("tenants "))).toEqual([]);
       const told: ControlUpgradeEvent[] = [];
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       expect(told).toContainEqual({

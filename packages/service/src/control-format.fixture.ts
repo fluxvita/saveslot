@@ -2,8 +2,9 @@
 // upgrade (02-architecture §8 «The control database's upgrade»): what the later formats added
 // taken out again.
 
-/** What format 7 added: the names, and the invitations to other accounts. */
+/** What format 7 added: the names, the invitations to other accounts, and the index of shares. */
 const FORMAT_7 = [
+  "DROP TABLE artifact_share_index",
   "DROP TABLE invitations",
   "DROP TABLE principal_names",
   "ALTER TABLE tenants DROP COLUMN name",
