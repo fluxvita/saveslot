@@ -56,128 +56,133 @@ export function ShareDrawer({
   };
   const confirming = (target: string) => isExecuting(asks, "artifact.share_confirm", target);
 
+  // A dialog is beside the drawer, not inside it: what is below an open one is inert.
   return (
-    <Overlay label={t.sharing} onEscape={onClose}>
-      <div className="wv-drawer">
-        <div className="wv-drawer-head">
-          <h2>{t.sharing}</h2>
-          <button type="button" className="wv-btn wv-btn-sm" onClick={onClose}>
-            {s.close}
-          </button>
-        </div>
-        <div className="wv-drawer-body">
-          <p ref={toldRef} tabIndex={-1} role="status" className="wv-told">
-            {told}
-          </p>
-          {shares.failed !== undefined && (
-            <div className="wv-banner wv-banner-bad" role="alert">
-              <span>
-                {t.sharesUnread} {formatError(shares.failed)}
-              </span>
-              <button
-                type="button"
-                className="wv-btn wv-btn-sm"
-                disabled={shares.loading}
-                onClick={onReload}
-              >
-                {s.retry}
-              </button>
-            </div>
-          )}
-          {shares.failed === undefined && now === undefined && (
-            <div className="ss-empty-compact">{s.loading}</div>
-          )}
-          {now !== undefined && (
-            <>
-              {now.gives === undefined ? (
-                <p className="wv-hint-text">{t.whyNot(now.blocked)}</p>
-              ) : (
-                <>
-                  <Gives gives={now.gives} t={t} />
-                  <div>
-                    <button
-                      type="button"
-                      className="wv-btn wv-btn-primary"
-                      disabled={isExecuting(asks, "artifact.share_invite", artifactId)}
-                      onClick={() => start({ kind: "invite" })}
-                    >
-                      {t.invite}
-                    </button>
-                  </div>
-                </>
-              )}
-              <section>
-                <h3 className="wv-share-heading">{t.invitations}</h3>
-                {now.invitations.length === 0 && <p className="wv-hint-text">{t.noInvitations}</p>}
-                {now.invitations.map((x) => (
-                  <Entry
-                    key={x.id}
-                    name={x.account ?? t.nobodyYet}
-                    state={invitationState(x, locale)}
-                    at={x.created_at}
-                    atWords={t.madeAt}
-                    locale={locale}
-                  >
-                    {x.acceptance !== undefined && (
+    <>
+      <Overlay label={t.sharing} onEscape={onClose}>
+        <div className="wv-drawer">
+          <div className="wv-drawer-head">
+            <h2>{t.sharing}</h2>
+            <button type="button" className="wv-btn wv-btn-sm" onClick={onClose}>
+              {s.close}
+            </button>
+          </div>
+          <div className="wv-drawer-body">
+            <p ref={toldRef} tabIndex={-1} role="status" className="wv-told">
+              {told}
+            </p>
+            {shares.failed !== undefined && (
+              <div className="wv-banner wv-banner-bad" role="alert">
+                <span>
+                  {t.sharesUnread} {formatError(shares.failed)}
+                </span>
+                <button
+                  type="button"
+                  className="wv-btn wv-btn-sm"
+                  disabled={shares.loading}
+                  onClick={onReload}
+                >
+                  {s.retry}
+                </button>
+              </div>
+            )}
+            {shares.failed === undefined && now === undefined && (
+              <div className="ss-empty-compact">{s.loading}</div>
+            )}
+            {now !== undefined && (
+              <>
+                {now.gives === undefined ? (
+                  <p className="wv-hint-text">{t.whyNot(now.blocked)}</p>
+                ) : (
+                  <>
+                    <Gives gives={now.gives} t={t} />
+                    <div>
                       <button
                         type="button"
-                        className="wv-btn wv-btn-sm wv-btn-primary"
-                        disabled={confirming(x.id)}
-                        onClick={() => start({ kind: "confirm", id: x.id })}
+                        className="wv-btn wv-btn-primary"
+                        disabled={isExecuting(asks, "artifact.share_invite", artifactId)}
+                        onClick={() => start({ kind: "invite" })}
                       >
-                        {t.confirm}
+                        {t.invite}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="wv-btn wv-btn-sm"
-                      onClick={() => start({ kind: "withdraw", id: x.id })}
+                    </div>
+                  </>
+                )}
+                <section>
+                  <h3 className="wv-share-heading">{t.invitations}</h3>
+                  {now.invitations.length === 0 && (
+                    <p className="wv-hint-text">{t.noInvitations}</p>
+                  )}
+                  {now.invitations.map((x) => (
+                    <Entry
+                      key={x.id}
+                      name={x.account ?? t.nobodyYet}
+                      state={invitationState(x, locale)}
+                      at={x.created_at}
+                      atWords={t.madeAt}
+                      locale={locale}
                     >
-                      {t.withdraw}
-                    </button>
-                  </Entry>
-                ))}
-              </section>
-              <section>
-                <h3 className="wv-share-heading">{t.shares}</h3>
-                {now.shares.length === 0 && <p className="wv-hint-text">{t.noShares}</p>}
-                {now.shares.map((x) => (
-                  <Entry
-                    key={x.share}
-                    name={x.account ?? t.accountUnknown}
-                    state={
-                      x.blocked === undefined
-                        ? t.shareStates[x.state]
-                        : `${t.shareStates[x.state]} ${t.whyNotResume(x.blocked)}`
-                    }
-                    at={x.confirmed_at}
-                    atWords={t.confirmedAt}
-                    locale={locale}
-                  >
-                    {x.acceptance !== undefined && (
+                      {x.acceptance !== undefined && (
+                        <button
+                          type="button"
+                          className="wv-btn wv-btn-sm wv-btn-primary"
+                          disabled={confirming(x.id)}
+                          onClick={() => start({ kind: "confirm", id: x.id })}
+                        >
+                          {t.confirm}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="wv-btn wv-btn-sm wv-btn-primary"
-                        disabled={confirming(x.share)}
-                        onClick={() => start({ kind: "resume", id: x.share })}
+                        className="wv-btn wv-btn-sm"
+                        onClick={() => start({ kind: "withdraw", id: x.id })}
                       >
-                        {t.resume}
+                        {t.withdraw}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="wv-btn wv-btn-sm"
-                      onClick={() => start({ kind: "withdraw", id: x.share, share: x })}
+                    </Entry>
+                  ))}
+                </section>
+                <section>
+                  <h3 className="wv-share-heading">{t.shares}</h3>
+                  {now.shares.length === 0 && <p className="wv-hint-text">{t.noShares}</p>}
+                  {now.shares.map((x) => (
+                    <Entry
+                      key={x.share}
+                      name={x.account ?? t.accountUnknown}
+                      state={
+                        x.blocked === undefined
+                          ? t.shareStates[x.state]
+                          : `${t.shareStates[x.state]} ${t.whyNotResume(x.blocked)}`
+                      }
+                      at={x.confirmed_at}
+                      atWords={t.confirmedAt}
+                      locale={locale}
                     >
-                      {unusable(x) ? t.takeOff : t.withdraw}
-                    </button>
-                  </Entry>
-                ))}
-              </section>
-            </>
-          )}
+                      {x.acceptance !== undefined && (
+                        <button
+                          type="button"
+                          className="wv-btn wv-btn-sm wv-btn-primary"
+                          disabled={confirming(x.share)}
+                          onClick={() => start({ kind: "resume", id: x.share })}
+                        >
+                          {t.resume}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="wv-btn wv-btn-sm"
+                        onClick={() => start({ kind: "withdraw", id: x.share, share: x })}
+                      >
+                        {unusable(x) ? t.takeOff : t.withdraw}
+                      </button>
+                    </Entry>
+                  ))}
+                </section>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      </Overlay>
       {open !== undefined && open.kind !== "withdraw" && (
         <ShareDialog
           client={client}
@@ -216,7 +221,7 @@ export function ShareDrawer({
               : t.withdrawShare(open.share.account ?? "")}
         </WithdrawDialog>
       )}
-    </Overlay>
+    </>
   );
 }
 

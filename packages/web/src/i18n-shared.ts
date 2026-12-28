@@ -92,7 +92,7 @@ export interface SharedStrings {
 
 export const SHARED_ZH: SharedStrings = {
   heading: "分享给我的",
-  subtitle: "别的账户分享给你看的 Artifact。名字是分享的人自己填的，SaveSlot 没有核实过。",
+  subtitle: "别的账户分享给你看的页面。名字是分享的人自己填的，SaveSlot 没有核实过。",
   emptyTitle: "还没有人分享给你",
   emptyDesc: "接受了别人的邀请，并由对方确认之后，会出现在这里。",
   from: (name) => `分享的人：${name}`,
@@ -166,7 +166,7 @@ export const SHARED_ZH: SharedStrings = {
   invitationStalled: "上次确认没有做完，请再确认一次。",
   acceptedBlocked: "已接受，但现在不能确认，原因见上面。",
   invitationExpired: "已过期，没有生效。",
-  shares: "正在分享给",
+  shares: "分享的账户",
   noShares: "没有分享给任何人。",
   accountUnknown: "读不出的账户",
   confirmedAt: (at) => `${at} 确认`,
@@ -180,7 +180,7 @@ export const SHARED_ZH: SharedStrings = {
 
   withdraw: "撤回",
   withdrawInvitation: "撤回这份邀请，它的链接从此不能用。要再邀请，得另发一份。",
-  withdrawShare: (a) => `从此「${a}」看不到这个 Artifact；已经看到的收不回来。`,
+  withdrawShare: (a) => `从此「${a}」看不到这个页面；已经看到的收不回来。`,
   withdrawn: "已撤回。",
   takeOff: "从列表去掉",
   takeOffWhat: "这份分享已经没有人能用，只是从列表里去掉。",
@@ -282,7 +282,7 @@ export const SHARED_EN: SharedStrings = {
   invitationStalled: "The last confirmation did not finish: confirm it once more.",
   acceptedBlocked: "Accepted, but it cannot be confirmed now, for the reason above.",
   invitationExpired: "Expired: nothing was shared.",
-  shares: "Shared with",
+  shares: "Accounts",
   noShares: "It is shared with nobody.",
   accountUnknown: "An account that cannot be read",
   confirmedAt: (at) => `Confirmed ${at}`,

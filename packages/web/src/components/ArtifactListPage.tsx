@@ -123,21 +123,23 @@ export function ArtifactListPage({
         <div>
           <h1>{s.listHeading}</h1>
           <p className="wv-list-sub">{s.listSubtitle}</p>
+        </div>
+        <div className="wv-detail-actions">
           {onOpenShared !== undefined && (
-            <button type="button" className="wv-crumb-link" onClick={onOpenShared}>
+            <button type="button" className="wv-btn wv-btn-sm" onClick={onOpenShared}>
               {s.shared.heading}
             </button>
           )}
+          <button
+            type="button"
+            className="wv-icon-btn"
+            aria-label={s.refreshNow}
+            title={s.refreshNow}
+            onClick={() => void loadList()}
+          >
+            <RefreshIcon className={loading ? "wv-spin" : undefined} />
+          </button>
         </div>
-        <button
-          type="button"
-          className="wv-icon-btn"
-          aria-label={s.refreshNow}
-          title={s.refreshNow}
-          onClick={() => void loadList()}
-        >
-          <RefreshIcon className={loading ? "wv-spin" : undefined} />
-        </button>
       </div>
 
       {error !== null && (
