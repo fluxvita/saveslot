@@ -111,6 +111,8 @@ const shares = async (of = artifact) =>
 /** What reading the control database for the account it is shared with fails with, when set. */
 let unread: Error | undefined;
 const warned: Record<string, string>[] = [];
+/** What the limits of a share are counted by, in milliseconds. */
+let clock = 0;
 const refusal = async (p: Promise<unknown>) => {
   try {
     await p;
@@ -224,6 +226,7 @@ beforeAll(async () => {
     cursors: keys,
     role: DEFAULT_APP_ROLE,
     warn: (event, fields) => warned.push({ event, ...fields }),
+    monotonic: () => clock,
   });
 }, T);
 afterAll(async () => {
@@ -834,6 +837,28 @@ describe("an Artifact shared by an invitation", () => {
         expect(warned).toEqual([
           { event: "shared_index_unread", error: "connection_lost", sql_state: "57P01" },
         ]);
+      },
+      T,
+    );
+
+    it(
+      "one at a time and 30 a minute for each share, the one answer for either; another share is not held",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        const { resultId: other } = await confirm(await accepted(BEN));
+        const limited = { code: "rate_limited", detail: { reason: "busy", retry_after: 1 } };
+        const [first, second] = await Promise.allSettled([see(share), see(share)]);
+        expect([first?.status, second?.status].toSorted()).toEqual(["fulfilled", "rejected"]);
+        const refused = [first, second].find((x) => x?.status === "rejected");
+        expect((refused as PromiseRejectedResult).reason).toMatchObject(limited);
+        // One that is refused leaves its place, and a stranger's try takes none.
+        for (let i = 0; i < 40; i++) expect(await refusal(see(share, BEN))).toBe("share");
+        for (let i = 0; i < 29; i++) await see(share);
+        await expect(see(share)).rejects.toMatchObject(limited);
+        expect((await see(other, BEN)) as Loose).toHaveProperty("queries");
+        clock += 2_000;
+        await see(share);
+        await expect(see(share)).rejects.toMatchObject(limited);
       },
       T,
     );
