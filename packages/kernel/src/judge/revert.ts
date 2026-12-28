@@ -20,7 +20,7 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
-import { endsOf } from "./ends.ts";
+import { endsOf, withoutConstants } from "./ends.ts";
 import { JudgeError } from "./errors.ts";
 import type {
   CoveredCorroboration,
@@ -926,26 +926,4 @@ export function judgeTakePrevious(
     ...judgeRevertOf(state, t, entries, { asOf: mergeBase }, k, false),
     mergeBase,
   };
-}
-
-/**
- * `deps` with each schema switch's constant replaced by the `deps` of the stretch it fills: the
- * constant itself is never a dependency (09 §3.5: a block whose interval comes from a fill copies
- * that `backfill/…` block's `deps`).
- */
-export function withoutConstants(state: RowState, deps: readonly ItemRef[]): ItemRef[] {
-  const out: ItemRef[] = [];
-  const seen = new Set<string>();
-  const add = (d: ItemRef) => {
-    const key = `${d.event}/${d.target}/${d.k}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(d);
-  };
-  for (const d of deps) {
-    const x = state.items.find((y) => y.event === d.event && y.target === d.target && y.k === d.k);
-    if (x?.schemaConst !== undefined) for (const e of x.deps) add(e);
-    else add(d);
-  }
-  return out;
 }

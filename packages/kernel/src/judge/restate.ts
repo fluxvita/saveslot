@@ -20,6 +20,7 @@ import type {
   Restatement,
   Target,
 } from "./model.ts";
+import { uniqueRefs } from "./resolve.ts";
 
 /** One index of a contribution as the log last gave it. */
 export interface GivenBlock {
@@ -234,6 +235,20 @@ export function restatements(
   },
 ): Restatement[] {
   const now = new Map<string, { event: number; item: RecordedItem }>();
+  // Versions before 0.7.0 named a switch's constant itself in the `deps` of a write that ended at
+  // it: read as what the constant rests on; one the replay has no more matches nothing, so that the
+  // write is restated (rule 1).
+  const constants = new Map<string, readonly ItemRef[]>();
+  const switches = new Set<number>();
+  for (const r of replayed) {
+    if (r.kind !== "schema_switch") continue;
+    switches.add(r.event);
+    for (const x of r.items) constants.set(`${r.event}/${x.target}/${x.k}`, x.deps);
+  }
+  const named = (deps: readonly ItemRef[]) =>
+    deps.some((d) => switches.has(d.event))
+      ? uniqueRefs(deps.flatMap((d) => constants.get(`${d.event}/${d.target}/${d.k}`) ?? [d]))
+      : deps;
   for (const r of replayed) {
     if (!("items" in r) || r.kind === "schema_switch") continue;
     for (const x of r.items) now.set(`${r.event}/${x.target}/${x.k}`, { event: r.event, item: x });
@@ -267,7 +282,7 @@ export function restatements(
       given === undefined ||
       given.status !== x.status ||
       (isState && !sameSet(given.valid, x.valid)) ||
-      !sameRefs(depsAsJudged(given, isState), x.deps) ||
+      !sameRefs(named(depsAsJudged(given, isState)), x.deps) ||
       (x.carried !== undefined &&
         (JSON.stringify(given.content) !== JSON.stringify(x.content) ||
           !sameRefs(given.carried, x.carried))) ||

@@ -4,7 +4,7 @@
 
 import type { FieldId, OpNumber } from "@fluxvita/saveslot-contract-core";
 import { bounds, canonical, type Interval, type IntervalSet, within } from "../time/index.ts";
-import type { ItemRef } from "./model.ts";
+import type { ItemRef, RecordedItem } from "./model.ts";
 import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
@@ -300,3 +300,44 @@ export function overwrittenEnds(
     out.push(...endSources(state, at, { ...e, valid: ruled, op: e.op }, null));
   return endOrigins(state, out, [e.valid.from, e.valid.to]);
 }
+
+/**
+ * `deps` with each schema switch's constant replaced by the `deps` of the stretch it fills: the
+ * constant itself is never a dependency (09 §3.5: a block whose interval comes from a fill copies
+ * that `backfill/…` block's `deps`).
+ */
+export function withoutConstants(state: RowState, deps: readonly ItemRef[]): ItemRef[] {
+  const out: ItemRef[] = [];
+  const seen = new Set<string>();
+  const add = (d: ItemRef) => {
+    const key = `${d.event}/${d.target}/${d.k}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(d);
+  };
+  for (const d of deps) {
+    const x = state.items.find((y) => y.event === d.event && y.target === d.target && y.k === d.k);
+    if (x?.schemaConst !== undefined) for (const e of x.deps) add(e);
+    else add(d);
+  }
+  return out;
+}
+
+let constantsNamed = false;
+/**
+ * Tests only: write what ends at a schema switch's constant as releases before 0.7.0 did, naming
+ * the constant itself and not what it rests on.
+ */
+export function constantsNamedForTests(on: boolean): void {
+  constantsNamed = on;
+}
+
+/** What gives a block's ends, as the log records it: see `withoutConstants`. */
+export const recordedDeps = (state: RowState, deps: readonly ItemRef[]): readonly ItemRef[] =>
+  constantsNamed ? deps : withoutConstants(state, deps);
+
+/** `items` as the log records them, the `deps` of each by `recordedDeps`. */
+export const withoutConstantDeps = (
+  state: RowState,
+  items: readonly RecordedItem[],
+): RecordedItem[] => items.map((x) => ({ ...x, deps: recordedDeps(state, x.deps) }));

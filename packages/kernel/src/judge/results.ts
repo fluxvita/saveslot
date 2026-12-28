@@ -21,11 +21,10 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
-import { endOrigins } from "./ends.ts";
+import { endOrigins, withoutConstants } from "./ends.ts";
 import { view } from "./judge.ts";
 import type { ItemRef, Restatement } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
-import { withoutConstants } from "./revert.ts";
 import { EVERYTHING, type Item, type RowState, refKey, refOf } from "./state.ts";
 import { allAtOnce, type Steps } from "./steps.ts";
 

@@ -26,9 +26,11 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { constantsNamedForTests } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -117,12 +119,40 @@ type Step = typeof step extends fc.Arbitrary<infer S> ? S : never;
 /** The days of request `j`: no other request has one of them, nor the clock (a deletion's due day). */
 const dayOf = (slot: number, j: number, end: 0 | 1) =>
   new Date(Date.UTC(2020, 0, 1 + slot * 40 + j * 2 + end)).toISOString().slice(0, 10);
+/** The first undo and what it took back deleted: the filled stretch ends where theirs stopped. */
+const change = (how: Step["how"], at: number, set: Step["set"] = []): Step => ({
+  how,
+  at,
+  days: undefined,
+  set,
+  clear: false,
+});
+const UNDONE_TWICE: [
+  { owner: boolean; at: number; split: "none" },
+  Step[],
+  Step[],
+  number[],
+  "executed",
+  boolean,
+] = [
+  { owner: false, at: 1, split: "none" },
+  [change("write", 0, ["amount"]), change("undo", 1), change("stale", 4, ["note", "owner"])],
+  [change("undo", 2)],
+  [1, 2],
+  "executed",
+  false,
+];
 /** Refused by the rules: the request leaves nothing. */
 const refused = (e: unknown) => {
   if (!(e instanceof WriteError || e instanceof JudgeError)) throw e;
 };
 
-it("a filled stretch goes with the requests that stated its ends, and those ending there", async () => {
+// `ending`: the last two requests undo one from before the switch and write with no end given, by one
+// who had not seen it, so that many end where a filled stretch does; half of them written as releases
+// before 0.7.0 did, the constant named itself (09-event-format §3.5). A seed of its own.
+const property = (ending: boolean) => async () => {
+  /** Runs in which a write named the constant itself. */
+  let named = 0;
   // Told apart: a deletion that takes one filled stretch and leaves another.
   let apart = 0;
   let skipped = 0;
@@ -135,6 +165,7 @@ it("a filled stretch goes with the requests that stated its ends, and those endi
     after: readonly Step[],
     picks: readonly number[],
     how: "executed" | "cancelled",
+    old: boolean,
   ) => {
     await s.reset();
     minute = 0;
@@ -165,7 +196,10 @@ it("a filled stretch goes with the requests that stated its ends, and those endi
       {
         intent: "insert",
         valid_from: zero,
-        set: { amount: "a00", ...(first.owner && first.split === "none" ? { owner: "o00" } : {}) },
+        set: {
+          amount: "a00",
+          ...(first.owner && first.split === "none" ? { owner: "o00" } : {}),
+        },
       },
       [zero],
     );
@@ -193,7 +227,11 @@ it("a filled stretch goes with the requests that stated its ends, and those endi
           "SELECT id FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation'",
         )) {
           const i: Any = await pending(s.store, ctx(), { id } as never);
-          await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
+          await resolve(s.store, ctx(), {
+            id,
+            item_ver: i.item_ver,
+            decision: "confirm",
+          } as never);
           undone++;
         }
         return;
@@ -227,7 +265,29 @@ it("a filled stretch goes with the requests that stated its ends, and those endi
         "SELECT path, body FROM log_content WHERE path LIKE 'backfill/%' ORDER BY path",
       )
     ).map((x) => ({ path: x.path, ends: Object.values(JSON.parse(x.body).valid) as string[] }));
-    for (const x of after) await take(x).catch(refused);
+    if (ending && old) {
+      constantsNamedForTests(true);
+      endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them, naming the constant");
+    }
+    try {
+      for (const x of after) await take(x).catch(refused);
+      if (ending) {
+        const at = picks[0] as number;
+        await take(change("undo", 1 + (at % Math.max(1, seqs.length - 1)))).catch(refused);
+        await take(change("stale", at % 12, ["owner"])).catch(refused);
+      }
+    } finally {
+      constantsNamedForTests(false);
+    }
+    if (
+      (
+        await rows(
+          `SELECT 1 FROM block_deps d JOIN log_content c ON c.seq = d.dep_event
+           WHERE c.path LIKE 'backfill/%' AND d.path LIKE 'span/%'`,
+        )
+      ).length > 0
+    )
+      named++;
 
     const table = async () =>
       (
@@ -282,7 +342,8 @@ it("a filled stretch goes with the requests that stated its ends, and those endi
       filled.filter((x) => x.ends.some((e) => ds.has(e))).map((x) => x.path);
     const ended = new Set(days);
     for (const { body } of await rows<{ body: string }>(
-      "SELECT body FROM log_content WHERE seq = ANY($1) AND body IS NOT NULL",
+      `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+       WHERE e.op = ANY($1) AND c.body IS NOT NULL`,
       [gone.map((x) => x.seq)],
     ))
       for (const day of body.match(/\d{4}-\d{2}-\d{2}/g) ?? []) ended.add(day);
@@ -316,7 +377,7 @@ it("a filled stretch goes with the requests that stated its ends, and those endi
     }
     await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
   };
-  const runs = propRuns(30);
+  const runs = propRuns(ending ? 20 : 30);
   await fc.assert(
     fc.asyncProperty(
       fc.record({
@@ -328,11 +389,23 @@ it("a filled stretch goes with the requests that stated its ends, and those endi
       fc.array(step, { maxLength: 2 }),
       fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
       fc.constantFrom("executed" as const, "cancelled" as const),
+      fc.boolean(),
       run,
     ),
-    { numRuns: runs },
+    {
+      numRuns: runs,
+      ...(ending && SEED === undefined ? { seed: 908 } : {}),
+      examples: ending ? [] : [UNDONE_TWICE],
+    },
   );
   expect(apart).toBeGreaterThanOrEqual(runs * 0.05);
   expect(undone).toBeGreaterThanOrEqual(runs * 0.05);
+  if (ending) expect(named).toBeGreaterThanOrEqual(runs * 0.1);
+  else expect(named).toBe(0);
   expect(skipped).toBeLessThanOrEqual(runs * 0.1);
-});
+};
+it(
+  "a filled stretch goes with the requests that stated its ends, and those ending there",
+  property(false),
+);
+it("and with later requests that end where a filled stretch does", property(true));

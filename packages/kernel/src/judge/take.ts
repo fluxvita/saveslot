@@ -24,10 +24,11 @@ import {
   parts,
   WHOLE,
 } from "../time/index.ts";
+import { withoutConstantDeps, withoutConstants } from "./ends.ts";
 import { JudgeError } from "./errors.ts";
 import type { ItemRef, RecordedItem, RevertEntry, TakeCandidateInput, Target } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
-import { candidatesOf, coveredSince, mergeBaseOf, withoutConstants } from "./revert.ts";
+import { candidatesOf, coveredSince, mergeBaseOf } from "./revert.ts";
 import {
   type Item,
   type Limit,
@@ -105,7 +106,12 @@ export function judgeTakeCandidate(
         ]),
       });
     }
-    return { items: numbered(drafts), mergeBase, cover, filled: replay?.filled ?? [] };
+    return {
+      items: withoutConstantDeps(state, numbered(drafts)),
+      mergeBase,
+      cover,
+      filled: replay?.filled ?? [],
+    };
   }
 
   // A modification taken: per target, the union of its items.
@@ -173,7 +179,7 @@ export function judgeTakeCandidate(
     );
   }
   return {
-    items: numbered(drafts),
+    items: withoutConstantDeps(state, numbered(drafts)),
     mergeBase,
     cover,
     filled: replay?.filled ?? filledBy(state, t, taken, cur),

@@ -23,8 +23,9 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { registerActors } from "@fluxvita/saveslot-kernel/testing";
+import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -178,6 +179,7 @@ beforeEach(async () => {
   await registerActors(s.store, [A, B]);
 }, T);
 afterEach(() => {
+  constantsNamedForTests(false);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -1084,3 +1086,116 @@ describe.each(HOW)("two people, the deletion %s", (how) => {
     T,
   );
 });
+
+// A write whose interval nobody gave an end to ends where the constant does: the day is that of the
+// constant's own source, which the write names in the constant's place (09-event-format §3.5).
+// Releases before 0.7.0 named the constant; a deletion follows those too.
+type Later = readonly [what: string, op: Op, stale: boolean];
+const LATER: readonly Later[] = [
+  ["a write", { valid_from: "2026-01-09", set: { owner: "dora" } }, false],
+  [
+    "a write that had not seen the last",
+    { valid_from: "2026-01-09", set: { owner: "dora" } },
+    true,
+  ],
+  ["a write of two fields", { valid_from: "2026-01-09", set: { note: "n", owner: "dora" } }, true],
+  ["a correction", { intent: "correct", valid_from: "2026-01-09", set: { owner: "dora" } }, false],
+  ["a revoke", { intent: "revoke", valid_from: "2026-01-09" }, false],
+  ["a revoke that had not seen the last", { intent: "revoke", valid_from: "2026-01-09" }, true],
+];
+/** A filled stretch on each side of days a request stated for the field, undone after the switch. */
+const undoneSince = async (): Promise<string> => {
+  await draft([budget([AMOUNT, text("owner"), text("note")])]);
+  const first = await start("we said keepone", "2026-01-01", { amount: "1" });
+  await say("we said secretword", {
+    valid_from: "2026-01-03",
+    valid_to: "2026-03-03",
+    set: { owner: "ann" },
+  });
+  const [{ op: undone }] = await rows("SELECT max(op) AS op FROM log_events");
+  await draft([budget([AMOUNT, FILLED, text("note")])]);
+  expect(await fills()).toHaveLength(2);
+  const back = await w("we said back", [
+    { table: "budget", entity, revert: { undo: Number(undone) } },
+  ]);
+  ver = back.ops[0].ver ?? ver;
+  return first;
+};
+describe.each(HOW)("a later request ending where a filled stretch does, the deletion %s", (how) => {
+  it.each(LATER.flatMap((x) => [true, false].map((old) => [x[0], old, x] as const)))(
+    "%s, the constant named itself: %s",
+    async (_, old, [, op, stale]) => {
+      const first = await undoneSince();
+      if (old) {
+        constantsNamedForTests(true);
+        endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them, naming the constant");
+      }
+      await say("we said keeptwo", op, stale ? first : ver);
+      constantsNamedForTests(false);
+      const named = await rows(
+        "SELECT 1 FROM block_deps d JOIN log_content c ON c.path LIKE 'backfill/%' AND c.seq = d.dep_event WHERE d.path LIKE 'span/%'",
+      );
+      expect(named.length > 0).toBe(old);
+      const before = await shown();
+      const d = await drop("secretword");
+      expect(d.fills).toBe(2);
+      await finish(how, d.id, ["secretword", "2026-01-03", "2026-03-03"]);
+      if (how === "cancelled") expect(await shown()).toEqual(before);
+    },
+    T,
+  );
+});
+
+it(
+  "a premise's days end where a filled stretch does: they name the constant's source",
+  async () => {
+    const first = await undoneSince();
+    const other = await w("we said other", [
+      {
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-01-01",
+        set: { amount: "2", owner: "eve" },
+      },
+    ]);
+    const { target, ver: seen } = other.ops[0];
+    await say(
+      "we said keeptwo",
+      {
+        valid_from: "2026-01-09",
+        set: { owner: "dora" },
+        premises: [{ table: "budget", entity: target.entity, ver: seen }],
+      },
+      first,
+    );
+    const [p] = await rows("SELECT body FROM log_content WHERE path = 'ops/0/premise_valid/0'");
+    const { during, deps } = JSON.parse(p.body);
+    expect(during).toEqual({ from: "2026-01-09", to: "2026-03-03" });
+    const [said] = await rows(
+      `SELECT b.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
+       JOIN log_events b ON b.op = e.op AND b.type = 'write.base'
+       WHERE c.path = 'text' AND c.body LIKE '%secretword%'`,
+    );
+    expect(deps).toEqual([{ event: Number(said.seq), field: expect.any(String), k: 0 }]);
+  },
+  T,
+);
+
+it.each([true, false])(
+  "another request deleted: such a write is not given again, the constant named itself: %s",
+  async (old) => {
+    const first = await undoneSince();
+    await say("we said thirdword", { valid_from: "2026-05-05", set: { note: "n" } });
+    if (old) {
+      constantsNamedForTests(true);
+      endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them, naming the constant");
+    }
+    await say("we said keeptwo", { valid_from: "2026-01-09", set: { owner: "dora" } }, first);
+    constantsNamedForTests(false);
+    const d = await drop("thirdword");
+    expect(d.fills).toBe(0);
+    expect(await rows("SELECT path FROM log_content WHERE path LIKE 'restated/%'")).toEqual([]);
+    await finish("executed", d.id, ["thirdword"]);
+  },
+  T,
+);

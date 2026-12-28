@@ -15,7 +15,7 @@ import {
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
-import { candidateSources } from "../judge/ends.ts";
+import { candidateSources, withoutConstants } from "../judge/ends.ts";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
 import type { ItemRef, OpRecord, RowCrossing, Target, Unit } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
@@ -25,7 +25,7 @@ import { contentBlocks } from "../pending/index.ts";
 import type { IntervalSet } from "../time/index.ts";
 import { WriteError } from "../write/errors.ts";
 import { itemContents, type TrackedItem, trackedItems, withProposals } from "../write/pipeline.ts";
-import type { StoredEvent } from "../write/record.ts";
+import { refIn, type StoredEvent } from "../write/record.ts";
 
 /** A pending item of the row, as its events say. */
 export interface LogItem {
@@ -347,29 +347,34 @@ const refOut = (r: ItemRef) =>
 
 /**
  * What an entry says, as text to compare. `deps` names what the intervals come from, as a set: the
- * order it was worked out in on another state of the row says nothing.
+ * order it was worked out in on another state of the row says nothing. A switch's constant, which
+ * releases before 0.7.0 named itself, is what it rests on in `state`.
  */
-const said = (x: Readonly<Record<string, unknown>>): string =>
+const said = (x: Readonly<Record<string, unknown>>, state: RowState): string =>
   canonicalJson({
     ...x,
-    deps: ((x["deps"] as readonly unknown[] | undefined) ?? []).map(canonicalJson).sort(),
+    deps: withoutConstants(state, ((x["deps"] as readonly unknown[] | undefined) ?? []).map(refIn))
+      .map((d) => canonicalJson(refOut(d)))
+      .sort(),
   });
 
 /** Whether two candidate's blocks say the same. */
 const sameCandidate = (
   a: Readonly<Record<string, unknown>>,
   b: Readonly<Record<string, unknown>>,
-): boolean => said(a) === said(b);
+  state: RowState,
+): boolean => said(a, state) === said(b, state);
 
 /** Whether two sets of content blocks, by path, say the same. */
 const sameEntries = (
   a: Readonly<Record<string, unknown>>,
   b: Readonly<Record<string, unknown>>,
+  state: RowState,
 ): boolean => {
   const all = (x: Readonly<Record<string, unknown>>) =>
     canonicalJson(
       Object.fromEntries(
-        Object.entries(x).map(([p, y]) => [p, said(y as Record<string, unknown>)]),
+        Object.entries(x).map(([p, y]) => [p, said(y as Record<string, unknown>, state)]),
       ),
     );
   return all(a) === all(b);
@@ -826,7 +831,7 @@ export function cancellationItemEventsOf(input: {
       if (
         byCancelled ||
         keys.some((key) => back.has(key) || left.has(key)) ||
-        !sameCandidate(again, block) ||
+        !sameCandidate(again, block, after) ||
         listed(at, `candidates/${k}`)
       ) {
         regiven[`candidates/${k}`] = again;
@@ -858,7 +863,7 @@ export function cancellationItemEventsOf(input: {
       dropped.length === 0 &&
       restored.length === 0 &&
       Object.keys(regiven).length === 0 &&
-      sameEntries(contents, contentsGiven(r.item, input.events))
+      sameEntries(contents, contentsGiven(r.item, input.events), after)
     )
       continue;
     refreshEvents.push({

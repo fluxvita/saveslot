@@ -1196,6 +1196,7 @@ export async function planDeletionOf(
   const resting = new Set<string>();
   /** Removal entries written before 0.5.1 whose ends rest on what this deletion takes away. */
   const removalEnds: BlockAddress[] = [];
+  const clearedConstants: Restatement[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = lastTable(versions, tableId);
     if (table === undefined || table.kind !== "base") {
@@ -1495,17 +1496,25 @@ export async function planDeletionOf(
     const everGiven = decodeDeletionRecords(ctx, prior.events).flatMap((r) =>
       "restated" in r ? r.restated.filter((x) => rowSeqs.has(x.item.event)) : [],
     );
-    for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone, everGiven))
-      resting.add(x);
-    // An end followed through a write-back an earlier version wrote needs what that one left out.
-    const completed = withWriteBackSources(shape, records);
-    // A switch's constant this deletion alone clears, its other pending ones apart: its block.
+    // A switch's constants this deletion alone clears, its other pending ones apart: their blocks go
+    // and, as with an item restated as dropped, every block that names one in its `deps`.
+    const constantsGone: Restatement[] = [];
     for (const r of inputs.records) {
       if (r.kind !== "schema_switch") continue;
       const left = new Set(fillsLeft(r.items, deleted));
-      for (const f of r.items)
-        if (f.path !== undefined && !left.has(f)) removalEnds.push({ seq: r.event, path: f.path });
+      for (const f of r.items) {
+        if (left.has(f)) continue;
+        if (f.path !== undefined) removalEnds.push({ seq: r.event, path: f.path });
+        const item = { event: r.event, target: f.target, k: f.k };
+        constantsGone.push({ item, status: "dropped", deps: [] });
+      }
     }
+    clearedConstants.push(...constantsGone);
+    const goneAlone = [...restatedAlone, ...constantsGone];
+    for (const x of itemsResting(records, inputs.latest, deleted, goneAlone, everGiven))
+      resting.add(x);
+    // An end followed through a write-back an earlier version wrote needs what that one left out.
+    const completed = withWriteBackSources(shape, records);
     removalEnds.push(
       ...(await removalEntriesResting(
         tx,
@@ -1559,7 +1568,7 @@ export async function planDeletionOf(
   }
 
   const restated = rows.flatMap((r) => r.result.replay.restated);
-  const alone = rows.flatMap((r) => r.restatedAlone);
+  const alone = [...rows.flatMap((r) => r.restatedAlone), ...clearedConstants];
   const self = (tail + 1) as Seq;
   const index = await readPositionIndex(tx, {
     slot,

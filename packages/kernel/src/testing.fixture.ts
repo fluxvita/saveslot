@@ -40,6 +40,7 @@ export {
   ListedUnknownForTests,
 } from "./delete/replay.fixture.ts";
 export { stateAt, targetDelta } from "./delta/index.ts";
+export { constantsNamedForTests } from "./judge/ends.ts";
 // One judgement on a state, for a test asking what a decision would do now.
 export { judgeOp } from "./judge/index.ts";
 export { removalOwnDepsOnlyForTests } from "./judge/others.ts";
