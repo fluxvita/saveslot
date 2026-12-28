@@ -424,7 +424,7 @@ describe("a cancellation of a deletion the register has closed, pending in the l
         sources: [],
         positions: [],
       };
-      const { absentAtRestore: _, sourceIds: __, ...carriedOut } = whole;
+      const { absentAtRestore: _, sourceIds: __, places: ___, ...carriedOut } = whole;
       await h.anchor.putDeletion(TENANT as never, carriedOut as never);
       const r = await cancel("privacy", id, store);
       expect(r.error).toMatchObject({ code: "internal", detail: { reason: "inconsistent" } });

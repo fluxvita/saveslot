@@ -54,6 +54,7 @@ import type {
   ListedDeletionRef,
   TenantId,
 } from "../store/anchor.ts";
+import { copyEntry } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
@@ -71,6 +72,7 @@ import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions, slotInRestoredLog } from "./deletion-registry.ts";
 import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
+import { placesInLog, placesNotInLog, placesWith, withoutPlaces } from "./listed-events.ts";
 import { failMigrationsOf } from "./migration-build.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
 import { appendRestoredSlotConfirmation, deletionsOf, SLOT_GRACE_MS } from "./slot-deletion.ts";
@@ -1193,8 +1195,15 @@ async function followLog(o: {
       const own = inLog.get(e.deletion);
       if (own === undefined || own === "none") continue;
       const ids = await idsFromConfirmation(tx, e, own.confirmedSeq);
-      if (own.confirmedSeq !== e.confirmedSeq || ids !== undefined)
-        out.push({ ...e, confirmedSeq: own.confirmedSeq, positions: own.positions, ...ids });
+      // Added to the events of the lists it had, which stay for a log of their timelines.
+      const next: DeletionEntry = {
+        ...withoutPlaces(e),
+        confirmedSeq: own.confirmedSeq,
+        positions: own.positions,
+        ...ids,
+        ...(await placesWith(tx, own.positions, own.confirmedSeq, e.places)),
+      };
+      if (JSON.stringify(copyEntry(next)) !== JSON.stringify(copyEntry(e))) out.push(next);
     }
     return out;
   });
@@ -1283,6 +1292,26 @@ const dueAtOf = (
 };
 
 /**
+ * `entry` with the confirmation `plan` its deletion gets again in this log: its `seq`, its list, and
+ * the events of that in place of all the entry had of this log. What an earlier list has here besides
+ * need not be cleared: that was worked out by an earlier release's rules, or from what came after on
+ * its timeline. The events of other timelines stay.
+ */
+async function listedAgain(
+  tx: ReadTx,
+  entry: DeletionEntry,
+  plan: DeletionPlan,
+): Promise<DeletionEntry> {
+  const others = await placesNotInLog(tx, entry.places ?? []);
+  return {
+    ...withoutPlaces(entry),
+    confirmedSeq: plan.self,
+    positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
+    ...(await placesWith(tx, plan.positions, plan.self, others)),
+  };
+}
+
+/**
  * The confirmation the restored log lacks, worked out again (`planAgain`) and appended as
  * `system`; the entry written first, under the tenant's write lock, with the seq the event gets
  * (02 §8).
@@ -1303,10 +1332,8 @@ async function confirmAgain(
     const plan = await planAgain(tx, entry);
     if (plan === undefined) return undefined;
     const next: DeletionEntry = {
-      ...unmarked(entry),
+      ...(await listedAgain(tx, unmarked(entry), plan)),
       dueAt,
-      confirmedSeq: plan.self,
-      positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
       ...(origin === "restored_unconfirmed" ? { confirmedAtRestore: o.restoreCount } : {}),
     };
     await o.anchor.putDeletion(o.tenant, next);
@@ -1349,11 +1376,7 @@ async function confirmExecutedAgain(
   await o.store.write(async (tx) => {
     const plan = await planAgain(tx, entry);
     if (plan === undefined) return;
-    await o.anchor.putDeletion(o.tenant, {
-      ...unmarked(entry),
-      confirmedSeq: plan.self,
-      positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
-    });
+    await o.anchor.putDeletion(o.tenant, await listedAgain(tx, unmarked(entry), plan));
     await appendExecutedAgain(tx, entry.deletion, plan, o.now);
   });
 }
@@ -2232,12 +2255,10 @@ class TrialRun {
       const entry = this.entries.get(row.deletion) as DeletionEntry;
       const plan = await planAgain(tx, entry);
       if (plan === undefined) return undefined;
+      const again = await listedAgain(tx, entry, plan);
       await appendExecutedAgain(tx, entry.deletion, plan, this.now);
       // Checked once every step is made, its tombstone among them, as the entry will list them.
-      return {
-        ...entry,
-        positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
-      };
+      return again;
     }
     if (row.step.kind === "erase") {
       // Its tombstone: the positions to check are those of its confirmation's step.
@@ -2453,7 +2474,9 @@ async function confirmationsInLog(
 
 /**
  * The positions of `e` to find cleared in a log with its confirmation `own` (`confirmationsInLog`) and
- * its deleted sources `there`. The log's; and the entry's too, but those from its own confirmation on,
+ * its deleted sources `there`. Where the entry has the events of its positions (`places`): the log's
+ * list, and every place in an event this log has. The rest is of an entry an earlier release wrote,
+ * whose list may be of any timeline. The log's; and the entry's too, but those from its own confirmation on,
  * where the log has another or none: in this log those places are other events', or none's yet. All of
  * the entry's where the log has another deletion under its ID (undefined). None where the log has
  * neither the deletion nor any of its sources, known by their IDs: every position is of an event
@@ -2475,6 +2498,10 @@ const positionsToClear = async (
   there: readonly SourceInLog[],
 ): Promise<{ readonly look: DeletionEntry["positions"]; readonly passedOver: number }> => {
   const all = (look: DeletionEntry["positions"]) => ({ look, passedOver: 0 });
+  if (e.places !== undefined) {
+    const here = await placesInLog(tx, e.places);
+    return all(own === undefined || own === "none" ? here : [...own.positions, ...here]);
+  }
   if (own === undefined) return all(e.positions);
   if (own === "none")
     return all(
