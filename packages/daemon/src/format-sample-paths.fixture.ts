@@ -16,7 +16,7 @@ export const CURRENT_FORMAT = 9;
  * service's, which this file does not import; format-sample-server.test.ts checks they agree).
  */
 export const CURRENT_TABLE_FORMATS = {
-  control: 6,
+  control: 7,
   oauth: 6,
   accounts: 2,
   external: 4,

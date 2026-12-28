@@ -2,6 +2,13 @@
 // upgrade (02-architecture §8 «The control database's upgrade»): what the later formats added
 // taken out again.
 
+/** What format 7 added: the names, and the invitations to other accounts. */
+const FORMAT_7 = [
+  "DROP TABLE invitations",
+  "DROP TABLE principal_names",
+  "ALTER TABLE tenants DROP COLUMN name",
+];
+
 /** What format 6 added: a whole tenant's deletion (§9), and the entries `intent` in the due-time index. */
 const FORMAT_6 = [
   `ALTER TABLE tenants ${[
@@ -40,17 +47,21 @@ const FORMAT_4 = [
 const as = (format: number, steps: readonly string[]): string =>
   [...steps, `UPDATE control_meta SET value = '${format}' WHERE key = 'format'`].join("; ");
 
+/** Format 6, as 0.6.0 made it: one string for `exec`. */
+export const AS_CONTROL_FORMAT_6 = as(6, FORMAT_7);
+
 /** Format 5, as 0.5.0 made it: one string for `exec`. */
-export const AS_CONTROL_FORMAT_5 = as(5, FORMAT_6);
+export const AS_CONTROL_FORMAT_5 = as(5, [...FORMAT_7, ...FORMAT_6]);
 
 /** Format 4, as 0.4.0 made it: one string for `exec`. */
-export const AS_CONTROL_FORMAT_4 = as(4, [...FORMAT_6, ...FORMAT_5]);
+export const AS_CONTROL_FORMAT_4 = as(4, [...FORMAT_7, ...FORMAT_6, ...FORMAT_5]);
 
 /** Format 3: one string for `exec`. */
-export const AS_CONTROL_FORMAT_3 = as(3, [...FORMAT_6, ...FORMAT_5, ...FORMAT_4]);
+export const AS_CONTROL_FORMAT_3 = as(3, [...FORMAT_7, ...FORMAT_6, ...FORMAT_5, ...FORMAT_4]);
 
 /** Format 1, as 0.1.0 made it: one string for `exec`. */
 export const AS_CONTROL_FORMAT_1 = as(1, [
+  ...FORMAT_7,
   ...FORMAT_6,
   ...FORMAT_5,
   ...FORMAT_4,

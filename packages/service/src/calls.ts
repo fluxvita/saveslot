@@ -94,6 +94,9 @@ export const OPERATIONS = {
   // The operation feed and the tables changed after a position (04-contract section 10): its
   // positions are its own, unsigned, not a cursor; no read record is written for it (K10).
   activity: { scope: "saveslot.read" },
+  // The tenant and the names its user filled in, from the control database (04-contract section 17).
+  "tenants.list": { scope: "user_session" },
+  "tenants.rename": { scope: "user_session" },
   "log.verify": { scope: "user_session" },
   "log.end": { scope: "user_session" },
   // Streams NDJSON, not a JSON result: `runExport`, not `runOperation`.

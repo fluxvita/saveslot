@@ -3,7 +3,7 @@
 // The connection operations take and give slots by name, as the contract does; the kernel's are
 // by ID.
 
-import type { SlotId } from "@fluxvita/saveslot-contract";
+import type { SlotId, TenantsListResult, TenantsRenameResult } from "@fluxvita/saveslot-contract";
 import {
   type AfterCommit,
   activity,
@@ -100,7 +100,7 @@ import {
   RetryOnLostConnection,
   slotTableGone,
 } from "./contract-error.ts";
-import type { ConnectionId } from "./control-plane.ts";
+import type { ConnectionId, TenantNaming, UserId } from "./control-plane.ts";
 import type { CursorKeys } from "./cursor.ts";
 import { deletionDeferredLines } from "./deletion-deferred.ts";
 import { label } from "./label.ts";
@@ -109,6 +109,7 @@ import { type RecordedParams, recordedIds } from "./recorded-operations.ts";
 import { mismatchesOf } from "./registry-mismatch.ts";
 import { skills } from "./skills.ts";
 import { SLOT_DELETION_KERNEL, type SlotDeletionKernel } from "./slot-deletions.ts";
+import { namesOut, renameParams } from "./tenant-names.ts";
 
 type Obj = Readonly<Record<string, unknown>>;
 
@@ -1243,6 +1244,14 @@ export async function runOperation(given: RunOperation): Promise<unknown> {
   });
 }
 
+/** The control plane's names; the local mode has none. */
+function naming(t: ServedTenant): TenantNaming {
+  if (t.names !== undefined) return t.names;
+  throw new ContractError("not_in_this_version", "local mode has one tenant, with no name", {
+    reason: "operation",
+  });
+}
+
 async function operate(o: RunOperation): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
@@ -1568,6 +1577,17 @@ async function operate(o: RunOperation): Promise<unknown> {
           return readsList(store, ctx, params);
         case "activity":
           return activity(store, ctx, params);
+        case "tenants.list": {
+          keysOnly(params, []);
+          const names = await naming(o.tenant).of(o.tenant.tenant, ctx.actor as UserId);
+          const own = { tenant: o.tenant.tenant, own: true, ...namesOut(names) };
+          return { tenants: [own] } satisfies TenantsListResult;
+        }
+        case "tenants.rename": {
+          const [names, to] = [naming(o.tenant), renameParams(params)];
+          const now = await names.rename(o.tenant.tenant, ctx.actor as UserId, to);
+          return { tenant: o.tenant.tenant, ...namesOut(now) } satisfies TenantsRenameResult;
+        }
         case "log.verify":
           keysOnly(params, []);
           return logVerify(store, ctx);

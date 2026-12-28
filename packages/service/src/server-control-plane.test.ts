@@ -25,6 +25,7 @@ import {
   AS_CONTROL_FORMAT_1,
   AS_CONTROL_FORMAT_3,
   AS_CONTROL_FORMAT_5,
+  AS_CONTROL_FORMAT_6,
 } from "./control-format.fixture.ts";
 import {
   type ControlUpgradeEvent,
@@ -232,13 +233,14 @@ describe("the control database's upgrade (02-architecture §8 «The control data
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 6 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 7 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
         { event: "control_upgrade_step", tables: "control", step: "2->3" },
         { event: "control_upgrade_step", tables: "control", step: "3->4" },
         { event: "control_upgrade_step", tables: "control", step: "4->5" },
         { event: "control_upgrade_step", tables: "control", step: "5->6" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 6 },
+        { event: "control_upgrade_step", tables: "control", step: "6->7" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 7 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
@@ -1108,6 +1110,110 @@ describe("the control database's format 6: the due-time index over `intent` entr
         });
         expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toMatch(/anchor_deletions_due/);
       }
+    },
+    T,
+  );
+});
+
+describe("the control database's format 7: the names and the invitations", () => {
+  const addTenant = (db: TenantStore) =>
+    db.write((tx) =>
+      tx.query(
+        "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'c', 'd', 'active')",
+        [TENANT, USER],
+      ),
+    );
+  const shape = (db: TenantStore) =>
+    db.read(async (tx) => {
+      const of = async (sql: string) => (await tx.query<{ d: string }>(sql)).rows.map((r) => r.d);
+      const tables = "('invitations', 'principal_names', 'tenants')";
+      return {
+        columns: await of(
+          `SELECT concat_ws(' ', table_name, column_name, data_type, is_nullable, column_default) AS d
+             FROM information_schema.columns WHERE table_name IN ${tables} ORDER BY 1`,
+        ),
+        constraints: await of(
+          `SELECT concat_ws(' ', conrelid::regclass, conname, pg_get_constraintdef(oid)) AS d
+             FROM pg_constraint WHERE conrelid::regclass::text IN ${tables} ORDER BY 1`,
+        ),
+        indexes: await of(
+          `SELECT indexdef AS d FROM pg_indexes WHERE tablename IN ${tables} ORDER BY 1`,
+        ),
+      };
+    });
+
+  it(
+    "upgraded from format 6, the tables are those a new control database has, the tenants kept",
+    async () => {
+      const { db } = await database();
+      const cp = await initControlPlane(db);
+      const made = await shape(db);
+      expect(made.columns).toContain("tenants name text YES");
+      await addTenant(db);
+      const before = await cp.tenant(TENANT);
+      expect(before).toBeDefined();
+      await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_6));
+      expect((await shape(db)).columns).not.toContain("tenants name text YES");
+      const told: ControlUpgradeEvent[] = [];
+      await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
+      expect(told).toContainEqual({
+        event: "control_upgrade_step",
+        tables: "control",
+        step: "6->7",
+      });
+      expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
+      expect(await shape(db)).toEqual(made);
+      expect(await cp.tenant(TENANT)).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "holds an invitation to the columns of its own kind, and a used one to a result of its own",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      let i = 0;
+      const put = (row: Record<string, string | boolean>) => {
+        i += 1;
+        const all: Record<string, string | boolean> = {
+          id: `in_${i}`,
+          tenant: TENANT,
+          token_hash: `h${i}`,
+          sent_by: USER,
+          status: "sent",
+          created_at: "a",
+          expires_at: "b",
+          ...row,
+        };
+        const keys = Object.keys(all);
+        const places = keys.map((_, k) => `$${k + 1}`);
+        return db.write((tx) =>
+          tx.query(
+            `INSERT INTO invitations (${keys.join(", ")}) VALUES (${places.join(", ")})`,
+            Object.values(all),
+          ),
+        );
+      };
+      const label = { kind: "member", member_label: "l", member_scopes: "[]" };
+      const member = { ...label, member_slots: "all" };
+      const artifact = { kind: "artifact", artifact: "ar_1" };
+      await expect(put(artifact)).rejects.toThrow(/foreign key/);
+      await addTenant(db);
+      await put(member);
+      await put(artifact);
+      await expect(put(label)).rejects.toThrow(/invitations_given/);
+      await expect(put({ ...member, artifact: "ar_1" })).rejects.toThrow(/invitations_given/);
+      await expect(put({ kind: "artifact" })).rejects.toThrow(/invitations_given/);
+      await expect(put({ ...artifact, kind: "other" })).rejects.toThrow(/invitations_(kind|given)/);
+      await expect(put({ ...artifact, status: "used" })).rejects.toThrow(/invitations_result/);
+      await expect(put({ ...artifact, end_result: true })).rejects.toThrow(/invitations_result/);
+      await put({ ...artifact, status: "used", result_id: "r" });
+      await expect(put({ ...artifact, status: "used", result_id: "r" })).rejects.toThrow(
+        /invitations_result_id/,
+      );
+      // Another kind's results are numbered on their own.
+      await put({ ...member, status: "used", result_id: "r" });
     },
     T,
   );

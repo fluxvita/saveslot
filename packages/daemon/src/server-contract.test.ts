@@ -310,6 +310,119 @@ for (const shape of SHAPES) {
     );
 
     it(
+      "tenants.list and tenants.rename: the caller's own tenant and the names they filled in, for a user session only",
+      async () => {
+        const [a, b] = [await s.user(), await s.user()];
+        const tenant = (await s.cp?.tenantOf(a.user))?.id;
+        const listed = async (u: ShapeUser) => result(await http(u.session, "tenants.list", {}));
+        expect(await listed(a)).toEqual({ tenants: [{ tenant, own: true }] });
+        const names = { name: "Home", user_name: "Robin" };
+        expect(result(await http(a.session, "tenants.rename", names))).toEqual({
+          tenant,
+          ...names,
+        });
+        expect(await listed(a)).toEqual({ tenants: [{ tenant, own: true, ...names }] });
+        expect(JSON.stringify(await listed(b))).not.toMatch(/Home|Robin/);
+        expect(result(await http(a.session, "tenants.rename", { name: null }))).toEqual({
+          tenant,
+          user_name: "Robin",
+        });
+        expect(await http(a.session, "tenants.rename", {})).toEqual({
+          error: expect.objectContaining({ code: "invalid_argument", reason: "missing" }),
+        });
+        const issued = result(
+          await http(a.session, "connections.issue", { name: "reader", scopes: ["saveslot.read"] }),
+        );
+        for (const op of ["tenants.list", "tenants.rename"] as const) {
+          expect(await http(issued["token"] as string, op, {})).toEqual({
+            error: expect.objectContaining({ code: "insufficient_scope" }),
+          });
+        }
+      },
+      T,
+    );
+
+    it(
+      "Actor.name: what a read gives has the name the user filled in, as it is now; a write's receipt has the ID",
+      async () => {
+        const u = await s.user();
+        result(await http(u.session, "schema_draft", { document: LEDGER }));
+        const issued = result(
+          await http(u.session, "connections.issue", {
+            name: "writer",
+            scopes: ["saveslot.read", "saveslot.write"],
+          }),
+        );
+        const token = issued["token"] as string;
+        const saved = result(
+          await http(u.session, "write", {
+            sv: 1,
+            ops: [
+              { intent: "insert", table: "expenses", set: { date: "2026-12-01", note: "tea" } },
+            ],
+          }),
+        ) as { ops: { target: { row: string }; ver: string }[] };
+        const made = saved.ops[0] as (typeof saved.ops)[number];
+        const row = made.target.row;
+        const correct = (by: string, note: string, idempotencyKey?: string) =>
+          http(
+            by,
+            "write",
+            {
+              sv: 1,
+              ops: [{ intent: "correct", table: "expenses", row, ver: made.ver, set: { note } }],
+            },
+            idempotencyKey === undefined ? {} : { idempotencyKey },
+          );
+        /** The names a reader is given for the user, in the row's history. */
+        const named = async (by: string) => {
+          const r = result(await http(by, "history", { mode: "timeline", table: "expenses", row }));
+          const actors = (r["entries"] as { actor: { id: string; name: string } }[]).map(
+            (e) => e.actor,
+          );
+          return [...new Set(actors.filter((x) => x.id === u.user).map((x) => x.name))];
+        };
+        expect(await named(u.session)).toEqual([u.user]);
+        result(await http(u.session, "tenants.rename", { user_name: "Robin" }));
+        expect(await named(u.session)).toEqual(["Robin"]);
+        // Whoever sees the record sees the name, a connection included.
+        expect(await named(token)).toEqual(["Robin"]);
+        result(await correct(u.session, "green tea"));
+        // On a version since replaced: the receipt names whose write replaced it, by the ID, and is
+        // the same when it is given again after another name.
+        const stale = () => correct(token, "black tea", "names-1");
+        const receipt = result(await stale());
+        expect(JSON.stringify(receipt)).toContain(`"name":"${u.user}"`);
+        expect(JSON.stringify(receipt)).not.toContain("Robin");
+        result(await http(u.session, "tenants.rename", { user_name: "Sam" }));
+        const again = result(await stale());
+        expect(JSON.stringify(again)).toContain(`"name":"${u.user}"`);
+        expect(JSON.stringify(again)).not.toMatch(/Robin|Sam/);
+        expect(await named(token)).toEqual(["Sam"]);
+        result(await http(u.session, "tenants.rename", { user_name: null }));
+        expect(await named(token)).toEqual([u.user]);
+      },
+      T,
+    );
+
+    it(
+      "the page for accepting an invitation is there; with no login it moves on to one, whatever the link",
+      async () => {
+        const at = `http://127.0.0.1:${s.at().port}/invite`;
+        const get = await fetch(at);
+        expect(get.status).toBe(200);
+        expect(get.headers.get("content-type")).toContain("text/html");
+        const post = await fetch(at, {
+          method: "POST",
+          body: new URLSearchParams({ token: "x".repeat(43) }),
+        });
+        expect(post.status).toBe(200);
+        expect(await post.text()).toContain('http-equiv="refresh"');
+      },
+      T,
+    );
+
+    it(
       "a long computation gives turns that last while another request is worked on, not for a long poll that waits",
       async () => {
         const u = await s.user();

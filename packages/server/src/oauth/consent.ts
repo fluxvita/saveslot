@@ -121,10 +121,17 @@ export const PAGE_SCRIPT =
   `${SENT_SECONDS * 1000})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()})`;
 const SCRIPT_SOURCE = `'sha256-${createHash("sha256").update(PAGE_SCRIPT).digest("base64")}'`;
 
-/** The pages' content security policy; `formSource`, a source `form-action` allows besides 'self'. */
-function contentSecurityPolicy(formSource?: string): string {
+/**
+ * The pages' content security policy; `formSource`, a source `form-action` allows besides 'self';
+ * `script`, the fixed script a page has besides the one of every page, allowed by its hash too.
+ */
+function contentSecurityPolicy(formSource?: string, script?: string): string {
+  const scripts =
+    script === undefined
+      ? SCRIPT_SOURCE
+      : `${SCRIPT_SOURCE} 'sha256-${createHash("sha256").update(script).digest("base64")}'`;
   const forms = formSource === undefined ? "'self'" : `'self' ${formSource}`;
-  return `default-src 'none'; script-src ${SCRIPT_SOURCE}; style-src 'unsafe-inline'; img-src data:; form-action ${forms}; frame-ancestors 'none'; base-uri 'none'`;
+  return `default-src 'none'; script-src ${scripts}; style-src 'unsafe-inline'; img-src data:; form-action ${forms}; frame-ancestors 'none'; base-uri 'none'`;
 }
 
 /** Headers of every page of the authorization server. */
@@ -295,14 +302,14 @@ export function sendPage(
   html: string,
   cookies: readonly SetCookie[] = [],
   extra: readonly (readonly [string, string])[] = [],
-  formSource?: string,
+  o: { readonly formSource?: string | undefined; readonly script?: string } = {},
 ): number {
   res.writeHead(status, {
     ...Object.fromEntries(extra),
     ...PAGE_HEADERS,
-    ...(formSource === undefined
+    ...(o.formSource === undefined && o.script === undefined
       ? {}
-      : { "content-security-policy": contentSecurityPolicy(formSource) }),
+      : { "content-security-policy": contentSecurityPolicy(o.formSource, o.script) }),
     "content-length": Buffer.byteLength(html),
     ...(cookies.length === 0 ? {} : { "set-cookie": cookies.map(setCookieHeader) }),
   });
@@ -891,7 +898,7 @@ async function consentPage(
     page(t, parts.join("\n"), t.title, "", "", s),
     s.cookies ?? [],
     [],
-    redirectSource(r.redirectUri),
+    { formSource: redirectSource(r.redirectUri) },
   );
 }
 

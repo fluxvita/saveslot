@@ -81,6 +81,15 @@ export const DOMAIN_ERROR_REASONS = {
     "premise_duplicate_target",
     "premise_target_pending",
     "no_change",
+    // Confirming an invitation (02-architecture §9 «Inviting and confirming»).
+    "invitation_withdrawn",
+    "invitation_used",
+    "invitation_expired",
+    "invitation_not_accepted",
+    "invitee_unavailable",
+    "invitee_is_owner",
+    "already_has_access",
+    "invitation_unfinished",
     // Artifacts (04-contract §18): the tenant has 200 already; `artifact.catalog`'s block_type; a
     // web session's update or restore that changes the query part.
     "too_many_artifacts",
@@ -96,6 +105,7 @@ export const DOMAIN_ERROR_REASONS = {
     "source",
     "draft",
     "connection",
+    "invitation",
     "read",
     "slot",
     "route",

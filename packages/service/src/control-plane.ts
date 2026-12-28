@@ -20,6 +20,8 @@ export interface TenantEntry {
   readonly id: TenantId;
   /** The user who owns it (v1: a tenant is a user's). */
   readonly owner: UserId;
+  /** The name the owner filled in for themselves: given by `tenant` only, when there is one. */
+  readonly ownerName?: string;
   readonly ref: TenantRef;
   /**
    * `creating` until its storage holds the genesis; only an `active` tenant serves. Under a whole
@@ -113,6 +115,22 @@ export interface CredentialEntry {
   readonly grant?: string;
 }
 
+/** The names a user filled in: the tenant's, and their own. */
+export interface TenantNames {
+  readonly name?: string;
+  readonly userName?: string;
+}
+
+/** Reading and changing them, as the control plane has it. */
+export interface TenantNaming {
+  of(tenant: TenantId, user: UserId): Promise<TenantNames>;
+  rename(
+    tenant: TenantId,
+    user: UserId,
+    to: { readonly name?: string | null; readonly userName?: string | null },
+  ): Promise<TenantNames>;
+}
+
 export interface ControlPlane {
   /** The tenants' anchor store (§8): one per control plane, every tenant in it. */
   readonly anchors: AnchorStore;
@@ -121,6 +139,8 @@ export interface ControlPlane {
    * control plane keeps none (a test's).
    */
   readonly artifactRegister?: ArtifactRegister;
+  /** The names a user fills in (04-contract section 17 `tenants.rename`); absent: the local mode. */
+  readonly names?: TenantNaming;
   tenant(id: TenantId): Promise<TenantEntry | undefined>;
   /** The tenant a user owns. */
   tenantOf(owner: UserId): Promise<TenantEntry | undefined>;

@@ -40,6 +40,7 @@ import type {
   ServerControl,
   TenantEntry,
   TenantId,
+  TenantNaming,
   UnconfirmedReason,
   UserId,
 } from "./control-plane.ts";
@@ -51,6 +52,9 @@ import {
   type TableFormatError,
   type UpgradeStep,
 } from "./control-tables.ts";
+
+import { INVITATION_TABLES, TENANT_NAME_COLUMN } from "./invitation-tables.ts";
+import { tenantNaming } from "./tenant-names.ts";
 
 /**
  * The control database as the service needs it: read and write transactions, as a tenant's, each
@@ -82,11 +86,12 @@ export interface ControlDb {
  * (12-artifacts/04-lifecycle §2), both empty: it only adds. 6 adds what a whole tenant's deletion
  * keeps (02-architecture §9 «Deleting a whole tenant (server mode)»): `tenants`' deletion columns and its three
  * deletion states, `deleted_tenants`, `tenant_deletion_keys`; and the due-time index covers the
- * entries `intent` too. Format 6 is not released yet: what
- * this version adds to the control tables goes into its step, as only a released format keeps a
- * sample to upgrade from (02-architecture §8 «The control database's upgrade»).
+ * entries `intent` too. 7 adds the names of
+ * a tenant and of its user, and the invitations to other accounts (§9 «Inviting and confirming»).
+ * Format 7 is not released yet: what this version adds to the control tables goes into its step, as
+ * only a released format keeps a sample to upgrade from (02-architecture §8 «The control database's upgrade»).
  */
-export const CONTROL_FORMAT = 6;
+export const CONTROL_FORMAT = 7;
 
 /**
  * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
@@ -222,6 +227,8 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
       );
     },
   },
+  // The names and the invitations: a nullable column, and two new tables, empty.
+  { from: 6, run: `ALTER TABLE tenants ADD COLUMN ${TENANT_NAME_COLUMN}; ${INVITATION_TABLES}` },
 ];
 
 const DDL = `
@@ -239,7 +246,7 @@ CREATE TABLE tenants (
   import_holder text,
   UNIQUE (cell, database),
   UNIQUE (cell, staging_database),
-  ${DELETION_COLUMNS.join(",\n  ")}
+  ${[...DELETION_COLUMNS, TENANT_NAME_COLUMN].join(",\n  ")}
 );
 ${TENANT_STATES};
 CREATE TABLE credentials (
@@ -268,7 +275,8 @@ CREATE TABLE anchor_deletions (
 ${ANCHOR_DELETIONS_DUE_INDEX};
 ${ANCHOR_PRINCIPALS_TABLE};
 ${ANCHOR_ARTIFACTS_TABLES};
-${DELETION_TABLES}`;
+${DELETION_TABLES}
+${INVITATION_TABLES}`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.
@@ -509,6 +517,7 @@ export const TENANT_COLUMNS = `id, owner, cell, database, state, staging_databas
 export interface TenantRow {
   id: string;
   owner: string;
+  owner_name?: string | null;
   cell: string;
   database: string;
   state: "creating" | "active" | "deleting" | "purging" | "unconfirmed";
@@ -542,6 +551,7 @@ export const tenantEntry = (r: TenantRow): TenantEntry => {
   return {
     id: r.id as TenantId,
     owner: r.owner as UserId,
+    ...(r.owner_name == null ? {} : { ownerName: r.owner_name }),
     ref: { kind: "postgres", cell: r.cell, database: r.database },
     state: deleting
       ? (r.deletion_prior as "creating" | "active")
@@ -649,11 +659,13 @@ export class ServerControlPlane implements ServerControl {
   readonly #db: ControlDb;
   readonly anchors: AnchorStore;
   readonly artifactRegister: ArtifactRegister;
+  readonly names: TenantNaming;
 
   private constructor(db: ControlDb) {
     this.#db = db;
     this.anchors = new ControlAnchorStore(db);
     this.artifactRegister = serverArtifactRegister(db);
+    this.names = tenantNaming(db);
   }
 
   /** @internal Over a control database whose format was checked. */
@@ -693,7 +705,12 @@ export class ServerControlPlane implements ServerControl {
 
   async tenant(id: TenantId): Promise<TenantEntry | undefined> {
     const r = await this.#db.read((tx) =>
-      tx.query<TenantRow>(`SELECT ${TENANT_COLUMNS} FROM tenants WHERE id = $1`, [id]),
+      tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS}, (SELECT p.name FROM principal_names p
+             WHERE p.tenant = tenants.id AND p.principal = tenants.owner) AS owner_name
+           FROM tenants WHERE id = $1`,
+        [id],
+      ),
     );
     return r.rows[0] === undefined ? undefined : tenantEntry(r.rows[0]);
   }

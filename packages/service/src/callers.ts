@@ -24,6 +24,7 @@ import {
   principalRow,
 } from "./auth.ts";
 import type { CallerSource } from "./caller-source.ts";
+import type { TenantNaming } from "./control-plane.ts";
 import type { Credentials } from "./credentials.ts";
 import { issueLocalConnection, revokeLocalConnection } from "./local-connections.ts";
 import { importingError, type LocalTenantGate } from "./local-import.ts";
@@ -39,6 +40,8 @@ export interface ServedTenant {
   readonly anchor: AnchorStore;
   /** `connections.issue` and `connections.revoke`, as the mode keeps the tokens' hashes. */
   readonly connections: ConnectionIssuer;
+  /** The names its user filled in, server mode; absent: `tenants.list` and `tenants.rename` are not served. */
+  readonly names?: TenantNaming;
   /**
    * The server mode's first lending of a request's tenant: a read-only operation that meets the
    * connection gone throws `RetryOnLostConnection`, and the use lends it once more (opened again).

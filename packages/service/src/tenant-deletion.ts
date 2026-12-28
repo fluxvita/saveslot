@@ -32,6 +32,7 @@ import type {
 } from "./control-plane.ts";
 import { accountLockKey } from "./external-identity.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
+import { clearInvitations, forgetAccepter } from "./invitation-tables.ts";
 import {
   type ControlDb,
   TENANT_COLUMNS,
@@ -891,6 +892,7 @@ export class TenantDeletions {
       if (!(await this.#lockAccounts(tx, user, external))) return true;
       const t = await tx.query("SELECT 1 FROM tenants WHERE owner = $1", [user]);
       if (t.rows.length > 0) return false;
+      await forgetAccepter(tx, user);
       await this.#deleteLogins(tx, user);
       await this.#deleteAccounts(tx, user, external);
       return true;
@@ -1466,11 +1468,12 @@ export class TenantDeletions {
   }
 
   /**
-   * ② (and again in ④): the tenant's web logins with their forms and the viewer's codes and
+   * ② (and again in ④): the invitations it sent and its user's name; the tenant's web logins with their forms and the viewer's codes and
    * sessions, its codes and device codes, then its grants with their credentials and refresh
    * tokens, any credential left, and its confirmation page tokens (§12 «Lock order»).
    */
-  async #clearCredentials(tx: Tx, e: TenantEntry): Promise<void> {
+  async #clearCredentials(tx: Tx, e: TenantEntry, accepted?: UserId): Promise<void> {
+    await clearInvitations(tx, e.id, accepted);
     await this.#deleteLogins(tx, e.owner);
     if (await this.#has(tx, "oauth_grants")) {
       await tx.query("DELETE FROM oauth_codes WHERE tenant = $1", [e.id]);
@@ -1524,7 +1527,8 @@ export class TenantDeletions {
       // Another process found the databases on another server since: nothing here says they are gone.
       if (now.deletion_server !== (by.server ?? null)) return "retry";
       if (by.declared === "gone" && now.deletion_declared !== "gone") return "retry";
-      await this.#clearCredentials(tx, e);
+      // With the invitations the owner accepted in others' tenants: the account goes below.
+      await this.#clearCredentials(tx, e, e.owner);
       await tx.query("DELETE FROM anchor_deletions WHERE tenant = $1", [e.id]);
       await tx.query("DELETE FROM anchor_principals WHERE tenant = $1", [e.id]);
       await tx.query("DELETE FROM anchor_artifact_deletions WHERE tenant = $1", [e.id]);

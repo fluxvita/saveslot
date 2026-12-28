@@ -25,7 +25,7 @@ export * from "./judge/index.ts";
 export * from "./linked/index.ts";
 export * from "./log/index.ts";
 export * from "./ops/index.ts";
-export { actorsNow } from "./pending/actors.ts";
+export { actorsNow, type UserName, withUserName } from "./pending/actors.ts";
 export type { DecisionResolution } from "./pending/closing.ts";
 export {
   type AsOfResult,

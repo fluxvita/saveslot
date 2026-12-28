@@ -4,7 +4,7 @@
 // it. Connections are issued and revoked with their hashes in the control plane. Behind the same
 // port as the local mode's (callers.ts).
 
-import type { LinkedProviders } from "@fluxvita/saveslot-kernel";
+import { type LinkedProviders, withUserName } from "@fluxvita/saveslot-kernel";
 import { AppStorageUnavailable } from "./app-storage.ts";
 import { PROCESS_INTERVALS } from "./artifacts/interval.ts";
 import { type AuthFailure, type Principal, principalFromRow, principalRow } from "./auth.ts";
@@ -155,6 +155,7 @@ function servedTenant(
     store: t.store,
     anchor: o.control.anchors,
     retryOnLost,
+    ...(o.control.names !== undefined ? { names: o.control.names } : {}),
     ...(t.afterTombstones !== undefined ? { afterTombstones: t.afterTombstones } : {}),
     ...(o.linked !== undefined ? { linked: o.linked } : {}),
     artifacts: {
@@ -233,14 +234,18 @@ export function serverUserCaller(o: {
 }): { use<T>(fn: (t: ServedTenant, principal: Principal) => Promise<T>): Promise<T> } {
   const oauth: RevokedOAuth = o.oauth ?? { dropRefreshTokens: async () => 0 };
   const lend = <T>(fn: (t: ServedTenant, p: Principal) => Promise<T>, retryOnLost: boolean) =>
-    serving(() =>
-      o.pool.use(o.tenant, async (t) => {
+    serving(async () => {
+      const name = (await o.control.names?.of(o.tenant, o.user))?.userName;
+      const named = name === undefined ? undefined : { id: o.user, name };
+      return o.pool.use(o.tenant, async (t) => {
         const p = principalFromRow("session", o.user, await principalRow(t.store, o.user));
         if (!("kind" in p))
           throw new ContractError("unauthenticated", "not an active user", { reason: p.reason });
-        return fn(servedTenant({ ...o, oauth }, o.tenant, t, retryOnLost), p);
-      }),
-    );
+        return withUserName(named, () =>
+          fn(servedTenant({ ...o, oauth }, o.tenant, t, retryOnLost), p),
+        );
+      });
+    });
   return {
     async use(fn) {
       try {
@@ -319,9 +324,13 @@ export function serverCallers(o: {
     use: async (fn) => {
       const lend = (retryOnLost: boolean) =>
         serving(() =>
-          o.pool.use(caller.tenant, (t) => fn(served(caller.tenant, t, retryOnLost)), {
-            ...(caller.entry !== undefined ? { entry: caller.entry } : {}),
-          }),
+          o.pool.use(
+            caller.tenant,
+            (t) => withUserName(caller.user, () => fn(served(caller.tenant, t, retryOnLost))),
+            {
+              ...(caller.entry !== undefined ? { entry: caller.entry } : {}),
+            },
+          ),
         );
       try {
         return await lend(true);
