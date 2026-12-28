@@ -1276,6 +1276,90 @@ describe("carrying it out", () => {
   );
 
   it(
+    "takes the invitations it sent and its user's name with it, and the person out of those accepted elsewhere",
+    async () => {
+      const [gone, other, bare] = [await account(), await account(), await account()];
+      const user = gone.entry.owner;
+      const invite = (
+        id: string,
+        tenant: string,
+        by: string | null,
+        status: string,
+        result: string | null = null,
+        written: string | null = null,
+      ) =>
+        control.write((tx) =>
+          tx.query(
+            `INSERT INTO invitations (id, tenant, kind, token_hash, sent_by, created_at, expires_at, artifact,
+               accepted_by, account_name, status, result_id, written_at)
+             VALUES ($1, $2, 'artifact', $1, 'u_x', 'a', 'b', 'ar_x', $3, $4, $5, $6, $7)`,
+            [id, tenant, by, by === null ? null : "someone", status, result, written],
+          ),
+        );
+      await invite("in_sent", gone.tenant, other.entry.owner, "accepted");
+      await invite("in_waiting", other.tenant, user, "accepted");
+      await invite("in_stalled", other.tenant, user, "used", "r1");
+      await invite("in_used", other.tenant, user, "used", "r2", "t");
+      await invite("in_theirs", other.tenant, bare.entry.owner, "accepted");
+      await invite("in_open", other.tenant, null, "sent");
+      for (const a of [gone, other]) {
+        await control.write((tx) =>
+          tx.query("INSERT INTO principal_names (tenant, principal, name) VALUES ($1, $2, $3)", [
+            a.tenant,
+            a.entry.owner,
+            a.name,
+          ]),
+        );
+      }
+      const left = async (tenant: string) =>
+        (
+          await control.read((tx) =>
+            tx.query<Record<string, unknown>>(
+              "SELECT id, status, accepted_by, account_name, end_result FROM invitations WHERE tenant = $1 ORDER BY id",
+              [tenant],
+            ),
+          )
+        ).rows.map((r) => [
+          r["id"],
+          r["status"],
+          r["accepted_by"],
+          r["account_name"],
+          r["end_result"],
+        ]);
+
+      const d = deletions();
+      await d.start({ tenant: gone.tenant }, { graceS: 0 });
+      expect(await d.carryOut(gone.tenant)).toMatchObject({ residue: "done" });
+      expect(await left(gone.tenant)).toEqual([]);
+      expect(await left(other.tenant)).toEqual([
+        ["in_open", "sent", null, null, false],
+        // Its result may be in the other tenant already: marked, for the scan to end it there.
+        ["in_stalled", "withdrawn", null, null, true],
+        ["in_theirs", "accepted", bare.entry.owner, "someone", false],
+        ["in_used", "used", null, null, false],
+        ["in_waiting", "withdrawn", null, null, false],
+      ]);
+      const names = await control.read((tx) =>
+        tx.query("SELECT tenant FROM principal_names ORDER BY tenant"),
+      );
+      expect(names.rows).toEqual([{ tenant: other.tenant }]);
+
+      // An account with no directory row: done where its deletion starts.
+      await control.write((tx) => tx.query("DELETE FROM tenants WHERE id = $1", [bare.tenant]));
+      await d.start({ user: bare.name }, { graceS: 0 });
+      expect(await accountThere(bare.name)).toBe(false);
+      expect((await left(other.tenant)).find((r) => r[0] === "in_theirs")).toEqual([
+        "in_theirs",
+        "withdrawn",
+        null,
+        null,
+        false,
+      ]);
+    },
+    T,
+  );
+
+  it(
     "does not carry out a deletion whose freeze the tenant database lost: unconfirmed",
     async () => {
       const a = await account();
@@ -1702,6 +1786,16 @@ describe("carrying it out", () => {
              VALUES ($1, $2, $3, $4, 'ps', 'export', '{"v":1}', 'p', $5, $5, 'waiting')`,
           [`cf_c_${a.tenant}`, o, a.tenant, `g_${a.tenant}`, NOW],
         );
+        // An invitation it sent, and the name its user filled in.
+        await tx.query(
+          `INSERT INTO invitations (id, tenant, kind, token_hash, sent_by, status, created_at, expires_at, artifact)
+             VALUES ($1, $2, 'artifact', $1, $3, 'sent', $4, $4, 'ar_x')`,
+          [`in_${a.tenant}`, a.tenant, o, NOW],
+        );
+        await tx.query(
+          "INSERT INTO principal_names (tenant, principal, name) VALUES ($1, $2, $3)",
+          [a.tenant, o, a.name],
+        );
         await tx.query("INSERT INTO recent_login_issues VALUES ($1, 'ci_m', $2, $3, $3)", [
           a.tenant,
           o,
@@ -1758,6 +1852,8 @@ describe("carrying it out", () => {
           ["confirmations", "tenant", a.tenant],
           ["pending_operations", "tenant", a.tenant],
           ["recent_login_issues", "tenant", a.tenant],
+          ["invitations", "tenant", a.tenant],
+          ["principal_names", "tenant", a.tenant],
           ["credentials", "tenant", a.tenant],
           ["web_codes", "user_id", o],
           ["web_sessions", "user_id", o],

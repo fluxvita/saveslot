@@ -51,6 +51,7 @@ import {
   type TableFormatError,
   type UpgradeStep,
 } from "./control-tables.ts";
+import { INVITATION_TABLES, TENANT_NAME_COLUMN } from "./invitation-tables.ts";
 
 /**
  * The control database as the service needs it: read and write transactions, as a tenant's, each
@@ -82,11 +83,12 @@ export interface ControlDb {
  * (12-artifacts/04-lifecycle §2), both empty: it only adds. 6 adds what a whole tenant's deletion
  * keeps (02-architecture §9 «Deleting a whole tenant (server mode)»): `tenants`' deletion columns and its three
  * deletion states, `deleted_tenants`, `tenant_deletion_keys`; and the due-time index covers the
- * entries `intent` too. Format 6 is not released yet: what
- * this version adds to the control tables goes into its step, as only a released format keeps a
- * sample to upgrade from (02-architecture §8 «The control database's upgrade»).
+ * entries `intent` too. 7 adds the names of
+ * a tenant and of its user, and the invitations to other accounts (§9 «Inviting and confirming»).
+ * Format 7 is not released yet: what this version adds to the control tables goes into its step, as
+ * only a released format keeps a sample to upgrade from (02-architecture §8 «The control database's upgrade»).
  */
-export const CONTROL_FORMAT = 6;
+export const CONTROL_FORMAT = 7;
 
 /**
  * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
@@ -222,6 +224,8 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
       );
     },
   },
+  // The names and the invitations: a nullable column, and two new tables, empty.
+  { from: 6, run: `ALTER TABLE tenants ADD COLUMN ${TENANT_NAME_COLUMN}; ${INVITATION_TABLES}` },
 ];
 
 const DDL = `
@@ -239,7 +243,7 @@ CREATE TABLE tenants (
   import_holder text,
   UNIQUE (cell, database),
   UNIQUE (cell, staging_database),
-  ${DELETION_COLUMNS.join(",\n  ")}
+  ${[...DELETION_COLUMNS, TENANT_NAME_COLUMN].join(",\n  ")}
 );
 ${TENANT_STATES};
 CREATE TABLE credentials (
@@ -268,7 +272,8 @@ CREATE TABLE anchor_deletions (
 ${ANCHOR_DELETIONS_DUE_INDEX};
 ${ANCHOR_PRINCIPALS_TABLE};
 ${ANCHOR_ARTIFACTS_TABLES};
-${DELETION_TABLES}`;
+${DELETION_TABLES}
+${INVITATION_TABLES}`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.
