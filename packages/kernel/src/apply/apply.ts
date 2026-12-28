@@ -120,7 +120,15 @@ import {
   type SwitchInput,
 } from "./schema.ts";
 import type { SettleItem } from "./settle.ts";
-import { itemsInShape, lastTable, slotVersions, versionAt } from "./shapes.ts";
+import {
+  contentThrough,
+  itemsInShape,
+  lastTable,
+  mapsBetween,
+  type SlotVersion,
+  slotVersions,
+  versionAt,
+} from "./shapes.ts";
 import { type OpenCell, planWriteBase, storedValid, type WriteBaseInput } from "./write-base.ts";
 
 export type { ItemInput } from "./items.ts";
@@ -681,8 +689,8 @@ async function readInputs(
   if (p.type === "deletion.executed" && wholeSlotTarget(p.type, p.present["target"] as never))
     return { slotTombstone: await readSlotTombstone(tx, ev.header["slot"] as string) };
   if (p.type === "deletion.confirmed") {
-    await checkVersion(tx, ev, p.type, [p.present]);
-    const deletion = await readDeletion(tx, ev, p);
+    const asInBlocks = await checkVersion(tx, ev, p.type, [p.present]);
+    const deletion = await readDeletion(tx, ev, p, undefined, asInBlocks);
     return {
       deletion: {
         ...deletion,
@@ -907,20 +915,46 @@ async function retiredDerivedOf(
   return [...out].filter((n) => !inUse.has(n)).sort();
 }
 
-/** Stops on a deletion or cancellation whose `v` is not the one its case calls for (09 §5.9). */
+/**
+ * Stops on a deletion or cancellation whose `v` is not the one its case calls for (09 §5.9). True:
+ * an earlier version's at `v` = 1 after a switch that rebuilt the table, replayed as it was written,
+ * the values it puts back as the blocks have them.
+ */
 async function checkVersion(
   tx: ReadTx,
   ev: ApplyEvent,
   type: "deletion.confirmed" | "deletion.cancelled",
   events: readonly Obj[],
-): Promise<void> {
-  const v = await deletionVersion(tx, type, ev.header["slot"] as string, events);
+): Promise<boolean> {
+  const { v, rebuilt } = await deletionVersion(tx, type, ev.header["slot"] as string, events);
+  if (rebuilt && ev.header["v"] === 1) return true;
   if (ev.header["v"] !== v)
     throw new ApplyError(
       "inconsistent",
       ev.seq,
       `${type} at v = ${String(ev.header["v"])}, not ${v}`,
     );
+  return false;
+}
+
+/** Content an event gave in the shape of the current version of `table` (`DeletionRow.inShape`). */
+function inShapeOf(
+  seq: Seq,
+  versions: readonly SlotVersion[],
+  table: string,
+): NonNullable<DeletionRow["inShape"]> {
+  const now = (versions.at(-1) as SlotVersion).sv;
+  return (target, content, given) => {
+    const maps = mapsBetween(versions, table, versionAt(versions, given), now);
+    const c = contentThrough(maps, target, content);
+    if (!c.ok)
+      throw new ApplyError(
+        "inconsistent",
+        seq,
+        `${target} given at ${given} does not convert to version ${now} (${c.why})`,
+      );
+    return c.content ?? content;
+  };
 }
 
 /**
@@ -940,6 +974,8 @@ async function readDeletion(
    * blocks read no more are those the other pending deletions list.
    */
   cancel?: { readonly seq: Seq; readonly positions: readonly { seq: Seq; path: string }[] },
+  /** The values put back as the blocks have them (`checkVersion`). */
+  asInBlocks = false,
 ): Promise<DeletionInput & { readonly listed?: ReadonlySet<string> }> {
   const positions = cancel?.positions ?? (p.present["positions"] as { seq: Seq; path: string }[]);
   const events = new Set<Seq>();
@@ -1108,6 +1144,7 @@ async function readDeletion(
     rows.push({
       table,
       rowId,
+      ...(asInBlocks ? {} : { inShape: inShapeOf(ev.seq, versions, tableId) }),
       clearedLater: cleared.later,
       staleBefore: cleared.stale,
       contentGiven,
@@ -1393,11 +1430,11 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
   const still = new Set(
     others.rows.flatMap((x) => (JSON.parse(x.body) as { sources: Seq[] }).sources),
   );
-  await checkVersion(tx, ev, "deletion.cancelled", [
+  const asInBlocks = await checkVersion(tx, ev, "deletion.cancelled", [
     await deletionMetadata(tx, cancelled as Seq),
     p.present,
   ]);
-  const read = await readDeletion(tx, ev, p, { seq: cancelled, positions });
+  const read = await readDeletion(tx, ev, p, { seq: cancelled, positions }, asInBlocks);
   const restored = [];
   for (const item of (p.present["restored_items"] as string[] | undefined) ?? []) {
     // Only an item this deletion superseded is put back (09 §5.9 `restored_items`).

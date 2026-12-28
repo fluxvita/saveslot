@@ -9,6 +9,7 @@
 // "The block most recently given is used only to preserve the numbering of this kind of index").
 // With none given, the records as written are the latest.
 
+import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { canonical, type IntervalSet, isNothing, meet, startOf } from "../time/index.ts";
 import type {
   ItemContent,
@@ -39,6 +40,8 @@ export interface GivenBlock {
    * gave). Such an item comes back with its content: a restatement gives a write-back's.
    */
   readonly content?: ItemContent;
+  /** The event that gave the content, where not the item's own (`RecordedItem.contentAt`). */
+  readonly contentAt?: Seq;
   readonly carried?: readonly ItemRef[];
   /**
    * The block is a deletion's `restated/<k>`: besides its deps it rests on the item it restates
@@ -339,6 +342,8 @@ export function overlay(
   restated: readonly Restatement[],
   gone: ReadonlySet<string>,
   written: readonly OpRecord[],
+  /** The event in whose version a restatement's content is, where the caller converts contents. */
+  at?: (r: Restatement) => Seq,
 ): Map<string, GivenBlock[]> {
   const own = ownContent(written);
   const out = new Map<string, GivenBlock[]>();
@@ -380,6 +385,7 @@ export function overlay(
         // As the event writes it: the same block whether read from the log or laid over.
         deps: restatedDeps(r),
         content: r.content ?? contentOf(own, r),
+        ...(r.content !== undefined && at !== undefined ? { contentAt: at(r) } : {}),
         // A restatement that gives the content gives the carried references with it (none for
         // a write-back with no value or that only registers).
         ...(r.content !== undefined

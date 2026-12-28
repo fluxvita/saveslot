@@ -60,6 +60,7 @@ import type {
   ResultStretch,
   RevertEntry,
   RevertRecord,
+  RowCrossing,
   TableShape,
   TakeCandidateRecord,
   Target,
@@ -89,11 +90,22 @@ export interface RowContext {
   readonly restores?: readonly RestorePoint[];
   /** The table was dropped since: the switch closed its items, and none is opened or put back. */
   readonly dropped?: true;
+  /**
+   * The switches that rebuilt the table otherwise than by adding optional fields (`crossingsOf`),
+   * for the replay of a deletion or a cancellation; `shape` is the version's after the last.
+   */
+  readonly crossings?: readonly RowCrossing[];
 }
 
 /** A stored event, parsed: its header fields this mapping reads, and its blocks by path. */
 export interface StoredEvent {
-  readonly header: { readonly type: string; readonly seq: Seq; readonly op?: OpNumber };
+  readonly header: {
+    readonly type: string;
+    readonly seq: Seq;
+    readonly op?: OpNumber;
+    /** Read for a deletion's and a cancellation's event only (`givenIn`). */
+    readonly v?: number;
+  };
   readonly blocks: Readonly<Blocks>;
 }
 

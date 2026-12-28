@@ -60,7 +60,6 @@ import {
   type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { addsOptionalFieldsOnly } from "../apply/convert.ts";
 import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -104,6 +103,7 @@ import {
   refIn,
   type StoredEvent,
 } from "../write/record.ts";
+import { crossingsOf } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
@@ -115,8 +115,6 @@ export type RefusedKind =
   | "external_key"
   | "premise"
   | "schema_const"
-  /** A row written before a schema switch that rebuilt its table: the replay does not model it. */
-  | "schema_switch"
   | "item_numbered_anew"
   | "pending_items_touched"
   | "items_restored"
@@ -507,41 +505,6 @@ async function holdsSchemaConst(tx: ReadTx, id: string): Promise<boolean> {
 }
 
 /**
- * Whether row `id` of table `table` has an item written before a schema switch that rebuilt the
- * table otherwise than by adding optional fields (`addsOptionalFieldsOnly`): its replay would read
- * old shapes and recompute existence without the fields the switch dropped, which the deletion's
- * replay does not model yet.
- */
-async function crossesRebuild(
-  tx: ReadTx,
-  slot: string,
-  table: string,
-  id: string,
-): Promise<boolean> {
-  let prev: CompiledBaseTable | undefined;
-  for (const v of await shapesOf(tx, slot)) {
-    const t = v.compiled.tables.find((x) => x.id === table);
-    const now = t?.kind === "base" ? t : undefined;
-    if (
-      prev !== undefined &&
-      now !== undefined &&
-      now.physical.table !== prev.physical.table &&
-      !addsOptionalFieldsOnly(prev, now)
-    ) {
-      // By `row_id` alone, not by table: a row or entity ID is unique across tables, so the
-      // sources of `id` are this table's.
-      const r = await tx.query<{ n: unknown }>(
-        "SELECT 1 AS n FROM base_sources WHERE row_id = $1 AND event_seq < $2 LIMIT 1",
-        [id, v.switchedSeq],
-      );
-      if (r.rows.length > 0) return true;
-    }
-    prev = now;
-  }
-  return false;
-}
-
-/**
  * The `tables/<t>` blocks of the switches after which the checksum they record no longer holds
  * (09 §5.9 `positions`, "those that become invalid as a consequence"): a switch that rebuilt one of
  * `touched` (table → its rows' earliest operation the deletion takes something of) after that
@@ -919,11 +882,10 @@ async function writeBacksResting(
 
 /**
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
- * `external_key`, `premise`, `schema_const`, `schema_switch`. A cancellation refuses the same.
+ * `external_key`, `premise`, `schema_const`. A cancellation refuses the same.
  */
 export async function refuseRowShapes(
   tx: ReadTx,
-  slot: string,
   table: CompiledBaseTable,
   id: string,
 ): Promise<void> {
@@ -935,11 +897,6 @@ export async function refuseRowShapes(
   }
   if (await holdsSchemaConst(tx, id)) {
     throw refuse("schema_const", "on a row holding a schema constant", { row: id });
-  }
-  if (await crossesRebuild(tx, slot, table.id, id)) {
-    throw refuse("schema_switch", "on a row written before a switch that rebuilt its table", {
-      row: id,
-    });
   }
 }
 
@@ -999,7 +956,8 @@ export async function planDeletionOf(
     priorsAt.set(seq, p);
     return p;
   };
-  const versions = (await shapesOf(tx, slot)).map((v) => v.compiled);
+  const slotShapes = await shapesOf(tx, slot);
+  const versions = slotShapes.map((v) => v.compiled);
   // A slot that never had `undo_revoke_others` at `user_confirms`: nothing for `other_writer` to
   // judge again or to list (decision record undo-of-another-writer-by-policy.md §4).
   const everOthers = await everConfirmsOthers(tx, slot);
@@ -1024,7 +982,7 @@ export async function planDeletionOf(
         reason: "inconsistent",
       });
     }
-    await refuseRowShapes(tx, slot, table, id);
+    await refuseRowShapes(tx, table, id);
     // Whether the table may be referred to, by every version the slot has had: the replay refuses a
     // revoke a candidate or a no-op when written that takes effect, on such a table
     // (`revoke_conflict_cleared`, `revoke_noop_now_effective`).
@@ -1032,6 +990,7 @@ export async function planDeletionOf(
     const isState = shape.kind === "state";
     const ctx: RowContext = {
       ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),
+      crossings: crossingsOf(slotShapes, table.id, shape.referable),
       table: table.id,
       target: isState ? { entity: id as never } : { row: id as never },
       shape,
@@ -1086,6 +1045,7 @@ export async function planDeletionOf(
         ? stateFromRecord(shape, records)
         : undefined,
       prior.events,
+      ctx.crossings,
     );
     let result: DeletionResult;
     let restatedAlone: readonly Restatement[];
@@ -1521,6 +1481,8 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
     const name = (f: FieldId) => nameOf.get(f) ?? f;
     const state = r.result.replay.state;
     const v = view(state);
+    // Of the fields the table has now: one a switch removed has no name, and reads nowhere.
+    const fields = Object.entries(v.fields).filter(([f]) => nameOf.has(f as FieldId));
     const target = targetOf(r);
     const basis: Record<string, Seq[]> = {};
     for (const f of r.shape.required) {
@@ -1548,7 +1510,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
     let after: PreviewRow["after"];
     if (!r.isState) {
       const values: Record<string, FieldValue> = {};
-      for (const [f, stretches] of Object.entries(v.fields)) {
+      for (const [f, stretches] of fields) {
         const s = stretches?.[0];
         if (s !== undefined && s.value !== null) values[name(f as FieldId)] = s.value;
       }
@@ -1558,7 +1520,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       // field's value there, as the contract's `Span` (04-contract-types §4.7).
       const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
       const ends = new Set<string | null>();
-      for (const stretches of Object.values(v.fields)) {
+      for (const [, stretches] of fields) {
         for (const s of stretches ?? []) for (const iv of s.valid) ends.add(iv.from).add(iv.to);
       }
       for (const g of v.gaps) ends.add(g.from).add(g.to);
@@ -1576,7 +1538,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
         let values: Record<string, FieldValue> | null = null;
         if (!gap) {
           values = {};
-          for (const [f, stretches] of Object.entries(v.fields)) {
+          for (const [f, stretches] of fields) {
             const s = stretches?.find((x) => x.valid.some(inside));
             if (s !== undefined && s.value !== null) values[name(f as FieldId)] = s.value;
           }

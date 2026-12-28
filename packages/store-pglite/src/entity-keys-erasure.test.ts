@@ -364,9 +364,10 @@ describe("entity_keys at states made by hand", () => {
   it(
     "an entity left with schema_switch cells only and a deletion that changed it: listed at that deletion, not last (the grouping existing_keys read before)",
     async () => {
-      // Likely not reached through the public operations in this version (a deletion of a row written
-      // before a schema switch is refused as schema_switch, and an erased stretch is carried over c
-      // with the intent `deletion`), not proven by exhausting them.
+      // Likely not reached through the public operations in this version (a switch's
+      // cells come only from a constant, and a deletion on a row holding one is refused as
+      // schema_const; an erased stretch is carried over c with the intent `deletion`), not proven by
+      // exhausting them.
       const dee = ((await w([contact("Dee", "400")], "Dee is at 400")) as Any).ops[0].target
         .entity as string;
       await w([contact("Eve", "500")], "Eve is at 500");

@@ -52,6 +52,7 @@ import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
 import {
   type ConfirmInput,
   type ConfirmRecord,
+  type Crossing,
   contributionKey,
   type ExternalChange,
   type FieldInput,
@@ -139,6 +140,14 @@ function decisionsOf(
 ): Map<number, { decided: Set<Target>; rejected: boolean }> {
   const out = new Map<number, { decided: Set<Target>; rejected: boolean }>();
   for (const r of records) {
+    // Superseded at a schema switch: it stays so, as one a person rejected (03-deletion «Replay rules»).
+    if (r.kind === "schema_switch")
+      for (const x of r.closedAwaiting ?? []) {
+        const d = out.get(x.event) ?? { decided: new Set<Target>(), rejected: true };
+        d.rejected = true;
+        d.decided.add(x.target);
+        out.set(x.event, d);
+      }
     if (r.kind !== "confirm" && r.kind !== "reject") continue;
     const d = out.get(r.target) ?? { decided: new Set<Target>(), rejected: false };
     if (r.kind === "reject") {
@@ -165,7 +174,12 @@ function decisionsOf(
 function resolvedOf(records: readonly OpRecord[]): Map<number, Map<Target, boolean>> {
   const out = new Map<number, Map<Target, boolean>>();
   for (const r of records) {
-    if (r.kind !== "keep_effective" && r.kind !== "take_candidate" && r.kind !== "take_previous") {
+    if (
+      r.kind !== "keep_effective" &&
+      r.kind !== "take_candidate" &&
+      r.kind !== "take_previous" &&
+      r.kind !== "schema_switch"
+    ) {
       continue;
     }
     for (const d of r.decided ?? []) {
@@ -668,14 +682,23 @@ export interface DeletionReplay {
   readonly restated: readonly Restatement[];
 }
 
+/** `record`'s items with their content as `across` converts it. */
+const convertedBy = (across: Crossing, record: OpRecord): OpRecord =>
+  "items" in record && record.items.length > 0
+    ? ({
+        ...record,
+        items: record.items.map((x) => ({ ...x, content: across.convert(x.target, x.content) })),
+      } as OpRecord)
+    : record;
+
 function* replayIn(
   /** Filled with the awaiting revokes refused (`replayDeletion`). */
   blocked: Blocked[],
-  table: TableShape,
-  records: readonly OpRecord[],
+  current: TableShape,
+  given: readonly OpRecord[],
   deleted: ReadonlySet<string>,
   external: readonly ExternalChange[] = [],
-  latest: LatestGiven = givenByRecords(records),
+  latest: LatestGiven = givenByRecords(given),
   /** A cancellation's: the items whose last block came from the deletion cancelled (rule 3). */
   cancelled: ReadonlySet<string> = new Set(),
   /**
@@ -689,8 +712,26 @@ function* replayIn(
   /** For `other_writer` (`ReplayOthers`); without it, as before the policy key. */
   others?: ReplayOthers,
 ): Steps<DeletionReplay> {
+  // From the first version on: each record before a switch as it was written, in that version's shape,
+  // until the replay reaches the switch and converts what it has (03-deletion «Replay rules»).
+  const crossings = given.flatMap((r) =>
+    r.kind === "schema_switch" && r.across ? [r.across] : [],
+  );
+  // The version before the next of these switches, and after the last the current one: a switch that
+  // did not rebuild the table changed its shape too (a field added, one no longer required).
+  let crossed = 0;
+  const shapeNow = () => crossings[crossed]?.from ?? current;
+  let table = shapeNow();
+  let records: readonly OpRecord[] =
+    crossings.length === 0
+      ? given
+      : given.map((r) =>
+          "items" in r && r.asWritten !== undefined
+            ? ({ ...r, items: r.asWritten } as OpRecord)
+            : r,
+        );
   let state = emptyState(table);
-  const out: OpRecord[] = [];
+  let out: OpRecord[] = [];
   // Each record the replay produces, its items numbered against the blocks last given, into the
   // state: later operations refer to them by those indices.
   const commit = (record: OpRecord) => {
@@ -713,12 +754,31 @@ function* replayIn(
   };
   // Fields the same as their seen version with no evidence pointed at, a conflict resolution's K
   // still counts (`kOf`).
-  const shadows: Shadow[] = [];
+  let shadows: Shadow[] = [];
   const decisions = decisionsOf(records);
   const resolutions = resolvedOf(records);
-  const repeated = repeatedWhenWritten(records, deleted);
-  for (const r of records) {
+  let repeated = repeatedWhenWritten(records, deleted);
+  for (const i of given.keys()) {
     yield;
+    const r = records[i] as OpRecord;
+    if (r.kind === "schema_switch" && r.across !== undefined) {
+      const { across } = r;
+      // What is open in this replay on such a field is superseded too, no item opened for it.
+      const open = state.openOn(across.closes, across.units);
+      out = out.map((x) => convertedBy(across, x));
+      records = records.map((x) => (x.op < r.op ? convertedBy(across, x) : x));
+      shadows = shadows.map((x) => {
+        const c = across.convert(x.target, { kind: "value", value: x.value });
+        return c.kind === "value" ? { ...x, value: c.value } : x;
+      });
+      repeated = repeatedWhenWritten(records, deleted);
+      crossed++;
+      table = shapeNow();
+      out.push({ ...r, ...open });
+      // Its own array: `commit` adds to `out` and to the state both.
+      state = new RowState(table, [...out]);
+      continue;
+    }
     if (
       r.kind !== "write" &&
       r.kind !== "revoke" &&
@@ -754,7 +814,10 @@ function* replayIn(
     }
     if (r.kind === "undo" || r.kind === "take_previous") {
       const decided = records.some(
-        (x) => (x.kind === "confirm" || x.kind === "reject") && x.target === r.event,
+        (x) =>
+          ((x.kind === "confirm" || x.kind === "reject") && x.target === r.event) ||
+          (x.kind === "schema_switch" &&
+            x.closedAwaiting?.some((y) => y.event === r.event) === true),
       );
       const again = revertAgain(
         state,

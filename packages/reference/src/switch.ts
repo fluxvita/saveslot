@@ -16,27 +16,18 @@
 
 import type { FieldId, FieldValue, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
 import { ALL, complement, type IvSet, isEmpty, normalize, subtract, union } from "./interval.ts";
-import type { Evaluation, FieldSegment, ItemContent, ItemResult, TableSchema } from "./model.ts";
+import type {
+  Conversion,
+  Evaluation,
+  FieldSegment,
+  ItemContent,
+  ItemResult,
+  NumberShape,
+  Rounding,
+  TableSchema,
+} from "./model.ts";
 
-export type Rounding = "half_up" | "half_even";
-
-/** A number's shape: its unit's factor to the dimension's base unit (a quantity), its precision. */
-export interface NumberShape {
-  /** The unit code (a quantity); absent for a decimal or an integer. */
-  readonly unit?: string;
-  /** The unit's factor to its dimension's base unit, as exact decimal text. */
-  readonly factor?: string;
-  readonly scale: number;
-  readonly rounding: Rounding;
-}
-
-/** How one field's values cross the switch. */
-export type Conversion =
-  | { readonly kind: "identity" }
-  /** A unit of the same dimension or a precision changed: converted, then rounded (10 «Precision and rounding»). */
-  | { readonly kind: "number"; readonly from: NumberShape; readonly to: NumberShape }
-  /** The field is gone: its items and segments too. */
-  | { readonly kind: "drop" };
+export type { Conversion, NumberShape, Rounding } from "./model.ts";
 
 /** A field's constraints in the new version, as far as a constant `backfill` is judged by them. */
 export interface Constraint {
@@ -161,7 +152,7 @@ function convertContent(content: ItemContent, c: Conversion): ItemContent {
  */
 export function switchItem<
   T extends { readonly target: FieldId | "existence"; readonly content: ItemContent },
->(item: T, spec: SwitchSpec): T | undefined {
+>(item: T, spec: Pick<SwitchSpec, "conversions">): T | undefined {
   if (item.target === "existence") return item;
   const c = spec.conversions?.[item.target] ?? { kind: "identity" };
   if (c.kind === "drop") return undefined;

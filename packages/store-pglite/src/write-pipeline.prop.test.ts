@@ -600,6 +600,8 @@ function spread(ops: readonly Op[]): Op[] {
           candidates: o.candidates.map(ev),
           ...(o.take !== undefined ? { take: ev(o.take) } : {}),
         };
+      case "switch":
+        throw new Error("no schema switch in these logs");
       default:
         // confirm, reject
         return { ...o, ...at, target: ev(o.target) };

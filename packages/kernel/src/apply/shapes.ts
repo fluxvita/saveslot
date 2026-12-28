@@ -17,6 +17,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import {
+  addsOptionalFieldsOnly,
   type ConvertFailure,
   convertFieldValue,
   type TableMap,
@@ -36,6 +37,7 @@ export interface SlotVersion {
   readonly changes: readonly {
     readonly change: string;
     readonly target: Readonly<Record<string, unknown>>;
+    readonly compatible_with_old_writes?: boolean;
   }[];
 }
 
@@ -115,6 +117,32 @@ const baseTable = (c: CompiledSchema, table: string) => {
   const t = c.tables.find((x) => x.id === table);
   return t?.kind === "base" ? t : undefined;
 };
+
+/**
+ * The switches that rebuilt base table `table` otherwise than by only adding optional fields, in
+ * order: what was written before one is in another shape than what was written after.
+ */
+export function rebuildsOf(
+  versions: readonly SlotVersion[],
+  table: string,
+): { readonly at: SlotVersion; readonly from: SlotVersion }[] {
+  const out: { at: SlotVersion; from: SlotVersion }[] = [];
+  let from: SlotVersion | undefined;
+  for (const at of versions) {
+    const was = from === undefined ? undefined : baseTable(from.compiled, table);
+    const is = baseTable(at.compiled, table);
+    if (
+      from !== undefined &&
+      was !== undefined &&
+      is !== undefined &&
+      was.physical.table !== is.physical.table &&
+      !addsOptionalFieldsOnly(was, is)
+    )
+      out.push({ at, from });
+    from = at;
+  }
+  return out;
+}
 
 /**
  * The maps of table `table` from version `from` to version `to`, one per switch in between that

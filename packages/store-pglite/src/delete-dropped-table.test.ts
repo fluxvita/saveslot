@@ -962,7 +962,7 @@ describe.each(KINDS)("two people, a table of kind %s dropped", (kind) => {
 // write that stated its days (#1764), and a premise's interval is not listed for a day its own write
 // stated (#1765). What lifts `schema_const` or `premise` turns a case here red: that has to be right
 // first.
-it.each(["schema_const", "schema_switch", "premise"])(
+it.each(["schema_const", "premise"])(
   "what no table takes yet, a dropped one does not either: %s",
   async (kind) => {
     await draft([RUNS, notes("none")]);
@@ -985,8 +985,6 @@ it.each(["schema_const", "schema_switch", "premise"])(
           text("z", { required: true, backfill: { const: "z" } }),
         ]),
       ]);
-    if (kind === "schema_switch")
-      await draft([RUNS, { ...base("notes", [text("body")]), drop_fields: ["extra"] }]);
     const refused = { detail: { reason: "not_implemented", kind } };
     await expect(preview("secretword")).rejects.toMatchObject(refused);
     await draft([RUNS], ["notes"]);

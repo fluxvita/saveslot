@@ -247,7 +247,7 @@ describe("confirmed through resolve: built and switched at once", () => {
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      expect(done.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
+      expect(done.schema).toEqual({ switched: true, sv: 2 });
       const state = async (id: string) => ((await pending(s.store, ctx(), { id })) as Any).status;
       expect(await state(onNote)).toBe("superseded");
       expect(await state(onDistance)).toBe("open");
@@ -392,13 +392,9 @@ describe("confirmed through resolve: built and switched at once", () => {
       expect((await confirm()).schema).toEqual({
         switched: true,
         sv: 2,
-        source_deletion_lost: ["runs"],
       });
       const again = await confirm();
-      expect([again.replayed, again.schema]).toEqual([
-        true,
-        { switched: true, sv: 2, source_deletion_lost: ["runs"] },
-      ]);
+      expect([again.replayed, again.schema]).toEqual([true, { switched: true, sv: 2 }]);
       await replaysTheSame();
     },
     T,
@@ -454,10 +450,7 @@ describe("confirmed through resolve: built and switched at once", () => {
       ]);
       // Sent again once more, the build goes through: switched.
       const done: Any = await confirm("run");
-      expect([done.replayed, done.schema]).toEqual([
-        true,
-        { switched: true, sv: 2, source_deletion_lost: ["runs"] },
-      ]);
+      expect([done.replayed, done.schema]).toEqual([true, { switched: true, sv: 2 }]);
       expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
         { value: "5000", unit: "m" },
       ]);
@@ -581,7 +574,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
     async () => {
       await twoRuns();
       const r = await confirmed([{ ...RUNS, fields: [RUNS.fields[0]], drop_fields: ["note"] }]);
-      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
       expect(await runRows()).toEqual([
         { distance: { value: "5.123", unit: "km" } },
         { distance: { value: "10", unit: "km" } },
@@ -595,7 +588,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
     async () => {
       await twoRuns();
       const r = await confirmed([RUNS_M]);
-      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
       expect((await runRows()).map((x: Any) => x.distance)).toEqual([
         { value: "5123", unit: "m" },
         { value: "10000", unit: "m" },
@@ -611,7 +604,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
       const r = await confirmed([
         { ...RUNS, fields: [{ ...RUNS.fields[0], scale: 1 }, RUNS.fields[1]] },
       ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
       expect((await runRows()).map((x: Any) => x.distance)).toEqual([
         { value: "5.1", unit: "km" },
         { value: "10", unit: "km" },
@@ -661,7 +654,6 @@ describe("each kind of change on a written table, confirmed: the new table as wo
       expect((await confirmed([RUNS_M])).schema).toEqual({
         switched: true,
         sv: 2,
-        source_deletion_lost: ["runs"],
       });
       const d: Any = await schemaDraft(s.store, ctx(), {
         document: {
@@ -676,7 +668,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      expect(r.schema).toEqual({ switched: true, sv: 3, source_deletion_lost: ["runs"] });
+      expect(r.schema).toEqual({ switched: true, sv: 3 });
       expect((await runRows()).map((x: Any) => x.distance)).toEqual([
         { value: "5123", unit: "m" },
         { value: "10000", unit: "m" },
@@ -1033,7 +1025,7 @@ describe("a confirmation whose build did not run", () => {
         decision: "confirm",
         item_ver: d.item_ver,
       } as never);
-      expect(again.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
+      expect(again.schema).toEqual({ switched: true, sv: 2 });
       expect((await runs()).map((x: Any) => x.values.distance)).toEqual([
         { value: "5000", unit: "m" },
       ]);

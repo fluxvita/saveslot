@@ -157,7 +157,7 @@ it(
       decision: "confirm",
       item_ver: d.item.item_ver,
     } as never);
-    expect(done.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["budget"] });
+    expect(done.schema).toEqual({ switched: true, sv: 2 });
     await s.store.read(async (tx) => {
       const tables = (
         await tx.query<{ tablename: string }>(

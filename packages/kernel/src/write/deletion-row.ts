@@ -15,8 +15,15 @@
 // carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
 // does not read its erased stretch.
 
-import { type CompiledSchema, isRestricted, type Seq } from "@fluxvita/saveslot-contract-core";
+import {
+  type CompiledSchema,
+  type FieldId,
+  isRestricted,
+  type Seq,
+} from "@fluxvita/saveslot-contract-core";
+import { acrossSwitches } from "../judge/across.ts";
 import type { CancellationRecord, DeletionRecord, OpRecord, Restatement } from "../judge/index.ts";
+import { contributionKey, type ItemUnits, type SwitchSuperseded } from "../judge/model.ts";
 import type { ReplayOthers } from "../judge/replay-deletion.ts";
 import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
 import { takenAway } from "../judge/taken.ts";
@@ -55,8 +62,8 @@ export interface PriorLog {
  * before that event, its deletion events only, each deletion's state the one they give it then.
  */
 export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Promise<PriorLog> {
-  const all = await tx.query<{ seq: unknown; type: string; op: unknown }>(
-    `SELECT seq, type, op FROM log_events WHERE slot = $1
+  const all = await tx.query<{ seq: unknown; type: string; op: unknown; v: string }>(
+    `SELECT seq, type, op, header::jsonb->>'v' AS v FROM log_events WHERE slot = $1
        AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')
        ${before === undefined ? "" : "AND seq < $2"} ORDER BY seq`,
     before === undefined ? [slot] : [slot, before],
@@ -92,7 +99,7 @@ export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Pr
   if (heads.rows.length === 0) return { deletions: [], events: [] };
   const seqs = heads.rows.map((h) => Number(h.seq));
   const events: StoredEvent[] = heads.rows.map((h) => ({
-    header: { type: h.type, seq: Number(h.seq) as Seq, op: Number(h.op) as never },
+    header: { type: h.type, seq: Number(h.seq) as Seq, op: Number(h.op) as never, v: Number(h.v) },
     blocks: by.get(Number(h.seq)) ?? {},
   }));
   const states = await tx.query<{ id: string; state: string; confirmed_seq: unknown }>(
@@ -125,6 +132,79 @@ export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Pr
     deletions.push({ id: d.id, seq, state, deleted });
   }
   return { deletions, events };
+}
+
+/**
+ * The event in whose version a write is judged on the content `e` restated (09 §5.9 `restated/<k>`). With `v` 1 it
+ * is as the item's own event gave it: either no switch since then rebuilt the table, or the event
+ * is a cancellation of a release that did not convert.
+ */
+export const givenIn = (e: StoredEvent, r: Restatement): Seq =>
+  e.header.v === 1 ? r.item.event : e.header.seq;
+
+/** The units of the row's items as `events` opened them, of those opened before `before`. */
+function itemUnits(events: readonly StoredEvent[], before: Seq): ItemUnits {
+  const units = new Map<string, readonly FieldId[]>();
+  const candidates = new Map<string, readonly FieldId[]>();
+  const awaiting = new Map<Seq, readonly FieldId[]>();
+  for (const e of events) {
+    if (e.header.seq >= before || !e.header.type.startsWith("item.")) continue;
+    const t = e.blocks["target"] as
+      | { item?: string; type?: string; unit?: string[]; origin_event?: number }
+      | undefined;
+    if (t?.item === undefined) continue;
+    if (e.header.type === "item.created") {
+      const unit = (t.unit ?? []).filter((f) => f !== "existence") as FieldId[];
+      units.set(t.item, unit);
+      if (t.type === "awaiting_confirmation") awaiting.set((t.origin_event ?? 0) as Seq, unit);
+    }
+    const unit = units.get(t.item);
+    if (unit === undefined) continue;
+    for (const key of candidateKeys(e)) candidates.set(key, unit);
+  }
+  return { candidates, awaiting };
+}
+
+/**
+ * What the switch at `at` superseded on the row, by its `item.superseded` events: `events`, all the
+ * row's, as a deletion or cancellation opens items too.
+ */
+function supersededBy(events: readonly StoredEvent[], at: Seq): SwitchSuperseded {
+  const targetOf = (e: StoredEvent) =>
+    (e.blocks["target"] ?? {}) as {
+      item?: string;
+      type?: string;
+      reason?: string;
+      by_event?: number;
+      origin_event?: number;
+    };
+  const items = events.filter((e) => e.header.type.startsWith("item."));
+  const gone = new Set(
+    items
+      .map(targetOf)
+      .filter((t) => t.reason === "schema_switched" && t.by_event === at)
+      .map((t) => t.item),
+  );
+  const candidates = new Set<string>();
+  const awaiting = new Set<Seq>();
+  for (const e of items) {
+    const t = targetOf(e);
+    if (e.header.seq >= at || !gone.has(t.item)) continue;
+    if (e.header.type === "item.created" && t.type === "awaiting_confirmation")
+      awaiting.add((t.origin_event ?? 0) as Seq);
+    for (const key of candidateKeys(e)) candidates.add(key);
+  }
+  return { candidates, awaiting };
+}
+
+/** The contributions an item event gives as candidates, by `contributionKey`. */
+function candidateKeys(e: StoredEvent): string[] {
+  return Object.entries(e.blocks)
+    .filter(([path]) => /^candidates\/\d+$/.test(path))
+    .flatMap(([, b]) => {
+      const c = b as { event: number; items?: { field?: FieldId }[] };
+      return (c.items ?? []).map((y) => contributionKey(c.event as Seq, y.field ?? "existence"));
+    });
 }
 
 /** Why a row with earlier deletions is not read in this version. */
@@ -194,11 +274,31 @@ export function rowInputs(
     const t = executed.blocks["target"] as { deletion?: string } | undefined;
     return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
   }
-  const records = decodeRecords(ctx, own);
-  const decoded = decodeDeletionRecords(ctx, prior.events).filter(
-    (r): r is DeletionRecord | CancellationRecord =>
-      r.kind === "deletion" || r.kind === "cancellation",
-  );
+  const crossings = (ctx.crossings ?? []).map((x) => ({
+    ...x,
+    units: itemUnits(own, x.event),
+    superseded: supersededBy(events, x.event),
+  }));
+  const records = acrossSwitches(crossings, decodeRecords(ctx, own));
+  const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
+  // A value an event gave, as the tables have it: converted by every switch after that event. Where
+  // a release that did not convert gave it (`givenIn`), it so differs from what the replay works
+  // out, and a deletion that touches the row restates it (09 §5.9 «Which items are restated»).
+  const since = (event: number, r: Restatement): Restatement =>
+    r.content === undefined
+      ? r
+      : {
+          ...r,
+          content: crossings
+            .filter((x) => x.event > event)
+            .reduce((c, x) => x.convert(r.item.target, c), r.content),
+        };
+  const decoded = decodeDeletionRecords(ctx, prior.events)
+    .filter(
+      (r): r is DeletionRecord | CancellationRecord =>
+        r.kind === "deletion" || r.kind === "cancellation",
+    )
+    .map((r) => ({ ...r, restated: r.restated.map((x) => since(r.event, x)) }));
   const onRow = (r: readonly Restatement[]) => r.filter((x) => rowSeqs.has(x.item.event));
   const rowId = "row" in ctx.target ? ctx.target.row : ctx.target.entity;
   const listsRow = (r: DeletionRecord | CancellationRecord) =>
@@ -211,9 +311,9 @@ export function rowInputs(
     const after = own.find(
       (e) =>
         (e.header.op ?? e.header.seq) > first &&
-        // The switch that dropped the table closed the item: no operation on the row.
+        // A schema switch closed the item (it dropped the table, or removed or changed a field the
+        // item is on): no operation on the row.
         !(
-          ctx.dropped === true &&
           e.header.type === "item.superseded" &&
           (e.blocks["target"] as { reason?: string } | undefined)?.reason === "schema_switched"
         ),
@@ -242,7 +342,6 @@ export function rowInputs(
   }
   // An event's restatements that can be read: decoded from its blocks with their `k`, the block
   // named by each, so that the filter goes by the block itself.
-  const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
   // Left out, a listed block is no item's last given block, and rule 1 compares with the one
   // before it. An item that comes back with this cancellation (the deletion cancelled takes it
   // away, no other pending deletion does) whose block last given in the log, the cancelled
@@ -299,7 +398,7 @@ export function rowInputs(
     if (e === undefined) throw new Error(`no event ${r.event} for its own record`);
     return restatementBlocks(ctx, e.blocks)
       .filter((x) => !unreadable.has(`${r.event} restated/${x.k}`))
-      .map((x) => x.restatement);
+      .map((x) => since(r.event, x.restatement));
   };
   const latestWith = (skipPending: boolean): LatestGiven => {
     const gone = skipPending ? new Set<string>() : pendingBefore;

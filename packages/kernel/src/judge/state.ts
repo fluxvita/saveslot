@@ -26,14 +26,18 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
-import type {
-  ItemContent,
-  ItemRef,
-  ItemStatus,
-  OpRecord,
-  TableShape,
-  Target,
-  Unit,
+import {
+  contributionKey,
+  type DecidedItem,
+  type ItemContent,
+  type ItemRef,
+  type ItemStatus,
+  type ItemUnits,
+  type OpRecord,
+  type SwitchSuperseded,
+  type TableShape,
+  type Target,
+  type Unit,
 } from "./model.ts";
 
 /** An item with what the judgements read from the raw parameters of its write. */
@@ -1064,7 +1068,8 @@ export class RowState {
       if (
         (r.kind === "keep_effective" ||
           r.kind === "take_candidate" ||
-          r.kind === "take_previous") &&
+          r.kind === "take_previous" ||
+          r.kind === "schema_switch") &&
         r.decided !== undefined
       ) {
         return r.decided.some((d) => d.event === event && d.target === target);
@@ -1099,8 +1104,72 @@ export class RowState {
 
   resolvedAwaiting(event: Seq): boolean {
     return this.records.some(
-      (r) => (r.kind === "confirm" || r.kind === "reject") && r.target === event,
+      (r) =>
+        ((r.kind === "confirm" || r.kind === "reject") && r.target === event) ||
+        (r.kind === "schema_switch" && r.closedAwaiting?.some((x) => x.event === event) === true),
     );
+  }
+
+  /**
+   * The candidates and the awaiting items open on a unit with one of `fields`: what a switch that
+   * removes or incompatibly changes them supersedes (09 §6.6 `schema_switched`). An item on
+   * existence is on no field. `units`: of those that have an item in the log, the unit it was opened
+   * with, by which the switch itself chose; one with none is on the unit it has now.
+   */
+  openOn(
+    fields: ReadonlySet<FieldId>,
+    units?: ItemUnits,
+  ): {
+    readonly decided: readonly DecidedItem[];
+    readonly closedAwaiting: readonly DecidedItem[];
+  } {
+    if (fields.size === 0) return { decided: [], closedAwaiting: [] };
+    const on = (unit: readonly FieldId[]) => unit.some((f) => fields.has(f));
+    const unitNow = (t: Target) => (t === "existence" ? [] : (this.unitOf.get(t) ?? [t]));
+    // Pending of the other kind in this replay, a contribution still goes by the item it has.
+    const conflictOf = (x: Item) => units?.candidates.get(contributionKey(x.event, x.target));
+    const decided = this.items.filter(
+      (x) =>
+        x.status === "candidate" &&
+        on(conflictOf(x) ?? units?.awaiting.get(x.event) ?? unitNow(x.target)) &&
+        !this.inUnit(x, "existence") &&
+        !this.closedCandidate(x.event, x.target),
+    );
+    const waiting = this.items.filter(
+      (x) => x.status === "awaiting" && !this.resolvedAwaiting(x.event),
+    );
+    // One item for the whole write: on existence, or on the fields it gave and no others.
+    const proposed = (event: Seq) => {
+      const its = waiting.filter((x) => x.event === event);
+      return its.some((x) => x.target === "existence")
+        ? []
+        : its.flatMap((x) => conflictOf(x) ?? [x.target as FieldId]);
+    };
+    const closing = new Set(
+      waiting
+        .map((x) => x.event)
+        .filter((event) => on(units?.awaiting.get(event) ?? proposed(event))),
+    );
+    const only = (x: Item): DecidedItem => ({ event: x.event, target: x.target });
+    return {
+      decided: decided.map(only),
+      closedAwaiting: waiting.filter((x) => closing.has(x.event)).map(only),
+    };
+  }
+
+  /** The candidates and the writes awaiting of the items a switch superseded, as the log has them. */
+  supersededBy(x: SwitchSuperseded): ReturnType<RowState["openOn"]> {
+    const only = (y: Item): DecidedItem => ({ event: y.event, target: y.target });
+    return {
+      decided: this.items
+        .filter(
+          (y) => y.status === "candidate" && x.candidates.has(contributionKey(y.event, y.target)),
+        )
+        .map(only),
+      closedAwaiting: this.items
+        .filter((y) => y.status === "awaiting" && x.awaiting.has(y.event))
+        .map(only),
+    };
   }
 
   /** Where the items of a set lie, as one set. */

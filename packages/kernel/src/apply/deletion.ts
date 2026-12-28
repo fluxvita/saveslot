@@ -93,6 +93,11 @@ export interface DeletionRow {
     readonly blocks: Obj;
     readonly removed?: readonly string[];
   }[];
+  /**
+   * Content of `target` that the event `given` wrote, in the current version's shape; that of a
+   * field dropped since, as it was. Absent: as written.
+   */
+  readonly inShape?: (target: FieldId, content: SettleContent, given: Seq) => SettleContent;
   /** The fields its table was given by a switch after the last of those writes (./apply.ts). */
   readonly addedSince?: ReadonlySet<string>;
   /** Its items in the source table, by `"<event>/<target>/<k>"`. */
@@ -207,6 +212,10 @@ function itemsAfter(
   const items: SettleItem[] = [];
   const rowsOf = new Map<string, (reverted: string) => SqlValue[][]>();
   const renewed = new Set<string>();
+  const contentFrom = (target: FieldId, block: Obj, given: Seq): SettleContent => {
+    const c = fieldContent(block);
+    return row.inShape === undefined ? c : row.inShape(target, c, given);
+  };
   for (const s of row.stored.values()) if (s.schemaConst) throw notYet(seq, "on a schema constant");
   for (const ev of row.events) {
     // Every item block of the event: `fields/<f>/<k>`, `existence/<k>`.
@@ -280,10 +289,12 @@ function itemsAfter(
           content = fieldContent(r.block);
           // Its cells open anew only when the content is not the one they hold (a restatement may
           // give the same content again: a write-back restated as it was).
-          const held = (row.contentHeld ?? row.contentGiven).get(k)?.block ?? own;
+          const at = (row.contentHeld ?? row.contentGiven).get(k);
+          const held = at?.block ?? own;
           if (
             held === undefined ||
-            canonicalize(content as never) !== canonicalize(fieldContent(held) as never)
+            canonicalize(content as never) !==
+              canonicalize(contentFrom(target, held, at?.seq ?? ev.seq) as never)
           )
             renewed.add(k);
           sources = "value" in r.block ? (r.block["sources"] as Obj[]) : NO_SOURCES;
@@ -294,7 +305,7 @@ function itemsAfter(
             if (noContent()) continue;
             throw inconsistent(seq, "unreachable");
           }
-          content = fieldContent(last);
+          content = contentFrom(target, last, row.contentGiven.get(k)?.seq ?? ev.seq);
           if (last !== own) sources = "value" in last ? (last["sources"] as Obj[]) : NO_SOURCES;
         }
         // `given_seq`/`given_path` name where the item's content is: this restatement when it gives
@@ -334,7 +345,7 @@ function itemsAfter(
             ? (existenceLast as Obj)["restored"] === true
               ? { kind: "restore" }
               : { kind: "revoke" }
-            : fieldContent(last);
+            : contentFrom(target, last, row.contentGiven.get(k)?.seq ?? ev.seq);
         if (target !== "existence" && last !== own)
           sources = "value" in last ? (last["sources"] as Obj[]) : NO_SOURCES;
         const before = row.contentGiven.get(k);

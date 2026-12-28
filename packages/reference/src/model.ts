@@ -63,6 +63,26 @@ export type SourceKey = string;
 
 export type TableKind = "state" | "event" | "timeless";
 
+export type Rounding = "half_up" | "half_even";
+
+/** A number's shape: its unit's factor to the dimension's base unit (a quantity), its precision. */
+export interface NumberShape {
+  /** The unit code (a quantity); absent for a decimal or an integer. */
+  readonly unit?: string;
+  /** The unit's factor to its dimension's base unit, as exact decimal text. */
+  readonly factor?: string;
+  readonly scale: number;
+  readonly rounding: Rounding;
+}
+
+/** How one field's values cross the switch. */
+export type Conversion =
+  | { readonly kind: "identity" }
+  /** A unit of the same dimension or a precision changed: converted, then rounded (10 «Precision and rounding»). */
+  | { readonly kind: "number"; readonly from: NumberShape; readonly to: NumberShape }
+  /** The field is gone: its items and segments too. */
+  | { readonly kind: "drop" };
+
 export interface TableSchema {
   readonly kind: TableKind;
   /** Required fields (03-deletion «Replay rules», «Existence of a row or entity»). */
@@ -182,7 +202,31 @@ export interface ConfirmOp extends OpBase {
   readonly target: Seq;
 }
 
-export type Op = WriteOp | RevokeOp | UndoOp | ResolveOp | ConfirmOp;
+/**
+ * A schema switch that rebuilt the table (`schema.switched`, 09 §5.5), without a constant `backfill`
+ * (not modelled in a log). What was written before it is judged on the old version, its values are
+ * converted here, and what follows is judged on the converted ones (03-deletion «Replay rules»).
+ */
+export interface SwitchOp extends OpBase {
+  readonly kind: "switch";
+  /** The table as the new version defines it. */
+  readonly schema: TableSchema;
+  /** By field; absent: the identity. */
+  readonly conversions?: Readonly<Partial<Record<FieldId, Conversion>>>;
+  /**
+   * The fields changed incompatibly or removed: an open item whose unit has one is superseded
+   * (09 §6.6 `schema_switched`).
+   */
+  readonly closes?: readonly FieldId[];
+  /**
+   * What the log has it supersede, by (event, target): of what is open on `closes` here, an item
+   * may have been closed before the switch, by a later write whose writer had read it, which the
+   * model does not know. Absent: all of it.
+   */
+  readonly superseded?: readonly { readonly event: Seq; readonly target: FieldId | "existence" }[];
+}
+
+export type Op = WriteOp | RevokeOp | UndoOp | ResolveOp | ConfirmOp | SwitchOp;
 
 /**
  * A privacy deletion confirmed (`deletion.confirmed`, 09 §5.9): from here on, until cancelled,

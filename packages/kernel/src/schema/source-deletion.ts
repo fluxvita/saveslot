@@ -3,21 +3,22 @@
 // said before a draft is confirmed, and on the confirmation's receipt as what has happened.
 
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
-import { tablesRebuilt } from "../apply/cut-off.ts";
+import { tablesFilled } from "../apply/cut-off.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { versionOf, writtenTables } from "./migration-failure.ts";
 
 /**
  * Those tables' names: the ones written up to `upTo` (now when not given) that the switch from
- * `before` to `after` rebuilds otherwise than by adding optional fields. The member as a result carries it: none when there are none.
+ * `before` to `after` gives a constant `backfill` for. The member as a result carries it: none when there are none.
  */
 export async function sourceDeletionLost(
   tx: ReadTx,
   before: CompiledSchema,
   after: CompiledSchema,
+  changes: Parameters<typeof tablesFilled>[2],
   upTo?: number,
 ): Promise<{ readonly source_deletion_lost?: string[] }> {
-  const cut = tablesRebuilt(before, after);
+  const cut = tablesFilled(before, after, changes);
   const written = await writtenTables(tx, cut, upTo);
   const names = cut
     .filter((id) => written.has(id))
@@ -39,10 +40,12 @@ export async function lostAtSwitch(
   const x = r.rows[0];
   if (x === undefined) return {};
   const from = (JSON.parse(x.body) as { from_version: number }).from_version;
+  const version = await versionOf(tx, slot, to);
   return sourceDeletionLost(
     tx,
     (await versionOf(tx, slot, from)).compiled,
-    (await versionOf(tx, slot, to)).compiled,
+    version.compiled,
+    version.changes,
     Number(x.seq),
   );
 }
