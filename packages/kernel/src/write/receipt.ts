@@ -34,6 +34,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadId } from "../audit/index.ts";
+import { cellOf } from "../delta/sources.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { EVERYTHING, type RowState, stateFromRecord } from "../judge/index.ts";
 import { type ActorAsOf, actorsAsOf, type PreparedEvent } from "../log/index.ts";
@@ -661,7 +662,7 @@ function givenBy(
   const cell =
     piece === undefined || piece.revoked || piece.noValue || target === "existence"
       ? undefined
-      : piece.cells.find((c) => c.field_id === target);
+      : cellOf(piece.cells, target);
   // Of a value a deletion took since (`rowCellsAt`, `withheld`): not given (`taken`).
   const taken = piece?.cells.some((c) => c.withheld === true) === true;
   if (cell === undefined || cell.src_event === null || cell.src_field === null) {
@@ -810,7 +811,7 @@ async function resolvedOf(
         const cell =
           piece === undefined || piece.revoked || piece.noValue
             ? undefined
-            : piece.cells.find((c) => c.field_id === target);
+            : cellOf(piece.cells, target);
         const f = o.table.fields.find((x) => x.id === target);
         const value =
           cell === undefined || f === undefined

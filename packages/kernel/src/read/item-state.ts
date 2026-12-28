@@ -13,6 +13,7 @@ import type {
   CompiledBaseTable,
   FieldValue,
 } from "@fluxvita/saveslot-contract-core";
+import { cellOf } from "../delta/sources.ts";
 import {
   opOfCell,
   type RowCell,
@@ -73,7 +74,7 @@ function valuesFrom(
   if (mine.length === 0) return null;
   const values: Record<string, FieldValue> = Object.create(null);
   for (const f of fields) {
-    const c = mine.find((x) => x.field_id === f.id);
+    const c = cellOf(mine, f.id);
     if (c?.withheld === true) continue;
     values[f.name] = c === undefined ? null : cellValue(f, c);
   }

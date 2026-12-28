@@ -32,6 +32,7 @@ import {
   type ReadId,
   type ReadRow,
 } from "../audit/index.ts";
+import { cellOf } from "../delta/sources.ts";
 import { readPendingTargets } from "../pending/index.ts";
 import { chooseHolder } from "../pending/key-holder.ts";
 import {
@@ -1197,7 +1198,7 @@ export async function asOfInTx(
       const values: Record<string, FieldValue> = Object.create(null);
       let withheld = false;
       for (const f of src.fields) {
-        const c = cells.find((x) => x.field_id === f.id);
+        const c = cellOf(cells, f.id);
         // A value a removed contribution gave then: not given (03-deletion «Version table»).
         if (c?.withheld === true) withheld = true;
         else values[f.id] = c === undefined ? null : cellValue(f, c);

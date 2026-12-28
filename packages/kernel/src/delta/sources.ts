@@ -26,6 +26,23 @@ export type StateCell = {
   src_k?: unknown;
 } & Record<string, unknown>;
 
+/**
+ * The cell of `field` among those in effect at one place. A schema switch that fills a constant
+ * where nothing gave the field a value leaves its empty cell open beside the constant's, closing it
+ * being no version of the row (09-event-format «6.2 Intent: `intent`»): an empty cell, which no contribution gave and which is not
+ * marked `no_value`, says nothing where there is another. The database returns them in any order.
+ */
+export function cellOf<
+  C extends {
+    readonly field_id: string;
+    readonly no_value: boolean | null;
+    readonly src_event?: unknown;
+  },
+>(cells: readonly C[], field: string): C | undefined {
+  const mine = cells.filter((c) => c.field_id === field);
+  return mine.find((c) => c.no_value === true || (c.src_event ?? null) !== null) ?? mine[0];
+}
+
 /** Decodes a field's value from its raw columns (`selectOf`'s order): `../request` `decodeColumns`. */
 export type Decode = (f: CompiledBaseField, columns: readonly unknown[]) => FieldValue;
 
