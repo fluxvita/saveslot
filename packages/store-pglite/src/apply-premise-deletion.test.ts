@@ -421,11 +421,17 @@ describe("no such deletion is written by this version", () => {
             await planDeletionOf(tx, { slot: SLOT, sources: [x.evidence as never] }),
           ),
         ),
-      ).rejects.toMatchObject(refused);
+      ).rejects.toMatchObject({
+        ...refused,
+        detail: { ...refused.detail, row: expect.any(String), ops: [x.ref.op] },
+      });
       await confirmation(x);
       await expect(
         s.store.read(async (tx) => planCancellation(tx, (await deletionRow(tx, D1)) as never)),
-      ).rejects.toMatchObject(refused);
+      ).rejects.toMatchObject({
+        ...refused,
+        detail: { ...refused.detail, row: expect.any(String) },
+      });
     },
     T,
   );

@@ -511,9 +511,7 @@ async function declaring(tx: ReadTx, id: string): Promise<number[]> {
 
 /** The writes whose premise's business time `positions` lists. */
 const premiseOps = (positions: readonly BlockAddress[]): number[] => [
-  ...new Set(
-    positions.filter((p) => /^ops\/\d+\/premise_valid\/\d+$/.test(p.path)).map((p) => p.seq),
-  ),
+  ...new Set(positions.filter((p) => PREMISE_TIME.test(p.path)).map((p) => p.seq)),
 ];
 
 /**
@@ -565,7 +563,7 @@ async function premisesStop(
 }
 
 /** The row or entity op `i` of the write at `seq` writes. */
-async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string | undefined> {
+export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string | undefined> {
   const r = await tx.query<{ body: string }>(
     `SELECT body FROM ${rawContentOf("$1", "x.path = $2")} c`,
     [[seq], `ops/${i}/target`] as never,
@@ -1105,16 +1103,21 @@ export async function refuseRowShapes(
 }
 
 /**
- * Refuses a deletion listing a premise declaration's business time (09 §5.7): apply reads it, and
- * this version does not work out the marks it changes (`premise.changed`), so none is written. For
- * the preview, the confirmation and the cancellation.
+ * Refuses a deletion listing a premise declaration's business time (09 §5.7), or its cancellation:
+ * apply reads it, and this version does not work out the marks it changes (`premise.changed`), so
+ * none is written. `detail`: what the refusal names, of the first position listed.
  */
-export function refusePremiseTime(
+export async function refusePremiseTime(
   positions: readonly { readonly seq: number; readonly path: string }[],
-): void {
+  detail: (p: { readonly seq: Seq; readonly path: string }) => Promise<Record<string, unknown>>,
+): Promise<void> {
   const p = positions.find((x) => PREMISE_TIME.test(x.path));
   if (p !== undefined)
-    throw refuse("premise", "of a premise declaration's business time", { op: p.seq });
+    throw refuse(
+      "premise",
+      "clearing the business time of a premise declaration",
+      await detail({ seq: p.seq as Seq, path: p.path }),
+    );
 }
 
 const lastOf = (events: readonly StoredEvent[]): Seq =>
@@ -1549,17 +1552,14 @@ export async function planDeletionOf(
     if (!positions.some((q) => q.seq === p.seq && q.path === p.path)) positions.push(p);
   if (removalEnds.length > 0)
     positions.sort((a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  // A premise's business time cleared: its declaration would have to be judged again on the whole
-  // time line (09 §5.7), which this version does not do. `apply` refuses it as well; said here,
-  // the preview says so too, and what stops it.
-  const premise = positions.find((p) => /^ops\/\d+\/premise_valid\/\d+$/.test(p.path));
-  if (premise !== undefined) {
-    const row = await rowOfOp(tx, premise.seq, premise.path.split("/")[1] as string);
-    throw refuse("premise", "clearing the business time of a premise declaration", {
+  // For the preview and for the confirmation, which both plan here; with what stops it.
+  await refusePremiseTime(positions, async (p) => {
+    const row = await rowOfOp(tx, p.seq, p.path.split("/")[1] as string);
+    return {
       ...(row !== undefined ? { row } : {}),
       ...(await premisesStop(tx, undefined, { slot, seqs, bases })),
-    });
-  }
+    };
+  });
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {
