@@ -168,7 +168,7 @@ For both: stop every process, start one, wait for it to be up, then start the ot
 
 `(SAVESLOT_TENANT_CONNECTIONS + SAVESLOT_TENANT_READ_CONNECTIONS) × processes + 10 × processes + imports at the same time × 3 ≤ connections available`
 
-The connections available are PostgreSQL's `max_connections` less `superuser_reserved_connections`, `reserved_connections` and what you use for operations yourself. The default `max_connections` is 100, enough for one process with the defaults (50 + 10 + 9 + 3 = 72); with many users, raise `max_connections` before raising the limit. Coming from 0.6, each process uses up to 10 more connections for reads: if you set `max_connections` to just what the old formula gave, raise it, or set `SAVESLOT_TENANT_READ_CONNECTIONS` to 0.
+The connections available are PostgreSQL's `max_connections` less `superuser_reserved_connections`, `reserved_connections` and what you use for operations yourself. The default `max_connections` is 100, enough for one process with the defaults (50 + 10 + 10 + 3 = 73); with many users, raise `max_connections` before raising the limit. Coming from 0.6, each process uses up to 10 more connections for reads: if you set `max_connections` to just what the old formula gave, raise it, or set `SAVESLOT_TENANT_READ_CONNECTIONS` to 0.
 
 ## 3. Initialization and accounts
 

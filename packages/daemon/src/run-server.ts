@@ -917,17 +917,19 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     stores = new SeverableBackend(cellStorage);
     const backend = stores.backend;
     const cursors = await CursorKeys.fromFile(config.handleKeyFile);
+    // A control database connection a request waits for: the imports' holders and the first step
+    // of confirming an invitation. Refused as too many, the PostgreSQL backend makes room by closing
+    // its idle read-only connections and tries again (02-architecture §7 «Connection»).
+    const roomy = cellStorage as { withRoom?: <T>(open: () => Promise<T>) => Promise<T> };
+    const openControlWithRoom = () =>
+      typeof roomy.withRoom === "function"
+        ? roomy.withRoom(() => openControl(config.control))
+        : openControl(config.control);
     // The imports' holders across processes (02-architecture §8 «Format versions, export, import and restore»): a
     // connection of the control database of each import's own, its lock released with it.
-    // Requests wait for these connections: refused as too many, the PostgreSQL backend makes room
-    // by closing its idle read-only connections and tries again (02-architecture §7 «Connection»).
-    const roomy = cellStorage as { withRoom?: <T>(open: () => Promise<T>) => Promise<T> };
     const holders = controlImportHolders({
       db,
-      open: () =>
-        typeof roomy.withRoom === "function"
-          ? roomy.withRoom(() => openControl(config.control))
-          : openControl(config.control),
+      open: openControlWithRoom,
       // Once a process: its holder connections fall back to the server's own keepalive.
       onKeepaliveRefused: (sqlState) =>
         warn("keepalive_refused", {
@@ -1653,7 +1655,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     const lending = pool;
     const invitationAccess = new InvitationAccess({
       db,
-      connect: () => openControl(config.control),
+      connect: openControlWithRoom,
       control,
       pool: lending,
       kinds,

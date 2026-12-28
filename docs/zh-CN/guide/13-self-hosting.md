@@ -167,7 +167,7 @@ SELECT pg_reload_conf();
 
 `(SAVESLOT_TENANT_CONNECTIONS + SAVESLOT_TENANT_READ_CONNECTIONS) × 进程数 + 10 × 进程数 + 同时进行的导入数 × 3 ≤ 可用的连接数`
 
-可用的连接数是 PostgreSQL 的 `max_connections` 减去 `superuser_reserved_connections`、`reserved_connections` 和你自己运维要用的。默认的 `max_connections` 是 100，按缺省值跑一个进程（50 + 10 + 9 + 3 = 72 条）够用；用户多、要调高上限时，先调高 `max_connections`。从 0.6 升上来时，每个进程会多用至多 10 条只读连接：按旧公式把 `max_connections` 算得正好的，调高它，或者把 `SAVESLOT_TENANT_READ_CONNECTIONS` 设为 0。
+可用的连接数是 PostgreSQL 的 `max_connections` 减去 `superuser_reserved_connections`、`reserved_connections` 和你自己运维要用的。默认的 `max_connections` 是 100，按缺省值跑一个进程（50 + 10 + 10 + 3 = 73 条）够用；用户多、要调高上限时，先调高 `max_connections`。从 0.6 升上来时，每个进程会多用至多 10 条只读连接：按旧公式把 `max_connections` 算得正好的，调高它，或者把 `SAVESLOT_TENANT_READ_CONNECTIONS` 设为 0。
 
 ## 3. 初始化与账户
 
