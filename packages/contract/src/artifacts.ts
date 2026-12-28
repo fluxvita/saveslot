@@ -19,6 +19,7 @@ import type {
   WriteCommonParams,
 } from "./common.ts";
 import type { ErrorCode } from "./errors.ts";
+import type { InvitationBase, InvitationId } from "./invitations.ts";
 import type { SqlResult } from "./read.ts";
 import type { ArtifactColumn, ValidationDetail, ValidationDetailCode } from "./validation.ts";
 
@@ -330,6 +331,108 @@ export interface ShareChanges {
   /** `changed`: what of it, such as `"fields"` or `"rule"`; no `name` when the table is gone. */
   tables: Array<{ table: TableId; name?: string; changed: string[] }>;
   timezone?: true;
+}
+
+/**
+ * An Artifact shared with a named account, for its owner (12-artifacts/06-sharing
+ * «5. Listing and withdrawing»). Server mode only, as all of this section.
+ */
+export interface ArtifactShare {
+  share: ShareId;
+  state: "active" | "paused" | "source_removed" | "restored" | "account_unknown";
+  /** The other account's name when it accepted; none when `account_unknown`. */
+  account?: UntrustedText;
+  /** The latest confirmation; none when `restored`. */
+  confirmed_at?: Instant;
+  /** Given when paused. */
+  changes?: ShareChanges;
+  /** Given when paused and it can be resumed now; sent back as it is to resume. */
+  acceptance?: string;
+  /** Why a paused one cannot be resumed now. */
+  blocked?: "share_unavailable" | "share_linked_table";
+}
+
+/** An invitation that has not become a share. */
+export interface ArtifactInvitation extends InvitationBase {
+  artifact: ArtifactId;
+}
+
+/** artifact.share_invite */
+export interface ArtifactShareInviteParams {
+  id: ArtifactId;
+}
+export interface ArtifactShareInviteResult extends ArtifactInvitation {
+  /** Returned this once only. */
+  link: string;
+}
+
+/** artifact.shares: the oldest first */
+export interface ArtifactSharesParams {
+  id: ArtifactId;
+}
+export interface ArtifactSharesResult {
+  invitations: ArtifactInvitation[];
+  shares: ArtifactShare[];
+  /**
+   * What the other account would see were it shared, confirmed or resumed now, of the same share
+   * hash as each `acceptance` of this answer. Exactly one of this and `blocked` is given.
+   */
+  gives?: ShareGives;
+  /** Why it cannot be shared now; the answer then has no `acceptance`. */
+  blocked?: "share_unavailable" | "share_linked_table";
+}
+export interface ShareGives {
+  /** The bound columns the share hash covers, by query; a query with none is not in it. */
+  columns: Record<QueryName, string[]>;
+  /** The parameters it could switch. */
+  params: ParamName[];
+}
+
+/** artifact.share_confirm; with `share`, resumes a paused one */
+export type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & (
+  | { invitation: InvitationId }
+  | { share: ShareId }
+);
+export type ArtifactShareConfirmResult = ArtifactShare;
+
+/** artifact.unshare */
+export type ArtifactUnshareParams = { id: ArtifactId } & (
+  | { share: ShareId }
+  | { invitation: InvitationId }
+);
+export type ArtifactUnshareResult = { withdrawn: true } & (
+  | { share: ShareId }
+  | { invitation: InvitationId }
+);
+
+/** shared.list */
+export interface SharedListParams {
+  /** 20 by default and at most. */
+  limit?: number;
+  cursor?: string;
+}
+export interface SharedListResult {
+  shared: SharedEntry[];
+  cursor?: string;
+}
+export interface SharedEntry {
+  share: ShareId;
+  /** Only when neither `available` nor `unavailable` is given. */
+  title?: UntrustedText;
+  /** The name the sharer gave themselves; absent when none. */
+  from?: UntrustedText;
+  confirmed_at?: Instant;
+  /** Paused, or its data source is gone; which one is not said. */
+  available?: false;
+  /** The owner's tenant cannot be opened for the moment. */
+  unavailable?: true;
+}
+
+/** shared.evaluate */
+export interface SharedEvaluateParams {
+  share: ShareId;
+  params?: Record<ParamName, ParamValue>;
+  if_none_match?: string;
 }
 
 /** The Spec as given to the other account: no queries, no hidden block. */

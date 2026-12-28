@@ -4325,6 +4325,19 @@ describe("the Artifact results: what the first review found", () => {
     expect(t.split("https://saveslot.example/a/").length - 1).toBe(1);
   });
 
+  it("a deletion's boards: the number of accounts one is shared with, after its title", () => {
+    const result = {
+      ...DEL.preview,
+      affected_artifacts: [
+        { id: AR, title: "Spending by day", shared_with: 2 },
+        { id: `ar_${"B".repeat(16)}`, title: "Mine only" },
+      ],
+    };
+    const text = renderStrict("deletion_preview", result, new Date("2026-12-01T10:00:00Z"));
+    expect(text).toMatch(/Spending by day[^,]*\), shared with 2 other accounts, ar_B/);
+    expect(text.match(/shared with/g)).toHaveLength(1);
+  });
+
   it("a schema change's boards: artifact_get named only to a credential that has it", () => {
     const drafts = JSON.parse(
       readFileSync(new URL("./schema-drafts.samples.json", import.meta.url), "utf8"),

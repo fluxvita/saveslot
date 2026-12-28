@@ -705,7 +705,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot artifact delete --id <ar_…> --base-rev <修订标记>` | `artifact.delete` | `--yes` | 先显示要删的内容（Artifact 与修订数）再确认；写明 slot 数据不动。确认方式同 slot remove（y/N）；删除连同所有修订一起删、撤不回，槽里的数据不受影响 |
 | `saveslot artifact restore --id <ar_…> --base-rev <修订标记> --to <修订号>` | `artifact.restore` | — | 新修订号、修订标记与链接（本机模式写 `saveslot open /artifacts/{id}`） |
 | `saveslot artifact share <ar_…>` | `artifact.share_invite` | `--yes` | 先显示对方会看到哪些列、能切换哪些参数，再确认；打印一次链接与到期时刻。只有服务器模式有，下面三条相同 |
-| `saveslot artifact shares <ar_…>` | `artifact.shares` | — | 每份邀请与授权一行：ID、对方的账户名、状态；暂停的写改了什么 |
+| `saveslot artifact shares <ar_…>` | `artifact.shares` | — | 每份邀请与授权一行：ID、对方的账户名、状态；暂停的写改了什么。`--json` 另有此刻分享会给对方什么（`gives`），或不能分享的原因（`blocked`） |
 | `saveslot artifact share-confirm --id <ar_…> <in_… 或 sh_…>` | `artifact.share_confirm` | `--yes` | 先显示对方的账户与会看到什么（恢复时加改了什么），再确认；`acceptance` 取自显示的那一次。非交互式必须给 `--acceptance <值>`，取自 `shares --json` |
 | `saveslot artifact unshare --id <ar_…> <in_… 或 sh_…>` | `artifact.unshare` | — | 撤回了哪一份 |
 | `saveslot artifact health <ar_…>` | `artifact.health` | — | 总的状态；每个问题的 `path`、错误码、受影响的区块 |
@@ -829,7 +829,7 @@ $ saveslot deletion apply dc_…
 ```
 
 - 预览的各段按 [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「预览与回执要写明的内容」渲染；"原本未生效、将会生效的写入"单列，没有也写"（无）"，让人知道看过这一项。连接实例做过的、删除之后会去掉别的主体写下的值的撤回、撤销与处理（`now_removes_others`）有时单列，写明它们照记录生效、不再经用户确认。本身没被删、会被某次冲突处理选定的值盖住的内容（`now_overridden`，一个值，或某次撤销留下的无值）有时单列，每段一行，写出删前与删后的值；确认提示里再写一次段数。
-- 预览有 `affected_artifacts` 时，确认屏另列引用这个 slot 的 Artifact（ID 与标题），写明它们的 Spec 不会被删除、旧修订保留原文，要去掉全部修订只能 `saveslot artifact delete`；删除回执同样列出。
+- 预览有 `affected_artifacts` 时，确认屏另列引用这个 slot 的 Artifact（ID 与标题，正在分享的另写分享给几个账户），写明它们的 Spec 不会被删除、旧修订保留原文，要去掉全部修订只能 `saveslot artifact delete`；删除回执同样列出。
 - **确认要输入 `delete`，不接受单键 `y`**：删除是唯一在宽限期后不可逆的操作。
 - 确认时用的就是刚展示的那份预览的 `dc_`。`preview_outdated` 时契约给出新预览：交互式重新展示、重新提问；非交互式退出码 3，输出新的 `dc_`。`handle_expired`（超过 10 分钟）同理，提示重新预览。
 - **`saveslot deletion apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`，整个 slot 的 `dc_` 则要求输入 slot 的名字（照下面「删除整个 slot」展示）——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。`--now` 发 `immediate`（整个 slot 的删除不留宽限期）；隐私删除的 `dc_` 带 `--now` 时在提问之前就拒，是用法错误（退出码 2），种类由预览得知。带 `--yes` 时不展示、不提问（`--now` 照发，隐私删除由契约拒绝），这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。

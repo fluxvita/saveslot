@@ -551,6 +551,16 @@ describe("a deletion's preview and receipt: the Artifacts that reference its slo
     expect(receipt).toContain(A);
   });
 
+  it.each([
+    [1, "shared with 1 other account"],
+    [3, "shared with 3 other accounts"],
+  ])("one shared with %i: the number after its title", (n, says) => {
+    const shared = { affected_artifacts: [{ ...affected.affected_artifacts[0], shared_with: n }] };
+    expect(
+      render(deletionPreview(shared as never, { handle: false }), terminal).split("\n"),
+    ).toContain(`  ${A} 「Spending board」 · ${says}`);
+  });
+
   it("none: no such line", () => {
     expect(render(deletionPreview({} as never, { handle: false }), terminal)).not.toContain(
       TEXTS.deletionArtifacts,

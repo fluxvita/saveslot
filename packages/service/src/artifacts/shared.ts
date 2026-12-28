@@ -3,14 +3,16 @@
 // account asking only, and given by the owner's tenant. The tenant is borrowed here.
 
 import { sqlStateOf } from "@fluxvita/saveslot-kernel";
+import { TenantAdmission } from "../admission.ts";
 import { ContractError } from "../contract-error.ts";
 import type { TenantId, UserId } from "../control-plane.ts";
 import type { CursorKeys } from "../cursor.ts";
 import { accountActive } from "../invitations.ts";
+import { TenantRateLimiter } from "../rate-limit.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import { errorKind } from "../tenant-deletion.ts";
 import { tenantNames } from "../tenant-names.ts";
-import { type TenantPool, TenantPoolError } from "../tenant-pool.ts";
+import { type OpenTenant, type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { invalid } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
 import {
@@ -32,11 +34,23 @@ export interface SharedDeps {
   readonly role: string;
   /** The service log: why the control database could not be read, which the answer does not say. */
   readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /** Milliseconds, never going back: the limits of each share are counted by it. */
+  readonly monotonic: () => number;
 }
 
 /** One answer, whether it is the control database or the owner's tenant that cannot be read now. */
 const unread = () =>
   new ContractError("unavailable", "it cannot be read now; try again", {
+    reason: "busy",
+    retry_after: BUSY_RETRY_AFTER,
+  });
+
+/** Evaluations of one share a minute, one at a time (06-sharing «4. What the other account sees»). */
+export const SHARE_EVALUATIONS_PER_MINUTE = 30;
+
+/** Every limit gives this one answer: which it was would tell that the owner is busy. */
+const limited = () =>
+  new ContractError("rate_limited", "too many requests; try again", {
     reason: "busy",
     retry_after: BUSY_RETRY_AFTER,
   });
@@ -65,8 +79,17 @@ const FROM = "artifact_share_index x JOIN tenants t ON t.id = x.tenant AND t.sta
 
 export class SharedWithMe {
   readonly #d: SharedDeps;
+  /** By share, not by tenant. */
+  readonly #oneAtATime: TenantAdmission;
+  readonly #perMinute: TenantRateLimiter;
   constructor(deps: SharedDeps) {
     this.#d = deps;
+    this.#oneAtATime = new TenantAdmission(1, { now: deps.monotonic });
+    this.#perMinute = new TenantRateLimiter(
+      SHARE_EVALUATIONS_PER_MINUTE,
+      SHARE_EVALUATIONS_PER_MINUTE,
+      deps.monotonic,
+    );
   }
 
   /** Reads the control database; one that cannot be read is told as an owner's tenant is. */
@@ -84,17 +107,27 @@ export class SharedWithMe {
     }
   }
 
-  /** `shared.list`, the latest first. A share no longer in force is left out, so a page may be short. */
+  /** As the owner, in their tenant; its anchor is in the control database, so read as that is. */
+  #as(t: OpenTenant) {
+    const { tenant, ctx } = ownerCall(this.#d.role, t);
+    const read: OpenTenant["anchor"]["read"] = (of) => this.#control(() => t.anchor.read(of));
+    return { ctx, tenant: { ...tenant, anchor: { read } } };
+  }
+
+  /**
+   * `shared.list`, the latest first; `position`: what the cursor given held (`kernelCall`). A share
+   * no longer in force is left out, so a page may be short.
+   */
   async list(
     user: UserId,
-    o: { readonly limit?: unknown; readonly cursor?: unknown; readonly now: string },
+    o: { readonly limit?: unknown; readonly position?: unknown; readonly now: string },
   ): Promise<{ readonly shared: ListedShared[]; readonly cursor?: string }> {
     const limit = o.limit ?? SHARED_PAGE;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > SHARED_PAGE)
       throw invalid("limit");
     let after: string[] = [];
-    if (o.cursor !== undefined) {
-      after = this.#d.cursors.verify(o.cursor, user, o.now).split(" ");
+    if (o.position !== undefined) {
+      after = String(o.position).split(" ");
       if (after.length !== 3 || after[0] !== "shared") throw invalid("cursor");
     }
     const rows = await this.#control(() =>
@@ -137,7 +170,7 @@ export class SharedWithMe {
     const known = { share: row.share, ...(userName !== undefined ? { from: userName } : {}) };
     try {
       const { title, confirmedAt } = await this.#d.pool.use(row.tenant, (t) =>
-        sharedTitle({ ...ownerCall(this.#d.role, t), share: row.share, viewer: row.viewer }),
+        sharedTitle({ ...this.#as(t), share: row.share, viewer: row.viewer }),
       );
       return title === undefined
         ? { ...known, confirmed_at: confirmedAt, available: false }
@@ -167,24 +200,30 @@ export class SharedWithMe {
       }),
     );
     if (row === undefined) throw noShare();
+    // Counted only for a share that is theirs: no one else can use up its places.
+    const leave = this.#oneAtATime.enter(row.share);
+    if (leave === undefined) throw limited();
     try {
+      try {
+        this.#perMinute.take(row.share);
+      } catch {
+        throw limited();
+      }
       return await this.#d.pool.use(row.tenant, (t) =>
         sharedEvaluate({
           ...o,
-          ...ownerCall(this.#d.role, t),
+          ...this.#as(t),
           cursors: this.#d.cursors,
           viewer: row.viewer,
         }),
       );
     } catch (e) {
-      // Which of the owner's limits it was, or what holds the tenant, is not told.
-      if (e instanceof TenantPoolError && e.code === "requests_max")
-        throw new ContractError("rate_limited", "too many requests; try again", {
-          reason: "busy",
-          retry_after: BUSY_RETRY_AFTER,
-        });
+      // What holds the tenant is not told.
+      if (e instanceof TenantPoolError && e.code === "requests_max") throw limited();
       if (tenantUnread(e)) throw unread();
       throw e;
+    } finally {
+      leave();
     }
   }
 }

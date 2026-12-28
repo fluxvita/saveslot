@@ -14,10 +14,11 @@ import {
   ReadError,
   type SqlNames,
 } from "@fluxvita/saveslot-kernel";
-import { APP_SCHEMA, AppStorageUnavailable, withAppStorage } from "../app-storage.ts";
+import { APP_SCHEMA, AppStorageUnavailable, type AppTx, withAppStorage } from "../app-storage.ts";
 import type { ServedTenant } from "../callers.ts";
 import { liveSlot } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
+import { accountsSharedWith } from "./share-storage.ts";
 import { artifactsOfSlot, markSourceRemoved, titleOf } from "./storage.ts";
 
 type SlotId = `sl_${string}`;
@@ -26,6 +27,8 @@ type SlotId = `sl_${string}`;
 export interface AffectedArtifact {
   readonly id: string;
   readonly title: string;
+  /** How many accounts it is shared with now (06-sharing); left out when none. */
+  readonly shared_with?: number;
 }
 
 type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
@@ -69,6 +72,25 @@ async function listed(
   }
 }
 
+/** Each with how many accounts it is shared with, for a deletion: they see what it retells too (§4). */
+async function sharedToo(
+  a: AppTx,
+  restores: number,
+  of: readonly { readonly id: string; readonly title: string }[],
+): Promise<AffectedArtifact[]> {
+  const counts = await accountsSharedWith(
+    a,
+    of.map((x) => x.id),
+    restores,
+  );
+  return of.map((x) => {
+    const n = counts.get(x.id);
+    return n === undefined ? x : { ...x, shared_with: n };
+  });
+}
+
+const restoresOf = async (t: ServedTenant) => (await t.anchor.read(t.tenant)).restoreCount;
+
 /**
  * The Artifacts that reference the slot of a privacy deletion (12-artifacts/04-lifecycle §4), for
  * its preview and its receipt: their Specs are not in the cascade, and old revisions keep the
@@ -81,9 +103,14 @@ export function deletionArtifacts(
   operation: "deletion_preview" | "delete",
   warn: Warn,
 ): Promise<readonly AffectedArtifact[]> {
-  return listed(t, operation, warn, (s) =>
-    t.store.read((tx) => withAppStorage(tx, s.role, (a) => artifactsOfSlot(a, slot))),
-  );
+  return listed(t, operation, warn, async (s) => {
+    const restores = await restoresOf(t);
+    return t.store.read((tx) =>
+      withAppStorage(tx, s.role, async (a) =>
+        sharedToo(a, restores, await artifactsOfSlot(a, slot)),
+      ),
+    );
+  });
 }
 
 /**
@@ -113,14 +140,19 @@ export function slotDeletedArtifacts(
   slot: string,
   warn: Warn,
 ): Promise<readonly AffectedArtifact[]> {
-  return listed(t, "delete", warn, (s) =>
-    t.store.write(async (tx) => {
+  return listed(t, "delete", warn, async (s) => {
+    const restores = await restoresOf(t);
+    return t.store.write(async (tx) => {
       const live = (await liveSlot(tx, slot)) !== undefined;
-      return withAppStorage(tx, s.role, (a) =>
-        live ? artifactsOfSlot(a, slot) : markSourceRemoved(a, slot),
+      return withAppStorage(tx, s.role, async (a) =>
+        sharedToo(
+          a,
+          restores,
+          await (live ? artifactsOfSlot(a, slot) : markSourceRemoved(a, slot)),
+        ),
       );
-    }),
-  );
+    });
+  });
 }
 
 /** The changes of a schema draft that can break a query written by name (04-lifecycle §5). */

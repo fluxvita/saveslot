@@ -27,6 +27,7 @@ import {
   type ActivityWaits,
   type Asker,
   type AuthFailure,
+  askedOperation,
   CALL_HEADER,
   type CallEffect,
   type CallEnd,
@@ -38,6 +39,8 @@ import {
   callRecord,
   contractError,
   IMPORT_BUSY_RETRY_AFTER,
+  isAskedSharing,
+  isSharing,
   type KernelCall,
   kernelCall,
   label,
@@ -51,12 +54,15 @@ import {
   type RecordedParams,
   type ResolvedCaller,
   recordedExport,
+  recordedSharing,
   releaseWithResponse,
   requestIdFor,
   resolveScopeNeeded,
   runExport,
   runOperation,
   type ServedTenant,
+  type SharingOperation,
+  type SharingOperations,
   type TenantRateLimiter,
   tokenHash,
   type UserId,
@@ -212,6 +218,8 @@ export interface ApiContext {
    * Absent: each is confirmed.
    */
   readonly recentLogin?: RecentLogin;
+  /** Sharing Artifacts between accounts (12-artifacts/06-sharing): server mode only. */
+  readonly sharing?: SharingOperations | undefined;
   /** The address of the page that confirms one of them (server mode). */
   readonly pendingPage?: (p: PendingOperation) => Promise<string>;
 }
@@ -240,6 +248,66 @@ export interface Api {
   readonly notReady?: () => NotReady;
   /** One line per request: method, route name, status, milliseconds. */
   readonly log: (fields: Readonly<Record<string, string | number>>) => void;
+}
+
+/**
+ * One of the operations of sharing: run, or recorded to be confirmed elsewhere when a front end in a
+ * browser asked for it. Outside any use of a tenant, as it takes those it needs itself.
+ */
+async function shareRequest(o: {
+  readonly ctx: ApiContext;
+  readonly caller: ResolvedCaller;
+  readonly operation: SharingOperation;
+  readonly params: Obj;
+  readonly now: string;
+  readonly task?: string | undefined;
+  readonly idempotencyKey?: string | undefined;
+  readonly asker?: Asker;
+}): Promise<unknown> {
+  const { ctx, caller, operation } = o;
+  const asks = o.asker !== undefined && isAskedSharing(operation);
+  const call = kernelCall({
+    principal: caller.principal,
+    tenant: { tenant: caller.tenant },
+    operation,
+    body: o.params,
+    ...(o.task !== undefined ? { task: o.task } : {}),
+    // Of what is asked for to be confirmed it is the recording's (./confirmations.ts).
+    ...(o.idempotencyKey !== undefined && !asks ? { idempotencyKey: o.idempotencyKey } : {}),
+    now: o.now,
+    windows: ctx.windows,
+    cursors: ctx.cursors,
+  });
+  const { sharing } = ctx;
+  if (sharing === undefined)
+    throw new ContractError(
+      "not_in_this_version",
+      "local mode has one account: nothing is shared",
+      {
+        reason: "operation",
+      },
+    );
+  const user = caller.principal.actor as UserId;
+  const at = { user, tenant: caller.tenant, call, warn: ctx.warn };
+  if (o.asker !== undefined && isAskedSharing(operation) && ctx.pending !== undefined) {
+    // Always recorded, and so refused: it does not come back.
+    await askElsewhere({
+      pending: ctx.pending,
+      tenant: { tenant: caller.tenant },
+      operation,
+      call,
+      judge: async () => ({ run: false, params: await sharing.asked({ ...at, operation }) }),
+      user,
+      asker: o.asker,
+      key: label({ idempotency_key: o.idempotencyKey }, "idempotency_key"),
+      ...(ctx.pendingPage !== undefined ? { pageOf: ctx.pendingPage } : {}),
+      warn: ctx.warn,
+    });
+  }
+  // What others share is read in their tenants: its own is not held meanwhile, or one request
+  // would keep two open.
+  if (operation === "shared.list" || operation === "shared.evaluate") caller.release?.();
+  return sharing.run({ ...at, operation });
 }
 
 /** An operation whose answer was streamed as it was made (`export`): nothing more to send. */
@@ -598,6 +666,44 @@ const ROUTES: readonly Route[] = [
     operation: "artifact.delete",
     parts: ["any"],
     params: ([artifact], q) => ({ ...q, artifact }),
+  }),
+  // Sharing one with another account (12-artifacts/06-sharing «9. Endpoints»).
+  route("GET", "/v1/artifacts/{}/shares", "artifact_shares", {
+    operation: "artifact.shares",
+    parts: ["any"],
+    params: ([id], q) => ({ ...q, id }),
+  }),
+  route("POST", "/v1/artifacts/{}/shares", "artifact_share_invite", {
+    operation: "artifact.share_invite",
+    parts: ["any"],
+    noBody: true,
+    params: ([id], q) => ({ ...q, id }),
+  }),
+  route("POST", "/v1/artifacts/{}/shares/confirm", "artifact_share_confirm", {
+    operation: "artifact.share_confirm",
+    parts: ["any"],
+    body: true,
+    params: ([id], _, b) => withPath(b, "id", id as string),
+  }),
+  // By the ID's prefix: `in_` an invitation; any other is taken for a share, and found or not.
+  route("DELETE", "/v1/artifacts/{}/shares/{}", "artifact_unshare", {
+    operation: "artifact.unshare",
+    parts: ["any", "any"],
+    params: ([id, of], q) => ({
+      ...q,
+      id,
+      [(of as string).startsWith("in_") ? "invitation" : "share"]: of,
+    }),
+  }),
+  route("GET", "/v1/shared", "shared", {
+    operation: "shared.list",
+    params: (_, q) => q,
+  }),
+  route("POST", "/v1/shared/{}/evaluate", "shared_evaluate", {
+    operation: "shared.evaluate",
+    parts: ["any"],
+    body: true,
+    params: ([share], _, b) => withPath(b, "share", share as string),
   }),
   // Later versions.
   // `lookup` (04-contract): not offered in this version, which waits for a stronger matching of
@@ -1258,6 +1364,14 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                 { pending, warn: ctx.warn, user, tenant: caller.tenant, use: caller.use },
                 id,
                 async (p, tenant, done) => {
+                  if (isAskedSharing(p.kind))
+                    return shareRequest({
+                      ctx,
+                      caller,
+                      operation: p.kind,
+                      params: recordedSharing(p.kind, p.params),
+                      now: ctx.now(),
+                    });
                   const call = kernelCall({
                     principal: who,
                     tenant,
@@ -1380,7 +1494,10 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       }
       // An evaluation's previous etag, in `If-None-Match` (05-surfaces §14), or in the body.
       const etag = req.headers["if-none-match"];
-      if (r.name === "artifact_evaluate" && typeof etag === "string") {
+      if (
+        (r.name === "artifact_evaluate" || r.name === "shared_evaluate") &&
+        typeof etag === "string"
+      ) {
         if (Object.hasOwn(params, "if_none_match")) {
           throw new ContractError("invalid_argument", "if_none_match is in If-None-Match", {
             reason: "malformed",
@@ -1395,6 +1512,22 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       const requestNow = ctx.now();
       let effect: CallEffect | undefined;
       const request = params;
+      if (isSharing(operation)) {
+        const result = await shareRequest({
+          ctx,
+          caller,
+          operation,
+          params,
+          task,
+          idempotencyKey,
+          now: requestNow,
+          ...(asks && asker !== undefined ? { asker } : {}),
+        });
+        send(req, res, 200, result);
+        record?.({ ok: true });
+        finish(200);
+        return;
+      }
       // `params` the request's; a long poll's later reads read on from the page before.
       const readWith = (caller: ResolvedCaller, params: Obj = request, now = requestNow) => {
         const who = caller.principal;
@@ -1437,6 +1570,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                 tenant,
                 operation,
                 call,
+                judge: () => askedOperation(tenant, operation, call),
                 user: who.actor as UserId,
                 asker,
                 key: label({ idempotency_key: idempotencyKey }, "idempotency_key"),

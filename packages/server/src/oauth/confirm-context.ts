@@ -9,6 +9,7 @@ import type {
   CursorKeys,
   Principal,
   ServedTenant,
+  SharingOperations,
   TenantId,
   UserId,
 } from "@fluxvita/saveslot-service";
@@ -29,6 +30,8 @@ export interface ConfirmPageContext extends ConsentContext {
   readonly cursors?: CursorKeys;
   /** What web and console sessions asked for (`operation`); absent, there is no such page. */
   readonly pending?: ControlPendingOperations;
+  /** Runs the operations of sharing, and says who accepted an invitation. */
+  readonly sharing?: SharingOperations;
   /** Where a page of `operation` links back to, by the front end that asked; absent: no link. */
   readonly returnTo?: { readonly [from in Asker["from"]]?: string };
   readonly windows?: { readonly requestKey: number; readonly idempotencyKey: number };

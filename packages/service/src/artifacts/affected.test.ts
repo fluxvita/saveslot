@@ -23,6 +23,7 @@ import {
   openLocalTenant,
 } from "../local-tenant.ts";
 import { runOperation } from "../operations.ts";
+import { slotDeletedArtifacts } from "./affected.ts";
 import { CheckIntervals } from "./interval.ts";
 import type { ArtifactCall } from "./reads.ts";
 import { artifactCreate } from "./writes.ts";
@@ -113,13 +114,13 @@ const ctx = (task?: string) => ({
 const op = (
   operation: string,
   params: Record<string, unknown>,
-  o: { task?: string; tenant?: ServedTenant } = {},
+  o: { task?: string; tenant?: ServedTenant; scopes?: string[] } = {},
 ): Promise<Loose> =>
   runOperation({
     tenant: o.tenant ?? served(),
     cursors: keys,
     operation: operation as never,
-    call: { ctx: ctx(o.task), params, scopes: [] },
+    call: { ctx: ctx(o.task), params, scopes: (o.scopes ?? []) as never },
     warn: (event, fields) => warned.push({ event, fields }),
   });
 
@@ -525,6 +526,58 @@ describe("a privacy deletion's preview and receipt (12-artifacts/04-lifecycle §
       expect(ids(again)).toEqual([n.ids[1]]);
       const receipt = await op("delete", { confirm: again.confirm });
       expect(ids(receipt)).toEqual([n.ids[1]]);
+    },
+    T,
+  );
+
+  it(
+    "one shared has the number of accounts it is shared with now, in the previews and the receipts",
+    async () => {
+      const n = await notebook("photobook");
+      const [one, two] = n.ids as [string, string];
+      const restores = (await t.anchor.read(t.tenant)).restoreCount;
+      const share = (k: number, artifact: string, more: Loose = {}) =>
+        t.store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+            a.query(
+              `INSERT INTO ${APP_SCHEMA}.artifact_shares
+                 (id, artifact_id, kind, viewer, confirmed_by, confirmed_at, hash, content,
+                  restore_count, withdrawn_at)
+               VALUES ($1, $2, 'account', $3, $4, $5, 'h', '{}', $6, $7)`,
+              [
+                `sh_${String(k).padStart(16, "0")}`,
+                artifact,
+                `vw_${String(k).padStart(16, "0")}`,
+                t.user,
+                NOW,
+                more.restores ?? restores,
+                more.withdrawn ?? null,
+              ],
+            ),
+          ),
+        );
+      await share(1, one);
+      await share(2, one);
+      // Neither withdrawn nor made before a restore: those give nothing.
+      await share(3, one, { withdrawn: NOW });
+      await share(4, two, { restores: restores + 1 });
+      const shared = (r: Loose) => r.affected_artifacts.map((x: Loose) => [x.id, x.shared_with]);
+      const expected = [
+        [one, 2],
+        [two, undefined],
+      ];
+      const preview = await op("deletion_preview", { kind: "privacy", sources: [n.source] });
+      expect(shared(preview)).toEqual(expected);
+      expect(preview.affected_artifacts[1]).not.toHaveProperty("shared_with");
+      const whole = await op(
+        "deletion_preview",
+        { kind: "slot", slot_id: n.slot },
+        { scopes: ["saveslot.delete"] },
+      );
+      expect(shared(whole)).toEqual(expected);
+      expect(shared(await op("delete", { confirm: preview.confirm }))).toEqual(expected);
+      const listed = await slotDeletedArtifacts(served(), n.slot, () => {});
+      expect(shared({ affected_artifacts: listed })).toEqual(expected);
     },
     T,
   );

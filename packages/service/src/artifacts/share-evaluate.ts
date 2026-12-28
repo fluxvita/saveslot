@@ -18,7 +18,7 @@ import type {
   SharedEvaluation,
   SharedOutcome,
 } from "@fluxvita/saveslot-contract";
-import type { OpsContext } from "@fluxvita/saveslot-kernel";
+import type { AnchorStore, OpsContext } from "@fluxvita/saveslot-kernel";
 import { withAppStorage } from "../app-storage.ts";
 import { ContractError } from "../contract-error.ts";
 import type { CursorKeys } from "../cursor.ts";
@@ -30,8 +30,10 @@ import { inForce, readShare } from "./share-storage.ts";
 import { readArtifact } from "./storage.ts";
 
 export interface SharedCall {
-  /** The owner's tenant. */
-  readonly tenant: TenantCall["tenant"];
+  /** The owner's tenant; of its anchor, in the control database, only a read is asked. */
+  readonly tenant: Omit<TenantCall["tenant"], "anchor"> & {
+    readonly anchor: Pick<AnchorStore, "read">;
+  };
   /** The context of the owner's user principal; its `now` is the evaluation instant. */
   readonly ctx: OpsContext;
   readonly cursors: CursorKeys;

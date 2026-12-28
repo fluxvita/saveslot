@@ -273,6 +273,14 @@ export function artifactDeleted(r: ArtifactDeleteResult): Line[] {
   ];
 }
 
+/** After an Artifact a deletion touches: how many accounts it is shared with now, if any. */
+export const sharedWith = (a: R): Part[] => {
+  const n = a["shared_with"];
+  return n === undefined
+    ? []
+    : t` · shared with ${count(n)} ${n === 1 ? t`other account` : t`other accounts`}`;
+};
+
 /**
  * The Artifacts that reference a slot, where a removal or a deletion touches it (06 §4 `slot
  * remove`, §5.3): ID and title, each on a line, after `lead`.
@@ -283,7 +291,7 @@ export function artifactsReferencing(lead: Line, all: readonly unknown[]): Line[
     lead,
     ...all.map((x) => {
       const a = obj(x);
-      return t`  ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))}`;
+      return t`  ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))}${sharedWith(a)}`;
     }),
   ];
 }

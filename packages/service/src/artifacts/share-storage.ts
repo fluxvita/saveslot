@@ -74,6 +74,25 @@ export async function sharesOf(a: AppTx, artifact: string): Promise<StoredShare[
   return r.rows.map(shareOf);
 }
 
+/**
+ * How many accounts each of the Artifacts is shared with at restore count `restores` (`inForce`),
+ * by the Artifact's ID; one shared with none is left out.
+ */
+export async function accountsSharedWith(
+  a: AppTx,
+  artifacts: readonly string[],
+  restores: number,
+): Promise<ReadonlyMap<string, number>> {
+  const r = await a.query<{ artifact_id: string; n: number }>(
+    `SELECT artifact_id, count(DISTINCT viewer)::int AS n FROM ${S}.artifact_shares
+      WHERE artifact_id = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) AND withdrawn_at IS NULL AND kind = 'account'
+        AND restore_count = $2
+      GROUP BY artifact_id`,
+    [JSON.stringify(artifacts), restores],
+  );
+  return new Map(r.rows.map((x) => [x.artifact_id, Number(x.n)]));
+}
+
 /** Writes a share, in force from the commit on. */
 export async function insertShare(
   a: AppTx,

@@ -149,6 +149,13 @@ import {
 } from "./render/text.ts";
 import { writeReceipt } from "./render/writes.ts";
 import {
+  type SharingIO,
+  shareCommand,
+  shareConfirmCommand,
+  sharesCommand,
+  unshareCommand,
+} from "./sharing.ts";
+import {
   applyInstall,
   applyUninstall,
   type InstallPlan,
@@ -219,6 +226,7 @@ const OWN_OPTIONS = {
   eval: { type: "boolean" },
   id: { type: "string" },
   "base-rev": { type: "string" },
+  acceptance: { type: "string" },
   patch: { type: "string" },
   "max-rows": { type: "string" },
   period: { type: "string" },
@@ -1726,6 +1734,13 @@ async function artifactDeleteCommand(
   return { json: r, lines: artifactDeleted(r) };
 }
 
+/** Where sharing asks: on a terminal only, what is shown as its stream takes it. */
+function sharingIO(o: Options, io: CliIO, env: Env): SharingIO {
+  const { ask } = io;
+  if (io.stdinIsTTY !== true || ask === undefined) return {};
+  return { ask: (lines) => ask(render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))) };
+}
+
 /**
  * The path `saveslot open` asks for, percent-encoded where a URL path may not hold the character
  * as it is (a `%` already followed by two hex digits is kept), so that it stays a path on the
@@ -2827,6 +2842,33 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["artifact restore", command(["id", "base-rev", "to"], artifactRestoreCommand)],
   ["artifact delete", command(["id", "base-rev", "yes"], artifactDeleteCommand)],
   [
+    "artifact share",
+    userOnly(
+      command(["yes"], (o, client, io, env) =>
+        shareCommand(o.args, { yes: ownFlag(o, "yes") }, client, sharingIO(o, io, env)),
+      ),
+    ),
+  ],
+  ["artifact shares", userOnly(command([], (o, client) => sharesCommand(o.args, client)))],
+  [
+    "artifact share-confirm",
+    userOnly(
+      command(["id", "acceptance", "yes"], (o, client, io, env) =>
+        shareConfirmCommand(
+          artifactIdOf(o),
+          o.args,
+          { yes: ownFlag(o, "yes"), acceptance: ownString(o, "acceptance") },
+          client,
+          sharingIO(o, io, env),
+        ),
+      ),
+    ),
+  ],
+  [
+    "artifact unshare",
+    userOnly(command(["id"], (o, client) => unshareCommand(artifactIdOf(o), o.args, client))),
+  ],
+  [
     "artifact health",
     command([], async (o, client) => {
       const [artifact, ...extra] = o.args;
@@ -3463,6 +3505,10 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "pending",
   "artifact restore",
   "artifact health",
+  "artifact share",
+  "artifact shares",
+  "artifact share-confirm",
+  "artifact unshare",
 ]);
 
 /** The commands that take `--yes` (06 §4, global options): any other given it is a usage error. */
@@ -3480,6 +3526,8 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "import",
   "approve",
   "artifact delete",
+  "artifact share",
+  "artifact share-confirm",
   "snippet",
   "skill install",
   "skill uninstall",

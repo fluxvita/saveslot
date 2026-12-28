@@ -270,8 +270,39 @@ export interface OwnShare {
   readonly blocked?: "share_unavailable" | "share_linked_table";
 }
 
-/** The Artifact's shares in force, in the order they were confirmed, each with how it stands. */
-export async function ownShares(c: TenantCall, id: unknown): Promise<OwnShare[]> {
+/** What sharing an Artifact would give now, or why it cannot be shared. */
+export type Offer =
+  | { readonly shared: Shared; readonly blocked?: undefined }
+  | { readonly shared?: Shared; readonly blocked: "share_unavailable" | "share_linked_table" };
+
+/**
+ * The Artifact `id`'s, worked out once for all of an answer, of one revision and one schema
+ * version: each query is bound on its own, so one that changed meanwhile is worked out again, once.
+ * Refused when it is not there.
+ */
+export async function offerNow(c: TenantCall, id: unknown): Promise<Offer> {
+  const s = settingOf(c.tenant);
+  let found = await seen(c, s, id);
+  for (let tries = 0; tries < 2; tries++) {
+    const shared = await now(c, found);
+    const after = await seen(c, s, id);
+    if (after.artifact.rev === found.artifact.rev && after.slot?.sv === found.slot?.sv) {
+      if (shared === undefined) return { blocked: "share_unavailable" };
+      return shared.linked.length > 0 ? { shared, blocked: "share_linked_table" } : { shared };
+    }
+    found = after;
+  }
+  throw new ContractError("unavailable", "the tenant is busy; try again", {
+    reason: "busy",
+    retry_after: BUSY_RETRY_AFTER,
+  });
+}
+
+/**
+ * The Artifact's shares in force, in the order they were confirmed, each with how it stands beside
+ * `offer`: what is shown of it and what a paused one's `acceptance` covers are the same.
+ */
+export async function ownShares(c: TenantCall, id: unknown, offer?: Offer): Promise<OwnShare[]> {
   const s = settingOf(c.tenant);
   const found = await seen(c, s, id);
   const restores = await restoresOf(c);
@@ -283,7 +314,7 @@ export async function ownShares(c: TenantCall, id: unknown): Promise<OwnShare[]>
   if (shares.length === 0) return [];
   const slot = found.slot;
   if (slot === undefined) return shares.map((share) => ({ share, state: "source_removed" }));
-  const shared = await now(c, found);
+  const { shared, blocked } = offer ?? (await offerNow(c, id));
   const tables = await c.tenant.store.read(
     async (tx) => (await visibleSlots(tx, narrowed(c.ctx, slot.slot)))[0]?.compiled.tables ?? [],
   );
@@ -296,8 +327,8 @@ export async function ownShares(c: TenantCall, id: unknown): Promise<OwnShare[]>
       share,
       state: "paused",
       ...(before !== undefined ? { changes: shareChanges(before, shared.content, nameOf) } : {}),
-      ...(shared.linked.length > 0
-        ? { blocked: "share_linked_table" as const }
+      ...(blocked !== undefined
+        ? { blocked }
         : { acceptance: acceptanceOf(share.id, shared.hash) }),
     };
   });

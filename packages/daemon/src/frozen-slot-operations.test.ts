@@ -602,6 +602,14 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
   // Streamed, not one answer (`runExport`): its placeholders are held by store-pglite's
   // slot-deletion-apply.test.ts, its scope by `kernelCall` as every user session's operation.
   export: [],
+  // Server mode only, and never within a use of the tenant (`SharingOperations`, not `runOperation`):
+  // a slot that is frozen is held by service's artifacts/share-access.test.ts and share.test.ts.
+  "artifact.shares": [],
+  "artifact.share_invite": [],
+  "artifact.share_confirm": [],
+  "artifact.unshare": [],
+  "shared.list": [],
+  "shared.evaluate": [],
   "artifact.catalog": [
     { by: "block types", params: () => ({}), frozen: each("silent"), control: answered },
   ],

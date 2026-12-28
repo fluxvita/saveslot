@@ -122,6 +122,14 @@ const refusal = (p: Promise<unknown>) =>
     (e: { code?: string; detail?: { reason?: string } }) => e.detail?.reason ?? e.code,
   );
 
+/** What a confirmation is refused with; the early check, asked just before, says the same. */
+async function refused(o: { tenant: typeof TENANT; id: string; acceptance: string }) {
+  const early = await refusal(access.check(o));
+  const said = await refusal(access.confirm(o));
+  expect(early).toBe(said);
+  return said;
+}
+
 beforeAll(async () => {
   db = await testBackend().open({ kind: "pglite", dir }, { create: true });
   store = await testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
@@ -163,7 +171,9 @@ beforeEach(async () => {
 describe("confirming", () => {
   it("gives the access, once; sent again it answers the same", async () => {
     const a = await accepted();
-    expect(await having()).toEqual([]);
+    const before = await row(a.id);
+    await access.check(a.confirmation);
+    expect([await having(), await row(a.id)]).toEqual([[], before]);
     const first = await access.confirm(a.confirmation);
     expect(first).toMatchObject({ user: ANN, resultId: expect.any(String) });
     expect(first.invitation).toMatchObject({ state: "used" });
@@ -177,7 +187,7 @@ describe("confirming", () => {
 
   it("refuses what is not to be confirmed, writing nothing", async () => {
     const a = await accepted();
-    const no = async (o = a.confirmation) => refusal(access.confirm(o));
+    const no = async (o = a.confirmation) => refused(o);
     expect(await no({ ...a.confirmation, id: "in_none" })).toBe("invitation");
     expect(await no({ ...a.confirmation, acceptance: "other" })).toBe("changed");
     version = 2;
@@ -261,11 +271,15 @@ describe("confirming", () => {
     };
     await expect(access.confirm(a.confirmation)).rejects.toThrow("stopped");
     before = async () => {};
-    await expect(access.confirm(b.confirmation)).rejects.toMatchObject({
-      detail: { reason: "invitation_unfinished", invitation: a.id },
-    });
+    for (const of of ["check", "confirm"] as const)
+      await expect(access[of](b.confirmation)).rejects.toMatchObject({
+        detail: { reason: "invitation_unfinished", invitation: a.id },
+      });
+    // The one stopped half way can be confirmed, and once it is, not asked for again.
+    await access.check(a.confirmation);
     await access.confirm(a.confirmation);
-    expect(await refusal(access.confirm(b.confirmation))).toBe("already_has_access");
+    expect(await refusal(access.check(a.confirmation))).toBe("invitation_used");
+    expect(await refused(b.confirmation)).toBe("already_has_access");
     const other = await accepted(BEN);
     await access.confirm(other.confirmation);
     expect(await having()).toEqual([ANN, BEN]);

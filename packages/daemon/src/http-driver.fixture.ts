@@ -153,6 +153,23 @@ export const httpDriver =
         body: true,
       },
       "artifact.delete": { method: "DELETE", path: `/v1/artifacts/${String(rest["artifact"])}` },
+      "artifact.shares": { method: "GET", path: `/v1/artifacts/${id}/shares` },
+      "artifact.share_invite": { method: "POST", path: `/v1/artifacts/${id}/shares` },
+      "artifact.share_confirm": {
+        method: "POST",
+        path: `/v1/artifacts/${id}/shares/confirm`,
+        body: true,
+      },
+      "artifact.unshare": {
+        method: "DELETE",
+        path: `/v1/artifacts/${id}/shares/${String(rest["share"] ?? rest["invitation"])}`,
+      },
+      "shared.list": { method: "GET", path: "/v1/shared" },
+      "shared.evaluate": {
+        method: "POST",
+        path: `/v1/shared/${String(rest["share"])}/evaluate`,
+        body: true,
+      },
       "artifact.health": {
         method: "GET",
         path: `/v1/artifacts/${String(rest["artifact"])}/health`,
@@ -197,24 +214,27 @@ export const httpDriver =
     const { slot: _named, ...withoutSlotName } = rest;
     // An Artifact's ID is in the path, never in the body or the query as well.
     const { artifact: _artifact, ...withoutArtifact } = rest;
+    const { share: _share, invitation: _invitation, ...withoutShare } = rest;
     const p =
-      operation.startsWith("artifact.") && operation !== "artifact.list"
-        ? operation === "artifact.catalog" || operation === "artifact.create"
-          ? (params as Record<string, unknown>)
-          : withoutArtifact
-        : operation === "slots.remove"
-          ? withoutSlot
-          : operation === "slots.cancel_deletion"
-            ? (({ deletion: _, ...x }) => x)(rest)
-            : operation === "activity"
-              ? activityQuery(rest)
-              : operation === "sources"
-                ? withoutMode
-                : operation === "policy.get" || operation === "policy.set"
-                  ? withoutSlotName
-                  : inPath
-                    ? rest
-                    : (params as Record<string, unknown>);
+      operation === "artifact.unshare" || operation === "shared.evaluate"
+        ? withoutShare
+        : operation.startsWith("artifact.") && operation !== "artifact.list"
+          ? operation === "artifact.catalog" || operation === "artifact.create"
+            ? (params as Record<string, unknown>)
+            : withoutArtifact
+          : operation === "slots.remove"
+            ? withoutSlot
+            : operation === "slots.cancel_deletion"
+              ? (({ deletion: _, ...x }) => x)(rest)
+              : operation === "activity"
+                ? activityQuery(rest)
+                : operation === "sources"
+                  ? withoutMode
+                  : operation === "policy.get" || operation === "policy.set"
+                    ? withoutSlotName
+                    : inPath
+                      ? rest
+                      : (params as Record<string, unknown>);
     const reply = await httpRequest(home(), {
       method: r.method,
       path: r.body ? r.path : `${r.path}${query(p)}`,

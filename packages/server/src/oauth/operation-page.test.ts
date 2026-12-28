@@ -52,6 +52,8 @@ let confirmations: Confirmations;
 let pending: ControlPendingOperations;
 let who: CurrentUser;
 let told: string[] = [];
+/** The same with what each was given. */
+let warned: unknown[] = [];
 /** What stands between the page and the tenant; none, the tenant as it is. */
 let lend: ((t: ServedTenant) => ServedTenant | Promise<ServedTenant>) | undefined;
 /** Given each response before the page writes to it. */
@@ -106,7 +108,18 @@ beforeAll(async () => {
       remote: () => "192.0.2.7",
       now: () => new Date().toISOString(),
       log: () => {},
-      warn: (event) => told.push(event),
+      warn: (event, fields) => {
+        told.push(event);
+        warned.push({ event, ...fields });
+      },
+      // Whose account it is cannot be read.
+      sharing: {
+        otherAccount: async () => {
+          throw Object.assign(new Error("robin's friend is not to be read"), {
+            code: "ECONNRESET",
+          });
+        },
+      } as unknown as NonNullable<Parameters<typeof handleOAuth>[2]["sharing"]>,
       confirmations,
       pending,
       userCaller: (tenant, user) => {
@@ -145,6 +158,7 @@ beforeEach(async () => {
   lend = undefined;
   answering = undefined;
   told = [];
+  warned = [];
   n++;
   await bed.control.write((tx) =>
     tx.query(
@@ -155,18 +169,31 @@ beforeEach(async () => {
   );
 });
 
+/** A share to confirm, as it is recorded. */
+const SHARE = {
+  v: 1,
+  artifact: { id: "ar_1111111111111111", title: "Weekly runs" },
+  slot: { id: "s_1111111111111111", name: "running" },
+  columns: { runs: ["distance"] },
+  params: [],
+  invitation: "in_1111111111111111",
+  acceptance: "a",
+} as const;
+
 /** One asked for: its ID, its name and its page. */
-const ask = async (name: string, exported = false) => {
+const ask = async (name: string, exported = false, shares = false) => {
   const p = await pending.begin({
     user: USER,
     tenant: TENANT,
     asker: { from: "viewer", session: `s${n}` },
-    ...(exported
-      ? { kind: "export", params: { v: 1 } }
-      : {
-          kind: "connections.issue",
-          params: { v: 1, name, scopes: ["saveslot.read"], slots: "all" },
-        }),
+    ...(shares
+      ? { kind: "artifact.share_confirm", params: SHARE }
+      : exported
+        ? { kind: "export", params: { v: 1 } }
+        : {
+            kind: "connections.issue",
+            params: { v: 1, name, scopes: ["saveslot.read"], slots: "all" },
+          }),
   });
   const url = await confirmations.issue(
     {
@@ -228,6 +255,23 @@ it("a platform that does not ask again: its new login is the same signing in, an
   who = external("l3", newSignIn());
   expect((await press((await get(y.page)).text, "do")).status).toBe(200);
   expect(await statusOf(y.id)).toBe("executed");
+});
+
+it("whose account a share is for cannot be read: only refusing is offered, and why is logged without it", async () => {
+  const { id, page } = await ask("share", false, true);
+  who = external("l5", newSignIn());
+  const { status, text } = await get(page);
+  expect(status).toBe(200);
+  expect(text).toContain("Weekly runs");
+  expect(text).not.toContain(DO);
+  expect(text).toContain('value="decline"');
+  expect(text).toContain("open this page again in a moment");
+  expect(text).not.toContain("robin's friend");
+  expect(warned).toEqual([
+    { event: "confirmation_account_unread", confirmation: id, error: "ECONNRESET" },
+  ]);
+  expect((await press(text, "decline")).status).toBe(200);
+  expect(await statusOf(id)).toBe("rejected");
 });
 
 it("the tenant not to be had: nothing is done, it waits again, and the page there can do it", async () => {

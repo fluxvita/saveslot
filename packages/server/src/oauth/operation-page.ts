@@ -21,14 +21,17 @@ import {
   type CurrentUser,
   claimOnPage,
   confirmationLive,
+  errorKind,
   escapeHtml,
   type IdentityRequest,
+  isAskedSharing,
   kernelCall,
   PageClaimRefused,
   type PendingOperation,
   type Principal,
   type RecordedParams,
   recordedExport,
+  recordedSharing,
   runOperation,
   type Scope,
   tokenHash,
@@ -42,7 +45,7 @@ import type { ConfirmTexts } from "./confirm-texts.ts";
 import { FORM_SECONDS, identityResponse, redirect } from "./consent.ts";
 import { signedInSince, signInOf } from "./fresh-login.ts";
 import { operationTexts } from "./operation-texts.ts";
-import { operationParams, operationResult } from "./operation-view.ts";
+import { type OtherAccount, operationParams, operationResult } from "./operation-view.ts";
 import { type Lang, oauthTexts } from "./texts.ts";
 
 /** The button that carries it out. */
@@ -159,7 +162,22 @@ export async function operationPage(o: OperationPage): Promise<number> {
       return tell(410, t.expired);
     }
     const onPage = good || p.reloginFailed !== true;
-    const offered = good ? `${DO} ${DECLINE}` : DECLINE;
+    // Who it is for, as it is now. Not to be read, it is not offered: nobody confirms a share
+    // without being told whose account it is.
+    const other: OtherAccount | undefined =
+      p.kind === "artifact.share_confirm"
+        ? await ctx.sharing
+            ?.otherAccount(
+              p.tenant,
+              p.params as unknown as RecordedParams["artifact.share_confirm"],
+            )
+            .catch((e: unknown) => {
+              ctx.warn("confirmation_account_unread", { confirmation: p.id, error: errorKind(e) });
+              return { unread: true };
+            })
+        : undefined;
+    const doable = good && (p.kind !== "artifact.share_confirm" || other?.account !== undefined);
+    const offered = doable ? `${DO} ${DECLINE}` : DECLINE;
     const formToken = randomBytes(32).toString("base64url");
     await ctx.deps.store.putForm(
       tokenHash(formToken),
@@ -179,7 +197,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
       ...(notice === undefined ? [] : [`<p role="alert">${escapeHtml(notice)}</p>`]),
       para(started),
       para(t.signedInAs(who.name)),
-      operationParams(w, p, (s) => scopes[s as Scope] ?? s),
+      operationParams(w, p, (s) => scopes[s as Scope] ?? s, other),
       para(words.consequence),
       ...(p.kind === "export" && onPage ? [para(w.downloadOr(p.id))] : []),
       ...(!onPage
@@ -193,7 +211,7 @@ export async function operationPage(o: OperationPage): Promise<number> {
       `<form method="post" action="${CONFIRM_PATH}${escapeHtml(token)}" autocomplete="off">`,
       `<input type="hidden" name="form_token" value="${escapeHtml(formToken)}">`,
       `<input type="hidden" name="offered" value="${offered}">`,
-      ...(good ? [button(DO, words.action)] : []),
+      ...(doable ? [button(DO, words.action)] : []),
       button(DECLINE, w.refuse),
       "</form>",
     ];
@@ -299,6 +317,24 @@ export async function operationPage(o: OperationPage): Promise<number> {
             stallMs: DOWNLOAD_STALL_MS,
             headers: fileHeaders(now),
             done,
+          });
+        }
+        if (isAskedSharing(p.kind)) {
+          if (ctx.sharing === undefined) throw new Error("sharing is not served here");
+          return ctx.sharing.run({
+            operation: p.kind,
+            user: who.user,
+            tenant: tenant.tenant,
+            call: kernelCall({
+              principal,
+              tenant,
+              operation: p.kind,
+              body: recordedSharing(p.kind, p.params),
+              now,
+              windows,
+              cursors,
+            }),
+            warn: ctx.warn,
           });
         }
         return runOperation({

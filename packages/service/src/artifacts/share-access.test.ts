@@ -111,6 +111,8 @@ const shares = async (of = artifact) =>
 /** What reading the control database for the account it is shared with fails with, when set. */
 let unread: Error | undefined;
 const warned: Record<string, string>[] = [];
+/** What the limits of a share are counted by, in milliseconds. */
+let clock = 0;
 const refusal = async (p: Promise<unknown>) => {
   try {
     await p;
@@ -224,6 +226,7 @@ beforeAll(async () => {
     cursors: keys,
     role: DEFAULT_APP_ROLE,
     warn: (event, fields) => warned.push({ event, ...fields }),
+    monotonic: () => clock,
   });
 }, T);
 afterAll(async () => {
@@ -465,7 +468,9 @@ describe("an Artifact shared by an invitation", () => {
     "refused at the first step, nothing written: the Artifact gone, a query that does not bind, too many",
     async () => {
       const nothing = async (id: string, why: string) => {
-        expect(await refusal(confirm(id))).toBe(why);
+        const acceptance = await acceptanceOf(id);
+        expect(await refusal(access.check({ tenant: t.tenant, id, acceptance }))).toBe(why);
+        expect(await refusal(confirm(id, acceptance))).toBe(why);
         expect(
           (await sql("SELECT status, result_id FROM invitations WHERE id = $1", [id]))[0],
         ).toEqual({
@@ -542,15 +547,120 @@ describe("an Artifact shared by an invitation", () => {
           account: "A name",
           confirmed_at: expect.any(String),
         });
-        expect(await list()).toEqual({ invitations: [], shares: [share] });
+        const gives = { columns: { rows: ["item"] }, params: [] };
+        expect(await list()).toEqual({ invitations: [], shares: [share], gives });
         expect(await seenBy(ANN)).toEqual([["lunch"]]);
 
         await sharing.unshare(t.tenant, artifact, { share: share.share });
         expect(await seenBy(ANN)).toBe("not_found");
         expect(await index()).toEqual([]);
-        expect(await list()).toEqual({ invitations: [], shares: [] });
+        expect(await list()).toEqual({ invitations: [], shares: [], gives });
         // Again: the same.
         await sharing.unshare(t.tenant, artifact, { share: share.share });
+      },
+      T,
+    );
+
+    it(
+      "what it gives and each acceptance are of one moment: changed while the list is made, neither passes for the new",
+      async () => {
+        const [first, second] = [await accepted(ANN), await accepted(BEN)];
+        const { resultId: share } = await confirm(first);
+        await change('"column":"item"', '"column":"amount"');
+        let uses = 0;
+        const between = new ArtifactSharing({
+          db,
+          pool: {
+            use: async (tenant, fn) => {
+              const r = await fn({
+                tenant,
+                owner: t.user,
+                store: t.store,
+                anchor: t.anchor,
+              } as OpenTenant);
+              // After the first use, in which it is worked out.
+              if (++uses === 1) await change("FROM spend", "FROM spend WHERE item <> 'x'");
+              return r;
+            },
+          },
+          invitations,
+          access,
+          role: DEFAULT_APP_ROLE,
+        });
+        const old = await between.list(t.tenant, artifact);
+        expect(old.gives?.columns).toEqual({ rows: ["amount"] });
+        const [of] = old.shares;
+        expect(of?.changes?.queries).toEqual([]);
+        const now = await list();
+        for (const [was, is, which] of [
+          [of?.acceptance, now.shares[0]?.acceptance, { share }],
+          [old.invitations[0]?.acceptance, now.invitations[0]?.acceptance, { invitation: second }],
+        ] as const) {
+          expect(was).toBeDefined();
+          expect(was).not.toBe(is);
+          const go = (acceptance = "") => sharing.confirm(t.tenant, artifact, which, acceptance);
+          expect(await refusal(go(was))).toBe("changed");
+          expect((await go(is)).state).toBe("active");
+        }
+      },
+      T,
+    );
+
+    it(
+      "a new revision while it is worked out: worked out again from it; another one again, busy",
+      async () => {
+        let changes = 0;
+        const update = async () => {
+          const got = (await artifactGet(call({ artifact }))) as Loose;
+          const next = spec();
+          next.blocks[0] = {
+            ...(next.blocks[0] as Loose),
+            column: changes++ % 2 ? "item" : "amount",
+          };
+          await artifactUpdate(call({ artifact, base_rev: got.artifact.rev_token, spec: next }));
+        };
+        /** Changed as the slot is read, once the revision has been: at most `times`. */
+        const listing = (times: number) => {
+          let reads = 0;
+          const read: typeof t.store.read = async (fn) => {
+            if (++reads % 2 === 0 && times-- > 0) await update();
+            return t.store.read(fn);
+          };
+          const store = new Proxy(t.store, {
+            get: (of, k) => {
+              if (k === "read") return read;
+              const v = Reflect.get(of, k, of);
+              return typeof v === "function" ? v.bind(of) : v;
+            },
+          });
+          return new ArtifactSharing({
+            db,
+            pool: {
+              use: (tenant, fn) =>
+                fn({ tenant, owner: t.user, store, anchor: t.anchor } as OpenTenant),
+            },
+            invitations,
+            access,
+            role: DEFAULT_APP_ROLE,
+          }).list(t.tenant, artifact);
+        };
+        expect((await listing(1)).gives?.columns).toEqual({ rows: ["amount"] });
+        const e = await listing(100).catch((x: unknown) => x);
+        expect(e).toMatchObject({ code: "unavailable", detail: { reason: "busy" } });
+      },
+      T,
+    );
+
+    it(
+      "one that cannot be shared now: why, and neither what it gives nor an acceptance",
+      async () => {
+        await accepted();
+        await change("FROM spend", "FROM gone");
+        const r = await list();
+        expect(r).toMatchObject({ blocked: "share_unavailable" });
+        expect(r).not.toHaveProperty("gives");
+        expect(r.invitations[0]).toMatchObject({ status: "accepted", account: "A name" });
+        expect(r.invitations[0]).not.toHaveProperty("acceptance");
       },
       T,
     );
@@ -712,8 +822,12 @@ describe("an Artifact shared by an invitation", () => {
   });
 
   describe("as the account it is shared with sees it", () => {
-    const list = (user = ANN, o: { limit?: unknown; cursor?: unknown } = {}) =>
-      mine.list(user, { ...o, now: NOW });
+    const list = async (user = ANN, o: { limit?: unknown; cursor?: unknown } = {}) =>
+      mine.list(user, {
+        limit: o.limit,
+        position: o.cursor === undefined ? undefined : keys.verify(o.cursor, user, NOW),
+        now: NOW,
+      });
     const see = (share: string, user = ANN) => mine.evaluate(user, { share });
 
     it(
@@ -834,6 +948,62 @@ describe("an Artifact shared by an invitation", () => {
         expect(warned).toEqual([
           { event: "shared_index_unread", error: "connection_lost", sql_state: "57P01" },
         ]);
+      },
+      T,
+    );
+
+    it(
+      "the control database gone in the middle of it: before the queries or after them, the same answer",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        const read = t.anchor.read;
+        try {
+          for (const good of [0, 1]) {
+            let reads = 0;
+            t.anchor.read = (of) =>
+              reads++ < good
+                ? read.call(t.anchor, of)
+                : Promise.reject(Object.assign(new Error("db-7 is gone"), { code: "ECONNRESET" }));
+            warned.length = 0;
+            const e = await see(share).catch((x: unknown) => x);
+            expect(e).toMatchObject({
+              code: "unavailable",
+              detail: { reason: "busy", retry_after: 1 },
+            });
+            expect(warned).toEqual([{ event: "shared_index_unread", error: "ECONNRESET" }]);
+            // Listed all the same, as one whose tenant cannot be read.
+            reads = good;
+            const { shared } = (await list()) as Loose;
+            expect(shared.find((x: Loose) => x.share === share)).toMatchObject({
+              unavailable: true,
+            });
+          }
+        } finally {
+          t.anchor.read = read;
+        }
+        expect((await see(share)) as Loose).toHaveProperty("queries");
+      },
+      T,
+    );
+
+    it(
+      "one at a time and 30 a minute for each share, the one answer for either; another share is not held",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        const { resultId: other } = await confirm(await accepted(BEN));
+        const limited = { code: "rate_limited", detail: { reason: "busy", retry_after: 1 } };
+        const [first, second] = await Promise.allSettled([see(share), see(share)]);
+        expect([first?.status, second?.status].toSorted()).toEqual(["fulfilled", "rejected"]);
+        const refused = [first, second].find((x) => x?.status === "rejected");
+        expect((refused as PromiseRejectedResult).reason).toMatchObject(limited);
+        // One that is refused leaves its place, and a stranger's try takes none.
+        for (let i = 0; i < 40; i++) expect(await refusal(see(share, BEN))).toBe("share");
+        for (let i = 0; i < 29; i++) await see(share);
+        await expect(see(share)).rejects.toMatchObject(limited);
+        expect((await see(other, BEN)) as Loose).toHaveProperty("queries");
+        clock += 2_000;
+        await see(share);
+        await expect(see(share)).rejects.toMatchObject(limited);
       },
       T,
     );

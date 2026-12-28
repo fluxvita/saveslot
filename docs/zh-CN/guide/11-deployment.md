@@ -76,6 +76,8 @@ Agent 经 **MCP** 连 SaveSlot（第 1 章介绍过：Agent 调用外部工具�
 
 Artifact 是 Agent 为用户做的、数据始终最新的看板或报告：保存的是一份声明（查什么、用哪些区块展示），每次查看时现查现画（规格 [`../spec/12-artifacts/`](../spec/12-artifacts/README.md)）。
 
+服务器模式下，用户可以把单个 Artifact 分享给同一部署里的另一个账户：`saveslot artifact share` 给出一个邀请链接，对方接受之后，`saveslot artifact share-confirm` 显示对方是谁、会看到什么，确认后分享生效。对方看得到实时结果，看不到 SQL、slot 与用户的其他 Artifact。查询、对方看到的列、参数，或用到的表的定义变了，分享就暂停，等用户看过改动、重新确认；数据更新、标题与文字的修改直接显示给对方。`saveslot artifact unshare` 撤回。只有用户能分享，Agent 不能（规格 [`../spec/12-artifacts/06-sharing.md`](../spec/12-artifacts/06-sharing.md)）。
+
 Agent 调用工具后收到的是一段文本。它长什么样，前面有三份实例：第 2 章第一步的写入回执、第三步"成为候选"的回执，第 6 章第 3 节的查询结果。
 
 几条设计上的考虑，接入方值得知道：

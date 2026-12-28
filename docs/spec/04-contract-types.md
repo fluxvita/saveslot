@@ -2597,7 +2597,7 @@ interface InvitationBase {
   status: "waiting" | "accepted" | "stalled" | "expired" | "used" | "withdrawn";   // stalled: the confirmation stopped half way. Listing leaves out used and withdrawn
   created_at: Instant; expires_at: Instant;
   account?: UntrustedText;      // the account name of the person who accepted, at that time: given when accepted or stalled
-  acceptance?: string;          // the same; carried back unchanged by the confirmation
+  acceptance?: string;          // the same; carried back unchanged by the confirmation. Not given for one that cannot be confirmed now (such as when the Artifact cannot be shared now)
   code?: string;                // the same; the short code to tell the person by, 6 characters, the one the page for accepting shows
 }
 ```
@@ -3434,7 +3434,16 @@ interface ArtifactShareInviteParams { id: ArtifactId }
 interface ArtifactShareInviteResult extends ArtifactInvitation { link: string }   // returned this once only
 
 interface ArtifactSharesParams { id: ArtifactId }
-interface ArtifactSharesResult { invitations: ArtifactInvitation[]; shares: ArtifactShare[] }     // the oldest first
+interface ArtifactSharesResult {
+  invitations: ArtifactInvitation[];
+  shares: ArtifactShare[];             // both the oldest first
+  gives?: ShareGives;                  // what the other account would see were it shared, confirmed or resumed now; of the same share hash as each acceptance in the answer. Exactly one of gives and blocked is given
+  blocked?: "share_unavailable" | "share_linked_table";   // why it cannot be shared now; the answer then has no acceptance
+}
+interface ShareGives {
+  columns: Record<QueryName, string[]>;   // the bound columns the share hash covers, by query; a query with none is not in it
+  params: ParamName[];                    // the parameters it could switch
+}
 
 type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & ({ invitation: InvitationId } | { share: ShareId });   // share: resumes a paused one
 type ArtifactShareConfirmResult = ArtifactShare;

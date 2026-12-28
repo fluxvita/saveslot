@@ -19,6 +19,34 @@ interface Started {
   readonly at: string;
 }
 
+/** What sharing an Artifact says besides (12-artifacts/06-sharing «8. Verifying again»). */
+export interface ShareTexts {
+  readonly artifact: string;
+  readonly columns: string;
+  readonly params: string;
+  readonly noParams: string;
+  readonly account: string;
+  readonly code: string;
+  readonly codeHint: string;
+  /** The other account can no longer be read: the page cannot say who it is. */
+  readonly nobody: string;
+  /** It could not be read just now; it may be there. */
+  readonly unread: string;
+  readonly changes: string;
+  readonly query: (name: string) => string;
+  readonly param: (name: string) => string;
+  readonly before: string;
+  readonly after: string;
+  readonly absent: string;
+  readonly moreRows: string;
+  readonly columnsAdded: string;
+  readonly columnsRemoved: string;
+  readonly tables: string;
+  readonly timezone: string;
+  readonly link: string;
+  readonly lostLink: string;
+}
+
 export interface OperationTexts {
   /** By the front end that asked. */
   readonly started: Readonly<Record<Asker["from"], (o: Started) => string>>;
@@ -58,6 +86,7 @@ export interface OperationTexts {
   readonly token: string;
   readonly lostToken: string;
   readonly done: string;
+  readonly share: ShareTexts;
   readonly of: Readonly<Record<PendingKind, OperationWords>>;
 }
 
@@ -113,6 +142,33 @@ const EN: OperationTexts = {
   token: "Token",
   lostToken: "If you lose it, revoke this connection and issue another.",
   done: "Done.",
+  share: {
+    artifact: "Artifact",
+    columns: "Columns they will see, by query",
+    params: "Parameters they can switch",
+    noParams: "None",
+    account: "Who accepted (the name of their account, not written by SaveSlot)",
+    code: "Their code",
+    codeHint:
+      "The page where they accepted shows the same code. Ask them for it some other way; if it differs, or this is not the person you mean, refuse.",
+    nobody:
+      "Who accepted can no longer be read. Refuse it, look at the list of shares, then start again.",
+    unread:
+      "Who accepted could not be read just now. Nothing was done: open this page again in a moment.",
+    changes: "Changed since you last confirmed",
+    query: (name) => `Query ${name}`,
+    param: (name) => `Parameter ${name}`,
+    before: "Before",
+    after: "Now",
+    absent: "Not there",
+    moreRows: "A query changed: they may see more rows than before.",
+    columnsAdded: "Columns added",
+    columnsRemoved: "Columns removed",
+    tables: "Tables whose definition changed",
+    timezone: "The time zone of the slot changed.",
+    link: "Link to send them",
+    lostLink: "If you did not copy it, withdraw this invitation and make another.",
+  },
   of: {
     "connections.issue": {
       title: "Issue a new connection",
@@ -135,6 +191,18 @@ const EN: OperationTexts = {
       action: "Download",
       consequence:
         "The file goes to this browser: the data and the source data in full of every slot. The file is not encrypted; do not leave it on a computer that others use. It can be downloaded once: if it breaks off, start again where you started.",
+    },
+    "artifact.share_invite": {
+      title: "Invite someone to see an Artifact",
+      action: "Make the invitation",
+      consequence:
+        "After they accept, nothing is shared until you confirm once more. From then on they see live results, data written later included, and titles and text an Agent changes later at once. What they saw before you withdraw it cannot be taken back.",
+    },
+    "artifact.share_confirm": {
+      title: "Let another account see an Artifact",
+      action: "Share",
+      consequence:
+        "They see live results, data written later included, and titles and text an Agent changes later at once. What they saw before you withdraw it cannot be taken back.",
     },
   },
 };
@@ -180,6 +248,31 @@ const ZH: OperationTexts = {
   token: "令牌",
   lostToken: "没抄下来就吊销这个连接，重新签发。",
   done: "已完成。",
+  share: {
+    artifact: "Artifact",
+    columns: "对方会看到的列，按查询列出",
+    params: "对方能切换的参数",
+    noParams: "没有",
+    account: "接受邀请的人（对方账户的名字，不是 SaveSlot 写的）",
+    code: "对方的短码",
+    codeHint:
+      "对方接受邀请的页面上有同一个短码。请用别的方式向对方核对；对不上，或者不是你要给的人，就拒绝。",
+    nobody: "已经读不到是谁接受的。先拒绝，看一下分享列表，再重新发起。",
+    unread: "暂时读不到是谁接受的。什么都没有做，过一会儿再打开这个页面。",
+    changes: "上次确认之后改了什么",
+    query: (name) => `查询 ${name}`,
+    param: (name) => `参数 ${name}`,
+    before: "原来",
+    after: "现在",
+    absent: "没有",
+    moreRows: "查询改过，对方看到的行可能变多。",
+    columnsAdded: "多出的列",
+    columnsRemoved: "去掉的列",
+    tables: "定义改过的表",
+    timezone: "这个数据空间的时区改了。",
+    link: "发给对方的链接",
+    lostLink: "没抄下来就撤回这份邀请，重新发一份。",
+  },
   of: {
     "connections.issue": {
       title: "签发一个新的连接",
@@ -202,6 +295,18 @@ const ZH: OperationTexts = {
       action: "下载",
       consequence:
         "文件直接下载到这个浏览器，含全部数据空间的数据和源数据原文。文件没有加密，别留在别人也用的电脑上。只能下载一次：中途断了，要回到发起的地方重新发起。",
+    },
+    "artifact.share_invite": {
+      title: "邀请别人看一个 Artifact",
+      action: "发出邀请",
+      consequence:
+        "对方接受之后，还要你再确认一次才生效。生效后对方看到的是实时结果，以后写入的数据也看得到；Agent 以后改的标题与文字，对方立刻看到。撤回之前已经看到的收不回来。",
+    },
+    "artifact.share_confirm": {
+      title: "让另一个账户看到一个 Artifact",
+      action: "分享",
+      consequence:
+        "对方看到的是实时结果，以后写入的数据也看得到；Agent 以后改的标题与文字，对方立刻看到。撤回之前已经看到的收不回来。",
     },
   },
 };
