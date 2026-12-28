@@ -9,11 +9,14 @@
 import type {
   CandidateCause,
   EntityId,
+  FieldId,
   FieldValue,
   Intent,
   ItemId,
   RowId,
+  Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { contentThrough, mapsBetween, type SlotVersion, versionAt } from "../apply/shapes.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 
@@ -56,6 +59,8 @@ export interface ItemEntries {
   /** The operation and actor of each event the entries name. */
   readonly opOfEvent: ReadonlyMap<number, number>;
   readonly actorOfOp: ReadonlyMap<number, string>;
+  /** The item event that gave each entry of `proposed`, `impact` and `candidates`. */
+  readonly givenBy: ReadonlyMap<Blocks, number>;
 }
 
 /** The groups each item event gives whole (09 §5.8: zero blocks of a group given, an empty group). */
@@ -105,8 +110,9 @@ export async function itemEntries(
       : ItemEntries[K];
   };
   const acc = new Map<string, Acc>();
+  const givenBy = new Map<Blocks, number>();
   const events = new Set<number>();
-  for (const [, e] of [...bySeq].sort(([a], [b]) => a - b)) {
+  for (const [seq, e] of [...bySeq].sort(([a], [b]) => a - b)) {
     const t = e.blocks["target"] as Record<string, unknown>;
     let cur = acc.get(e.item);
     if (cur === undefined) {
@@ -130,6 +136,7 @@ export async function itemEntries(
         matched: [],
         opOfEvent: new Map(),
         actorOfOp: new Map(),
+        givenBy,
       };
       acc.set(e.item, cur);
     }
@@ -137,7 +144,10 @@ export async function itemEntries(
       Object.entries(e.blocks)
         .filter(([p]) => p.startsWith(`${g}/`))
         .sort(([a], [b]) => Number(a.split("/")[1]) - Number(b.split("/")[1]))
-        .map(([, v]) => v as Blocks);
+        .map(([, v]) => {
+          givenBy.set(v as Blocks, seq);
+          return v as Blocks;
+        });
     const gives = GIVES[e.type] ?? [];
     // An item.merged giving `current` gives it whole; one without keeps the earlier.
     if (gives.includes("current") || (e.type === "item.merged" && group("current").length > 0))
@@ -155,7 +165,9 @@ export async function itemEntries(
     // Candidates: a refresh gives some again by index, keeping the others; dropped ones go.
     for (const [p, b] of Object.entries(e.blocks)) {
       const m = /^candidates\/(\d+)$/.exec(p);
-      if (m !== null) cur.candidates.set(Number(m[1]), b as Blocks);
+      if (m === null) continue;
+      givenBy.set(b as Blocks, seq);
+      cur.candidates.set(Number(m[1]), b as Blocks);
     }
     for (const k of (t["dropped_candidates"] ?? []) as number[]) cur.candidates.delete(k);
   }
@@ -181,6 +193,47 @@ export async function itemEntries(
   const actorOfOp = new Map(ac.rows.map((x) => [Number(x.seq), x.actor]));
   for (const x of acc.values()) out.set(x.id, { ...x, opOfEvent, actorOfOp });
   return out;
+}
+
+/**
+ * An item's proposed values, impact and candidates in the shape of version `sv` of its table: each
+ * value converted from the version its item event was written in, which the log keeps
+ * (07-schema-evolution «How deterministic conversions are replayed»). A change of unit within the
+ * same dimension leaves an item open. A value of a field dropped on the way stays as it is, for
+ * `entriesOnFields` to leave out. `versions`: the slot's, those that took effect.
+ */
+export function entriesInVersion(
+  e: ItemEntries,
+  versions: readonly SlotVersion[],
+  sv: number,
+): ItemEntries {
+  const table = e.table;
+  if (table === null || versions.length <= 1) return e;
+  const from = (b: Blocks) => {
+    const maps = mapsBetween(versions, table, versionAt(versions, e.givenBy.get(b) as Seq), sv);
+    return (x: Blocks): Blocks => {
+      if (maps.length === 0 || typeof x["field"] !== "string" || x["value"] === undefined) return x;
+      const c = contentThrough(maps, x["field"] as FieldId, {
+        kind: "value",
+        value: x["value"] as FieldValue,
+      });
+      // The switch converted every value recorded, or did not take place.
+      if (!c.ok) throw new Error(`a value of item ${e.id} does not convert (${c.why})`);
+      return c.content?.kind === "value" ? { ...x, value: c.content.value } : x;
+    };
+  };
+  const each = (bs: readonly Blocks[]) => bs.map((b) => from(b)(b));
+  return {
+    ...e,
+    proposed: each(e.proposed),
+    impact: each(e.impact),
+    candidates: new Map(
+      [...e.candidates].map(([k, b]) => [
+        k,
+        Array.isArray(b["items"]) ? { ...b, items: (b["items"] as Blocks[]).map(from(b)) } : b,
+      ]),
+    ),
+  };
 }
 
 /**
