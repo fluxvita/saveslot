@@ -95,7 +95,7 @@ const PENDING_REPLAYS: readonly string[] = [
   "kernel/src/write/row-replay.ts rowRecords",
   // Tests only: the rows deletion events list, read as the log last gave them, against storage;
   // the open items' candidates as the write path's item layer reads them, listed blocks included.
-  "kernel/src/write/row-as-given.fixture.ts checkRowsAsGiven",
+  "kernel/src/row-as-given.fixture.ts checkRowsAsGiven",
   // The case that the option reads what the write path does not.
   "store-pglite/src/pending-reads.test.ts the row's log as the write path reads it (rowEvents) has no pending value; a deletion's replay, asking, has it",
 ];
@@ -282,9 +282,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2), and whether a deletion carried out touched a row's events (a write's refusal as the replay's, `executed_deletion_on_row`): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
       readers: { touchedByDeletion: 3, executedTouching: 1 },
     },
-    "store/existence-restated.ts": {
-      why: "each existence item's latest restatement, whether it is a restore or a revoke now, as apply/deletion.ts reads it: for settling a row's items (apply/row-items.ts), and for a timeline, which has to agree with the source table on it and gives of the block only that flag, never its body",
-      readers: { lastExistenceRestated: 1 },
+    "store/restated.ts": {
+      why: "each existence item's latest restatement, whether it is a restore or a revoke now, as apply/deletion.ts reads it, for settling a row's items (apply/row-items.ts); a timeline reads the restatements through READABLE_CONTENT",
+      readers: { restatedIn: 1 },
     },
     "store/version-ops.ts": {
       why: "whether a deletion confirmation or cancellation at an erased stretch's start changed the row: its `results/*/target` (the row and its outcome), metadata no deletion lists",

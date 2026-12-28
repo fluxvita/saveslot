@@ -16,9 +16,9 @@ import { actorsNow } from "../pending/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
 import { contentThrough, mapsBetween, slotVersions, versionAt } from "../schema/index.ts";
 import { erasedStretches } from "../store/erased.ts";
-import { lastExistenceRestated } from "../store/existence-restated.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { cellWithheld, readableContentOf, withholdingIn } from "../store/readable-content.ts";
+import { lastExistence, type RestatedBlock, readableRestated } from "../store/restated.ts";
 import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { isCorrection } from "./correction.ts";
@@ -62,7 +62,13 @@ interface Span {
   readonly to: string | null;
 }
 
-type Blocks = Readonly<Record<string, { body: JsonValue | undefined; removed: boolean }>>;
+interface Block {
+  readonly body: JsonValue | undefined;
+  readonly removed: boolean;
+  /** The event in whose version the value is, when not the block's own. */
+  readonly at?: number;
+}
+type Blocks = Readonly<Record<string, Block>>;
 
 interface BaseEvent {
   readonly seq: number;
@@ -113,6 +119,62 @@ async function baseEvents(tx: ReadTx, table: string, id: string): Promise<BaseEv
     actor: h.actor,
     blocks: by.get(Number(h.seq)) ?? {},
   }));
+}
+
+/** Which content a `restated/<k>` gives, when it gives one (09 §5.9). */
+const contentKey = (b: RestatedBlock["body"]) =>
+  (["value", "no_value", "uncovered"] as const).find((c) => c in b);
+
+/**
+ * A base write's blocks with what the deletions gave last of its items laid over (09 §5.7: "The
+ * judgement result of an item of contribution … is the one given by the most recent event in the
+ * log"), as write/row-as-given.ts reads a row: the status, the interval, and the content and its
+ * sources from the restatement that gave them last, where one did: one does whenever the item's own
+ * block was listed for a value it carried. An item whose own content is gone and is given nowhere
+ * stays removed. No restatement has an index its event does not: a deletion that would number one
+ * anew is refused (ops/deletion-plan.ts `item_numbered_anew`).
+ */
+function asLastGiven(e: BaseEvent, restated: readonly RestatedBlock[]): BaseEvent {
+  if (restated.length === 0) return e;
+  const blocks: Record<string, Block> = Object.assign(Object.create(null), e.blocks);
+  const last = new Map<string, RestatedBlock>();
+  // The restatement that gave each item's content last: a later one may give only the judgement.
+  const contents = new Map<string, RestatedBlock>();
+  for (const r of restated) {
+    const b = r.body;
+    const item = "existence" in b ? `existence/${b["existence"]}` : `${b["field"]}/${b["k"]}`;
+    last.set(item, r);
+    if (contentKey(b) !== undefined) contents.set(item, r);
+  }
+  for (const [item, r] of last) {
+    const b = r.body;
+    const path = "existence" in b ? item : `fields/${item}`;
+    const own = e.blocks[path];
+    const status = b["status"] as JsonValue;
+    if (status === "dropped") {
+      if (own !== undefined && !own.removed)
+        blocks[path] = { ...own, body: { ...(own.body as object), status } as JsonValue };
+      continue;
+    }
+    const given = contents.get(item);
+    const content = given === undefined ? undefined : contentKey(given.body);
+    if (given !== undefined && content !== undefined) {
+      blocks[path] = {
+        body: { status, [content]: given.body[content] } as JsonValue,
+        removed: false,
+        // The version of a release that did not convert is the item's own (write/deletion-row.ts
+        // `givenIn`).
+        at: given.v === 1 ? e.seq : given.seq,
+      };
+      blocks[`sources/${item}`] = { body: given.body["sources"], removed: false };
+    } else if (own !== undefined && !own.removed) {
+      blocks[path] = { ...own, body: { ...(own.body as object), status } as JsonValue };
+    }
+    const end = (["valid", "seen_valid"] as const).find((x) => x in b);
+    if (end !== undefined)
+      blocks[`span/${item}`] = { body: { [end]: b[end] } as JsonValue, removed: false };
+  }
+  return { ...e, blocks };
 }
 
 /** The principals by ID, as `Actor`, as they are now (the reads' side of 04-contract-types §1.6). */
@@ -202,7 +264,20 @@ export async function timelineInTx(
     reach: reachOf(input.visibility, [target.named.slot.slot]),
   });
   const upTo = position?.seq ?? latest;
-  const events = (await baseEvents(tx, t.id, target.id)).filter((e) => e.op <= upTo);
+  const written = (await baseEvents(tx, t.id, target.id)).filter((e) => e.op <= upTo);
+  const restatements = await readableRestated(
+    tx,
+    target.named.slot.slot,
+    written.map((e) => e.seq),
+  );
+  const events = written.map((e) =>
+    asLastGiven(
+      e,
+      restatements.filter((r) => r.body["event"] === e.seq),
+    ),
+  );
+  // Whether an existence item revokes or restores, as a deletion's replay judged it again.
+  const existenceRestated = lastExistence(restatements);
   // The stretches of record time executed deletions erased from the target.
   const stretches = (await erasedStretches(tx, t.id, [target.id])).get(target.id) ?? [];
   // The premises declared on the row, by op; a restatement or clearing has no base write.
@@ -230,14 +305,6 @@ export async function timelineInTx(
     }
   };
   await loadItems(events.map((e) => e.seq));
-  // Whether an existence item revokes or restores, as a deletion's replay judged it again.
-  const existenceRestated = await lastExistenceRestated(
-    tx,
-    target.named.slot.slot,
-    events
-      .filter((e) => Object.keys(e.blocks).some((p) => p.startsWith("existence/")))
-      .map((e) => e.seq),
-  );
 
   // Values before: the cells each operation closed.
   const closed = await tx.query<Record<string, unknown>>(
@@ -296,7 +363,9 @@ export async function timelineInTx(
         if (body["no_value"] === true || body["uncovered"] === true) return undefined;
         const value = body["value"] as FieldValue | undefined;
         // Written in its event's version: in the current one, as the entry's `after` is.
-        return value === null || value === undefined ? undefined : inCurrent(p.seq, fieldId, value);
+        return value === null || value === undefined
+          ? undefined
+          : inCurrent(block.at ?? p.seq, fieldId, value);
       }
     }
     const c = closed.rows.find(
@@ -506,7 +575,7 @@ export async function timelineInTx(
         dropped = true;
         continue;
       }
-      const block = e.blocks[path] as { body: JsonValue | undefined; removed: boolean };
+      const block = e.blocks[path] as Block;
       const body = (block.body ?? {}) as Record<string, unknown>;
       const rows = items.get(itemKey(e.seq, fieldId, k)) ?? [];
       const latest = rows[0];
@@ -561,7 +630,7 @@ export async function timelineInTx(
           : {}),
         ...(prior !== undefined ? { before: valueOut(prior) } : {}),
         ...(hasValue
-          ? { after: valueOut(inCurrent(e.seq, fieldId, body["value"] as FieldValue)) }
+          ? { after: valueOut(inCurrent(block.at ?? e.seq, fieldId, body["value"] as FieldValue)) }
           : {}),
         ...(valid !== undefined ? { valid: intervalOf(valid.from, valid.to, date) } : {}),
         ...(removed ? { removed: true as const } : {}),

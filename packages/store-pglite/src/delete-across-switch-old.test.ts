@@ -19,6 +19,7 @@ import {
   confirmDeletion,
   createOpsContext,
   executeDeletion,
+  history,
   importIntoStaging,
   previewDeletion,
   query,
@@ -119,6 +120,16 @@ const amount = async (table: string, title: string) => {
   const x = (await read(table, title))?.values.amount;
   return x === undefined || x === null ? null : `${x.value} ${x.unit}`;
 };
+/** What the timeline gives of the undo of the row whose title is "undo". */
+async function undone(kind: string): Promise<string[]> {
+  const row = await read(kind, "undo");
+  const target = kind === "state" ? { entity: row.entity } : { row: row.row };
+  const r: Any = await history(s.store, ctx(), { table: kind, ...target } as never);
+  return r.entries
+    .filter((e: Any) => e.via?.undo !== undefined)
+    .flatMap((e: Any) => [e.fields.amount].flat())
+    .map((x: Any) => `${x.result} ${x.after?.value} ${x.after?.unit}`);
+}
 async function remove(words: string): Promise<string> {
   const r = await rows<{ id: string }>(
     `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
@@ -175,6 +186,9 @@ describe.each(releases)("a log of %s with deletions cancelled after a unit chang
       `${kind}: a write-back given with its value`,
       async () => {
         await load(release);
+        // The timeline gives the write-back in the version now, whichever version the deletion event
+        // that gave it last wrote it in.
+        expect(await undone(kind)).toEqual(["applied 6000 g"]);
         expect(await amount(kind, "undo")).toBe("6 g");
         await sound();
         // Judged on the write-back in its own version: 6000 g is the value the row has.
@@ -183,7 +197,10 @@ describe.each(releases)("a log of %s with deletions cancelled after a unit chang
         const d = await remove(`${kind} undo two`);
         expect([await lastV(), await amount(kind, "undo")]).toEqual([3, "6000 g"]);
         await sound();
+        // What it undid is deleted: nothing of the undo is left.
+        expect(await undone(kind)).toEqual(["removed undefined undefined"]);
         await cancel(d);
+        expect(await undone(kind)).toEqual(["applied 6000 g"]);
         expect([await lastV(), await amount(kind, "undo")]).toEqual([2, "6000 g"]);
         await sound();
         // What this cancellation gave is read as it gave it, converted once.

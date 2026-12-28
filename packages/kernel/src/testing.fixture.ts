@@ -92,6 +92,11 @@ export { cmpKeys, type KeySpec } from "./read/rows.ts";
 export { Params } from "./read/select.ts";
 export { type SqlInput, type SqlOutput, sqlInTx } from "./read/sql.ts";
 export { decodeColumns } from "./request/index.ts";
+export {
+  type AsGivenCheck,
+  asGivenDiffers,
+  checkRowsAsGiven,
+} from "./row-as-given.fixture.ts";
 export * from "./store/anchor-conformance.fixture.ts";
 export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
 export { type KernelCatalog, kernelCatalog } from "./store/kernel-catalog.fixture.ts";
@@ -156,10 +161,5 @@ export { premiseFanInLimitForTests } from "./write/premises.ts";
 export { BLOCKS_OF_EVENTS_SQL, rowEvents } from "./write/reads.ts";
 export { operationEvents } from "./write/receipt.ts";
 export { resolveInTx, revertEntriesOf } from "./write/resolve.ts";
-export {
-  type AsGivenCheck,
-  asGivenDiffers,
-  checkRowsAsGiven,
-} from "./write/row-as-given.fixture.ts";
 export { readRowRecords } from "./write/row-as-given.ts";
 export { judgeAsWrittenForTests, rowRecords } from "./write/row-replay.ts";
