@@ -95,6 +95,12 @@ export const DOMAIN_ERROR_REASONS = {
     "too_many_artifacts",
     "unknown_block_type",
     "queries_need_agent",
+    // Sharing an Artifact (12-artifacts/06-sharing «2. What cannot be shared»).
+    "too_many_shares",
+    "already_has_access",
+    "share_withdrawn",
+    "share_unavailable",
+    "share_linked_table",
   ],
   unknown_table: [],
   unknown_field: [],
@@ -112,6 +118,7 @@ export const DOMAIN_ERROR_REASONS = {
     "channel",
     "artifact",
     "revision",
+    "share",
     "skill",
     "skill_file",
     // `slots.cancel_deletion`, `slots.deletion_status`: no such whole-slot deletion (04-contract-types §9).

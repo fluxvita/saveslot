@@ -120,6 +120,12 @@ export interface ErrorDetails {
    */
   deletions?: ItemId[];
 
+  /**
+   * `share_linked_table`: the linked tables the queries read, `via` the derived table one is read
+   * through.
+   */
+  tables?: Array<{ name: string; via?: string }>;
+
   // unknown_table / unknown_field
   name?: string;
   /** At most 3 visible names. */

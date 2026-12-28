@@ -4,7 +4,7 @@
 // count up to which re-deletion has been done:
 // - the same: reconciliation, the register corrected by what storage holds;
 // - larger (a restore, or an import, in between): re-deletion by the register, the `insight`
-//   baselines cleared, the count raised last, so that a stop half way does it all again.
+//   baselines cleared and the shares deleted, the count raised last, so that a stop half way does it all again.
 
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, type AppTx, withAppStorage } from "./app-storage.ts";
@@ -97,6 +97,9 @@ export async function settleArtifactRegister(o: {
         await a.query(
           `UPDATE ${S}.artifact_revisions SET baselines = NULL WHERE baselines IS NOT NULL`,
         );
+        // Every share made before is void: one withdrawn after the backup would come back with it
+        // (06-sharing «7. Other changes»).
+        await a.query(`DELETE FROM ${S}.artifact_shares`);
         const back = await a.query<{ id: string; rev: number; spec: string }>(
           `SELECT a.id, a.rev, r.spec FROM ${S}.artifacts a
              JOIN ${S}.artifact_revisions r ON r.artifact_id = a.id AND r.rev = a.rev

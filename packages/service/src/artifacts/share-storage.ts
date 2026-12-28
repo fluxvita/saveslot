@@ -1,0 +1,121 @@
+// Shares in application-layer storage (12-artifacts/06-sharing «6. Where it is stored», table
+// `artifact_shares`), in a transaction that uses it (`withAppStorage`). A share holds no user ID
+// and no name of the other account: the control database's index does.
+
+import { APP_SCHEMA, type AppTx } from "../app-storage.ts";
+
+const S = APP_SCHEMA;
+
+/** At most this many shares in force for one Artifact (06-sharing «1. How a share is made»). */
+export const SHARES_MAX = 20;
+/** How long a withdrawn share is kept, so that a confirmation sent again is refused (§5). */
+export const WITHDRAWN_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface StoredShare {
+  readonly id: string;
+  readonly artifact: string;
+  readonly kind: string;
+  readonly viewer: string;
+  readonly confirmedBy: string;
+  readonly confirmedAt: string;
+  readonly hash: string;
+  /** What the hash covers; null once the share has ended. */
+  readonly content: string | null;
+  readonly restores: number;
+  readonly withdrawnAt: string | null;
+}
+
+interface Row {
+  id: string;
+  artifact_id: string;
+  kind: string;
+  viewer: string;
+  confirmed_by: string;
+  confirmed_at: string;
+  hash: string;
+  content: string | null;
+  restore_count: number | string;
+  withdrawn_at: string | null;
+}
+const shareOf = (r: Row): StoredShare => ({
+  id: r.id,
+  artifact: r.artifact_id,
+  kind: r.kind,
+  viewer: r.viewer,
+  confirmedBy: r.confirmed_by,
+  confirmedAt: r.confirmed_at,
+  hash: r.hash,
+  content: r.content,
+  restores: Number(r.restore_count),
+  withdrawnAt: r.withdrawn_at,
+});
+const COLUMNS = `id, artifact_id, kind, viewer, confirmed_by, confirmed_at, hash, content,
+  restore_count, withdrawn_at`;
+
+/**
+ * Whether a share gives access at restore count `restores`: not withdrawn, of a kind this version
+ * knows, and not made before a restore.
+ */
+export const inForce = (s: StoredShare, restores: number): boolean =>
+  s.withdrawnAt === null && s.kind === "account" && s.restores === restores;
+
+export async function readShare(a: AppTx, id: string): Promise<StoredShare | undefined> {
+  const r = await a.query<Row>(`SELECT ${COLUMNS} FROM ${S}.artifact_shares WHERE id = $1`, [id]);
+  return r.rows[0] === undefined ? undefined : shareOf(r.rows[0]);
+}
+
+/** The Artifact's shares not withdrawn, in the order they were confirmed. */
+export async function sharesOf(a: AppTx, artifact: string): Promise<StoredShare[]> {
+  const r = await a.query<Row>(
+    `SELECT ${COLUMNS} FROM ${S}.artifact_shares
+      WHERE artifact_id = $1 AND withdrawn_at IS NULL ORDER BY confirmed_at, id`,
+    [artifact],
+  );
+  return r.rows.map(shareOf);
+}
+
+/** Writes a share, in force from the commit on. */
+export async function insertShare(
+  a: AppTx,
+  s: Omit<StoredShare, "kind" | "withdrawnAt">,
+): Promise<void> {
+  await a.query(
+    `INSERT INTO ${S}.artifact_shares
+       (id, artifact_id, kind, viewer, confirmed_by, confirmed_at, hash, content, restore_count)
+     VALUES ($1, $2, 'account', $3, $4, $5, $6, $7, $8)`,
+    [s.id, s.artifact, s.viewer, s.confirmedBy, s.confirmedAt, s.hash, s.content, s.restores],
+  );
+}
+
+/** Records another confirmation of a share: what it covers now. */
+export async function reconfirmShare(
+  a: AppTx,
+  id: string,
+  s: Pick<StoredShare, "confirmedBy" | "confirmedAt" | "hash" | "content">,
+): Promise<void> {
+  await a.query(
+    `UPDATE ${S}.artifact_shares SET confirmed_by = $2, confirmed_at = $3, hash = $4, content = $5
+      WHERE id = $1 AND withdrawn_at IS NULL`,
+    [id, s.confirmedBy, s.confirmedAt, s.hash, s.content],
+  );
+}
+
+/**
+ * Ends a share: the instant kept, what it covered cleared. Ending one again changes nothing, and
+ * one that is not there is no error (06-sharing «1. How a share is made»).
+ */
+export async function endShare(a: AppTx, id: string, at: string): Promise<void> {
+  await a.query(
+    `UPDATE ${S}.artifact_shares SET withdrawn_at = $2, content = NULL
+      WHERE id = $1 AND withdrawn_at IS NULL`,
+    [id, at],
+  );
+}
+
+/** Deletes the shares withdrawn longer ago than they are kept. */
+export async function deleteOldShares(a: AppTx, now: string): Promise<void> {
+  // Canonical instants (`toISOString()`): their order as text is their order in time.
+  await a.query(`DELETE FROM ${S}.artifact_shares WHERE withdrawn_at <= $1`, [
+    new Date(Date.parse(now) - WITHDRAWN_KEPT_MS).toISOString(),
+  ]);
+}
