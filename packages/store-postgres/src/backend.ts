@@ -826,12 +826,15 @@ type State = "open" | "closing" | "closed" | "failed";
 
 class TxHandle implements Tx {
   readonly #store: PostgresTenantStore;
+  /** The connection the transaction was opened on: every statement of it runs there. */
+  readonly #conn: Connection;
   #active = true;
   /** A statement of this transaction was refused: the database has aborted it. */
   failed = false;
 
-  constructor(store: PostgresTenantStore) {
+  constructor(store: PostgresTenantStore, conn: Connection) {
     this.#store = store;
+    this.#conn = conn;
   }
 
   end(): void {
@@ -848,7 +851,7 @@ class TxHandle implements Tx {
   ): Promise<QueryResult<R>> {
     this.#check();
     try {
-      const r = await this.#store._run(sql, params);
+      const r = await this.#store._run(this.#conn, sql, params);
       return { rows: r.rows as R[], affectedRows: affectedRows(r.command, r.rowCount) };
     } catch (e) {
       this.failed = true;
@@ -859,7 +862,7 @@ class TxHandle implements Tx {
   async exec(sql: string): Promise<void> {
     this.#check();
     try {
-      await this.#store._run(sql, undefined);
+      await this.#store._run(this.#conn, sql, undefined);
     } catch (e) {
       this.failed = true;
       throw e;
@@ -1146,13 +1149,18 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   /**
-   * @internal One statement on the store's connection. A connection that is gone fails the store:
-   * `commit_unknown` when the statement was the COMMIT, `connection_lost` for any other, which
-   * the database had not committed.
+   * @internal One statement on `conn`, a connection of the store. A connection that is gone fails
+   * the store: `commit_unknown` when the statement was the COMMIT, `connection_lost` for any other,
+   * which the database had not committed.
    */
-  async _run(sql: string, params: readonly SqlValue[] | undefined, commit = false) {
+  async _run(
+    conn: Connection,
+    sql: string,
+    params: readonly SqlValue[] | undefined,
+    commit = false,
+  ) {
     try {
-      return await this.#conn.run(sql, params);
+      return await conn.run(sql, params);
     } catch (e) {
       if (e instanceof Gone && this.#state === "open") this.#state = "failed";
       throw storeError(e, commit ? "commit_unknown" : "connection_lost");
@@ -1165,8 +1173,8 @@ export class PostgresTenantStore implements TenantStore {
     // write transaction comes before the reads made ahead of it (02-architecture §7 «Durability of
     // read_log»); one with `recordReads` keeps none, and nothing is opened for them.
     return countedCommit(
-      this.#enqueue(async () => {
-        const reads = (f: (tx: Tx) => Promise<void>) => this.#transaction("write", f);
+      this.#enqueue(async (conn) => {
+        const reads = (f: (tx: Tx) => Promise<void>) => this.#transaction(conn, "write", f);
         // The kernel's `flushReads`: the reads alone, all their transactions in this one turn;
         // `fn` is not called, the reads written are the answer.
         if (isReadsFlush(fn)) return (await writeBufferedReads(this, reads)) as T;
@@ -1174,7 +1182,7 @@ export class PostgresTenantStore implements TenantStore {
         await writeBufferedReads(this, reads).catch((e) => {
           throw markReadsNotWritten(e);
         });
-        return this.#transaction("write", fn);
+        return this.#transaction(conn, "write", fn);
       }),
     );
   }
@@ -1186,7 +1194,7 @@ export class PostgresTenantStore implements TenantStore {
   readonly [STORE_IDENTITY]: object = this;
 
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T> {
-    return this.#enqueue(() => this.#transaction("read", fn));
+    return this.#enqueue((conn) => this.#transaction(conn, "read", fn));
   }
 
   /**
@@ -1197,8 +1205,8 @@ export class PostgresTenantStore implements TenantStore {
    * leaves this import's in place.
    */
   seal(importId: string): Promise<"sealed" | "not_empty"> {
-    return this.#enqueue(() =>
-      this.#transaction("seal", async (tx) => {
+    return this.#enqueue((conn) =>
+      this.#transaction(conn, "seal", async (tx) => {
         const tail = await readTail(tx);
         if (tail === undefined || tail.seq !== 1) return "not_empty";
         await tx.query(
@@ -1215,8 +1223,8 @@ export class PostgresTenantStore implements TenantStore {
    * nothing when there is none or it is another import's.
    */
   unseal(importId: string): Promise<void> {
-    return this.#enqueue(() =>
-      this.#transaction("seal", async (tx) => {
+    return this.#enqueue((conn) =>
+      this.#transaction(conn, "seal", async (tx) => {
         await tx.query("DELETE FROM meta WHERE key = $1 AND value = $2", [
           META_KEYS.sealed,
           importId,
@@ -1227,7 +1235,7 @@ export class PostgresTenantStore implements TenantStore {
 
   /** The read records only: no tenant lock, no seal; the format checked (the port's `recordReads`). */
   recordReads<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.#enqueue(() => this.#transaction("reads", fn));
+    return this.#enqueue((conn) => this.#transaction(conn, "reads", fn));
   }
 
   /**
@@ -1570,18 +1578,18 @@ export class PostgresTenantStore implements TenantStore {
     // Stopped: the statement that ran finished, none after it runs.
     if (this.#purgeSignal?.aborted === true) throw STOPPED;
     await this.#purgeBeforeStep?.(step);
-    return this.#enqueue(async () => {
+    return this.#enqueue(async (conn) => {
       this.#ensureUsable();
       try {
-        await this.#conn.run(`SET lock_timeout = '${this.#purgeLockWaitMs}ms'`, undefined);
+        await conn.run(`SET lock_timeout = '${this.#purgeLockWaitMs}ms'`, undefined);
         try {
-          return { result: await this.#conn.run(sql, params) };
+          return { result: await conn.run(sql, params) };
         } finally {
           // RESET restores the session's default (the role's, the database's or the startup
           // value), not a value set before the step: no path of this backend sets lock_timeout
           // for the store's session, so the two are the same. One that does would need it read
           // and restored with set_config, as `execBounded` does.
-          if (!this.#conn.gone) await this.#conn.run("RESET lock_timeout", undefined);
+          if (!conn.gone) await conn.run("RESET lock_timeout", undefined);
         }
       } catch (e) {
         if (e instanceof Gone && this.#state === "open") this.#state = "failed";
@@ -1636,8 +1644,10 @@ export class PostgresTenantStore implements TenantStore {
     return this.#closed;
   }
 
-  #enqueue<T>(job: () => Promise<T>): Promise<T> {
-    const run = this.#tail.then(job, job);
+  /** Runs `job` in its turn, on the connection it is given for as long as it runs. */
+  #enqueue<T>(job: (conn: Connection) => Promise<T>): Promise<T> {
+    const turn = () => job(this.#conn);
+    const run = this.#tail.then(turn, turn);
     this.#tail = run.catch(() => {});
     return run;
   }
@@ -1667,8 +1677,9 @@ export class PostgresTenantStore implements TenantStore {
    * transaction (the port's `recordReads`) takes no lock and checks the format as a read does: a
    * read's record is part of the read, so a seal does not refuse it either.
    */
-  async #begin(mode: Mode): Promise<void> {
+  async #begin(conn: Connection, mode: Mode): Promise<void> {
     await this._run(
+      conn,
       mode === "read"
         ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
         : mode === "reads"
@@ -1678,18 +1689,19 @@ export class PostgresTenantStore implements TenantStore {
     );
     let rows: readonly { key: string; value: string }[];
     try {
-      if (mode === "write" || mode === "seal") await this._run(LOCK_SQL, undefined);
-      rows = (await this._run(GUARD_SQL, [META_KEYS.storageFormat, META_KEYS.sealed])).rows as {
+      if (mode === "write" || mode === "seal") await this._run(conn, LOCK_SQL, undefined);
+      rows = (await this._run(conn, GUARD_SQL, [META_KEYS.storageFormat, META_KEYS.sealed]))
+        .rows as {
         key: string;
         value: string;
       }[];
     } catch (e) {
-      if (!this.#conn.gone) await this._run("ROLLBACK", undefined).catch(() => {});
+      if (!conn.gone) await this._run(conn, "ROLLBACK", undefined).catch(() => {});
       throw e;
     }
     const format = Number(rows.find((r) => r.key === META_KEYS.storageFormat)?.value);
     const refuse = async (e: PostgresStoreError): Promise<never> => {
-      await this._run("ROLLBACK", undefined).catch(() => {});
+      await this._run(conn, "ROLLBACK", undefined).catch(() => {});
       throw e;
     };
     if (format > this.formatVersion) {
@@ -1703,7 +1715,7 @@ export class PostgresTenantStore implements TenantStore {
     // Older than opened: put back from an older backup under a running server, which a restore
     // forbids (it is done stopped). A defect, not guessed at.
     if (!(format === this.formatVersion)) {
-      await this._run("ROLLBACK", undefined).catch(() => {});
+      await this._run(conn, "ROLLBACK", undefined).catch(() => {});
       throw new Error(
         `storage format ${String(format)} is not the one this store opened (${this.formatVersion})`,
       );
@@ -1715,16 +1727,16 @@ export class PostgresTenantStore implements TenantStore {
     }
   }
 
-  async #transaction<T>(mode: Mode, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  async #transaction<T>(conn: Connection, mode: Mode, fn: (tx: Tx) => Promise<T>): Promise<T> {
     this.#ensureUsable();
-    await this.#begin(mode);
-    const tx = new TxHandle(this);
+    await this.#begin(conn, mode);
+    const tx = new TxHandle(this, conn);
     let result: T;
     try {
       result = await fn(tx);
     } catch (e) {
       tx.end();
-      if (!this.#conn.gone) await this._run("ROLLBACK", undefined).catch(() => {});
+      if (!conn.gone) await this._run(conn, "ROLLBACK", undefined).catch(() => {});
       throw e;
     }
     tx.end();
@@ -1732,7 +1744,7 @@ export class PostgresTenantStore implements TenantStore {
     if (this.#state === "failed") this.#ensureUsable();
     if (tx.failed) {
       // PostgreSQL would turn COMMIT into ROLLBACK silently; make it an error instead.
-      await this._run("ROLLBACK", undefined).catch(() => {});
+      await this._run(conn, "ROLLBACK", undefined).catch(() => {});
       throw new PostgresStoreError(
         "transaction_failed",
         "a statement in this transaction failed; the transaction was rolled back",
@@ -1741,7 +1753,7 @@ export class PostgresTenantStore implements TenantStore {
     // Only a write's COMMIT leaves anything in doubt when the connection ends under it.
     let done: Awaited<ReturnType<typeof this._run>>;
     try {
-      done = await this._run("COMMIT", undefined, mode !== "read");
+      done = await this._run(conn, "COMMIT", undefined, mode !== "read");
     } catch (e) {
       // Its outcome not known: told, as a waiter woken for nothing reads again.
       this.#appended.tell(tx);

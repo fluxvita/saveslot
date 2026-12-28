@@ -792,6 +792,21 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
+      "reads asked at once after a write has answered all see it, whichever connection each runs on",
+      async () => {
+        await withStore(pg.name(), async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE t (x INT)"));
+          for (let n = 1; n <= 20; n++) {
+            await s.write((tx) => tx.query("INSERT INTO t VALUES ($1)", [n]));
+            const seen = await Promise.all(Array.from({ length: 4 }, () => count(s, "t")));
+            expect(seen).toEqual([n, n, n, n]);
+          }
+        });
+      },
+      T,
+    );
+
+    it(
       "a write holds the tenant's advisory lock until it ends; a read holds none",
       async () => {
         const db = pg.name();
