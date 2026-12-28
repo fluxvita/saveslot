@@ -846,6 +846,40 @@ describe("an Artifact shared by an invitation", () => {
     );
 
     it(
+      "the control database gone in the middle of it: before the queries or after them, the same answer",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        const read = t.anchor.read;
+        try {
+          for (const good of [0, 1]) {
+            let reads = 0;
+            t.anchor.read = (of) =>
+              reads++ < good
+                ? read.call(t.anchor, of)
+                : Promise.reject(Object.assign(new Error("db-7 is gone"), { code: "ECONNRESET" }));
+            warned.length = 0;
+            const e = await see(share).catch((x: unknown) => x);
+            expect(e).toMatchObject({
+              code: "unavailable",
+              detail: { reason: "busy", retry_after: 1 },
+            });
+            expect(warned).toEqual([{ event: "shared_index_unread", error: "ECONNRESET" }]);
+            // Listed all the same, as one whose tenant cannot be read.
+            reads = good;
+            const { shared } = (await list()) as Loose;
+            expect(shared.find((x: Loose) => x.share === share)).toMatchObject({
+              unavailable: true,
+            });
+          }
+        } finally {
+          t.anchor.read = read;
+        }
+        expect((await see(share)) as Loose).toHaveProperty("queries");
+      },
+      T,
+    );
+
+    it(
       "one at a time and 30 a minute for each share, the one answer for either; another share is not held",
       async () => {
         const { resultId: share } = await confirm(await accepted());

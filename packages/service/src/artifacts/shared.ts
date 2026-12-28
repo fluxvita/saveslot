@@ -12,7 +12,7 @@ import { TenantRateLimiter } from "../rate-limit.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import { errorKind } from "../tenant-deletion.ts";
 import { tenantNames } from "../tenant-names.ts";
-import { type TenantPool, TenantPoolError } from "../tenant-pool.ts";
+import { type OpenTenant, type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { invalid } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
 import {
@@ -107,6 +107,13 @@ export class SharedWithMe {
     }
   }
 
+  /** As the owner, in their tenant; its anchor is in the control database, so read as that is. */
+  #as(t: OpenTenant) {
+    const { tenant, ctx } = ownerCall(this.#d.role, t);
+    const read: OpenTenant["anchor"]["read"] = (of) => this.#control(() => t.anchor.read(of));
+    return { ctx, tenant: { ...tenant, anchor: { read } } };
+  }
+
   /**
    * `shared.list`, the latest first; `position`: what the cursor given held (`kernelCall`). A share
    * no longer in force is left out, so a page may be short.
@@ -163,7 +170,7 @@ export class SharedWithMe {
     const known = { share: row.share, ...(userName !== undefined ? { from: userName } : {}) };
     try {
       const { title, confirmedAt } = await this.#d.pool.use(row.tenant, (t) =>
-        sharedTitle({ ...ownerCall(this.#d.role, t), share: row.share, viewer: row.viewer }),
+        sharedTitle({ ...this.#as(t), share: row.share, viewer: row.viewer }),
       );
       return title === undefined
         ? { ...known, confirmed_at: confirmedAt, available: false }
@@ -205,7 +212,7 @@ export class SharedWithMe {
       return await this.#d.pool.use(row.tenant, (t) =>
         sharedEvaluate({
           ...o,
-          ...ownerCall(this.#d.role, t),
+          ...this.#as(t),
           cursors: this.#d.cursors,
           viewer: row.viewer,
         }),
