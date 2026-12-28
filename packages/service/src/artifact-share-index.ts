@@ -7,8 +7,9 @@ import type { Tx } from "@fluxvita/saveslot-kernel";
 
 /**
  * Empty when made. One row for an account and an Artifact: one left from before a restore of the
- * tenant, told by its `restore_count`, stays until the Artifact is shared with the account again,
- * whose row takes its place. When the share was written is on its invitation alone.
+ * tenant, told by its `restore_count`, stays until its owner takes it off with `artifact.unshare`,
+ * or shares the Artifact with the account again, whose row takes its place. When the share was
+ * written is on its invitation alone.
  */
 export const ARTIFACT_SHARE_INDEX = `CREATE TABLE artifact_share_index (
   share text PRIMARY KEY,
