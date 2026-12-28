@@ -12,10 +12,11 @@
 // out, and `<kind>-cancelled.ndjson.gz`, the same cancelled, each with a conflict open on the row;
 // and `rows.json`, the row of each and the number of the request the value is from.
 //
-// `chain-<kind>.ndjson.gz`, on event and timeless tables: "quince" said twice, put back twice, then
-// "medlar", put back once. The later "quince" is deleted, then "medlar", whose deletion makes the
-// last write-back take "quince"; the first of the two is cancelled, the second is pending. The
-// value is asked for at the first "quince".
+// `chain-<kind>.ndjson.gz`, on event and timeless tables: "quince", "plum", "quince" again, put back
+// twice, then "medlar", put back once. "plum" and the later "quince" are deleted together, then
+// "medlar", whose deletion makes the last write-back take the first "quince"; the first of the two
+// is cancelled, the second is pending. With the later "quince" deleted alone the history does not
+// show what the sample is for. The value is asked for at the first "quince".
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
