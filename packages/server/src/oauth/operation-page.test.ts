@@ -36,6 +36,14 @@ const TENANT = `tn_${"5".repeat(26)}` as const;
 const USER = `u_${"4".repeat(26)}` as const;
 const FAR = "2099-01-01T00:00:00.000Z";
 const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
+let signIns = 0;
+const FIRST_SIGN_IN = Date.now() + 3_600_000;
+/**
+ * When the person signed in, another instant each time: the page takes two of one instant for one
+ * signing in, which carries out one operation. Counted, not read from the clock, as the instants of
+ * two tests could then be the same one. An hour ahead, so newer than any operation asked for here.
+ */
+const newSignIn = () => new Date(FIRST_SIGN_IN + ++signIns * 1000).toISOString();
 
 let bed: OAuthTestBed;
 let server: Server;
@@ -202,7 +210,7 @@ const DO = 'value="do"';
 
 it("a platform that does not ask again: its new login is the same signing in, and carries out no second one", async () => {
   const [x, y] = [await ask("phone"), await ask("tablet")];
-  const signedIn = soon(500);
+  const signedIn = newSignIn();
   who = external("l1", signedIn);
   expect((await press((await get(x.page)).text, "do")).status).toBe(200);
   // Asked to sign in again, the platform signs another assertion of the same signing in.
@@ -217,14 +225,14 @@ it("a platform that does not ask again: its new login is the same signing in, an
   expect(page).toContain(`saveslot approve ${y.id}`);
   expect(await statusOf(y.id)).toBe("waiting");
   // Signed in for it after all.
-  who = external("l3", soon(900));
+  who = external("l3", newSignIn());
   expect((await press((await get(y.page)).text, "do")).status).toBe(200);
   expect(await statusOf(y.id)).toBe("executed");
 });
 
 it("the tenant not to be had: nothing is done, it waits again, and the page there can do it", async () => {
   const { id, page } = await ask("watch");
-  who = external("l4", soon(1100));
+  who = external("l4", newSignIn());
   const shown = (await get(page)).text;
   lend = () => {
     throw new Error("unreachable");
@@ -242,7 +250,7 @@ it("the tenant not to be had: nothing is done, it waits again, and the page ther
 
 it("the web session signed out while the tenant was not to be had: it no longer waits", async () => {
   const { id, page } = await ask("glasses");
-  who = external("l5", soon(1300));
+  who = external("l5", newSignIn());
   const shown = (await get(page)).text;
   lend = async () => {
     await bed.control.write((tx) => voidPendingOf(tx, [`s${n}`]));
@@ -259,7 +267,7 @@ it("the web session signed out while the tenant was not to be had: it no longer 
 
 it("an error that is not the contract's once it had begun: it may have been done", async () => {
   const { id, page } = await ask("clock");
-  who = external("l6", soon(1500));
+  who = external("l6", newSignIn());
   const shown = (await get(page)).text;
   lend = (t) => ({
     ...t,
@@ -300,7 +308,7 @@ describe("an export", () => {
 
   it("the tenant not to be had: no file, it waits again, and the page there downloads it", async () => {
     const { id, page } = await ask("", true);
-    who = external("e1", soon(1700));
+    who = external("e1", newSignIn());
     const shown = (await get(page)).text;
     lend = () => {
       throw new Error("unreachable");
@@ -319,7 +327,7 @@ describe("an export", () => {
 
   it("failed before its first line: the page says that no file was given", async () => {
     const { id, page } = await ask("", true);
-    who = external("e2", soon(1900));
+    who = external("e2", newSignIn());
     const shown = (await get(page)).text;
     reads(async () => {
       throw lost;
@@ -332,7 +340,7 @@ describe("an export", () => {
 
   it("is executed once the download has begun; cut off after that, its answer has no end", async () => {
     const { id, page } = await ask("", true);
-    who = external("e3", soon(2100));
+    who = external("e3", newSignIn());
     const shown = (await get(page)).text;
     let fail!: () => void;
     const gate = new Promise<void>((r) => {
@@ -355,7 +363,7 @@ describe("an export", () => {
 
   it("pressed twice: one file, and the other answer says that the download was started", async () => {
     const { id, page } = await ask("", true);
-    who = external("e5", soon(2500));
+    who = external("e5", newSignIn());
     const shown = (await get(page)).text;
     // The first is held before its first line, claimed and not begun.
     let go!: () => void;
@@ -386,7 +394,7 @@ describe("an export", () => {
   it("sent twice at once: the same, whichever is first", async () => {
     for (let i = 0; i < 5; i++) {
       const { page } = await ask("", true);
-      who = external(`f${i}`, soon(2700 + i * 200));
+      who = external(`f${i}`, newSignIn());
       const shown = (await get(page)).text;
       const both = await Promise.all([press(shown, "do"), press(shown, "do")]);
       expect(both.map((r) => r.status).sort()).toEqual([200, 410]);
@@ -398,7 +406,7 @@ describe("an export", () => {
 
   it("waits 5 minutes for a browser that takes nothing: it may be asking where to save the file", async () => {
     const { page } = await ask("", true);
-    who = external("e4", soon(2300));
+    who = external("e4", newSignIn());
     const shown = (await get(page)).text;
     // Every write is one the browser has not taken yet, and takes in a moment.
     answering = (res) => {
