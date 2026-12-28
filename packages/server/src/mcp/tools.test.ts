@@ -1272,7 +1272,7 @@ group("scope", () => {
   });
 
   // An agent decides whether to ask right after it lists the sources, and copies the `link` it is
-  // given: both are said there, in the words of slot_change's Precondition (05 §4.3 «Exception»).
+  // given: both are said there, to the effect of slot_change's Precondition (05 §4.3 «Exception»).
   it("channel_list and channel_tables: only adding linked tables is not asked about first, said where slot_change is listed", () => {
     const names = (scopes: Parameters<typeof principal>[0]) =>
       new Set(toolsFor(principal(scopes), { linked: true }).map((t) => t.name));
