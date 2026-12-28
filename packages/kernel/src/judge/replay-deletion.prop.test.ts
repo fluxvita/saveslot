@@ -2691,3 +2691,89 @@ describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
     expect(samples).toBeGreaterThan(0);
   });
 });
+
+describe("who states the days of what a decision or a revert wrote back (a property counterexample)", () => {
+  // State table. #10 f2 = 1 from 10-01. Something writes f2 = 3 back over [11-01, 11-03): it says no
+  // day itself, it has those of the writes it rests on. #60, seen #10 only, evidence pointed at,
+  // repeats 1 from 10-01: a candidate over [11-01, 11-03) only, told apart by those days. #70 is
+  // stale too, and the conflict is resolved by going back to the value before. With the writes that
+  // state 11-01 deleted nobody does any more, #60 counts on the whole, and the resolution's
+  // write-back holds from 10-01 (03-deletion «The authoritative definition of reverting», step 2);
+  // while one of them stands it holds from 11-01. Seed -1180722621, for the first.
+  const from = (a: string, b?: string) => ({
+    from: { mode: "given", value: a },
+    to: b === undefined ? { mode: "open" } : { mode: "given", value: b },
+  });
+  const wrote = (
+    op: number,
+    seen: number,
+    valid: ReturnType<typeof from>,
+    value: string,
+    explicit?: boolean,
+  ) => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    valid,
+    fields: {
+      f2: { value, sources: [`S${op}`], ...(explicit === undefined ? {} : { explicit }) },
+    },
+    acknowledge: ["overwrite"],
+  });
+  const part = from("2026-11-01", "2026-11-03");
+  const decided = (after: number, kind: Decision["kind"]): Decision => ({
+    after,
+    pick: 0,
+    kind,
+    flag: 0,
+    focus: false,
+  });
+  const none = { ...STATE, required: [] } as Schema;
+  it.each([
+    // The candidate #40 taken.
+    ["take_candidate", [wrote(40, 0, part, "3", false)], [decided(1, "take")], ["S40"]],
+    // #30, then #40 over it, #50 a candidate against that; back to #30's value.
+    [
+      "take_previous",
+      [wrote(30, 10, part, "3"), wrote(40, 30, part, "5"), wrote(50, 30, part, "7", false)],
+      [decided(3, "previous")],
+      ["S30", "S40", "S50"],
+    ],
+    // #50 over #40, undone.
+    [
+      "undo",
+      [
+        wrote(40, 10, part, "3"),
+        wrote(50, 40, part, "5"),
+        { kind: "undo", op: 55, event: 56, target: 50, acknowledge: ["overwrite"] },
+      ],
+      [],
+      ["S40", "S50"],
+    ],
+  ] as const)("written back by %s", (_, middle, decisions, stating) => {
+    const ops = [
+      wrote(10, 0, from("2026-10-01"), "1"),
+      ...middle,
+      wrote(60, 10, from("2026-10-01"), "1", true),
+      wrote(70, 10, from("2026-11-01"), "9", false),
+    ] as unknown as Op[];
+    const all = [...decisions, decided(ops.length - 1, "previous")];
+    const { table, steps } = judged(none, ops, all);
+    const kept = steps.map((x) => x.op);
+    const last = kept.at(-1) as Op;
+    expect(last).toMatchObject({ kind: "resolve", decision: "take_previous" });
+    const startsWith = (deleted: readonly string[]) =>
+      replayDeletion(
+        table,
+        steps.map((x) => x.judgement.record),
+        deletedContributions(kept, new Set(deleted), true),
+      )
+        .state.items.filter((x) => x.event === last.event && x.status === "applied")
+        .map((x) => x.valid[0]?.from);
+    expect(startsWith([])).toEqual(["2026-11-01"]);
+    expect(startsWith(stating)).toEqual(["2026-10-01"]);
+    for (const deleted of [stating, ...stating.map((x) => [x])])
+      compare(none, true, ops, all, deleted);
+  });
+});
