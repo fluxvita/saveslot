@@ -196,7 +196,7 @@ describe("a deletion's positions", () => {
     expect(paths(got)).toEqual(["60 backfill/t1/f4/0", "100 summary"]);
   });
 
-  it("a carried source: listed with its field when what it carries is taken away or dropped", () => {
+  it("a carried source: listed with its field when what it carries is taken away or restated", () => {
     const index = {
       ...emptyIndex,
       deps: indexed({
@@ -208,7 +208,7 @@ describe("a deletion's positions", () => {
     const got = positionsOf({
       sources: [22],
       deleted: new Set(["23/f2"]),
-      // 25/f2/0 restated as dropped; 26/f2/0 restated, still a contribution: its carrier stands.
+      // 25/f2/0 restated as dropped; 26/f2/0 restated, still a contribution: its value can be another.
       restated: [restated(25, "f2", 0, "dropped"), restated(26, "f2", 0, "applied")],
       index,
       self: SELF,
@@ -218,6 +218,8 @@ describe("a deletion's positions", () => {
       "50 sources/f2/0",
       "51 fields/f2/0",
       "51 sources/f2/0",
+      "52 fields/f2/0",
+      "52 sources/f2/0",
       "100 summary",
     ]);
   });

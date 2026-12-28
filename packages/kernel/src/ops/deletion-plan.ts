@@ -1098,7 +1098,7 @@ export async function planDeletionOf(
             ).restated
           : undefined;
       // What its own list clears, the event restates as it is too (09 §5.9 rule 2): by a dep
-      // deleted or restated alone, or a carried item deleted or restated alone as dropped.
+      // or a carried item deleted or restated alone.
       const byRef = new Map(
         (alone ?? []).map((r) => [`${r.item.event}/${r.item.target}/${r.item.k}`, r]),
       );
@@ -1119,7 +1119,7 @@ export async function planDeletionOf(
           withOthers
             ? {
                 dep: (d) => takenHere(d) || byRef.has(ref(d)),
-                carried: (d) => takenHere(d) || byRef.get(ref(d))?.status === "dropped",
+                carried: (d) => takenHere(d) || byRef.has(ref(d)),
               }
             : undefined,
           replayOthers,

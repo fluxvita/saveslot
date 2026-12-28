@@ -117,8 +117,7 @@ export class BlockModel {
    * Deletion `id` confirmed: its event worked out with the deletions still pending, rule 2 told
    * what its own list clears; its list of positions from its replay alone (09 §3.5 rule 1): a block
    * as written of a contribution it deletes, a restatement of an item it deletes or restates, and
-   * any block one of whose deps it deletes or restates, or a carried item of which it deletes or
-   * restates as dropped.
+   * any block one of whose deps, or a carried item of which, it deletes or restates.
    */
   confirm(id: string, deleted: ReadonlySet<string>): void {
     const before = this.pending();
@@ -154,7 +153,6 @@ export class BlockModel {
     const own = new Map(alone.map((r) => [ref(r.item), r]));
     const here = (d: ItemRef) => deleted.has(etOf(d));
     const dep = (d: ItemRef) => here(d) || own.has(ref(d));
-    const carried = (d: ItemRef) => here(d) || own.get(ref(d))?.status === "dropped";
     const res = deletionResult(
       this.table,
       this.records,
@@ -165,7 +163,7 @@ export class BlockModel {
       this.latest(before),
       new Set(),
       // As the delete operation passes it: only with another deletion on the row.
-      pendingIds.length > 0 ? { dep, carried } : undefined,
+      pendingIds.length > 0 ? { dep, carried: dep } : undefined,
     );
     const positions = new Set<Block>();
     for (const blk of this.blocks) {
@@ -174,7 +172,7 @@ export class BlockModel {
         (blk.kind === "written" && deleted.has(blk.item.slice(0, blk.item.lastIndexOf("/")))) ||
         restates ||
         blk.b.deps.some(dep) ||
-        (blk.b.carried ?? []).some(carried)
+        (blk.b.carried ?? []).some(dep)
       )
         positions.add(blk);
     }
