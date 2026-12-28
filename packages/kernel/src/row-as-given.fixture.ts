@@ -19,6 +19,7 @@ import { stateCellsByGiver } from "./judge/versions.ts";
 import { openItemsOn } from "./pending/index.ts";
 import { visibleSlots } from "./read/slots.ts";
 import { timelineInTx } from "./read/timeline.ts";
+import { physical } from "./store/layout.ts";
 import type { ReadTx } from "./store/ports.ts";
 import { restoreHistory } from "./store/restore-point.ts";
 import { canonical, valueOut } from "./time/index.ts";
@@ -288,6 +289,13 @@ async function timelineDiffers(
   const visible = (await visibleSlots(tx, { kind: "all" })).find((s) => s.slot === slot);
   const table = visible?.tables.find((t) => t.id === compiled.id) as Any;
   if (visible === undefined || table === undefined) return undefined;
+  // A row with no version left has no history: `history` answers `not_found` (read/history.ts
+  // `historyTarget`) before it reads a timeline.
+  const versions = await tx.query(
+    `SELECT 1 FROM ${physical(table).versions} WHERE row_id = $1 LIMIT 1`,
+    [id],
+  );
+  if (versions.rows.length === 0) return undefined;
   const kind =
     table.time.type === "state" ? "state" : table.time.type === "event" ? "event" : "timeless";
   const names = new Map<string, string>(table.fields.map((f: Any) => [f.id, f.name]));
