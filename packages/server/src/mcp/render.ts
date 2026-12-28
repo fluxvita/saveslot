@@ -3527,7 +3527,6 @@ function resolve(r: R, now: Date): Line[] {
           ...(sc["slot"] !== undefined
             ? [t`Slot renamed to ${tableOf(sc["slot"])}: name it so from now on.`]
             : []),
-          ...sourceDeletionLost(sc["source_deletion_lost"], "", true),
         ]
       : migrationOf(sc);
   const cancelled = isObj(r["cancelled"]) ? cancelledLines(r) : [];
@@ -3733,21 +3732,6 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
   return t`${pad === "" ? [] : t`  `}Impact: ${rowCount(impact["rows_affected"])} to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }
 
-/**
- * What confirming takes from the rows already in the tables it rebuilds or drops (04-contract-types
- * §5.3 `source_deletion_lost`; 07-scope-v1 §7): said before, with what to do first; after it, as what has happened.
- */
-function sourceDeletionLost(x: unknown, pad: "" | "  ", done: boolean): Line[] {
-  const tables = arr(x);
-  if (tables.length === 0) return [];
-  const names = join(tables.map(tableOf), t`, `);
-  return [
-    done
-      ? t`A source that recorded something in ${names} until now can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there; records added from now on can be deleted by their source. Tell the user.`
-      : t`${pad === "" ? [] : t`  `}Once confirmed, a source that recorded something in ${names} until then can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records there: tell the user before confirming; if something is to go, delete it first and wait until that deletion has run.`,
-  ];
-}
-
 /** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */
 const failureWhy = (x: unknown): Part[] =>
   x === "out_of_range"
@@ -3805,7 +3789,6 @@ function schemaChangeItem(r: R, now: Date, who?: RenderFor): Line[] {
     t`  Draft ${idOf(r["draft"])} → schema v${count(r["target_sv"])}`,
     ...changeLines(r["changes"], open, "    "),
     schemaImpactLine(r["impact"], "  "),
-    ...sourceDeletionLost(obj(r["impact"])["source_deletion_lost"], "  ", false),
     ...migrationLines(r["migration"]),
     ...closedLines(r),
   ];
@@ -3853,7 +3836,6 @@ function schemaChange(
   }
   out.push(...viewLine(r));
   out.push(...changeLines(r["changes"], !applied, "  "), schemaImpactLine(r["impact"], ""));
-  out.push(...sourceDeletionLost(obj(r["impact"])["source_deletion_lost"], "", false));
   // The unconfirmed draft this one took the place of (04-contract-types §5.3 `superseded_draft`).
   if (typeof r["superseded_draft"] === "string") {
     out.push(
