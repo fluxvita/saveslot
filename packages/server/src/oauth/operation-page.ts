@@ -21,6 +21,7 @@ import {
   type CurrentUser,
   claimOnPage,
   confirmationLive,
+  errorKind,
   escapeHtml,
   type IdentityRequest,
   isAskedSharing,
@@ -170,7 +171,10 @@ export async function operationPage(o: OperationPage): Promise<number> {
               p.tenant,
               p.params as unknown as RecordedParams["artifact.share_confirm"],
             )
-            .catch(() => undefined)
+            .catch((e: unknown) => {
+              ctx.warn("confirmation_account_unread", { confirmation: p.id, error: errorKind(e) });
+              return undefined;
+            })
         : undefined;
     const doable = good && (p.kind !== "artifact.share_confirm" || other?.account !== undefined);
     const offered = doable ? `${DO} ${DECLINE}` : DECLINE;
