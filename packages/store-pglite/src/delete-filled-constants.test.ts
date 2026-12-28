@@ -564,6 +564,99 @@ it(
   T,
 );
 
+// Not followed to the candidate that stated them, its ends would have no source, and any deletion
+// touching the row would take the stretch.
+it(
+  "ends stated by a candidate taken since: a deletion of another word on the row leaves the stretch",
+  async () => {
+    const fields = (owner: Op) => [budget([AMOUNT, owner, text("note")])];
+    await draft(fields(text("owner")));
+    const first = await start("we said keepone", "2026-01-01", { amount: "1", owner: "ann" });
+    await say("we said keeptwo", {
+      valid_from: "2026-03-01",
+      valid_to: "open",
+      set: { owner: null },
+    });
+    await say(
+      "we said keepthree",
+      { valid_from: "2026-05-02", valid_to: "2026-07-03", set: { owner: "dora" } },
+      first,
+    );
+    await takeCandidate();
+    await say("we said otherword", {
+      valid_from: "2026-05-20",
+      valid_to: "2026-06-20",
+      set: { note: "marmalade" },
+    });
+    await draft(fields(FILLED));
+    const before = (await shown()).filter((x) => x.includes("unset"));
+    expect(before).toHaveLength(2);
+    const d = await drop("otherword");
+    expect(d.fills).toBe(0);
+    expect((await shown()).filter((x) => x.includes("unset"))).toEqual(before);
+    await finish("executed", d.id, ["otherword", "marmalade", "2026-05-20", "2026-06-20"]);
+  },
+  T,
+);
+
+// It says no end itself: it stopped where the earlier one ends, and so gives that day too.
+it(
+  "a write that only stopped at the day a stretch begins: the stretch goes with it",
+  async () => {
+    await draft([budget([AMOUNT, text("owner")])]);
+    await start("we said keepone", "2026-01-01", { amount: "1" });
+    await say("we said keeptwo", {
+      valid_from: "2026-01-03",
+      valid_to: "2026-02-13",
+      set: { owner: "ann" },
+    });
+    await say("we said secretword", { valid_from: "2026-01-05", set: { owner: "dora" } });
+    await draft([budget([AMOUNT, FILLED])]);
+    expect(await shown()).toEqual([
+      "2026-01-01..2026-01-03 1 unset",
+      "2026-01-03..2026-01-05 1 ann",
+      "2026-01-05..2026-02-13 1 dora",
+      "2026-02-13.. 1 unset",
+    ]);
+    const d = await drop("secretword");
+    expect(d.fills).toBe(1);
+    expect(await shown()).toEqual([
+      "2026-01-01..2026-01-03 1 unset",
+      "2026-01-03..2026-02-13 1 ann",
+      "2026-02-13.. 1 null",
+    ]);
+    await finish("executed", d.id, ["secretword", "dora", "2026-01-05"]);
+  },
+  T,
+);
+
+it(
+  "two deletions on such a row: cancelling the first says which to cancel before it",
+  async () => {
+    await draft([budget([AMOUNT, text("owner")])]);
+    await start("we said one", "2026-01-02", { amount: "a1", owner: "o1" });
+    await say("we said five", { valid_from: "2026-05-06", set: { owner: "o5" } });
+    await say("we said two", { valid_from: "2026-03-04", set: { owner: null } });
+    const undone = Number((await rows("SELECT max(op) AS op FROM log_events"))[0].op);
+    await draft([budget([AMOUNT, FILLED])]);
+    await w("we said back", [{ table: "budget", entity, revert: { undo: undone } }]);
+    const before = await shown();
+    const one = await drop("said two");
+    const two = await drop("said five");
+    const e: Any = await end("cancelled", one.id).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e?.detail).toMatchObject({ kind: "item_numbered_anew", deletions: [two.id] });
+    expect(e.message).toContain(two.id);
+    await end("cancelled", two.id);
+    await end("cancelled", one.id);
+    expect(await shown()).toEqual(before);
+    await same();
+  },
+  T,
+);
+
 describe.each(HOW)("a filled stretch beginning where a write undone began, %s", (how) => {
   it.each([
     ["we said two", 1],
@@ -602,6 +695,56 @@ describe.each(HOW)("a filled stretch beginning where a write undone began, %s", 
     T,
   );
 });
+
+// With the stale write gone the replay reaches the switch with the entity still revoked, and the
+// constant closes the revoke's own cell, on `existence`, where the live tables had none.
+describe.each(["take_previous", "keep_effective"])(
+  "a revoke undone after a stale write, %s",
+  (decision) => {
+    it.each([true, false])(
+      "the write deleted: the log replays, a second write before it %s",
+      async (second) => {
+        await draft([budget([AMOUNT, text("owner"), text("note")])]);
+        const one = await start("we said one", "2026-01-02", { amount: "a1" });
+        const seen = second
+          ? await say("we said two", {
+              valid_from: "2026-05-02",
+              valid_to: "open",
+              set: { amount: "a2" },
+            })
+          : one;
+        const revoke = await w("we said gone", [
+          { table: "budget", entity, ver, intent: "revoke" },
+        ]);
+        await say(
+          "we said stale",
+          { valid_from: "2026-07-07", valid_to: "2026-08-08", set: { note: "n4", amount: "a4" } },
+          seen,
+        );
+        const settle = async (type: string, how: string) => {
+          const open = await rows(
+            "SELECT id FROM pending_items WHERE state = 'open' AND type = $1",
+            [type],
+          );
+          for (const { id } of open) {
+            const i: Any = await pending(s.store, ctx(), { id } as never);
+            await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: how } as never);
+          }
+          return open.length;
+        };
+        expect(await settle("conflict", decision)).toBeGreaterThan(0);
+        await w("we said back", [{ table: "budget", entity, revert: { undo: revoke.seq } }]);
+        await settle("awaiting_confirmation", "confirm");
+        await draft([budget([AMOUNT, FILLED, text("note")])]);
+        const before = await shown();
+        expect(before.join()).toContain("unset");
+        const d = await drop("said stale");
+        await finish("executed", d.id, ["said stale", "2026-07-07", "2026-08-08"]);
+      },
+      T,
+    );
+  },
+);
 
 describe("a filled stretch alone, cut by a later write of the field", () => {
   /** The amount after 03-04 deleted, and with it the days "three" gave an owner only. */

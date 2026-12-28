@@ -2,8 +2,8 @@
 // constant `backfill`), told by the days alone: every request states days of its own, so each end
 // of a stretch says whose it is. Random writes, some by one who had not seen the last, decisions
 // and undos on one entity of a state table; a schema switch fills a constant where a field has no
-// value; more writes; then some of the requests are deleted. A stretch goes exactly when one of its
-// ends is a day of a deleted request; carried out, nothing those requests said, days included, is
+// value; more writes; then some of the requests are deleted. A stretch goes when one of its
+// ends is a day of a deleted request, and besides only where an item of one ends there; carried out, nothing those requests said, days included, is
 // anywhere in the database; cancelled, everything reads as before; and the log replays the same at
 // each step. Fictional data.
 
@@ -122,11 +122,13 @@ const refused = (e: unknown) => {
   if (!(e instanceof WriteError || e instanceof JudgeError)) throw e;
 };
 
-it("a filled stretch goes with exactly the requests that stated its ends", async () => {
+it("a filled stretch goes with the requests that stated its ends, and those ending there", async () => {
   // Told apart: a deletion that takes one filled stretch and leaves another.
   let apart = 0;
   let skipped = 0;
-  const said = new Map<number, { words: string; days: string[] }>();
+  /** Undos that waited and were confirmed. */
+  let undone = 0;
+  const said = new Map<number, { words: string; days: string[]; seq: number }>();
   const run = async (
     first: { owner: boolean; at: number; split: "none" | "any" | "first" },
     before: readonly Step[],
@@ -152,7 +154,7 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
         evidence: [{ kind: "user_message", text: words }],
         ops: [{ table: "budget", ...op }],
       } as never);
-      said.set(j, { words, days });
+      said.set(j, { words, days, seq: r.seq });
       const o = r.ops[0];
       entity ??= o.target.entity;
       if (o.ver !== undefined) vers.push(o.ver);
@@ -188,10 +190,11 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
         await put({ entity, revert: { undo: seqs[x.at % seqs.length] } }, []);
         // One that takes days' values away waits: confirmed.
         for (const { id } of await rows(
-          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'high_impact'",
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation'",
         )) {
           const i: Any = await pending(s.store, ctx(), { id } as never);
           await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
+          undone++;
         }
         return;
       }
@@ -272,10 +275,20 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
     const listed = (JSON.parse(p?.body as string) as { path: string }[])
       .map((x) => x.path)
       .filter((x) => x.startsWith("backfill/"));
+    // Every stretch with a day the requests stated; and besides, only one with a day an item of theirs
+    // has as an end, where it stopped at another's (03-deletion «Other», its sources).
     const days = new Set(gone.flatMap((x) => x.days));
-    const due = filled.filter((x) => x.ends.some((e) => days.has(e))).map((x) => x.path);
-    expect(listed.sort()).toEqual(due.sort());
-    if (due.length > 0 && due.length < filled.length) apart++;
+    const endingOn = (ds: ReadonlySet<string>) =>
+      filled.filter((x) => x.ends.some((e) => ds.has(e))).map((x) => x.path);
+    const ended = new Set(days);
+    for (const { body } of await rows<{ body: string }>(
+      "SELECT body FROM log_content WHERE seq = ANY($1) AND body IS NOT NULL",
+      [gone.map((x) => x.seq)],
+    ))
+      for (const day of body.match(/\d{4}-\d{2}-\d{2}/g) ?? []) ended.add(day);
+    expect(listed).toEqual(expect.arrayContaining(endingOn(days)));
+    expect(endingOn(ended)).toEqual(expect.arrayContaining(listed));
+    if (listed.length > 0 && listed.length < filled.length) apart++;
     await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
     if (how === "cancelled") {
       await cancelDeletion(s.store, anchor, ctx(), {
@@ -320,5 +333,6 @@ it("a filled stretch goes with exactly the requests that stated its ends", async
     { numRuns: runs },
   );
   expect(apart).toBeGreaterThanOrEqual(runs * 0.05);
+  expect(undone).toBeGreaterThanOrEqual(runs * 0.05);
   expect(skipped).toBeLessThanOrEqual(runs * 0.1);
 });
