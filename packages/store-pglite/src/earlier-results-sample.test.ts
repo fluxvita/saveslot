@@ -6,12 +6,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { appendImportEvent, importIntoStaging, writeExport } from "@fluxvita/saveslot-kernel";
+import {
+  appendImportEvent,
+  importIntoStaging,
+  query,
+  writeExport,
+} from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import {
   type Any,
   cancel,
   carryOut,
+  ctx,
   holding,
   KINDS,
   now,
@@ -46,6 +52,8 @@ async function imported(name: string): Promise<{ on: Any; from: number }> {
   });
   return JSON.parse(readFileSync(join(SAMPLES, "rows.json"), "utf8"))[name];
 }
+const wordNow = async (on: Any): Promise<unknown> =>
+  ((await query(store(), ctx(), { table: "t", ...on } as never)) as Any).rows[0]?.values.word;
 const exported = async (): Promise<string> => {
   const out: string[] = [];
   await store().read((tx) =>
@@ -80,3 +88,31 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
     240_000,
   );
 });
+
+// Before 0.6.2 an item was not restated when one it carries was: the last write-back keeps the
+// block the deletion of "medlar" gave it, by the first "quince", though the write-back it takes its
+// value from is on the later "quince" again. The deletion of the first lists the block, and has to
+// give the item again.
+describe.each(["none", "event"])(
+  "a log of 0.6.1, a chain of write-backs, a table of kind %s",
+  (kind) => {
+    it.each(["the earlier deletion first", "the new deletion first"])(
+      "%s",
+      async (order) => {
+        const { on, from } = await imported(`chain-${kind}`);
+        const earlier = await pendingDeletion();
+        const before = await wordNow(on);
+        expect(before).toBe("quince");
+        const last = await remove(from);
+        await replaysTheSame();
+        const both = [earlier, last];
+        for (const id of order.startsWith("the new") ? both.reverse() : both) {
+          await carryOut(id);
+          await replaysTheSame();
+        }
+        expect(await wordNow(on)).toBe(before);
+      },
+      240_000,
+    );
+  },
+);
