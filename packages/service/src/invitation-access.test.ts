@@ -40,6 +40,8 @@ let after: () => Promise<void> = async () => {};
 let version = 1;
 let there = true;
 let made = 0;
+/** How often the tenant was restored, which the row of this kind records. */
+let restores = 0;
 let reading: () => Promise<void> = async () => {};
 let opens = true;
 
@@ -64,11 +66,12 @@ const kind: AccessKind = {
         what(i),
         user,
       ]);
-      await tx.query("INSERT INTO test_access VALUES ($1, $2, $3, $4)", [
+      await tx.query("INSERT INTO test_access VALUES ($1, $2, $3, $4, $5)", [
         result,
         i.tenant,
         what(i),
         user,
+        restores,
       ]);
     },
     remove: async (tx, i) => {
@@ -179,7 +182,9 @@ beforeAll(async () => {
   await initControlPlane(db);
   await initLocalAccounts(db);
   await db.write((tx) =>
-    tx.exec("CREATE TABLE test_access (result text, tenant text, what text, person text)"),
+    tx.exec(
+      "CREATE TABLE test_access (result text, tenant text, what text, person text, restores int)",
+    ),
   );
   await store.write((tx) =>
     tx.exec("CREATE TABLE test_result (id text PRIMARY KEY, person text, ended boolean)"),
@@ -194,6 +199,7 @@ afterAll(async () => {
 beforeEach(async () => {
   before = after = reading = async () => {};
   version = 1;
+  restores = 0;
   there = opens = true;
   lent = [];
   access = new InvitationAccess(deps());
@@ -271,9 +277,12 @@ describe("confirming", () => {
     const listed = await access.list(TENANT, "artifact");
     expect(listed.map((x) => x.invitation.state)).toEqual(["stalled"]);
     before = async () => {};
+    restores = 1;
     await access.confirm(a.confirmation);
     expect(await having()).toEqual([ANN]);
     expect(await results()).toHaveLength(1);
+    // The row is written again, as the tenant is now, and is still one.
+    expect((await sql("SELECT restores FROM test_access")).rows).toEqual([{ restores: 1 }]);
   });
 
   it("stopped before the time was recorded: listing records it, past its time too", async () => {

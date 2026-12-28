@@ -68,7 +68,8 @@ export interface AccessKind {
     /** The result ID of another row giving `user` the same access, this invitation's own left out. */
     other(tx: ReadTx, i: Invitation, user: UserId): Promise<string | undefined>;
     /**
-     * Writes the row. A row `other` finds whose result the tenant has not, or has ended, gives
+     * Writes the row, again when an invitation stopped half way is confirmed once more, with the
+     * same result ID: it replaces the one there. A row `other` finds whose result the tenant has not, or has ended, gives
      * nothing and does not stop a confirmation: it may be there still, and this one takes its place.
      */
     put(tx: Tx, i: Invitation, user: UserId, resultId: string): Promise<void>;

@@ -273,9 +273,10 @@ export class InvitationAccess {
     }
     await ask((read) => kind.tenant.check(read, i, user));
 
-    // One stopped half way keeps its ID and its row.
+    // One stopped half way keeps its ID. Its row is written again: what the kind records in it of
+    // the tenant (how often it was restored) may have changed since.
     const resultId = i.resultId ?? kind.newResultId();
-    if (i.resultId === undefined) await kind.control.put(tx, i, user, resultId);
+    await kind.control.put(tx, i, user, resultId);
     await tx.query("UPDATE invitations SET status = 'used', result_id = $2 WHERE id = $1", [
       i.id,
       resultId,
