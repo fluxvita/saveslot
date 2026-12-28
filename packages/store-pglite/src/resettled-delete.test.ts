@@ -23,6 +23,7 @@ import {
   previewDeletion,
   query,
   reconcileLog,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -97,11 +98,11 @@ const carryOut = (id: string) => {
   return executeDeletion(s.store, anchor, { tenant: TENANT, id, now: nextNow() } as never);
 };
 
-const draft = () =>
+const draft = (more: Any[] = [], base: number | null = null) =>
   schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
-      base_version: null,
+      base_version: base,
       timezone: "UTC",
       tables: KINDS.map((kind) => ({
         name: kind,
@@ -114,6 +115,7 @@ const draft = () =>
             ? [{ name: "on", type: "date", required: true, description: "day" }]
             : []),
           { name: "word", type: "text", description: "a word" },
+          ...structuredClone(more),
         ],
       })),
     },
@@ -417,3 +419,84 @@ it.each(["still pending", "withdrawn after it"])(
     await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
   },
 );
+
+// The event must list every field it changes, or it is stopped. Fields the row holds without a write
+// of its own are not changed: the constants a later version filled in, one of them cut short by a
+// write after it, and a field with no value.
+it.each(KINDS)("on a table of kind %s: constants and blanks need no listing", async (kind) => {
+  const state = kind === "state";
+  const first = await w("one", {
+    table: kind,
+    intent: "insert",
+    ...(state ? { valid_from: "2026-01-04" } : {}),
+    set: { title: "a", word: "x", ...(kind === "event" ? { on: "2026-01-04" } : {}) },
+  });
+  const { target } = first.ops[0];
+  const id = target.row ?? target.entity;
+  const d: Any = await draft(
+    [
+      {
+        name: "price",
+        type: "decimal",
+        scale: 2,
+        required: true,
+        description: "a price",
+        backfill: { const: "1.5" },
+      },
+      {
+        name: "flag",
+        type: "boolean",
+        required: true,
+        description: "a flag",
+        backfill: { const: false },
+      },
+      { name: "note", type: "text", description: "a note" },
+    ],
+    1,
+  );
+  if (d.outcome === "pending")
+    await resolve(s.store, ctx(), {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    } as never);
+  const [{ table_id: table }] = await sql("SELECT table_id FROM row_origins WHERE row_id = $1", [
+    id,
+  ]);
+  const row = {
+    table,
+    [state ? "entity" : "row"]: id,
+    fields: [kind === "event" ? "f3" : "f2"],
+  };
+  const values = async () => {
+    const q: Any = await query(s.store, ctx(), { table: kind, ...target } as never);
+    return { sv: q.sv, values: q.rows.map((x: Any) => x.values) };
+  };
+
+  const filled = await values();
+  expect(filled.values[0]).toMatchObject({ word: "x", price: "1.5", flag: false });
+  await settle(row);
+  expect(await values()).toEqual(filled);
+
+  const [{ op }] = await sql("SELECT max(op) AS op FROM log_events");
+  const wrote: Any = await write(s.store, ctx(), {
+    sv: filled.sv,
+    evidence: [{ kind: "user_message", text: "two" }],
+    ops: [
+      {
+        table: kind,
+        intent: state ? "update" : "correct",
+        ...target,
+        ver: `v${op}.0`,
+        ...(state ? { valid_from: "2026-02-04" } : {}),
+        set: { price: "2.5" },
+      },
+    ],
+  } as never);
+  expect(wrote.status).toBe("saved");
+  const written = await values();
+  expect(JSON.stringify(written.values)).toContain("2.5");
+  await settle(row);
+  expect(await values()).toEqual(written);
+  await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
+});
