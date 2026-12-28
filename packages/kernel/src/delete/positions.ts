@@ -238,14 +238,19 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
   const ops = new Set<Seq>([...citing.map((b) => b.op), ...(index.decisions ?? [])]);
   for (const [op, xs] of index.operationSources) if (hit(xs)) ops.add(op);
   for (const h of index.heads) if ([...h.cited.values()].some((x) => hit(x.op))) ops.add(h.op);
-  // Whether the day of a row an event table holds, as it was before operation `op`, is one a
-  // contribution taken away or restated gave: any on its time field before (more, never less).
+  // Whether the day of a row an event table holds, as it was before op `i` of operation `op`, is
+  // one a contribution taken away or restated gave: any on its time field before, by an earlier op
+  // of the same request too (more, never less).
   const restatedAt = new Set(input.restated.map((r) => key(r.item.event, r.item.target)));
-  const dayGone = (op: Seq, { row, field }: { readonly row: string; readonly field: Target }) =>
+  const dayGone = (
+    op: Seq,
+    i: number,
+    { row, field }: { readonly row: string; readonly field: Target },
+  ) =>
     index.bases.some(
       (b) =>
         b.row === row &&
-        b.event < op &&
+        (b.event < op || (b.op === op && b.opIndex !== null && b.opIndex < i)) &&
         (deleted.has(key(b.event, field)) || restatedAt.has(key(b.event, field))),
     );
   for (const h of index.heads) {
@@ -321,7 +326,7 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
       if (same !== undefined)
         listIf(
           p,
-          hit(evidence(i)) || (!h.premiseDeps.has(`${pv[1]}/${pv[2]}`) && dayGone(h.op, same)),
+          hit(evidence(i)) || (!h.premiseDeps.has(`${pv[1]}/${pv[2]}`) && dayGone(h.op, i, same)),
         );
       else if (time !== undefined)
         listIf(p, time === `ops/${i}/valid` ? intervalGoes(i) : listed.has(time));

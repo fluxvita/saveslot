@@ -8,7 +8,11 @@ import {
   appendOperation,
   applyEvents,
   importIntoStaging,
+  positionsOf,
+  readCitations,
   readEvents,
+  readPositionIndex,
+  takenAway,
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
@@ -522,6 +526,59 @@ describe("a deletion that would clear the business time of a premise is refused,
     expect(day.body).not.toContain("deps");
     expect(await refusal(cites ? older : 801)).toMatchObject({ kind: "premise", ops: [seq] });
     await replaysTheSame();
+  });
+
+  it("a day an earlier op of the request gives, by an older source, and a later one repeats on its own evidence", async () => {
+    endsMayBeUnnamed(
+      "the block does not say yet which contribution gave the day the write repeats",
+    );
+    await restart();
+    const r = await row("event", "state");
+    const met = await send(
+      [own("someone")],
+      [{ table: "other", intent: "insert", valid_from: "2026-01-04", set: { title: "Ana" } }],
+    );
+    await r.set("quince");
+    const [x] = await rows("SELECT source_id AS id FROM sources ORDER BY seq DESC LIMIT 1");
+    const made = await send(
+      [own("a row")],
+      [{ table: "t", intent: "insert", set: { title: "x", on: "2026-01-04" } }],
+    );
+    const at = { table: "t", row: made.ops[0].target.row, ver: made.ops[0].ver };
+    const { seq } = await write(store(), ctx(), {
+      sv: 1,
+      ops: [
+        {
+          ...at,
+          intent: "correct",
+          acknowledge: ["overwrite"],
+          set: { on: DAY },
+          evidence: [{ kind: "source_ref", id: x.id }],
+        },
+        {
+          ...at,
+          intent: "update",
+          set: { on: DAY },
+          evidence: [own(MINE)],
+          premises: [{ table: "other", entity: met.ops[0].target.entity, ver: met.ops[0].ver }],
+        },
+      ],
+    } as never);
+    // Such a deletion is refused for the row before its positions are worked out: read here.
+    const [of] = await rows("SELECT slot_id AS slot, seq FROM sources WHERE source_id = $1", [
+      x.id,
+    ]);
+    const listed = await store().read(async (tx) => {
+      const slot = of.slot;
+      const sources = [Number(of.seq)] as never;
+      const bases = await readCitations(tx, slot, sources);
+      const deleted = takenAway(bases, new Set(sources));
+      const index = await readPositionIndex(tx, { slot, sources, bases, deleted, restated: [] });
+      return positionsOf({ sources, deleted, restated: [], index, self: Infinity as never });
+    });
+    expect(listed.filter((p) => p.seq === seq).map((p) => p.path)).toContain(
+      "ops/1/premise_valid/0",
+    );
   });
 
   it("a restatement that points its interval at its own evidence: by that evidence, not by the older source", async () => {

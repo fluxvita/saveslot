@@ -521,6 +521,8 @@ describe("a deletion's positions", () => {
     ["another field of it goes", { deleted: ["30/f2"] }, false, false],
     ["the day another row was given goes", { deleted: ["31/f3"] }, false, false],
     ["a day given after goes", { deleted: ["70/f3"] }, false, false],
+    ["the day an earlier op of the request gave goes", { deleted: ["61/f3"] }, false, true],
+    ["the day a later op of the request gives goes", { deleted: ["63/f3"] }, false, false],
   ])(
     "a row_time premise of an op whose time field is a no-op, citing nothing deleted: %s",
     (_, gone, deps, listed) => {
@@ -538,15 +540,17 @@ describe("a deletion's positions", () => {
             base({ event: 30, op: 28, row: "r1", targets: ["f2", "f3"] }),
             base({ event: 31, op: 28, row: "r2", targets: ["f3"] }),
             base({ event: 70, op: 69, row: "r1", targets: ["f3"] }),
+            base({ event: 61, op: 60, opIndex: 0, row: "r1", targets: ["f3"] }),
+            base({ event: 63, op: 60, opIndex: 2, row: "r1", targets: ["f3"] }),
           ],
           heads: [
             {
               op: 60,
-              paths: ["task", "ops/0/premises/0", "ops/0/premise_valid/0"],
-              premiseRanges: new Map([["0/0", "row_time"]]),
-              premiseDeps: new Set(deps ? ["0/0"] : []),
-              timeBlock: new Map([[0, "ops/0/set/f3"]]),
-              sameTime: new Map([[0, { row: "r1", field: "f3" }]]),
+              paths: ["task", "ops/1/premises/0", "ops/1/premise_valid/0"],
+              premiseRanges: new Map([["1/0", "row_time"]]),
+              premiseDeps: new Set(deps ? ["1/0"] : []),
+              timeBlock: new Map([[1, "ops/1/set/f3"]]),
+              sameTime: new Map([[1, { row: "r1", field: "f3" }]]),
               unsaid: new Set(),
               cited: new Map(),
             },
@@ -555,7 +559,7 @@ describe("a deletion's positions", () => {
         self: SELF,
       });
       expect(paths(got).filter((p) => p.startsWith("60 "))).toEqual(
-        listed ? ["60 ops/0/premise_valid/0"] : [],
+        listed ? ["60 ops/1/premise_valid/0"] : [],
       );
     },
   );
