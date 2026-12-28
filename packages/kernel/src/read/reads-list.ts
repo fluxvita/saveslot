@@ -233,7 +233,8 @@ export async function readsListInTx(
   // in a `COLLATE "C"` column, so comparing its text is comparing the instants, as `since` and
   // `until` are written in the same form. A slot or a table: the record's own, one any of its rows
   // or table-level records is of, or one its shape names (`shapeNames`): a table a statement read and
-  // got no row of is in its shape alone, and so are the slots of a `catalog` of several.
+  // got no row of is in its shape alone, and so are the slots of a
+  // `catalog`, or of a list of items or of sources, of several.
   const p: unknown[] = [];
   const arg = (v: unknown, cast = "") => {
     p.push(v);
@@ -270,8 +271,8 @@ export async function readsListInTx(
   }
   // A read that read only frozen slots: what it records of slots (its slot, its table, its source,
   // the tables of its rows and table-level records, the slots its shape names) is there and all of
-  // it is of frozen slots. A read that records none (a list over every slot) is not one: it is
-  // listed.
+  // it is of frozen slots. A read that records none (a list made before its slots were recorded) is
+  // not one: it is listed.
   if (frozenSlots.length > 0) {
     const f = arg(frozenSlots, "::text[]");
     const t = arg([...frozenTables], "::text[]");

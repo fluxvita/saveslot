@@ -382,6 +382,10 @@ export async function sourcesInTx(
       mode,
       ...(o.slot !== undefined ? { slot: o.slot as string } : {}),
       ...(o.source !== undefined ? { source: o.source as string } : {}),
+      // A list or search of several: which, as the record has no slot of its own.
+      ...((o.slot ?? onlyOne) === undefined && mode !== "get" && whole.length > 0
+        ? { slots: whole.map((s) => s.slot) }
+        : {}),
     }),
     rows: [],
     coarse: [],

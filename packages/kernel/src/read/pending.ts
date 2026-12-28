@@ -687,7 +687,14 @@ async function listOf(
     ...base,
     pos: upTo as never,
     ...(covered !== undefined ? { slot: covered.slot, sv: covered.sv } : {}),
-    shape: canonicalize({ list: true, slot: only?.slot ?? null, type: type ?? null, status }),
+    shape: canonicalize({
+      list: true,
+      slot: only?.slot ?? null,
+      type: type ?? null,
+      status,
+      // Of several: which, as the record has no slot of its own.
+      ...(covered === undefined && slots.length > 0 ? { slots: slots.map((s) => s.slot) } : {}),
+    }),
     rows: [],
     coarse: [],
     // Listing items is not reading them (04-contract §2).

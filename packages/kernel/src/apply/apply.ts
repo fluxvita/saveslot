@@ -43,12 +43,12 @@ import {
   RuleEvaluationError,
 } from "../rules/index.ts";
 import { isKnownLiteralChecker, isKnownRulesetVersion } from "../rules/version.ts";
-import { catalogShapeWithout } from "../store/catalog-shape.ts";
 import { CONTRIBUTION, touchedByDeletion } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { type RestorePoint, restorePoint } from "../store/restore-point.ts";
+import { SEVERAL_SHAPE_OPERATIONS, severalShapeWithout } from "../store/several-slots-shape.ts";
 import {
   type ActivityEvent,
   TableActivityWriter,
@@ -2897,29 +2897,30 @@ export async function applyEvents(
 }
 
 /**
- * The `catalog` reads recorded with no slot that covered the slot (02-integrity-and-records "When a
- * whole slot is deleted, only what belongs to it goes"): a catalog of several slots, and an
- * ambiguous `lookup` recorded as `catalog` (of several slots, and before 0.6.0 of one too; 0.6.0
- * records the slot when every candidate is in one: 07-scope-v1 §7). Their shape holds the opaque
- * IDs of the slots and tables read (`{level?, slots, tables}`), the only part of the record about
- * the slot. Judged by its `slots`: those of this slot only go whole (`whole`); the others keep their
+ * The reads recorded with no slot that covered the slot (02-integrity-and-records "When a whole slot
+ * is deleted, only what belongs to it goes"): a catalog of several slots, a list of items or a list
+ * or search of sources over several, and an ambiguous `lookup` recorded as `catalog` (of several
+ * slots, and before 0.6.0 of one too; 0.6.0 records the slot when every candidate is in one:
+ * 07-scope-v1 §7). Their shape holds the opaque IDs of the slots (and, a catalog's, the tables)
+ * read, the only part of the record about the slot. Judged by its `slots`: those of this slot only go whole (`whole`); the others keep their
  * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded;
- * `catalogShapeWithout`). `pending`'s and `sources`' shapes hold no slot.
+ * `severalShapeWithout`). A list made before its slots were recorded holds none, and is kept.
  */
-async function catalogShapes(
+async function severalSlotShapes(
   tx: Tx,
   slot: string,
   tables: readonly string[],
 ): Promise<{ whole: string[]; rewritten: { read: string; shape: string }[] }> {
   const r = await tx.query<{ read_id: string; shape: string }>(
     `SELECT read_id, shape FROM read_log
-      WHERE slot_id IS NULL AND operation = 'catalog' AND shape IS NOT NULL`,
+      WHERE slot_id IS NULL AND operation = ANY($1) AND strpos(shape, $2) > 0`,
+    [SEVERAL_SHAPE_OPERATIONS, `"${slot}"`] as never,
   );
   const gone = new Set(tables);
   const whole: string[] = [];
   const rewritten: { read: string; shape: string }[] = [];
   for (const x of r.rows) {
-    const left = catalogShapeWithout(
+    const left = severalShapeWithout(
       x.shape,
       (one) => one === slot,
       (t) => gone.has(t),
@@ -2947,7 +2948,7 @@ async function catalogShapes(
  * of this slot alone.
  */
 async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
-  const lookups = await catalogShapes(tx, slot, tables);
+  const lookups = await severalSlotShapes(tx, slot, tables);
   const only = (
     await tx.query<{ read_id: string }>("SELECT read_id FROM read_log WHERE slot_id = $1", [slot])
   ).rows

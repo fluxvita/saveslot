@@ -2565,7 +2565,7 @@ interface PolicySetParams {
 ```ts
 interface ReadsListParams extends PageParams {
   connection?: ConnectionId | string;   // ID 或名字
-  /** slot：读到其中任何东西的读取，一次读几个 slot 的也算；不含没有限定 slot 的 pending、sources 列表，它们不记录覆盖了哪几个 slot。
+  /** slot：读到其中任何东西的读取，一次读几个 slot 的也算；0.7.0 之前没有限定 slot 的 pending、sources 列表没有记下覆盖了哪几个 slot，不含在内。
    *  table：读它的数据的读取，按它现在与以前用过的任何名字，后来删掉的表也认（contract 第 17 节）。 */
   slot?: SlotName; table?: TableName;
   of_task?: string;                     // 筛选：只列带这个任务标识的读取。HTTP 上是同名查询参数；不是 CommonParams.task

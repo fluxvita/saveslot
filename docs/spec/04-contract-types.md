@@ -2563,7 +2563,7 @@ interface PolicySetParams {
 ```ts
 interface ReadsListParams extends PageParams {
   connection?: ConnectionId | string;   // ID or name
-  /** slot: the reads of anything in it, those of several slots included; not a pending or sources list confined to no slot, which does not record its slots.
+  /** slot: the reads of anything in it, those of several slots included; not a pending or sources list confined to no slot made before 0.7.0, which did not record its slots.
    *  table: the reads of its data, by any name it has or had, dropped since included (contract section 17). */
   slot?: SlotName; table?: TableName;
   of_task?: string;                     // filter: list only reads that carry this task identifier. On HTTP it is a query parameter of the same name; it is not CommonParams.task
