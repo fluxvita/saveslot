@@ -60,6 +60,7 @@ import {
   type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
+import { PREMISE_TIME } from "../apply/deletion-version.ts";
 import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -1021,6 +1022,19 @@ export async function refuseRowShapes(
   if (await holdsSchemaConst(tx, id)) {
     throw refuse("schema_const", "on a row holding a schema constant", { row: id });
   }
+}
+
+/**
+ * Refuses a deletion listing a premise declaration's business time (09 §5.7): apply reads it, and
+ * this version does not work out the marks it changes (`premise.changed`), so none is written. For
+ * the preview, the confirmation and the cancellation.
+ */
+export function refusePremiseTime(
+  positions: readonly { readonly seq: number; readonly path: string }[],
+): void {
+  const p = positions.find((x) => PREMISE_TIME.test(x.path));
+  if (p !== undefined)
+    throw refuse("premise", "of a premise declaration's business time", { op: p.seq });
 }
 
 const lastOf = (events: readonly StoredEvent[]): Seq =>

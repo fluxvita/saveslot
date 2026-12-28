@@ -889,7 +889,7 @@ describe("parseEvent: format versions by type (§1.6)", () => {
     // The types with a version 2 (principal.registered for a connection with saveslot.artifact;
     // principal.scope_changed from its start; principal.revoked for a
     // restore's revocation; for the two deletion events, a whole slot's deletion form, §5.9; for `write.head` and
-    // `source.recorded`, a write made on a page, §5.6): the
+    // `source.recorded`, a write made on a page, §5.6; for `premise.changed`, a mark repointed, §5.10): the
     // table says so.
     expect(
       Object.entries(FORMAT_VERSIONS)
@@ -908,6 +908,7 @@ describe("parseEvent: format versions by type (§1.6)", () => {
       "deletion.confirmed",
       "deletion.cancelled",
       "deletion.executed",
+      "premise.changed",
     ]);
     expect(
       Object.entries(FORMAT_VERSIONS)

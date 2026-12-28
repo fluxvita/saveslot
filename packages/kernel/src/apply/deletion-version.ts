@@ -11,12 +11,23 @@ import { rebuildsOf, type SlotVersion, slotVersions } from "./shapes.ts";
 
 type Blocks = Readonly<Record<string, JsonValue>>;
 const RESULT_TARGET = /^results\/\d+\/target$/;
+/** The path of a premise declaration's business time (09 §5.7). */
+export const PREMISE_TIME = /^ops\/(\d+)\/premise_valid\/(\d+)$/;
 
-/** The metadata of the deletion confirmed at `seq` that says which rows it touched. */
+/** Whether a deletion's metadata lists a premise declaration's business time. */
+const listsPremiseTime = (blocks: Blocks): boolean =>
+  ((blocks["positions"] ?? []) as unknown as readonly { path: string }[]).some((x) =>
+    PREMISE_TIME.test(x.path),
+  );
+
+/**
+ * The metadata of the deletion or cancellation at `seq` that says which rows it touched, and its
+ * `target`.
+ */
 export async function deletionMetadata(tx: ReadTx, seq: Seq): Promise<Blocks> {
   const r = await tx.query<{ path: string; body: string }>(
     `SELECT path, body FROM log_content WHERE seq = $1 AND body IS NOT NULL
-     AND (path = 'positions' OR path LIKE 'results/%/target')`,
+     AND (path IN ('positions', 'target') OR path LIKE 'results/%/target')`,
     [seq],
   );
   return Object.fromEntries(r.rows.map((x) => [x.path, JSON.parse(x.body)]));
@@ -26,7 +37,7 @@ export async function deletionMetadata(tx: ReadTx, seq: Seq): Promise<Blocks> {
  * The rows and entities the deletions of `events` touched, by ID, each with its table: those with a
  * contribution in `positions`, and those of `results/<k>/target`.
  */
-async function rowsTouched(
+export async function rowsTouched(
   tx: ReadTx,
   events: readonly Blocks[],
 ): Promise<ReadonlyMap<string, string>> {
@@ -69,7 +80,8 @@ export async function pendingByRow(tx: ReadTx): Promise<ReadonlyMap<string, read
 /**
  * The `v` of a deletion or a cancellation of `slot` before it is applied. `events`: its blocks, and
  * for a cancellation those of the deletion it cancels. `rebuilt`: higher only because a row touched
- * was written before a switch that rebuilt its table (the second case).
+ * was written before a switch that rebuilt its table (the second case), which an earlier version
+ * wrote at `v` = 1; one listing a premise declaration's business time (the third) none ever wrote.
  */
 export async function deletionVersion(
   tx: ReadTx,
@@ -85,7 +97,8 @@ export async function deletionVersion(
   const dropped = [...tables].some((t) => !base.has(t));
   const rebuilt = !dropped && (await writtenBeforeRebuild(tx, versions, tables, rows));
   const higher = type === "deletion.confirmed" ? 3 : 2;
-  return { v: dropped || rebuilt ? higher : 1, rebuilt };
+  const premise = events.some(listsPremiseTime);
+  return { v: dropped || rebuilt || premise ? higher : 1, rebuilt: rebuilt && !premise };
 }
 
 /**

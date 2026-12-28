@@ -83,7 +83,12 @@ import {
   cancellationItemEventsOf,
   itemsFromLog,
 } from "./deletion-items.ts";
-import { type DeletionTarget, refuseRowShapes, targetOf } from "./deletion-plan.ts";
+import {
+  type DeletionTarget,
+  refusePremiseTime,
+  refuseRowShapes,
+  targetOf,
+} from "./deletion-plan.ts";
 import {
   type RegistryRefusal,
   refuseClosedInRegister,
@@ -254,6 +259,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       reason: "inconsistent",
     });
   }
+  refusePremiseTime((head.blocks["positions"] ?? []) as { seq: number; path: string }[]);
   const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);

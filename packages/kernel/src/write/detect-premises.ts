@@ -11,8 +11,8 @@
 //   the version it saw again.
 //
 // The result is at most one `premise.changed`, a block a target, put into the same operation after
-// its base and item events and before its derived writes. Repointing, and a range made the whole
-// time line by a deletion, are deletion's (P3).
+// its base and item events and before its derived writes. Repointing, and judging a declaration
+// again as a deletion makes its range the whole time line, are deletion's (P3).
 
 import type {
   BizPoint,
@@ -53,7 +53,9 @@ async function inForce(tx: ReadTx, targets: readonly string[]): Promise<Map<stri
   if (targets.length === 0) return out;
   const r = await tx.query<Record<string, unknown>>(
     `SELECT d.target_row, d.op, d.op_index, d.decl_index, d.fields, d.range_kind, d.valid, d.seen_op,
-       d.seen_restore_count, d.state
+       d.seen_restore_count, d.state,
+       EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = d.op
+         AND p.path = 'ops/' || d.op_index || '/premise_valid/' || d.decl_index) AS taken
      FROM premise_decls d
      WHERE d.target_row = ANY($1) AND EXISTS (
        SELECT 1 FROM premise_edges e
@@ -76,7 +78,8 @@ async function inForce(tx: ReadTx, targets: readonly string[]): Promise<Map<stri
       decl_index: Number(x["decl_index"]),
       fields: (x["fields"] as string | null) ?? null,
       range_kind: x["range_kind"] as string,
-      valid: (x["valid"] as string | null) ?? null,
+      // Listed by a pending deletion: read no more, as one carried out leaves it.
+      valid: x["taken"] === true ? null : ((x["valid"] as string | null) ?? null),
       seen_op: Number(x["seen_op"]),
       seen_restore_count: Number(x["seen_restore_count"]),
       state: x["state"] as "current" | "changed",
@@ -96,6 +99,8 @@ async function scopeOf(tx: ReadTx, d: StoredDecl, t: CompiledBaseTable): Promise
     if ("at" in v) return { ...fields, range: { at: v.at } };
     return { ...fields, range: { from: v.during.from, to: v.during.to ?? null } };
   }
+  // Its business time went with a deletion (09 §5.7): the whole time line, from the confirmation on.
+  if (d.range_kind !== "from_now") return fields;
   // From now on: from the declaring operation's entry time (its head's `ctx`), at the table's
   // granularity: on a date table the slot's day (`today`), not the instant, whose UTC date is the
   // day before in a zone east of UTC late in the UTC day: the stretch of that day would count.

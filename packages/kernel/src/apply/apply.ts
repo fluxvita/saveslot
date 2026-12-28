@@ -69,7 +69,7 @@ import {
   type SlotTombstoneInput,
   type StoredItem,
 } from "./deletion.ts";
-import { deletionMetadata, deletionVersion } from "./deletion-version.ts";
+import { deletionMetadata, deletionVersion, PREMISE_TIME } from "./deletion-version.ts";
 import { canonicalKeyFault, type DerivedInput, planDerived } from "./derived.ts";
 import {
   type ClearedStretches,
@@ -96,6 +96,7 @@ import {
   RebuildFailed,
 } from "./model.ts";
 import { checkPageSources } from "./page-action.ts";
+import { checkPremiseChanges } from "./premise-changes.ts";
 import {
   type CoveredEvent,
   type OpPremise,
@@ -485,7 +486,7 @@ function planOther(
       return planHeadPremises(seq, actor, present, inputs.covered ?? new Map(), inputs.restoreAt);
     }
     case "premise.changed":
-      return planPremiseChanged(seq, op, present);
+      return planPremiseChanged(op, present);
     default:
       return undefined;
   }
@@ -717,6 +718,11 @@ async function readInputs(
     return {
       resettled: await readResettled(tx, ev.seq, ev.header["slot"] as string, p.present, cellsOf),
     };
+  if (p.type === "premise.changed") {
+    // At `v` = 1 it says nothing of an earlier operation, and is applied as it always was.
+    if (ev.header["v"] !== 1) await checkPremiseChanges(tx, ev, p.present);
+    return {};
+  }
   if (UPDATES_ITEM.has(p.type)) {
     const id = (p.present["target"] as Obj)["item"] as string;
     const r = await tx.query<{ state: string; next: unknown }>(
@@ -1189,8 +1195,7 @@ async function readDeletion(
  * lists holds (the partition's latest `write.derived` with a `key` block, while it has a mapping:
  * ../ops/deletion-derived.ts `derivedPositions`); the operations whose request key it lists. Read
  * before the blocks are cleared. What this version does not clear is refused (`not_implemented`):
- * a premise declaration's business time, a key a deletion froze (neither is reached: a deletion
- * on such a row is refused at its confirmation).
+ * a key a deletion froze (not reached: a deletion on such a row is refused at its confirmation).
  */
 async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<ExecutionInput> {
   const id = (p.present["target"] as Obj)["deletion"] as string;
@@ -1211,9 +1216,6 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
   const positions = (p.present["positions"] as { seq: Seq; path: string }[] | undefined) ?? [];
   const notYet = (what: string) =>
     new ApplyError("not_implemented", ev.seq, `a tombstone ${what} is not applied yet`);
-  if (positions.some((x) => /^ops\/\d+\/premise_valid\//.test(x.path))) {
-    throw notYet("clearing a premise declaration's business time");
-  }
   const frozen = await tx.query<{ frozen_by: string | null }>(
     "SELECT frozen_by FROM external_keys WHERE frozen_by IS NOT NULL",
   );
@@ -2390,6 +2392,16 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       // a key block cleared is computed again from what is stored (recomputing one not cleared
       // gives it again as it was).
       await keyed(seq, () => entityKeysAfterClear(tx, c.positions));
+      // The copies of the premise declarations' business times (09 §5.7): a replay finds the block
+      // removed and has none either.
+      for (const p of c.positions) {
+        const m = PREMISE_TIME.exec(p.path);
+        if (m !== null)
+          await tx.query(
+            "UPDATE premise_decls SET valid = NULL WHERE op = $1 AND op_index = $2 AND decl_index = $3",
+            [p.seq, Number(m[1]), Number(m[2])],
+          );
+      }
       return;
     case "entries_at_drop":
       for (const p of c.positions) {

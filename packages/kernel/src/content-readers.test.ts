@@ -181,8 +181,12 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { physicalDefinitions: 1, noValueSources: 1, run: 1 },
     },
     "apply/deletion-version.ts": {
-      why: "which rows a deletion being cancelled touched, for its cancellation's `v`: its confirmation's `positions` and `results/<k>/target` (metadata)",
+      why: "which rows a deletion or a cancellation touched, for a cancellation's `v` and a premise's mark: its `target`, `positions` and `results/<k>/target` (metadata)",
       readers: { deletionMetadata: 1 },
+    },
+    "apply/premise-changes.ts": {
+      why: "whether a `values.resettled` a premise's mark is since lists the premise's target: its `rows/<k>` (metadata)",
+      readers: { resettledBy: 1 },
     },
     "apply/derived-ahead.ts": {
       why: "a replay of a log with content removed: which `write.base` blocks a tombstone cleared or an import left as placeholders (addresses, `removed_by` and `placeholder_of` only), the deletion events' and derived writes' own `target` (metadata), and the current version's compiled definition, as apply/apply.ts reads it",

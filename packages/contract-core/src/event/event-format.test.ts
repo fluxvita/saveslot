@@ -118,6 +118,9 @@ describe("event format versions (§1.7)", () => {
     // Values put right (§5.14), a type added after the first version: from 5 on.
     expect(eventFormatVersion("values.resettled", 5)).toBe(5);
     expect(eventFormatVersion("values.resettled", 1)).toBeUndefined();
+    // A premise's mark repointed (§5.10): version 5.
+    expect(eventFormatVersion("premise.changed", 1)).toBe(1);
+    expect(eventFormatVersion("premise.changed", 2)).toBe(5);
     for (const [t, v] of [
       ["principal.scope_changed", 1],
       ["write.base", 2],
