@@ -376,11 +376,11 @@ function previewOf(
     // A write's values on the state after, by field name, and the interval of its items in effect.
     const valuesOf = (event: number, statuses: readonly string[]) => {
       const mine = after.items.filter(
-        (x) => x.event === event && x.target !== "existence" && statuses.includes(x.status),
+        (x) => x.event === event && nameOf.has(x.target) && statuses.includes(x.status),
       );
       const fields = Object.fromEntries(
         mine.map((x) => [
-          nameOf.get(x.target) ?? x.target,
+          nameOf.get(x.target) as string,
           x.content.kind === "value" ? x.content.value : null,
         ]),
       );
@@ -439,11 +439,13 @@ function previewOf(
       superseded.push({ item: id, type: r.items.get(id)?.type ?? "conflict", reason: "deleted" });
     }
     for (const { field, valid, ...x } of r.overridden) {
+      const name = nameOf.get(field);
+      if (name === undefined) continue;
       const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
       overridden.push({
         ...x,
         target,
-        field: nameOf.get(field) ?? field,
+        field: name,
         ...(r.isState ? { valid: intervalOut(valid, byDate) } : {}),
       });
     }

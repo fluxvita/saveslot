@@ -1481,6 +1481,8 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
     const name = (f: FieldId) => nameOf.get(f) ?? f;
     const state = r.result.replay.state;
     const v = view(state);
+    // Of the fields the table has now: one a switch removed has no name, and reads nowhere.
+    const fields = Object.entries(v.fields).filter(([f]) => nameOf.has(f as FieldId));
     const target = targetOf(r);
     const basis: Record<string, Seq[]> = {};
     for (const f of r.shape.required) {
@@ -1508,7 +1510,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
     let after: PreviewRow["after"];
     if (!r.isState) {
       const values: Record<string, FieldValue> = {};
-      for (const [f, stretches] of Object.entries(v.fields)) {
+      for (const [f, stretches] of fields) {
         const s = stretches?.[0];
         if (s !== undefined && s.value !== null) values[name(f as FieldId)] = s.value;
       }
@@ -1518,7 +1520,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       // field's value there, as the contract's `Span` (04-contract-types §4.7).
       const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
       const ends = new Set<string | null>();
-      for (const stretches of Object.values(v.fields)) {
+      for (const [, stretches] of fields) {
         for (const s of stretches ?? []) for (const iv of s.valid) ends.add(iv.from).add(iv.to);
       }
       for (const g of v.gaps) ends.add(g.from).add(g.to);
@@ -1536,7 +1538,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
         let values: Record<string, FieldValue> | null = null;
         if (!gap) {
           values = {};
-          for (const [f, stretches] of Object.entries(v.fields)) {
+          for (const [f, stretches] of fields) {
             const s = stretches?.find((x) => x.valid.some(inside));
             if (s !== undefined && s.value !== null) values[name(f as FieldId)] = s.value;
           }
