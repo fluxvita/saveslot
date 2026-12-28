@@ -24,7 +24,7 @@ import {
   shareContentText,
   sharedNow,
 } from "./share-content.ts";
-import { noShare } from "./share-evaluate.ts";
+import { BUSY_RETRY_AFTER, noShare } from "./share-evaluate.ts";
 import {
   endShare,
   inForce,
@@ -191,9 +191,17 @@ async function confirmed(
     });
     if (done !== undefined) return done;
     // Its index row is read once the share was seen, outside the tenant's transaction: the row is
-    // always written first, so none found now is none.
+    // always written first, so none found now is none. One that cannot be read is not none: nothing
+    // is written.
     if (other !== undefined) {
-      if (target.indexed === undefined || (await target.indexed(other)))
+      const there = await target.indexed?.(other).catch((e: unknown) => {
+        if (e instanceof ContractError) throw e;
+        throw new ContractError("unavailable", "the share's index was not read; try again", {
+          reason: "busy",
+          retry_after: BUSY_RETRY_AFTER,
+        });
+      });
+      if (there !== false)
         throw refused("already_has_access", "this account has a share of it already");
       orphans.add(other);
     }
@@ -203,7 +211,7 @@ async function confirmed(
 /**
  * Writes the share `share` for `viewer`, when what is shared still has the hash confirmed.
  * `indexed`: whether a share has its index row in the control database, asked of another share the
- * viewer has of the Artifact.
+ * viewer has of the Artifact, by its ID. What it throws is answered `unavailable`: it logs why.
  */
 export const writeShare = (
   c: ArtifactCall,

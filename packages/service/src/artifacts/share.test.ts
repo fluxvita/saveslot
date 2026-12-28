@@ -899,6 +899,12 @@ describe("written once, ended for good", () => {
       };
       const kept = await write(other, indexed);
       const old = await write(id, indexed);
+      // Not read is not gone: nothing ended, nothing written.
+      const failed = write(id, async () => {
+        throw new Error("the control database is gone");
+      });
+      expect(await refusal(failed)).toMatchObject({ code: "unavailable", reason: "busy" });
+      expect((await ownShares(call(), id)).map((x) => x.share.id)).toEqual([old.share]);
       const asked: string[] = [];
       const next = await write(id, async (x) => {
         // Asked once the share is seen, and before anything is changed.

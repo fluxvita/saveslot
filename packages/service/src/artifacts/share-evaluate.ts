@@ -45,8 +45,8 @@ export interface SharedCall {
 
 export const noShare = () => new ContractError("not_found", "no such share", { reason: "share" });
 
-/** How many seconds later to try again, when the schema kept changing under an evaluation. */
-const BUSY_RETRY_AFTER = 1;
+/** How many seconds later to try again: the schema kept changing, or the index was not read. */
+export const BUSY_RETRY_AFTER = 1;
 
 /** Where the evaluation stands: the share in force, its Artifact, the slot; or why there is none. */
 async function lookUp(c: SharedCall) {
