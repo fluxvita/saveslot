@@ -39,7 +39,14 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { queryInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sourceIdsOf } from "../../kernel/src/ops/deleted-sources.ts";
+import { placesWith } from "../../kernel/src/ops/listed-events.ts";
+import { STORAGE_FORMAT_VERSION } from "../../kernel/src/store/format-v1.ts";
 import { rowVer, versionOps } from "../../kernel/src/store/version-ops.ts";
+import { TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
+import {
+  secondConnection,
+  WRITE_LOCK_SQL,
+} from "../../test-backend/src/second-connection.fixture.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -890,9 +897,12 @@ describe("an executed deletion the backup has not executed", () => {
     T,
   );
 
-  it(
-    "a position outside the confirmation still holding content after the tombstone: refused before anything changes",
-    async () => {
+  it.each([
+    ["an entry of this release", false],
+    ["one of an earlier release", true],
+  ])(
+    "a position outside the confirmation still holding content after the tombstone: refused before anything changes (%s)",
+    async (_, earlier) => {
       const lunch = await said("lunch was 45");
       const other = await said("lunch was 12");
       const pendingOne = await confirmed([lunch]);
@@ -910,10 +920,8 @@ describe("an executed deletion the backup has not executed", () => {
             ])
           ).rows[0]?.seq,
       );
-      await anchor.putDeletion(TENANT, {
-        ...entry,
-        positions: [...entry.positions, { seq: Number(held), path: "text" }] as never,
-      });
+      const listing = await listingToo(entry, store, { seq: Number(held), path: "text" });
+      await anchor.putDeletion(TENANT, earlier ? listOfUnknown(listing) : listing);
       const before = await anchor.read(TENANT);
       const e = await restore(store).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(RestoreError);
@@ -1728,6 +1736,37 @@ describe("a deletion marked absent at restore, not due yet, on a later restore",
   );
 });
 
+/** `e` as a release before 0.7.0 left it: not known which timeline its list is of. */
+const listOfUnknown = (e: DeletionEntry): DeletionEntry => {
+  const { places: _, ...rest } = e;
+  return rest;
+};
+
+/** `e` with one more place in its list, in the event `store`'s log has at that `seq`. */
+const listingToo = async (
+  e: DeletionEntry,
+  store: TenantStore,
+  at: { readonly seq: number; readonly path: string },
+): Promise<DeletionEntry> => {
+  const hash = await store.read(
+    async (tx) =>
+      (
+        await tx.query<{ hash: string }>(
+          "SELECT encode(header_hash, 'hex') AS hash FROM log_events WHERE seq = $1",
+          [at.seq],
+        )
+      ).rows[0]?.hash as string,
+  );
+  const places = (e.places ?? []).filter((x) => x.seq !== at.seq);
+  return {
+    ...e,
+    positions: [...e.positions, at] as never,
+    places: [...places, { seq: at.seq as never, hash, paths: [at.path] }].sort(
+      (a, b) => a.seq - b.seq,
+    ),
+  };
+};
+
 describe("a register entry whose confirmation is of another timeline than the restored log's", () => {
   const LONG = 120_000;
   const entryOf = async (id: string) =>
@@ -1738,7 +1777,7 @@ describe("a register entry whose confirmation is of another timeline than the re
 
   /** `e` as a release before 0.6.0 left it: no source IDs, its confirmation where `at` was then. */
   const asEarlier = (e: DeletionEntry, at: DeletionEntry["confirmedSeq"]): DeletionEntry => {
-    const { sourceIds: _, ...rest } = e;
+    const { sourceIds: _, places: __, ...rest } = e;
     return {
       ...rest,
       confirmedSeq: at,
@@ -1918,9 +1957,12 @@ describe("a register entry whose confirmation is of another timeline than the re
     LONG,
   );
 
-  it(
-    "a place before both confirmations that only the register lists, holding content: refused",
-    async () => {
+  it.each([
+    ["an entry of this release", false],
+    ["one of an earlier release", true],
+  ])(
+    "a place before both confirmations that only the register lists, holding content: refused (%s)",
+    async (_, earlier) => {
       const c = await confirmedTwice();
       const store = await putBack(c.withIt);
       const at = Number(
@@ -1930,10 +1972,8 @@ describe("a register entry whose confirmation is of another timeline than the re
           )
         ).rows[0]?.seq,
       );
-      await anchor.putDeletion(TENANT, {
-        ...c.stale,
-        positions: [...c.stale.positions, { seq: at, path: "text" }] as never,
-      });
+      const listing = await listingToo(c.stale, store, { seq: at, path: "text" });
+      await anchor.putDeletion(TENANT, earlier ? listOfUnknown(listing) : listing);
       await refused(store, c.own.deletion);
     },
     LONG,
@@ -2295,7 +2335,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       )
     ).rows.length > 0;
   const withoutIds = (e: DeletionEntry): DeletionEntry => {
-    const { sourceIds: _, ...rest } = e;
+    const { sourceIds: _, places: __, ...rest } = e;
     return rest;
   };
 
@@ -2461,14 +2501,18 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     };
 
     it.each([
-      ["carried out there", "made", true],
-      ["confirmed there, not carried out", "pending", true],
+      ["carried out there", "made", false, false],
+      ["confirmed there, not carried out", "pending", false, false],
+      ["not confirmed there", "newer", false, false],
+      ["carried out there, an entry of an earlier release", "made", true, true],
+      ["confirmed there, not carried out, an entry of an earlier release", "pending", true, true],
       // Its positions are worked out again from the log: nothing of the register's to pass over.
-      ["not confirmed there", "newer", false],
+      ["not confirmed there, an entry of an earlier release", "newer", true, false],
     ] as const)(
-      "is restored, %s: the register's places for the rest are another's there; passed over: told of",
-      async (_, which, tells) => {
+      "is restored, %s: the register's places for the rest are another's there; one whose timeline is not known is passed over and told of",
+      async (_, which, earlier, tells) => {
         const c = await partly();
+        if (earlier) await anchor.putDeletion(TENANT, listOfUnknown(await entryOf(c.d.deletion)));
         const told = c.told.length;
         const back = await putBack(c[which], true);
         await c.run(back);
@@ -2533,13 +2577,14 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     );
 
     it(
-      "is refused, all the register's places looked at, where its confirmation went by the seq alone and lists another's sentence",
+      "is refused, all the register's places looked at, where its confirmation went by the seq alone and lists another's sentence, for an entry of an earlier release",
       async () => {
         const c = await partly();
         const back = await putBack(c.made, true);
         const own = await confirmationIn(back, c.d.deletion);
         expect(own.target.sources).toEqual([c.at]);
         await rewrite(back, own.seq, "target", { ...own.target, sources: [...c.d.sources] });
+        await anchor.putDeletion(TENANT, listOfUnknown(await entryOf(c.d.deletion)));
         await refused(c, back);
       },
       LONG,
@@ -2716,7 +2761,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       const other = await confirmed([second]);
       // An entry the log's confirmation does not agree with: all its places are checked, one of them
       // where the second confirmation would fall right after the backup's end and the tombstone.
-      const { sourceIds: _, ...old } = await entryOf(own.deletion);
+      const { sourceIds: _, places: __, ...old } = await entryOf(own.deletion);
       const after = { seq: withIt + 2, path: "summary" };
       await anchor.putDeletion(TENANT, {
         ...old,
@@ -2826,7 +2871,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     );
   });
 
-  describe("a good backup refused, the register's list of places being another timeline's: the way on the refusal gives", () => {
+  describe("a good backup, the register's list of places being another timeline's: restored; refused where an earlier release left it not known whose the list is, with a way on", () => {
     const LONGER = 300_000;
     /** A person met, on `on`; what opened an item (a possible duplicate) names it. */
     const met = async (on: TenantStore, name: string, text: string) =>
@@ -2860,15 +2905,17 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       });
     };
 
+    // Any other backup helps an entry of an earlier release: restoring it gives the entry a list whose
+    // timeline is known.
     it.each([
-      ["the oldest with the source data: restored after it", ["older"], true],
-      ["one of the refused backup's own timeline: restored after it", ["first"], true],
-      ["the last before the deletion, on its timeline: refused after it too", ["before"], false],
-      ["that one, then the oldest: restored after them", ["before", "older"], true],
-      ["one with the deletion in it: refused after it too", ["there"], false],
+      ["an entry of this release: at once", false, []],
+      ["one of an earlier release, after the oldest with the source data", true, ["older"]],
+      ["one of an earlier release, after one of the refused backup's timeline", true, ["first"]],
+      ["one of an earlier release, after the last before the deletion", true, ["before"]],
+      ["one of an earlier release, after one with the deletion in it", true, ["there"]],
     ] as const)(
-      "all of the deletion's source data in the backup; first another one, %s",
-      async (_, via, helps) => {
+      "all of the deletion's source data in the backup: restored, %s",
+      async (_, earlier, via) => {
         await met(live.store, "Ana", "met Ana at the gym");
         await met(live.store, "Di", "met Di at the pool");
         await met(live.store, "Bo", "met Bo at the cafe");
@@ -2891,9 +2938,12 @@ describe("a seq given twice: the high water mark behind the log when a backup is
         const taken = { older, first, before, there };
         expect(new Set([...Object.values(taken), carriedOut]).size).toBe(5);
         await restore(await putBack(there, true));
-        await refusedAt(carriedOut, LATER);
+        if (earlier) {
+          const [e] = (await anchor.read(TENANT)).deletions as [DeletionEntry];
+          await anchor.putDeletion(TENANT, listOfUnknown(e));
+          await refusedAt(carriedOut, LATER);
+        }
         for (const one of via) await restore(await putBack(taken[one], true));
-        if (!helps) return refusedAt(carriedOut, LATER);
         const store = await putBack(carriedOut, true);
         await restore(store);
         expect(await holds(store, "met Ana at the gym")).toBe(false);
@@ -2955,11 +3005,17 @@ describe("a seq given twice: the high water mark behind the log when a backup is
         "part",
       ],
     ] as const)(
-      "an entry of a release before 0.6.0, %s: restored after the oldest one with all the source data",
+      "an entry of a release before 0.6.0, %s: restored; where a release before 0.7.0 made its list, after the oldest one with all the source data",
       async (_, which) => {
         const c = await listByTheSeqAlone();
-        if (which === "part")
-          await anchor.putDeletion(TENANT, { ...c.wrong, sourceIds: c.own.sourceIds } as never);
+        const wrong =
+          which === "part" ? { ...c.wrong, sourceIds: c.own.sourceIds as never } : c.wrong;
+        await anchor.putDeletion(TENANT, wrong);
+        const now = await putBack(c[which], true);
+        await restore(now, anchor, FAR);
+        expect(await holds(now, "lunch was 45")).toBe(false);
+        await replaysTheSame(now);
+        await anchor.putDeletion(TENANT, listOfUnknown(wrong));
         await refusedAt(c[which], FAR);
         await restore(await putBack(c.withBoth, true), anchor, FAR);
         const store = await putBack(c[which], true);
@@ -2991,7 +3047,7 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       for (const { id } of both) {
         const e = await entryOf(id);
         await anchor.putDeletion(TENANT, {
-          ...e,
+          ...listOfUnknown(e),
           confirmedSeq: 100 as never,
           positions: [...e.positions, place] as never,
         });
@@ -3062,11 +3118,270 @@ describe("a seq given twice: the high water mark behind the log when a backup is
       const at7 = await live.store.write(async (tx) => {
         await format(tx, "7");
         const got = await sourceIdsOf(tx, [seq]);
-        await format(tx, "8");
+        await format(tx, String(STORAGE_FORMAT_VERSION));
         return got;
       });
       expect(at7).toEqual({});
     },
     LONG,
   );
+
+  describe("the events a register entry's places are in", () => {
+    /** The register, with each entry it is given to put. */
+    const noting = () => {
+      const puts: DeletionEntry[] = [];
+      const over = new Proxy(anchor, {
+        get(target, key) {
+          const v = Reflect.get(target, key) as unknown;
+          if (key === "putDeletion")
+            return (...x: Parameters<AnchorStore["putDeletion"]>) => {
+              puts.push(x[1]);
+              return target.putDeletion(...x);
+            };
+          return typeof v === "function" ? (v as (...y: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      return { puts, over };
+    };
+    const open = (over: AnchorStore, store: TenantStore = live.store) =>
+      reconcileDeletionRegistry({ store, anchor: over, tenant: TENANT });
+
+    it(
+      "are given as it is confirmed: each of the list but the confirmation, with its header's hash",
+      async () => {
+        const d = await confirmed([await said("lunch was 45")]);
+        const hashes = await live.store.read((tx) =>
+          tx.query<{ seq: unknown; hash: string }>(
+            "SELECT seq, encode(header_hash, 'hex') AS hash FROM log_events ORDER BY seq",
+          ),
+        );
+        const seqs = new Set(d.positions.map((p) => p.seq).filter((x) => x !== d.confirmedSeq));
+        expect(seqs.size).toBeGreaterThan(0);
+        expect(d.places).toEqual(
+          hashes.rows
+            .filter((x) => seqs.has(Number(x.seq) as never))
+            .map((x) => ({
+              seq: Number(x.seq),
+              hash: x.hash,
+              paths: d.positions
+                .filter((p) => p.seq === Number(x.seq))
+                .map((p) => p.path)
+                .sort(),
+            })),
+        );
+      },
+      LONG,
+    );
+
+    it.each(["pending", "executed", "cancelled"] as const)(
+      "an entry of an earlier release gets them on opening, once: %s",
+      async (state) => {
+        const d = await confirmed([await said("lunch was 45")]);
+        if (state === "executed")
+          await executeDeletion(live.store, anchor, { tenant: TENANT, id: d.deletion, now: LATER });
+        if (state === "cancelled") await withdrawn(d);
+        await anchor.putDeletion(TENANT, listOfUnknown(await entryOf(d.deletion)));
+        const { puts, over } = noting();
+        await Promise.all([open(over), open(over)]);
+        expect(await entryOf(d.deletion)).toEqual({ ...d, state });
+        expect(puts).toHaveLength(1);
+      },
+      LONG,
+    );
+
+    it.runIf(TEST_BACKEND === "postgres")(
+      "two processes opening at once: written by the first, found there by the second",
+      async () => {
+        const d = await confirmed([await said("lunch was 45")]);
+        await anchor.putDeletion(TENANT, listOfUnknown(d));
+        const { puts, over } = noting();
+        const second = await secondConnection(live.dir);
+        let waiting: Promise<unknown> | undefined;
+        try {
+          await second.write(async (tx) => {
+            await tx.query(WRITE_LOCK_SQL);
+            let done = false;
+            waiting = open(over).then(() => {
+              done = true;
+            });
+            await new Promise((r) => setTimeout(r, 300));
+            // It waits for the lock before it reads the register.
+            expect([done, puts.length]).toEqual([false, 0]);
+            await open(over, { write: (fn: (t: Tx) => unknown) => fn(tx) } as never);
+            expect(puts).toHaveLength(1);
+          });
+          await waiting;
+        } finally {
+          await second.close();
+        }
+        expect(puts).toHaveLength(1);
+        expect(await entryOf(d.deletion)).toEqual(d);
+      },
+      LONG,
+    );
+
+    it.each([
+      ["at another seq", (e: DeletionEntry) => ({ confirmedSeq: (e.confirmedSeq + 1) as never })],
+      [
+        "with another list",
+        (e: DeletionEntry) => ({
+          positions: [...e.positions, { seq: e.confirmedSeq, path: "zz" }] as never,
+        }),
+      ],
+    ])(
+      "an entry of an earlier release whose confirmation is not the log's stays without: %s",
+      async (_, patch) => {
+        const d = await confirmed([await said("lunch was 45")]);
+        const other = { ...listOfUnknown(d), ...patch(d) };
+        await anchor.putDeletion(TENANT, other);
+        const { puts, over } = noting();
+        await open(over);
+        expect(puts).toEqual([]);
+        expect(await entryOf(d.deletion)).toEqual(other);
+      },
+      LONG,
+    );
+
+    it(
+      "of two timelines restored in turn: both stay, the entry no longer after the first of each",
+      async () => {
+        const first = await said("lunch was 45");
+        const older = await backup();
+        const kept = await said("lunch was 12");
+        const also = await said("lunch was 50");
+        const d = await confirmed([first, also]);
+        const one = await backup();
+        const on = await putBack(older, true);
+        await restore(on, anchor, NOW as never);
+        await saidOn(on, ["lunch was 80", "with soup"]);
+        const two = await backup(on);
+        expect(two).not.toBe(one);
+        const sizes: number[] = [];
+        for (const upto of [one, two, one, two, one, two]) {
+          const store = await putBack(upto, true);
+          await restoreAndOpen(store);
+          expect(await holds(store, "lunch was 45")).toBe(false);
+          expect(await holds(store, upto === one ? "lunch was 12" : "with soup")).toBe(true);
+          if (upto === one) expect(await sourceState(store, kept)).toBe("present");
+          const { places } = await entryOf(d.deletion);
+          expect(places).toEqual(expect.arrayContaining([...(d.places ?? [])]));
+          sizes.push(places?.length as number);
+        }
+        expect(new Set(sizes.slice(1)).size).toBe(1);
+        // The second one's with its own confirmation, after the first's: taken from the log, beside them.
+        const withOwn = await backup(put.store);
+        await restoreAndOpen(await putBack(one, true));
+        const all = await entryOf(d.deletion);
+        await restoreAndOpen(await putBack(withOwn, true));
+        const last = await entryOf(d.deletion);
+        expect(last.confirmedSeq).not.toBe(all.confirmedSeq);
+        expect(last.places).toEqual(all.places);
+      },
+      LONG,
+    );
+
+    it(
+      "after two timelines' restores, a place of the backup's own still holding content: refused",
+      async () => {
+        const first = await said("lunch was 45");
+        const older = await backup();
+        const d = await confirmed([first]);
+        await executeDeletion(live.store, anchor, { tenant: TENANT, id: d.deletion, now: LATER });
+        const done = await backup();
+        const on = await putBack(older, true);
+        await restore(on);
+        await saidOn(on, ["lunch was 80"]);
+        const other = await backup(on);
+        await restore(await putBack(done, true));
+        await restore(await putBack(other, true));
+        const store = await putBack(done, true);
+        const seq = await seqOf(store, first);
+        // The content there, and the confirmation that lists it not: only the register tells.
+        await store.write(async (tx) => {
+          await tx.query(
+            "UPDATE log_content SET body = $2, checksum_text = 'x', removed_by = NULL WHERE seq = $1 AND path = 'text'",
+            [seq, JSON.stringify("lunch was 45")],
+          );
+          await tx.query(
+            `UPDATE log_content SET body = $2, checksum = NULL, checksum_text = 'x'
+              WHERE seq = $1 AND path = 'positions'`,
+            [d.confirmedSeq, JSON.stringify(d.positions.filter((p) => p.seq !== seq))],
+          );
+        });
+        await expect(restore(store)).rejects.toMatchObject({
+          code: "positions_not_cleared",
+          deletions: [d.deletion],
+          beforeWriting: true,
+        });
+      },
+      LONG,
+    );
+
+    it(
+      "a place two timelines share, listed by the first's entry only: refused; after the last backup before the deletion restored, not the oldest, as the refusal says",
+      async () => {
+        const first = await said("lunch was 45");
+        const older = await backup();
+        const kept = await said("lunch was 12");
+        const mid = await backup();
+        const d = await confirmed([first]);
+        await executeDeletion(live.store, anchor, { tenant: TENANT, id: d.deletion, now: LATER });
+        const own = await entryOf(d.deletion);
+        const on = await putBack(mid, true);
+        await restore(on);
+        await saidOn(on, ["lunch was 80"]);
+        const b = await backup(on);
+        const place = { seq: await seqOf(on, kept), path: "text" };
+        await anchor.putDeletion(TENANT, await listingToo(own, on, place));
+        const refusedThere = async () =>
+          expect(restore(await putBack(b, true))).rejects.toMatchObject({
+            code: "positions_not_cleared",
+            beforeWriting: true,
+          });
+        await refusedThere();
+        await restoreAndOpen(await putBack(older, true));
+        await refusedThere();
+        const told: unknown[] = [];
+        await restoreTenant({
+          store: await putBack(mid, true),
+          anchor,
+          tenant: TENANT,
+          now: LATER,
+          onPositionsLeftOut: (x) => told.push(x),
+        });
+        expect(told).toEqual([{ deletion: d.deletion, positions: 1 }]);
+        const store = await putBack(b, true);
+        await restoreAndOpen(store);
+        expect(await holds(store, "lunch was 45")).toBe(false);
+        expect(await sourceState(store, kept)).toBe("present");
+        await replaysTheSame(store);
+      },
+      LONG,
+    );
+
+    it(
+      "are not written at a storage format before 9, which the release before cannot read",
+      async () => {
+        const seq = (await seqOf(live.store, await said("lunch was 45"))) as never;
+        const list = [{ seq, path: "text" }];
+        const got = await live.store.write(async (tx) => {
+          const now = await placesWith(tx, list, seq + 1);
+          // Put back before it commits: a store refuses to begin a transaction at another format.
+          const format = (n: string) =>
+            tx.query("UPDATE meta SET value = $1 WHERE key = 'storage_format'", [n]);
+          await format("8");
+          const at8 = await placesWith(tx, list, seq + 1);
+          await format(String(STORAGE_FORMAT_VERSION));
+          return { now, at8 };
+        });
+        expect(got).toEqual({
+          now: {
+            places: [{ seq, hash: expect.stringMatching(/^[0-9a-f]{64}$/), paths: ["text"] }],
+          },
+          at8: {},
+        });
+      },
+      LONG,
+    );
+  });
 });

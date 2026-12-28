@@ -94,6 +94,7 @@ import { type RegistryRefusal, registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
+import { placesWith } from "./listed-events.ts";
 import { residueStatus } from "./purge-residue.ts";
 
 /** The grace period of a privacy deletion (03-deletion «Cancelling a deletion and the grace period»: 24 hours). */
@@ -1042,7 +1043,7 @@ export async function confirmDeletion(
         dueAt: string;
         positions: DeletionPlan["positions"];
         sources: readonly Seq[];
-        ids: Pick<DeletionEntry, "sourceIds">;
+        ids: Pick<DeletionEntry, "sourceIds" | "places">;
       };
     }> => {
       await seenOrNotGiven(tx, ctx.visibility, input.binding);
@@ -1148,7 +1149,10 @@ export async function confirmDeletion(
         });
       }
       const id = input.binding.deletion;
-      const ids = await sourceIdsOf(tx, plan.sources);
+      const ids = {
+        ...(await sourceIdsOf(tx, plan.sources)),
+        ...(await placesWith(tx, plan.positions, plan.self)),
+      };
       const dueAt = new Date(Date.parse(ctx.now) + GRACE_MS).toISOString();
       // The registry entry first (02 §8), the registry reconciled before it, with the seq the event
       // will get: under this lock it is the tail's next.

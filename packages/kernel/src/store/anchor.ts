@@ -63,6 +63,19 @@ export interface DeletedSource {
   readonly id: string;
 }
 
+/**
+ * An event a deletion lists positions in, told from another timeline's under the same `seq` by the
+ * hash of its header: each header has the hash of the one before, so logs with the same hash at a
+ * `seq` are the same up to there. A header has no content and stays when content is erased.
+ */
+export interface ListedEvent {
+  readonly seq: Seq;
+  /** Of the event's header, as the next event's `prev_hash` has it (09-event-format §2.1). */
+  readonly hash: string;
+  /** The blocks listed in it, ascending. */
+  readonly paths: readonly string[];
+}
+
 export interface DeletionEntry {
   readonly deletion: DeletionId;
   readonly kind: DeletionKind;
@@ -86,6 +99,14 @@ export interface DeletionEntry {
   readonly sourceIds?: readonly DeletedSource[];
   /** The content blocks the deletion removes at expiry. */
   readonly positions: readonly BlockPosition[];
+  /**
+   * The events of `positions`, and of every list the entry had before on another timeline
+   * (03-deletion «Listed positions are recognized by their events»), by `seq`, then hash; no pair
+   * twice. Not of the confirmation itself, whose hash is not known as the entry is written. Absent
+   * where it is not known which timeline `positions` is of: an entry of an earlier release. Never on
+   * a whole slot's entry. Written only for a tenant at storage format 9 or later.
+   */
+  readonly places?: readonly ListedEvent[];
   /**
    * The "absent at restore" mark (03-deletion «Absent at restore»): the restore count of the restore that
    * found no such deletion in the restored log and left this entry `cancelled` or `executed`. An

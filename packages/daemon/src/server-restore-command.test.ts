@@ -141,18 +141,21 @@ async function putBack(c: Awaited<ReturnType<typeof controlDb>>) {
 
 /** What the restore tells the command of, beside what it does: places it did not look at. */
 const passedOver = vi.hoisted(() => [] as { deletion: string; positions: number }[]);
+const leftOut = vi.hoisted(() => [] as { deletion: string; positions: number }[]);
 vi.mock("@fluxvita/saveslot-service", async (original) => {
   const real = await original<typeof import("@fluxvita/saveslot-service")>();
   return {
     ...real,
     restoreTenantFromBackup: async (o: Parameters<typeof real.restoreTenantFromBackup>[0]) => {
       if (passedOver.length > 0) o.onPositionsPassedOver?.(passedOver as never);
+      for (const x of leftOut) o.onPositionsLeftOut?.(x as never);
       return real.restoreTenantFromBackup(o);
     },
   };
 });
 afterEach(() => {
   passedOver.length = 0;
+  leftOut.length = 0;
 });
 
 describe("saveslot server restore", () => {
@@ -189,6 +192,22 @@ describe("saveslot server restore", () => {
       const lines = r.err.trim().split("\n");
       expect(lines).toHaveLength(1);
       for (const x of ["restore_positions_not_checked", tenant, deletion, "3"])
+        expect(lines[0]).toContain(x);
+    },
+    T,
+  );
+
+  it(
+    "names on its log the deletion whose list made again leaves out places with content, and how many (03-deletion «Listed positions are recognized by their events»)",
+    async () => {
+      const { tenant } = await putBack(c);
+      const deletion = `dl_${"1".repeat(16)}`;
+      leftOut.push({ deletion, positions: 2 });
+      const r = await restore(["--tenant", tenant], { db: c.db });
+      expect(r.code).toBe(0);
+      const lines = r.err.trim().split("\n");
+      expect(lines).toHaveLength(1);
+      for (const x of ["restore_positions_left_out", tenant, deletion, "2"])
         expect(lines[0]).toContain(x);
     },
     T,
@@ -363,7 +382,8 @@ describe("saveslot server restore", () => {
     expect(at).not.toContain(said);
     expect(at).toContain("but not all of them");
     // Nor is the way past another timeline's places given: that the content is there is not known.
-    const wayOn = "put back the oldest backup that already has all that these deletions deleted";
+    const wayOn =
+      "put back the last backup taken before these deletions that has all that they deleted";
     expect(at).not.toContain(wayOn);
     for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
       expect(told(search)).toContain(said);
@@ -427,15 +447,15 @@ describe("saveslot server restore", () => {
       );
     expect(told(true)).toContain("The backup itself may be good");
     expect(told(true)).toContain(
-      "the oldest backup that already has all that these deletions deleted",
+      "the last backup taken before these deletions that has all that they deleted",
     );
     expect(told(true)).toContain(
       "do this for each deletion in turn, the earliest first: the refusal then names the ones left",
     );
-    expect(told(true)).toContain("do the same with another such backup; if none helps, report it");
+    expect(told(true)).toContain("do the same with an older such backup; if none helps, report it");
     expect(told(true)).toContain("with the server not started in between");
     // Another backup in its place while a restore is under way is what the way on there warns of.
-    expect(told(false)).not.toContain("the oldest backup");
+    expect(told(false)).not.toContain("the last backup taken before");
   });
 
   it("the deletions carried out again are listed under their own heading", () => {

@@ -36,6 +36,7 @@ import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
 import { correctConnectionState } from "./connection-state.ts";
 import { allIdsKnown, idsFromConfirmation, sourceIdsOf } from "./deleted-sources.ts";
+import { placesFromConfirmation, placesWith } from "./listed-events.ts";
 import {
   checkedAtRestore,
   deletedSlotsOf,
@@ -152,6 +153,7 @@ export async function entryFromLog(
     sources: [...(target?.sources ?? [])],
     ...(d.kind === "slot" ? {} : await sourceIdsOf(tx, target?.sources ?? [])),
     positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
+    ...(d.kind === "slot" ? {} : await placesWith(tx, positions, d.confirmedSeq)),
   };
   if (d.kind !== "slot") return entry;
   // The deletions table has the slot of each: a whole slot's withdrawn and only listed by a later
@@ -359,19 +361,22 @@ export async function reconcileDeletionRegistry(o: {
   return o.store.write(async (tx) => {
     const r = await reconcileRegistryIn(tx, o.anchor, o.tenant);
     if (r.kind !== "agrees") return r;
-    await addSourceIds(tx, o.anchor, o.tenant);
+    await completeEntries(tx, o.anchor, o.tenant);
     return { ...r, connections: await correctConnectionState(tx, o.anchor, o.tenant) };
   });
 }
 
 /**
- * The IDs of the sources of entries an earlier release wrote, from their confirmations in the log
- * (03-deletion «Source data is recognized by its ID»), on opening: from then on another timeline's
- * log is read by them. One whose confirmation the log has not, or a restore made, stays without.
+ * What entries an earlier release wrote lack, from their confirmations in the log, on opening, in the
+ * write transaction that reads them: the IDs of their sources (03-deletion «Source data is recognized
+ * by its ID») and the events of their positions («Listed positions are recognized by their events»).
+ * From then on another timeline's log is read by them. One whose confirmation the log has not stays
+ * without; so it does without the IDs where a restore made that, and without the events where the
+ * entry's list is not that one's.
  */
-async function addSourceIds(tx: ReadTx, anchor: AnchorStore, tenant: TenantId): Promise<void> {
+async function completeEntries(tx: ReadTx, anchor: AnchorStore, tenant: TenantId): Promise<void> {
   const without = (await anchor.read(tenant)).deletions.filter(
-    (e) => (e.kind as string) !== "slot" && !allIdsKnown(e),
+    (e) => (e.kind as string) !== "slot" && (!allIdsKnown(e) || e.places === undefined),
   );
   if (without.length === 0) return;
   const at = new Map((await loggedDeletions(tx)).map((d) => [d.id, d.confirmedSeq]));
@@ -379,7 +384,9 @@ async function addSourceIds(tx: ReadTx, anchor: AnchorStore, tenant: TenantId): 
     const confirmed = at.get(e.deletion);
     if (confirmed === undefined) continue;
     const ids = await idsFromConfirmation(tx, e, confirmed);
-    if (ids !== undefined) await anchor.putDeletion(tenant, { ...e, ...ids });
+    const places = await placesFromConfirmation(tx, e, confirmed);
+    if (ids !== undefined || places !== undefined)
+      await anchor.putDeletion(tenant, { ...e, ...ids, ...places });
   }
 }
 

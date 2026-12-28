@@ -250,13 +250,14 @@ const restoreOtherBackup = (beforeWriting: boolean): string =>
  * The way on where an executed deletion's places hold content (`positions_not_cleared`), nothing
  * written. The registry's list of places may come from another timeline, where a `seq` given twice
  * was the deletion's and is another's in this backup: a good backup. A restore of one that has the
- * deleted source data and not the deletion makes the deletion again, and the list with it. The
- * oldest such one, as it is the likeliest to be from before the timelines parted: one from after
- * that, on the deletion's side, gives the same list again. One from before that source data, or with
- * the deletion in it, leaves the list as it is.
+ * deleted source data and not the deletion makes the deletion again, and the list with it, in place
+ * of what the entry had of the events that backup has. So the last such one, which has the most of
+ * them: a place in an event an older one has not stays. Only entries of a release before 0.7.0 are so: from
+ * then on an entry has the events its places are in (03-deletion «Listed positions are recognized by
+ * their events»).
  */
 const POSITIONS_WAY_ON =
-  "Nothing was changed; the tenant does not serve until a restore is finished. The backup itself may be good: after several restores, the places the registry has for a deletion can be other content's in this backup. The way on, with the server not started in between: put back the oldest backup that already has all that these deletions deleted, and not the deletions, and run this command; once it is done, put this backup back and run this command again. Where no backup has all of it, do this for each deletion in turn, the earliest first: the refusal then names the ones left. If a deletion stays named, do the same with another such backup; if none helps, report it. Or put back the database it had before the restore";
+  "Nothing was changed; the tenant does not serve until a restore is finished. The backup itself may be good: after several restores, the places an earlier version put in the registry for a deletion can be other content's in this backup. Once 0.7.0 or later has opened the tenant, no new entries of this kind arise. The way on, with the server not started in between: put back the last backup taken before these deletions that has all that they deleted, and run this command; once it is done, put this backup back and run this command again. Where no backup has all of it, do this for each deletion in turn, the earliest first: the refusal then names the ones left. If a deletion stays named, do the same with an older such backup; if none helps, report it. Or put back the database it had before the restore";
 
 /** What a deletion done after the former server was declared gone says of it. */
 const DECLARED_GONE =

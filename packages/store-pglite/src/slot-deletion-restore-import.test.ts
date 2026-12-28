@@ -1587,13 +1587,28 @@ describe("re-entry: stopped after each write, taken up again, the result of a ru
     anchor = openFileAnchorStore(path());
   };
   /** What a run left: the events it appended, the register, the slots and deletions of the store. */
+  /** The register, a place in an event of `store`'s log by its `seq` alone: IDs a run gives differ. */
+  const registerIn = async (store: TenantStore) => {
+    const a = await anchor.read(TENANT as never);
+    const hashes = await rows(store, "SELECT encode(header_hash, 'hex') AS hash FROM log_events");
+    const here = new Set(hashes.map((x) => x.hash));
+    return {
+      ...a,
+      deletions: a.deletions.map((e) => ({
+        ...e,
+        ...(e.places === undefined
+          ? {}
+          : { places: e.places.map((x) => (here.has(x.hash) ? { ...x, hash: "here" } : x)) }),
+      })),
+    };
+  };
   const outcome = async (store: TenantStore, b: number) => ({
     events: (await appended(store, b)).map((e) => ({
       ...e,
       blocks: undefined,
       deletion: e.blocks.target?.deletion,
     })),
-    anchor: await anchor.read(TENANT as never),
+    anchor: await registerIn(store),
     slots: await rows(store, "SELECT id, frozen_by FROM slots ORDER BY id"),
     deletions: await rows(store, "SELECT id, state FROM deletions ORDER BY id"),
   });

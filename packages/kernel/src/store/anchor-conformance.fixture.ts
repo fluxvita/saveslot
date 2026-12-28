@@ -186,6 +186,25 @@ export function anchorStoreConformance(
         expect((await store.read(TENANT)).deletions[0]).not.toHaveProperty("sourceIds");
       });
 
+      it("keeps the events of an entry's positions, two of one seq too, across a reopen, and drops them when replaced without", async () => {
+        const subject = await make();
+        let { store } = subject;
+        const some = deletionEntry(1, {
+          places: [
+            { seq: 21, hash: "a".repeat(64), paths: ["fields/a", "text"] },
+            { seq: 21, hash: "b".repeat(64), paths: ["text"] },
+          ],
+        });
+        await store.putDeletion(TENANT, some);
+        expect((await store.read(TENANT)).deletions).toEqual([some]);
+        if (subject.reopen !== undefined) {
+          store = await subject.reopen();
+          expect((await store.read(TENANT)).deletions).toEqual([some]);
+        }
+        await store.putDeletion(TENANT, deletionEntry(1));
+        expect((await store.read(TENANT)).deletions[0]).not.toHaveProperty("places");
+      });
+
       it("keeps the restore that confirmed an intent entry again, across a reopen, and drops it when replaced without", async () => {
         const subject = await make();
         let { store } = subject;
@@ -262,6 +281,7 @@ export function anchorStoreConformance(
                 ],
               },
             ],
+            ["events of positions", { places: [] }],
             [
               "its own deletion listed",
               { deletions: [{ deletion: deletionEntry(1).deletion, kind: "slot" }] },
@@ -331,6 +351,39 @@ export function anchorStoreConformance(
             sourceIds: [
               { seq: 7, id: SOURCE_ID },
               { seq: 8, id: SOURCE_ID },
+            ],
+          },
+        ],
+        ["events of positions that are not a list", { places: "x" }],
+        [
+          "an event whose hash is none",
+          { places: [{ seq: 1, hash: "A".repeat(64), paths: ["a"] }] },
+        ],
+        ["an event of seq 0", { places: [{ seq: 0, hash: "a".repeat(64), paths: ["a"] }] }],
+        ["an event without paths", { places: [{ seq: 1, hash: "a".repeat(64), paths: [] }] }],
+        [
+          "an event with an extra key",
+          { places: [{ seq: 1, hash: "a".repeat(64), paths: ["a"], text: "x" }] },
+        ],
+        [
+          "an event's paths not ascending",
+          { places: [{ seq: 1, hash: "a".repeat(64), paths: ["b", "a"] }] },
+        ],
+        [
+          "an event listed twice",
+          {
+            places: [
+              { seq: 1, hash: "a".repeat(64), paths: ["a"] },
+              { seq: 1, hash: "a".repeat(64), paths: ["b"] },
+            ],
+          },
+        ],
+        [
+          "events not ascending",
+          {
+            places: [
+              { seq: 2, hash: "a".repeat(64), paths: ["a"] },
+              { seq: 1, hash: "a".repeat(64), paths: ["a"] },
             ],
           },
         ],

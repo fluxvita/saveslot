@@ -975,6 +975,7 @@ interface AnchorStore {
   - **只在打开时核**：一个进程已经打开的租户，之后登记里多了一项新版本写的，读写照常，只有要写锚点的操作（撤销连接、关闭时推进高水位等）被拒，直到这个租户关掉再打开。所以不提升格式就加删除的种类或登记项的键，只在要全部进程停一次的版本里才安全；随滚动更新发布的，仍要提升存储格式（每个事务开头的格式核对挡住旧进程），或在每个事务里核一次登记。0.5.0 起的版本都在打开时这样拒绝；退回到更早的版本时（它们把这样的条目当作锚点损坏拒绝），这个租户同样打不开，什么都不改。
   - **登记项的新字段不改锚点存储的格式**：整个 slot 的条目多出 `slot_id` 与这个 slot 里其余每一次删除的列表（两种都列，已撤回、已执行的在内，照它的确认事件记下的；data-model「删除登记」的「整个 slot 的登记条目」）。它们是登记项的一部分，随登记项整项存取，与「恢复时不在日志里」标记一样不另占表或文件：服务器模式的 `anchor_deletions` 把一项存成一段文字（到期索引建在它的到期时刻上），控制面库的格式（`control_meta` 的 `format`）不变；本机模式的 `control/anchor.json` 格式号也不变。两种读法都逐项严格核对。**读取方够不够新，由租户的存储格式判定**：整个 slot 的条目只写给存储格式已到 8 的租户；这一步在租户锁下抬高格式，比它旧的进程（含 0.5.x）在打开租户与每个读写事务开头的格式核对上被拒（§7「锁与格式核对」），到期执行的扫描按状态与到期时刻挑出租户、打开之后才读它的登记，所以旧进程在这道核对之前读不到这种条目。读取方的改动（打开租户时把较新的条目当作新版本写的拒绝，上面两条）随 0.5.0 发布。本机模式先读锚点、后打开存储，旧进程会先读到这种条目：0.5.0 起的版本报 `anchor_too_new`，更早的版本当作锚点损坏拒绝，都什么也不改。
   - **登记条目里被删源数据的 ID**（data-model「源数据按 ID 认」）也是这样的一个键 `sourceIds`，规则相同：只写给存储格式已到 8 的租户。
+  - **列出的位置所在的事件**（data-model「列出的位置按所在事件认」）也是这样的一个键 `places`，规则相同：只写给存储格式已到 9 的租户。
   - 升级之后不能退回上一个版本，与任何一次格式升级相同；本机模式升级之前的备份（下面「升级前的备份」）是退回的路。
 
   **对升级机制的要求**（做的时候必须满足）：
@@ -1301,6 +1302,7 @@ interface AnchorStore {
   | `residue_cleanup_unavailable` | `server start` 时在 cell 的维护库上核对残留清理要的授权（§7「残留清理在 PostgreSQL 上需要的权限」），缺了一项或几项：`missing`（缺的各项，逗号隔开），其中有 `pg_switch_wal` 时同上带 `grant` 与 `in`。不含 `pg_maintain`（租户库归谁在这里看不出）。只是警告：服务器照常启动，缺着的期间预写日志不清 |
   | `app_storage_layer` | 一个租户的应用层 schema 建立时（§8「应用层存储」）：`tenant`、`layers`（`1` 或 `2`），为 `1` 时附原因 `why`（`no_role`：没有能切换过去的角色，也没有 `CREATEROLE`；`role_attributes`：角色不是 `NOLOGIN` 或带有别的属性；`inherits`：服务角色经会继承的成员关系拿到了这个角色的权限；`superuser`：服务角色是超级用户；`reaches`：服务角色自己就能用这个 schema，比如经 `pg_read_all_data`；`partial`：schema 归这个角色，但其中还有对象不归它，是没挪完的手工挪动）。租户的 schema 在打开时挪给了这个角色：`layers` `2`（或 `1` 带 `why` `reaches`）、`moved` `1`。只有第一道、角色现在已可用而没挪成的租户，每个进程一次：`layers` `1`、`could` `2`，并附原因 `not_moved`（`lock_timeout`、`denied`、`objects`：schema 里有关系以外的对象不归这个角色，或错误的 SQLSTATE）；下一次打开再试。`server restore` 里做的挪动同样在那里记下 |
   | `restore_positions_not_checked` | `server restore` 没有查删除登记为某次删除列的一部分位置，因为恢复出的日志里只有它的一部分源数据（`tenant`、`deletion`、`positions`：几个；03-deletion「恢复时的其他规则」）。中断的恢复接着做时可能再写一次。由命令写到它自己的标准错误 |
+  | `restore_positions_left_out` | `server restore` 重新算出了某次删除的位置列表，登记原来列着、落在恢复出的日志上、里面还有内容的一些位置不在新列表里（`tenant`、`deletion`、`positions`：几个；03-deletion「列出的位置按所在事件认」）。没有什么会清除它们，登记里也不再有它们：请查一查，或报告。中断的恢复接着做时可能再写一次。由命令写到它自己的标准错误 |
   | `app_storage_unavailable` | 一个租户的应用层存储打不开（§8「应用层存储」）；租户照常提供内核的服务，用到这份存储的操作被拒（`unavailable`）：`tenant`、`reason`（`outdated`、`no_format`、`unopened`），为 `unopened` 时有 `sqlstate` 就附上 |
   | `artifact_health_not_written` | 求值或健康检查之后写 Artifact 的 `health` 失败（04-contract §18「健康检查」）；调用照常应答，下一次按默认参数的求值再写：`code` |
   | `artifact_deleted_again` | 打开租户时，删除登记记为 `deleted` 的 Artifact 却在应用层存储里，再删一次：租户库被换成了更早的、恢复流程没察觉（12-artifacts/04-lifecycle §2）：`tenant`、`artifact` |

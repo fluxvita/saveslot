@@ -49,11 +49,13 @@ import { loadRsql } from "../rules/index.ts";
 import type {
   Anchor,
   AnchorStore,
+  BlockPosition,
   DeletionEntry,
   DeletionId,
   ListedDeletionRef,
   TenantId,
 } from "../store/anchor.ts";
+import { copyEntry } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
@@ -71,6 +73,13 @@ import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions, slotInRestoredLog } from "./deletion-registry.ts";
 import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
+import {
+  givenByNobody,
+  placesInLog,
+  placesNotInLog,
+  placesWith,
+  withoutPlaces,
+} from "./listed-events.ts";
 import { failMigrationsOf } from "./migration-build.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
 import { appendRestoredSlotConfirmation, deletionsOf, SLOT_GRACE_MS } from "./slot-deletion.ts";
@@ -1053,6 +1062,7 @@ export async function reapplyDeletions(o: {
    * confirmations, withdrawals and tombstones. Undefined: the registry's.
    */
   readonly order?: readonly DeletionId[] | undefined;
+  readonly onPositionsLeftOut?: LeftOutListener | undefined;
 }): Promise<DeletionsReapplied> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
@@ -1193,8 +1203,15 @@ async function followLog(o: {
       const own = inLog.get(e.deletion);
       if (own === undefined || own === "none") continue;
       const ids = await idsFromConfirmation(tx, e, own.confirmedSeq);
-      if (own.confirmedSeq !== e.confirmedSeq || ids !== undefined)
-        out.push({ ...e, confirmedSeq: own.confirmedSeq, positions: own.positions, ...ids });
+      // Added to the events of the lists it had, which stay for a log of their timelines.
+      const next: DeletionEntry = {
+        ...withoutPlaces(e),
+        confirmedSeq: own.confirmedSeq,
+        positions: own.positions,
+        ...ids,
+        ...(await placesWith(tx, own.positions, own.confirmedSeq, e.places)),
+      };
+      if (JSON.stringify(copyEntry(next)) !== JSON.stringify(copyEntry(e))) out.push(next);
     }
     return out;
   });
@@ -1283,6 +1300,63 @@ const dueAtOf = (
 };
 
 /**
+ * `entry` with the confirmation `plan` its deletion gets again in this log: its `seq`, its list, and
+ * the events of that in place of all the entry had of this log: the list worked out by the rules in
+ * use prevails, as refusing the backup for an earlier one would leave no way on (`leftOut` tells of
+ * what it lacks). The events of other timelines stay.
+ */
+async function listedAgain(
+  tx: ReadTx,
+  entry: DeletionEntry,
+  plan: DeletionPlan,
+): Promise<DeletionEntry> {
+  const others = await placesNotInLog(tx, entry.places ?? []);
+  return {
+    ...withoutPlaces(entry),
+    confirmedSeq: plan.self,
+    positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
+    ...(await placesWith(tx, plan.positions, plan.self, others)),
+  };
+}
+
+/**
+ * How many places `entry` lists in events of this log hold content that `plan`, its confirmation
+ * worked out again, does not list, and so does not clear: told to the host, as the entry no longer has
+ * them from then on (`listedAgain`). Not the blocks nobody gave, which an earlier release listed; nor
+ * the places of an entry not known to be of this log.
+ */
+async function leftOut(tx: ReadTx, entry: DeletionEntry, plan: DeletionPlan): Promise<number> {
+  const at = (p: { readonly seq: number; readonly path: string }) => `${p.seq} ${p.path}`;
+  const listed = new Set(plan.positions.map(at));
+  const others = (await placesInLog(tx, entry.places ?? [])).filter((p) => !listed.has(at(p)));
+  const held = await holdingContent(tx, others);
+  const nobodys = await givenByNobody(tx, held);
+  return held.filter((p) => !nobodys.has(at(p))).length;
+}
+
+function tellLeftOut(
+  o: { readonly onPositionsLeftOut?: LeftOutListener | undefined },
+  entry: DeletionEntry,
+  positions: number,
+): void {
+  if (positions > 0) o.onPositionsLeftOut?.({ deletion: entry.deletion, positions });
+}
+
+/** Those of `positions` whose block holds content in the log. */
+async function holdingContent(
+  tx: ReadTx,
+  positions: readonly BlockPosition[],
+): Promise<BlockPosition[]> {
+  if (positions.length === 0) return [];
+  const r = await tx.query<{ seq: unknown; path: string }>(
+    `SELECT c.seq, c.path FROM ${rawContentOf("$1")} c WHERE c.body IS NOT NULL`,
+    [[...new Set(positions.map((p) => p.seq))]] as never,
+  );
+  const held = new Set(r.rows.map((x) => `${Number(x.seq)} ${x.path}`));
+  return positions.filter((p) => held.has(`${p.seq} ${p.path}`));
+}
+
+/**
  * The confirmation the restored log lacks, worked out again (`planAgain`) and appended as
  * `system`; the entry written first, under the tenant's write lock, with the seq the event gets
  * (02 §8).
@@ -1294,6 +1368,7 @@ async function confirmAgain(
     readonly tenant: TenantId;
     readonly now: Instant;
     readonly restoreCount: number;
+    readonly onPositionsLeftOut?: LeftOutListener | undefined;
   },
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
@@ -1302,11 +1377,10 @@ async function confirmAgain(
   const written = await o.store.write(async (tx) => {
     const plan = await planAgain(tx, entry);
     if (plan === undefined) return undefined;
+    tellLeftOut(o, entry, await leftOut(tx, entry, plan));
     const next: DeletionEntry = {
-      ...unmarked(entry),
+      ...(await listedAgain(tx, unmarked(entry), plan)),
       dueAt,
-      confirmedSeq: plan.self,
-      positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
       ...(origin === "restored_unconfirmed" ? { confirmedAtRestore: o.restoreCount } : {}),
     };
     await o.anchor.putDeletion(o.tenant, next);
@@ -1343,17 +1417,15 @@ async function confirmExecutedAgain(
     readonly anchor: AnchorStore;
     readonly tenant: TenantId;
     readonly now: Instant;
+    readonly onPositionsLeftOut?: LeftOutListener | undefined;
   },
   entry: DeletionEntry,
 ): Promise<void> {
   await o.store.write(async (tx) => {
     const plan = await planAgain(tx, entry);
     if (plan === undefined) return;
-    await o.anchor.putDeletion(o.tenant, {
-      ...unmarked(entry),
-      confirmedSeq: plan.self,
-      positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
-    });
+    tellLeftOut(o, entry, await leftOut(tx, entry, plan));
+    await o.anchor.putDeletion(o.tenant, await listedAgain(tx, unmarked(entry), plan));
     await appendExecutedAgain(tx, entry.deletion, plan, o.now);
   });
 }
@@ -2232,12 +2304,10 @@ class TrialRun {
       const entry = this.entries.get(row.deletion) as DeletionEntry;
       const plan = await planAgain(tx, entry);
       if (plan === undefined) return undefined;
+      const again = await listedAgain(tx, entry, plan);
       await appendExecutedAgain(tx, entry.deletion, plan, this.now);
       // Checked once every step is made, its tombstone among them, as the entry will list them.
-      return {
-        ...entry,
-        positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
-      };
+      return again;
     }
     if (row.step.kind === "erase") {
       // Its tombstone: the positions to check are those of its confirmation's step.
@@ -2383,6 +2453,9 @@ export async function heldBeforehand(o: {
   });
 }
 
+/** Told of a deletion whose list worked out again leaves out places with content, and how many. */
+export type LeftOutListener = (p: PositionsPassedOver) => void;
+
 /** A deletion with register positions the check for held content passed over, and how many. */
 export interface PositionsPassedOver {
   readonly deletion: DeletionId;
@@ -2453,7 +2526,9 @@ async function confirmationsInLog(
 
 /**
  * The positions of `e` to find cleared in a log with its confirmation `own` (`confirmationsInLog`) and
- * its deleted sources `there`. The log's; and the entry's too, but those from its own confirmation on,
+ * its deleted sources `there`. Where the entry has the events of its positions (`places`): the log's
+ * list, and every place in an event this log has. The rest is of an entry an earlier release wrote,
+ * whose list may be of any timeline. The log's; and the entry's too, but those from its own confirmation on,
  * where the log has another or none: in this log those places are other events', or none's yet. All of
  * the entry's where the log has another deletion under its ID (undefined). None where the log has
  * neither the deletion nor any of its sources, known by their IDs: every position is of an event
@@ -2475,6 +2550,10 @@ const positionsToClear = async (
   there: readonly SourceInLog[],
 ): Promise<{ readonly look: DeletionEntry["positions"]; readonly passedOver: number }> => {
   const all = (look: DeletionEntry["positions"]) => ({ look, passedOver: 0 });
+  if (e.places !== undefined) {
+    const here = await placesInLog(tx, e.places);
+    return all(own === undefined || own === "none" ? here : [...own.positions, ...here]);
+  }
   if (own === undefined) return all(e.positions);
   if (own === "none")
     return all(
@@ -2535,14 +2614,15 @@ async function heldIn(
       sources.get(e.deletion) ?? [],
     );
     if (passedOver > 0) onPassedOver?.({ deletion: e.deletion, positions: passedOver });
-    const seqs = [...new Set(positions.map((p) => p.seq))];
-    if (seqs.length === 0) continue;
-    const r = await tx.query<{ seq: unknown; path: string }>(
-      `SELECT c.seq, c.path FROM ${rawContentOf("$1")} c WHERE c.body IS NOT NULL`,
-      [seqs] as never,
-    );
-    const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
-    if (r.rows.some((x) => listed.has(`${Number(x.seq)} ${x.path}`))) out.push(e.deletion);
+    const held = await holdingContent(tx, positions);
+    if (held.length === 0) continue;
+    // What the log's own confirmation lists is to be cleared, whatever it is. Of the places only the
+    // register has, an earlier release's list has blocks nobody gave, which nothing clears now.
+    const own = inLog.get(e.deletion);
+    const at = (p: BlockPosition) => `${p.seq} ${p.path}`;
+    const logs = new Set(own === undefined || own === "none" ? [] : own.positions.map(at));
+    const nobodys = e.places === undefined ? new Set<string>() : await givenByNobody(tx, held);
+    if (held.some((p) => logs.has(at(p)) || !nobodys.has(at(p)))) out.push(e.deletion);
   }
   return out;
 }

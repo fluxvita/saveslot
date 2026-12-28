@@ -55,7 +55,7 @@ function positionProblem(v: unknown): string | undefined {
 }
 
 const ENTRY_KEYS = ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"];
-const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore", "sourceIds"];
+const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore", "sourceIds", "places"];
 /** A whole slot's entry's own keys. */
 const SLOT_ENTRY_KEYS = ["slotId", "deletions"];
 
@@ -105,6 +105,8 @@ export function entryProblem(v: unknown): string | undefined {
     const pp = positionProblem(p);
     if (pp !== undefined) return `positions[${i}]: ${pp}`;
   }
+  const places = placesProblem(v);
+  if (places !== undefined) return places;
   // A restore count: every restore raises it from 0, so the one a mark names is at least 1.
   if (Object.hasOwn(v, "confirmedAtRestore") && !isSeq(v["confirmedAtRestore"])) {
     return "confirmedAtRestore";
@@ -113,6 +115,29 @@ export function entryProblem(v: unknown): string | undefined {
     return "absentAtRestore";
   }
   return wholeSlotProblem(v);
+}
+
+/** `places`: ascending by `seq`, then hash, each once, with its paths ascending; a privacy deletion's only. */
+function placesProblem(v: Obj): string | undefined {
+  if (!Object.hasOwn(v, "places")) return undefined;
+  if (v["kind"] === "slot") return "places: not on a whole slot's entry";
+  const list = v["places"];
+  if (!Array.isArray(list)) return "places";
+  let last: readonly [number, string] = [0, ""];
+  for (const [i, x] of list.entries()) {
+    if (!isObject(x)) return `places[${i}]: not an object`;
+    const k = keysProblem(x, ["seq", "hash", "paths"]);
+    if (k !== undefined) return `places[${i}]: ${k}`;
+    const { seq, hash, paths } = x;
+    if (!isSeq(seq)) return `places[${i}]: seq`;
+    if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return `places[${i}]: hash`;
+    if (seq < last[0] || (seq === last[0] && hash <= last[1])) return `places[${i}]: not ascending`;
+    last = [seq, hash];
+    if (!Array.isArray(paths) || paths.length === 0) return `places[${i}]: paths`;
+    for (const [j, p] of paths.entries())
+      if (!isName(p) || (j > 0 && p <= paths[j - 1])) return `places[${i}]: paths[${j}]`;
+  }
+  return undefined;
 }
 
 /** `sourceIds`: some of `sources`, ascending, each with an ID, no ID twice; a privacy deletion's only. */
@@ -257,6 +282,9 @@ export function copyEntry(e: DeletionEntry): DeletionEntry {
       ? { sourceIds: e.sourceIds.map((x) => ({ seq: x.seq, id: x.id })) }
       : {}),
     positions: e.positions.map((p): BlockPosition => ({ seq: p.seq, path: p.path })),
+    ...(e.places !== undefined
+      ? { places: e.places.map((x) => ({ seq: x.seq, hash: x.hash, paths: [...x.paths] })) }
+      : {}),
     ...(e.absentAtRestore !== undefined ? { absentAtRestore: e.absentAtRestore } : {}),
     ...(e.confirmedAtRestore !== undefined ? { confirmedAtRestore: e.confirmedAtRestore } : {}),
     ...(e.slotId !== undefined ? { slotId: e.slotId } : {}),

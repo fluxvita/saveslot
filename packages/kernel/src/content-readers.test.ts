@@ -302,9 +302,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources), positions and, for a whole slot's, its list of the slot's other deletions, metadata no deletion removes, read as stored",
       readers: { entryFromLog: 1 },
     },
+    "ops/listed-events.ts": {
+      why: "whether a block a deletion lists is an interval nobody gave (givenByNobody): the two modes of an op's interval as written, whether its base write ever had `valid_sources`, and that event's own target, metadata; pending blocks included on purpose, as the restore checks the blocks of a deletion still in its grace period too; what is told is addresses, never a body",
+      readers: { givenByNobody: 3 },
+    },
     "ops/restore-deletions.ts": {
-      why: "whether a deletion's positions still hold a body (heldIn, under positionsHeld and inside the trial transaction), and for a whole slot's deletion whether a data block of its slot up to its confirmation's upto does (slotHeld), for the check before the restore writes and the check after its step on deletions: pending blocks included on purpose, since a pending block still holds its content; addresses and whether a body is there, never the body. And a deletion.confirmed's own target (originOf: its origin, whether an erasure made it), metadata no deletion removes, read as stored",
-      readers: { heldIn: 1, originOf: 1, slotHeld: 1 },
+      why: "whether a deletion's positions still hold a body (holdingContent: for heldIn, under positionsHeld and inside the trial transaction, and for the count of places a list made again leaves out), and for a whole slot's deletion whether a data block of its slot up to its confirmation's upto does (slotHeld), for the check before the restore writes and the check after its step on deletions: pending blocks included on purpose, since a pending block still holds its content; addresses and whether a body is there, never the body. And a deletion.confirmed's own target (originOf: its origin, whether an erasure made it), metadata no deletion removes, read as stored",
+      readers: { holdingContent: 1, originOf: 1, slotHeld: 1 },
     },
     "ops/deletion.ts": {
       why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks of the items the deletion lists, and of items closed before it for another reason (their item.superseded target, metadata), read for their event numbers only, and the earlier restatements of those events for their status only, pending blocks included so the count is the first receipt's",
