@@ -3,8 +3,8 @@
 // (`principals.scope_seq`). A tenant taken back to format 7 and given the step has what `apply`
 // kept live.
 
-import { META_KEYS, STORAGE_FORMAT_VERSION, type TenantStore } from "@fluxvita/saveslot-kernel";
-import { activity7To8, STEP_8_TO_9, toFormat7InTx } from "@fluxvita/saveslot-kernel/testing";
+import { META_KEYS, type TenantStore } from "@fluxvita/saveslot-kernel";
+import { activity7To8, fromFormat8InTx, toFormat7InTx } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 
 /** The rows the step fills, in a fixed order. */
@@ -44,11 +44,9 @@ export async function stepGivesTheSame(
   await s.write(async (tx) => {
     await toFormat7InTx(tx);
     await activity7To8(tx);
-    await STEP_8_TO_9.run(tx, {} as never);
-    await tx.query("UPDATE meta SET value = $1 WHERE key = $2", [
-      String(STORAGE_FORMAT_VERSION),
-      META_KEYS.storageFormat,
-    ]);
+    await tx.query("UPDATE meta SET value = '8' WHERE key = $1", [META_KEYS.storageFormat]);
+    // Back to the current format, for the rest of the test.
+    await fromFormat8InTx(tx);
   });
   expect(await activityFilled(s)).toEqual(had);
 }

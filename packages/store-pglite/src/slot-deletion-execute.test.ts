@@ -1062,6 +1062,7 @@ describe("the residue clean-up after a whole slot's tombstone (02-architecture Â
   // deletes or changes the slot's rows of, `log_content` too; not `log_events`, `deleted_slot_ids`
   // or `principals`.
   const FIXED = [
+    "affected_marks",
     "base_sources",
     "block_deps",
     "catalog",
@@ -1081,7 +1082,6 @@ describe("the residue clean-up after a whole slot's tombstone (02-architecture Â
     "pending_blocks",
     "pending_entries",
     "pending_items",
-    "possibly_affected",
     "premise_decls",
     "premise_edges",
     "read_log",

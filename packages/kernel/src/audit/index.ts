@@ -2,5 +2,6 @@
 // last read, for the fallback.
 
 export * from "./activity-seen.ts";
+export * from "./marks.ts";
 export * from "./reads.ts";
 export * from "./store-identity.ts";

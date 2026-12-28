@@ -7,7 +7,13 @@
 
 import type { Instant, JsonValue, TableId } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
-import type { ReadEntry, ReadRow, ReadValid } from "../audit/index.ts";
+import {
+  marksOn,
+  type ReadEntry,
+  type ReadRow,
+  type ReadValid,
+  shownReason,
+} from "../audit/index.ts";
 import { readPendingTargets } from "../pending/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -443,6 +449,17 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
     page.map((r) => r.ver),
     input.actor,
   );
+  // `possibly_affected`: the caller's marks on the page's rows (02-integrity «Querying the reads a
+  // correction affects»), on the state in effect only, not one read as of a record time.
+  const affected =
+    input.asOf === undefined && page.length > 0
+      ? await marksOn(
+          tx,
+          input.actor,
+          plan.table.id,
+          page.map((r) => r.id),
+        )
+      : undefined;
   // `detail: "detailed"`: each row's detail, and the rows its ref summaries read.
   const detailed = plan.detailed
     ? await rowDetails(tx, {
@@ -478,9 +495,25 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
       const d = detailed?.details[i];
       // A ref summary that left out a value a removed contribution gave (03-deletion «Version table»).
       const partial = detailed?.partialRows.has(i) === true;
+      const reason =
+        affected === undefined
+          ? undefined
+          : shownReason(
+              affected,
+              r.id,
+              r.validFrom === undefined ? undefined : { from: r.validFrom, to: r.validTo ?? null },
+            );
       return {
         ...r.row,
-        ...(partial ? { marks: { ...r.row.marks, partially_deleted: true as const } } : {}),
+        ...(partial || reason !== undefined
+          ? {
+              marks: {
+                ...r.row.marks,
+                ...(reason !== undefined ? { possibly_affected: { reason } } : {}),
+                ...(partial ? { partially_deleted: true as const } : {}),
+              },
+            }
+          : {}),
         ...(by !== undefined ? { changed_by: by } : {}),
         ...(d !== undefined
           ? { detail: { ...d, ...((r.premises ?? []).length > 0 ? { premises: r.premises } : {}) } }

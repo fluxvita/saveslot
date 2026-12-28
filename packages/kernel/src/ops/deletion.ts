@@ -67,6 +67,7 @@ import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
+import { baseTargetsOf, restoreMarks } from "../write/affected-reads.ts";
 import { WriteError } from "../write/errors.ts";
 import { readSlots } from "../write/reads.ts";
 import {
@@ -1333,6 +1334,9 @@ export async function appendDeletion(
         );
       }
       await applyEvents(tx, eventsOf(op));
+      // The marks whose value holds again after it, set aside for it (02-integrity «Querying the
+      // reads a correction affects»: a deletion's confirmation and cancellation add no mark).
+      await restoreMarks(tx, op.op, baseTargetsOf(plan.schema, plan.rows), { liftedBy: d.id });
       return op;
     },
   );

@@ -63,6 +63,7 @@ import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
 import { takingTurns } from "../store/turns.ts";
 import { canonical } from "../time/index.ts";
+import { baseTargetsOf, restoreMarks, settleLifted } from "../write/affected-reads.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
@@ -861,6 +862,11 @@ export async function appendCancellation(
         });
       }
       await applyEvents(tx, eventsOf(op));
+      // The marks the deletion set aside, compared again; then those whose value holds again after
+      // it (02-integrity «Querying the reads a correction affects»: a deletion's confirmation and
+      // cancellation add no mark: what comes back was there before).
+      await settleLifted(tx, op.op, plan.deletion.id);
+      await restoreMarks(tx, op.op, baseTargetsOf(plan.schema, plan.rows));
       return op;
     },
   );
