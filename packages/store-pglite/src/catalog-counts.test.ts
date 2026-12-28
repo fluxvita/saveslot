@@ -9,6 +9,7 @@ import {
   catalog,
   createOpsContext,
   createTenant,
+  type FirstWriteReceipt,
   pending,
   query,
   readBufferOf,
@@ -18,6 +19,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -84,9 +86,9 @@ const ctx = (o: { actor?: string; visibility?: unknown } = {}) =>
     now: `2026-11-05T0${Math.floor(++minute / 60) % 10}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
     confirmation: null,
   });
-type Receipt = Awaited<ReturnType<typeof write>>;
+type Receipt = FirstWriteReceipt;
 const w = (ops: Record<string, unknown>[], actor = USER): Promise<Receipt> =>
-  write(s.store, ctx({ actor }), { sv: 1, ops });
+  write(s.store, ctx({ actor }), { sv: 1, ops }).then(asFirst);
 const ver = (r: Receipt) => r.ops[0]?.ver as string;
 const target = (r: Receipt) => r.ops[0]?.target as { row?: string; entity?: string };
 type Listed = {

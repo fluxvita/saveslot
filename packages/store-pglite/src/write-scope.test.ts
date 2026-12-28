@@ -14,6 +14,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -79,7 +80,7 @@ async function tenant(slots: Record<string, unknown[]>) {
  */
 async function answer(visibility: unknown, op: Record<string, unknown>) {
   try {
-    const r = await write(s.store, ctxOf(CONN, visibility), { sv: 1, ops: [op] } as never);
+    const r = asFirst(await write(s.store, ctxOf(CONN, visibility), { sv: 1, ops: [op] } as never));
     return { saved: r.status, table: r.ops[0]?.target.table };
   } catch (e) {
     const x = e as { code?: string; message?: string; detail?: unknown };
@@ -279,7 +280,7 @@ describe("a write by a credential scoped to one slot", () => {
           sv: 1,
           ...more,
           ops: [{ table, intent: "insert", set }],
-        } as never);
+        } as never).then(asFirst);
       // A source in secretplan, out of range of a credential scoped to diet.
       const said = await put("secretplan.hidden_table", SET, {
         evidence: [{ kind: "user_message", text: "it was x" }],

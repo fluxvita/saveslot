@@ -16,6 +16,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { derivedSchema, rule } from "@fluxvita/saveslot-kernel/rsql-testing";
 import { createSlotEvents, DRAFT, SLOT } from "@fluxvita/saveslot-kernel/testing";
+import { asFirst } from "./as-first.fixture.ts";
 import type { ReusableStore } from "./reusable-store.fixture.ts";
 
 export const TENANT = `tn_${"8".repeat(26)}`;
@@ -133,7 +134,7 @@ export async function buildHealth(s: ReusableStore): Promise<void> {
   await create(healthSchema(), false);
   await create(VAULT_SCHEMA, true);
 
-  const w = (ops: unknown[]) => write(s.store, ctxOf(clock()), { sv: 1, ops });
+  const w = (ops: unknown[]) => write(s.store, ctxOf(clock()), { sv: 1, ops }).then(asFirst);
   const ins = (
     table: string,
     set: Record<string, unknown>,
@@ -144,7 +145,7 @@ export async function buildHealth(s: ReusableStore): Promise<void> {
     set,
     ...more,
   });
-  const target = (r: Awaited<ReturnType<typeof write>>) =>
+  const target = (r: Awaited<ReturnType<typeof w>>) =>
     r.ops[0]?.target as { row?: string; entity?: string };
 
   const shoeA = target(await w([ins("shoes", { model: "a" })])).row as string;

@@ -118,11 +118,7 @@ interface PartDraft {
 
 type Previous = NonNullable<PartDraft["previous"]>;
 
-/**
- * 04-contract-types §5.1 `FieldResult`: by its result, with what each result must give. A replayed
- * receipt can lack keys typed here as given: those whose content a deletion took, with
- * `deleted_content` in `omitted` (`fieldResult` lets no other through).
- */
+/** 04-contract-types §5.1 `FieldResult`: by its result, with what each result must give. */
 export type FieldResult =
   | {
       readonly result: "applied";
@@ -159,6 +155,17 @@ export type FieldResult =
 export type StatePart =
   | Extract<FieldResult, { result: "noop" }>
   | (Exclude<FieldResult, { result: "noop" }> & { readonly valid: Interval });
+
+/** `T`, by member of a union, with its keys `K` optional. */
+type MayLack<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K> & Partial<Pick<T, K & keyof T>>
+  : never;
+
+/**
+ * 04-contract-types §5.1 `ReplayedFieldResult`: a replayed receipt can lack the keys whose content a
+ * deletion took, with `deleted_content` in `omitted` (`fieldResult` lets no other through).
+ */
+export type ReplayedFieldResult = MayLack<FieldResult, TakenKey>;
 
 /** What each result must give (04-contract-types §5.1). */
 const MUST: ReadonlyMap<string, readonly (keyof PartDraft)[]> = new Map([
@@ -318,6 +325,11 @@ export interface OpReceipt {
   };
 }
 
+/** 04-contract-types §5.1 `ReplayedOpResult`. */
+export interface ReplayedOpReceipt extends Omit<OpReceipt, "fields"> {
+  readonly fields: Readonly<Record<string, ReplayedFieldResult | readonly ReplayedFieldResult[]>>;
+}
+
 export interface PendingRef {
   readonly id: ItemId;
   readonly type: (typeof EVENT_ITEM_TYPES)[number];
@@ -352,11 +364,11 @@ export const DERIVED_SHOWN = 20;
  * not counted in `derived_total`, though it is a derived write (a replay counts those instead).
  */
 export function withDerived(
-  receipt: WriteReceipt,
+  receipt: FirstWriteReceipt,
   writes: readonly DerivedWrite[],
   compiled: CompiledSchema,
   slotName: string,
-): WriteReceipt {
+): FirstWriteReceipt {
   const all = derivedChangesOf(writes, compiled, slotName);
   return { ...receipt, derived: all.slice(0, DERIVED_SHOWN), derived_total: all.length };
 }
@@ -504,7 +516,7 @@ export type ReceiptWarning =
       readonly sources: readonly SourceId[];
     };
 
-export interface WriteReceipt {
+interface ReceiptBase {
   readonly status: "saved" | "pending";
   readonly sv: number;
   /**
@@ -513,13 +525,6 @@ export interface WriteReceipt {
    * lacks it, and it is assembled apart (`nothingReceipt`, write/pipeline.ts).
    */
   readonly seq: OpNumber;
-  /**
-   * One for each op of the request. A replay gives only the index of a write by key that entered
-   * no event (`{ op_index }`, `omitted` has `unrecorded_ops`: 04-contract-types §5.1). Typed as
-   * `OpReceipt` all the same: only such a replay has one, and what reads the receipt in this
-   * repository passes it on whole (see `unrecordedEntry`).
-   */
-  readonly ops: readonly OpReceipt[];
   /** The derived values this write changed, at most 20 (first receipt only; a replay gives none). */
   readonly derived: readonly DerivedChange[];
   /**
@@ -535,7 +540,6 @@ export interface WriteReceipt {
   }[];
   /** The dependent rows this write marked and took marks off (04-contract §5.1). */
   readonly premise_affected?: PremiseAffected;
-  readonly replayed?: true;
   /**
    * The writes by external key, by outcome; none without one. A replay leaves out `unchanged` and
    * `skipped` (`omitted` has `unrecorded_ops`).
@@ -554,13 +558,33 @@ export interface WriteReceipt {
     | "unrecorded_ops"
     | "deleted_content"
   )[];
+  readonly warnings?: readonly ReceiptWarning[];
+}
+
+/** 04-contract-types §5.1 `FirstWriteResult`. */
+export interface FirstWriteReceipt extends ReceiptBase {
+  readonly replayed?: never;
+  /** One for each op of the request. */
+  readonly ops: readonly OpReceipt[];
+}
+
+/** 04-contract-types §5.1 `ReplayedWriteResult`. */
+export interface ReplayedWriteReceipt extends ReceiptBase {
+  readonly replayed: true;
   /**
-   * A replay whose original write a pending deletion lists (03-deletion «Resending during the grace period»): nothing
+   * One for each op of the request; only the index of a write by key that entered no event
+   * (`omitted` has `unrecorded_ops`).
+   */
+  readonly ops: readonly (ReplayedOpReceipt | { readonly op_index: number })[];
+  /**
+   * The original write, listed by a pending deletion (03-deletion «Resending during the grace period»): nothing
    * written again, nothing of it given back.
    */
   readonly original_deleted?: { readonly deletion: ItemId };
-  readonly warnings?: readonly ReceiptWarning[];
 }
+
+/** 04-contract-types §5.1 `WriteResult`. */
+export type WriteReceipt = FirstWriteReceipt | ReplayedWriteReceipt;
 
 type Span = { readonly from: string | null; readonly to: string | null };
 const spanIn = (v: { from?: string; to?: string } | undefined): Span => ({
@@ -893,6 +917,32 @@ async function opsOf(tx: ReadTx, seqs: readonly number[]): Promise<Map<number, n
   return new Map(r.rows.map((x) => [Number(x.seq), Number(x.op)]));
 }
 
+/** What `readReceipt` reads the receipt with. */
+export interface ReadReceipt {
+  readonly compiled: CompiledSchema;
+  readonly slotName: string;
+  readonly restoreCount: number;
+  readonly replayed: boolean;
+  /** Whether the caller can see a table (`premise_affected.rows`); none: every table. */
+  readonly visible?: (id: TableId) => boolean;
+  /**
+   * A first receipt: the writes by key that entered no event (`unchanged`, `skipped`), as the
+   * pipeline judged them, by op index. Not in the log: a replay gives their index only.
+   */
+  readonly unrecorded?: ReadonlyMap<number, OpReceipt>;
+  /**
+   * A first receipt: where a state table's entity had a value right before each op, by op index,
+   * as the pipeline judged the op on it. What the receipt tells of the entity after the op is
+   * read from the tables, which hold the write by then; a replay rebuilds the entity from the log.
+   */
+  readonly valuedBefore?: ReadonlyMap<number, IntervalSet>;
+  /**
+   * A first receipt: the operation's events as this transaction appended them, all of them
+   * (`appendedEvents`), so that they are not read back. A replay reads them from the log.
+   */
+  readonly appended?: readonly StoredEvent[];
+}
+
 /**
  * The receipt of operation `op` (a write's head event), from the log. Undefined when the head
  * event's content is no longer there (deleted with the write's evidence).
@@ -900,30 +950,17 @@ async function opsOf(tx: ReadTx, seqs: readonly number[]): Promise<Map<number, n
 export async function readReceipt(
   tx: ReadTx,
   op: OpNumber,
-  o: {
-    readonly compiled: CompiledSchema;
-    readonly slotName: string;
-    readonly restoreCount: number;
-    readonly replayed: boolean;
-    /** Whether the caller can see a table (`premise_affected.rows`); none: every table. */
-    readonly visible?: (id: TableId) => boolean;
-    /**
-     * A first receipt: the writes by key that entered no event (`unchanged`, `skipped`), as the
-     * pipeline judged them, by op index. Not in the log: a replay gives their index only.
-     */
-    readonly unrecorded?: ReadonlyMap<number, OpReceipt>;
-    /**
-     * A first receipt: where a state table's entity had a value right before each op, by op index,
-     * as the pipeline judged the op on it. What the receipt tells of the entity after the op is
-     * read from the tables, which hold the write by then; a replay rebuilds the entity from the log.
-     */
-    readonly valuedBefore?: ReadonlyMap<number, IntervalSet>;
-    /**
-     * A first receipt: the operation's events as this transaction appended them, all of them
-     * (`appendedEvents`), so that they are not read back. A replay reads them from the log.
-     */
-    readonly appended?: readonly StoredEvent[];
-  },
+  o: ReadReceipt & { readonly replayed: false },
+): Promise<FirstWriteReceipt | undefined>;
+export async function readReceipt(
+  tx: ReadTx,
+  op: OpNumber,
+  o: ReadReceipt,
+): Promise<WriteReceipt | undefined>;
+export async function readReceipt(
+  tx: ReadTx,
+  op: OpNumber,
+  o: ReadReceipt,
 ): Promise<WriteReceipt | undefined> {
   const events = o.appended ?? (await operationEvents(tx, op));
   const bases = events.filter((e) => e.header.type === "write.base");
@@ -1025,7 +1062,7 @@ export async function readReceipt(
   let keysLeftOut = false;
   let unrecordedLeftOut = false;
   let byExternalKey = false;
-  const ops: OpReceipt[] = [];
+  const ops: (OpReceipt | { readonly op_index: number })[] = [];
   // The targets' versions as of this operation, read a table at a time.
   const verOf = new Map<string, string | undefined>();
   const targetsOf = new Map<string, { table: CompiledBaseTable; rows: Set<string> }>();
@@ -1572,7 +1609,8 @@ export async function readReceipt(
           ],
         }
       : {}),
-  };
+    // What a first receipt must give, `fieldResult` checked: nothing is taken of one.
+  } as WriteReceipt;
 }
 
 /**
@@ -1614,7 +1652,7 @@ export async function deletedReceipt(
  * ops that entered no event (a replay), `unchanged` and `skipped` are not given.
  */
 export function keySummary(
-  ops: readonly OpReceipt[],
+  ops: readonly (OpReceipt | { readonly op_index: number })[],
   leftOut: boolean,
 ): NonNullable<WriteReceipt["external_key_summary"]> {
   const n = (k: NonNullable<OpReceipt["outcome"]>) =>
@@ -1628,12 +1666,8 @@ export function keySummary(
   };
 }
 
-/**
- * A replay's entry for a write by key that entered no event: its index only (04-contract-types
- * §5.1 `ops: Array<OpResult | { op_index }>`). The one place an entry of `ops` is not a full
- * `OpReceipt`; nothing in this repository reads into the entries of a replay's `ops`.
- */
-const unrecordedEntry = (i: number): OpReceipt => ({ op_index: i }) as unknown as OpReceipt;
+/** A replay's entry for a write by key that entered no event: its index only. */
+const unrecordedEntry = (i: number): { readonly op_index: number } => ({ op_index: i });
 
 /**
  * The external key a row holds, by field name: its entry in the key index (§5.12), or, with

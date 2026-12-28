@@ -1728,7 +1728,8 @@ interface PremiseRef {
   valid_during?: [BizTime, BizTime | null];
 }
 
-interface WriteResult extends CommonResult {
+/** What a first receipt and a replayed one both have. */
+interface WriteResultBase extends CommonResult {
   /** saved: all fields have taken effect (also when flagged items were generated). pending: some field became a candidate or went to awaiting confirmation, and its item is still open when the request ends (one a later op of the request superseded does not count). A skipped op by external key does not affect it. */
   status: "saved" | "pending" | "job" /* @later */;
   /** The receipt's table names and field names are given by the version of the request's sv, consistent with this sv (as in the rule of 03-data-model/07 for how a write resolves names);
@@ -1737,8 +1738,6 @@ interface WriteResult extends CommonResult {
   sv: Sv;
   /** The write number of this write. Not given when all ops in the request are by external key and unchanged / skipped, since no event is produced. */
   seq?: Seq;
-  /** One-to-one with the ops of the request. In the receipt of an idempotent replay, an op by external key that did not enter an event gets only its index (omitted contains "unrecorded_ops"). */
-  ops: Array<OpResult | { op_index: number }>;
   derived: DerivedChange[];      // at most 20
   /** First receipt: the total number of affected derived field entries. Idempotent replay: derived is empty, and this is the number of derived writes of this operation (one per partition), and omitted contains derived_values. */
   derived_total: number;
@@ -1749,9 +1748,6 @@ interface WriteResult extends CommonResult {
   premise_affected?: PremiseAffected;
   /** Counts only ops by external key; not given when the request has none. On an idempotent replay, if the request has an op by external key that did not enter an event (an empty number in the log), the two entries unchanged and skipped are not given (omitted contains "unrecorded_ops"); those that exist are given as usual (both are 0). */
   external_key_summary?: { created: number; updated: number; unchanged?: number; pending: number; skipped?: number };
-  /** A resend that hits the request key: nothing new is written, and the receipt is rebuilt from the log. Here pending[] gives the current state of the item and carries no item_ver; neither the ver nor the items in the receipt count as read.
-   *  The premise parts (premises, premise_covered, premise_affected) are recorded in the metadata and rebuilt completely from the log; the flag state is the one at that time. */
-  replayed?: true;
   /** The parts omitted from the receipt. It appears in two cases:
    *  replayed: what cannot be rebuilt from the log: affected_reads; derived_values (the values of derived fields before and after); before_values (the contribution the before value came from has been deleted);
    *    skipped_spans (the intervals of the parts an undo skipped);
@@ -1767,14 +1763,35 @@ interface WriteResult extends CommonResult {
   link?: string;
   /** Local mode only: the same page's address alone (/slots/…), in place of link (the loopback port changes at each start, and a visit needs a one-time code); MCP and the CLI write it as `saveslot open <path>`. Absent as link is otherwise. */
   path?: string;
-  original_deleted?: { deletion: ItemId };   // the original write hit by the replay has been deleted (its request key is listed by a pending deletion): nothing is written again, and the content is not echoed: ops is empty, omitted has deleted_content, only the original operation number and sv are given; when several deletions list it, the one confirmed first. A write whose slot is in the grace period of a whole-slot deletion does not come here: it gets `unknown_table` (04-contract section 5.4)
   job?: JobId;                   // @later
 }
+
+/** The receipt of a write as it was made. */
+interface FirstWriteResult extends WriteResultBase {
+  replayed?: never;
+  /** One-to-one with the ops of the request. */
+  ops: OpResult[];
+  original_deleted?: never;
+}
+
+/** The same request sent again: the receipt rebuilt from the log. What a deletion took since is not given, and deleted_content is listed (04-contract section 14). */
+interface ReplayedWriteResult extends WriteResultBase {
+  /** A resend that hits the request key: nothing new is written, and the receipt is rebuilt from the log. Here pending[] gives the current state of the item and carries no item_ver; neither the ver nor the items in the receipt count as read.
+   *  The premise parts (premises, premise_covered, premise_affected) are recorded in the metadata and rebuilt completely from the log; the flag state is the one at that time. */
+  replayed: true;
+  /** One-to-one with the ops of the request. In the receipt of an idempotent replay, an op by external key that did not enter an event gets only its index (omitted contains "unrecorded_ops"). */
+  ops: Array<ReplayedOpResult | { op_index: number }>;
+  original_deleted?: { deletion: ItemId };   // the original write hit by the replay has been deleted (its request key is listed by a pending deletion): nothing is written again, and the content is not echoed: ops is empty, omitted has deleted_content, only the original operation number and sv are given; when several deletions list it, the one confirmed first. A write whose slot is in the grace period of a whole-slot deletion does not come here: it gets `unknown_table` (04-contract section 5.4)
+}
+
+/** Told apart by replayed. Look at it before reading what only a first receipt always gives: in fields, a candidate's or an awaiting part's item, effective, current_ver, previous and impact, and a part's valid. */
+type WriteResult = FirstWriteResult | ReplayedWriteResult;
 
 /** How a similar key and an existing key are written: a single-field key is one UntrustedText; a multi-field key is "field name → text of the value". */
 type EntityKeyText = UntrustedText | Record<FieldName, UntrustedText>;
 
-interface OpResult {
+/** What an op's result has in both receipts. */
+interface OpResultBase {
   target: TargetRef;
   as?: string;                   // the temporary name
   intent: Intent;
@@ -1794,16 +1811,6 @@ interface OpResult {
   /** When created_entity: existing keys written similarly to the new key, at most 5, ordered by level (fold, affix, edit), edit distance, most recent write (the entity's latest version), entity ID; not given when there are none.
    *  Criterion keymatch@1 ("Similar keys" in the data model). revoked: at the moment of the write this entity has no value at any point in time (revoked as a whole, or interval revokes cover all periods that had values). All of them appear at the start of existing_keys. */
   similar_keys?: Array<{ key: EntityKeyText; match: "fold" | "affix" | "edit"; revoked?: true }>;
-  /** Results per field. For revoke, and when the target is "existence", the key is "*". The parts skipped by an undo are not here; they are in undo.skipped_superseded.
-   *  Event tables, timeless tables: one result per field.
-   *  State tables: each field is an array sorted by interval, each segment with its own result and interval (except the noop segment: it only says that this field did not change this time, and the log records only the field, not the interval)
-   *  (usually only one segment; cases with several segments: undo / take_previous writes back several different old values,
-   *  or in the interval of a corroboration, part still has the same value and part has been changed by someone else).
-   *  Not given for an op by external key when outcome is unchanged or skipped; may be empty for an op that restates or clears premises. */
-  fields?: Record<
-    FieldName | "*",
-    FieldResult | Array<Extract<FieldResult, { result: "noop" }> | (Exclude<FieldResult, { result: "noop" }> & { valid: Interval })>
-  >;
   /** State tables: the interval resolved for each field. When a field has several entries, this is their overall extent; the interval of each entry is in the array in fields. */
   resolved?: Record<FieldName | "*", ResolvedInterval>;
   undo?: {
@@ -1823,6 +1830,25 @@ interface OpResult {
   premise_covered?: number;
 }
 
+/** An op's result in a first receipt. */
+interface OpResult extends OpResultBase {
+  /** Results per field. For revoke, and when the target is "existence", the key is "*". The parts skipped by an undo are not here; they are in undo.skipped_superseded.
+   *  Event tables, timeless tables: one result per field.
+   *  State tables: each field is an array sorted by interval, each segment with its own result and interval (except the noop segment: it only says that this field did not change this time, and the log records only the field, not the interval)
+   *  (usually only one segment; cases with several segments: undo / take_previous writes back several different old values,
+   *  or in the interval of a corroboration, part still has the same value and part has been changed by someone else).
+   *  Not given for an op by external key when outcome is unchanged or skipped; may be empty for an op that restates or clears premises. */
+  fields?: Record<
+    FieldName | "*",
+    FieldResult | Array<Extract<FieldResult, { result: "noop" }> | (Exclude<FieldResult, { result: "noop" }> & { valid: Interval })>
+  >;
+}
+
+/** An op's result in a replayed receipt: as OpResult, but each part of a field as ReplayedFieldResult, and a part whose interval a deletion took has no valid. */
+interface ReplayedOpResult extends OpResultBase {
+  fields?: Record<FieldName | "*", ReplayedFieldResult | Array<ReplayedFieldResult & { valid?: Interval }>>;
+}
+
 /** The effect status of a field. The first five have the same names and meanings as the status of the event format. */
 type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop" | "applied_by_rule" /* @later */;
 
@@ -1834,7 +1860,7 @@ type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "
  *  whether a contribution in effect that was taken away or a candidate or awaiting item whose evidence was deleted. After the deletion is cancelled, the original result code is back. */
 type TimelineResultCode = Exclude<FieldResultCode, "noop"> | "dropped" | "removed";
 
-/** In a replay that lists deleted_content, any key but result may be absent, the required ones too: a deletion took what it was read from (04-contract section 14). */
+/** A field's result in a first receipt. */
 type FieldResult =
   | { result: "applied";
       before?: Value;            // not given when added, or when there was no value here before
@@ -1854,6 +1880,13 @@ type FieldResult =
       impact?: AwaitingImpact }                  // when the candidate would be high-impact if it took effect
   | { result: "awaiting"; item: ItemId; impact: AwaitingImpact }
   | { result: "applied_by_rule"; item: ItemId; before: Value; after: Value };   // @later
+
+/** A field's result in a replayed receipt. Any key but result may be absent, the required ones too: a deletion took what it was read from (04-contract section 14). */
+type ReplayedFieldResult =
+  | Exclude<FieldResult, { result: "candidate" | "awaiting" }>
+  | { result: "candidate"; item?: ItemId; valid?: Interval; effective?: Value | null; current_ver?: Ver;
+      by?: { seq: Seq; actor: Actor }; previous?: ConflictDetail["previous"]; impact?: AwaitingImpact }
+  | { result: "awaiting"; item?: ItemId; impact?: AwaitingImpact };
 
 /** The resolution result of one field in the receipt's resolved; the first receipt and a replay give the same content from the log (the original parameters of the write header and the interval of each item in the base write).
  *  Cases where it is not given: a field with a no-op (the log keeps only the field name, with no interval); an undo op (the interval is obtained from the write-back, not resolved from the parameters, and the whole op has no resolved);
@@ -2018,14 +2051,13 @@ interface ResolveParams extends WriteCommonParams, Omit<EvidenceOnOp, "evidence_
   rows?: { accept?: RowId[]; reject?: RowId[]; set?: Record<RowId, Values> };   // @later: row-by-row handling of migration_diff
 }
 
-interface ResolveResult extends CommonResult {
+/** What the result of a decision has the first time and when sent again. */
+interface ResolveResultBase extends CommonResult {
   id: ItemId;
   type: ItemType;
   decision: Decision;
   item_ver: ItemVer;             // the new version after resolution
   status: "resolved";
-  /** When the handling triggered a write: same shape as the corresponding part of the write receipt. */
-  write?: Pick<WriteResult, "seq" | "sv" | "ops" | "derived" | "derived_total" | "pending" | "superseded" | "affected_reads" | "premise_affected" | "omitted">;
   /** take_previous: the writes it reverted, as listed in ConflictDetail.reverted_by_previous in the item version that this decision confirmed (a replayed receipt reads the same copy, not recomputed from the current state). */
   reverted_by_previous?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
   dropped_fields?: FieldName[];   // take_previous, and confirm of an undo: the fields dropped by a schema switch since, which were not written back. Not given when there are none
@@ -2053,11 +2085,29 @@ interface ResolveResult extends CommonResult {
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // the undo changed or restored the value of a premise: the dependent rows newly flagged and whose flag was removed
   };
-  replayed?: true;
   /** The parts omitted from the receipt, with values from the same set as WriteResult.omitted: it refers to the receipt of the triggered write (write); a deletion's cancel triggers no write, and it refers to cancelled (on a replay, lists is reverted and same_key, and derived_values is derived).
    *  What cannot be rebuilt from the log on a replay, or the parts truncated when the receipt exceeds the result budget of the surface. The operation number, the target, the new ver and the generated item IDs are not truncated. */
   omitted?: WriteResult["omitted"];
 }
+
+/** The parts of a write's receipt a decision's result gives. */
+type TriggeredWrite<W extends WriteResult> = Pick<W, "seq" | "sv" | "ops" | "derived" | "derived_total" | "pending" | "superseded" | "affected_reads" | "premise_affected" | "omitted">;
+
+/** The result of a decision as it was made. */
+interface FirstResolveResult extends ResolveResultBase {
+  replayed?: never;
+  /** When the handling triggered a write: same shape as the corresponding part of the write receipt. */
+  write?: TriggeredWrite<FirstWriteResult>;
+}
+
+/** The same decision sent again: write is as a replayed write receipt gives it. */
+interface ReplayedResolveResult extends ResolveResultBase {
+  replayed: true;
+  write?: TriggeredWrite<ReplayedWriteResult>;
+}
+
+/** Told apart by replayed, as WriteResult. */
+type ResolveResult = FirstResolveResult | ReplayedResolveResult;
 ```
 
 Example:

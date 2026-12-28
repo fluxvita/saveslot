@@ -112,26 +112,41 @@ import {
   visibleSlotRows,
 } from "./reads.ts";
 import type { PendingRef } from "./receipt.ts";
-import { actorsOf, itemVer, readReceipt, type WriteReceipt, withDerived } from "./receipt.ts";
+import {
+  actorsOf,
+  type FirstWriteReceipt,
+  itemVer,
+  type ReplayedWriteReceipt,
+  readReceipt,
+  type WriteReceipt,
+  withDerived,
+} from "./receipt.ts";
 import { takenOf } from "./receipt-taken.ts";
 import { encodeResolution, type RowContext } from "./record.ts";
 import { givenItems, refProblems, tableInRange } from "./refs.ts";
 import { findRequest, requestKeyOf } from "./request-key.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 
-/** A decision's result (04-contract-types §5.2 `ResolveResult`). */
-export interface ResolveReceipt {
+/** The write a decision triggered: as the write receipt gives it. */
+type Triggered<W extends WriteReceipt> = Pick<
+  W,
+  | "sv"
+  | "ops"
+  | "derived"
+  | "derived_total"
+  | "pending"
+  | "superseded"
+  | "premise_affected"
+  | "omitted"
+> & { readonly seq: OpNumber };
+
+interface ResolveReceiptBase {
   readonly id: ItemId;
   readonly type: ItemType;
   readonly decision: ResolveDecision;
   /** The item's version after the decision. */
   readonly item_ver: string;
   readonly status: "resolved";
-  /** The write the decision triggered: as the write receipt gives it. */
-  readonly write?: Pick<
-    WriteReceipt,
-    "sv" | "ops" | "derived" | "derived_total" | "pending" | "superseded" | "omitted"
-  > & { readonly seq: OpNumber };
   /**
    * `take_previous`: the writes it took back or hid, as the item's details listed them at the
    * version the decision bound (04-contract-types §4.8 `reverted_by_previous`).
@@ -162,9 +177,23 @@ export interface ResolveReceipt {
       readonly item?: ItemId;
     };
   };
-  readonly replayed?: true;
   readonly warnings?: readonly ResolveWarning[];
 }
+
+/** 04-contract-types §5.2 `FirstResolveResult`. */
+export interface FirstResolveReceipt extends ResolveReceiptBase {
+  readonly replayed?: never;
+  readonly write?: Triggered<FirstWriteReceipt>;
+}
+
+/** 04-contract-types §5.2 `ReplayedResolveResult`. */
+export interface ReplayedResolveReceipt extends ResolveReceiptBase {
+  readonly replayed: true;
+  readonly write?: Triggered<ReplayedWriteReceipt>;
+}
+
+/** A decision's result (04-contract-types §5.2 `ResolveResult`). */
+export type ResolveReceipt = FirstResolveReceipt | ReplayedResolveReceipt;
 
 /** `item_ver` taken by fallback (04-contract §2 «Fallback»). */
 export interface ResolveWarning {
@@ -446,10 +475,11 @@ async function readResolution(
     visible: o.visible,
   });
   const write =
-    read !== undefined && o.derived !== undefined
+    read !== undefined && read.replayed !== true && o.derived !== undefined
       ? withDerived(read, o.derived, o.slot.compiled, o.slot.name)
       : read;
-  const receipt: ResolveReceipt = {
+  // `write` is of the kind `replayed` says: `readReceipt` was asked by the same flag.
+  const receipt = {
     id: t.item,
     type: item?.type ?? "conflict",
     decision: t.decision,
@@ -475,7 +505,7 @@ async function readResolution(
     ...(previous !== undefined ? { reverted_by_previous: previous } : {}),
     ...(dropped.length > 0 ? { dropped_fields: dropped } : {}),
     ...(o.replayed ? { replayed: true as const } : {}),
-  };
+  } as ResolveReceipt;
   // Its effect for the call records (log/effect.ts), handed back explicitly: this resolution's own
   // operation, not one read off its item's version (a later change of the item renews it); a
   // replay's restore count is its operation's time's, not the count now.

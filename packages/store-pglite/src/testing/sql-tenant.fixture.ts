@@ -25,6 +25,7 @@ import {
   SLOT,
   sqlInTx,
 } from "@fluxvita/saveslot-kernel/testing";
+import { asFirst } from "./as-first.fixture.ts";
 import type { ReusableStore } from "./reusable-store.fixture.ts";
 
 export const TENANT = `tn_${"8".repeat(26)}`;
@@ -228,7 +229,8 @@ export async function buildTenant(s: ReusableStore): Promise<Tenant> {
   await create(LEDGER_SCHEMA, false);
   await create(VAULT_SCHEMA, true);
 
-  const w = (sv: number, ops: unknown[]) => write(s.store, ctxOf(clock()), { sv, ops });
+  const w = (sv: number, ops: unknown[]) =>
+    write(s.store, ctxOf(clock()), { sv, ops }).then(asFirst);
   const ins = (
     table: string,
     set: Record<string, unknown>,
@@ -239,7 +241,7 @@ export async function buildTenant(s: ReusableStore): Promise<Tenant> {
     set,
     ...more,
   });
-  const target = (r: Awaited<ReturnType<typeof write>>) =>
+  const target = (r: Awaited<ReturnType<typeof w>>) =>
     r.ops[0]?.target as { row?: string; entity?: string };
   const r1 = target(
     await w(1, [
@@ -427,7 +429,7 @@ export async function buildZoned(s: ReusableStore): Promise<void> {
     });
     await applyEvents(tx, eventsOf(op));
   });
-  const w = (ops: unknown[]) => write(s.store, ctxOf(clock()), { sv: 1, ops });
+  const w = (ops: unknown[]) => write(s.store, ctxOf(clock()), { sv: 1, ops }).then(asFirst);
   const visit = (at: string, who: string) => ({
     intent: "insert",
     table: "visits",

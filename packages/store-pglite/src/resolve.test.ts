@@ -10,10 +10,10 @@ import {
   createTenant,
   entryChecksums,
   eventsOf,
+  type FirstResolveReceipt,
   history as history$,
   issueConnection,
   pending as pending$,
-  type ResolveReceipt,
   readBufferOf,
   readEvents,
   readTail,
@@ -33,6 +33,7 @@ import {
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { lastOpOf, stepGivesTheSame } from "./testing/activity-step.fixture.ts";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 60_000;
@@ -118,17 +119,19 @@ async function send(
   o: { actor?: string; task?: string | null; window?: number; keyWindow?: number } = {},
 ) {
   try {
-    return await s.store.write((tx) =>
-      writeInTx(tx, {
-        actor: (o.actor ?? USER) as never,
-        task: o.task ?? null,
-        now: now(),
-        windows: { requestKey: o.window ?? 600_000, idempotencyKey: o.keyWindow ?? 86_400_000 },
-        visibility: { kind: "all" },
-        params,
-        newId,
-        reads: readBufferOf(s.store),
-      }),
+    return asFirst(
+      await s.store.write((tx) =>
+        writeInTx(tx, {
+          actor: (o.actor ?? USER) as never,
+          task: o.task ?? null,
+          now: now(),
+          windows: { requestKey: o.window ?? 600_000, idempotencyKey: o.keyWindow ?? 86_400_000 },
+          visibility: { kind: "all" },
+          params,
+          newId,
+          reads: readBufferOf(s.store),
+        }),
+      ),
     );
   } catch (e) {
     const x = e as { code?: string; detail?: Record<string, unknown> };
@@ -141,7 +144,7 @@ async function send(
 async function resolve(
   params: unknown,
   o: { actor?: string; task?: string | null } = {},
-): Promise<ResolveReceipt & Record<string, unknown>> {
+): Promise<FirstResolveReceipt & Record<string, unknown>> {
   try {
     return (await s.store.write((tx) =>
       resolveInTx(tx, {

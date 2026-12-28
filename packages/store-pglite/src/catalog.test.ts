@@ -22,6 +22,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { createSlotEvents, registerActors, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -368,7 +369,7 @@ async function profiles(
   const out = r.result as unknown as { tables: { table: string; profile: unknown }[] };
   return Object.fromEntries(out.tables.map((t) => [t.table, t.profile]));
 }
-const w = (ops: unknown[]) => write(s.store, ctx(), { sv: 1, ops });
+const w = (ops: unknown[]) => write(s.store, ctx(), { sv: 1, ops }).then(asFirst);
 const targetOf = (r: Awaited<ReturnType<typeof w>>, i: number) =>
   r.ops[i]?.target as { row?: string; entity?: string };
 const expense = (date: string) => ({

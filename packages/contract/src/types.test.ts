@@ -12,6 +12,7 @@ import type {
   ErrorEnvelope,
   NOTICE_CODES,
   Notice,
+  OpResult,
   PendingDetailResult,
   QueryResult,
   ResolveResult,
@@ -24,6 +25,7 @@ import type {
   TimelineResult,
   WARNING_CODES,
   Warning,
+  WriteResult,
 } from "./index.ts";
 
 // 04-contract-types §4.3, the first `query` example.
@@ -272,6 +274,45 @@ const resolveWithWrite = {
     },
   },
 } satisfies ResolveResult;
+
+// 04-contract-types §5.1, §5.2: a candidate whose content a deletion took since (04-contract
+// «A replay after a deletion»): only a replayed receipt can be without its keys.
+const candidateAlone = {
+  status: "pending",
+  sv: 1,
+  seq: 42,
+  ops: [
+    {
+      target: { table: "ledger.budgets", entity: "e_01JCB2…" },
+      intent: "update",
+      fields: { limit: [{ result: "candidate" }] },
+    },
+  ],
+  derived: [],
+  derived_total: 0,
+  pending: [],
+  superseded: [],
+} as const;
+type Loose<T> = T extends object ? { -readonly [K in keyof T]: Loose<T[K]> } : T;
+declare const candidate: Loose<typeof candidateAlone>;
+/** After a look at `replayed`, a first receipt's ops have all their keys. */
+export const opsOfFirst = (r: WriteResult): OpResult[] => (r.replayed === true ? [] : r.ops);
+export const replayedLacksKeys = () => {
+  ({ ...candidate, replayed: true, omitted: ["deleted_content"] }) satisfies WriteResult;
+  // @ts-expect-error A first receipt gives them.
+  candidate satisfies WriteResult;
+  const { status: _, ...write } = candidate;
+  const decision = {
+    id: "pi_7C2E…",
+    type: "conflict",
+    decision: "take_candidate",
+    item_ver: "iv_9b02…",
+    status: "resolved",
+  } as const;
+  ({ ...decision, replayed: true, write }) satisfies ResolveResult;
+  // @ts-expect-error The same for the write of a decision.
+  ({ ...decision, write }) satisfies ResolveResult;
+};
 
 // 04-contract-types §8.1, the `connections.issue` example.
 const issued = {

@@ -1730,7 +1730,8 @@ interface PremiseRef {
   valid_during?: [BizTime, BizTime | null];
 }
 
-interface WriteResult extends CommonResult {
+/** 首次回执与重放的回执都有的部分。 */
+interface WriteResultBase extends CommonResult {
   /** saved：全部字段已生效（生成了 flagged 事项时也是）。pending：有字段成了候选或进了待确认，而且请求结束时它的事项还开着（被请求里后来的 op 取代的不算）。按来源键被跳过的 op 不影响它。 */
   status: "saved" | "pending" | "job" /* @later */;
   /** 回执里的表名、字段名按请求的 sv 那一版给，与这个 sv 一致（同 03-data-model/07 写入解析名字的规则）；
@@ -1739,8 +1740,6 @@ interface WriteResult extends CommonResult {
   sv: Sv;
   /** 这次写入的写入号。请求里全部 op 都是按来源键的 unchanged / skipped 时不产生事件，不给。 */
   seq?: Seq;
-  /** 与请求的 ops 一一对应。幂等重放的回执里，没进事件的按来源键 op 只给它的下标（omitted 含 "unrecorded_ops"）。 */
-  ops: Array<OpResult | { op_index: number }>;
   derived: DerivedChange[];      // 最多 20 条
   /** 首次回执：受影响的派生字段条目总数。幂等重放：derived 为空，这里是这次操作的派生写入条数（每个分区一条），omitted 含 derived_values。 */
   derived_total: number;
@@ -1751,9 +1750,6 @@ interface WriteResult extends CommonResult {
   premise_affected?: PremiseAffected;
   /** 只统计按来源键的 op；请求里没有按来源键的 op 时不给。幂等重放时，请求里有没进事件的按来源键 op（日志里是空号）的，unchanged、skipped 两项不给（omitted 含 "unrecorded_ops"）；没有的照给（都是 0）。 */
   external_key_summary?: { created: number; updated: number; unchanged?: number; pending: number; skipped?: number };
-  /** 命中请求键的重发：没有新写入，回执按日志重建。此时 pending[] 给的是事项的当前状态、不带 item_ver；回执里的 ver 与事项都不算读到。
-   *  前提的部分（premises、premise_covered、premise_affected）记在元数据里，按日志完整重建，标记状态是当时的。 */
-  replayed?: true;
   /** 回执里省略的部分。两种情形会出现：
    *  replayed：按日志重建不出的——affected_reads；derived_values（派生值的改前改后值）；before_values（改前值所出自的贡献已被删除）；
    *    skipped_spans（undo 跳过的部分的区间）；
@@ -1769,14 +1765,35 @@ interface WriteResult extends CommonResult {
   link?: string;
   /** 只在本机模式：同一个页面的地址本身（/slots/…），顶替 link（回环端口每次启动可以不同，每次打开还要一次性码）；MCP 与 CLI 写成 `saveslot open <path>`。其余不给的情形同 link。 */
   path?: string;
-  original_deleted?: { deletion: ItemId };   // 重放命中的原写入已被删除（它的请求键已列入待删除）：没有重新写入，不回显内容——ops 为空，omitted 带 deleted_content，只给原操作号与 sv；几项删除都列了它时取确认最早的那一项。所在 slot 被整个删除、在宽限期内的不走这里：报 `unknown_table`（04-contract 第 5.4 节）
   job?: JobId;                   // @later
 }
+
+/** 首次写入的回执。 */
+interface FirstWriteResult extends WriteResultBase {
+  replayed?: never;
+  /** 与请求的 ops 一一对应。 */
+  ops: OpResult[];
+  original_deleted?: never;
+}
+
+/** 同一请求重发：回执从日志重建。此后被删除拿走的内容不给，并列 deleted_content（04-contract 第 14 节）。 */
+interface ReplayedWriteResult extends WriteResultBase {
+  /** 命中请求键的重发：没有新写入，回执按日志重建。此时 pending[] 给的是事项的当前状态、不带 item_ver；回执里的 ver 与事项都不算读到。
+   *  前提的部分（premises、premise_covered、premise_affected）记在元数据里，按日志完整重建，标记状态是当时的。 */
+  replayed: true;
+  /** 与请求的 ops 一一对应。幂等重放的回执里，没进事件的按来源键 op 只给它的下标（omitted 含 "unrecorded_ops"）。 */
+  ops: Array<ReplayedOpResult | { op_index: number }>;
+  original_deleted?: { deletion: ItemId };   // 重放命中的原写入已被删除（它的请求键已列入待删除）：没有重新写入，不回显内容——ops 为空，omitted 带 deleted_content，只给原操作号与 sv；几项删除都列了它时取确认最早的那一项。所在 slot 被整个删除、在宽限期内的不走这里：报 `unknown_table`（04-contract 第 5.4 节）
+}
+
+/** 以 replayed 区分。只有首次回执才必有的键，读之前先看它：fields 里候选与待确认那一段的 item、effective、current_ver、previous、impact，以及各段的 valid。 */
+type WriteResult = FirstWriteResult | ReplayedWriteResult;
 
 /** 相近的键与已有的键的写法：单字段的键是一个 UntrustedText；多字段的键是"字段名 → 值的文本"。 */
 type EntityKeyText = UntrustedText | Record<FieldName, UntrustedText>;
 
-interface OpResult {
+/** 一个 op 的结果在两种回执里都有的部分。 */
+interface OpResultBase {
   target: TargetRef;
   as?: string;                   // 临时名
   intent: Intent;
@@ -1796,16 +1813,6 @@ interface OpResult {
   /** created_entity 时：写法与新键相近的已有键，最多 5 个，按级别（fold、affix、edit）、编辑距离、最近写入（实体的最新版本）、实体 ID 排序；没有时不给。
    *  判据 keymatch@1（data-model「相近的键」）。revoked：写入那一刻这个实体在任何时点都没有值（整体撤销，或者区间撤销盖住了全部有值的时段）。都出现在 existing_keys 的开头。 */
   similar_keys?: Array<{ key: EntityKeyText; match: "fold" | "affix" | "edit"; revoked?: true }>;
-  /** 逐字段结果。revoke、以及目标是"存在"时键为 "*"。undo 时被跳过的部分不在这里，在 undo.skipped_superseded。
-   *  事件类表、无时间表：每个字段一个结果。
-   *  状态类表：每个字段是按区间排好的数组，每段各有结果与区间（noop 的那一段除外：它只说这个字段这次没有变化，日志只记字段、不记区间）
-   *  （通常只有一段；多段的情形：undo / take_previous 写回几段不同的旧值，
-   *  佐证的区间里一部分仍同值、一部分已被别人改掉）。
-   *  按来源键的 op 在 outcome 为 unchanged、skipped 时不给；重申与清除前提的 op 可以为空。 */
-  fields?: Record<
-    FieldName | "*",
-    FieldResult | Array<Extract<FieldResult, { result: "noop" }> | (Exclude<FieldResult, { result: "noop" }> & { valid: Interval })>
-  >;
   /** 状态类表：每个字段解析出的区间。一个字段有几项时是它们的整体范围，逐项的区间在 fields 的数组里。 */
   resolved?: Record<FieldName | "*", ResolvedInterval>;
   undo?: {
@@ -1825,6 +1832,25 @@ interface OpResult {
   premise_covered?: number;
 }
 
+/** 首次回执里一个 op 的结果。 */
+interface OpResult extends OpResultBase {
+  /** 逐字段结果。revoke、以及目标是"存在"时键为 "*"。undo 时被跳过的部分不在这里，在 undo.skipped_superseded。
+   *  事件类表、无时间表：每个字段一个结果。
+   *  状态类表：每个字段是按区间排好的数组，每段各有结果与区间（noop 的那一段除外：它只说这个字段这次没有变化，日志只记字段、不记区间）
+   *  （通常只有一段；多段的情形：undo / take_previous 写回几段不同的旧值，
+   *  佐证的区间里一部分仍同值、一部分已被别人改掉）。
+   *  按来源键的 op 在 outcome 为 unchanged、skipped 时不给；重申与清除前提的 op 可以为空。 */
+  fields?: Record<
+    FieldName | "*",
+    FieldResult | Array<Extract<FieldResult, { result: "noop" }> | (Exclude<FieldResult, { result: "noop" }> & { valid: Interval })>
+  >;
+}
+
+/** 重放的回执里一个 op 的结果：同 OpResult，但字段的每一段是 ReplayedFieldResult，区间已被删除拿走的那一段没有 valid。 */
+interface ReplayedOpResult extends OpResultBase {
+  fields?: Record<FieldName | "*", ReplayedFieldResult | Array<ReplayedFieldResult & { valid?: Interval }>>;
+}
+
 /** 字段生效状态。前五个与事件格式的 status 同名同义。 */
 type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "noop" | "applied_by_rule" /* @later */;
 
@@ -1836,7 +1862,7 @@ type FieldResultCode = "applied" | "candidate" | "awaiting" | "corroborated" | "
  *  被拿走的生效项与证据被删的候选、待确认项都是它。撤回删除之后回到原来的结果码。 */
 type TimelineResultCode = Exclude<FieldResultCode, "noop"> | "dropped" | "removed";
 
-/** 列了 deleted_content 的重放里，除 result 外的键都可能没有，必有的也一样：它所出自的内容已被删除拿走（04-contract 第 14 节）。 */
+/** 首次回执里一个字段的结果。 */
 type FieldResult =
   | { result: "applied";
       before?: Value;            // 新增、或这里原来没有值时不给
@@ -1856,6 +1882,13 @@ type FieldResult =
       impact?: AwaitingImpact }                  // 候选若生效会属高影响时
   | { result: "awaiting"; item: ItemId; impact: AwaitingImpact }
   | { result: "applied_by_rule"; item: ItemId; before: Value; after: Value };   // @later
+
+/** 重放的回执里一个字段的结果。除 result 外的键都可能没有，必有的也一样：它所出自的内容已被删除拿走（04-contract 第 14 节）。 */
+type ReplayedFieldResult =
+  | Exclude<FieldResult, { result: "candidate" | "awaiting" }>
+  | { result: "candidate"; item?: ItemId; valid?: Interval; effective?: Value | null; current_ver?: Ver;
+      by?: { seq: Seq; actor: Actor }; previous?: ConflictDetail["previous"]; impact?: AwaitingImpact }
+  | { result: "awaiting"; item?: ItemId; impact?: AwaitingImpact };
 
 /** 回执 resolved 里一个字段的解析结果，首次回执与重放按日志给出同样的内容（写入头的原始传参与基础写入里各项的区间）。
  *  不给的情形：无操作的字段（日志里只留字段名，没有区间）；undo 的 op（区间由写回求出，不是从传参解析出来的，整个 op 没有 resolved）；
@@ -2020,14 +2053,13 @@ interface ResolveParams extends WriteCommonParams, Omit<EvidenceOnOp, "evidence_
   rows?: { accept?: RowId[]; reject?: RowId[]; set?: Record<RowId, Values> };   // @later：migration_diff 的逐行处理
 }
 
-interface ResolveResult extends CommonResult {
+/** 决定的结果，首次与重发时都有的部分。 */
+interface ResolveResultBase extends CommonResult {
   id: ItemId;
   type: ItemType;
   decision: Decision;
   item_ver: ItemVer;             // 解决后的新版本
   status: "resolved";
-  /** 处理触发了写入时：形状同写入回执的对应部分。 */
-  write?: Pick<WriteResult, "seq" | "sv" | "ops" | "derived" | "derived_total" | "pending" | "superseded" | "affected_reads" | "premise_affected" | "omitted">;
   /** take_previous：它回掉的写入，照这次决定所确认的事项版本里 ConflictDetail.reverted_by_previous 列的（重放回执读同一份，不按当前状态重算）。 */
   reverted_by_previous?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;
   dropped_fields?: FieldName[];   // take_previous，以及确认一次 undo：后来被 schema 切换删掉、没有写回的字段。没有时不给
@@ -2055,11 +2087,29 @@ interface ResolveResult extends CommonResult {
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // 撤回让前提的值变了或恢复了：新带上与撤掉标记的依赖行
   };
-  replayed?: true;
   /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执；deletion 的 cancel 没有触发的写入，指的是 cancelled（重放时 lists 指 reverted 与 same_key，derived_values 指 derived）。
    *  重放时按日志重建不出的部分，或回执超出外化面的结果预算时截短的部分。操作号、目标、新 ver、生成的事项 ID 不截。 */
   omitted?: WriteResult["omitted"];
 }
+
+/** 决定的结果里给出的写入回执的那几部分。 */
+type TriggeredWrite<W extends WriteResult> = Pick<W, "seq" | "sv" | "ops" | "derived" | "derived_total" | "pending" | "superseded" | "affected_reads" | "premise_affected" | "omitted">;
+
+/** 首次作出决定的结果。 */
+interface FirstResolveResult extends ResolveResultBase {
+  replayed?: never;
+  /** 处理触发了写入时：形状同写入回执的对应部分。 */
+  write?: TriggeredWrite<FirstWriteResult>;
+}
+
+/** 同一决定重发：write 照重放的写入回执给。 */
+interface ReplayedResolveResult extends ResolveResultBase {
+  replayed: true;
+  write?: TriggeredWrite<ReplayedWriteResult>;
+}
+
+/** 以 replayed 区分，同 WriteResult。 */
+type ResolveResult = FirstResolveResult | ReplayedResolveResult;
 ```
 
 例：

@@ -38,6 +38,7 @@ import {
 import { EVENT, STATE } from "@fluxvita/saveslot-reference/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
+import { asFirst } from "./testing/as-first.fixture.ts";
 import { asGivenSeen } from "./testing/as-given.fixture.ts";
 import {
   bySourceOfOp,
@@ -3063,7 +3064,7 @@ describe("fixed histories through the delete operation's entry", () => {
               if (!keep) throw Object.assign(new Error("rolled back"), { out });
               return out;
             });
-            return { seq: Number(receipt.seq), op: receipt.ops?.[0] };
+            return { seq: Number(receipt.seq), op: asFirst(receipt).ops[0] };
           } catch (e) {
             const x = e as {
               out?: Json;
