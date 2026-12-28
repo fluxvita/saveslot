@@ -3470,6 +3470,7 @@ type SharedEvaluateResult =
 
 interface SharedEvaluation {
   share: ShareId;
+  from?: UntrustedText;                // the name the sharer gave themselves, not verified; absent when none
   at: Instant;
   view: SharedView;
   params: Record<ParamName, ResolvedParam>;

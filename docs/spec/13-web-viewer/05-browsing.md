@@ -2,7 +2,7 @@
 
 English · [简体中文](../../zh-CN/spec/13-web-viewer/05-browsing.md)
 
-What a web session reads when a person browses their slots and data, which of its calls write, and how the steps that need a person go: confirming, deciding conflicts, reverting, and a deletion's preview, confirmation and cancellation. Pages, navigation and visual design are not specified here ([`README.md`](README.md)); managing connections and slots is in §11, and how the service handles the operations that need confirmation is in [`08-reverification.md`](08-reverification.md).
+What a web session reads when a person browses their slots and data, which of its calls write, and how the steps that need a person go: confirming, deciding conflicts, reverting, and a deletion's preview, confirmation and cancellation. Pages, navigation and visual design are not specified here ([`README.md`](README.md)); managing connections and slots is in §11, sharing in §13, and how the service handles the operations that need confirmation is in [`08-reverification.md`](08-reverification.md).
 
 ## 1. What is read
 
@@ -73,6 +73,7 @@ Pages have fixed addresses built from IDs only, so a link an Agent gives keeps w
 | A record | `/slots/{slot_id}/tables/{table_id}/rows/{id}`: `id` is the row ID (`r_…`) or the entity ID (`e_…`) |
 | A pending item | `/pending/{item_id}` |
 | An Artifact | `/artifacts/{artifact_id}` ([`01-origins.md`](01-origins.md)) |
+| Shared with me | `/shared` (§13) |
 | An Artifact someone else shares | `/shared/{share_id}` ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)) |
 
 - Names are only shown, never part of an address. `table_id` comes from `catalog`.
@@ -136,3 +137,33 @@ Issuing a connection and widening a slot range are asked for in the list of conn
 - **The offset is the one the zone has at the instant shown**, not the one it has now: it changes over the year where there is daylight saving time.
 - **The page says which zone it is** when the device's time zone and the slot's are not the same by name. A line before the content names the slot's zone as that of the data and, when the page also has instants of the other kind, the device's as theirs. The line is text, enough by itself on a touch screen and for a screen reader; hovering over an instant only adds the whole of it, with its offset. When the two are the same, nothing is added; nor is it on a page that is not about one slot (the pending items' list, the connections, the list of reads), where every instant is in the device's.
 - **A deadline carries its zone beside it** when the two are not the same: read in the wrong zone, it would be missed.
+
+## 13. Sharing
+
+Server mode only. The rules are in [`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md); this is what the pages do.
+
+### Shared with me
+
+- **The list** (`/shared`, `shared.list`) is reached from the list of Artifacts, and is there when nothing is shared too, saying that it is empty. A page has at most 20 entries, and the person can go on to the next. Each entry has the title, the sharer's name and the instant of confirmation.
+  - One with `available: false` has no title: it has the name, the instant of confirmation and "Not available now; you can ask the person who shared it". It does not say why, as the service does not either.
+  - One with `unavailable: true` says "Could not be read just now; try again later".
+- **The name is the one the sharer gave themselves** (`from`), and SaveSlot has not verified it: the list and the page both say so. Without `from` they say "The person who shared it has not given a name".
+- **The page of a share** (`/shared/{share_id}`, `shared.evaluate`) shows the title, the description, the sharer's name, the parameters, the blocks and the evaluation instant, and can be refreshed by hand. Nothing on it leads to the owner's records, pending items, slot, revisions or health status; an `insight` is not marked as having newer data, which is for the owner only.
+- **Refreshing**: the other account does not get the owner's `activity` ([`02-sessions.md`](02-sessions.md) §3.1), so the page checks with its `etag` every 5 minutes, in the foreground only; back in the foreground, it checks once when the last check was at least 30 seconds ago. No more often: every check runs the queries and leaves a read record for the owner. On `rate_limited` it tries again after `retry_after`.
+- **What can no longer be seen is taken away**:
+  - `available: false`: what is shown is taken away at once, and the page says "Not available now; you can ask the person who shared it". It goes on checking as above, and shows the content again by itself once the share is resumed.
+  - `not_found`: taken away at once; the page is the "not found" page of everywhere else (§8), and does not check again: a withdrawn share does not come back.
+  - `unavailable`, `rate_limited` and no answer: what is shown stays, and the page says that it could not be updated and as of when the content is.
+  - Signing out, a session that is void, or another user: taken away at once. Content shared by others is not written to the browser's storage.
+
+### Sharing one's own Artifact
+
+- **A drawer opened from the Artifact's page** reads `artifact.shares`: what sharing would give the other account now (the columns and parameters of `gives`), or why it cannot be shared (`blocked`); below it the invitations and the shares, each with the other account's name, the state and the instant. When it cannot be read the drawer says so, and does not take it as none.
+- **The owner has to learn that a share has stopped**: opening the Artifact's page reads `artifact.shares` once. When a share is paused, or an accepted invitation waits to be confirmed, a line at the head of the page says how many there are of each, and that the other account cannot see a paused one now; it opens this drawer. With neither there is no line. A failure of this read does not affect the page.
+- **Inviting, confirming and resuming can only be asked for**, as in §11 "Operations that need confirmation": what waits is shown on the page of this Artifact. The dialog reads `artifact.shares` again when it opens, and when it cannot be read nothing can be sent; it shows the content at the moment of asking, and what counts is what the page outside the viewer shows. All three dialogs say that the other account sees live results, data written later included; that titles and text an Agent changes later are shown to it at once; and that what was seen before a withdrawal cannot be taken back ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md) §8).
+  - **Inviting**: it gives the columns the other account will see and the parameters it can switch, and says that after the other account accepts, it takes effect only when confirmed once more. Once carried out, the page does not get the link: it says "The link is on the page where you confirmed it, and is shown only once; if you did not copy it, withdraw this invitation and send another", and reads the list again.
+  - **Confirming**: it also gives the account name and the short code of who accepted, and asks the person to compare the code with them some other way; when it is not the person meant, the invitation is to be withdrawn.
+  - **Resuming**: it also gives everything in `changes`, with the old and new SQL side by side; when a query changed, it says that the other account may see more rows.
+  - One that cannot be confirmed (without `acceptance`) has no button, and says why. When asking to invite is answered `rate_limited` (`quota`), the page also says that there is a limit on unfinished invitations, and that those not needed can be withdrawn.
+- **Withdrawing** is carried out directly, asked about once, saying that the other account no longer sees it and that what was already seen cannot be taken back. A share that is `restored` or `account_unknown` can be used by nobody any more: each says what happened to it, and its button is "Take off the list", not "Withdraw".
+- **The dialog that deletes an Artifact** says with how many accounts it is being shared, and that they no longer see it after the deletion; when that cannot be read, it says that whether it is being shared could not be found out.

@@ -67,7 +67,7 @@
 
 对方经 `shared.evaluate` 读，凭授权 ID，不凭 Artifact ID。
 
-- **给**：标题、说明、参数的声明、区块（操作区块与 `hidden` 的区块除外）、各条查询里被绑定的列与它们的行、`timezone`、求值时刻、`insight` 的撰写时刻。
+- **给**：分享者给自己起的名字（`from`，同 `shared.list`；没有起过就不给）、标题、说明、参数的声明、区块（操作区块与 `hidden` 的区块除外）、各条查询里被绑定的列与它们的行、`timezone`、求值时刻、`insight` 的撰写时刻。
 - **不给**：隐藏的区块与它们的文字、没有绑定列的查询（名字与行数也不给：`insight` 的 `based_on` 里去掉它们，可以成为空数组；`hero` 的 `query` 指向它们时不带 `query`）、SQL 与查询的 `args`、没有绑定的列、Artifact ID、slot ID、表 ID、`tables_changed_at`、修订号与修订列表、健康状态、`stale`、操作记录、读取记录、待处理事项的 ID。
 - **数据标记只给有没有**：结果里有争议（`disputed`）或待确认（`awaiting`）的数据时带 `marked: true`，区块显示「含有争议或待确认的数据」，不给个数。别的标记都不算在内：前提已变（`premise_changed`）、部分已删除（`partially_deleted`）会在别处删除数据时出现，带上就等于告诉对方有过删除。
 - **查询失败只说失败**：不带错误码与原因码。
@@ -75,7 +75,7 @@
 
 **求值**以所有者租户的用户主体执行，可见范围照样收窄到引用的 slot（[`03-evaluation.md`](03-evaluation.md) §2）。对方的求值不写 Artifact 的健康状态。
 
-**`etag`** 是对给出的内容（除去求值时刻 `at`）算的带密钥哈希，密钥的派生含授权 ID。每次检查都求值，规则同连接实例（[`03-evaluation.md`](03-evaluation.md) §7），但不含 `tables_changed_at`。
+**`etag`** 是对给出的内容（除去求值时刻 `at`，`from` 算在内）算的带密钥哈希，密钥的派生含授权 ID。每次检查都求值，规则同连接实例（[`03-evaluation.md`](03-evaluation.md) §7），但不含 `tables_changed_at`。
 
 **读取记录**记在所有者的用户主体名下，网页会话不记的规则在这里不适用：看的人不是所有者本人。读取来源另带授权 ID（`share`）与查看者 ID（`viewer`）。查看者 ID（`vw_…`）随机生成，同一个账户在同一个租户里的几份授权用同一个；它不是用户 ID，也推不出用户 ID。这些读取只写读取记录：**不算所有者自己读过**，不更新 `last_read`，不参与 `ver`、`item_ver`、`sv` 的兜底与 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。
 

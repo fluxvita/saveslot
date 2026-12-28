@@ -67,7 +67,7 @@ Step 4 is there because each query binds again by name ([`03-evaluation.md`](03-
 
 The other account reads through `shared.evaluate`, by the share ID and not by the Artifact ID.
 
-- **Given**: the title, the description, the declarations of the parameters, the blocks (except action blocks and blocks with `hidden`), the bound columns of each query with their rows, `timezone`, the evaluation instant, and when each `insight` was written.
+- **Given**: the name the sharer gave themselves (`from`, the same as in `shared.list`; absent when there is none), the title, the description, the declarations of the parameters, the blocks (except action blocks and blocks with `hidden`), the bound columns of each query with their rows, `timezone`, the evaluation instant, and when each `insight` was written.
 - **Not given**: hidden blocks and their text, queries with no bound column (not their names or numbers of rows either: they are taken out of the `based_on` of an `insight`, which may become an empty array, and a `hero` whose `query` names one is given without `query`), the SQL and the `args` of the queries, columns that are not bound, the Artifact ID, the slot ID, table IDs, `tables_changed_at`, the revision number and the list of revisions, the health status, `stale`, the records of actions, read records, and the IDs of pending items.
 - **Data marks only as present or not**: when a result includes disputed (`disputed`) or unconfirmed (`awaiting`) data, it carries `marked: true`, and the block shows that it includes disputed or unconfirmed data, without a number. No other mark counts: a changed premise (`premise_changed`) and partly deleted (`partially_deleted`) appear when data is deleted elsewhere, and giving them would tell the other account of a deletion.
 - **A failed query says only that it failed**: no error code and no reason code.
@@ -75,7 +75,7 @@ The other account reads through `shared.evaluate`, by the share ID and not by th
 
 **Evaluation** runs as the user principal of the owner's tenant, with the visible range narrowed to the referenced slot as always ([`03-evaluation.md`](03-evaluation.md) §2). An evaluation by the other account does not write the Artifact's health status.
 
-**`etag`** is a keyed hash over the content given (without the evaluation instant `at`), with a key whose derivation includes the share ID. Every check evaluates, under the same rules as for a connection ([`03-evaluation.md`](03-evaluation.md) §7), but without `tables_changed_at`.
+**`etag`** is a keyed hash over the content given (without the evaluation instant `at`, and with `from`), with a key whose derivation includes the share ID. Every check evaluates, under the same rules as for a connection ([`03-evaluation.md`](03-evaluation.md) §7), but without `tables_changed_at`.
 
 **Read records** are kept under the owner's user principal. The rule that a web session's reads are not recorded does not apply here: the one looking is not the owner. The read origin also carries the share ID (`share`) and the viewer ID (`viewer`). The viewer ID (`vw_…`) is random, and is the same for the shares one account has in one tenant; it is not the user ID, and the user ID cannot be derived from it. These reads only write the read record: they **do not count as the owner having read**, do not update `last_read`, and take no part in the fallback for `ver`, `item_ver` and `sv` or in `my_last_read` ([`../04-contract.md`](../04-contract.md) section 2).
 

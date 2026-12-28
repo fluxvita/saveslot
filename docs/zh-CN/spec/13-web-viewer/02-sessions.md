@@ -103,7 +103,7 @@
 - **在后台**：在后台的页面，以及上面开着抽屉或对话框的页面，不求值；回到前台或关上抽屉时，其间收到过与它相关的条目，就按上面的规则为它们一并求值一次，没有收到就不求值。每小时一次的检查（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7）在后台也不做；回到前台时，上一次检查已过一小时以上的页面做一次。
 - **看不到的变化**：`activity` 只列进了日志的操作（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`「它看不到的」）。外部只读表的行不在日志里，Artifact 读外部只读表时，它们的变化不会让页面刷新。Artifact 存在应用存储里、不进日志，`activity` 里也没有它的条目：只改了 Spec 而数据没变时，页面不会自己刷新，除非这个浏览器里显示同样内容的另一个页面其后求过值；重新求值的结果带修订号，所以数据一变，Spec 改了没有也一并看出来。
 - 查看界面不用 `include_principals` 与 `exclude_actor`。
-- `activity` 只给网页会话这一种属于用户本人的查看方式：以后的共享视图与公开链接拿不到它，它们不该知道写入的时刻与频率（决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §3）。
+- `activity` 只给网页会话这一种属于用户本人的查看方式：分享给别人看的与以后的公开链接拿不到它，它们不该知道写入的时刻与频率；看别人分享来的 Artifact 的页面因此按固定间隔检查（[`05-browsing.md`](05-browsing.md) §13）（决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §3）。
 
 ### 3.2 连接实例与 slot
 
