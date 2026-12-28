@@ -99,3 +99,79 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
     T,
   );
 });
+
+// An entry of an item names the item giving its value, not where that had it from; the write of the
+// value is named only where it gives an end too, not on a stretch narrower than it (09 §3.5).
+describe("a state table, an item open on a stretch narrower than the value under it", () => {
+  const NARROW = { valid_from: "2026-03-01", valid_to: "2026-05-01" };
+  /** "quince", then "medlar" over it, then another value on NARROW undone, and an item open there. */
+  async function narrow(open: "a conflict" | "an undo awaiting") {
+    const r = await row("state");
+    await r.set("quince");
+    const quince = requests();
+    await r.set("medlar");
+    const medlar = requests();
+    const back = async (word: string) => {
+      const x = await r.set(word, NARROW);
+      const undone = await r.step({ revert: { undo: x.seq } });
+      if (undone.pending?.[0] !== undefined) await r.settle(undone, "confirm");
+      return undone;
+    };
+    await back("plainx");
+    if (open === "a conflict") {
+      const seen = r.ver();
+      await back("midx");
+      await r.set("latex", { ...NARROW, ver: seen, acknowledge: [] });
+    } else {
+      const x = await back("otherx");
+      await r.step({ revert: { undo: x.seq } }, r.agent);
+    }
+    return { r, quince, medlar };
+  }
+  const SECOND = { "a conflict": "previous/0", "an undo awaiting": "impact/0" };
+  for (const open of ["a conflict", "an undo awaiting"] as const)
+    it.each(["pending", "cancelled"])(
+      `${open}, the earlier deletion %s`,
+      async (state) => {
+        const { r, quince, medlar } = await narrow(open);
+        const first = await remove(medlar);
+        const held = (await holding("quince")).map((x) => x.at);
+        for (const path of ["current/0", SECOND[open]])
+          expect(held).toContain(`item.refreshed ${path}`);
+        if (state === "cancelled") await cancel(first);
+        const second = await remove(quince);
+        expect(await readsGiving(r.on, "quince")).toEqual([]);
+        await replaysTheSame();
+        if (state === "pending") await carryOut(first);
+        await carryOut(second);
+        expect(await holding("quince")).toEqual([]);
+        await replaysTheSame();
+      },
+      T,
+    );
+});
+
+// 07-scope «Cancellations in this version»: the entries of the item it would put back are on the
+// list of a deletion still pending. Nothing is lost: that one is cancelled first.
+it.each(KINDS)(
+  "a table of kind %s: a cancellation putting an item back waits for the later deletion of its entries",
+  async (kind) => {
+    const r = await row(kind);
+    const [quince, medlar] = await twoWords(r, 1);
+    await OPEN["a conflict"](r);
+    const candidate = requests();
+    const first = await remove(medlar);
+    const closing = await remove(candidate);
+    const last = await remove(quince);
+    await expect(cancel(closing)).rejects.toMatchObject({
+      detail: { kind: "items_restored", deletions: [last] },
+    });
+    await cancel(last);
+    await cancel(closing);
+    expect(await word(r)).toBe("quince");
+    await cancel(first);
+    expect(await word(r)).toBe("medlar");
+    await replaysTheSame();
+  },
+  T,
+);

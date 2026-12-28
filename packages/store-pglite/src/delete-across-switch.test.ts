@@ -991,4 +991,45 @@ describe("a value carried twice, across the switch", () => {
     },
     T,
   );
+
+  // The entries an earlier deletion gave have the value in kilograms, the row's items in grams since:
+  // an entry is followed to the items giving its value all the same (09-event-format §3.5).
+  it.each([TO.unit, TO.scale])(
+    "an item open on a narrower stretch, an earlier deletion cancelled, then the switch ($load.unit, $load.scale)",
+    async ({ load }) => {
+      await draft([lifts("state", FIRST)]);
+      const a = await w("we said keepword", [added("state", { extra: "kept" })]);
+      const b = await w("we said secretword", [changed("state", a, { load: "73.19" })]);
+      const c = await w("we said midword", [changed("state", a, { load: "4" }, b)]);
+      const narrow = { valid_from: "2026-05-01", valid_to: "2026-06-01" };
+      const there = async (words: string, set: string, ver: string) => {
+        const x = await w(words, [{ ...changed("state", a, { load: set }), ver, ...narrow }]);
+        const back = await w(`${words} back`, [undoing(a, x)]);
+        const item = back.pending[0];
+        await resolve(s.store, ctx(), {
+          id: item.id,
+          decision: "confirm",
+          item_ver: item.item_ver,
+        } as never);
+        return verOf(a);
+      };
+      const seen = await there("treacle", "2.5", c.ops[0].ver);
+      await there("honey", "3.5", seen);
+      await w("we said lateword", [
+        { ...changed("state", a, { load: "9" }), ver: seen, ...narrow },
+      ]);
+      const mid = await confirm(await preview("midword"));
+      expect((await loads()).map((x) => x.path)).toEqual(
+        expect.arrayContaining(["current/0", "previous/0"]),
+      );
+      await end("cancelled", mid.deletion.id);
+      await draft([lifts("state", [load, text("note"), text("extra")])]);
+      const d = await confirm(await preview("secretword"), "dc_2");
+      await same();
+      await end("executed", d.deletion.id);
+      expect(await loads()).toEqual([]);
+      await same();
+    },
+    T,
+  );
 });

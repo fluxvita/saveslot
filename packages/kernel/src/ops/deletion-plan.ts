@@ -68,6 +68,7 @@ import { JudgeError } from "../judge/errors.ts";
 import { noItems } from "../judge/fates.ts";
 import type { BlockAddress, ItemRef, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
+import { entryGivers, type WrittenEntry } from "../judge/items.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import {
@@ -834,8 +835,10 @@ async function endsResting(
  * then: a write-back takes the value of another write once a deletion takes away what it had
  * carried. This deletion alone, apart from that one, need not touch the write-back, so its
  * restatements do not name it either. The source is followed on the replay right after the event
- * (`stateAfter`), from item to item carried (09 §3.5 rule 1). On a state table an item's `deps` name
- * its sources in full, so there only what a block carries is followed: a dep may give an end alone.
+ * (`stateAfter`), from item to item carried (09 §3.5 rule 1). On a state table a dep may give an end
+ * alone. There a result's value is followed from what the block carries, and a restated item's `deps`
+ * name its sources in full; an entry of an item names neither, and is followed from the items its
+ * value comes from (`entryGivers`).
  */
 async function givenResting(
   tx: ReadTx,
@@ -845,6 +848,7 @@ async function givenResting(
   deleted: ReadonlySet<string>,
   restatedAlone: readonly Restatement[],
   stateAfter: (seq: Seq) => Promise<RowState>,
+  switched: boolean,
 ): Promise<BlockAddress[]> {
   if (given.length === 0) return [];
   const r = await tx.query<{
@@ -854,22 +858,34 @@ async function givenResting(
     dep_event: unknown;
     dep_field: string;
     dep_k: unknown;
+    /** An entry of an item on a state table that has a value. */
+    entry: string | null;
   }>(
-    `SELECT e.op, d.seq, d.path, d.dep_event, d.dep_field, d.dep_k
+    `SELECT e.op, d.seq, d.path, d.dep_event, d.dep_field, d.dep_k,
+       CASE WHEN $3::boolean AND d.dep_kind <> 'carried' THEN c.body END AS entry
      FROM log_events e JOIN block_deps d ON d.seq = e.seq
        JOIN log_content c ON c.seq = d.seq AND c.path = d.path
      WHERE e.op = ANY($1) AND d.dep_event = ANY($2) AND c.body IS NOT NULL
-       AND (d.dep_kind = 'carried' OR NOT $3::boolean)
+       AND (d.dep_kind = 'carried' OR NOT $3::boolean OR
+         c.path ~ '^(current|previous|impact|proposed)/[0-9]+$')
      ORDER BY d.seq, d.path COLLATE "C"`,
     [[...given] as never, [...rowSeqs] as never, isState],
   );
   const restated = new Set(restatedAlone.map((x) => itemRef(x.item)));
   const away = (g: ItemRef) =>
     deleted.has(contributionKey(g.event, g.target)) || restated.has(itemRef(g));
-  const blocks = new Map<string, { op: Seq; at: BlockAddress; names: ItemRef[] }>();
+  const blocks = new Map<
+    string,
+    { op: Seq; at: BlockAddress; names: ItemRef[]; entry: WrittenEntry | null }
+  >();
   for (const x of r.rows) {
     const at = { seq: Number(x.seq) as Seq, path: x.path };
-    const b = blocks.get(`${at.seq} ${at.path}`) ?? { op: Number(x.op) as Seq, at, names: [] };
+    const b = blocks.get(`${at.seq} ${at.path}`) ?? {
+      op: Number(x.op) as Seq,
+      at,
+      names: [],
+      entry: x.entry === null ? null : (JSON.parse(x.entry) as WrittenEntry),
+    };
     b.names.push({
       event: Number(x.dep_event) as Seq,
       target: x.dep_field as ItemRef["target"],
@@ -878,17 +894,23 @@ async function givenResting(
     blocks.set(`${at.seq} ${at.path}`, b);
   }
   const out: BlockAddress[] = [];
-  for (const { op, at, names } of blocks.values()) {
-    const state = await stateAfter(op);
+  const byRef = new Map<Seq, ReadonlyMap<string, Item>>();
+  for (const { op, at, names, entry } of blocks.values()) {
+    const items =
+      byRef.get(op) ?? new Map((await stateAfter(op)).items.map((x) => [itemRef(x), x]));
+    byRef.set(op, items);
     const seen = new Set<string>();
-    for (let next = names; next.length > 0; ) {
+    for (
+      let next = entry === null ? names : entryGivers(items, names, entry, switched);
+      next.length > 0;
+    ) {
       if (next.some(away)) {
         out.push(at);
         break;
       }
       for (const g of next) seen.add(itemRef(g));
       next = next
-        .flatMap((g) => state.items.find((x) => itemRef(x) === itemRef(g))?.carried ?? [])
+        .flatMap((g) => items.get(itemRef(g))?.carried ?? [])
         .filter((g) => !seen.has(itemRef(g)));
     }
   }
@@ -1247,6 +1269,7 @@ export async function planDeletionOf(
           deleted,
           alone,
           stateAfter,
+          (ctx.crossings?.length ?? 0) > 0,
         );
       const again = lastGivenIn(ctx, prior, given);
       result = await takingTurns(
