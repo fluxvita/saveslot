@@ -121,9 +121,9 @@ What was already seen cannot be taken back.
   | The share | The invitation | The index row |
   |---|---|---|
   | In force | Any | Stays |
-  | Not in force, and the index row has an older restore count | Any, one never written included | Stays, listed as `restored` until the owner removes it (§7) |
-  | Not in force | No instant of writing recorded | Stopped half way: stays. Withdrawing it, and settling it after it expired, are the common flow's, which deletes the index row with it |
-  | Not in force | The instant of writing recorded, or no such invitation | Left over from a withdrawal: deleted |
+  | Not in force, and the index row has an older restore count | The instant of writing recorded, or no such invitation | Stays, listed as `restored` (§7) |
+  | Not in force | No instant of writing recorded, with an older restore count too | Stopped half way: stays. Withdrawing it, and settling it after it expired, are the common flow's, which deletes the index row with it |
+  | Not in force, and the index row has the current restore count | The instant of writing recorded, or no such invitation | Left over from a withdrawal: deleted |
 
   The order must not be reversed: with the tenant asked first and the invitation read after it, a step 2 finishing in between would make a share just in force look left over. No such invitation never means stopped half way: an invitation stopped half way is deleted only once it is dealt with ([`../02-architecture.md`](../02-architecture.md) §9 "Inviting and confirming"). When the tenant cannot be opened the row stays until the next time. A read judges by this table; when an Artifact is deleted, all its index rows are deleted after the commit; the tenant's periodic cleanup compares once more and deletes those missed, those whose Artifact is gone included. An index row is always deleted by its share ID, never by the account and the Artifact: an expired invitation can still be withdrawn after its index row was replaced, and deleting by those would delete the new one's.
 
