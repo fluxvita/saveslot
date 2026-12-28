@@ -306,3 +306,212 @@ describe("a deletion replayed through a switch gives what the reference gives", 
         h.check();
       });
 });
+
+/** A switch to `to` filling `field` with a constant, after the first `after` operations. */
+interface Filling {
+  readonly after: number;
+  readonly to: TableSchema;
+  readonly field: FieldId;
+}
+
+/**
+ * `all` judged on a table of `was`, with `switches` among them, then the deletion of `deleted` (a
+ * source, or its place among those cited), here and by the evaluator, which also says where each
+ * constant goes: both leave the same. How many stretches were filled and how many are left; nothing
+ * where this version refuses the deletion.
+ */
+function filledThenDeleted(
+  was: TableSchema,
+  all: readonly Op[],
+  switches: readonly Filling[],
+  deleted: string | number,
+): { filled: number; left: number } | undefined {
+  const cells = (x: TableSchema) => ({
+    ...shape(x),
+    fields: ["f1", "f2", "f3"] as FieldId[],
+    referable: true,
+  });
+  let from = was;
+  let records: OpRecord[] = [];
+  let state = emptyState(cells(was));
+  const log: LogEntry[] = [];
+  const kept: Op[] = [];
+  let filled = 0;
+  const cross = ({ to, field }: Filling, n: number) => {
+    const last = Math.max(0, ...log.map((o) => ("op" in o ? o.op : 0)));
+    const at = last + 1 / 4;
+    const s: SwitchOp = {
+      kind: "switch",
+      op: at,
+      event: at,
+      schema: to,
+      constraints: { [field]: { required: true } },
+      backfill: { [field]: "constant" },
+    };
+    const given = evaluateLog(was, [...log, s]).final.items.filter((x) => x.event === at);
+    filled += given.length;
+    records = acrossSwitches(
+      [
+        {
+          op: at,
+          event: at,
+          from: cells(from),
+          to: cells(to),
+          convert: (_: Target, c: ItemContent) => c,
+          closes: new Set<FieldId>(),
+          fills: given.map((x) => ({
+            target: x.target as Target,
+            k: x.k,
+            status: "applied",
+            valid: x.valid,
+            content: { kind: "value", value: "constant" },
+            deps: [],
+            schemaConst: { sv: n + 2, field },
+          })),
+        },
+      ],
+      records,
+    );
+    from = to;
+    state = new RowState(cells(to), records);
+    log.push(s);
+  };
+  for (let i = 0; i <= all.length; i++) {
+    for (const [n, x] of switches.entries()) if (x.after === i) cross(x, n);
+    const o = all[i];
+    if (o === undefined) break;
+    try {
+      const r = judgeOp(state, toInput(o));
+      records = [...records, r.judgement.record];
+      state = r.state;
+      kept.push(o);
+      log.push(o);
+    } catch (e) {
+      if (!(e instanceof JudgeError)) throw e;
+    }
+  }
+  const undecided = new Set(
+    records.filter((r) => r.kind === "undo" && r.status === "awaiting").map((r) => r.event),
+  );
+  const listed = (xs: Parameters<typeof items>[0]) =>
+    items(xs.filter((x) => !undecided.has(x.event)));
+  expect(listed(state.items)).toEqual(listed(evaluateLog(was, log).final.items));
+  const cited = [...new Set(kept.flatMap(sourcesOf))].sort();
+  if (cited.length === 0) return undefined;
+  const source = typeof deleted === "string" ? deleted : (cited[deleted % cited.length] as string);
+  let mine: ReturnType<typeof replayDeletion>;
+  try {
+    mine = replayDeletion(
+      state.table,
+      records,
+      deletedContributions(kept, new Set([source]), true),
+    );
+  } catch (e) {
+    if (e instanceof JudgeError && e.reason === "not_implemented") return undefined;
+    throw e;
+  }
+  const op = Math.ceil(Math.max(...log.map((o) => ("event" in o ? o.event : 0)))) + 1;
+  const ref = evaluateLog(was, [...log, { kind: "deletion", op, id: "d", sources: [source] }]);
+  expect(listed(mine.state.items)).toEqual(listed(ref.final.items));
+  return { filled, left: mine.state.items.filter((x) => x.schemaConst !== undefined).length };
+}
+
+// Each switch fills a constant on the row as the version before it has it: which fields decide
+// whether the entity has a value is that version's.
+describe("a state table, two switches each filling a constant", () => {
+  const F1 = "f1" as FieldId;
+  const F2 = "f2" as FieldId;
+  const F3 = "f3" as FieldId;
+  const requiring = (...required: FieldId[]): TableSchema => ({ ...STATE, required });
+  const days = (from: string, to?: string) => ({
+    from: { mode: "given", value: from },
+    to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+  });
+  const wrote = (n: number, valid: object, field: FieldId, value: string | null, seen = n - 1) =>
+    ({
+      kind: "write",
+      op: n * 10,
+      event: n * 10 + 1,
+      seen: seen * 10,
+      valid,
+      fields: { [field]: { value, sources: [`S${n}`] } },
+      acknowledge: ["overwrite"],
+    }) as unknown as Op;
+
+  it("any history, no field required at first", () => {
+    const h = new Hits(0.2);
+    fc.assert(
+      fc.property(
+        scenario(true),
+        fc.nat(),
+        fc.nat(),
+        fc.nat(),
+        h.track(({ ops, decisions }, where, between, pick) => {
+          const all = judged(requiring(), ops, decisions).steps.map((x) => x.op);
+          fc.pre(all.length > 1);
+          const first = 1 + (where % (all.length - 1));
+          const second = first + (between % (all.length - first + 1));
+          const r = filledThenDeleted(
+            requiring(),
+            all,
+            [
+              { after: first, to: requiring(F3), field: F3 },
+              { after: second, to: requiring(F2, F3), field: F2 },
+            ],
+            pick,
+          );
+          if (r !== undefined && r.left < r.filled) h.hit();
+        }),
+      ),
+      { numRuns: propRuns(600) },
+    );
+    h.check();
+  });
+
+  // The write taken gives the stretch its first day; the one decided against says nothing of it.
+  it("a candidate not taken is no source of a stretch beginning with the one taken", () => {
+    const both = days("2026-11-01", "2026-11-07");
+    const all = [
+      wrote(1, days("2026-11-01"), F2, "1"),
+      wrote(2, both, F2, "2"),
+      wrote(3, both, F2, "3", 1),
+      wrote(4, both, F2, "4", 1),
+      {
+        kind: "resolve",
+        op: 50,
+        event: 51,
+        decision: "take_candidate",
+        candidates: [31, 41],
+        unit: F2,
+        take: 41,
+      } as unknown as Op,
+    ];
+    const fill = [{ after: 5, to: requiring(F3), field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 1 });
+    expect(filledThenDeleted(requiring(), all, fill, "S4")).toEqual({ filled: 1, left: 0 });
+  });
+
+  // From 11-05, its write undone, only the first constant gives the entity a value, up to 11-10,
+  // where a write on that field, not one of those defining "has a value", lies over it: the second
+  // stretch ends there.
+  it("a value a constant gave, ended by a write over it: that write is a source of the next stretch", () => {
+    const all = [
+      wrote(1, days("2026-11-01", "2026-11-05"), F2, "1"),
+      wrote(2, days("2026-11-05", "2026-11-20"), F2, "2"),
+      {
+        kind: "undo",
+        op: 30,
+        event: 31,
+        target: 20,
+        includeLater: false,
+        acknowledge: ["overwrite"],
+      } as unknown as Op,
+      wrote(4, days("2026-11-10", "2026-11-20"), F3, "x"),
+    ];
+    const fill = [
+      { after: 2, to: requiring(F2), field: F3 },
+      { after: 4, to: requiring(F2), field: F1 },
+    ];
+    expect(filledThenDeleted(requiring(F2), all, fill, "S4")).toEqual({ filled: 2, left: 1 });
+  });
+});

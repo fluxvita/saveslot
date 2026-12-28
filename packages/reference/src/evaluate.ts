@@ -1568,8 +1568,17 @@ class Replay {
       // too (05-time «State of a state table: per field, per instant»).
       const none = (s: Iv | undefined) =>
         s === undefined || (f !== "any" && this.vis(f, s, seen) === NO_VALUE);
-      const edge = none(segs.find((x) => x.to === p)) !== none(segs.find((x) => x.from === p));
+      const sides = [segs.find((x) => x.to === p), segs.find((x) => x.from === p)];
+      const edge = none(sides[0]) !== none(sides[1]);
       const { required } = this.schema;
+      // A constant gives its stretch a value (09 §5.5), so there it gives the end as well, and so does
+      // what lies on its field where it shows.
+      const constant = this.fieldIds.filter((g) =>
+        sides.some((x) => {
+          const st = x === undefined ? undefined : this.fieldState(g, x, seen);
+          return st?.kind === "value" && st.by.constant === true;
+        }),
+      );
       const by = this.items.filter(
         (x) =>
           x.op <= cur &&
@@ -1580,7 +1589,10 @@ class Replay {
           (f === "any" ||
             x.target === f ||
             x.target === "existence" ||
-            (edge && (required.length === 0 || required.includes(x.target as FieldId)))),
+            (edge &&
+              (required.length === 0 ||
+                x.constant === true ||
+                [...required, ...constant].includes(x.target as FieldId)))),
       );
       out.set(p, {
         own:
@@ -2928,6 +2940,8 @@ class Replay {
    * item on a field in `closes` is closed, also one that is open in this replay only.
    */
   switchTo(o: SwitchOp): void {
+    // On the row as the version before has it: its required fields, not those switched to.
+    const fills = this.rec.fills.get(o.op) ?? this.fillsOf(o);
     for (const key of this.openOn(o.closes ?? [])) {
       if (key.awaiting) this.resolvedAwaiting.add(key.event);
       else this.switchClosed.add(etKey(key.event, key.target));
@@ -2943,7 +2957,6 @@ class Replay {
       if (c?.kind === "drop") this.removedFields.add(f as FieldId);
     this.switches.push(o);
     this.schema = o.schema;
-    const fills = this.rec.fills.get(o.op) ?? this.fillsOf(o);
     this.fills.set(o.op, fills);
     for (const [k, x] of fills.entries())
       if (![...x.sources].some((s) => this.deletedKey(s)))
@@ -2984,14 +2997,16 @@ class Replay {
           const line = this.rec.lines.get(key)?.get(p);
           const constant = this.opsByEvent.get(event)?.kind === "switch";
           if (!constant) sources.add(key);
-          if (line !== undefined) {
+          const by = this.opsByEvent.get(event);
+          // What a decision or an undo wrote back is followed below: `lines` has all it settled, the
+          // candidates not taken too, for whether a day is still given.
+          if (line !== undefined && by?.kind !== "resolve" && by?.kind !== "undo") {
             if (!line.own) for (const k of line.by) add(k, p);
             return;
           }
           // A decision's item, or a write-back: it took the end with what it carries, or with what
           // it settles: a candidate taken, the candidates a previous value was taken over, the
           // items an undo takes back.
-          const by = this.opsByEvent.get(event);
           const settled = [
             ...this.items
               .filter((x) => etKey(x.event, x.target) === key && endsAt(x, p))
