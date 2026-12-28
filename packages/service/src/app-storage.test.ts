@@ -69,6 +69,7 @@ describe("application-layer storage, local mode", () => {
           "app_meta",
           "artifact_requests",
           "artifact_revisions",
+          "artifact_shares",
           "artifacts",
         ]);
         expect(await s.write((tx) => openAppStorage(tx, { mode: "local", role: ROLE }))).toEqual({
@@ -76,6 +77,53 @@ describe("application-layer storage, local mode", () => {
           layers: { layers: 1, why: "local" },
           format: APP_FORMAT,
         });
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "format 1, of a version before shares: upgraded in place, what it holds kept, as one made now",
+    async () => {
+      const s = await open();
+      const shape = () =>
+        s.read(async (tx) => ({
+          columns: (
+            await tx.query(
+              `SELECT table_name, column_name, data_type, is_nullable, column_default
+                 FROM information_schema.columns WHERE table_schema = $1 ORDER BY 1, 2`,
+              [S],
+            )
+          ).rows,
+          indexes: (
+            await tx.query("SELECT indexdef FROM pg_indexes WHERE schemaname = $1 ORDER BY 1", [S])
+          ).rows,
+        }));
+      try {
+        await s.write((tx) => openAppStorage(tx, { mode: "local", role: ROLE }));
+        const made = await shape();
+        await s.write(async (tx) => {
+          await tx.query(`INSERT INTO ${S}.artifacts VALUES ('ar_AAAAAAAAAAAAAAAA',
+            'sl_AAAAAAAAAAAAAAAA', 1, 'u_x', 't', 'u_x', 't', 'ok')`);
+          await tx.query(`DROP TABLE ${S}.artifact_shares`);
+          await tx.query(`UPDATE ${S}.app_meta SET value = '1' WHERE key = 'format'`);
+        });
+        expect(await s.write((tx) => openAppStorage(tx, { mode: "local", role: ROLE }))).toEqual({
+          made: false,
+          layers: { layers: 1, why: "local" },
+          format: APP_FORMAT,
+        });
+        expect(await shape()).toEqual(made);
+        const kept = await s.read((tx) =>
+          withAppStorage(
+            tx,
+            ROLE,
+            async (a) => (await a.query(`SELECT 1 FROM ${S}.artifacts`)).rows,
+          ),
+        );
+        expect(kept).toHaveLength(1);
       } finally {
         await s.close();
       }

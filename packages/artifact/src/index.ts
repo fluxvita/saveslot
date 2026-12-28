@@ -7,6 +7,7 @@ export * from "./details.ts";
 export * from "./params.ts";
 export * from "./patch.ts";
 export * from "./schema.ts";
+export * from "./share.ts";
 export * from "./source.ts";
 export * from "./sql-params.ts";
 export * from "./template.ts";

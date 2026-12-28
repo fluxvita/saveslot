@@ -301,3 +301,64 @@ export type QueryOutcome =
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }
   | { status: "source_removed" };
+
+// --- 10.5 Sharing ---------------------------------------------------------------------------------
+
+/** `"sh_"` and 16 characters, unique within the deployment. */
+export type ShareId = string;
+/** `"vw_"` and 16 characters, unique within the tenant; not a user ID. */
+export type ViewerId = string;
+
+/** What changed since a share was last confirmed (12-artifacts/06-sharing §5). */
+export interface ShareChanges {
+  /** No `before`: added; no `after`: removed. Each as the Spec declares it. */
+  queries: Array<{
+    name: QueryName;
+    before?: Record<string, unknown>;
+    after?: Record<string, unknown>;
+  }>;
+  params: Array<{
+    name: ParamName;
+    before?: Record<string, unknown>;
+    after?: Record<string, unknown>;
+  }>;
+  columns_added: Array<{ query: QueryName; column: string }>;
+  columns_removed: Array<{ query: QueryName; column: string }>;
+  /** `changed`: what of it, such as `"fields"` or `"rule"`; no `name` when the table is gone. */
+  tables: Array<{ table: TableId; name?: string; changed: string[] }>;
+  timezone?: true;
+}
+
+/** The Spec as given to the other account: no queries, no hidden block. */
+export type SharedView = Record<string, unknown>;
+
+/** A query's outcome as given to the other account: only the bound columns. */
+export type SharedOutcome =
+  | {
+      status: "ok";
+      columns: Array<ArtifactColumn & { label?: Record<string, UntrustedText> }>;
+      rows: Array<Array<string | number | boolean | null>>;
+      truncated?: true;
+      truncated_by?: "response_size";
+      /** Some of the data is disputed or waits for a confirmation. */
+      marked?: true;
+    }
+  | { status: "failed" }
+  | { status: "skipped" };
+
+export interface SharedEvaluation {
+  share: ShareId;
+  /** The evaluation instant. */
+  at: Instant;
+  view: SharedView;
+  params: Record<ParamName, ResolvedParam>;
+  timezone: string;
+  etag: string;
+  queries: Record<QueryName, SharedOutcome>;
+  blocks_meta?: Record<string, { written_at: Instant }>;
+}
+
+export type SharedEvaluateResult =
+  | SharedEvaluation
+  | { not_modified: true; etag: string }
+  | { share: ShareId; available: false };

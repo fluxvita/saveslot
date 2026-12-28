@@ -20,7 +20,7 @@ export const APP_SCHEMA = "saveslot_app";
 /** The application-layer role by default (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
 export const DEFAULT_APP_ROLE = "saveslot_app";
 /** The format of the application-layer schema this version writes. */
-export const APP_FORMAT = 1;
+export const APP_FORMAT = 2;
 
 /** What a statement runs on: a transaction of the tenant's store. */
 export type AppTx = Pick<Tx, "query">;
@@ -130,11 +130,41 @@ const FORMAT_1: readonly string[] = [
 )`,
   `CREATE INDEX artifact_requests_artifact ON ${S}.artifact_requests (artifact_id)`,
   `CREATE INDEX artifact_requests_expires ON ${S}.artifact_requests (expires_at)`,
-  `INSERT INTO ${S}.app_meta (key, value) VALUES ('format', '${APP_FORMAT}')`,
+  `INSERT INTO ${S}.app_meta (key, value) VALUES ('format', '1')`,
 ];
 
-/** The steps from each earlier format to the next: none yet. */
-const STEPS: Readonly<Record<number, readonly string[]>> = {};
+/** The steps from each earlier format to the next; a schema made now goes through them too. */
+const STEPS: Readonly<Record<number, readonly string[]>> = {
+  // 1 → 2: Artifacts shared with a named account (12-artifacts/06-sharing §6). No user ID and no
+  // name of the other account in it. `content` is what the hash covers, cleared at the withdrawal.
+  1: [
+    `CREATE TABLE ${S}.artifact_shares (
+  id ${T} PRIMARY KEY,
+  artifact_id ${T} NOT NULL REFERENCES ${S}.artifacts (id) ON DELETE CASCADE,
+  kind ${T} NOT NULL,
+  viewer ${T} NOT NULL,
+  confirmed_by ${T} NOT NULL,
+  confirmed_at ${T} NOT NULL,
+  hash ${T} NOT NULL,
+  content ${T},
+  restore_count INTEGER NOT NULL,
+  withdrawn_at ${T},
+  options JSONB NOT NULL DEFAULT '{"v": 1}'
+)`,
+    `CREATE UNIQUE INDEX artifact_shares_viewer ON ${S}.artifact_shares (artifact_id, viewer)
+  WHERE withdrawn_at IS NULL`,
+    `CREATE INDEX artifact_shares_withdrawn ON ${S}.artifact_shares (withdrawn_at)
+  WHERE withdrawn_at IS NOT NULL`,
+  ],
+};
+
+/** Takes the schema from format `from` to this version's, step by step. */
+async function upgradeFrom(tx: AppTx, from: number): Promise<void> {
+  for (let x = from; x < APP_FORMAT; x++) {
+    for (const st of STEPS[x] ?? []) await tx.query(st);
+    await tx.query(`UPDATE ${S}.app_meta SET value = $1 WHERE key = 'format'`, [String(x + 1)]);
+  }
+}
 
 /** The SQLSTATE of a database error, as the backends give it (`code` or `sqlState`). */
 const sqlStateOf = (e: unknown): string | undefined => {
@@ -450,12 +480,14 @@ export async function openAppStorage(
       await tx.query(`CREATE SCHEMA ${S} AUTHORIZATION ${ident(o.role)}`);
       await tx.query(`SET LOCAL ROLE ${ident(o.role)}`);
       for (const st of FORMAT_1) await tx.query(st);
+      await upgradeFrom(tx, 1);
       await tx.query("RESET ROLE");
       // Made with the role: the service's role must not reach it on its own all the same.
       if (await reaches(tx)) layers = { layers: 1, why: "reaches" };
     } else {
       await tx.query(`CREATE SCHEMA ${S}`);
       for (const st of FORMAT_1) await tx.query(st);
+      await upgradeFrom(tx, 1);
     }
     return { made: true, layers, format: APP_FORMAT };
   }
@@ -465,10 +497,7 @@ export async function openAppStorage(
       throw new AppStorageUnavailable("outdated", `format ${f}, newer than this version's`, {
         format: f,
       });
-    for (let x = f; x < APP_FORMAT; x++) {
-      for (const st of STEPS[x] ?? []) await tx.query(st);
-      await tx.query(`UPDATE ${S}.app_meta SET value = $1 WHERE key = 'format'`, [String(x + 1)]);
-    }
+    await upgradeFrom(tx, f);
     return APP_FORMAT;
   });
   if (o.mode === "local") return { made: false, layers: { layers: 1, why: "local" }, format };

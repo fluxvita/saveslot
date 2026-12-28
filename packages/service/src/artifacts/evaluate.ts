@@ -85,6 +85,11 @@ export interface EvaluationInput {
    * knows the revision its origin names (12-artifacts/03-evaluation §6).
    */
   readonly deferReads?: (entry: ReadEntry) => void;
+  /**
+   * The columns each query's outcome keeps, by query name (12-artifacts/06-sharing §4), taken
+   * before the outcomes are cut to size; all of them when not given.
+   */
+  readonly columns?: ReadonlyMap<string, readonly string[]>;
 }
 
 /**
@@ -165,10 +170,14 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       const rows = r.rows.map((row) => [...row]);
       // What a block binds to: names, types and units; a display name is not checked against.
       results.set(name, { columns: boundColumns(columns), rows });
+      const keep = o.columns?.get(name);
+      const kept = columns.flatMap((c, k) =>
+        keep === undefined || keep.includes(c.name) ? [k] : [],
+      );
       queries[name] = {
         status: "ok",
-        columns,
-        rows,
+        columns: kept.map((k) => columns[k] as (typeof columns)[number]),
+        rows: keep === undefined ? rows : rows.map((row) => kept.map((k) => row[k] ?? null)),
         ...(r.next_position !== undefined || r.truncated !== undefined ? { truncated: true } : {}),
         ...(r.linked !== undefined
           ? { linked: r.linked as (QueryOutcome & { status: "ok" })["linked"] }
