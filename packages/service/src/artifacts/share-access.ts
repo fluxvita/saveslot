@@ -49,48 +49,49 @@ const notShareable = (e: unknown): boolean =>
     (e.code === "invalid_argument" &&
       (e.detail["reason"] === "share_unavailable" || e.detail["reason"] === "share_linked_table")));
 
-export function artifactAccess(d: ArtifactAccessDeps): AccessKind {
-  /** A call of the tenant's own user, whoever sent the invitation: a share is run as them. */
-  const call = (
-    t: Pick<OpenTenant, "tenant" | "owner" | "app">,
-    store: TenantStore,
-    anchor: OpenTenant["anchor"],
-  ): TenantCall => ({
-    tenant: {
-      tenant: t.tenant,
-      store,
-      anchor,
-      artifacts: {
-        mode: "server",
-        role: d.role,
-        intervals: new CheckIntervals(),
-        ...(t.app instanceof AppStorageUnavailable ? { unavailable: t.app.reason } : {}),
-      },
+/** A call of the tenant's own user, whoever asks: a share is made, compared and run as them. */
+export const ownerCall = (
+  role: string,
+  t: Pick<OpenTenant, "tenant" | "owner" | "store" | "anchor" | "app">,
+): TenantCall => ({
+  tenant: {
+    tenant: t.tenant,
+    store: t.store,
+    anchor: t.anchor,
+    artifacts: {
+      mode: "server",
+      role,
+      intervals: new CheckIntervals(),
+      ...(t.app instanceof AppStorageUnavailable ? { unavailable: t.app.reason } : {}),
     },
-    ctx: createOpsContext({
-      tenant: t.tenant,
-      actor: t.owner,
-      trigger: null,
-      task: null,
-      visibility: { kind: "all" },
-      idempotency_window: 0,
-      idempotency_key_window: 0,
-      now: new Date().toISOString(),
-      confirmation: null,
-    }),
-    principal: "user",
-  });
-  const own = (t: OpenTenant): TenantCall => call(t, t.store, t.anchor);
+  },
+  ctx: createOpsContext({
+    tenant: t.tenant,
+    actor: t.owner,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_window: 0,
+    idempotency_key_window: 0,
+    now: new Date().toISOString(),
+    confirmation: null,
+  }),
+  principal: "user",
+});
+
+export function artifactAccess(d: ArtifactAccessDeps): AccessKind {
+  const own = (t: OpenTenant): TenantCall => ownerCall(d.role, t);
   /**
    * The same inside a read of the tenant already begun: every read is of that transaction. What is
    * asked this way may not touch the anchor, which is in the control database.
    */
   const within = (tx: ReadTx, i: Invitation): TenantCall =>
-    call(
-      { tenant: i.tenant, owner: i.sentBy as UserId },
-      { read: (fn: (tx: ReadTx) => Promise<unknown>) => fn(tx) } as unknown as TenantStore,
-      undefined as unknown as OpenTenant["anchor"],
-    );
+    ownerCall(d.role, {
+      tenant: i.tenant,
+      owner: i.sentBy as UserId,
+      store: { read: (fn: (tx: ReadTx) => Promise<unknown>) => fn(tx) } as unknown as TenantStore,
+      anchor: undefined as unknown as OpenTenant["anchor"],
+    });
 
   const rowOf = async (share: string): Promise<{ viewer: string } | undefined> =>
     (

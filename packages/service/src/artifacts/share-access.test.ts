@@ -29,13 +29,14 @@ import {
   openLocalTenant,
 } from "../local-tenant.ts";
 import { initControlPlane } from "../server-control-plane.ts";
-import type { OpenTenant } from "../tenant-pool.ts";
+import type { OpenTenant, TenantPool } from "../tenant-pool.ts";
 import { CheckIntervals } from "./interval.ts";
 import type { ArtifactCall } from "./reads.ts";
 import { artifactAccess } from "./share-access.ts";
 import { sharedEvaluate } from "./share-evaluate.ts";
 import { indexedShares, standingOf } from "./share-index.ts";
 import { SHARES_MAX } from "./share-storage.ts";
+import { ArtifactSharing } from "./sharing.ts";
 import { artifactCreate, artifactUpdate } from "./writes.ts";
 
 type Loose = ReturnType<typeof JSON.parse>;
@@ -54,6 +55,7 @@ let t: LocalTenant;
 let keys: CursorKeys;
 let invitations: Invitations;
 let access: InvitationAccess;
+let sharing: ArtifactSharing;
 /** Run once in step 2: before it, once it has read its index row, and after the share is written. */
 let before: () => Promise<void> = async () => {};
 let found: () => Promise<void> = async () => {};
@@ -189,6 +191,10 @@ beforeAll(async () => {
     },
   };
   invitations = new Invitations(db, kinds);
+  const pool: Pick<TenantPool, "use"> = {
+    use: async (tenant, fn) =>
+      fn({ tenant, owner: t.user, store: t.store, anchor: t.anchor } as OpenTenant),
+  };
   access = new InvitationAccess({
     db,
     connect: async () =>
@@ -196,13 +202,11 @@ beforeAll(async () => {
         ? secondConnection(dir)
         : { write: (fn) => db.write(fn), close: async () => {} },
     control: { tenant: (id) => cp.tenant(id) },
-    pool: {
-      use: async (tenant, fn) =>
-        fn({ tenant, owner: t.user, store: t.store, anchor: t.anchor } as OpenTenant),
-    },
+    pool,
     kinds,
     invitations,
   });
+  sharing = new ArtifactSharing({ db, pool, invitations, access, role: DEFAULT_APP_ROLE });
 }, T);
 afterAll(async () => {
   await db?.close();
@@ -475,6 +479,172 @@ describe("an Artifact shared by an invitation", () => {
     },
     T,
   );
+
+  describe("as its owner does it", () => {
+    const list = () => sharing.list(t.tenant, artifact);
+    const change = (from: string, to: string) =>
+      app((a) =>
+        a.query(
+          `UPDATE ${S}.artifact_revisions SET spec = replace(spec, $2, $3) WHERE artifact_id = $1`,
+          [artifact, from, to],
+        ),
+      );
+    const NOBODY = `ar_${"0".repeat(16)}`;
+
+    it(
+      "invited, accepted, confirmed, withdrawn: what the list gives at each step",
+      async () => {
+        const { invitation, token } = await sharing.invite(t.tenant, t.user, artifact);
+        expect(invitation).toEqual({
+          id: expect.stringMatching(/^in_/),
+          artifact,
+          status: "waiting",
+          created_at: expect.any(String),
+          expires_at: expect.any(String),
+        });
+        await invitations.accept(token, ANN, "A name");
+        const [i] = (await list()).invitations;
+        expect(i).toMatchObject({
+          status: "accepted",
+          account: "A name",
+          code: expect.stringMatching(/^[0-9A-Z]{6}$/),
+        });
+        const share = await sharing.confirm(
+          t.tenant,
+          artifact,
+          { invitation: invitation.id },
+          i?.acceptance ?? "",
+        );
+        expect(share).toEqual({
+          share: expect.stringMatching(/^sh_/),
+          state: "active",
+          account: "A name",
+          confirmed_at: expect.any(String),
+        });
+        expect(await list()).toEqual({ invitations: [], shares: [share] });
+        expect(await seenBy(ANN)).toEqual([["lunch"]]);
+
+        await sharing.unshare(t.tenant, artifact, { share: share.share });
+        expect(await seenBy(ANN)).toBe("not_found");
+        expect(await index()).toEqual([]);
+        expect(await list()).toEqual({ invitations: [], shares: [] });
+        // Again: the same.
+        await sharing.unshare(t.tenant, artifact, { share: share.share });
+      },
+      T,
+    );
+
+    it(
+      "the Artifact in the path decides: another's share or invitation is not there, and stays",
+      async () => {
+        const id = await accepted();
+        const other = await create();
+        const { acceptance = "" } = (await list()).invitations[0] ?? {};
+        const at = (of: Parameters<typeof sharing.unshare>[2]) =>
+          refusal(sharing.unshare(t.tenant, other, of));
+        expect(await at({ invitation: id })).toBe("invitation");
+        expect(
+          await refusal(sharing.confirm(t.tenant, other, { invitation: id }, acceptance)),
+        ).toBe("invitation");
+        const { share } = await sharing.confirm(t.tenant, artifact, { invitation: id }, acceptance);
+        expect(await at({ share })).toBe("share");
+        expect(await refusal(sharing.confirm(t.tenant, other, { share }, ""))).toBe("share");
+        expect((await sharing.list(t.tenant, other)).shares).toEqual([]);
+        expect(await seenBy(ANN)).toEqual([["lunch"]]);
+        // Its row gone too, only the tenant can tell.
+        await sql("DELETE FROM artifact_share_index");
+        expect(await at({ share })).toBe("share");
+        expect((await shares())[0]?.ended).toBe(false);
+        expect(await refusal(sharing.list(t.tenant, NOBODY))).toBe("artifact");
+        expect(await refusal(sharing.invite(t.tenant, t.user, NOBODY))).toBe("artifact");
+      },
+      T,
+    );
+
+    it(
+      "paused by a change, and resumed with what the list gave; an older one is refused",
+      async () => {
+        const { resultId: share } = await confirm(await accepted());
+        await change("SELECT item, amount", "SELECT item, amount, 1 AS one");
+        const [paused] = (await list()).shares;
+        expect(paused).toMatchObject({
+          share,
+          state: "paused",
+          account: "A name",
+          changes: { queries: [{ name: "rows" }] },
+        });
+        expect(await seenBy(ANN)).toBe("paused");
+        const old = paused?.acceptance ?? "";
+        await change("1 AS one", "2 AS one");
+        expect(await refusal(sharing.confirm(t.tenant, artifact, { share }, old))).toBe("changed");
+        const again = (await list()).shares[0]?.acceptance ?? "";
+        expect(await sharing.confirm(t.tenant, artifact, { share }, again)).toMatchObject({
+          share,
+          state: "active",
+        });
+        expect(await seenBy(ANN)).toEqual([["lunch"]]);
+      },
+      T,
+    );
+
+    it(
+      "without its index row nobody is named and nothing resumed; void by a restore, both can be taken off",
+      async () => {
+        const lost = (await confirm(await accepted())).resultId;
+        await sql("DELETE FROM artifact_share_index");
+        const old = (await confirm(await accepted(BEN))).resultId;
+        await app((a) =>
+          a.query(`UPDATE ${S}.artifact_shares SET restore_count = -1 WHERE id = $1`, [old]),
+        );
+        await sql("UPDATE artifact_share_index SET restore_count = -1");
+        expect((await list()).shares).toEqual([
+          { share: old, state: "restored", account: "A name" },
+          { share: lost, state: "account_unknown", confirmed_at: expect.any(String) },
+        ]);
+        expect(await refusal(sharing.confirm(t.tenant, artifact, { share: lost }, ""))).toBe(
+          "share",
+        );
+        for (const share of [old, lost]) await sharing.unshare(t.tenant, artifact, { share });
+        expect((await list()).shares).toEqual([]);
+        expect((await shares()).every((x) => x.ended)).toBe(true);
+      },
+      T,
+    );
+
+    it(
+      "withdrawn by the share's ID while its confirmation is under way: no access is left",
+      async () => {
+        const id = await accepted();
+        before = async () => {
+          const share = (await index())[0]?.share as string;
+          await sharing.unshare(t.tenant, artifact, { share });
+        };
+        expect(await refusal(confirm(id))).not.toBe("done");
+        expect(await seenBy(ANN)).toBe("not_found");
+        expect(await index()).toEqual([]);
+        expect((await shares()).every((x) => x.ended)).toBe(true);
+      },
+      T,
+    );
+
+    it(
+      "an invitation withdrawn: again the same; used, refused",
+      async () => {
+        const id = await accepted();
+        const off = () => sharing.unshare(t.tenant, artifact, { invitation: id });
+        await off();
+        await off();
+        expect((await list()).invitations).toEqual([]);
+        const used = await accepted();
+        await confirm(used);
+        expect(await refusal(sharing.unshare(t.tenant, artifact, { invitation: used }))).toBe(
+          "invitation_used",
+        );
+        expect(await seenBy(ANN)).toEqual([["lunch"]]);
+      },
+      T,
+    );
+  });
 
   describe("the index rows against the shares", () => {
     const deps = () => ({ db, role: DEFAULT_APP_ROLE });
