@@ -366,7 +366,9 @@ export async function planRebuildRow(
       // An empty cell (nothing gives it a value) the switch leaves as it is (below).
       if (c.src === null && !c.no_value) continue;
       const whole = cellSet(c.valid_from, c.valid_to);
-      const left = minus(whole, recorded(c.field));
+      // A constant gives the entity a value (09 §5.5), so it closes a revoke's cell too, which is on no
+      // field: in a replay without a write already cleared, the revoke can still stand at the switch.
+      const left = minus(whole, c.field === "existence" ? filled : recorded(c.field));
       // An empty converted cell (no source, not `no_value`) is reopened as empty remainders, which
       // have no source either: they are its own.
       const empty = c.src === null && !c.no_value;
