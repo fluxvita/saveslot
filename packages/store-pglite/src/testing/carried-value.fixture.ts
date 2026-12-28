@@ -190,6 +190,21 @@ export const BACK = {
   },
 };
 
+/** An item left open on the row with its field away and back: what is in effect stays so. */
+export const OPEN = {
+  "a conflict": async (r: Row) => {
+    const seen = r.ver();
+    await BACK.undo(r);
+    await r.set(`stale${n}x`, { ver: seen, acknowledge: [] });
+  },
+  "an undo awaiting": async (r: Row) => {
+    const x = await r.set(`other${n}x`);
+    const back = await r.step({ revert: { undo: x.seq } });
+    await r.step({ revert: { undo: back.seq } }, r.agent);
+  },
+};
+
+/** The blocks of the log holding `text`. */
 export const holding = (text: string) =>
   rows(
     `SELECT e.type || ' ' || c.path AS at FROM log_content c JOIN log_events e ON e.seq = c.seq
@@ -212,13 +227,18 @@ export async function readsGiving(on: Any, text: string): Promise<string[]> {
   await ask("sources", sources(s.store, ctx(), { mode: "search", q: text }));
   return out;
 }
-export const remove = async (said: number): Promise<string> => {
-  const [x] = await rows(
-    `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
-     WHERE c.path = 'text' AND c.body LIKE $1`,
-    [`%said ${said}.%`],
-  );
-  const { binding } = await previewDeletion(s.store, { sources: [x.id] } as never);
+/** Confirms the deletion of the sources of the requests `said`; its ID. */
+export const remove = async (...said: number[]): Promise<string> => {
+  const found: string[] = [];
+  for (const i of said) {
+    const [x] = await rows(
+      `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%said ${i}.%`],
+    );
+    found.push(x.id);
+  }
+  const { binding } = await previewDeletion(s.store, { sources: found } as never);
   const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
     binding,
     handle: `dc_${++second}`,

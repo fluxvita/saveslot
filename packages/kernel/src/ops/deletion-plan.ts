@@ -101,6 +101,7 @@ import {
   decodeDeletionRecords,
   type RowContext,
   refIn,
+  restatementBlocks,
   type StoredEvent,
 } from "../write/record.ts";
 import { crossingsOf } from "../write/switched.ts";
@@ -826,6 +827,100 @@ async function endsResting(
 }
 
 /**
+ * What the operations of earlier deletions and cancellations on the row gave (`given`: their events'
+ * seqs) that rests on what this deletion takes away by an item carried: the values in their results
+ * (`results/<i>/fields/<f>/<j>`), the items they restate (`restated/<j>`) and the entries of the items
+ * they refresh. Such a block names the item giving the value, not always where that item had it from
+ * then: a write-back takes the value of another write once a deletion takes away what it had
+ * carried. This deletion alone, apart from that one, need not touch the write-back, so its
+ * restatements do not name it either. The source is followed on the replay right after the event
+ * (`stateAfter`), from item to item carried (09 §3.5 rule 1). On a state table an item's `deps` name
+ * its sources in full, so there only what a block carries is followed: a dep may give an end alone.
+ */
+async function givenResting(
+  tx: ReadTx,
+  given: readonly Seq[],
+  rowSeqs: ReadonlySet<number>,
+  isState: boolean,
+  deleted: ReadonlySet<string>,
+  restatedAlone: readonly Restatement[],
+  stateAfter: (seq: Seq) => Promise<RowState>,
+): Promise<BlockAddress[]> {
+  if (given.length === 0) return [];
+  const r = await tx.query<{
+    op: unknown;
+    seq: unknown;
+    path: string;
+    dep_event: unknown;
+    dep_field: string;
+    dep_k: unknown;
+  }>(
+    `SELECT e.op, d.seq, d.path, d.dep_event, d.dep_field, d.dep_k
+     FROM log_events e JOIN block_deps d ON d.seq = e.seq
+       JOIN log_content c ON c.seq = d.seq AND c.path = d.path
+     WHERE e.op = ANY($1) AND d.dep_event = ANY($2) AND c.body IS NOT NULL
+       AND (d.dep_kind = 'carried' OR NOT $3::boolean)
+     ORDER BY d.seq, d.path COLLATE "C"`,
+    [[...given] as never, [...rowSeqs] as never, isState],
+  );
+  const restated = new Set(restatedAlone.map((x) => itemRef(x.item)));
+  const away = (g: ItemRef) =>
+    deleted.has(contributionKey(g.event, g.target)) || restated.has(itemRef(g));
+  const blocks = new Map<string, { op: Seq; at: BlockAddress; names: ItemRef[] }>();
+  for (const x of r.rows) {
+    const at = { seq: Number(x.seq) as Seq, path: x.path };
+    const b = blocks.get(`${at.seq} ${at.path}`) ?? { op: Number(x.op) as Seq, at, names: [] };
+    b.names.push({
+      event: Number(x.dep_event) as Seq,
+      target: x.dep_field as ItemRef["target"],
+      k: Number(x.dep_k),
+    });
+    blocks.set(`${at.seq} ${at.path}`, b);
+  }
+  const out: BlockAddress[] = [];
+  for (const { op, at, names } of blocks.values()) {
+    const state = await stateAfter(op);
+    const seen = new Set<string>();
+    for (let next = names; next.length > 0; ) {
+      if (next.some(away)) {
+        out.push(at);
+        break;
+      }
+      for (const g of next) seen.add(itemRef(g));
+      next = next
+        .flatMap((g) => state.items.find((x) => itemRef(x) === itemRef(g))?.carried ?? [])
+        .filter((g) => !seen.has(itemRef(g)));
+    }
+  }
+  return out;
+}
+
+const itemRef = (x: ItemRef): string => `${x.event}/${x.target}/${x.k}`;
+
+/**
+ * The items whose block last given is a restatement among `listed`: this deletion clears it, and
+ * gives the item again (09 §5.9 rule 2). A cancelled deletion's blocks do not count (§5.7).
+ */
+function lastGivenIn(
+  ctx: RowContext,
+  prior: PriorLog,
+  listed: readonly BlockAddress[],
+): ReadonlySet<string> {
+  const at = new Set(listed.map((b) => `${b.seq} ${b.path}`));
+  const cancelled = new Set(
+    prior.deletions.filter((d) => d.state === "cancelled").map((d) => d.seq as number),
+  );
+  const last = new Map<string, string>();
+  for (const e of prior.events) {
+    if (cancelled.has(e.header.seq)) continue;
+    if (e.header.type !== "deletion.confirmed" && e.header.type !== "deletion.cancelled") continue;
+    for (const { k, restatement } of restatementBlocks(ctx, e.blocks))
+      last.set(itemRef(restatement.item), `${e.header.seq} restated/${k}`);
+  }
+  return new Set([...last].filter(([, b]) => at.has(b)).map(([item]) => item));
+}
+
+/**
  * Compatibility with logs written before 0.6.1 (#1171, #1628): a revert's write-back
  * (`span/<target>/<k>` of an undo, a merge-base revert or a confirmation of an undo) did not name
  * all it rests on: before 0.5.1, the write-backs of the reverts that bound what a covering write
@@ -1013,6 +1108,7 @@ export async function planDeletionOf(
       );
     }
     const records = inputs.records;
+    const rowSeqs = new Set(events.map((e) => e.header.seq as number));
     const replayOthers: ReplayOthers = everOthers
       ? await othersOf(tx, records, events, id)
       : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
@@ -1047,8 +1143,44 @@ export async function planDeletionOf(
       prior.events,
       ctx.crossings,
     );
+    // The row as the replay had it right after a deletion or a cancellation on it: one replay for
+    // each, not one for each block it gave.
+    const states = new Map<Seq, Promise<RowState>>();
+    const replayedAt = async (seq: Seq): Promise<RowState> => {
+      // Without the item events of the deletions after it.
+      const until = events.filter((e) => (e.header.op ?? e.header.seq) <= seq);
+      const then = rowInputs(ctx, until, await priorAt(seq));
+      if ("kind" in then) {
+        throw new WriteError("internal", "a deletion on the row that its log does not read", {
+          reason: "inconsistent",
+          row: id,
+        });
+      }
+      return (
+        await takingTurns(
+          replaySteps(
+            shape,
+            records,
+            then.pendingBefore,
+            [],
+            then.latest,
+            new Set(),
+            then.keptEffective,
+            undefined,
+            replayOthers,
+          ),
+        )
+      ).state;
+    };
+    const stateAfter = (seq: Seq) => {
+      const known = states.get(seq) ?? replayedAt(seq);
+      states.set(seq, known);
+      return known;
+    };
     let result: DeletionResult;
     let restatedAlone: readonly Restatement[];
+    // The blocks earlier deletions and cancellations gave that rest on what this one takes away.
+    let given: readonly BlockAddress[] = [];
     try {
       const withOthers = inputs.pendingBefore.size > 0 || inputs.touchedBy.length > 0;
       // The list of positions is this deletion's alone, apart from the other pending ones
@@ -1106,6 +1238,17 @@ export async function planDeletionOf(
         `${d.event}/${d.target}/${d.k}`;
       const takenHere = (d: { event: number; target: string }) =>
         deleted.has(`${d.event}/${d.target}`);
+      if (alone !== undefined)
+        given = await givenResting(
+          tx,
+          inputs.touchedBy,
+          rowSeqs,
+          isState,
+          deleted,
+          alone,
+          stateAfter,
+        );
+      const again = lastGivenIn(ctx, prior, given);
       result = await takingTurns(
         deletionSteps(
           shape,
@@ -1120,6 +1263,7 @@ export async function planDeletionOf(
             ? {
                 dep: (d) => takenHere(d) || byRef.has(ref(d)),
                 carried: (d) => takenHere(d) || byRef.has(ref(d)),
+                own: (d) => again.has(ref(d)),
               }
             : undefined,
           replayOthers,
@@ -1194,7 +1338,6 @@ export async function planDeletionOf(
     }
     // Every restatement any deletion or cancellation gave the row's items, cancelled ones' too: an
     // entry an older version wrote rests on what its item was given then (`itemsResting`).
-    const rowSeqs = new Set(events.map((e) => e.header.seq as number));
     const everGiven = decodeDeletionRecords(ctx, prior.events).flatMap((r) =>
       "restated" in r ? r.restated.filter((x) => rowSeqs.has(x.item.event)) : [],
     );
@@ -1202,40 +1345,6 @@ export async function planDeletionOf(
       resting.add(x);
     // An end followed through a write-back an earlier version wrote needs what that one left out.
     const completed = withWriteBackSources(shape, records);
-    // The row as the replay had it right after a deletion or a cancellation on it: one replay for
-    // each, not one for each block it gave.
-    const states = new Map<Seq, Promise<RowState>>();
-    const replayedAt = async (seq: Seq): Promise<RowState> => {
-      // Without the item events of the deletions after it.
-      const until = events.filter((e) => (e.header.op ?? e.header.seq) <= seq);
-      const then = rowInputs(ctx, until, await priorAt(seq));
-      if ("kind" in then) {
-        throw new WriteError("internal", "a deletion on the row that its log does not read", {
-          reason: "inconsistent",
-          row: id,
-        });
-      }
-      return (
-        await takingTurns(
-          replaySteps(
-            shape,
-            records,
-            then.pendingBefore,
-            [],
-            then.latest,
-            new Set(),
-            then.keptEffective,
-            undefined,
-            replayOthers,
-          ),
-        )
-      ).state;
-    };
-    const stateAfter = (seq: Seq) => {
-      const known = states.get(seq) ?? replayedAt(seq);
-      states.set(seq, known);
-      return known;
-    };
     removalEnds.push(
       ...(await removalEntriesResting(
         tx,
@@ -1258,6 +1367,7 @@ export async function planDeletionOf(
         restatedAlone,
         stateAfter,
       )),
+      ...given,
     );
     rows.push({
       table,

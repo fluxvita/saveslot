@@ -220,8 +220,14 @@ export function restatements(
    * other pending deletions lists its positions by its replay alone, 03-deletion «多项删除各自列全
    * 位置»): by a dep, and by a carried item, of the last block. Rule 2 restates an item still a
    * contribution whose last block is cleared so (09 §5.9 rule 2: the blocks this deletion clears).
+   * `own`: the item's last block is listed itself, by what the item it names had carried when an
+   * earlier deletion gave the block.
    */
-  cleared?: { readonly dep: (d: ItemRef) => boolean; readonly carried: (d: ItemRef) => boolean },
+  cleared?: {
+    readonly dep: (d: ItemRef) => boolean;
+    readonly carried: (d: ItemRef) => boolean;
+    readonly own?: (d: ItemRef) => boolean;
+  },
 ): Restatement[] {
   const now = new Map<string, { event: number; item: RecordedItem }>();
   for (const r of replayed) {
@@ -311,6 +317,7 @@ export function restatements(
         (cleared !== undefined &&
           (given?.deps.some(cleared.dep) ||
             given?.carried?.some(cleared.carried) ||
+            cleared.own?.({ event, target: x.target, k: x.k }) === true ||
             (given?.restatement === true && cleared.dep({ event, target: x.target, k: x.k }))))
       ) {
         restate(ref, event, x);
