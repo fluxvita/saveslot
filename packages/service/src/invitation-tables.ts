@@ -12,14 +12,16 @@ export const TENANT_NAME_COLUMN = "name text";
  * empty, which `invitations_given` holds to. A kind added later adds its columns here, and its own
  * step swaps the two named constraints (`invitations_kind`, `invitations_given`) for wider ones.
  */
-const GIVEN = {
+export const GIVEN_COLUMNS = {
   member: ["member_label", "member_scopes", "member_slots"],
   artifact: ["artifact"],
 } as const;
 
-const givenByKind = Object.keys(GIVEN)
+export type InvitationKind = keyof typeof GIVEN_COLUMNS;
+
+const givenByKind = Object.keys(GIVEN_COLUMNS)
   .map((kind) => {
-    const columns = Object.entries(GIVEN).flatMap(([k, cs]) =>
+    const columns = Object.entries(GIVEN_COLUMNS).flatMap(([k, cs]) =>
       cs.map((c) => `${c} IS ${k === kind ? "NOT NULL" : "NULL"}`),
     );
     return `(kind = '${kind}' AND ${columns.join(" AND ")})`;
@@ -47,7 +49,7 @@ CREATE TABLE invitations (
   result_id text,
   written_at text,
   end_result boolean NOT NULL DEFAULT false,
-  ${Object.values(GIVEN)
+  ${Object.values(GIVEN_COLUMNS)
     .flat()
     .map((c) => `${c} text`)
     .join(",\n  ")},
