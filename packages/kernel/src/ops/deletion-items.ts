@@ -607,7 +607,7 @@ export function itemEventsOf(input: {
           cause: "entries_deleted",
           ...(dropped.length > 0 ? { dropped_candidates: dropped } : {}),
         },
-        ...contentsOf({ ...t, refs }),
+        ...contentsOf({ ...t, refs, dropped: new Set([...x.dropped, ...dropped]) }),
         ...regiven,
       } as never,
     });

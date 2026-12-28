@@ -119,6 +119,20 @@ describe("an item a cancellation puts back while a later deletion is pending", (
   });
 });
 
+// The refresh of a deletion that takes a candidate away works the contents out without it: what
+// returning to the previous value would withdraw (`reverted_write`) is said of those left.
+it("a candidate's words deleted: the item shows what it showed before that candidate joined it", async () => {
+  await h.reset();
+  await h.history(false);
+  const before = plain(await h.contents());
+  expect(JSON.stringify(before)).toContain("reverted_write");
+  await h.reset();
+  await h.history(true);
+  await h.deleteSaid("nine narrow", "D1");
+  expect(plain(await h.contents())).toEqual(before);
+  expect(await h.replaysTheSame()).toEqual([]);
+});
+
 const sample = fc
   .record({
     two: fc.constantFrom(true, true, false),
