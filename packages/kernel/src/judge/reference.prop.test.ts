@@ -23,7 +23,7 @@ import {
 } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { isNothing, meet } from "../time/index.ts";
+import { canonical, isNothing, meet, minus } from "../time/index.ts";
 import { judgeOp, stateFromRecord, view } from "./judge.ts";
 import { type Decision, type Judged, judged, scenario } from "./scenarios.fixture.ts";
 import { EVERYTHING, type RowState, refKey } from "./state.ts";
@@ -132,22 +132,21 @@ const takesEffect = (schema: TableSchema, before: readonly Op[], o: Op) =>
   );
 
 /**
- * A required field the write does not take into effect: not given, or given and judged no item in
- * effect or awaiting (a candidate): the check of a stretch with no value counts only the part about
- * to take effect (05-time «Intervals without a value»).
+ * A required field the write does not take into effect on some day it fills, one the entity had no
+ * value on: not given there, or given and judged no item in effect or awaiting (a candidate). The
+ * check of a stretch with no value counts only the part about to take effect, day by day (05-time
+ * «Intervals without a value»): the field given on other days only is lacking.
  */
 const lacksRequired = (schema: TableSchema, before: readonly Op[], o: Op) => {
   if (o.kind !== "write") return false;
-  const items = evaluateLog(schema, [...before, o]).final.items;
+  const gaps = evaluateLog(schema, before).final.gaps;
+  const mine = evaluateLog(schema, [...before, o]).final.items.filter(
+    (x) => x.event === o.event && (x.status === "applied" || x.status === "awaiting"),
+  );
+  const filled = canonical(mine.flatMap((x) => meet(x.valid, gaps)));
   return schema.required.some(
     (f) =>
-      o.fields[f] === undefined ||
-      !items.some(
-        (x) =>
-          x.event === o.event &&
-          x.target === f &&
-          (x.status === "applied" || x.status === "awaiting"),
-      ),
+      !isNothing(minus(filled, canonical(mine.flatMap((x) => (x.target === f ? x.valid : []))))),
   );
 };
 
@@ -195,6 +194,76 @@ const samplesOf = (schema: TableSchema, isState: boolean) =>
             return { ...o, fields: { ...filled, ...o.fields } };
           }),
         }));
+
+/**
+ * A write giving both required fields to their next change where the entity has no value: f2 for two
+ * days, f3 with no end. After the two days f3 would stand without f2, and the write is refused.
+ */
+const REQUIRED_ON_OTHER_DAYS: { decisions: readonly Decision[]; ops: Op[] } = {
+  decisions: [{ after: 249412124, pick: 0, kind: "previous", flag: 0, focus: false }],
+  ops: [
+    {
+      kind: "write",
+      op: 10,
+      event: 11,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "9", sources: ["S4"] }, f3: { value: "a", sources: ["S4"] } },
+    },
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 0,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+      fields: { f3: { value: "1", sources: ["S2"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 30,
+      event: 31,
+      valid: {
+        from: { mode: "given", value: "2026-11-01" },
+        to: { mode: "given", value: "2026-11-03" },
+      },
+      fields: { f2: { value: "9", sources: ["S5"], explicit: true } },
+    },
+    {
+      kind: "write",
+      op: 40,
+      event: 41,
+      seen: 30,
+      valid: {
+        from: { mode: "given", value: "2026-11-01" },
+        to: { mode: "given", value: "2026-11-03" },
+      },
+      fields: { f2: { value: "1", sources: ["S4"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 50,
+      event: 51,
+      seen: 40,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "next_change" } },
+      fields: {
+        f2: { value: "a", sources: ["S1"] },
+        f3: { value: "1", sources: ["S1"], explicit: false },
+      },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 60,
+      event: 61,
+      seen: 50,
+      valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S6"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+  ],
+};
 
 /** The two fields of the generator judged together (01-objects «Conflict unit»). */
 const GROUPS = [["f2", "f3"]] as const;
@@ -507,6 +576,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
     };
     fc.assert(fc.property(samplesOf(schema, isState), hits.track(sample)), {
       numRuns: RUNS,
+      ...(isState && schema.required.length === 2 ? { examples: [[REQUIRED_ON_OTHER_DAYS]] } : {}),
       ...(SEED !== undefined ? { seed: SEED } : {}),
       ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
     });
