@@ -26,13 +26,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import {
-  createSlotEvents,
-  MARK_CAP,
-  recordMarks,
-  SLOT,
-  settleLifted,
-} from "@fluxvita/saveslot-kernel/testing";
+import { createSlotEvents, MARK_CAP, recordMarks, SLOT } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -703,6 +697,8 @@ describe("possibly_affected marks and a privacy deletion", () => {
       )
     ).rows.map((x) => ({ lifted_by: x.lifted_by, since: Number(x.since_op) }));
   const shown = async (row: string) => reasonOn(await reading({ table: "runs" }, B), row);
+  /** The marks one write stored (B's reads in between get marks of the writes after them). */
+  const storedBy = async (seq: number) => (await stored()).filter((x) => x.since === seq);
 
   /** B read 5; A corrected it to 6, saying so: B's mark. */
   const readThenCorrected = async () => {
@@ -738,20 +734,137 @@ describe("possibly_affected marks and a privacy deletion", () => {
   );
 
   it(
-    "set aside, and the value read still holding when the deletion ends: gone",
+    "set aside, then another write in the grace period makes it 7: in effect; carried out, it stays",
     async () => {
-      // The comparison a cancellation makes when another write in the grace period brought the
-      // value read back (a cancellation over a row written after the deletion is refused in this
-      // version, so the comparison is made here on the state the confirmation left, where 5 holds).
-      const { row } = await readThenCorrected();
+      const { row, w2 } = await readThenCorrected();
       const id = await deleteSaid("no, it was 6 km");
-      expect(await stored()).toHaveLength(1);
-      await s.store.write(async (tx) => {
-        const at = await tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events");
-        await settleLifted(tx, Number(at.rows[0]?.op) as never, id);
-      });
-      expect(await stored()).toEqual([]);
-      expect(await shown(row)).toBeUndefined();
+      expect(await storedBy(w2.seq)).toEqual([{ lifted_by: id, since: w2.seq }]);
+      // Every change that reaches the target compares its marks, those set aside included.
+      const ver = (await reading({ table: "runs" }, A)).rows.find((r) => r.row === row)?.ver;
+      await writing([{ intent: "correct", table: "runs", row, ver, set: { km: 7 } }]);
+      expect(await storedBy(w2.seq)).toEqual([{ lifted_by: null, since: w2.seq }]);
+      expect(await shown(row)).toBe("correct");
+      // The execution compares nothing: the mark in effect stays.
+      await execute(id);
+      expect(await storedBy(w2.seq)).toEqual([{ lifted_by: null, since: w2.seq }]);
+      expect(await shown(row)).toBe("correct");
+    },
+    T,
+  );
+
+  it(
+    "set aside by a later deletion, then an earlier one cancelled: compared, in effect again",
+    async () => {
+      // B read 5; W2 makes it 6, W3 7, each saying so. B reads nothing more until the end.
+      const a = await run("2026-11-03", 5);
+      await reading({ table: "runs" }, B);
+      const w2 = await writing(
+        [{ intent: "correct", table: "runs", row: a.target.row, ver: a.ver, set: { km: 6 } }],
+        A,
+        said("no, it was 6 km"),
+      );
+      await writing(
+        [
+          {
+            intent: "correct",
+            table: "runs",
+            row: a.target.row,
+            ver: w2.ops[0]?.ver,
+            set: { km: 7 },
+          },
+        ],
+        A,
+        said("seven km in the end"),
+      );
+      expect(await stored()).toEqual([{ lifted_by: null, since: w2.seq }]);
+      // D1 deletes W2's source: still 7, the mark stays. D2 deletes W3's: 5 again, set aside.
+      const d1 = await deleteSaid("no, it was 6 km");
+      expect(await stored()).toEqual([{ lifted_by: null, since: w2.seq }]);
+      const d2 = await deleteSaid("seven km in the end");
+      expect(await stored()).toEqual([{ lifted_by: d2, since: w2.seq }]);
+      // D1, not the deletion in lifted_by, cancelled: 6, not 5.
+      await cancel(d1);
+      expect(await stored()).toEqual([{ lifted_by: null, since: w2.seq }]);
+      expect(await shown(a.target.row)).toBe("correct");
+    },
+    T,
+  );
+
+  it(
+    "on a state table a deletion that restores part of a stretch: split, that part set aside; cancelled, in effect again",
+    async () => {
+      const e = await writing([
+        {
+          intent: "update",
+          table: "budgets",
+          entity_key: { category: "food" },
+          set: { amount: 3000 },
+          valid_from: "2026-10-01",
+        },
+      ]);
+      const entity = e.ops[0]?.target.entity as string;
+      await reading({ table: "budgets", valid_during: ["2026-10-01", "2026-11-01"] }, B);
+      // W2 makes it 5000 from 10-10, W3 7000 from 10-20: B's marks from both.
+      const w2 = await writing(
+        [
+          {
+            intent: "update",
+            table: "budgets",
+            entity,
+            ver: e.ops[0]?.ver,
+            set: { amount: 5000 },
+            valid_from: "2026-10-10",
+          },
+        ],
+        A,
+        said("five thousand from the tenth"),
+      );
+      const w3 = await writing([
+        {
+          intent: "update",
+          table: "budgets",
+          entity,
+          ver: w2.ops[0]?.ver,
+          set: { amount: 7000 },
+          valid_from: "2026-10-20",
+        },
+      ]);
+      const spans = async () =>
+        (
+          await s.store.read((tx) =>
+            tx.query<{
+              since_op: unknown;
+              valid_from: string;
+              valid_to: string | null;
+              lifted_by: string | null;
+            }>(
+              "SELECT since_op, valid_from, valid_to, lifted_by FROM affected_marks ORDER BY since_op, valid_from",
+            ),
+          )
+        ).rows.map((x) => ({
+          since: Number(x.since_op),
+          from: x.valid_from,
+          to: x.valid_to,
+          lifted_by: x.lifted_by,
+        }));
+      expect(await spans()).toEqual([
+        { since: w2.seq, from: "2026-10-10", to: "2026-11-01", lifted_by: null },
+        { since: w3.seq, from: "2026-10-20", to: "2026-11-01", lifted_by: null },
+      ]);
+      // W2's source deleted: 3000 again from 10-10 to 10-20, still 7000 after.
+      const id = await deleteSaid("five thousand from the tenth");
+      expect(await spans()).toEqual([
+        { since: w2.seq, from: "2026-10-10", to: "2026-10-20", lifted_by: id },
+        { since: w2.seq, from: "2026-10-20", to: "2026-11-01", lifted_by: null },
+        { since: w3.seq, from: "2026-10-20", to: "2026-11-01", lifted_by: null },
+      ]);
+      // Cancelled: 5000 again where it was set aside, so in effect there as before.
+      await cancel(id);
+      expect(await spans()).toEqual([
+        { since: w2.seq, from: "2026-10-10", to: "2026-10-20", lifted_by: null },
+        { since: w2.seq, from: "2026-10-20", to: "2026-11-01", lifted_by: null },
+        { since: w3.seq, from: "2026-10-20", to: "2026-11-01", lifted_by: null },
+      ]);
     },
     T,
   );

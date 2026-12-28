@@ -33,12 +33,14 @@
 // row. Past `MARK_CAP` marks in one write, they become one table-level mark per (connection
 // instance, table), kept until the latest read it stands for ages out.
 //
-// A mark goes when the value it says changed holds again (`restoreMarks`, by target and by
-// stretch: a stretch restored in part is cut to what still differs), and with its read record (a
-// whole slot's deletion, ../apply/apply.ts `purgeReads`). A privacy deletion's confirmation that
-// restores the value sets the mark aside instead (`lifted_by`); when that deletion ends, cancelled
-// or carried out, the mark is compared again (`settleLifted`). Carrying a deletion out drops the
-// stretches of the marks left on what it touched, and the marks of a target it removed whole
+// Every change that reaches a target compares its marks, those set aside included (`compareMarks`:
+// a write, a deletion's confirmation or cancellation). Where the value read does not hold the mark
+// is in effect; where it holds again the mark goes, or, while a deletion awaiting execution touches
+// the target, is set aside for it (`lifted_by`); by target, and on a state table by stretch (a
+// stretch that holds in part is split). A mark also goes with its read record (a whole slot's
+// deletion, ../apply/apply.ts `purgeReads`). Carrying a deletion out compares nothing: what it set
+// aside goes, or waits for another deletion on the target (`releaseMarks`); the marks left on what
+// it touched lose their stretches, and those of a target it removed whole go
 // (../apply/deletion.ts `planDeletionExecuted`, `marks_unspan`).
 
 import type { CompiledBaseTable, OpNumber, TableId } from "@fluxvita/saveslot-contract-core";
@@ -539,7 +541,7 @@ interface MarkOnTarget {
   readonly ver: string | null;
 }
 
-const MARKS_ON_TARGETS = `SELECT m.id, m.table_id, m.target, m.valid_from, m.valid_to, l.pos, l.valid,
+const MARKS_ON_TARGETS = `SELECT m.id, m.table_id, m.target, m.valid_from, m.valid_to, m.lifted_by, l.pos, l.valid,
     (SELECT row(x.ver_op, x.ver_restore_count)::text FROM read_log_rows x
      WHERE x.read_id = m.read_id AND x.table_id = m.table_id AND x.target = m.target
      ORDER BY x.k DESC LIMIT 1) AS ver
@@ -623,107 +625,155 @@ function minus(
 }
 
 /**
- * Takes off the marks whose value holds again after operation `op`, on the targets it wrote
- * (02-integrity «Querying the reads a correction affects»: by target, on a state table by
- * stretch, a stretch restored in part cut to what still differs). A table-level mark is not taken
- * off here, nor one set aside, nor one whose read saw a position that no longer compares. Called
- * after every write, deletion confirmation and cancellation; one statement when no target has a
- * mark. A deletion's confirmation (`liftedBy`, its ID) sets aside what it would take off.
+ * The deletions awaiting execution, latest confirmed first, and the rows and entities each touches
+ * (`<table>/<row>`); read once, and only when asked.
  */
-export async function restoreMarks(
+function pendingDeletions(tx: ReadTx, except?: string) {
+  let out: Promise<{ id: string; on: Set<string> }[]> | undefined;
+  return () => {
+    out ??= (async () => {
+      const r = await tx.query<{ id: string; confirmed_seq: unknown }>(
+        `SELECT id, confirmed_seq FROM deletions
+         WHERE state = 'pending' AND kind <> 'slot' AND ($1::text IS NULL OR id <> $1)
+         ORDER BY confirmed_seq DESC`,
+        [except ?? null],
+      );
+      const xs: { id: string; on: Set<string> }[] = [];
+      for (const d of r.rows) {
+        const { rows } = await touchedByDeletion(tx, Number(d.confirmed_seq) as never);
+        xs.push({ id: d.id, on: new Set(rows.map((x) => `${x.table}/${x.row}`)) });
+      }
+      return xs;
+    })();
+    return out;
+  };
+}
+
+/**
+ * The deletion a mark set aside waits for: the one it names while that one still awaits execution
+ * and touches the target, else the latest confirmed of those that do; none, and the mark goes.
+ */
+function waitingOn(
+  pending: readonly { id: string; on: Set<string> }[],
+  key: string,
+  was: string | null,
+): string | undefined {
+  const touching = pending.filter((d) => d.on.has(key));
+  return touching.find((d) => d.id === was)?.id ?? touching[0]?.id;
+}
+
+/**
+ * Compares the marks on the targets operation `op` reached, those set aside included
+ * (02-integrity «Querying the reads a correction affects»: every change that reaches a target
+ * compares its marks — a write, and the confirmation or cancellation of any deletion). Where the
+ * value the read saw does not hold, the mark is in effect; where it holds, the mark is set aside
+ * (`lifted_by`) while a deletion awaiting execution touches the target, and goes otherwise; on a
+ * state table a stretch that holds in part is split, the part that holds treated so and the rest in
+ * effect. A table-level mark is not compared here, nor one whose read saw a position that no longer
+ * compares (it stays as it is: in effect). One statement when no target has a mark.
+ */
+export async function compareMarks(
   tx: Tx,
   op: OpNumber,
   targets: readonly { readonly table: CompiledBaseTable; readonly id: string }[],
-  opts: { readonly liftedBy?: string } = {},
 ): Promise<void> {
   if (targets.length === 0) return;
   const byKey = new Map(targets.map((t) => [`${t.table.id}/${t.id}`, t.table]));
-  const r = await tx.query<Record<string, unknown>>(
-    `${MARKS_ON_TARGETS} WHERE m.target = ANY($1) AND m.lifted_by IS NULL`,
+  const r = await tx.query<Record<string, unknown> & { lifted_by: string | null }>(
+    `${MARKS_ON_TARGETS} WHERE m.target = ANY($1)`,
     [[...new Set(targets.map((t) => t.id))]] as never,
   );
   if (r.rows.length === 0) return;
   const verdictOf = judge(tx, op);
-  const held: number[] = [];
+  const pending = pendingDeletions(tx);
+  const back: number[] = [];
+  const gone: number[] = [];
+  const aside = new Map<string, number[]>();
   for (const x of r.rows) {
     const m = markOf(x);
-    const t = byKey.get(`${m.table}/${m.target}`);
+    const key = `${m.table}/${m.target}`;
+    const t = byKey.get(key);
     if (t === undefined) continue;
+    const was = x.lifted_by ?? null;
     const v = await verdictOf(t, m);
-    if (v.kind === "held") held.push(m.id);
-    else if (v.kind === "left") {
-      // What still differs stays in effect; the part restored goes, or is set aside.
-      const kept = v.left.map((x) => ({ ...x, liftedBy: null }));
-      const lifted =
-        opts.liftedBy === undefined
-          ? []
-          : minus(m.from as string, m.to, v.left).map((x) => ({
-              ...x,
-              liftedBy: opts.liftedBy as string,
-            }));
-      await cutMark(tx, m.id, [...kept, ...lifted]);
+    if (v.kind === "differs") {
+      if (was !== null) back.push(m.id);
+      continue;
     }
+    const by = waitingOn(await pending(), key, was);
+    if (v.kind === "held") {
+      if (by === undefined) gone.push(m.id);
+      else if (by !== was) aside.set(by, [...(aside.get(by) ?? []), m.id]);
+      continue;
+    }
+    // What still differs is in effect; the part that holds is set aside, or goes.
+    await cutMark(tx, m.id, [
+      ...v.left.map((s) => ({ ...s, liftedBy: null })),
+      ...(by === undefined
+        ? []
+        : minus(m.from as string, m.to, v.left).map((s) => ({ ...s, liftedBy: by }))),
+    ]);
   }
-  if (opts.liftedBy !== undefined) await liftMarks(tx, held, opts.liftedBy);
-  else await deleteMarks(tx, held);
+  await liftMarks(tx, back, null);
+  for (const [by, ids] of aside) await liftMarks(tx, ids, by);
+  await deleteMarks(tx, gone);
 }
 
 /**
- * Compares again the marks deletion `id` set aside, the deletion ending (cancelled or carried out)
- * at operation `op` (02-integrity «Querying the reads a correction affects»): where the value the
- * read saw no longer holds (only on a cancellation), the mark is back in effect; where it still
- * holds and another deletion awaiting execution touches the target, the mark is set aside for the
- * latest confirmed of them; otherwise it goes. A carried-out deletion calls it before its
- * tombstone is applied, the versions the reads saw being comparable still. One statement when the
- * deletion set nothing aside.
+ * The marks deletion `id` set aside, the deletion carried out (02-integrity «Querying the reads a
+ * correction affects»): it changes no value a reader sees, so nothing is compared. A mark set aside
+ * waits for another deletion awaiting execution that touches its target, the latest confirmed of
+ * them, and goes when there is none. Called before the tombstone is applied, which then drops the
+ * stretches of the marks left on what it touched. One statement when the deletion set nothing aside.
  */
-export async function settleLifted(tx: Tx, op: OpNumber, id: string): Promise<void> {
-  const r = await tx.query<Record<string, unknown>>(`${MARKS_ON_TARGETS} WHERE m.lifted_by = $1`, [
-    id,
-  ]);
-  if (r.rows.length === 0) return;
-  const tables = new Map<string, CompiledBaseTable>();
-  for (const s of await readSlots(tx))
-    for (const t of s.compiled.tables)
-      if (t.kind === "base") tables.set(t.id, t as unknown as CompiledBaseTable);
-  // The other deletions awaiting execution, latest confirmed first, and what each touches.
-  const others = await tx.query<{ id: string; confirmed_seq: unknown }>(
-    `SELECT id, confirmed_seq FROM deletions
-     WHERE state = 'pending' AND kind <> 'slot' AND id <> $1 ORDER BY confirmed_seq DESC`,
+export async function releaseMarks(tx: Tx, id: string): Promise<void> {
+  const r = await tx.query<{ id: unknown; table_id: string; target: string }>(
+    "SELECT id, table_id, target FROM affected_marks WHERE lifted_by = $1",
     [id],
   );
-  const touches: { id: string; on: Set<string> }[] = [];
-  for (const d of others.rows) {
-    const { rows } = await touchedByDeletion(tx, Number(d.confirmed_seq) as never);
-    touches.push({ id: d.id, on: new Set(rows.map((x) => `${x.table}/${x.row}`)) });
-  }
-  const verdictOf = judge(tx, op);
-  const back: number[] = [];
+  if (r.rows.length === 0) return;
+  const pending = await pendingDeletions(tx, id)();
   const gone: number[] = [];
   const moved = new Map<string, number[]>();
   for (const x of r.rows) {
-    const m = markOf(x);
-    const t = tables.get(m.table);
-    // A table the slot no longer has: nothing to compare, as with a position that does not.
-    const v: Verdict = t === undefined ? { kind: "differs" } : await verdictOf(t, m);
-    const next = touches.find((d) => d.on.has(`${m.table}/${m.target}`))?.id;
-    if (v.kind === "differs") back.push(m.id);
-    else if (v.kind === "left")
-      await cutMark(tx, m.id, [
-        ...v.left.map((s) => ({ ...s, liftedBy: null })),
-        ...(next === undefined
-          ? []
-          : minus(m.from as string, m.to, v.left).map((s) => ({ ...s, liftedBy: next }))),
-      ]);
-    else if (next === undefined) gone.push(m.id);
-    else moved.set(next, [...(moved.get(next) ?? []), m.id]);
+    const by = waitingOn(pending, `${x.table_id}/${x.target}`, null);
+    if (by === undefined) gone.push(Number(x.id));
+    else moved.set(by, [...(moved.get(by) ?? []), Number(x.id)]);
   }
-  await liftMarks(tx, back, null);
   for (const [by, ids] of moved) await liftMarks(tx, ids, by);
   await deleteMarks(tx, gone);
 }
 
-/** The base rows and entities of a schema a deletion's rows name, for `restoreMarks`. */
+/**
+ * The rows and entities whose marks deletion `id` set aside, with their tables: on a cancellation
+ * they are compared with the rows it touches. A table the slot no longer has: nothing to compare,
+ * the mark back in effect.
+ */
+export async function liftedTargets(
+  tx: Tx,
+  id: string,
+): Promise<{ table: CompiledBaseTable; id: string }[]> {
+  const r = await tx.query<{ id: unknown; table_id: string; target: string }>(
+    "SELECT id, table_id, target FROM affected_marks WHERE lifted_by = $1",
+    [id],
+  );
+  if (r.rows.length === 0) return [];
+  const tables = new Map<string, CompiledBaseTable>();
+  for (const s of await readSlots(tx))
+    for (const t of s.compiled.tables)
+      if (t.kind === "base") tables.set(t.id, t as unknown as CompiledBaseTable);
+  const out: { table: CompiledBaseTable; id: string }[] = [];
+  const orphans: number[] = [];
+  for (const x of r.rows) {
+    const t = tables.get(x.table_id);
+    if (t === undefined) orphans.push(Number(x.id));
+    else out.push({ table: t, id: x.target });
+  }
+  await liftMarks(tx, orphans, null);
+  return out;
+}
+
+/** The base rows and entities of a schema a deletion's rows name, for `compareMarks`. */
 export function baseTargetsOf(
   schema: { readonly tables: readonly { readonly id: string; readonly kind: string }[] },
   rows: readonly { readonly table: { readonly id: string }; readonly id: string }[],
