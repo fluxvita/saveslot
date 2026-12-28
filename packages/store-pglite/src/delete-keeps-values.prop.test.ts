@@ -285,7 +285,7 @@ const told = (v: Any): unknown =>
 type Ran = NonNullable<Awaited<ReturnType<typeof run>>>;
 
 /** The values of the kept writes that read nowhere, with no reason for it in the log. */
-async function lost({ after, wrote, deleted, dropped }: Ran): Promise<string[]> {
+async function lost({ before, after, wrote, deleted, dropped }: Ran): Promise<string[]> {
   const log = (
     await rows<{
       seq: unknown;
@@ -304,7 +304,13 @@ async function lost({ after, wrote, deleted, dropped }: Ran): Promise<string[]> 
   // Each item's contributions, and how it was closed, by the log.
   const items = new Map<
     string,
-    { of: Set<string>; decided?: true; switched?: true; overwrittenBy?: number }
+    {
+      of: Set<string>;
+      decided?: true;
+      switched?: true;
+      overwrittenBy?: number;
+      hadRead?: boolean;
+    }
   >();
   const itemAt = new Map<number, string>();
   for (const x of log.filter((x) => x.type.startsWith("item.") && x.path === "target")) {
@@ -315,7 +321,9 @@ async function lost({ after, wrote, deleted, dropped }: Ran): Promise<string[]> 
       ...i,
       ...(x.type === "item.resolved" ? { decided: true } : {}),
       ...(t.reason === "schema_switched" ? { switched: true } : {}),
-      ...(t.reason === "overwritten" ? { overwrittenBy: t.by_event } : {}),
+      ...(t.reason === "overwritten"
+        ? { overwrittenBy: t.by_event, hadRead: t.writer_had_read === true }
+        : {}),
     });
   }
   const names: Record<string, Field> = {};
@@ -346,19 +354,34 @@ async function lost({ after, wrote, deleted, dropped }: Ran): Promise<string[]> 
       if ([w, reads].some((x) => itemsOf(x).some(([, i]) => i.decided))) return false;
       // Its item is open, or a switch superseded it.
       if (itemsOf(w).some(([id, i]) => open.has(id) || i.switched)) return false;
-      // At odds with another kept write, and either its item was closed by a write now deleted that
-      // had read it (it is not opened again, 03-deletion «Cancelling a deletion and the grace
-      // period»), or it had none and a field of its unit was then removed (superseded at that
-      // switch, 03-deletion «Replay rules», "Across a schema switch").
+      // At odds with another kept write, and one of:
+      // - its item was closed by a write now deleted that had read it (it is not opened again,
+      //   03-deletion «Cancelling a deletion and the grace period»);
+      // - its item was closed by a kept write that had read it and gave another field of its unit,
+      //   and it did not read before the deletion either;
+      // - it had none and a field of its unit was then removed (superseded at that switch,
+      //   03-deletion «Replay rules», "Across a schema switch").
       const its = itemsOf(w);
       const closedByDeleted = its.some(([, i]) =>
         wrote.some((x) => deleted.has(x.n) && baseOf(x.seq) === i.overwrittenBy),
       );
+      const closedByKept =
+        before[w.field] !== w.value &&
+        its.some(
+          ([, i]) =>
+            i.hadRead === true &&
+            kept.some(
+              (x) =>
+                x.field !== w.field &&
+                unit(x.field) === unit(w.field) &&
+                baseOf(x.seq) === i.overwrittenBy,
+            ),
+        );
       const removed = its.length === 0 && unit(w.field) !== "load" && w.seq < (dropped ?? 0);
       const rival = kept.some(
         (x) => unit(x.field) === unit(w.field) && x.seq < w.seq && x.seq > (kept[0]?.seq ?? 0),
       );
-      return !(w.stale && rival && (closedByDeleted || removed));
+      return !(w.stale && rival && (closedByDeleted || closedByKept || removed));
     })
     .map((w) => `${w.field} ${w.value}, reads ${after[w.field]}`);
 }
@@ -390,3 +413,28 @@ it("a deletion loses no value it was not to delete, and the preview tells of eve
   );
   h.check();
 });
+
+// A field group is one conflict unit: a write of `note` that had read the item closes it with the
+// candidate `extra4` in it, which never read. Found with seed 1100082799 (#1852).
+it.each(["none", "event", "state"])(
+  "on a table of kind %s: a candidate whose item a kept write closed is not lost by a deletion",
+  async (kind) => {
+    const r = (await run({
+      kind,
+      steps: [
+        { do: "write", by: 0, field: "load", stale: false },
+        { do: "write", by: 0, field: "extra", stale: false },
+        { do: "write", by: 2, field: "extra", stale: true },
+        { do: "write", by: 2, field: "note", stale: false },
+      ],
+      gone: [true, false, false, false],
+    })) as Ran;
+    expect(r.before).toEqual({ load: 1020, note: "note5", extra: "extra3" });
+    expect(r.after).toEqual({ load: 1000, note: "note5", extra: "extra3" });
+    expect(await lost(r)).toEqual([]);
+    // Had it read before the deletion, it would be lost by it.
+    expect(await lost({ ...r, before: { ...r.before, extra: "extra4" } })).toEqual([
+      "extra extra4, reads extra3",
+    ]);
+  },
+);
