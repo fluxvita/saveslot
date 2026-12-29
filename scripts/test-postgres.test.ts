@@ -32,6 +32,15 @@ describe("the run on PostgreSQL", () => {
     }
   });
 
+  it("has a file for each of CI's shards in the second run too: Vitest refuses more shards than files", () => {
+    const ci = readFileSync(resolve(REPO, ".github/workflows/ci.yml"), "utf8");
+    const shards = Number(
+      /run: pnpm test:postgres --shard=\$\{\{ matrix\.shard \}\}\/(\d+)$/m.exec(ci)?.[1],
+    );
+    expect(shards).toBeGreaterThan(1);
+    expect(READS_OFF.length).toBeGreaterThanOrEqual(shards);
+  });
+
   it("leaves out files that exist, are tests of what it runs, and each for a reason", () => {
     expect(EXCLUDED.length).toBeGreaterThan(0);
     for (const x of EXCLUDED) {
