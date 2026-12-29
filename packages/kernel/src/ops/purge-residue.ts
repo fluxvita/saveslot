@@ -98,7 +98,9 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     read_log: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
     read_log_rows: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
     last_read: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
-    possibly_affected: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
+    // Business time points that may come from what a tombstone deletes (their stretches): every
+    // tombstone drops the stretches of the marks on what it touches.
+    affected_marks: "purge",
     field_name_usage: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
     task_cursors: { kept: "local; not written by a tombstone" },
     activity_last_seen: { kept: "local; principals and instants only, not written by a tombstone" },
@@ -120,6 +122,7 @@ export const RESIDUE_PURGED_KERNEL_TABLES: readonly string[] = Object.entries(RE
  * physical tables are not there to hand over.
  */
 export const SLOT_TOMBSTONE_RESIDUE_TABLES: readonly string[] = [
+  "affected_marks",
   "base_sources",
   "block_deps",
   "catalog",
@@ -139,7 +142,6 @@ export const SLOT_TOMBSTONE_RESIDUE_TABLES: readonly string[] = [
   "pending_blocks",
   "pending_entries",
   "pending_items",
-  "possibly_affected",
   "premise_decls",
   "premise_edges",
   "read_log",

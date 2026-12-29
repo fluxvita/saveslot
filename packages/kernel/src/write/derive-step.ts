@@ -37,6 +37,7 @@ import {
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import type { Tx } from "../store/ports.ts";
 import type { RestorePoint } from "../store/restore-point.ts";
+import { compareMarks, type Impact, impactOf, recordMarks } from "./affected-reads.ts";
 import { detectPremises } from "./detect-premises.ts";
 import { WriteError } from "./errors.ts";
 
@@ -94,6 +95,8 @@ export interface DeriveStepOutput {
    * transaction leaves it, so that its first receipt need not read it back.
    */
   readonly events: readonly PreparedEvent[];
+  /** The earlier reads the operation reached (./affected-reads.ts); none when it triggers no impact query. */
+  readonly impact?: Impact;
 }
 
 /**
@@ -121,6 +124,32 @@ async function asWriteError<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The targets a write's marks may hold again on: each its base events name, but a row an `insert`
+ * creates on an event or timeless table (no read has seen it).
+ */
+function markedTargets(
+  events: readonly NewEvent[],
+  baseOf: (id: TableId) => CompiledBaseTable | undefined,
+): { table: CompiledBaseTable; id: string }[] {
+  const out = new Map<string, { table: CompiledBaseTable; id: string }>();
+  for (const e of events) {
+    if (e.type !== "write.base") continue;
+    const t = e.blocks["target"] as {
+      table: TableId;
+      row?: string;
+      entity?: string;
+      intent: string;
+    };
+    const table = baseOf(t.table);
+    const id = t.row ?? t.entity;
+    if (table === undefined || id === undefined) continue;
+    if (t.intent === "insert" && table.time.type !== "state") continue;
+    out.set(id, { table, id });
+  }
+  return [...out.values()];
+}
+
 export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise<DeriveStepOutput> {
   const known = input.known;
   const prepared = await appendOperation(
@@ -143,15 +172,17 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
     input.fresh !== undefined ? { fresh: new FreshRows(input.fresh, known?.versions) } : {},
   );
   // After every base and item event, before the derived writes (09 §4.2): at most one.
-  const premises = await detectPremises(
-    tx,
-    prepared.op,
-    (id) =>
-      input.schema.tables.find((t) => t.id === id && t.kind === "base") as
-        | CompiledBaseTable
-        | undefined,
-    known?.restores,
-  );
+  const baseOf = (id: TableId) =>
+    input.schema.tables.find((t) => t.id === id && t.kind === "base") as
+      | CompiledBaseTable
+      | undefined;
+  const premises = await detectPremises(tx, prepared.op, baseOf, known?.restores);
+  // The reads it reached, on the base state it left (derived writes change no base table): the
+  // marks on its targets compared first, then its own stored.
+  const impact = await impactOf(tx, prepared.op, input.actor, input.events, baseOf);
+  await compareMarks(tx, prepared.op, markedTargets(input.events, baseOf));
+  if (impact !== undefined) await recordMarks(tx, prepared.op, impact);
+  const withImpact = impact !== undefined ? { impact } : {};
   let lastOf = prepared;
   const events: PreparedEvent[] = [...prepared.events];
   if (premises !== undefined) {
@@ -159,7 +190,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
     events.push(...lastOf.events);
     await applyEvents(tx, eventsOf(lastOf));
   }
-  if (changes.length === 0) return { prepared, derived: [], events };
+  if (changes.length === 0) return { prepared, derived: [], events, ...withImpact };
   const last = lastOf.events.at(-1)?.seq as Seq;
   const recomputed = new Map<PartitionId, RecomputedPartition>();
   const derived = await asWriteError(() =>
@@ -173,7 +204,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
       recomputed,
     }),
   );
-  if (derived.length === 0) return { prepared, derived, events };
+  if (derived.length === 0) return { prepared, derived, events, ...withImpact };
   const more = await continueOperation(
     tx,
     lastOf,
@@ -191,5 +222,5 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
   );
   events.push(...more.events);
   await applyEvents(tx, eventsOf(more), { recomputed });
-  return { prepared, derived, events };
+  return { prepared, derived, events, ...withImpact };
 }

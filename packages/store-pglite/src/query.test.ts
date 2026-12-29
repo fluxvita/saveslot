@@ -1090,16 +1090,22 @@ describe("order and pages", () => {
     await w1({ ops: [{ table: "spend", row: r4, revert: { undo: r4revoke } }] });
     const later = await q({ ...ordered, limit: 10, position: first.next_position });
     const by = new Map<string, unknown>(later.rows.map((x) => [x.row as string, x.marks]));
+    // The caller's marks are the ones it has now: none on r2 and r3, whose reads by this caller
+    // located them for its own revoke and correct (02-integrity «Querying the reads a correction
+    // affects»); one on r4, read revoked, whose undo takes the revoke's intent.
     expect(by.get(r2)).toBeUndefined();
     expect(by.get(r3)).toBeUndefined();
-    expect(by.get(r4)).toEqual({ revoked: { seq: r4revoke } });
+    expect(by.get(r4)).toEqual({
+      revoked: { seq: r4revoke },
+      possibly_affected: { reason: "revoke" },
+    });
     // A fresh read sees them.
     const now = new Map<string, unknown>(
       (await q({ ...ordered, limit: 10 })).rows.map((x) => [x.row as string, x.marks]),
     );
     expect(now.get(r2)).toMatchObject({ revoked: expect.any(Object) });
     expect(now.get(r3)).toEqual({ corrected: true });
-    expect(now.get(r4)).toBeUndefined();
+    expect(now.get(r4)).toEqual({ possibly_affected: { reason: "revoke" } });
   });
 
   it("makes a write without ver after a later page read an older row a candidate, not an overwrite", async () => {

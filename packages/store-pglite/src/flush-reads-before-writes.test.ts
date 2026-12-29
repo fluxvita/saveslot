@@ -262,8 +262,16 @@ describe("the reads not written: the operation is not carried out", () => {
   it(
     "the reads back in the buffer, nothing of the operation written, and written by the next write",
     async () => {
-      // `read_log` out of the way: writing the reads fails.
-      await s.store.write((tx) => tx.query("ALTER TABLE read_log RENAME TO read_log_away"));
+      // Writing the reads fails (no class 22/23: not a read the database refuses for itself). The
+      // table stays in place: a query reads it for the caller's marks (`possibly_affected`).
+      await s.store.write((tx) =>
+        tx.exec(`
+          CREATE FUNCTION fail_reads() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'not now'; END $$;
+          CREATE TRIGGER fail_reads BEFORE INSERT ON read_log
+            FOR EACH ROW EXECUTE FUNCTION fail_reads();
+        `),
+      );
       await query(s.store, ctx(), { table: "diary.notes" });
       expect(readBufferOf(s.store).size).toBe(1);
       const at = await tail();
@@ -276,10 +284,12 @@ describe("the reads not written: the operation is not carried out", () => {
       expect(out).toBe("refused");
       expect(await tail()).toBe(at);
       expect(readBufferOf(s.store).size).toBe(1);
-      // Back in place (the buffer held aside meanwhile, as the rename is a write too): the next
+      // Writable again (the buffer held aside meanwhile, as the drop is a write too): the next
       // write has the read written first, then itself.
       const held = readBufferOf(s.store).take();
-      await s.store.write((tx) => tx.query("ALTER TABLE read_log_away RENAME TO read_log"));
+      await s.store.write((tx) =>
+        tx.exec("DROP TRIGGER fail_reads ON read_log; DROP FUNCTION fail_reads();"),
+      );
       readBufferOf(s.store).restore(held as never);
       const before = await recorded();
       await schemaDraft(s.store, ctx(), {

@@ -2472,6 +2472,48 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         [c.slot, c.max_table, c.max_rule],
       );
       return;
+    case "marks_unspan":
+      for (const x of c.targets) {
+        const marked = await tx.query(
+          "SELECT 1 FROM affected_marks WHERE table_id = $1 AND target = $2 LIMIT 1",
+          [x.table, x.row],
+        );
+        if (marked.rows.length === 0) continue;
+        for (const v of x.versions) {
+          if (!/^t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}__ver$/.test(v))
+            throw new Error(`not a version table: ${JSON.stringify(v)}`);
+        }
+        const left =
+          x.versions.length === 0
+            ? []
+            : (
+                await tx.query(
+                  `${x.versions.map((v) => `SELECT 1 FROM "${v}" WHERE row_id = $1`).join(" UNION ALL ")} LIMIT 1`,
+                  [x.row],
+                )
+              ).rows;
+        if (left.length === 0) {
+          await tx.query("DELETE FROM affected_marks WHERE table_id = $1 AND target = $2", [
+            x.table,
+            x.row,
+          ]);
+          continue;
+        }
+        await tx.query(
+          `UPDATE affected_marks SET valid_from = NULL, valid_to = NULL
+           WHERE table_id = $1 AND target = $2 AND valid_from IS NOT NULL`,
+          [x.table, x.row],
+        );
+        // The same mark once: its stretches were what told them apart.
+        await tx.query(
+          `DELETE FROM affected_marks a USING affected_marks b
+           WHERE a.table_id = $1 AND a.target = $2 AND b.table_id = $1 AND b.target = $2
+             AND a.read_id = b.read_id AND a.reason = b.reason AND a.since_op = b.since_op
+             AND a.lifted_by IS NOT DISTINCT FROM b.lifted_by AND a.id > b.id`,
+          [x.table, x.row],
+        );
+      }
+      return;
     case "deletion_execute":
       await one(
         tx,
@@ -3077,8 +3119,8 @@ async function severalSlotShapes(
 /**
  * The read records of a wholly deleted slot (09 «Deleting a whole slot»; 03-data-model «Read record»,
  * "When a whole slot is deleted, only what belongs to it goes"): a read of this slot only goes
- * whole, with its rows and its possibly-affected mark; a read of other slots too keeps all but this
- * slot's rows. Last-read entries go by what they name, the slot (`sv`), its rows or entities, or its
+ * whole, with its rows and its impact query's marks; a read of other slots too keeps all but this
+ * slot's rows, and loses its marks on this slot's tables. Last-read entries go by what they name, the slot (`sv`), its rows or entities, or its
  * items, never by the read that gave them: the latest read of another slot's `sv` may be a read of
  * both. Run first: the slot's rows and items are known from the materialized state still.
  *
@@ -3101,10 +3143,7 @@ async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Prom
     await tx.query("UPDATE read_log SET shape = $2 WHERE read_id = $1", [x.read, x.shape]);
   const t = [...tables];
   const steps: readonly [string, readonly unknown[]][] = [
-    [
-      "DELETE FROM possibly_affected WHERE read_id IN (SELECT n FROM read_log WHERE read_id = ANY($1))",
-      [only],
-    ],
+    ["DELETE FROM affected_marks WHERE read_id = ANY($1) OR table_id = ANY($2)", [only, t]],
     [
       `DELETE FROM last_read WHERE (kind = 'sv' AND target = $1)
          OR (kind = 'ver' AND target IN (SELECT row_id FROM row_origins WHERE table_id = ANY($2)))

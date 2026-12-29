@@ -418,6 +418,20 @@ export type Change =
   | { readonly kind: "deletion_cancel"; readonly id: string }
   /** A deletion carried out (`deletions`): its tombstone applied. */
   | { readonly kind: "deletion_execute"; readonly id: string }
+  /**
+   * The impact query's marks on the rows and entities a tombstone touches (`affected_marks`;
+   * 02-integrity «Querying the reads a correction affects»): kept without their stretches, so that
+   * each stands for its whole target; gone where the target has no version left in its version
+   * tables (`versions`), removed whole.
+   */
+  | {
+      readonly kind: "marks_unspan";
+      readonly targets: readonly {
+        readonly table: string;
+        readonly row: string;
+        readonly versions: readonly string[];
+      }[];
+    }
   /** Content blocks cleared by a tombstone (log.ts `clearBlocks`; 09 §3.2): idempotent. */
   | {
       readonly kind: "blocks_clear";

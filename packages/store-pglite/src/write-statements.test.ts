@@ -76,13 +76,16 @@ const VISITS = {
  * lowered, so that a cut is recorded with the change that makes it.
  */
 // Format 8 adds one statement per table a write touches: its row of `table_activity`, written
-// once per table for the whole write (02-architecture §8; apply/table-activity.ts).
+// once per table for the whole write (02-architecture §8; apply/table-activity.ts). A write that
+// changes a value on a state table runs the impact query (04-contract `affected_reads`), six
+// statements more: its targets, their states just before and after it, the earlier reads of them,
+// and the marks on them (a value back as a read saw it takes the read's mark off, format 9).
 const RECORDED = {
   "insert one event row": 20,
-  "insert one state entity": 21,
+  "insert one state entity": 27,
   // One of them: the pending deletions, for the warning that one can no longer be cancelled. A write
   // that only creates rows, and names no row as a premise, does not ask.
-  "update one state entity": 46,
+  "update one state entity": 52,
   "insert one event row, with a derived table": 39,
   "insert one event row, with a premise": 33,
 };

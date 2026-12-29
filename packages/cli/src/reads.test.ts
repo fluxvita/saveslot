@@ -480,6 +480,26 @@ describe("sql (06 §4.7)", () => {
     expect(lines.at(-1)).toBe(`next page: the same command with --cursor ${cursor}`);
   });
 
+  it("the rows this connection read before that changed since: counted with the other marks", () => {
+    const lines = render(
+      sqlResult({
+        ...SQL,
+        marks_summary: {
+          disputed: 0,
+          awaiting: 0,
+          flagged: 0,
+          premise_changed: 0,
+          possibly_affected: 2,
+          items: [],
+        },
+      }),
+      terminal,
+    ).split("\n");
+    expect(lines[1]).toBe(
+      "! among the rows read: 2 possibly affected since this connection read them",
+    );
+  });
+
   it("a number column's cell that is no decimal text goes inside", () => {
     const one = { ...SQL, rows: [["x", "1e9", "3"]] };
     expect(render(sqlResult(one), terminal).split("\n")[2]).toBe("「x」 | 「1e9」 | 3");

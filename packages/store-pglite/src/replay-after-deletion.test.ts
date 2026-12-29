@@ -75,9 +75,11 @@ const base = async () => {
 /** The write's receipt; then sent again with the source said as `gone` pending, and carried out. */
 async function replays(again: () => Promise<Any>, gone: string) {
   const first = await again();
+  // A value changed on a state table triggered the impact query: a replay leaves it out.
+  const impact = first.affected_reads === undefined ? [] : ["affected_reads"];
   const whole = await again();
   expect(whole.replayed).toBe(true);
-  expect(whole.omitted).toBeUndefined();
+  expect(whole.omitted).toEqual(impact.length > 0 ? impact : undefined);
   expectSameOrLeftOut(first, whole);
   const { id, error } = await h.privacy(gone);
   expect(error).toBeUndefined();
@@ -87,7 +89,7 @@ async function replays(again: () => Promise<Any>, gone: string) {
   const back = await again();
   // An item the deletion superseded can stay so: its state is the one now (04-contract §14).
   expect(back.ops).toEqual(whole.ops);
-  expect(back.omitted).toBeUndefined();
+  expect(back.omitted).toEqual(impact.length > 0 ? impact : undefined);
   expect((await h.privacy(gone)).error).toBeUndefined();
   expect((await again()).ops).toEqual(pending.ops);
   await h.due(AFTER_DUE);
@@ -96,8 +98,11 @@ async function replays(again: () => Promise<Any>, gone: string) {
   for (const r of [pending, carried]) {
     expect(r.replayed).toBe(true);
     expect(r.original_deleted).toBeUndefined();
-    expect(r.omitted).toEqual(["deleted_content"]);
   }
+  expect(pending.omitted).toEqual([...impact, "deleted_content"]);
+  // Carried out, the stretch of the entity's history the write changed is erased: whether it
+  // changed a value can no longer be told, and `affected_reads` is not listed.
+  expect(carried.omitted).toEqual(["deleted_content"]);
   return { first, pending: pending.ops[0], carried: carried.ops[0] };
 }
 

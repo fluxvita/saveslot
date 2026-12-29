@@ -68,7 +68,7 @@
 | H4 | 时间片一致：`as_of: S` + `valid_at: T` = 把日志重放到操作号 S、再取 T；S 落在一次写入中间时等同于落在它的操作号（[测试矩阵](02-architecture.md#测试矩阵)「时间片一致」） | 固定用例：经 `history` 按每个操作号读一行，得到当时的值与版本；状态类实体按操作号读各段，再给一个业务时刻取其中一点。"S 落在一次写入中间"没有用例，也没有生成器 | `packages/store-pglite/src/history.test.ts` › `as_of` › `gives the row as of each operation, with its historical version`<br>`packages/store-pglite/src/history.test.ts` › `as_of` › `gives a state entity's segments then, at a point if asked` | 部分有测试 | `kernel/src/read` |
 | H5 | 读取记录记下所见状态的位置：`as_of` 的读取记在它的记录点，后续页记在首页的操作号，之后的写入不改变它（[读取记录](03-data-model/02-integrity-and-records.md#读取记录read_log)） | 固定用例：一次 `as_of` 读取之后再写，按这次读取还原得到的仍是它当时看到的状态；后续页在日志前进之后仍记在首页的操作号 | `packages/store-pglite/src/history.test.ts` › `an as_of read is recorded at its record point: {read} of it gives that state`<br>`packages/store-pglite/src/history.test.ts` › `a later query page is recorded at the first page's operation: {read} gives what it saw`<br>`packages/store-pglite/src/history.test.ts` › `later as_of pages keep the first page's record point, however the log moves` | 部分有测试 | `kernel/src/read`、`kernel/src/audit` |
 | H6 | 读取记录不进日志：记一次读取不追加事件、不改物化状态（[标识与对象](03-data-model/01-objects.md)「每个租户一条日志」） | 应当比：任意读取前后日志末端与对拍清单里的表不变 | — | 无测试 | `kernel/src/audit` |
-| H7 | 影响查询的结构性判据：读取被标 `possibly_affected` ⇔ 它问过的某个（字段，业务时刻）上，值在读取时的版本与现在之间不同（[测试矩阵](02-architecture.md#测试矩阵)「影响查询的结构性判据」） | 应当比：随机的读取与写入序列之后，逐次读取比"被标"与"值确实不同"是否一致，两个方向（多报、漏报）都查 | — | 无测试 | `kernel/src/read` |
+| H7 | 影响查询的结构性判据：读取被标 `possibly_affected` ⇔ 它问过的某个（字段，业务时刻）上，值在读取时的版本与现在之间不同，例外照测试矩阵那一行（schema 切换的补值、超出上限的表级标记、隐私删除）（[测试矩阵](02-architecture.md#测试矩阵)「影响查询的结构性判据」） | 应当比：随机的读取与写入序列之后，逐次读取比"被标"与"值确实不同"是否一致，两个方向（多报、漏报）都查 | — | 无测试 | `kernel/src/read` |
 
 ## 跨版本的数据兼容
 

@@ -622,6 +622,17 @@ export function planDeletionExecuted(seq: Seq, present: Obj, input: ExecutionInp
     ),
     { kind: "pending_release", deletion_seq: input.confirmed },
     { kind: "sources_state", seqs: [...input.sources], state: "removed" },
+    // The impact query's marks on what it touched, after the version tables: kept without their
+    // stretches (they came from the removed values and business time), those of a row or entity
+    // it removed whole gone.
+    {
+      kind: "marks_unspan",
+      targets: input.touched.map((x) => ({
+        table: x.table,
+        row: x.row,
+        versions: x.physical.map((p) => `${p.name}__ver`),
+      })),
+    },
     { kind: "deletion_execute", id: input.id },
   ];
 }
