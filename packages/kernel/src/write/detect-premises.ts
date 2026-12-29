@@ -29,6 +29,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import { stretchesOf } from "./erased-versions.ts";
 import { reasonOf } from "./premises.ts";
+import { seenThroughSwitches } from "./seen-state.ts";
 
 /** A declaration as `premise_decls` has it. */
 interface StoredDecl {
@@ -181,7 +182,11 @@ export async function detectPremises(
         // so a changed one is not taken back (the decision on the version table after erasure, §7,
         // fifth point), even where that value itself was not deleted.
         !inErasedStretch(stretches, seenAt(d)) &&
-        premiseDelta(await read(seenAt(d)), after, scope).length === 0
+        premiseDelta(
+          await read(await seenThroughSwitches(tx, t, id, seenAt(d), stretches)),
+          after,
+          scope,
+        ).length === 0
       ) {
         matched.push(ref);
       }
