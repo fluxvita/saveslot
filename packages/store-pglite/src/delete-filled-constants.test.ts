@@ -810,16 +810,22 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind) => {
   );
 });
 
-// A flag on an earlier read (02-integrity-and-records «Querying the reads a correction affects»)
-// keeps the stretch that changed: days as well, which may be in no table after the deletion.
+// A flag on an earlier read (02-integrity-and-records «Querying the reads a correction affects»):
+// the constant counts as seen, read before the switch or after it, and the flag is set aside where
+// a deletion gives it back. A flag keeps the stretch that changed: days as well, which may be in no
+// table after the deletion.
 describe.each(HOW)("a read of a constant, flagged since, the deletion %s", (how) => {
-  it.each([
-    { what: "what was written over it", words: ["laterword"] },
-    { what: "what stated its end", words: ["secretword"] },
-    { what: "both", words: ["laterword", "secretword"] },
-  ])(
-    "of $what",
-    async ({ words }) => {
+  it.each(
+    (["before", "after"] as const).flatMap((read) => [
+      { read, what: "what was written over it", words: ["laterword"], aside: true },
+      { read, what: "what stated its end", words: ["secretword"], aside: false },
+      { read, what: "both, no value left there", words: ["laterword", "secretword"], aside: false },
+    ]),
+  )(
+    "of $what; read $read the switch",
+    async ({ read, words, aside }) => {
+      const look = () =>
+        query(s.store, ctx(B), { table: "budget", valid_during: ["2026-01-01", null] } as never);
       await draft([budget([AMOUNT, text("owner")])]);
       await start("we said keepone", "2026-01-01", { amount: "1" });
       await say("we said secretword", {
@@ -827,22 +833,21 @@ describe.each(HOW)("a read of a constant, flagged since, the deletion %s", (how)
         valid_to: "2026-08-09",
         set: { owner: "ann" },
       });
+      if (read === "before") await look();
       await draft([budget([AMOUNT, FILLED])]);
       expect(await fills()).toHaveLength(2);
-      await query(s.store, ctx(B), {
-        table: "budget",
-        valid_during: ["2026-01-01", null],
-      } as never);
+      if (read === "after") await look();
       await say("we said laterword", {
         valid_from: "2026-09-10",
         valid_to: "2026-10-11",
         set: { owner: "otto" },
       });
-      const stretches = () => rows("SELECT valid_from, valid_to FROM affected_marks");
-      const flagged = [{ valid_from: "2026-09-10", valid_to: "2026-10-11" }];
-      expect(await stretches()).toEqual(flagged);
+      const flags = () => rows("SELECT valid_from, valid_to, lifted_by FROM affected_marks");
+      const flag = { valid_from: "2026-09-10", valid_to: "2026-10-11" };
+      expect(await flags()).toEqual([{ ...flag, lifted_by: null }]);
       const before = await shown();
       const d = await drop(...words);
+      expect(await flags()).toEqual([{ ...flag, lifted_by: aside ? d.id : null }]);
       // Words with a letter no hash has: the log is searched with its hashes in it.
       await finish(how, d.id, [
         ...words,
@@ -851,9 +856,11 @@ describe.each(HOW)("a read of a constant, flagged since, the deletion %s", (how)
       ]);
       if (how === "cancelled") {
         expect(await shown()).toEqual(before);
-        expect(await stretches()).toEqual(flagged);
+        expect(await flags()).toEqual([{ ...flag, lifted_by: null }]);
       } else
-        for (const x of await stretches()) expect(x).toEqual({ valid_from: null, valid_to: null });
+        expect(await flags()).toEqual(
+          aside ? [] : [{ valid_from: null, valid_to: null, lifted_by: null }],
+        );
     },
     T,
   );
