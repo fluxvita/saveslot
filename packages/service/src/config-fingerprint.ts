@@ -14,6 +14,7 @@ import type { ReadTx } from "@fluxvita/saveslot-kernel";
 import { DEFAULT_APP_ROLE } from "./app-storage.ts";
 import { RECENT_LOGIN_SECONDS } from "./recent-login.ts";
 import type { ControlDb } from "./server-control-plane.ts";
+import { DEFAULT_SQL_ROLE } from "./sql-role.ts";
 
 /** The settings, in the order a refusal names them. */
 export const FINGERPRINT_ITEMS = [
@@ -25,6 +26,7 @@ export const FINGERPRINT_ITEMS = [
   "deletion_grace",
   "cell",
   "app_role",
+  "sql_role",
   "web",
   "api_aliases",
   "artifact_url",
@@ -60,6 +62,8 @@ export interface FingerprintInput {
   readonly cell: CellIdentity;
   /** `SAVESLOT_APP_ROLE` (02-architecture §8 «Application-layer storage»). */
   readonly appRole: string;
+  /** `SAVESLOT_SQL_ROLE` (02-architecture §7 «Restricted SQL on PostgreSQL»). */
+  readonly sqlRole: string;
   /** `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN`: the viewer origin when it is on; absent: off. */
   readonly webOrigin?: string;
   /** `SAVESLOT_API_ALIASES`, the hosts that serve only the token API; absent: none. */
@@ -104,6 +108,7 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
       deletion_grace: sha256(c.deletionGraceS),
       cell: cellItem(c.cell),
       app_role: sha256(c.appRole),
+      sql_role: sha256(c.sqlRole),
       web: sha256(c.webOrigin === undefined ? "off" : ["on", c.webOrigin]),
       api_aliases: sha256(set(c.apiAliases ?? [])),
       artifact_url: sha256(c.artifactUrl ?? null),
@@ -152,6 +157,8 @@ export function parseFingerprint(text: string): ConfigFingerprint | undefined {
   // A record made before the application-layer role was a setting: that version's processes all
   // used no role, which is the default role's setting as far as sharing one goes.
   if (!("app_role" in it)) it = { ...it, app_role: sha256(DEFAULT_APP_ROLE) };
+  // A record made before restricted SQL had a role: that version used none, and the default stands.
+  if (!("sql_role" in it)) it = { ...it, sql_role: sha256(DEFAULT_SQL_ROLE) };
   // A record made before the web viewer's settings: that version's processes all had the viewer
   // off, and neither address set.
   if (!("web" in it)) it = { ...it, web: sha256("off") };

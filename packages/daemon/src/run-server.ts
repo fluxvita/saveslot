@@ -99,6 +99,7 @@ import {
   DCR_KEY_PURPOSE,
   DEFAULT_APP_ROLE,
   DEFAULT_DELETION_GRACE_S,
+  DEFAULT_SQL_ROLE,
   type DiscardDatabase,
   deletionDeferredLines,
   errorKind,
@@ -614,6 +615,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   // The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`), taken once: the pool, a
   // request's caller and the confirmation page's user caller are served its storage as one role.
   const appRole = config.appRole ?? DEFAULT_APP_ROLE;
+  const sqlRole = config.sqlRole ?? DEFAULT_SQL_ROLE;
   const now = o.now ?? (() => new Date().toISOString());
   const log = o.log ?? (() => {});
   /** A request line (02-architecture §9 «The service log»): its kind, version and time added. */
@@ -988,6 +990,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       deletionGraceS: config.deletionGraceSeconds ?? DEFAULT_DELETION_GRACE_S,
       cell,
       appRole,
+      sqlRole,
       ...(config.web !== undefined ? { webOrigin: config.web.origin } : {}),
       ...(config.apiAliases !== undefined ? { apiAliases: config.apiAliases } : {}),
       ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
@@ -1035,6 +1038,21 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       // first layer that could have two and was not moved, with why (02-architecture §8
       // «Application-layer storage», §9 `app_storage_layer`).
       appRole,
+      // The role restricted SQL runs as (02-architecture §7 «Restricted SQL on PostgreSQL», §9
+      // `restricted_sql_role`, `restricted_sql_role_missing`).
+      sqlRole,
+      onSqlRole: (tenant, x) =>
+        warn("restricted_sql_role", {
+          tenant,
+          enabled: x.enabled ? "1" : "0",
+          ...(x.enabled ? {} : { why: x.why }),
+          ...(!x.enabled && x.sqlState !== undefined ? { sqlstate: x.sqlState } : {}),
+        }),
+      onSqlRoleMissing: (tenant, tables) =>
+        warn("restricted_sql_role_missing", {
+          tenant,
+          ...(tables === undefined ? { why: "no_role" } : { tables: String(tables) }),
+        }),
       // Its application-layer storage could not be opened: the tenant serves the kernel; only the
       // operations that use the storage are refused (02-architecture §9 `app_storage_unavailable`).
       onAppStorageUnavailable: (tenant, why) =>

@@ -244,7 +244,12 @@ export type Change =
       readonly change: boolean;
     }
   /** Physical tables of a version, from its compiled definition. */
-  | { readonly kind: "ddl"; readonly sql: string }
+  | {
+      readonly kind: "ddl";
+      readonly sql: string;
+      /** The tables it makes that restricted SQL may name: not the version tables. */
+      readonly read: readonly string[];
+    }
   /**
    * Physical tables dropped, one statement each: with `ApplyOptions.dropWaitMs`, through the
    * store's `execBounded`, waiting at most that long in all for the reads using them (other

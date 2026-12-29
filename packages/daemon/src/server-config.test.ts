@@ -54,6 +54,7 @@ describe("the server mode's configuration", () => {
       tenants: { maxOpen: 50, idleSeconds: 300, readConnections: 10 },
       residueRewriteLimitMb: 64,
       appRole: "saveslot_app",
+      sqlRole: "saveslot_sql",
       tenantRequestsMax: 16,
       activityWaits: { perConnection: 2, perUser: 4, max: 8, recheckMs: 2_000 },
     });
@@ -454,6 +455,33 @@ describe("the server mode's configuration", () => {
       "saveslot_app_staging",
     );
     expect(readServerConfig(GOOD).appRole).toBe("saveslot_app");
+  });
+
+  it("the role restricted SQL runs as: SAVESLOT_SQL_ROLE, saveslot_sql by default, never the application layer's", () => {
+    expect(readServerConfig({ ...GOOD, SAVESLOT_SQL_ROLE: "saveslot_sql_staging" }).sqlRole).toBe(
+      "saveslot_sql_staging",
+    );
+    expect(readServerConfig(GOOD).sqlRole).toBe("saveslot_sql");
+    for (const same of [
+      { SAVESLOT_SQL_ROLE: "saveslot_app" },
+      { SAVESLOT_APP_ROLE: "saveslot_sql" },
+      { SAVESLOT_APP_ROLE: "one", SAVESLOT_SQL_ROLE: "one" },
+    ])
+      expect(problems({ ...GOOD, ...same })).toEqual([
+        {
+          kind: "malformed",
+          variable: "SAVESLOT_SQL_ROLE",
+          what: "another role than SAVESLOT_APP_ROLE",
+        },
+      ]);
+    // Nor one of PostgreSQL's own.
+    expect(problems({ ...GOOD, SAVESLOT_SQL_ROLE: "pg_read_all_data" })).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_SQL_ROLE",
+        what: "a role name not beginning with pg_",
+      },
+    ]);
   });
 
   it("a whole tenant's deletion waits SAVESLOT_TENANT_DELETION_GRACE seconds, 7 days unset", () => {

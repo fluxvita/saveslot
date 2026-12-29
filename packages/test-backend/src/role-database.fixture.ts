@@ -4,6 +4,8 @@
 // the server, not to a database: their names carry the run's prefix, and `drop` removes the
 // database and every role the test made.
 
+import type { TenantStore } from "../../kernel/src/index.ts";
+import { BUILTIN_LOCALE, PostgresBackend } from "../../store-postgres/src/backend.ts";
 import { Connection, type PostgresCell } from "../../store-postgres/src/connection.ts";
 import {
   cellFromEnv,
@@ -23,6 +25,8 @@ export interface RoleDatabase {
   /** The role's name, and the database's. */
   readonly role: string;
   readonly database: string;
+  /** The database opened as a tenant's store, as the role (made with `tenant`). */
+  openStore(): Promise<TenantStore>;
   /** Runs `fn` in one transaction as the role, committed when it returns. */
   asRole<T>(fn: (tx: RoleTx) => Promise<T>): Promise<T>;
   /** The same, on a second database the role owns (made at the first call): another tenant. */
@@ -45,6 +49,27 @@ function serverCell(): PostgresCell {
   return cell;
 }
 
+/**
+ * A backend whose one cell is the test server, connected to as `login`, and one statement on a
+ * database of it as the server's own user: for a pool of server tenants under a role of its own.
+ */
+export function serverAs(login: string): {
+  readonly backend: PostgresBackend;
+  readonly asServer: (
+    database: string,
+    text: string,
+  ) => Promise<{ readonly rows: Record<string, unknown>[] }>;
+} {
+  const server = serverCell();
+  return {
+    backend: new PostgresBackend({ cells: { c: { ...server, user: login } } }),
+    asServer: async (database, text) =>
+      (await sqlOn(server, database, text)) as { rows: Record<string, unknown>[] },
+  };
+}
+/** Where a role is made or dropped: the server's maintenance database. */
+export const maintenanceDatabase = (): string => serverCell().maintenanceDatabase ?? "postgres";
+
 /** A role name of this run: the run's prefix and `rest`. */
 export const roleName = (rest: string): string => testDatabase(rest);
 
@@ -55,6 +80,8 @@ export const roleName = (rest: string): string => testDatabase(rest);
 export async function roleDatabase(o: {
   readonly name: string;
   readonly createrole: boolean;
+  /** The database made as a tenant's is, for a storage backend to open it. */
+  readonly tenant?: boolean;
 }): Promise<RoleDatabase> {
   const server = serverCell();
   const maintenance = server.maintenanceDatabase ?? "postgres";
@@ -66,7 +93,10 @@ export async function roleDatabase(o: {
     maintenance,
     `CREATE ROLE ${q(role)} LOGIN CREATEDB${o.createrole ? " CREATEROLE" : ""}`,
   );
-  await sqlOn(server, maintenance, `CREATE DATABASE ${q(database)} OWNER ${q(role)}`);
+  const as = o.tenant
+    ? ` TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C'`
+    : "";
+  await sqlOn(server, maintenance, `CREATE DATABASE ${q(database)} OWNER ${q(role)}${as}`);
   const cell: PostgresCell = { ...server, user: role };
   const second = `${database}_b`;
   let secondMade = false;
@@ -95,6 +125,11 @@ export async function roleDatabase(o: {
   return {
     role,
     database,
+    openStore: () =>
+      new PostgresBackend({ cells: { c: cell } }).open(
+        { kind: "postgres", cell: "c", database },
+        { create: true },
+      ),
     asRole: (fn) => asRoleOn(database, fn),
     async asRoleOnSecond(fn) {
       if (!secondMade) {

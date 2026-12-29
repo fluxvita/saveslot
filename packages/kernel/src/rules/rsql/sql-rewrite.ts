@@ -136,6 +136,8 @@ export interface TableRead {
 export interface Rewritten {
   readonly main: Statement;
   readonly tables: readonly TableRead[];
+  /** The physical tables the statements name, as they were printed: what a role has to be let read. */
+  readonly physical: readonly string[];
   /** The time conditions of the state table references, in the order printed. */
   readonly times: readonly { readonly slot: SlotId; readonly read: TimeRead }[];
   /** One for each expression read as another form, in the order of the text. */
@@ -344,6 +346,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
         return { expr: cmp(">=", b0.day ? b0.lo : b0.at), read };
     }
   };
+  const physical = new Set<string>();
   const times = new Map<TableRef, { slot: SlotId; read: TimeRead }>();
   const tablesRead = new Map<string, { slot: SlotId; slotName: string; table: CompiledTable }>();
 
@@ -459,6 +462,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     const rows = e.rowsText((v, type) => book.add(v, type));
     for (const d of t.rule.depends_on) {
       const b = slot.tables.find((x) => x.id === d.table);
+      if (b?.kind === "base") physical.add(b.physical.table);
       if (b?.kind === "base" && b.time.type === "state") {
         times.set(f, {
           slot: slot.slot as SlotId,
@@ -491,6 +495,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
         throw new Error(`not a field ID: ${JSON.stringify(f.id)}`);
       return `"f_${f.id}" AS ${quoteIdent(f.name)}`;
     });
+    physical.add(name);
     if (withIdentity) cols.unshift(`"partition_id" AS ${quoteIdent(identityOf(t))}`);
     return `SELECT ${cols.join(", ")} FROM "public"."${name}"`;
   }
@@ -501,6 +506,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
       throw new Error(`not a physical table name: ${JSON.stringify(name)}`);
     const fields = t.fields.map((x) => `${column(x)} AS ${quoteIdent(x.name)}`);
     const business = `"public"."${name}"`;
+    physical.add(name);
     if (t.time.type !== "state") {
       if (f.time !== undefined)
         throw new Error("a time clause on a table that is not a state table");
@@ -777,6 +783,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
   return {
     main,
     tables: [...byTable.values()].map(({ head, refs }) => ({ ...head, refs })),
+    physical: [...physical],
     times: [...times.values()],
     warnings,
   };

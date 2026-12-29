@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { parentPort } from "node:worker_threads";
 import { type Extension, PGlite } from "@electric-sql/pglite";
 import {
+  goesBackToSavepoint,
   runUpgradeStep,
   UPGRADE_STEPS,
   type UpgradeMismatch,
@@ -306,12 +307,14 @@ async function begin(mode: "read" | "write", epoch: number): Promise<null> {
   return null;
 }
 
-async function inSession<T>(f: (pg: PGlite) => Promise<T>): Promise<T> {
+async function inSession<T>(sql: string, f: (pg: PGlite) => Promise<T>): Promise<T> {
   const pg = requireDb();
   const s = session;
   if (!s) throw new Error("no transaction is open");
   try {
-    return await f(pg);
+    const r = await f(pg);
+    if (goesBackToSavepoint(sql)) s.failed = false;
+    return r;
   } catch (e) {
     s.failed = true;
     throw e;
@@ -602,14 +605,14 @@ async function handle(req: Request): Promise<unknown> {
     case "begin":
       return begin(req.mode, req.epoch);
     case "query":
-      return inSession(async (pg): Promise<QueryReply> => {
+      return inSession(req.sql, async (pg): Promise<QueryReply> => {
         const r = await pg.query<Record<string, unknown>>(req.sql, [...req.params]);
         return r.affectedRows === undefined
           ? { rows: r.rows }
           : { rows: r.rows, affectedRows: r.affectedRows };
       });
     case "exec":
-      return inSession(async (pg) => {
+      return inSession(req.sql, async (pg) => {
         await pg.exec(req.sql);
         return null;
       });

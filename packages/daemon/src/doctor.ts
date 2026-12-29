@@ -635,6 +635,8 @@ export async function findings(
   // The application-layer storage's isolation (02-architecture §8 «Application-layer storage»):
   // local mode has the first layer only, restricted SQL resolving names through the kernel.
   add({ verdict: "pass", item: "application-layer storage", says: TEXTS.doctorAppLayersLocal });
+  // No role for restricted SQL in local mode (02-architecture §7 «Restricted SQL on PostgreSQL»).
+  add({ verdict: "pass", item: "restricted SQL", says: TEXTS.doctorSqlRoleLocal });
   // The Artifact deletion register (12-artifacts/04-lifecycle §2): a file that cannot be read stops
   // the tenant's opening; it is never rebuilt, as that would forget deletions.
   const register = artifactRegisterFile(join(home, "control"));

@@ -105,6 +105,7 @@ import {
   META_KEYS,
   nextRetryDelay,
   noteSessionRole,
+  noteSqlReader,
   type OpenTenantDecision,
   type OpenTenantStop,
   openTenant,
@@ -138,6 +139,7 @@ import {
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
 import type { ResidueRunner } from "./residue-runner.ts";
+import { DEFAULT_SQL_ROLE, MissingGrants, openSqlRole, type SqlRoleOpened } from "./sql-role.ts";
 
 /** Why an open tenant is closed and opened again for a use (02-architecture §7 «Connection»). */
 export type ReopenReason = "connection" | "database" | "sealed" | "withdrawn";
@@ -222,6 +224,18 @@ export interface TenantPoolOptions {
    * The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); `DEFAULT_APP_ROLE` when absent.
    */
   readonly appRole?: string;
+  /** The role restricted SQL runs as (06-cli §4.1 `SAVESLOT_SQL_ROLE`); absent: `DEFAULT_SQL_ROLE`. */
+  readonly sqlRole?: string;
+  /**
+   * Whether restricted SQL runs as that role, and when not, why: once a process for each of the two
+   * (02-architecture §9 `restricted_sql_role`).
+   */
+  readonly onSqlRole?: (tenant: TenantId, opened: SqlRoleOpened) => void;
+  /**
+   * A statement ran as the service's role, as the other may not read every table it names: how many,
+   * or undefined when that role is gone or no longer one the session may set; at most once a minute for each tenant (02-architecture §9 `restricted_sql_role_missing`).
+   */
+  readonly onSqlRoleMissing?: (tenant: TenantId, tables: number | undefined) => void;
   /**
    * A tenant's application-layer storage made, or moved to the role, at its opening, with its
    * layers; or, once a process, one of the first layer that could have two and was not moved
@@ -572,6 +586,11 @@ export class TenantPool {
   readonly #upgradeFailed = new Map<TenantId, UpgradeFailure>();
   /** The tenants of the first layer told, once a process, that they could have two. */
   readonly #appCouldTold = new Set<TenantId>();
+  /** Told so far that restricted SQL has its role, and that it has not: once each. */
+  readonly #sqlRoleTold = new Set<boolean>();
+  readonly #missingGrants = new MissingGrants((tenant, tables) =>
+    this.options.onSqlRoleMissing?.(tenant as TenantId, tables),
+  );
 
   constructor(o: TenantPoolOptions) {
     this.options = o;
@@ -1598,6 +1617,31 @@ export class TenantPool {
       // operations that use it are refused (`unavailable`). A transient failure is tried once more.
       // The role statements run as, read first: restricted SQL runs only as it (02-architecture §8).
       const role = await store.read((tx) => currentRole(tx));
+      // The role restricted SQL's statements run as, with what it may read (./sql-role.ts).
+      const sqlRole = this.options.sqlRole ?? DEFAULT_SQL_ROLE;
+      const reading = await openSqlRole(store, sqlRole);
+      try {
+        if (!this.#sqlRoleTold.has(reading.enabled)) {
+          this.#sqlRoleTold.add(reading.enabled);
+          this.options.onSqlRole?.(tenant, reading);
+        }
+      } catch {
+        // A report that fails is not the pool's failure.
+      }
+      const reader = reading.enabled
+        ? {
+            role: sqlRole,
+            onMissing: (tables: number | undefined) => {
+              try {
+                this.#missingGrants.tell(tenant, tables);
+              } catch {
+                // A report that fails is not the statement's failure.
+              }
+            },
+          }
+        : undefined;
+      // The storage itself grants by it, in the transactions making tables.
+      noteSqlReader(store, reader);
       const app = await openAppStorageOf(store, {
         mode: "server",
         role: this.options.appRole ?? DEFAULT_APP_ROLE,
@@ -1658,6 +1702,7 @@ export class TenantPool {
               if (slot.lent?.store === lent) slot.sealedSeen = true;
             });
       noteSessionRole(lent, role);
+      noteSqlReader(lent, reader);
       // The residue clean-up after the tombstones this opening put, or one not done before tried
       // again on opening (02-architecture §7 «Physical erasure on time»). Not waited for: its use of the
       // tenant waits for this opening to end.

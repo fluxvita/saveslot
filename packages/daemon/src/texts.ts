@@ -612,6 +612,8 @@ export const TEXTS = {
     "upgrade SaveSlot if a newer one wrote it; otherwise put back the control directory from the backup taken with the data. Do not delete the file: it remembers deleted Artifacts, and without it a restore would bring them back",
   doctorAppLayersLocal:
     "the first layer of isolation (local mode): restricted SQL reaches only the kernel's tables",
+  doctorSqlRoleLocal:
+    "kept to what it may read by its allowlist alone (local mode): a database role for it is the server mode's",
   doctorSlotNameLikeId: (name: string, id: string) =>
     `the slot ${name} (${id}) has a name of the shape of a slot ID: where a name or an ID is taken, that name is read as an ID`,
   doctorSlotNameLikeIdFix: "rename the slot: submit a schema draft with rename_to",

@@ -438,6 +438,7 @@ export function planSchema(
             ...tables.map(baseTableDdl),
             ...derived.map((x) => derivedTableDdl(x, (type) => COLUMN_TYPES[type])),
           ].join("\n"),
+          read: [...tables, ...derived].map((x) => x.physical.table),
         },
         ...derived.map(
           (x): Change => ({
@@ -679,6 +680,7 @@ function planSwitchFrom(
         ...aligned,
         ...derived.map((x) => derivedTableDdl(x, (type) => COLUMN_TYPES[type])),
       ].join("\n"),
+      read: [...built, ...derived].map((x) => x.physical.table),
     },
     ...c.tables.flatMap((x): Change[] => [
       { kind: "catalog_insert", table_id: x.id, sv: c.sv, slot: c.slot, structure: structureOf(x) },
