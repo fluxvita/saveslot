@@ -273,7 +273,8 @@ it(
     await page
       .locator(".wv-asked h3:focus", { hasText: s.asked.titleInvite(SPENDING.title) })
       .waitFor();
-    expect(sent.map((x) => x.body)).toEqual([{}, {}]);
+    // The service takes no body here: an empty object is one too.
+    expect(sent.map((x) => x.body)).toEqual([null, null]);
     await page.getByText(s.asked.doneInvite).waitFor({ timeout: 30_000 });
     await openDrawer(page);
     await entry(page, t.nobodyYet).waitFor();

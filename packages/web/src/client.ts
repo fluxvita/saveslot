@@ -542,9 +542,9 @@ export class WebClient {
     });
   }
 
-  /** `POST /web/artifacts/{id}/shares` (`artifact.share_invite`): only asked for here. */
+  /** `POST /web/artifacts/{id}/shares` (`artifact.share_invite`): only asked for here. It takes no body. */
   inviteToShare(artifact: string, key: string) {
-    return this.#call<unknown>("POST", sharesPath(artifact), { body: {}, ...withKey(key) });
+    return this.#call<unknown>("POST", sharesPath(artifact), withKey(key));
   }
 
   /** `POST …/shares/confirm` (`artifact.share_confirm`): only asked for here. */
