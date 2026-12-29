@@ -3470,6 +3470,7 @@ type SharedEvaluateResult =
 
 interface SharedEvaluation {
   share: ShareId;
+  from?: UntrustedText;                // 分享者给自己起的名字，没有核实过；没有起过就不给
   at: Instant;
   view: SharedView;
   params: Record<ParamName, ResolvedParam>;

@@ -3,13 +3,9 @@
 // the parameters chosen and a refresh; they evaluate nothing.
 
 import type { ParamDecl } from "@fluxvita/saveslot-artifact";
-import type {
-  ArtifactEvaluation,
-  DateRangePreset,
-  DateStr,
-  ParamValue,
-} from "@fluxvita/saveslot-contract";
+import type { DateRangePreset, DateStr, ParamValue } from "@fluxvita/saveslot-contract";
 import { useId, useMemo, useState } from "react";
+import type { ShownEvaluation } from "./blocks/outcome.ts";
 import { isDateRangePreset, isParamDecl, specTooNew } from "./blocks/spec-guards.ts";
 import {
   formatInstantFull,
@@ -78,7 +74,7 @@ function dayDiffInclusive(from: string, to: string): number {
 export function currentParams(
   shown: readonly (readonly [string, ParamDecl])[],
   chosen: Readonly<Record<string, ParamValue>> | undefined,
-  evaluation: ArtifactEvaluation | null,
+  evaluation: ShownEvaluation | null,
 ): Record<string, ParamValue> {
   const map: Record<string, ParamValue> = {};
   for (const [key, decl] of shown) {
@@ -117,7 +113,7 @@ export function ParamsBar({
   onChange,
 }: {
   readonly spec: Record<string, unknown>;
-  readonly evaluation: ArtifactEvaluation | null;
+  readonly evaluation: ShownEvaluation | null;
   /** The values chosen so far (absent: none, each shows the evaluation's or its default). */
   readonly chosen?: Readonly<Record<string, ParamValue>>;
   readonly locale: ViewerLocale;
@@ -343,9 +339,11 @@ function TablesChanged({
   evaluation,
   locale,
 }: {
-  readonly evaluation: ArtifactEvaluation;
+  readonly evaluation: ShownEvaluation;
   readonly locale: ViewerLocale;
 }) {
+  // Not given with a shared Artifact.
+  if (!("tables_changed_at" in evaluation)) return null;
   const at = evaluation.tables_changed_at;
   if (at === undefined) return null;
   const linked = Object.values(evaluation.queries).some(
@@ -370,7 +368,7 @@ export function Freshness({
   locale: given,
   onRefresh,
 }: {
-  readonly evaluation: ArtifactEvaluation | null;
+  readonly evaluation: ShownEvaluation | null;
   /** When a refresh last found the data unchanged; absent: show the evaluation's instant. */
   readonly unchangedAt?: Date;
   /** A refresh in progress: the button is disabled and spins. */

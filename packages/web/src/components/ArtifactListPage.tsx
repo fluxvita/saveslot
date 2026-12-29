@@ -35,11 +35,14 @@ export function ArtifactListPage({
   client,
   locale,
   onOpenArtifact,
+  onOpenShared,
   onUnauthorized,
 }: {
   readonly client: WebClient;
   readonly locale: ViewerLocale;
   readonly onOpenArtifact: (id: string) => void;
+  /** To what others share with this account; none in local mode, which has no sharing. */
+  readonly onOpenShared: (() => void) | undefined;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
@@ -121,15 +124,22 @@ export function ArtifactListPage({
           <h1>{s.listHeading}</h1>
           <p className="wv-list-sub">{s.listSubtitle}</p>
         </div>
-        <button
-          type="button"
-          className="wv-icon-btn"
-          aria-label={s.refreshNow}
-          title={s.refreshNow}
-          onClick={() => void loadList()}
-        >
-          <RefreshIcon className={loading ? "wv-spin" : undefined} />
-        </button>
+        <div className="wv-detail-actions">
+          {onOpenShared !== undefined && (
+            <button type="button" className="wv-btn wv-btn-sm" onClick={onOpenShared}>
+              {s.shared.heading}
+            </button>
+          )}
+          <button
+            type="button"
+            className="wv-icon-btn"
+            aria-label={s.refreshNow}
+            title={s.refreshNow}
+            onClick={() => void loadList()}
+          >
+            <RefreshIcon className={loading ? "wv-spin" : undefined} />
+          </button>
+        </div>
       </div>
 
       {error !== null && (

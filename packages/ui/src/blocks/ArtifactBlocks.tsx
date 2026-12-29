@@ -4,7 +4,6 @@
 // and chart-free Artifacts keep a small initial bundle.
 
 import type { Block as KnownBlock } from "@fluxvita/saveslot-artifact";
-import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
 import {
   Component,
   type CSSProperties,
@@ -42,6 +41,7 @@ import {
 } from "./DataBlocks.tsx";
 import { KpiValue } from "./KpiValue.tsx";
 import { FunnelBlockView, HbarBlockView } from "./NativeChartBlocks.tsx";
+import type { ShownEvaluation } from "./outcome.ts";
 import {
   extractReferencedQueries,
   hasResponseSizeTruncation,
@@ -100,7 +100,7 @@ function LinkedCoverage({
   locale,
 }: {
   readonly queries: readonly string[];
-  readonly evaluation: ArtifactEvaluation;
+  readonly evaluation: ShownEvaluation;
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
@@ -109,7 +109,7 @@ function LinkedCoverage({
   for (const name of queries) {
     const outcome = evaluation.queries[name];
     if (outcome?.status !== "ok") continue;
-    for (const read of outcome.linked ?? []) {
+    for (const read of "linked" in outcome ? (outcome.linked ?? []) : []) {
       const parts: string[] = [read.table];
       if (read.range) {
         const { from, to } = read.range;
@@ -189,7 +189,7 @@ function InsightBlockCard({
   readonly refQueries: readonly string[];
   readonly note: string | undefined;
   readonly widthCls: string;
-  readonly evaluation: ArtifactEvaluation;
+  readonly evaluation: ShownEvaluation;
   readonly locale: ViewerLocale;
   readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
 }) {
@@ -277,7 +277,7 @@ export function ArtifactBlocks({
   onOpenPendingItem,
 }: {
   readonly rawBlocks: readonly unknown[];
-  readonly evaluation: ArtifactEvaluation;
+  readonly evaluation: ShownEvaluation;
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
   /** The Spec's `spec_version`: newer than these components draw, and only "Update required" shows. */
@@ -452,7 +452,7 @@ export function ArtifactBlocks({
               body={interpolateText(b.body, evaluation, locale)}
               basedOn={b.based_on}
               writtenAt={meta?.written_at}
-              stale={meta?.stale === true}
+              stale={meta !== undefined && "stale" in meta && meta.stale === true}
               refQueries={refQueries}
               note={b.note}
               widthCls={wCls}

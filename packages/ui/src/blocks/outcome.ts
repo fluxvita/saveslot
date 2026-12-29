@@ -1,6 +1,12 @@
 // Pure query outcome normalization, marks aggregation, timeline sorting, and plain-text template interpolation (no JSX / DOM globals).
 
-import type { ArtifactColumn, ArtifactEvaluation, QueryOutcome } from "@fluxvita/saveslot-contract";
+import type {
+  ArtifactColumn,
+  ArtifactEvaluation,
+  QueryOutcome,
+  SharedEvaluation,
+  SharedOutcome,
+} from "@fluxvita/saveslot-contract";
 import {
   formatValue,
   getStrings,
@@ -10,6 +16,20 @@ import {
   type ShownColumn,
   type ViewerLocale,
 } from "../i18n.ts";
+
+/**
+ * What the components show: the owner's own evaluation, or that of an Artifact shared with the
+ * person who looks (12-artifacts/06-sharing «4. What the other account sees»), which has less in it.
+ */
+export type ShownEvaluation = ArtifactEvaluation | SharedEvaluation;
+export type ShownOutcome = QueryOutcome | SharedOutcome;
+
+/** A query's marks; of a shared Artifact only that there are some. */
+function marksOf(outcome: Extract<ShownOutcome, { status: "ok" }>): MarksSummaryInput {
+  if ("marked" in outcome && outcome.marked === true)
+    return { disputed: 0, awaiting: 0, flagged: 0, premise_changed: 0, items: [], marked: true };
+  return "marks_summary" in outcome ? outcome.marks_summary : undefined;
+}
 
 export type CellValue = string | number | boolean | null;
 export type QueryRow = Record<string, CellValue>;
@@ -52,7 +72,7 @@ const KNOWN_STATUSES: ReadonlySet<string> = new Set(["ok", "failed", "skipped", 
  * with one this browser does not have, that is the reader's device's.
  */
 export function outcomeToObjects(
-  outcome: QueryOutcome | undefined,
+  outcome: ShownOutcome | undefined,
   unknownCell = "",
   timeZone?: string,
 ): ParsedOutcome {
@@ -89,7 +109,7 @@ export function outcomeToObjects(
       truncated: false,
       truncatedBy: undefined,
       marks: undefined,
-      error: outcome.status === "failed" ? outcome.error : undefined,
+      error: outcome.status === "failed" && "error" in outcome ? outcome.error : undefined,
     };
   }
   const zone = knownTimeZone(timeZone);
@@ -116,7 +136,7 @@ export function outcomeToObjects(
     rows,
     truncated: outcome.truncated === true,
     truncatedBy: outcome.truncated_by,
-    marks: outcome.marks_summary,
+    marks: marksOf(outcome),
     error: undefined,
   };
 }
@@ -157,7 +177,7 @@ export function extractReferencedQueries(body: string): string[] {
 /** Merges `marks_summary` across multiple referenced queries for text/callout/insight blocks. */
 export function mergeQueryMarks(
   queryNames: readonly string[],
-  evaluation: ArtifactEvaluation,
+  evaluation: ShownEvaluation,
 ): MarksSummaryInput | undefined {
   let found = false;
   let disputed = 0;
@@ -166,14 +186,16 @@ export function mergeQueryMarks(
   let premiseChanged = 0;
   let possiblyAffected = 0;
   let partiallyDeleted = false;
+  let marked = false;
   const itemSet = new Set<NonNullable<MarksSummaryInput>["items"][number]>();
 
   const uniqueNames = new Set(queryNames);
   for (const qName of uniqueNames) {
     const outcome = evaluation.queries[qName];
-    if (outcome?.status !== "ok" || outcome.marks_summary === undefined) continue;
-    const m = outcome.marks_summary;
+    const m = outcome?.status === "ok" ? marksOf(outcome) : undefined;
+    if (m === undefined) continue;
     found = true;
+    if (m.marked === true) marked = true;
     disputed += m.disputed || 0;
     awaiting += m.awaiting || 0;
     flagged += m.flagged || 0;
@@ -193,6 +215,7 @@ export function mergeQueryMarks(
     premise_changed: premiseChanged,
     ...(possiblyAffected > 0 ? { possibly_affected: possiblyAffected } : {}),
     ...(partiallyDeleted ? { partially_deleted: true as const } : {}),
+    ...(marked ? { marked: true as const } : {}),
     items: [...itemSet],
   };
 }
@@ -200,7 +223,7 @@ export function mergeQueryMarks(
 /** Returns true if any of the given queries was truncated due to the 4 MiB response size limit. */
 export function hasResponseSizeTruncation(
   queryNames: readonly string[],
-  evaluation: ArtifactEvaluation,
+  evaluation: ShownEvaluation,
 ): boolean {
   for (const qName of queryNames) {
     const outcome = evaluation.queries[qName];
@@ -254,7 +277,7 @@ export function sortTimelineRows(rows: readonly QueryRow[], timeColumn: string):
  */
 export function interpolateText(
   body: string,
-  evaluation: ArtifactEvaluation,
+  evaluation: ShownEvaluation,
   locale: ViewerLocale,
 ): string {
   const s = getStrings(locale);

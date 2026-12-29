@@ -19,6 +19,7 @@ import type {
   ArtifactHealthResult,
   ArtifactListResult,
   ArtifactPatchOp,
+  ArtifactSharesResult,
   ArtifactSpec,
   ArtifactWriteResult,
   AsOfParams,
@@ -46,6 +47,8 @@ import type {
   ReadsListParams,
   ReadsListResult,
   ResolveResult,
+  SharedEvaluateResult,
+  SharedListResult,
   SlotPolicy,
   SlotsRemoveResult,
   SourcesGetResult,
@@ -140,6 +143,10 @@ export type OfOneTable<P> = P & { readonly table: QualifiedTableName };
 
 const withKey = (key: string | undefined) =>
   key === undefined ? {} : { headers: { "idempotency-key": key } };
+
+/** An invitation or a share, as `artifact.share_confirm` names it. */
+export type ShareNamed = { readonly invitation: string } | { readonly share: string };
+const sharesPath = (artifact: string) => `/web/artifacts/${encodeURIComponent(artifact)}/shares`;
 
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -524,6 +531,54 @@ export class WebClient {
       body: o,
       ...withKey(key),
     });
+  }
+
+  /** `GET /web/artifacts/{id}/shares` (`artifact.shares`): what sharing gives, and with whom. */
+  listShares(artifact: string, signal?: AbortSignal) {
+    return this.#call<ArtifactSharesResult>("GET", sharesPath(artifact), {
+      ...(signal !== undefined ? { signal } : {}),
+    });
+  }
+
+  /** `POST /web/artifacts/{id}/shares` (`artifact.share_invite`): only asked for here. */
+  inviteToShare(artifact: string, key: string) {
+    return this.#call<unknown>("POST", sharesPath(artifact), { body: {}, ...withKey(key) });
+  }
+
+  /** `POST …/shares/confirm` (`artifact.share_confirm`): only asked for here. */
+  confirmShare(artifact: string, o: ShareNamed & { acceptance: string }, key: string) {
+    return this.#call<unknown>("POST", `${sharesPath(artifact)}/confirm`, {
+      body: o,
+      ...withKey(key),
+    });
+  }
+
+  /** `DELETE …/shares/{share or invitation}` (`artifact.unshare`). */
+  unshare(artifact: string, id: string) {
+    return this.#call<unknown>("DELETE", `${sharesPath(artifact)}/${encodeURIComponent(id)}`);
+  }
+
+  /** `GET /web/shared` (`shared.list`): what others share with this account. */
+  listShared(o: { cursor?: string; signal?: AbortSignal } = {}) {
+    return this.#call<SharedListResult>("GET", `/web/shared${queryOf({ cursor: o.cursor })}`, {
+      ...(o.signal !== undefined ? { signal: o.signal } : {}),
+    });
+  }
+
+  /** `POST /web/shared/{share}/evaluate` (`shared.evaluate`). */
+  evaluateShared(
+    share: string,
+    o: { params?: Readonly<Record<string, ParamValue>>; etag?: string; signal?: AbortSignal } = {},
+  ) {
+    return this.#call<SharedEvaluateResult>(
+      "POST",
+      `/web/shared/${encodeURIComponent(share)}/evaluate`,
+      {
+        body: o.params !== undefined ? { params: o.params } : {},
+        ...(o.etag !== undefined ? { headers: { "if-none-match": o.etag } } : {}),
+        ...(o.signal !== undefined ? { signal: o.signal } : {}),
+      },
+    );
   }
 
   /** `POST /web/export` (`export`), with its defaults. */

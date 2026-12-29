@@ -9,7 +9,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ArtifactSpec, CalloutBlock, ChartBlock } from "@fluxvita/saveslot-artifact";
-import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
+import type { ArtifactEvaluation, SharedEvaluation } from "@fluxvita/saveslot-contract";
 import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer, type ViteDevServer } from "vite";
@@ -22,6 +22,7 @@ type Component = ComponentType<any>;
 let server: ViteDevServer;
 let ui: {
   ArtifactView: Component;
+  ArtifactBlocks: Component;
   ParamsBar: Component;
   paramsShown: (spec: Record<string, unknown>) => readonly (readonly [string, unknown])[];
   currentParams: (
@@ -239,5 +240,48 @@ describe("what the components know, against the Spec's schema", () => {
     expect([...(DRAWING_ENUMS["callout"]?.["tone"] ?? [])].sort()).toEqual(
       [...CalloutBlock.shape.tone.options].sort(),
     );
+  });
+});
+
+describe("the evaluation of an Artifact another account shares", () => {
+  it("that there are marked data without a number, a failed query without a code, nothing outdated", () => {
+    const shared: SharedEvaluation = {
+      share: "sh_1111111111111111",
+      from: "The sharer",
+      at: "2026-12-18T10:00:00.000Z",
+      view: { spec_version: 1, title: "Spending", blocks: [] },
+      params: {},
+      timezone: "UTC",
+      etag: "e",
+      queries: {
+        daily: {
+          status: "ok",
+          columns: [{ name: "what", type: "text" }],
+          rows: [["tea"]],
+          marked: true,
+        },
+        broken: { status: "failed" },
+      },
+      blocks_meta: { note: { written_at: "2026-12-17T10:00:00.000Z" } },
+    };
+    const html = renderToStaticMarkup(
+      createElement(ui.ArtifactBlocks, {
+        rawBlocks: [
+          table,
+          { ...table, id: "other", query: "broken" },
+          { id: "note", type: "insight", body: "Of {{broken.v}}", based_on: [] },
+        ],
+        evaluation: shared,
+        mode: "light",
+        locale: "en",
+      }),
+    );
+    expect(html).toContain("tea");
+    expect(html.match(/Includes disputed or unconfirmed data/g)).toHaveLength(1);
+    expect(html).not.toContain("marked record");
+    expect(html).toContain("Of [Block unavailable]");
+    expect(html).toMatch(/ss-insight-meta[^>]*><span[^>]*>Written /);
+    expect(html).not.toContain("undefined");
+    expect(html).not.toContain("ss-insight-stale");
   });
 });

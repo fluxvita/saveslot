@@ -6,6 +6,7 @@
 //   - `/slots/{slot_id}/tables/{table_id}/rows/{id}`  -> Record detail
 //   - `/pending` and `/pending/{item_id}`             -> Pending items
 //   - `/artifacts` and `/artifacts/{artifact_id}`     -> Artifacts list & detail
+//   - `/shared` and `/shared/{share_id}`             -> What others share with this account
 //   - `/reads`                                        -> Read audit
 //   - `/connections`                                  -> Connections list
 // Unrecognized paths and missing/frozen/unauthorized targets all render the unified NotFoundView.
@@ -27,6 +28,8 @@ import { PendingDetailPage } from "./components/PendingDetailPage.tsx";
 import { PendingListPage } from "./components/PendingListPage.tsx";
 import { ReadsPage } from "./components/ReadsPage.tsx";
 import { RowDetailPage } from "./components/RowDetailPage.tsx";
+import { SharedListPage } from "./components/SharedListPage.tsx";
+import { SharedPage } from "./components/SharedPage.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
 import { SlotsListPage } from "./components/SlotsListPage.tsx";
 import { TableDetailPage } from "./components/TableDetailPage.tsx";
@@ -41,6 +44,8 @@ import {
   pendingListPath,
   routeSection,
   rowPath,
+  sharedListPath,
+  sharedPath,
   slotPath,
   slotsPath,
   tablePath,
@@ -316,6 +321,11 @@ export function App({
           ? s.genericErrorTitle
           : s.loading,
   );
+  // Nothing is shared in local mode: its addresses are of no page there.
+  const served = state?.kind === "ready" && state.session.mode === "server";
+  const missing =
+    route.kind === "not_found" ||
+    (!served && (route.kind === "shared_list" || route.kind === "shared"));
   const activeSession = state?.kind === "ready" ? state.session : undefined;
 
   return (
@@ -493,6 +503,32 @@ export function App({
             client={client}
             locale={locale}
             onOpenArtifact={(id) => navigate(artifactPath(id))}
+            onOpenShared={
+              state.session.mode === "server" ? () => navigate(sharedListPath()) : undefined
+            }
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {served && route.kind === "shared_list" && (
+          <SharedListPage
+            client={client}
+            locale={locale}
+            onGoArtifacts={() => navigate(artifactsPath())}
+            onOpen={(share) => navigate(sharedPath(share))}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {served && route.kind === "shared" && (
+          <SharedPage
+            key={route.share}
+            client={client}
+            share={route.share}
+            theme={theme}
+            locale={locale}
+            onGoList={() => navigate(sharedListPath())}
+            onGoHome={() => navigate(slotsPath())}
             onUnauthorized={handleUnauthorized}
           />
         )}
@@ -504,6 +540,7 @@ export function App({
             artifactId={route.id}
             userId={state.session.user.id}
             serviceVersion={state.session.version}
+            shareable={state.session.mode === "server"}
             theme={theme}
             locale={locale}
             onBack={() => navigate(artifactsPath())}
@@ -521,7 +558,7 @@ export function App({
           <ConnectionsPage client={client} locale={locale} onUnauthorized={handleUnauthorized} />
         )}
 
-        {state?.kind === "ready" && route.kind === "not_found" && (
+        {state?.kind === "ready" && missing && (
           <NotFoundView locale={locale} onGoHome={() => navigate(slotsPath())} />
         )}
       </main>

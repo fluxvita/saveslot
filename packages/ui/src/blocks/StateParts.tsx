@@ -46,7 +46,11 @@ export function MarksBanner({
     <div className={`ss-marks-row ${hasBad ? "is-bad" : ""}`}>
       <span className="ss-marks-main">
         <span className={`ss-lamp ${hasBad ? "bad" : "unk"}`} />
-        <span>{s.marksSummary(norm.total, parts, partiallyDeletedOnly)}</span>
+        <span>
+          {norm.total <= 0 && norm.marked === true
+            ? s.marksUncounted
+            : s.marksSummary(norm.total, parts, partiallyDeletedOnly)}
+        </span>
       </span>
       {shownItems.length > 0 && (
         <span className="ss-marks-items">

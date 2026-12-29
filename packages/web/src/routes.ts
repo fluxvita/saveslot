@@ -17,6 +17,8 @@ export type ViewerRoute =
   | { readonly kind: "pending_item"; readonly itemId: string }
   | { readonly kind: "artifacts" }
   | { readonly kind: "artifact"; readonly id: string }
+  | { readonly kind: "shared_list" }
+  | { readonly kind: "shared"; readonly share: string }
   | { readonly kind: "reads" }
   | { readonly kind: "connections" }
   | { readonly kind: "not_found" };
@@ -41,6 +43,7 @@ export function parseRoute(pathname: string): ViewerRoute {
   }
   if (normalized === "/pending") return { kind: "pending_list" };
   if (normalized === "/artifacts") return { kind: "artifacts" };
+  if (normalized === "/shared") return { kind: "shared_list" };
   if (normalized === "/reads") return { kind: "reads" };
   if (normalized === "/connections") return { kind: "connections" };
 
@@ -78,6 +81,11 @@ export function parseRoute(pathname: string): ViewerRoute {
     return id === undefined ? { kind: "not_found" } : { kind: "artifact", id };
   }
 
+  if (segments[0] === "shared" && segments.length === 2) {
+    const share = decodeSegment(segments[1] ?? "");
+    return share === undefined ? { kind: "not_found" } : { kind: "shared", share };
+  }
+
   return { kind: "not_found" };
 }
 
@@ -94,6 +102,8 @@ export function routeSection(route: ViewerRoute): NavSection {
       return "pending";
     case "artifacts":
     case "artifact":
+    case "shared_list":
+    case "shared":
       return "artifacts";
     case "reads":
       return "reads";
@@ -115,6 +125,8 @@ export const pendingItemPath = (itemId: string): string => `/pending/${encodeURI
 export const artifactsPath = (): string => "/artifacts";
 export const artifactPath = (artifactId: string): string =>
   `/artifacts/${encodeURIComponent(artifactId)}`;
+export const sharedListPath = (): string => "/shared";
+export const sharedPath = (share: string): string => `/shared/${encodeURIComponent(share)}`;
 export const readsPath = (): string => "/reads";
 export const connectionsPath = (): string => "/connections";
 

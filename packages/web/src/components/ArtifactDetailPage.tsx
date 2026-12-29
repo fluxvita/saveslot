@@ -1,5 +1,5 @@
 // Artifact detail page (`/artifacts/{id}`):
-// - Calm editorial header with quiet Customize button + overflow `···` menu (Revisions, Health, Delete)
+// - Calm editorial header with quiet Customize button + overflow `···` menu (Revisions, Health, Sharing, Delete)
 // - Custom-styled parameter controls + subtle freshness indicator with one-click Refresh
 // - Refreshes with the data: the browser's one long poll of `activity` (../activity-hub.ts) and
 //   the rules of when to evaluate again (../artifact-refresh.ts), 13-web-viewer/02-sessions §3.1;
@@ -21,18 +21,23 @@ import {
   type ThemeMode,
 } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { activityHubFor, browserSharing } from "../activity-hub.ts";
 import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { EvaluationShare, paramsKey, type SharedEvaluation } from "../evaluation-share.ts";
+import { useAskedAt } from "../hooks/useAsked.ts";
+import { sharedWith, toSeeTo, useShares } from "../hooks/useShares.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { useViewerTitle } from "../viewer-title.ts";
+import { AskedList } from "./AskedList.tsx";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
-import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, TrashIcon } from "./Icons.tsx";
+import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, ShareIcon, TrashIcon } from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
+import { ShareDrawer } from "./ShareDrawer.tsx";
 
 export function linkedParams(spec: Record<string, unknown>, hash: string) {
   const choices = new URLSearchParams(hash.slice(1));
@@ -94,7 +99,7 @@ const TIMEOUT_MS = 60_000;
 /** Readings of the Artifact in a row, when each time it changed before its evaluation. */
 const READ_TRIES = 3;
 
-type DrawerKind = "none" | "layout" | "revisions" | "health" | "delete";
+type DrawerKind = "none" | "layout" | "revisions" | "health" | "share" | "delete";
 
 function healthLabel(health: ArtifactHealth, locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -151,6 +156,7 @@ export function ArtifactDetailPage({
   artifactId,
   userId,
   serviceVersion,
+  shareable,
   theme,
   locale,
   onBack,
@@ -164,6 +170,8 @@ export function ArtifactDetailPage({
   readonly userId: string;
   /** The service's version, from the session: the layout editor edits only at its minor version. */
   readonly serviceVersion: string;
+  /** Whether there is sharing: in server mode only. */
+  readonly shareable: boolean;
   readonly theme: ThemeMode;
   readonly locale: ViewerLocale;
   readonly onBack: () => void;
@@ -195,6 +203,10 @@ export function ArtifactDetailPage({
    */
   const [drawerData, setDrawerData] = useState<ArtifactGetResult | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const shares = useShares(client, artifactId, shareable, onUnauthorized);
+  const place = `artifact:${artifactId}`;
+  const asks = useAskedAt(client, place, { onSettled: shares.reload, onUnauthorized });
+  const askedRef = useRef<HTMLHeadingElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const activeParamsRef = useRef(activeParams);
@@ -669,6 +681,24 @@ export function ArtifactDetailPage({
     setMenuOpen(false);
     setDrawerData(data);
     setDrawer(kind);
+    if (kind === "share" || kind === "delete") shares.reload();
+  };
+
+  const seeTo = shares.value === undefined ? undefined : toSeeTo(shares.value);
+  const sharesNotice =
+    seeTo === undefined
+      ? []
+      : [
+          ...(seeTo.accepted > 0 ? [s.shared.acceptedCount(seeTo.accepted)] : []),
+          ...(seeTo.paused > 0 ? [s.shared.pausedCount(seeTo.paused)] : []),
+          ...(seeTo.restored > 0 ? [s.shared.restoredCount(seeTo.restored)] : []),
+        ];
+  const sharingOnDelete = (): string | undefined => {
+    if (!shareable) return undefined;
+    if (shares.failed !== undefined) return s.shared.deleteUnread;
+    if (shares.loading || shares.value === undefined) return s.shared.deleteChecking;
+    const n = sharedWith(shares.value);
+    return n > 0 ? s.shared.deleteShared(n) : undefined;
   };
 
   const freshnessControls = (
@@ -757,6 +787,17 @@ export function ArtifactDetailPage({
                   <span>{s.healthCheck}</span>
                 </button>
 
+                {shareable && (
+                  <button
+                    type="button"
+                    className="wv-menu-item"
+                    onClick={() => openDrawer("share")}
+                  >
+                    <ShareIcon />
+                    <span>{s.shared.sharing}</span>
+                  </button>
+                )}
+
                 <div className="wv-menu-sep" />
 
                 <button
@@ -772,6 +813,17 @@ export function ArtifactDetailPage({
           </div>
         </div>
       </header>
+
+      {sharesNotice.length > 0 && (
+        <div className="wv-banner wv-banner-neutral" role="status">
+          <span>{sharesNotice.join(" ")}</span>
+          <button type="button" className="wv-btn wv-btn-sm" onClick={() => openDrawer("share")}>
+            {s.shared.view}
+          </button>
+        </div>
+      )}
+
+      <AskedList client={client} list={asks} firstRef={askedRef} locale={locale} />
 
       {toast !== null && (
         <div className="wv-banner wv-banner-good">
@@ -891,6 +943,26 @@ export function ArtifactDetailPage({
         />
       )}
 
+      {drawer === "share" && (
+        <ShareDrawer
+          client={client}
+          artifactId={artifactId}
+          title={displayTitle}
+          blocks={rawBlocks}
+          shares={shares}
+          asks={asks}
+          place={place}
+          locale={locale}
+          onReload={shares.reload}
+          onClose={() => setDrawer("none")}
+          onAsked={() => {
+            flushSync(() => setDrawer("none"));
+            askedRef.current?.focus();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+
       {drawer === "delete" && drawerData !== null && (
         <DeleteConfirmModal
           client={client}
@@ -898,6 +970,7 @@ export function ArtifactDetailPage({
           title={displayTitle}
           baseRev={drawerData.artifact.rev_token}
           revCount={drawerData.total ?? drawerData.revisions.length}
+          sharing={sharingOnDelete()}
           locale={locale}
           onClose={() => setDrawer("none")}
           onDeleted={() => {

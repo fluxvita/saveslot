@@ -39,6 +39,8 @@ export interface SharedCall {
   readonly cursors: CursorKeys;
   readonly share: string;
   readonly viewer: string;
+  /** The name the sharer gave themselves; none when they gave none. */
+  readonly from?: string;
   readonly params?: unknown;
   readonly ifNoneMatch?: unknown;
   readonly clock?: () => number;
@@ -155,6 +157,7 @@ async function attempt(c: SharedCall): Promise<SharedEvaluateResult | undefined>
   const meta = written(view, artifact.baselines);
   const out = {
     share: share.id,
+    ...(c.from !== undefined ? { from: c.from } : {}),
     view: view as Record<string, unknown>,
     params: r.params as SharedEvaluation["params"],
     timezone: slot.timezone,

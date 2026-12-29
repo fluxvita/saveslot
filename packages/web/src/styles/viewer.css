@@ -2502,6 +2502,71 @@ textarea {
   color: var(--ssui-ink-3);
 }
 
+/* Sharing an Artifact: what it gives, and with whom. */
+.wv-share-facts {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ssui-ink);
+}
+
+.wv-share-facts dt {
+  font-size: 12.5px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-facts dd {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.wv-share-query,
+.wv-share-code {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-notes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ssui-ink);
+}
+
+.wv-share-changes h4,
+.wv-share-entry h4 {
+  margin: 8px 0 2px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.wv-share-sql {
+  margin: 2px 0 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wv-share-heading {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+}
+
+.wv-share-entry {
+  padding: 10px 0;
+  border-top: 1px solid var(--ssui-line-2);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ssui-ink);
+}
+
+.wv-share-entry h4,
+.wv-share-entry p {
+  margin: 0 0 4px;
+}
+
 /* On a short screen what a dialog says scrolls, and its buttons stay in view. */
 form.wv-modal {
   max-height: calc(100dvh - 32px);

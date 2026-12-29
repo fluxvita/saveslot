@@ -6,7 +6,8 @@ import { formatError } from "./pending-helpers.ts";
 import type { RequestGate } from "./request-gate.ts";
 
 export interface CursorPage {
-  readonly total: number;
+  /** None of a list that does not count them (`shared.list`). */
+  readonly total?: number;
   readonly next_cursor?: string;
 }
 

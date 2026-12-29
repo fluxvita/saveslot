@@ -15,4 +15,4 @@ In server mode, you can share one Artifact with another account of the same depl
 - What the other account views is in your read records, marked with the share. It does not count as read by you.
 - The preview and the receipt of a deletion say with how many accounts an Artifact that reads the slot is shared.
 
-The operations are `artifact.share_invite`, `artifact.shares`, `artifact.share_confirm`, `artifact.unshare`, `shared.list` and `shared.evaluate`, for user sessions and web sessions only: a connection cannot share. In local mode they answer `not_in_this_version`. The web viewer has no page for them yet.
+The operations are `artifact.share_invite`, `artifact.shares`, `artifact.share_confirm`, `artifact.unshare`, `shared.list` and `shared.evaluate`, for user sessions and web sessions only: a connection cannot share. In local mode they answer `not_in_this_version`.

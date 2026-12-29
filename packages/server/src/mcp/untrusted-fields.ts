@@ -81,6 +81,7 @@ export const UNTRUSTED_FIELDS = {
   "ArtifactShare.account": { not: SHARING_NOT_ON_MCP },
   "SharedEntry.title": { not: SHARING_NOT_ON_MCP },
   "SharedEntry.from": { not: SHARING_NOT_ON_MCP },
+  "SharedEvaluation.from": { not: SHARING_NOT_ON_MCP },
   "SharedOutcome.label": { not: SHARING_NOT_ON_MCP },
   "LookupMatched.term": { not: LOOKUP_HELD_BACK },
   "LookupMatched.value": { not: LOOKUP_HELD_BACK },
