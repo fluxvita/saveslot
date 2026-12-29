@@ -178,10 +178,21 @@ export const cellGiver = (v: string, withholding: boolean): string =>
  * execution is left to the change that applies it, which clears what the version tables derived
  * from those blocks as well (09 §5.9; 08-open-questions).
  *
+ * `at`: the operation the cells are read as of (an SQL expression), for a reader that takes those in
+ * effect there. A deletion up to it closed every cell whose value it removed, so one in effect after
+ * it keeps its value, though its giver is listed: a write-back's block is, for an end of its
+ * interval alone. Without it a cell goes by its own operation. That it is still open says nothing: a
+ * table a switch has replaced is written no more, and its cells stay open with deleted values.
+ *
  * `withholding`: whether this tenant has any confirmed deletion (`withholdingIn`). Without one no
  * block is pending or cleared, and the test is not made at all: `FALSE`.
  */
-export const cellWithheld = (v: string, withholding: boolean, t: CompiledBaseTable): string =>
+export const cellWithheld = (
+  v: string,
+  withholding: boolean,
+  t: CompiledBaseTable,
+  at = `${v}.rec_from`,
+): string =>
   !withholding
     ? "FALSE"
     : `((${v}.src_event IS NOT NULL AND ${v}.src_field IS NOT NULL AND EXISTS (
@@ -192,10 +203,10 @@ export const cellWithheld = (v: string, withholding: boolean, t: CompiledBaseTab
      -- the earliest) are as 09 §5.9 says, but untested: no history its rules allow has been found
      -- that tells either from the other reading, so no case here can fail on them.
      WHERE (SELECT max(p.deletion_seq) FROM pending_blocks p
-            WHERE p.seq = g.gseq AND p.path = g.gpath) > ${v}.rec_from
+            WHERE p.seq = g.gseq AND p.path = g.gpath) > ${at}
         OR EXISTS (SELECT 1 FROM log_content c
                    WHERE c.seq = g.gseq AND c.path = g.gpath AND c.removed_by IS NOT NULL
-                     AND ${v}.rec_from < COALESCE(
+                     AND ${at} < COALESCE(
                        (SELECT (t.body::jsonb ->> 'confirmed_event')::bigint FROM ${READABLE_CONTENT} t
                         WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))${t.time.type === "state" ? ` OR ${revokedNoValue(v, t)}` : ""})`;
 

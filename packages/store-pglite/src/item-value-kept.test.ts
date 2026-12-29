@@ -1,0 +1,213 @@
+// What an open item shows of a row on which a deletion is pending (04-contract-types §4.8
+// `ConflictDetail.effective`, `AwaitingDetail.current`): a value the deletion leaves in effect is
+// shown, though the block that gave it is listed for an end of its interval. Fictional text.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  history,
+  issueConnection,
+  pending,
+  policySet,
+  previewDeletion,
+  query,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"3".repeat(26)}`;
+const USER = `u_${"4".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+
+let s: ReusableStore;
+let clock = 0;
+let entity = "";
+const dir = mkdtempSync(join(tmpdir(), "saveslot-item-value-kept-"));
+beforeAll(async () => {
+  s = await openReusable("saveslot-item-value-kept-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  rmSync(dir, { recursive: true, force: true });
+}, T);
+
+const ctx = (actor: string = USER) => {
+  clock += 60_000;
+  return createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_key_window: 86_400_000,
+    idempotency_window: 600_000,
+    now: new Date(clock).toISOString(),
+    confirmation: null,
+  } as never);
+};
+beforeEach(async () => {
+  await s.reset();
+  clock = Date.UTC(2026, 10, 5, 8);
+  entity = "";
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "things",
+          kind: "base",
+          description: "things",
+          time: { type: "state", granularity: "date" },
+          fields: [{ name: "word", type: "text", description: "word" }],
+        },
+      ],
+    },
+  } as never);
+}, T);
+
+const now = async (): Promise<Any> =>
+  (
+    (await query(s.store, ctx(), {
+      table: "things",
+      entity,
+      valid_at: "2026-01-10",
+    } as never)) as Any
+  ).rows[0];
+/** One write of a source of its own; an undo asked to be confirmed is, but the one left open. */
+const send = async (
+  op: Any,
+  o: { ver?: string; open?: boolean; by?: string } = {},
+): Promise<Any> => {
+  const r: Any = await write(s.store, ctx(o.by), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: `said ${clock}` }],
+    ops: [
+      {
+        table: "things",
+        ...(entity === "" ? {} : { entity, ver: o.ver ?? (await now()).ver }),
+        ...op,
+      },
+    ],
+  } as never);
+  entity = r.ops[0].target.entity;
+  const [item] = r.pending ?? [];
+  if (item !== undefined && o.open !== true)
+    await resolve(s.store, ctx(), {
+      id: item.id,
+      decision: "confirm",
+      item_ver: item.item_ver,
+    } as never);
+  return r;
+};
+const set = (word: string, from: string, to?: string, o = {}) =>
+  send(
+    {
+      intent: entity === "" ? "insert" : "correct",
+      set: { word },
+      valid_from: from,
+      ...(to === undefined ? {} : { valid_to: to }),
+      ...(entity === "" ? {} : { acknowledge: ["overwrite"] }),
+    },
+    o,
+  );
+const agent = async (): Promise<string> =>
+  (
+    (await issueConnection(s.store, ctx(), {
+      name: "Agent X",
+      via: "token",
+      scopes: ["saveslot.read", "saveslot.write"],
+    } as never)) as Any
+  ).id;
+const undo = (r: Any, o = {}) => send({ intent: "correct", revert: { undo: r.seq } }, o);
+const shown = (side: Any) =>
+  side.spans.map((x: Any) => [x.valid_from, x.valid_to, x.values?.word ?? "left out"]);
+
+it.each(["a conflict", "an undo awaiting confirmation"])(
+  "%s: a stretch the deletion only cut anew keeps its value",
+  async (which) => {
+    await set("apple", "2026-01-04");
+    const pear = await set("pear", "2026-02-01");
+    await undo(await set("medlar", "2026-01-04", "2026-02-01"));
+    const { ver } = await now();
+    const plum = await set("plum", "2026-01-04", "2026-03-01");
+    const back = await undo(plum);
+    // An agent's undo of what the user did stays to be confirmed, whatever the deletion takes.
+    await policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" } as never);
+    const open =
+      which === "a conflict"
+        ? await set("fig", "2026-01-04", "2026-03-01", { ver, open: true })
+        : await undo(back, { open: true, by: await agent() });
+    const id = JSON.stringify(open).match(/"item":"(pi_\w+)"/)?.[1];
+    expect(id).toBeDefined();
+    const side = async () => {
+      const x: Any = await pending(s.store, ctx(), { id } as never);
+      return which === "a conflict" ? x.effective : x.current;
+    };
+    expect(shown(await side())).toEqual([
+      ["2026-01-04", "2026-02-01", "apple"],
+      ["2026-02-01", "2026-03-01", "pear"],
+    ]);
+
+    const [source] = (
+      await s.store.read((tx) =>
+        tx.query<{ id: string }>(
+          "SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
+          [pear.seq],
+        ),
+      )
+    ).rows;
+    const { binding } = (await previewDeletion(s.store, {
+      sources: [source?.id],
+    } as never)) as Any;
+    await confirmDeletion(s.store, openFileAnchorStore(join(dir, `${clock}.json`)), ctx(), {
+      binding,
+      handle: "dc_1",
+    } as never);
+
+    expect((await now()).values.word).toBe("apple");
+    const after = await side();
+    expect(shown(after)).toEqual([["2026-01-04", "2026-03-01", "apple"]]);
+    expect(after.partially_deleted).toBeUndefined();
+
+    // `history` as of a moment after the deletion gives it too; before it, the deleted value is left out.
+    const asOf = async (op: number) =>
+      JSON.stringify(
+        await history(s.store, ctx(), {
+          table: "things",
+          entity,
+          mode: "as_of",
+          as_of: op,
+        } as never),
+      );
+    const last = (
+      await s.store.read((tx) =>
+        tx.query<{ op: number }>("SELECT max(op)::int AS op FROM log_events"),
+      )
+    ).rows[0]?.op as number;
+    expect(JSON.parse(await asOf(last)).rows).toEqual([
+      expect.objectContaining({
+        values: { word: "apple" },
+        valid_from: "2026-01-04",
+        valid_to: null,
+      }),
+    ]);
+    expect(await asOf(last)).not.toContain("partially_deleted");
+    const earlier = await asOf(pear.seq);
+    expect(earlier).toContain("partially_deleted");
+    expect(earlier).not.toContain("pear");
+  },
+  T,
+);

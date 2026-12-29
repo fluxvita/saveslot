@@ -532,7 +532,7 @@ async function cellsAsOf(tx: ReadTx, t: CompiledBaseTable, id: string, s: number
   const r = await tx.query<Cell>(
     `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value, src_event,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
-       ${cellWithheld("v", withholding, t)} AS withheld, ${cols.join(", ")}
+       ${cellWithheld("v", withholding, t, "$2")} AS withheld, ${cols.join(", ")}
      FROM ${versions} v
      WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
     [id, s],
