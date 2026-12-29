@@ -283,6 +283,35 @@ describe("a change of the row between what was seen and the switch", () => {
     },
     T,
   );
+
+  // With no switch between, both go: the constant is what the version seen did not have.
+  it.each(KINDS.flatMap((kind) => [true, false].map((filled) => [kind, filled] as const)))(
+    "a row of kind %s, what was changed written back, a constant filled in between %s: they stay only then",
+    async (kind, filled) => {
+      await draft(kind, null);
+      const row = await insert(kind, "1");
+      await query(s.store, ctx(READER), {
+        table: "budget",
+        ...(kind === "state" ? { valid_during: ["2026-01-02", null] } : {}),
+      } as never);
+      await w({
+        intent: "insert",
+        set: { amount: "9", ...(kind === "event" ? { on: "2026-01-02" } : {}) },
+        ...(kind === "state" ? { valid_from: "2026-01-02" } : {}),
+        premises: [{ ...row.target, table: "budget", ver: row.ver }],
+      });
+      const second = await correct(kind, row, { amount: "2" });
+      expect([await flags(), await premises()]).toEqual([["correct"], ["changed"]]);
+      if (filled) await draft(kind, 1, [OWNER]);
+      await correct(kind, second, { amount: "1" });
+      // On a state table the constant cuts what is flagged in two: compared by the reason.
+      expect([[...new Set(await flags())], await premises()]).toEqual(
+        filled ? [["correct"], ["changed"]] : [[], ["current"]],
+      );
+      await replays();
+    },
+    T,
+  );
 });
 
 // A `ver` of the count before the import, read at its own operation (04-contract §15): the switch
