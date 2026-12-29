@@ -1039,6 +1039,8 @@ interface DeletionRowResult {
   /** sources_changed: the values did not change; the row is listed because its givers, judgement results or the blocks that gave them are given again (for example: the value given by a deleted write is also given by a corroboration or a later write;
    *  the undo of a write that gave a gap is resolved again because of the deletion and the gap is still in its original place; an item is merely restated unchanged). */
   result: "deleted" | "kept_fields_cleared" | "fields_reverted" | "resegmented" | "sources_changed";
+  /** The row or entity does not exist before the deletion and exists after it: for example, the deletion takes the revoke with an interval that removed it out of effect. result is then fields_reverted, and what it looks like is in after. Not given otherwise. Worked out in the preview and the receipt, not in the event: a replayed receipt has it for an entity, whose fields_reverted means only this, and not for a row (omitted: rows). */
+  absent_before?: true;
   /** What it looks like after the deletion. Event tables and timeless tables give values; state tables give spans. Not given when deleted; nor for a row of an event or timeless table that does not exist after the deletion and was not deleted by it: it did not exist before either (revoked throughout), its result is sources_changed, and what the deleted sources gave it is removed from its history. A row that exists after with every field empty gives values empty, so whether after is given tells the two apart. */
   after?: { values?: Values; spans?: Span[] };
   /** State tables only: the intervals that go from having a value to having no value after the deletion, with the cause. Not given when there are none; nor when the whole entity is deleted, which result says. An interval is listed once: one inside the part by which a revocation is extended through this deletion takes revocation_extended, otherwise required_field_removed (also where it already lay inside a revocation and only a write filling that hole is deleted).
@@ -2361,7 +2363,7 @@ interface DeleteResult extends CommonResult {
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
-   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target and new ver: the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
+   *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target, its result, absent_before and its new ver (a replayed receipt has absent_before for entities only): the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
    *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total). */
   omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later

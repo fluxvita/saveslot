@@ -407,7 +407,7 @@ const DELETE_TOTALS: ReadonlySet<string> = new Set(
 
 /**
  * A deletion's receipt shortened (05 §3; 04-contract-types `DeleteResult.omitted`): each row keeps
- * its target, its result and its new ver; then the lists keep their first entries, the largest
+ * its target, its result (with `absent_before`) and its new ver; then the lists keep their first entries, the largest
  * cut first and only until the text fits; then the rows are the first that fit, the rest counted.
  * The deletion, its operation number, its totals and the items it generated (`now_awaiting`)
  * always stay.
@@ -427,6 +427,7 @@ function shortenDelete(r: R, budget: number): R {
     rows: rows.map((x) => ({
       target: x["target"],
       ...(x["result"] !== undefined ? { result: x["result"] } : {}),
+      ...(x["absent_before"] === true ? { absent_before: true } : {}),
       ...(x["ver"] !== undefined ? { ver: x["ver"] } : {}),
     })),
   };

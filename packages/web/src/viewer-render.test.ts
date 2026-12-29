@@ -998,6 +998,27 @@ describe("Viewer React rendering contracts", () => {
     expect(enHtml).toContain("Time ranges adjusted");
     expect(enHtml).toContain("Row deleted");
     expect(enHtml).not.toContain(">resegmented<");
+    // A row there only after the deletion is not said to be one that was there and changed.
+    const first = preview.rows[0];
+    if (first === undefined) throw new Error("the sample preview has no row");
+    for (const [locale, says, not] of [
+      ["en", "Comes back after the deletion (not there before)", "Reverted to earlier values"],
+      ["zh-CN", "删除后会重新出现（之前不在）", "回退为更早的值"],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        createElement(PrivacyDeletionPreviewBody, {
+          sources: [MOCK_SOURCE_BULK_ID],
+          preview: {
+            ...preview,
+            rows: [{ ...first, result: "fields_reverted", absent_before: true }],
+          },
+          locale,
+          nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
+        }),
+      );
+      expect(html).toContain(says);
+      expect(html).not.toContain(not);
+    }
     expect(enHtml).not.toContain("physical erasure");
     expect(enHtml).not.toContain("confirmation handle");
     expect(enHtml).not.toContain("now_effective:");

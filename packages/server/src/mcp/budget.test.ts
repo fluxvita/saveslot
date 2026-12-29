@@ -836,10 +836,18 @@ describe("a deletion over the budget", () => {
 
   it("a receipt is not refused: its rows keep their target, result and ver, then the first that fit, and it says so", () => {
     // A row deleted whole has no new ver: shortened, it is still said to be deleted, not kept.
+    // One there only after the deletion is still said to come back.
     const rows = many(RECEIPT["rows"] as R[], 400).map((r, i) =>
-      r["ver"] === undefined ? r : { ...r, ver: `v${16 + i}.0` },
+      r["ver"] === undefined
+        ? r
+        : {
+            ...r,
+            ver: `v${16 + i}.0`,
+            ...(i < 2 ? { result: "fields_reverted", absent_before: true } : {}),
+          },
     );
     expect(rows.some((r) => r["result"] === "deleted" && r["ver"] === undefined)).toBe(true);
+    expect(rows.slice(0, 2).some((r) => r["absent_before"] === true)).toBe(true);
     const big = { ...RECEIPT, rows, rows_total: rows.length };
     const out = budgetFor("deletion_apply", 6_000).finish(big);
     expect(sizeOfText(renderResult("deletion_apply", out))).toBeLessThanOrEqual(6_000);
@@ -854,10 +862,12 @@ describe("a deletion over the budget", () => {
       expect(r).toEqual({
         target: was["target"],
         result: was["result"],
+        ...(was["absent_before"] === true ? { absent_before: true } : {}),
         ...(was["ver"] !== undefined ? { ver: was["ver"] } : {}),
       });
     }
     const text = renderResult("deletion_apply", out);
+    expect(text).toContain("comes back: it did not exist before the deletion");
     const deleted = rows.find((r) => r["result"] === "deleted") as R;
     const gone = (deleted["target"] as R)["row"] as string;
     expect(text).toContain(`lunches ${gone} whole row deleted`);

@@ -1069,6 +1069,9 @@ export async function confirmDeletion(
         const rows = was.rows.map((r) => ({
           target: { ...named(r.table), ...(r.isState ? { entity: r.id } : { row: r.id }) },
           result: r.outcome,
+          // A state table's values changing is `resegmented`: an entity's `fields_reverted` is only
+          // one that exists after the deletion and did not before (09 §5.9 `outcome`).
+          ...(r.isState && r.outcome === "fields_reverted" ? { absent_before: true as const } : {}),
         }));
         const vers = await versionsAt(
           tx,
