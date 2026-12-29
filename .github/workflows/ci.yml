@@ -262,8 +262,9 @@ jobs:
   # evenly, came to 43 of the 45 minutes there. Vitest splits the files by the hash of their path, the
   # same number in each, not by their times: of three, the longest takes about 26 minutes, 34 on the
   # slowest runner. A shard more costs its install, about half a minute. On a pull request that changes
-  # documents only, just the tests that read documents run, here and in test:prop; when everything
-  # runs, the others cannot read them (scripts/doc-tests.ts).
+  # nothing but documents and the web packages (packages/web, packages/ui), just the tests that can
+  # read them run, here and in test:prop, and a shard left without any says so and passes; when
+  # everything runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
     name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
     if: inputs.postgres_only != true
