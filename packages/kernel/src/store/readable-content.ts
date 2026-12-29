@@ -208,7 +208,7 @@ export const cellWithheld = (
                    WHERE c.seq = g.gseq AND c.path = g.gpath AND c.removed_by IS NOT NULL
                      AND ${at} < COALESCE(
                        (SELECT (t.body::jsonb ->> 'confirmed_event')::bigint FROM ${READABLE_CONTENT} t
-                        WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))${t.time.type === "state" ? ` OR ${revokedNoValue(v, t)}` : ""})`;
+                        WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))${t.time.type === "state" ? ` OR ${revokedNoValue(v, t, at)}` : ""})`;
 
 /**
  * SQL: whether existence item `x` (an alias of `log_content`: an `existence/<k>` or a restatement of
@@ -225,13 +225,14 @@ const restores = (x: string): string =>
  * interval of a revoke on its row, a request's or one written back, recorded at or before
  * it, in effect then (its `existence/<k>` applied, and so the latest restatement of it that
  * counts up to the cell), whose interval parameter
- * (`ops/<i>/valid`) or `span/existence/<k>` is listed by a deletion confirmed after the cell, and
+ * (`ops/<i>/valid`) or `span/existence/<k>` is listed by a deletion confirmed after `at`
+ * (`cellWithheld`), and
  * where, just before the revoke, a cell of the field with a value was in effect over that part (the
  * revoke took a value away there). The whole cell is withheld when its part inside the interval is
  * one: a cell running past the interval withholds more than the revoke took (08-open-questions ①).
  * Only identities, intervals and whether a value is there are read, never a value.
  */
-const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
+const revokedNoValue = (v: string, t: CompiledBaseTable, at: string): string => {
   const valued = t.fields.map((f) => `WHEN '${f.id}' THEN pv.${column(f)} IS NOT NULL`).join(" ");
   return `(${v}.src_event IS NULL AND ${v}.field_id <> 'existence' AND ${v}.revoked IS NOT TRUE AND EXISTS (
      SELECT 1 FROM log_events rv
@@ -257,9 +258,9 @@ const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
          ORDER BY re.seq DESC LIMIT 1), NOT ${restores("rx")})
        AND ((SELECT max(p.deletion_seq) FROM pending_blocks p
              WHERE p.seq = rv.op AND p.path = 'ops/' || (rt.body::jsonb ->> 'op_index') || '/valid')
-              > ${v}.rec_from
+              > ${at}
             OR (SELECT max(p.deletion_seq) FROM pending_blocks p
-                WHERE p.seq = rs.seq AND p.path = rs.path) > ${v}.rec_from)
+                WHERE p.seq = rs.seq AND p.path = rs.path) > ${at})
        AND EXISTS (
          SELECT 1 FROM ${physical(t).versions} pv
          WHERE pv.row_id = ${v}.row_id AND pv.field_id = ${v}.field_id

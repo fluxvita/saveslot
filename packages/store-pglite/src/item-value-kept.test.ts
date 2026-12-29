@@ -31,6 +31,7 @@ type Any = any;
 
 let s: ReusableStore;
 let clock = 0;
+let anchors = 0;
 let entity = "";
 const dir = mkdtempSync(join(tmpdir(), "saveslot-item-value-kept-"));
 beforeAll(async () => {
@@ -71,7 +72,10 @@ beforeEach(async () => {
           kind: "base",
           description: "things",
           time: { type: "state", granularity: "date" },
-          fields: [{ name: "word", type: "text", description: "word" }],
+          fields: [
+            { name: "word", type: "text", description: "word" },
+            { name: "note", type: "text", description: "note" },
+          ],
         },
       ],
     },
@@ -135,6 +139,34 @@ const undo = (r: Any, o = {}) => send({ intent: "correct", revert: { undo: r.seq
 const shown = (side: Any) =>
   side.spans.map((x: Any) => [x.valid_from, x.valid_to, x.values?.word ?? "left out"]);
 
+/** Confirms the deletion of the source of the request `op`; the operation it was confirmed at. */
+const remove = async (op: number): Promise<number> => {
+  const [source] = (
+    await s.store.read((tx) =>
+      tx.query<{ id: string }>(
+        "SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
+        [op],
+      ),
+    )
+  ).rows;
+  const { binding } = (await previewDeletion(s.store, {
+    sources: [source?.id],
+  } as never)) as Any;
+  await confirmDeletion(s.store, openFileAnchorStore(join(dir, `${++anchors}.json`)), ctx(), {
+    binding,
+    handle: "dc_1",
+  } as never);
+  const [last] = (
+    await s.store.read((tx) =>
+      tx.query<{ op: number }>("SELECT max(op)::int AS op FROM log_events"),
+    )
+  ).rows;
+  return last?.op as number;
+};
+/** `history` as of operation `op`. */
+const asOf = async (op: number): Promise<Any> =>
+  history(s.store, ctx(), { table: "things", entity, mode: "as_of", as_of: op } as never);
+
 it.each(["a conflict", "an undo awaiting confirmation"])(
   "%s: a stretch the deletion only cut anew keeps its value",
   async (which) => {
@@ -161,21 +193,7 @@ it.each(["a conflict", "an undo awaiting confirmation"])(
       ["2026-02-01", "2026-03-01", "pear"],
     ]);
 
-    const [source] = (
-      await s.store.read((tx) =>
-        tx.query<{ id: string }>(
-          "SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
-          [pear.seq],
-        ),
-      )
-    ).rows;
-    const { binding } = (await previewDeletion(s.store, {
-      sources: [source?.id],
-    } as never)) as Any;
-    await confirmDeletion(s.store, openFileAnchorStore(join(dir, `${clock}.json`)), ctx(), {
-      binding,
-      handle: "dc_1",
-    } as never);
+    const last = await remove(pear.seq);
 
     expect((await now()).values.word).toBe("apple");
     const after = await side();
@@ -183,31 +201,41 @@ it.each(["a conflict", "an undo awaiting confirmation"])(
     expect(after.partially_deleted).toBeUndefined();
 
     // `history` as of a moment after the deletion gives it too; before it, the deleted value is left out.
-    const asOf = async (op: number) =>
-      JSON.stringify(
-        await history(s.store, ctx(), {
-          table: "things",
-          entity,
-          mode: "as_of",
-          as_of: op,
-        } as never),
-      );
-    const last = (
-      await s.store.read((tx) =>
-        tx.query<{ op: number }>("SELECT max(op)::int AS op FROM log_events"),
-      )
-    ).rows[0]?.op as number;
-    expect(JSON.parse(await asOf(last)).rows).toEqual([
-      expect.objectContaining({
-        values: { word: "apple" },
-        valid_from: "2026-01-04",
-        valid_to: null,
-      }),
+    const later = await asOf(last);
+    expect(later.rows).toMatchObject([
+      { values: { word: "apple" }, valid_from: "2026-01-04", valid_to: null },
     ]);
-    expect(await asOf(last)).not.toContain("partially_deleted");
-    const earlier = await asOf(pear.seq);
+    expect(JSON.stringify(later)).not.toContain("partially_deleted");
+    const earlier = JSON.stringify(await asOf(pear.seq));
     expect(earlier).toContain("partially_deleted");
     expect(earlier).not.toContain("pear");
+  },
+  T,
+);
+
+it(
+  "a stretch without a value, left by a revoke written back that the deletion only cut anew, is given",
+  async () => {
+    const apple = { intent: "insert", set: { word: "apple", note: "first" } };
+    await send({ ...apple, valid_from: "2026-01-04" });
+    const pear = await set("pear", "2026-02-01");
+    const by = (r: Any) => ({ ver: r.ops[0].ver });
+    const revoked = await send({ intent: "revoke", valid_from: "2026-01-10" }, by(pear));
+    const given = await undo(revoked, by(revoked));
+    const back = await undo(given, by(given));
+    // The row is there again on these days, by a write that says nothing of `word`.
+    const note = { set: { note: "back" }, valid_from: "2026-01-10", valid_to: "2026-01-20" };
+    const kept = await send({ intent: "correct", ...note }, by(back));
+    const last = await remove(pear.seq);
+
+    const later = await asOf(last);
+    expect(later.rows).toMatchObject([
+      { values: { word: "apple", note: "first" }, valid_from: "2026-01-04" },
+      { values: { note: "back" }, valid_from: "2026-01-10", valid_to: "2026-01-20" },
+    ]);
+    expect(JSON.stringify(later)).not.toContain("partially_deleted");
+    // As of a moment before the deletion, the revoke's end was the day the deleted source gave.
+    expect(JSON.stringify(await asOf(kept.seq))).toContain("partially_deleted");
   },
   T,
 );
