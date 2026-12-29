@@ -2,18 +2,23 @@
 // `judge`, whether a write must refresh derived tables, and "today" in the slot's time zone.
 
 import type { CompiledBaseTable, CompiledSchema, FieldId } from "@fluxvita/saveslot-contract-core";
-import { referableIn } from "../apply/cut-off.ts";
+import { referableSince } from "../apply/cut-off.ts";
+import type { SlotVersion } from "../apply/shapes.ts";
 import type { TableShape } from "../judge/index.ts";
 import { valuedFields } from "../pending/index.ts";
 import type { Visibility } from "../request/index.ts";
 
 /**
  * The table as a deletion's replay sees it: `tableShape` with `referable` given, from every version
- * of the slot that took effect (`referableIn`). The deletion phase builds its shapes with this: the
+ * of the slot that took effect (`referableSince`). The deletion phase builds its shapes with this: the
  * replay refuses a revoke it cannot judge without knowing (judge/replay-deletion.ts).
  */
-export function replayShape(t: CompiledBaseTable, versions: readonly CompiledSchema[]): TableShape {
-  return { ...tableShape(t), referable: !droppedIn(versions, t.id) && referableIn(versions, t.id) };
+export function replayShape(t: CompiledBaseTable, versions: readonly SlotVersion[]): TableShape {
+  const dropped = droppedIn(
+    versions.map((v) => v.compiled),
+    t.id,
+  );
+  return { ...tableShape(t), referable: dropped ? false : referableSince(versions, t.id) };
 }
 
 /** Whether the last of `versions` no longer has `table`: nothing refers to its rows, and no item on it can be decided. */

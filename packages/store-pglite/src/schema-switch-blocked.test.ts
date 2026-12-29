@@ -18,7 +18,9 @@ import {
   migrationStep,
   pending,
   previewDeletion,
+  query,
   readTail,
+  reconcileLog,
   resolve,
   schemaDraft,
   write,
@@ -500,101 +502,114 @@ it(
   T,
 );
 
-describe("the first reference to a table a pending deletion affects", () => {
+describe("the first reference to a table a deletion affects", () => {
   const REF = {
     name: "about",
     type: "ref",
     ref: { table: "plans", target: "row" },
     description: "which plan",
   };
-  /** Row three: inserted, corrected, and revoked by one who had not seen the correction. */
-  async function candidate(sv = 1): Promise<{ id: string; due: string }> {
-    const first: Any = await said(
-      "three-ONE",
-      {
-        table: "plans",
-        intent: "insert",
-        set: { title: "three" },
-      },
-      sv,
-    );
-    const at = { table: "plans", ...first.ops[0].target, ver: first.ops[0].ver };
-    await said("three-TWO", { ...at, intent: "correct", set: { title: "third" } }, sv);
-    await said("three-REVOKE", { ...at, intent: "revoke" }, sv);
-    expect(await rowsOf("SELECT type FROM pending_items WHERE state = 'open'")).toEqual([
-      { type: "conflict" },
-    ]);
-    return remove("three-TWO");
-  }
   const plans = () => table("plans", "none");
   const trips = (more: readonly object[] = []) => table("trips", "none", more);
   const more = (fields: readonly object[] = []) => table("more", "none", fields);
   const submit = (doc: never): Promise<Any> =>
     schemaDraft(s.store, ctx(), { ...(doc as object), idempotency_key: `s-${++n}` } as never);
-  /** Refused as submitted, nothing logged. */
-  async function refused(doc: never, d: { id: string; due: string }) {
-    const at = await tail();
-    const e: Any = await submit(doc).then(
-      () => undefined,
-      (x) => x,
+  /** Row three: inserted, corrected, and revoked by one who had not seen the correction. */
+  async function candidate(sv: number, name = "three"): Promise<string> {
+    const first: Any = await said(
+      `${name}-ONE`,
+      { table: "plans", intent: "insert", set: { title: name } },
+      sv,
     );
-    expect([e?.code, e?.detail]).toEqual([
-      "invalid_argument",
-      {
-        reason: "pending_deletion_target",
-        param: "document",
-        deletions: [d.id],
-        expires_at: d.due,
-      },
-    ]);
-    expect(await tail()).toBe(at);
+    const at = { table: "plans", ...first.ops[0].target, ver: first.ops[0].ver };
+    await said(
+      `${name}-TWO`,
+      { ...at, intent: "correct", set: { title: `${name}, put right` } },
+      sv,
+    );
+    await said(`${name}-REVOKE`, { ...at, intent: "revoke" }, sv);
+    expect(
+      await rowsOf("SELECT type FROM pending_items WHERE state = 'open' AND target_row = $1", [
+        first.ops[0].target.row,
+      ]),
+    ).toEqual([{ type: "conflict" }]);
+    return first.ops[0].target.row;
   }
+  const seen = async (row: string): Promise<Any> =>
+    ((await query(s.store, ctx(), { table: "plans" } as never)) as Any).rows.find(
+      (x: Any) => x.row === row,
+    );
+  const kindOf = (p: Promise<unknown>) =>
+    p.then(
+      () => "deleted",
+      (e: Any) => e.detail?.kind ?? e.detail?.reason,
+    );
 
-  it.each(["cancelled", "carried out"] as const)(
-    "in a new table, or an optional field of one never written, applied at once: refused until the deletion is %s",
-    async (end) => {
+  it.each(["in a new table", "in an optional field of one never written"])(
+    "%s, applied at once while a deletion that put a revoke in effect is pending: the deletion is still cancelled, all as it was",
+    async (where) => {
       await start("none");
       expect((await submit(document(1, [plans(), trips(), more()]))).outcome).toBe("applied");
-      const d = await candidate(2);
-      const inField = document(2, [plans(), trips(), more([REF])]);
-      const inTable = document(2, [plans(), trips(), more(), table("last", "none", [REF])]);
-      await refused(inField, d);
-      await refused(inTable, d);
-      if (end === "cancelled") await cancel(d.id);
-      else {
-        second += 30 * 86_400;
-        await carryOut(d.id);
-      }
-      expect((await submit(inTable)).outcome).toBe("applied");
-    },
-    T,
-  );
-
-  it(
-    "in a draft that waits: held up as one that rebuilds the table; rejected, it takes nothing away",
-    async () => {
-      await start("none");
-      const d = await candidate();
-      // It waits for the required field on `trips`, a written table no deletion affects.
-      const { id } = await open(document(1, [plans(), trips([RANK]), more([REF])]));
-      await heldUp(id, [d]);
-      await decide(id, "reject");
+      const row = await candidate(2);
+      const before = await seen(row);
+      const d = await remove("three-TWO");
+      expect(await seen(row)).toBeUndefined();
+      const tables =
+        where === "in a new table"
+          ? [plans(), trips(), more(), table("last", "none", [REF])]
+          : [plans(), trips(), more([REF])];
+      expect((await submit(document(2, tables))).outcome).toBe("applied");
+      expect(await seen(row)).toBeUndefined();
       await cancel(d.id);
+      expect(await seen(row)).toMatchObject({ values: before.values });
+      expect(await rowsOf("SELECT type FROM pending_items WHERE state = 'open'")).toEqual([
+        { type: "conflict" },
+      ]);
     },
     T,
   );
 
   it(
-    "to a table referred to already, or that no deletion affects: not held up",
+    "a draft that waits and adds it: confirmed while the deletion is pending, which is then carried out",
     async () => {
       await start("none");
+      const row = await candidate(1);
+      const d = await remove("three-TWO");
+      // It waits for the required field on `trips`, a written table no deletion affects.
+      await goesAhead((await open(document(1, [plans(), trips([RANK]), more([REF])]))).id);
+      second += 30 * 86_400;
+      await carryOut(d.id);
+      expect(await seen(row)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a revoke written before it takes effect by a deletion made after, a row referring to its row by then; one written after it is refused",
+    async () => {
+      await start("none");
+      const before = await candidate(1);
       expect((await submit(document(1, [plans(), trips(), more([REF])]))).outcome).toBe("applied");
-      await remove("plans-TWO");
-      const toTrips = { ...REF, name: "trip", ref: { table: "trips", target: "row" } };
-      const last = table("last", "none", [REF, toTrips]);
-      expect((await submit(document(2, [plans(), trips(), more([REF]), last]))).outcome).toBe(
-        "applied",
+      await said(
+        "a referrer",
+        { table: "more", intent: "insert", set: { title: "x", about: before } },
+        2,
       );
+      const after = await candidate(2, "four");
+      expect(await kindOf(remove("four-TWO"))).toBe("revoke_conflict_cleared");
+      expect(await seen(after)).toBeDefined();
+      const d = await remove("three-TWO");
+      expect(await seen(before)).toBeUndefined();
+      await cancel(d.id);
+      expect(await seen(before)).toBeDefined();
+      // Replayed from empty, the log gives the same tables.
+      const scratch = await openReusable("saveslot-switch-blocked-scratch-");
+      try {
+        const r = await reconcileLog({ live: s.store, scratch: scratch.store });
+        expect([r.mismatches, r.mismatches_total]).toEqual([[], 0]);
+      } finally {
+        await scratch.close();
+      }
     },
     T,
   );

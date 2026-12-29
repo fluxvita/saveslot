@@ -2411,19 +2411,13 @@ function blockedBy(
 
 /**
  * A draft whose switch a deletion still pending holds up (05 §6 `pending_list`): it would rebuild
- * or first refer to a table the deletion affects, which could then not be cancelled. A draft
- * that waits stays as it is; one that would apply at once was `refused`, and nothing is kept of it.
+ * a table the deletion affects, which could then not be cancelled. The draft stays as it is.
  */
-function switchBlockedBy(
-  deletions: unknown,
-  expiresAt: unknown,
-  refused = false,
-  mayCancel = true,
-): Part[] {
+function switchBlockedBy(deletions: unknown, expiresAt: unknown, mayCancel = true): Part[] {
   const ids = arr(deletions);
   const one = ids.length <= 1;
   const which = ids.length > 0 ? t` (${whichAndDue(ids, expiresAt)})` : [];
-  return t`its switch rebuilds or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. ${refused ? t`Submit it again` : t`Confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids, mayCancel) : []}`;
+  return t`its switch rebuilds a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. Confirm this same draft after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids, mayCancel) : []}`;
 }
 
 const whichAndDue = (ids: readonly unknown[], expiresAt: unknown): Part[] =>
@@ -2459,7 +2453,7 @@ function choicesOf(r: R, who?: RenderFor): Line[] {
     if (r["type"] === "schema_change") {
       const left = arr(r["decisions"]).map((d) => [codeIn(d, DECISIONS)]);
       return [
-        t`  Cannot be confirmed for now: ${switchBlockedBy(b["deletions"], b["expires_at"], false, mayCancel)}`,
+        t`  Cannot be confirmed for now: ${switchBlockedBy(b["deletions"], b["expires_at"], mayCancel)}`,
         ...(left.length > 0 ? [t`  Choices: ${join(left, t` / `)}`] : []),
       ];
     }
@@ -2734,7 +2728,7 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
     // Blocked by a deletion still pending: no decision named, and the detail says which deletion.
     const decide =
       open && x["blocked"] === true && x["type"] === "schema_change" && mayDecide(x["type"], who)
-        ? t` · cannot be confirmed for now: its switch rebuilds or first refers to a table a deletion still pending affects (pending_show ${idOf(x["id"])} says which); it can be rejected`
+        ? t` · cannot be confirmed for now: its switch rebuilds a table a deletion still pending affects (pending_show ${idOf(x["id"])} says which); it can be rejected`
         : open && x["blocked"] === true && x["type"] !== "schema_change"
           ? t` · no decision for now: a deletion still pending affects its target (pending_show ${idOf(x["id"])} says which)`
           : open && x["type"] === "deletion"
@@ -6034,10 +6028,6 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
       // A draft's confirmation: no target, the decision is what is refused.
       if (error["param"] === "decision") {
         return t`This draft cannot be confirmed for now: ${switchBlockedBy(error["deletions"], error["expires_at"])}`;
-      }
-      // One that would have applied as it was submitted.
-      if (error["param"] === "document") {
-        return t`This change cannot be made for now: ${switchBlockedBy(error["deletions"], error["expires_at"], true)}`;
       }
       return blockedBy(t`The target`, error["deletions"], error["expires_at"]);
     }

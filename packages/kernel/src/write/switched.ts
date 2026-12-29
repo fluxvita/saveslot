@@ -291,7 +291,7 @@ export async function heldInShape(
 export function crossingsOf(
   versions: readonly SlotVersion[],
   table: string,
-  referable: boolean | undefined,
+  referable: boolean | number | undefined,
 ): RowCrossing[] {
   const shape = (v: SlotVersion): TableShape => ({
     ...tableShape(v.compiled.tables.find((t) => t.id === table) as CompiledBaseTable),

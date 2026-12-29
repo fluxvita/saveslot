@@ -332,7 +332,7 @@ Cancelling is also computed by the definition: treat that deletion as if it had 
 
 **During the grace period, no decision can be made on the rows affected by this deletion.** The conflicts and items awaiting confirmation on those rows cannot be handled for the time being, and a write on them cannot be undone (`undo`) either; ordinary writes go on as usual. The item's details say which deletion blocks it and when that deletion expires. To handle them, wait for the expiry, or cancel the deletion first. This is the rule because a decision is made by a person looking at the data of that moment, and during the grace period what they see is the state after the deletion, which would change back once the deletion is cancelled.
 
-**During the grace period, a schema change that would leave this deletion with no way to be cancelled cannot be confirmed either**: one that rebuilds the table an affected row is in (other than by only adding optional fields without a `backfill`), or lets it be referred to (`ref`) for the first time. A change of this last kind that would take effect at once is refused; submit it again afterwards. A draft that waits stays and can be rejected; once the deletion is executed at expiry or cancelled, the same draft can be confirmed.
+**During the grace period, a schema change that would leave this deletion with no way to be cancelled cannot be confirmed either**: one that rebuilds the table an affected row is in (other than by only adding optional fields without a `backfill`). The draft stays and can be rejected; once the deletion is executed at expiry or cancelled, the same draft can be confirmed.
 
 ### At expiry: physical erasure
 

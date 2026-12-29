@@ -170,6 +170,23 @@ describe("a deletion's replay of a stale revoke whose conflict the deletion clea
     expect(caught).toMatchObject({ reason: "invalid" });
   });
 
+  it("on a table first referred to at an event: refused where the revoke came after it, in effect where before", () => {
+    const { table, steps } = judged(EVENT_SCHEMA, ops, []);
+    const records = steps.map((x) => x.judgement.record);
+    const since = (event: number) => replayDeletion({ ...table, referable: event }, records, gone);
+    // The revoke is event 31.
+    expect(() => since(29)).toThrow(/on a table referred to/);
+    expect(since(35).state.revoked({ upTo: 30 as never })).toBe(true);
+    const { state, ...rest } = since(35);
+    const { state: never, ...others } = replayDeletion(
+      { ...table, referable: false },
+      records,
+      gone,
+    );
+    expect(state.items).toEqual(never.items);
+    expect(rest).toEqual(others);
+  });
+
   it("on a table nothing refers to: replayed as before, the revoke in effect, as the reference gives", () => {
     const { table, steps } = judged(EVENT_SCHEMA, ops, []);
     const records = steps.map((x) => x.judgement.record);
@@ -246,6 +263,15 @@ describe("a deletion's replay of a revoke that was a no-op when written and take
     }
     expect(caught).toMatchObject({ reason: "invalid" });
   });
+
+  it("on a table first referred to at an event: refused where the revoke came after it, in effect where before", () => {
+    const { table, steps } = judged(EVENT_SCHEMA, ops, []);
+    const records = steps.map((x) => x.judgement.record);
+    const since = (event: number) => replayDeletion({ ...table, referable: event }, records, gone);
+    // #33 is event 34; #23 has its decision, executed as recorded either way.
+    expect(() => since(30)).toThrow(/on a table referred to/);
+    expect(since(35).state.revoked({ upTo: 33 as never })).toBe(true);
+  });
 });
 
 describe("a deletion's replay of awaiting revokes it would put in effect, on a table referred to", () => {
@@ -265,10 +291,10 @@ describe("a deletion's replay of awaiting revokes it would put in effect, on a t
     ]),
     referenced: new Set<number>(),
   });
-  const replayed = (records: readonly unknown[], confirms: number[]) => {
+  const replayed = (records: readonly unknown[], confirms: number[], table = R) => {
     try {
       replayDeletion(
-        R,
+        table,
         records as never,
         gone,
         [],
@@ -315,6 +341,21 @@ describe("a deletion's replay of awaiting revokes it would put in effect, on a t
     expect(replayed(records, [21])).toMatchObject({
       reason: "not_implemented",
       detail: { kind: "revoke_awaiting_now_effective", op: 20, events: [21] },
+    });
+  });
+
+  it("the table first referred to after the revokes: none refused, the first in effect", () => {
+    const records = run(R, [
+      write(10, 9, { f2: "a" }),
+      write(12, 11, { f2: "b" }),
+      revoke(20, 13, { hold: true }),
+      revoke(30, 13, { hold: true }),
+    ]).state.records;
+    expect(replayed(records, [21, 31], { ...R, referable: 40 })).toBeUndefined();
+    // Between them: the later one only.
+    expect(replayed(records.slice(0, 3), [21], { ...R, referable: 25 })).toBeUndefined();
+    expect(replayed(records, [21, 31], { ...R, referable: 15 })).toMatchObject({
+      detail: { kind: "revoke_awaiting_now_effective", events: [21, 31] },
     });
   });
 });

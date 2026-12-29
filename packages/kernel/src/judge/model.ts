@@ -58,11 +58,13 @@ export interface TableShape {
    */
   readonly keyFields?: readonly FieldId[];
   /**
-   * Whether a row of the table may be referred to (a ref field of the slot names this table in
-   * any schema version the log has had): high impact ② may decide a revoke of it, which a
-   * deletion's replay cannot judge again without the referrers (`referableIn`, apply/cut-off.ts).
+   * Whether a row of the table may be referred to (a ref field of the slot names this table): high
+   * impact ② may decide a revoke of it, which a deletion's replay cannot judge again without the
+   * referrers. A number: from that event on, the first version with such a field having taken effect
+   * there (`referableSince`, apply/cut-off.ts); nothing referred to a row when a revoke before it
+   * was written.
    */
-  readonly referable?: boolean;
+  readonly referable?: boolean | number;
 }
 
 // ---------------------------------------------------------------------------------------------

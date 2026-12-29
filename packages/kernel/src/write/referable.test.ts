@@ -1,9 +1,10 @@
-// `referableIn`: a table may be referred to when a ref field names it in any schema version
-// the slot has had, not only the current one.
+// `referableSince`: a table may be referred to from the switch to the first schema version in which a
+// ref field names it, whatever the later ones have.
 
-import type { CompiledSchema, TableId } from "@fluxvita/saveslot-contract-core";
+import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
-import { referableIn } from "../apply/cut-off.ts";
+import { referableSince } from "../apply/cut-off.ts";
+import type { SlotVersion } from "../apply/shapes.ts";
 import { replayShape } from "./plan.ts";
 
 const table = (id: string, refTo?: string) => ({
@@ -28,29 +29,36 @@ const table = (id: string, refTo?: string) => ({
       : []),
   ],
 });
-const version = (...tables: ReturnType<typeof table>[]) =>
-  ({ tables }) as unknown as CompiledSchema;
+/** The versions, switched to at events 10, 20, … */
+const versions = (...of: ReturnType<typeof table>[][]) =>
+  of.map((tables, i) => ({
+    sv: i + 1,
+    switchedSeq: (i + 1) * 10,
+    compiled: { tables } as unknown as CompiledSchema,
+    changes: [],
+  })) as unknown as SlotVersion[];
+const plain = [table("t1"), table("t2")];
+const referring = [table("t1"), table("t2", "t1")];
 
-describe("referableIn", () => {
-  it("a ref field naming the table, in some version: referable; none in any: not", () => {
-    const v1 = version(table("t1"), table("t2", "t1"));
-    const v2 = version(table("t1"), table("t2"));
-    expect(referableIn([v2], "t1" as TableId)).toBe(false);
-    expect(referableIn([v1, v2], "t1" as TableId)).toBe(true);
-    expect(referableIn([v1, v2], "t2" as TableId)).toBe(false);
+describe("referableSince", () => {
+  it("the switch to the first version with a ref field naming the table; none in any: false", () => {
+    expect(referableSince(versions(plain), "t1")).toBe(false);
+    expect(referableSince(versions(plain, referring), "t1")).toBe(20);
+    expect(referableSince(versions(referring, plain), "t1")).toBe(10);
+    expect(referableSince(versions(plain, referring, plain, referring), "t1")).toBe(20);
+    expect(referableSince(versions(plain, referring), "t2")).toBe(false);
   });
 
   it("a table referring to itself is referable", () => {
-    expect(referableIn([version(table("t1", "t1"))], "t1" as TableId)).toBe(true);
+    expect(referableSince(versions([table("t1", "t1")]), "t1")).toBe(10);
   });
 });
 
 describe("replayShape", () => {
-  it("gives referable always, from every version", () => {
-    const v1 = version(table("t1"), table("t2", "t1"));
-    const v2 = version(table("t1"), table("t2"));
-    const t1 = v2.tables[0] as never;
-    expect(replayShape(t1, [v2]).referable).toBe(false);
-    expect(replayShape(t1, [v1, v2]).referable).toBe(true);
+  it("gives referable always, from every version; false once the table is dropped", () => {
+    const t1 = plain[0] as never;
+    expect(replayShape(t1, versions(plain)).referable).toBe(false);
+    expect(replayShape(t1, versions(referring, plain)).referable).toBe(10);
+    expect(replayShape(t1, versions(referring, [table("t2")])).referable).toBe(false);
   });
 });

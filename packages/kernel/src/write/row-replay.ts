@@ -18,7 +18,7 @@
 // A row only a cancellation touched (its restatement) and no pending deletion lists is read as
 // given too.
 
-import { referableIn } from "../apply/cut-off.ts";
+import { referableSince } from "../apply/cut-off.ts";
 import { slotVersions } from "../apply/shapes.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { OpRecord, RowCrossing } from "../judge/index.ts";
@@ -44,7 +44,10 @@ export interface RowRecords {
 /** What a transaction reads once for all the rows it judges: the slot's deletions and versions. */
 interface TxCache {
   prior: Map<string, PriorLog>;
-  shapes: Map<string, { readonly referable: boolean; readonly crossings: readonly RowCrossing[] }>;
+  shapes: Map<
+    string,
+    { readonly referable: number | false; readonly crossings: readonly RowCrossing[] }
+  >;
   others: Map<string, boolean>;
 }
 const perTx = new WeakMap<ReadTx, TxCache>();
@@ -135,10 +138,7 @@ export async function rowRecords(
     let shapes = cache.shapes.get(`${slot}\u0000${ctx.table}`);
     if (shapes === undefined) {
       const versions = await slotVersions(tx, slot);
-      const referable = referableIn(
-        versions.map((v) => v.compiled),
-        ctx.table,
-      );
+      const referable = referableSince(versions, ctx.table);
       shapes = { referable, crossings: crossingsOf(versions, ctx.table, referable) };
       cache.shapes.set(`${slot}\u0000${ctx.table}`, shapes);
     }

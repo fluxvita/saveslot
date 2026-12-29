@@ -521,7 +521,7 @@ describe("pending (06 §5.1)", () => {
     const items = (LIST as unknown as { items: Record<string, unknown>[] }).items;
     const listed = { items: [{ ...items[0], type: "schema_change", blocked: true }] };
     expect(render(pendingList(listed as never, NOW), terminal)).toContain(
-      " · cannot be confirmed for now: its switch rebuilds or first refers to a table a deletion still pending affects (pending show says which)",
+      " · cannot be confirmed for now: its switch rebuilds a table a deletion still pending affects (pending show says which)",
     );
     const detail = (deletions: string[]) =>
       render(
@@ -544,7 +544,7 @@ describe("pending (06 §5.1)", () => {
         .split("\n")
         .slice(-2);
     expect(detail(["pi_4KWKRM296X61WJ8V"])).toEqual([
-      "  cannot be confirmed for now: its switch rebuilds or first refers to a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: confirm this same draft after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
+      "  cannot be confirmed for now: its switch rebuilds a table a deletion still pending affects (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z), and it could not be cancelled after that: confirm this same draft after it has run; cancelling it (saveslot deletion cancel pi_4KWKRM296X61WJ8V) brings back what it removed",
       "  choices: reject",
     ]);
     expect(detail(["pi_4KWKRM296X61WJ8V", "pi_5KWKRM296X61WJ8V"])[0]).toContain(
