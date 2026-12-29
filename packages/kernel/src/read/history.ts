@@ -301,12 +301,15 @@ async function located(
     // Compare each stored key value, decoded from all its columns (a zoned date-time has two: the
     // instant and the zone), with the one given. Not a cell whose value a deletion still pending
     // removed (03-data-model/03-deletion «Version table»): a key that only deleted content held answers
-    // as one never held, else a guess could tell it was.
+    // as one never held, else a guess could tell it was. Each cell is judged at the last operation
+    // it was in effect at: an open one of a table in use still is, and a dropped table's goes by its
+    // own, as nothing closes it once the table is dropped.
+    const lastIn = `COALESCE(v.rec_to - 1, ${held === undefined ? Number.MAX_SAFE_INTEGER : "v.rec_from"})`;
     const columns = selectOf(f);
     const cells = await tx.query<Record<string, string | null>>(
       `SELECT DISTINCT v.row_id, ${columns.map((c, i) => `${c} AS v${i}`).join(", ")}
          FROM ${versions} v WHERE v.field_id = $1
-           AND NOT ${cellWithheld("v", await withholdingIn(tx), holding)}`,
+           AND NOT ${cellWithheld("v", await withholdingIn(tx), holding, lastIn)}`,
       [f.id],
     );
     const want = canonicalize(r.value as JsonValue);
@@ -532,7 +535,7 @@ async function cellsAsOf(tx: ReadTx, t: CompiledBaseTable, id: string, s: number
   const r = await tx.query<Cell>(
     `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value, src_event,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
-       ${cellWithheld("v", withholding, t)} AS withheld, ${cols.join(", ")}
+       ${cellWithheld("v", withholding, t, "$2")} AS withheld, ${cols.join(", ")}
      FROM ${versions} v
      WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
     [id, s],

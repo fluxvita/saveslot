@@ -306,7 +306,7 @@ export async function timelineInTx(
   };
   await loadItems(events.map((e) => e.seq));
 
-  // Values before: the cells each operation closed.
+  // Values before: the cells each operation closed, judged just before it.
   const closed = await tx.query<Record<string, unknown>>(
     `SELECT field_id, rec_to, ${
       t.time.type === "state"
@@ -314,7 +314,7 @@ export async function timelineInTx(
           ? "valid_from::text AS vf, valid_to::text AS vt"
           : `to_char(valid_from, ${INSTANT_TEXT}) AS vf, to_char(valid_to, ${INSTANT_TEXT}) AS vt`
         : "NULL AS vf, NULL AS vt"
-    }, ${cellWithheld("v", await withholdingIn(tx), t)} AS withheld,
+    }, ${cellWithheld("v", await withholdingIn(tx), t, "v.rec_to - 1")} AS withheld,
        ${t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`)).join(", ")}
      FROM ${versions} v WHERE row_id = $1 AND rec_to IS NOT NULL`,
     [target.id],
