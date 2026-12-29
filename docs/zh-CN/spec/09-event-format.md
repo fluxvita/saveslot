@@ -609,7 +609,7 @@
 
 **吊销一个人时，用户主体或成员，他签发的、仍有效的连接实例一起吊销**：每个主体一条事件、各是一次操作，在同一个事务里；连接实例在前，按登记的次序，这个人在最后，`actor` 与 `trigger` 都相同。`apply` 不核这一组齐不齐，所以**认证时核签发者是必须的**，不是多一层防护：连接实例的权限取它自己与签发者现在的交集，签发者已吊销就什么都没有，漏了吊销的那个也用不了（[`04-contract.md`](04-contract.md) 第 12 节「成员」）。
 
-四个 `v`（§1.6）：`principal` 是用户主体的，不论谁发起，是 `v` = 4；`principal` 不是用户主体的，`trigger` 是 `restore` 的是 `v` = 2，是 `account_deleted` 的是 `v` = 3，其余照旧是 `v` = 1，字节与以前相同。`restore` 是 0.4.0 才给这个类型加的取值，只认 `v` = 1 的内核不接受它；按 §1.6 带了旧内核不认识的形状就要更高的 `v`，这样 0.3.x 重放时在这条事件上报「版本不认识」（`unknown_version`），而不是「事件不合法」；带它的导出清单是版本 2（§1.7），0.3.x 导入时在清单这一步就报 `newer_version`（§8）。`v` = 2 只有这一种写法：`actor` 是 `system`，`trigger` 是 `restore`。`v` = 3 也只有一种：`actor` 是 `system`，`trigger` 是 `account_deleted`，`principal` 是成员，或随一个人一起吊销的连接实例。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
+四个 `v`（§1.6）：`principal` 是用户主体的，不论谁发起，是 `v` = 4；用户主体签发的连接实例因 `account_deleted` 随他一起吊销的，也是 `v` = 4，因为 0.7 只收成员签发的这一种；其余的，`trigger` 是 `restore` 的是 `v` = 2，是 `account_deleted` 的是 `v` = 3，其余照旧是 `v` = 1，字节与以前相同。`restore` 是 0.4.0 才给这个类型加的取值，只认 `v` = 1 的内核不接受它；按 §1.6 带了旧内核不认识的形状就要更高的 `v`，这样 0.3.x 重放时在这条事件上报「版本不认识」（`unknown_version`），而不是「事件不合法」；带它的导出清单是版本 2（§1.7），0.3.x 导入时在清单这一步就报 `newer_version`（§8）。`v` = 2 只有这一种写法：`actor` 是 `system`，`trigger` 是 `restore`。`v` = 3 也只有一种：`actor` 是 `system`，`trigger` 是 `account_deleted`，`principal` 是成员，或随成员一起吊销的、他签发的连接实例。对已经吊销或停用的主体再吊销，不论谁发起，都不产生事件：已吊销、已停用的连接实例也写不出一条吊销自己的事件。
 
 `apply`：维护 `principals`（种类、名称、scope、slot 范围、签发者、状态；scope 与 slot 范围由最近一条 `principal.registered` 或 `principal.scope_changed` 得出）。状态由事件得出：`principal.revoked` 之后是已吊销（`revoked`）；`tenant.imported` 把它之前登记、仍有效的主体置为已停用（`disabled`，§5.2），已吊销的保持已吊销；都没有的是有效的。令牌本身不在日志里，在控制面。
 
