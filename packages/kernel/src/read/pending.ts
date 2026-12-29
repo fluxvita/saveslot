@@ -992,8 +992,8 @@ async function sideOf(
   op: number,
   o: {
     readonly withheld?: boolean;
-    /** With what a `values.resettled` up to this operation has since put right (./put-right.ts). */
-    readonly putRight?: At & { readonly upTo: number };
+    /** Each value as its contribution gives it, converted (./put-right.ts). */
+    readonly putRight?: At;
   } = {},
 ) {
   const t = table as CompiledBaseTable;
@@ -1001,7 +1001,7 @@ async function sideOf(
   const cells =
     o.putRight === undefined
       ? read
-      : await putRight(tx, { ...o.putRight, table: t, row: e.row as string, at: op }, read);
+      : await putRight(tx, { ...o.putRight, table: t, row: e.row as string }, read);
   // Read by record time: a row inside a stretch an executed deletion erased has no cell then, and
   // the side says so (03-deletion «The version table when a deletion is executed»).
   const erased =
@@ -1151,11 +1151,11 @@ async function conflictOf(
   // The merge base is a past operation: its cells as recorded then, less what a deletion still
   // pending removed (03-data-model/03-deletion «Version table»): such a field is left out of the values
   // and `previous` is marked. Not the state at that place in the replay, which `take_previous`
-  // writes back: with the mark, the two may differ. A value a `values.resettled` has put right since
-  // is given right: the one of then is not what the decision goes back to.
+  // writes back: with the mark, the two may differ. A value that read as something other than what
+  // was written, converted, is given right: the one of then is not what the decision goes back to.
   const base = await sideOf(tx, e, n, table, e.mergeBase, {
     withheld: true,
-    putRight: { ...at, upTo: versionOp },
+    putRight: at,
   });
   const partial = partialOf(base);
   // What `take_previous` does not write back: fields the writes since gave, dropped by a switch.

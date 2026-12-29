@@ -22,7 +22,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { tablesRebuilt } from "../apply/cut-off.ts";
 import { decodeStored } from "../apply/rebuild.ts";
-import { constsOf, type RowItem, rowItems } from "../apply/row-items.ts";
+import { constsOf, givenBefore, type RowItem, rowItems } from "../apply/row-items.ts";
 import type { SettleItem } from "../apply/settle.ts";
 import { itemsInShape, rebuildsOf, type SlotVersion, slotVersions } from "../apply/shapes.ts";
 import { cellKey, settleRowChanges } from "../apply/write-base.ts";
@@ -118,23 +118,6 @@ async function suspects(
     for (const x of written.rows) add(x.target_table, x.target_row);
   }
   return out;
-}
-
-/**
- * `items` with the content a deletion or a cancellation at `v` 1 gave read as of the item's own
- * event: such an event either has no switch before it since then, or is of a release that did not
- * convert. Any other event gives in the version of its own time.
- */
-async function givenBefore(tx: ReadTx, items: readonly RowItem[]): Promise<RowItem[]> {
-  const givers = [...new Set(items.flatMap((x) => (x.shapeSeq === x.event ? [] : [x.shapeSeq])))];
-  if (givers.length === 0) return [...items];
-  const r = await tx.query<{ seq: unknown }>(
-    `SELECT seq FROM log_events WHERE seq = ANY($1)
-       AND type IN ('deletion.confirmed', 'deletion.cancelled') AND header::jsonb ->> 'v' = '1'`,
-    [givers] as never,
-  );
-  const old = new Set(r.rows.map((x) => Number(x.seq)));
-  return items.map((x) => (old.has(x.shapeSeq as number) ? { ...x, shapeSeq: x.event as Seq } : x));
 }
 
 const same = (a: FieldValue, b: FieldValue) =>
