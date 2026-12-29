@@ -1,5 +1,52 @@
 # @fluxvita/saveslot-client
 
+## 0.7.0-rc.0
+
+### Minor Changes
+
+- 4d9ff4a: A web session may now ask to issue a connection, widen a connection's slot range, change a slot's policy and export. None of them is carried out for the page: the server records the operation with its parameters and answers 403 `reverification_required`, and the person confirms that record on the command line with `saveslot approve`, in local mode and in server mode. The result (a token, the exported file) goes to the command line and never to the page. One not confirmed within 10 minutes expires, and signing out of the viewer voids what that session asked for. In server mode the control database gets the table `pending_operations`, in the same upgrade of remote authorization 5 to 6 as the sign-in instants. `saveslot server web revoke-all` also voids every operation that waits, and says how many.
+- fb3f694: **Breaking for TypeScript callers**: `WriteResult` and `ResolveResult` are now unions told apart by `replayed`: `FirstWriteResult | ReplayedWriteResult`, `FirstResolveResult | ReplayedResolveResult`. The JSON is the same as before. A receipt given again (`replayed: true`) could already lack what a deletion took since; the types now say so. What to change:
+  
+  - Look at `replayed` before reading, in `fields`, the `item`, `effective`, `current_ver`, `previous` or `impact` of a candidate or a part awaiting confirmation, or the `valid` of a part: in a replayed receipt each may be absent. After `if (r.replayed === true) …`, what is left is a first receipt, with these keys as they were.
+  - An entry of `ops` that is only `{ op_index }`, and `original_deleted`, are in a replayed receipt only. In a first receipt every entry of `ops` is an `OpResult`.
+  - `interface X extends WriteResult` no longer compiles, as an interface cannot extend a union: write `type X = WriteResult & { … }`, or extend one of the two. The same for `ResolveResult`.
+  
+  `ReplayedOpResult` and `ReplayedFieldResult` are the types of an op's and a field's result in a replayed receipt.
+- 487afce: In server mode, you can share one Artifact with another account of the same deployment. `saveslot artifact share` shows which columns that account would see and gives an invitation link, once. When the person has accepted it, `saveslot artifact share-confirm` shows who it is, with a short code to compare with theirs, and shares it. They see live results and never the SQL, the slot or any other Artifact. `saveslot artifact shares` lists what is shared, and `saveslot artifact unshare` ends it at once.
+  
+  - A share is paused when what it covers changes: a query, a parameter, a bound column, or the definition of a table it reads. `share-confirm` shows the change, with the SQL before and after, and resumes it.
+  - One asked for in the web viewer or in the deployer's front end waits until you confirm it on the confirmation page or with `saveslot approve`.
+  - What the other account views is in your read records, marked with the share. It does not count as read by you.
+  - The preview and the receipt of a deletion say with how many accounts an Artifact that reads the slot is shared.
+  
+  The operations are `artifact.share_invite`, `artifact.shares`, `artifact.share_confirm`, `artifact.unshare`, `shared.list` and `shared.evaluate`, for user sessions and web sessions only: a connection cannot share. In local mode they answer `not_in_this_version`.
+
+### Patch Changes
+
+- Updated dependencies [c69036f]
+- Updated dependencies [8d6fa48]
+- Updated dependencies [63901b8]
+- Updated dependencies [f54a3f8]
+- Updated dependencies [4d9ff4a]
+- Updated dependencies [47398bd]
+- Updated dependencies [3073c91]
+- Updated dependencies [70a5997]
+- Updated dependencies [f3f59ef]
+- Updated dependencies [3a0f5ae]
+- Updated dependencies [c3b94f3]
+- Updated dependencies [7038233]
+- Updated dependencies [0e028f4]
+- Updated dependencies [b12c717]
+- Updated dependencies [5c7b1d3]
+- Updated dependencies [4dab32a]
+- Updated dependencies [2492a01]
+- Updated dependencies [fb3f694]
+- Updated dependencies [487afce]
+- Updated dependencies [35b88ce]
+- Updated dependencies [3f29ca1]
+- Updated dependencies [c3b8823]
+  - @fluxvita/saveslot-contract@0.7.0-rc.0
+
 ## 0.6.2
 
 ### Patch Changes

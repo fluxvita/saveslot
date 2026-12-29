@@ -1,5 +1,29 @@
 # @fluxvita/saveslot-contract-core
 
+## 0.7.0-rc.0
+
+### Minor Changes
+
+- c69036f: Application-layer storage has a table for the shares of Artifacts, and its format is now 2: a tenant's storage is upgraded when it is first opened, with nothing to do. A version before this one refuses Artifacts on a tenant opened by this one.
+- 3073c91: What was written to a table dropped since can be deleted by its source, and that deletion cancelled; a source that also wrote to other tables is deleted whole. Until now both were refused with `internal`, so that such a source could never be deleted. The preview, the receipts and the item's details name the table by the last name it had, with its ID in the new optional `dropped_table`, as another table may have that name now. The table stays dropped, and none of its items is opened again. A schema change that drops a table no longer names it in `source_deletion_lost`. A log with such a deletion can be replayed and imported by 0.7.0 or later only; an earlier version says that a newer one wrote it.
+- 0e028f4: The log can record members: people other than the owner who can enter a tenant. No command and no page makes one yet. For a host of the kernel, `registerMember`, `renameMember`, `changeMember`, `revokeMember` and `revokeOnAccountDeletion` are new, and a member with `saveslot.connect` can issue connections, which are revoked with it.
+  
+  - The name of a connection is now unique among the connections and members of a tenant together.
+  - `Actor.kind` can be `member`. A client that lists every kind has to take it.
+  - A connection a member issued carries `member` in `connections.list`.
+  - The storage format 9 that comes with this release now also holds who issued each connection. A store made by an unreleased build of `main` at format 9 is not upgraded: make it again.
+  - An export with a member's events has `event_format` 5, which 0.6 refuses, saying that a newer version wrote it.
+- 5c7b1d3: Deleting a source now also clears what a write that cites it says besides values. When a write refers to a message recorded earlier and none of its values rest on it (it changes nothing, or its values are pointed at other evidence), its task label, request key or idempotency key, temporary names and, where the message was its evidence, the interval as written used to stay in the log and in exports. The write now records which earlier sources it cites, so a later deletion finds it.
+  
+  Writes made before this version did not record it: deleting the source does not find them. An export of a slot where such a write changed nothing says `event_format` 5, which 0.6 does not import.
+  
+  A deletion refused because of a premise (`not_in_this_version`, `kind: "premise"`) now names in `ops` the writes that declared the premises, and in `sources` which of the sources asked for meet one, so the others can be deleted without them. In `sources` of an error, `state` is now optional.
+- 4dab32a: This version reads writes made on the page of an Artifact, which a later version will record; it writes none. A source's `kind` can be `page_action`: the request of such a write, one for the values the user gave (level `user_stated`) and one for those the page preset (`agent_inferred`). It is listed, searched, read and deleted as an `api_call` is, and cannot be given or referred to as evidence. More kinds may follow: a client shows one it does not know as it is. A field whose value came from a `page_action` has a `level` with `literal: "na"`; until now a `level` came only with `literal: "hit"`.
+  
+  The event format version is 5 and the tenant storage format 9: a store is upgraded in place when this version first opens it, and 0.6 then refuses to open it, so going back means putting back the backup made before the upgrade.
+- 900c673: This version reads what a later version will record when a deletion touches the premises of other writes; it writes none of it, and still refuses such a deletion. It replays a deletion that lists the date range of a premise, its cancellation and its being carried out, and a `premise.changed` that says which earlier operation a mark goes back to. These events belong to event format version 5: 0.6 refuses an export that holds one.
+- 74aace1: The log has a new event, `values.resettled` (its `v` is 5, in event format version 5), with the version intent `values_repair`: rows and derived groups whose stored values are not what their contributions give are settled again from those contributions, under the user who confirmed it. This version reads and replays the event; nothing writes it yet. An export file that holds one is refused by 0.6 and earlier when they read its manifest. `activity` lists such an operation under the kind `write`.
+
 ## 0.6.2
 
 No changes in this release.
