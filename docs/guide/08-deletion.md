@@ -8,7 +8,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 > This chapter describes the complete design and marks on the spot what the first version does not do.
 >
-> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. **Deleting a whole slot** (section 12) is provided too.
+> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. The one met most easily: **a deletion that touches the premises of a write is refused as a whole in this version**. That is so when a row the content is on is named as a premise by another write, when that row declared a premise itself, or when the date of a premise came from a source to be deleted; the refusal says which sources to leave out so that the rest can be deleted. Where this chapter speaks of deletion and premises, it describes the design, which this version does not reach yet. **Deleting a whole slot** (section 12) is provided too.
 
 ## 1. First, tell them apart: three kinds of "deletion", and deletion is not correction
 
@@ -18,7 +18,7 @@ When a user says "delete it", they may mean three different things (one more is 
 |---|---|---|---|
 | Revoke a row | This record should not exist ("that entry is a duplicate") | An ordinary write with intent `revoke`. The row is marked as revoked; the history and the original words are both kept | Yes |
 | Evidence deletion | The original words should not be kept, but the data derived from them may stay | Deletes only the original text; the values stay | No |
-| Privacy deletion | Forget it completely | The original text and everything derived from it are dealt with | Yes (specified by source data); only the preview and the confirmation in this version |
+| Privacy deletion | Forget it completely | The original text and everything derived from it are dealt with | Yes (specified by source data) |
 
 What tells them apart is the user's intent, which the agent has to judge:
 
