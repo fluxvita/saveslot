@@ -113,7 +113,7 @@ const deleteIt = async () => {
   const found = await s.store.read((tx) =>
     tx.query<{ source_id: string }>(
       `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
-       WHERE c.path = 'text' AND c.body LIKE '"DEL%' OR c.path = 'text' AND c.body LIKE 'DEL%'`,
+       WHERE c.path = 'text' AND c.body LIKE '%"DEL%'`,
     ),
   );
   expect(found.rows).toHaveLength(1);
