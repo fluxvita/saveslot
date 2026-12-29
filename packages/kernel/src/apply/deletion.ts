@@ -753,6 +753,43 @@ function withoutAddedFields(
 }
 
 /**
+ * `changes` of a row touched and not listed, without closing an empty cell no item gives where no
+ * cell opens: the one a switch left open under its constant (./rebuild.ts, `withoutEmpty`), which
+ * settling anew does without. The event, as it was first applied, left such a row's cells as they
+ * were (`planRows`), and so does a replay in which an earlier deletion is cleared already.
+ */
+function withoutClosingEmpty(
+  changes: readonly Change[],
+  openCells: DeletionRow["openCells"],
+): readonly Change[] {
+  return changes.map((c) => {
+    if (c.kind !== "cells") return c;
+    const [field, from, to] = ["field_id", "valid_from", "valid_to"].map((x) =>
+      c.columns.indexOf(x),
+    ) as [number, number, number];
+    const at = (a: SqlValue | undefined, b: SqlValue | undefined) =>
+      [{ from: a ?? null, to: b ?? null } as Interval] as IntervalSet;
+    const stays = (x: (typeof c.close)[number]) => {
+      const cell = openCells.find(
+        (y) => y.field === x.field && y.valid_from === x.valid_from && y.rec_from === x.rec_from,
+      );
+      return (
+        cell !== undefined &&
+        cell.src === null &&
+        !cell.no_value &&
+        !cell.revoked &&
+        !c.rows.some(
+          (y) =>
+            y[field] === x.field &&
+            meet(at(y[from], y[to]), at(cell.valid_from, cell.valid_to)).length > 0,
+        )
+      );
+    };
+    return { ...c, close: c.close.filter((x) => !stays(x)) };
+  });
+}
+
+/**
  * The first piece of a field of the row, outside the stretches `listed` gives of it, that another
  * item gives once settled than its open cells say, in words; none when there is none.
  */
@@ -895,7 +932,7 @@ function planRows(
     // (a row touched and not listed does not change) and below (outside the stretches listed each
     // piece keeps its giver). What the result lists, its gaps and its outcome are held as ever.
     if (result === undefined && row.staleBefore) {
-      changes.push(...settledChanges);
+      changes.push(...withoutClosingEmpty(settledChanges, row.openCells));
       continue;
     }
     if (result === undefined) {
