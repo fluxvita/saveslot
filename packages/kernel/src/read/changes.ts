@@ -620,7 +620,7 @@ export async function changesInTx(
             return {
               ...(p.hideBefore ? {} : { before: p.before }),
               ...(p.hideAfter ? {} : { after: p.after }),
-              valid: validOf(p.from, p.to, (x) => existenceEndGiven([after, before], x, stated)),
+              valid: validOf(p.from, p.to, (x) => existenceEndGiven(x, stated)),
             };
           });
         for (const f of t.fields) {

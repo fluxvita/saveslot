@@ -20,6 +20,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { endsOf as keptDays } from "./testing/kept-days.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -66,6 +67,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await s.reset();
   minute = 0;
+  covered = true;
   entity = undefined;
   ver = undefined;
   dir = mkdtempSync(join(tmpdir(), "saveslot-interval-ends-kept-anchor-"));
@@ -137,8 +139,34 @@ const entry = async (op: number, field: string): Promise<Ends[]> => {
     since: 0,
   } as never);
   const e = (r.changes as Any[]).find((x) => x.seq === op);
-  return ((e?.fields[field] ?? []) as Any[]).map((x) => endsOf(x.valid));
+  const found = ((e?.fields[field] ?? []) as Any[]).map((x) => endsOf(x.valid));
+  await byTheDefinition(op, field, found);
+  return found;
 };
+/** Tables the definition as the tests write it (kept-days.fixture.ts) covers. */
+let covered = true;
+/** `found`, the stretches an entry of `changes` gives: no end given or left out against the definition. */
+const byTheDefinition = async (op: number, field: string, found: Ends[]): Promise<void> => {
+  if (!covered) return;
+  const of = await keptDays(s.store, await versionTable(), entity as string);
+  const ats = [op, op - 1];
+  const scope = field === "*" ? "existence" : [`f${["a", "b", "c"].indexOf(field) + 1}`];
+  for (const [from, to] of found) {
+    if (from !== "—")
+      expect([from, await of.given(ats, scope, from as string)]).toEqual([from, true]);
+    else expect(await of.hidden(ats, scope, "from", to === "—" ? undefined : to)).toBeUndefined();
+    if (to !== "—") expect([to, await of.given(ats, scope, to as string)]).toEqual([to, true]);
+    else expect(await of.hidden(ats, scope, "to", from === "—" ? undefined : from)).toBeUndefined();
+  }
+};
+const versionTable = () =>
+  s.store.read(async (tx) => {
+    const r = await tx.query<{ name: string }>(
+      "SELECT relname AS name FROM pg_class WHERE relkind IN ('r', 'p') AND relname LIKE 't%ver' AND relname LIKE '%\\_\\_ver'",
+    );
+    expect(r.rows).toHaveLength(1);
+    return r.rows[0]?.name as string;
+  });
 const asOf = async (op: number): Promise<Any> =>
   history(s.store, ctx(), { table: "plan", entity, mode: "as_of", as_of: op } as never);
 const rows = async (op: number): Promise<Ends[]> => ((await asOf(op)).rows as Any[]).map(endsOf);
@@ -273,7 +301,47 @@ describe("an end is given only on a day a kept request states on the field", () 
   );
 });
 
+describe("an undo that leaves no value, and a correction given neither end", () => {
+  beforeEach(() => schema([table("date")]), T);
+
+  it.each([
+    { where: "at the row's end", more: undefined },
+    { where: "inside a longer row", more: on("20", "28", { a: "3" }) },
+  ])(
+    "existence, undone $where: both its days, which kept writes state",
+    async ({ more }) => {
+      await put("kept a", on("01", "10", { a: "1" }));
+      if (more !== undefined) await put("kept a later", more);
+      const undone = await put("kept a on", on("10", "20", { a: "2" }));
+      await put("DEL b", on("02", "03", { b: "7" }));
+      const x = await put("undo it", { intent: "correct", revert: { undo: undone } });
+      const before = await entry(x, "*");
+      expect(before).toEqual([["2026-11-10", "2026-11-20"]]);
+      await deleteIt();
+      expect(await entry(x, "a")).toEqual(before);
+      expect(await entry(x, "*")).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "a correction given neither end does not state the open end it was given",
+    async () => {
+      await put("kept a", on("01", "20", { a: "1" }));
+      await put("DEL a", { ...on("05", undefined, { a: "2" }), valid_to: "open" });
+      const x = await put("kept a, corrected", { intent: "correct", set: { a: "3" } });
+      expect(await entry(x, "a")).toEqual([["2026-11-05", null]]);
+      await deleteIt();
+      expect(await entry(x, "a")).toEqual([["—", "—"]]);
+    },
+    T,
+  );
+});
+
 describe("fields judged together", () => {
+  beforeEach(() => {
+    covered = false;
+  });
   const history1 = async () => {
     await put("kept a", on("08", "26", { a: "1" }));
     return put("DEL b", on("15", "26", { b: "2" }));
@@ -307,6 +375,7 @@ describe("fields judged together", () => {
 it(
   "a table by instant: a start of now is the operation's own instant",
   async () => {
+    covered = false;
     await schema([table("instant")]);
     await put("kept a", { valid_from: "2026-10-01T00:00:00Z", set: { a: "1" } });
     await put("DEL b", {

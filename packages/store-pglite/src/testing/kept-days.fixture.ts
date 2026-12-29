@@ -19,6 +19,8 @@ interface Kept {
 interface Cell {
   readonly field_id: string;
   readonly revoked: boolean | null;
+  /** No value there: an undo that leaves none writes such cells. */
+  readonly no_value: boolean | null;
   readonly vf: string | null;
   readonly vt: string | null;
 }
@@ -99,7 +101,7 @@ const cellsAt = async (
 ): Promise<readonly Cell[]> =>
   (
     await tx.query<Cell>(
-      `SELECT field_id, revoked, NULLIF(valid_from::text, '-infinity') AS vf,
+      `SELECT field_id, revoked, no_value, NULLIF(valid_from::text, '-infinity') AS vf,
          NULLIF(valid_to::text, 'infinity') AS vt
        FROM "${table}" WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
       [entity, at],
@@ -111,8 +113,9 @@ const meets = (c: Cell, day: string | null): boolean =>
 
 /** Whether there is a value before `day` and none after it, or the reverse. */
 const appears = (cells: readonly Cell[], day: string | null): boolean => {
-  const values = cells.filter((c) => c.field_id !== "existence");
-  if (day === null) return cells.some((c) => c.vt === null);
+  const values = cells.filter((c) => c.field_id !== "existence" && c.no_value !== true);
+  if (day === null)
+    return [...values, ...cells.filter((c) => c.revoked === true)].some((c) => c.vt === null);
   const before = values.some(
     (c) => (c.vf === null || c.vf < day) && (c.vt === null || c.vt >= day),
   );
@@ -200,6 +203,12 @@ export async function endsOf(
         .filter((c) => scope === "row" || scope === "existence" || scope.includes(c.field_id));
       // A stretch may start where another cell ends, and end where another starts.
       const ends = [...new Set(mine.flatMap((c) => [c.vf, c.vt]))].filter((d) => {
+        // Existence stops or starts where a value does or a revoke; a field's own cuts say nothing.
+        if (
+          scope === "existence" &&
+          !all.some((x) => appears(x, d) || x.some((c) => c.revoked === true && meets(c, d)))
+        )
+          return false;
         if (d === null) return side === "to" && mine.some((c) => c.vt === null);
         if (other === undefined || other === null) return true;
         return side === "to" ? d > other : d < other;
