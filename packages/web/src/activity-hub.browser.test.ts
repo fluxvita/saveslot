@@ -33,6 +33,7 @@ import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ACTIVITY_LOCK } from "./activity-hub.ts";
 import { EVALUATION_CHANNEL } from "./evaluation-share.ts";
+import { getStrings, type ViewerLocale } from "./i18n.ts";
 import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
 import { USER } from "./mock/fixtures.ts";
 import {
@@ -1394,10 +1395,11 @@ describe("the activity hub in a browser", () => {
     );
 
   /** The deletion dialog of the source of 64 rows, its preview read, and Confirm's requests. */
-  const deletionDialog = async (width: number, height: number) => {
+  const deletionDialog = async (width: number, height: number, locale: ViewerLocale = "en") => {
+    const s = getStrings(locale);
     Object.assign(scenario, { mode: "server", store: createMockStore() });
     const context = await (browser as Browser).newContext({
-      ...ENGLISH,
+      locale: locale === "en" ? ENGLISH.locale : locale,
       viewport: { width, height },
     });
     const page = await context.newPage();
@@ -1414,12 +1416,18 @@ describe("the activity hub in a browser", () => {
       });
     });
     await page.goto(`${origin}${TABLE_PAGE}/rows/r_${"0".repeat(15)}1`);
-    await page.getByRole("tab", { name: "History" }).click();
+    await page.getByRole("tab", { name: s.rowTabHistory }).click();
     await page.locator(".wv-tl-sources button, .wv-tl-sources a").first().click();
-    await page.getByRole("button", { name: "Delete source data" }).click();
+    await page.getByRole("button", { name: s.sourceDeleteAction }).click();
     const modal = page.locator(".wv-modal-wide");
     await modal.locator(".wv-grace-box").waitFor();
     const confirm = modal.locator(".wv-btn-danger");
+    /**
+     * The focus is on the answer. The page scrolls to an answer and gives it the focus just after it
+     * shows it: until then a long one reaches below the window, for a millisecond or so, in every
+     * browser.
+     */
+    const answered = () => modal.locator(".wv-modal-answer:focus").waitFor();
     /** Whether the whole element is inside the window. */
     const inView = (selector: string) =>
       modal.locator(selector).evaluate((e) => {
@@ -1431,7 +1439,7 @@ describe("the activity hub in a browser", () => {
       Object.assign(scenario, { mode: "local" });
       await context.close();
     };
-    return { page, modal, confirm, answers, sent, inView, end };
+    return { modal, confirm, answers, sent, answered, inView, end };
   };
 
   for (const [width, height] of [
@@ -1457,19 +1465,28 @@ describe("the activity hub in a browser", () => {
         const executed = {
           error: { code: "handle_expired", reason: "executed", deletion: `pi_${"4".repeat(16)}` },
         };
-        const unsupported = {
-          error: { code: "not_in_this_version", reason: "not_implemented", kind: "premise" },
-        };
-        for (const [status, body] of [
-          [409, refused],
-          [410, expired],
-          [410, executed],
-          [501, unsupported],
-          [500, { error: { code: "internal" } }],
+        const unsupported = (kind: string) => ({
+          error: {
+            code: "not_in_this_version",
+            reason: "not_implemented",
+            kind,
+            ...(kind === "pending_items_touched" ? { items: [`pi_${"5".repeat(16)}`] } : {}),
+          },
+        });
+        const kinds = ["premise", "pending_items_touched", "external_key"];
+        for (const [locale, status, body, kind] of [
+          ["en", 409, refused, undefined],
+          ["en", 410, expired, undefined],
+          ["en", 410, executed, undefined],
+          ["en", 500, { error: { code: "internal" } }, undefined],
+          ...(["en", "zh-CN"] as const).flatMap((locale) =>
+            kinds.map((kind) => [locale, 501, unsupported(kind), kind] as const),
+          ),
         ] as const) {
-          const { page, modal, confirm, answers, inView, end } = await deletionDialog(
+          const { modal, confirm, answers, answered, inView, end } = await deletionDialog(
             width,
             height,
+            locale,
           );
           // The dialog is in the middle, and its text does not touch its border.
           const box = await modal.boundingBox();
@@ -1482,12 +1499,15 @@ describe("the activity hub in a browser", () => {
           while ((await more.count()) > 0) await more.click();
           answers.push({ status, body });
           await confirm.click();
-          await modal.locator(".wv-modal-answer .wv-banner").waitFor();
-          expect(await inView(".wv-modal-answer .wv-banner"), JSON.stringify(body)).toBe(true);
-          expect(
-            await page.evaluate(() => document.activeElement?.className),
-            JSON.stringify(body),
-          ).toBe("wv-modal-answer");
+          const banner = modal.locator(".wv-modal-answer .wv-banner");
+          await banner.waitFor();
+          await answered();
+          const which = `${locale} ${JSON.stringify(body)}`;
+          expect(await inView(".wv-modal-answer .wv-banner"), which).toBe(true);
+          if (kind !== undefined)
+            expect(await banner.textContent(), which).toContain(
+              getStrings(locale).privacyDeleteUnsupportedBanner(kind),
+            );
           await end();
         }
       },
@@ -1498,7 +1518,10 @@ describe("the activity hub in a browser", () => {
     "a deletion whose preview is outdated: nothing is sent until the box says the new one was read",
     async (ctx) => {
       if (skip) return ctx.skip();
-      const { modal, confirm, answers, sent, inView, end } = await deletionDialog(1440, 900);
+      const { modal, confirm, answers, sent, answered, inView, end } = await deletionDialog(
+        1440,
+        900,
+      );
       // The mock's own answer to an outdated confirmation, with the one that replaces it.
       const outdated = await handleMock(scenario, {
         method: "POST",
@@ -1511,6 +1534,7 @@ describe("the activity hub in a browser", () => {
       await confirm.click();
       const box = modal.locator(".wv-reconfirm-box");
       await box.waitFor();
+      await answered();
       expect(await inView(".wv-reconfirm-box")).toBe(true);
       expect(await confirm.isDisabled()).toBe(true);
       await confirm.click({ force: true });
