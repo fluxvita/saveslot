@@ -107,7 +107,7 @@
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
 | 5 | 版本 4，加上 0.7.0 带来的：`principal.registered` 的 `v` = 3，登记成员；`principal.scope_changed` 的 `v` = 4，改成员的 scope 与 slot 范围；`principal.revoked` 的 `v` = 3，因账户注销吊销成员与他签发的连接实例（都见 §5.3） |
-| 6 | 版本 5，加上 0.8.0 带来的：`principal.registered` 的 `v` = 4、`principal.scope_changed` 的 `v` = 5、`principal.revoked` 的 `v` = 4，成员能写入与管理，租户的用户主体也能改权限、能吊销；`tenant.responsible_named`（`v` = 6）（都见 §5.3） |
+| 6 | 版本 5，加上 0.8.0 带来的：`principal.registered` 的 `v` = 4、`principal.scope_changed` 的 `v` = 5、`principal.revoked` 的 `v` = 4，成员能写入与管理，租户的用户主体也能改权限、能吊销，随他的账户注销一起吊销的、他签发的连接实例也是 `v` = 4；`tenant.responsible_named`（`v` = 6）（都见 §5.3） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -559,7 +559,7 @@
 
 **人的权限**：租户的用户主体与成员按同一条规则，看 `principals` 里现在记着的 `scopes`。
 
-- 创世与导入登记的用户主体有全部权限（`saveslot.delete_own` 已含在 `saveslot.delete` 里，不另列），范围是全部，那两条事件里不写出来。之后可以由 `principal.scope_changed` 改，也可以被吊销，与成员相同。
+- 创世与导入登记的用户主体有全部权限（`saveslot.delete_own` 已含在 `saveslot.delete` 里，不另列），范围是全部，那两条事件里不写出来，`principals` 里他的这两栏也是空的：用户主体的空读作全部，不是没有权限。之后可以由 `principal.scope_changed` 改，也可以被吊销，与成员相同。
 - `scopes` 含 `saveslot.manage` 的，必须同时有其余全部权限（`saveslot.delete` 一种，不是 `saveslot.delete_own`），范围必须是全部：管理的是整个租户，能导出全部、能给别人权限，少列一项只是样子。**「全部」按 `v` 固定**：`principal.registered` 的 `v` = 4 与 `principal.scope_changed` 的 `v` = 5，就是 `saveslot.read`、`saveslot.write`、`saveslot.schema`、`saveslot.delete`、`saveslot.artifact`、`saveslot.connect`、`saveslot.manage` 这七项，`apply` 按这一组核。以后加了新的 scope，由更高的 `v` 带，旧事件照旧按自己的 `v` 核。原有的管理者不自动得到新的 scope，重放旧事件时也不补：补了，同一份日志在不同版本上读出的权限就不同。由有管理权限的人用一条更高 `v` 的 `principal.scope_changed` 加上，可以加给自己：对后来新加的 scope，「给出的不超过自己有的」以有 `saveslot.manage` 为准。创世与导入登记、之后没有改过权限的用户主体也一样，他的「全部」由登记他的那条事件的 `v` 定，这两种事件现有的 `v` 都指这七项。
 - **登记成员、改名、改权限与范围、吊销别人，`actor` 当时必须有效、有 `saveslot.manage`**，由 `apply` 核；用户主体只在这份日志里已经改掉了他的这项权限、或吊销过他时才因此停止，没有登记过的与因导入停用的照旧不停：以前的日志里可能有，不能因此打不开；吊销自己与自己签发的连接实例不要它。给出的不超过 `actor` 自己有的，由操作核，`apply` 不核。
 - 「至少留一个能进来的管理者」不是日志的不变量：账户还能不能用日志里看不出，由控制面核。
