@@ -179,7 +179,12 @@ it.each(["none", "event"])(
     expect(before.effective.exists).toBe(true);
     const during = await item();
     expect(during.blocked.deletions).toEqual([id]);
-    expect([during.item_ver, during.effective]).toEqual([before.item_ver, before.effective]);
+    // All it shows, but for the decisions the pending deletion holds back meanwhile.
+    const shows = (x: Any) => {
+      const { blocked: _b, decisions: _d, user_session_only: _u, ...rest } = x;
+      return rest;
+    };
+    expect(shows(during)).toEqual(shows(before));
     await cancel(id);
     expect(await item()).toEqual(before);
     await replaysTheSame();

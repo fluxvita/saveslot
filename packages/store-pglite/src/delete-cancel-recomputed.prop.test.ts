@@ -644,6 +644,39 @@ describe("what an open item shows as in effect, read at its version", () => {
       { anchor: h.anchor } as never,
     );
 
+  // What an item shows beside the row: here what taking a candidate or going back would change. An
+  // item a deletion left behind is told by another on the row, confirmed and cancelled: that gives
+  // every open item its contents of now, and changes nothing itself.
+  it("leaves no item behind of which only the contents beside the row's values change", async () => {
+    const set = (v: string) => ({ amount: v, place: v });
+    await make({
+      fields: ["amount", "place"],
+      required: ["amount"],
+      writes: [
+        { set: set("0"), from: 10, to: "open" },
+        { set: set("1"), from: 0, to: "open", overwrites: true },
+        { set: set("2"), from: 0, to: 12, seen: 0 },
+        { set: set("3"), from: 0, to: 12, dates: true, apart: true, seen: 0 },
+      ],
+    });
+    const all = async () => {
+      const out: Record<string, unknown> = {};
+      for (const [id, x] of await h.items()) {
+        if (x.state !== "open") continue;
+        const { item_ver: _, ...shows } = (await pending(h.s.store, h.ctx(), { id })) as Any;
+        out[id] = shows;
+      }
+      return out;
+    };
+    for (const words of ["w1", "amount of w3"]) {
+      await h.deleteAll([words], `D of ${words}`);
+      const left = await all();
+      expect(Object.keys(left).length).toBeGreaterThan(0);
+      await h.cancel((await h.deleteAll([FAR], `far after ${words}`)).id);
+      expect(await all(), words).toEqual(left);
+    }
+  });
+
   // `take_previous` writes back what is at the merge base: decided on the older version, it would
   // leave the field empty and take the value in effect with it.
   it.each(["state", "event", "none"] as const)(
