@@ -1572,8 +1572,9 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   // Gone now with its first creation still there, and there with every pending deletion taken out,
   // the revokes in effect set aside in both: removed whole by them, refused as above, naming them
   // (03-deletion «Cancelling a deletion and the grace period»; the reference evaluator refuses it
-  // alike). Where setting the revokes aside would show it, it is a revoked one.
-  if (replayed !== undefined && origin === ctx.table && !existsWithRevokesAside(state)) {
+  // alike). Where setting the revokes aside would show it, it is a revoked one. Asked of a row read
+  // as the log last gave it too: one written to after a deletion can be taken away by the next.
+  if (origin === ctx.table && !existsWithRevokesAside(state)) {
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     if (touched !== undefined && (await existsWithoutPending(tx, ctx)))
       throw new WriteError("not_found", "no such row or entity", {

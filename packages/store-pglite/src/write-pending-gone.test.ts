@@ -12,8 +12,10 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  pending,
   previewDeletion,
   query,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -82,7 +84,13 @@ async function setup(table: Any) {
     })) as Any;
     return d.deletion.id as string;
   };
-  const shown = async () => ((await query(s.store, ctx(), { table: table.name })) as Any).rows;
+  const shown = async (valid_at?: string) =>
+    (
+      (await query(s.store, ctx(), {
+        table: table.name,
+        ...(valid_at ? { valid_at } : {}),
+      } as never)) as Any
+    ).rows;
   const execute = (id: string) =>
     executeDeletion(s.store, anchor, {
       tenant: TENANT as never,
@@ -173,6 +181,143 @@ it(
     await execute(d);
     expect(await shown()).toEqual([]);
     await late();
+  },
+  T,
+);
+
+const PLANS = {
+  name: "plans",
+  kind: "base",
+  description: "a plan over time",
+  time: { type: "state", granularity: "date" },
+  fields: [
+    { name: "x", type: "text", required: true, description: "x" },
+    { name: "y", type: "text", description: "y" },
+  ],
+};
+/** An operation's ver of its entity. */
+const verOf = (r: Any): string => r.ops[0].ver as string;
+
+it.each(["pending", "carried out"] as const)(
+  "an entity whose one write was undone and whose other a pending deletion took: refused naming it, an earlier deletion on the entity %s",
+  async (earlier) => {
+    const { w, del, execute, shown } = await setup(PLANS);
+    const one = await w(
+      [
+        {
+          table: "plans",
+          intent: "insert",
+          valid_from: "2026-10-01",
+          valid_to: "2026-10-10",
+          set: { x: "1" },
+        },
+      ],
+      "P01 one",
+    );
+    const entity = one.ops[0].target.entity as string;
+    const op = (ver: string, x: Any) => ({ table: "plans", intent: "update", entity, ver, ...x });
+    const days = { valid_from: "2026-10-10", valid_to: "2026-10-20" };
+    const two = await w([op(verOf(one), { ...days, set: { x: "2" } })], "P02 two");
+    const undone = await w([{ table: "plans", entity, revert: { undo: two.seq } }], "P03 undo");
+    // It leaves days without a value, so the user confirms it.
+    const id = undone.ops[0].fields.x[0].item as string;
+    const { item_ver } = (await pending(s.store, ctx(), { id })) as Any;
+    await resolve(
+      s.store,
+      ctx(),
+      { id, item_ver, decision: "confirm" } as never,
+      { anchor: openFileAnchorStore(join(dir, "anchor.json")) } as never,
+    );
+    const ver = ((await shown("2026-10-05")) as Any[])[0]?.ver as string;
+    const three = await w(
+      [
+        op(ver, {
+          valid_from: "2026-10-01",
+          valid_to: "2026-10-10",
+          set: { y: "3" },
+        }),
+      ],
+      "P04 three",
+    );
+    const first = await del("P04 three");
+    // What created the entity goes; the write undone counts as its first creation from then on.
+    const second = await del("P01 one");
+    // Once a deletion on it is carried out, the entity is read as the log last gave it.
+    if (earlier === "carried out") await execute(first);
+    expect([await shown("2026-10-05"), await shown("2026-10-15")]).toEqual([[], []]);
+    const named = earlier === "carried out" ? [second] : [first, second];
+    for (const at of [ver, verOf(three), verOf(one)]) {
+      const wrote = await thrown(() => w([op(at, { ...days, set: { x: "4" } })], "P05 four"));
+      const revoked = await thrown(() =>
+        w([{ table: "plans", intent: "revoke", entity, ver: at }], "P06 gone"),
+      );
+      expect(
+        [wrote, revoked].map((e) => [e?.code, e?.detail?.reason, e?.detail?.deletions]),
+      ).toEqual([
+        ["not_found", "entity", named],
+        ["not_found", "entity", named],
+      ]);
+    }
+  },
+  T,
+);
+
+it(
+  "an entity a deletion left with days that a revoke then took: a revoked one, written to as any",
+  async () => {
+    const { w, del, shown } = await setup(PLANS);
+    const one = await w(
+      [{ table: "plans", intent: "insert", valid_from: "2026-10-01", set: { x: "1" } }],
+      "Q01 one",
+    );
+    const entity = one.ops[0].target.entity as string;
+    const two = await w(
+      [
+        {
+          table: "plans",
+          intent: "update",
+          entity,
+          ver: verOf(one),
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-03",
+          set: { x: "2" },
+        },
+      ],
+      "Q02 two",
+    );
+    await del("Q01 one");
+    const now = ((await shown()) as Any[])[0]?.ver as string | undefined;
+    const three = await w(
+      [
+        {
+          table: "plans",
+          intent: "revoke",
+          entity,
+          ver: now ?? verOf(two),
+          valid_from: "2026-11-01",
+          valid_to: "2026-12-01",
+        },
+      ],
+      "Q03 not then",
+    );
+    expect(await shown()).toEqual([]);
+    // With the revoke set aside the entity has the two's days: it is absent because it was revoked.
+    const four = await w(
+      [
+        {
+          table: "plans",
+          intent: "update",
+          entity,
+          ver: verOf(three),
+          valid_from: "2026-11-09",
+          valid_to: "2026-11-12",
+          set: { x: "4" },
+        },
+      ],
+      "Q04 four",
+    );
+    expect([four.ops[0].fields.x].flat().map((x: Any) => x.result)).toEqual(["applied"]);
+    expect(await shown()).toHaveLength(1);
   },
   T,
 );
