@@ -214,6 +214,29 @@ const refused = (e: unknown) => {
 const only: Step[] = [{ how: "write", at: 0, days: undefined, set: ["amount"], clear: false }];
 /** Histories this search found, run every time, before the random ones. */
 const FOUND = [
+  // `amount` made optional and the table rebuilt, then a constant filled in; the writes that gave
+  // `amount` deleted. The entity had no cell in the import, the rebuild left it out, and the next
+  // switch stopped (seed 59, 98:0:1:2:3:3:3:3:3:3:3:3:3:3:3).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("switch"), lead("write")],
+    [0],
+    "executed",
+    false,
+    14,
+    true,
+  ],
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("switch"), lead("write")],
+    [0],
+    "cancelled",
+    false,
+    14,
+    true,
+  ],
   // `amount` made optional and no rebuild since, an entity without one on some days: a deletion that
   // touches it and does not list it left it as it was, a replay settled it (seeds 52 and 53,
   // 20:0:0:1:2:2:2:6:3:7:3:3:6:3:2:3:2:2:2:2:3 and

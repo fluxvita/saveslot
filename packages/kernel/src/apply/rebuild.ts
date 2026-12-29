@@ -37,7 +37,7 @@ import type { ReadTx, SqlValue } from "../store/ports.ts";
 import { type IntervalSet, interval, meet, minus, sameSet, unionOf, WHOLE } from "../time/index.ts";
 import { canonical, rationalOf } from "../values/index.ts";
 import { type ConvertFailure, convertFieldValue, type TableMap } from "./convert.ts";
-import { definitionsBefore, gainedByDefinition } from "./loosened.ts";
+import { askingOtherwise, definitionsBefore, gainedByDefinition } from "./loosened.ts";
 import { ApplyError, type Backfill, type Change } from "./model.ts";
 import { type ConstOf, rowItems } from "./row-items.ts";
 import type { SettleItem } from "./settle.ts";
@@ -110,13 +110,27 @@ const fieldColumnNames = (t: CompiledBaseTable) =>
     f.type === "zoned_datetime" ? [`f_${f.id}`, `f_${f.id}__zone`] : [`f_${f.id}`],
   );
 
-/** The rows and entities a rebuild goes through: every one with a cell, and every one filled. */
+/**
+ * The rows and entities a rebuild goes through: every one with a cell, and every one filled. Where a
+ * field was made optional since the rows were settled, every one with an item, too: one that had no
+ * value for want of that field alone has no cell when, in a replay, the writes that gave the field
+ * are already cleared, and has a value by the new definition (./loosened.ts).
+ */
 export async function rebuildRows(tx: ReadTx, spec: RebuildSpec): Promise<string[]> {
   const { versions } = physical(spec.from);
   const r = await tx.query<{ row_id: string }>(`SELECT DISTINCT row_id FROM ${versions}`);
   const ids = new Set(r.rows.map((x) => x.row_id));
   for (const rows of spec.backfill.rows.values()) for (const id of rows) ids.add(id);
   for (const id of spec.backfill.stretches.keys()) ids.add(id);
+  const before = definitionsBefore(spec.versions, spec.to.id, spec.from.physical.table, spec.sv);
+  if (askingOtherwise(before, spec.to).length > 0) {
+    const items = await tx.query<{ row_id: string }>(
+      `SELECT DISTINCT b.row_id FROM base_sources b JOIN log_events e ON e.seq = b.event_seq
+       WHERE e.type = 'write.base' AND e.target_table = $1`,
+      [spec.to.id],
+    );
+    for (const x of items.rows) ids.add(x.row_id);
+  }
   return [...ids].sort();
 }
 

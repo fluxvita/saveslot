@@ -149,6 +149,31 @@ describe.each(Object.keys(CHANGES))("%s", (name) => {
   );
 });
 
+// On a state table: delete-filled-histories.prop.test.ts, the histories of seed 59.
+describe.each(["event", "none"] as const)(
+  "rebuilt, then a constant filled in, on a table of kind %s",
+  (kind) => {
+    it.each(HOW)(
+      "the only write that gave the field deleted, %s: replays and imports the same",
+      async (how) => {
+        await rowOf(kind);
+        await draft([budget([LOOSE, NOTE], kind)]);
+        await draft([budget([LOOSE, NOTE, MORE], kind)]);
+        await draft([
+          budget([LOOSE, NOTE, { ...MORE, required: true, backfill: { const: "unset" } }], kind),
+        ]);
+        const before = await table();
+        expect(before.join()).toContain("unset");
+        const d = await drop("said two");
+        expect((await table()).join()).toContain("n3");
+        await finish(how, d.id, ["secret2"]);
+        if (how === "cancelled") expect(await table()).toEqual(before);
+      },
+      T,
+    );
+  },
+);
+
 it.each(HOW)(
   "undone, then made optional only: a deletion goes through, %s",
   async (how) => {
