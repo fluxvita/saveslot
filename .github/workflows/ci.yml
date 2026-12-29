@@ -2,7 +2,7 @@
 # platform. See docs/zh-CN/spec/02-architecture.md §11.
 #
 #   pull request:      title, dco, forbidden-terms, secrets; `pnpm check` as three jobs on the
-#                      pinned Node (test:unit and test:prop each in three shards, see below);
+#                      pinned Node (test:unit in four shards, test:prop in three, see below);
 #                      age-interop when the
 #                      request changes packages/cli/src/export-crypto*, pnpm-lock.yaml or this file;
 #                      test-postgres-connector-core when it changes packages/connector-core/,
@@ -40,7 +40,7 @@
 #
 # `pnpm check` runs as three jobs of the same scripts (check:static, test:unit, test:prop), each
 # with a timeout of its own, so one part running out of time does not take the others' results
-# with it. test:unit and test:prop run in three shards each, on runners of their own, and one job
+# with it. test:unit runs in four shards and test:prop in three, on runners of their own, and one job
 # under each name passes only when all of its shards did (`check-unit`, `check-prop` below). Locally
 # each stays one command. test:prop also runs the few slow tests that are not property tests
 # (`*.slow.test.ts`), so that test:unit, which every pull request waits for, stays quick; the
@@ -257,16 +257,17 @@ jobs:
       - run: pnpm --silent ci:resources
       - run: pnpm ${{ matrix.script }}
 
-  # test:unit in three shards, each on a runner of its own. The whole of it takes about 68 minutes on
-  # a runner of the mean speed, and the slowest seen took 1.28 times that: two shards, even split
-  # evenly, came to 43 of the 45 minutes there. Vitest splits the files by the hash of their path, the
-  # same number in each, not by their times: of three, the longest takes about 26 minutes, 34 on the
-  # slowest runner. A shard more costs its install, about half a minute. On a pull request that changes
+  # test:unit in four shards, each on a runner of its own. The whole of it takes about 105 minutes on
+  # a runner of the mean speed, and the slowest seen took 1.3 times that: of three shards, the
+  # longest took 36 minutes, and on a slow runner met the timeout of 45. Vitest splits the files by the
+  # hash of their path, the same number in each, not by their times: of four, the longest is estimated
+  # at 32 minutes, 42 on the slowest runner. When one goes past 40, add a shard before raising the
+  # timeout. A shard more costs its install, about half a minute. On a pull request that changes
   # nothing but documents and the web packages (packages/web, packages/ui), just the tests that can
   # read them run, here and in test:prop, and a shard left without any says so and passes; when
   # everything runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
-    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
+    name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/4)
     if: inputs.postgres_only != true
     concurrency:
       group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-check-unit-shard-${{ matrix.node }}-${{ matrix.shard }}
@@ -277,7 +278,7 @@ jobs:
       fail-fast: false
       matrix:
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') || inputs.node26) && '["24.22.3", "26.13.1"]' || '["24.22.3"]') }}
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -290,7 +291,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
-      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/3
+      - run: node scripts/doc-tests.ts unit --shard=${{ matrix.shard }}/4
 
   # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
   # content security policy with Trusted Types (packages/ui, decision record
@@ -320,7 +321,7 @@ jobs:
         env:
           SAVESLOT_TEST_BROWSER_REQUIRED: "1"
 
-  # test:prop in three shards, as test:unit, for the same reason: of two, the longer took
+  # test:prop in three shards, each on a runner of its own, as test:unit: of two, the longer took
   # up to 24 minutes, where its properties are stopped (`PROP_TIME`, scripts/doc-tests.ts). Which
   # shard a file is in does not change from run to run; one file can still take most of a shard, so
   # the longest properties are in files of their own (delete-log-*.prop.test.ts). The timeout is the
