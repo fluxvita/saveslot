@@ -31,6 +31,7 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { MARK_CAP, recordMarks } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type WrongRow, wrongRows } from "../../kernel/src/ops/wrong-rows.ts";
 import { cellGiver } from "../../kernel/src/store/readable-content.ts";
@@ -632,6 +633,127 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     expect(types.slice(1, -1).every((t) => t === "item.refreshed")).toBe(true);
     expect(((await pending(s.store, ctx(), { id: item } as never)) as Any).status).toBe("open");
     await replays();
+  });
+
+  it("`values.repair` marks the reads that saw a wrong value, and takes the mark off one that saw it right", async () => {
+    await end("carried out");
+    const both = rows.filter((r) => r.title === "both");
+    expect(both).toHaveLength(3);
+    const reason = async (r: Row) => (await rowNow(r)).marks?.possibly_affected?.reason;
+    const marks = (r: Row) =>
+      sql(
+        "SELECT read_id, reason, since_op, lifted_by FROM affected_marks WHERE target = $1 ORDER BY 1",
+        [r.id],
+      );
+    // One read of each before its deletion, when it read right: recorded as of that version, and
+    // marked, as the cancellation left another value there.
+    const right = new Map<string, string>();
+    for (const r of both) {
+      await rowNow(r);
+      await put(rows.find((x) => x.kind === r.kind && x.title === "other") as Row, { note: r.id });
+      const read = (
+        await sql(
+          `SELECT l.read_id, l.pos FROM read_log l JOIN read_log_rows x ON x.read_id = l.read_id
+           WHERE x.target = $1 ORDER BY l.n DESC LIMIT 1`,
+          [r.id],
+        )
+      )[0];
+      const then = (
+        await sql(
+          `SELECT max(rec_from) AS op FROM ${r.versions}
+           WHERE row_id = $1 AND intent = 'correct' AND field_id = $2`,
+          [r.id, r.fields["amount"]],
+        )
+      )[0].op;
+      await s.store.write(async (tx) => {
+        await tx.query("UPDATE read_log_rows SET ver_op = $2 WHERE read_id = $1", [
+          read.read_id,
+          then,
+        ] as never);
+        await recordMarks(tx, Number(read.pos) as never, {
+          marks: [
+            {
+              read: 0,
+              readId: read.read_id,
+              actor: USER,
+              readAt: "",
+              table: r.table as never,
+              target: r.id,
+              reason: "correct",
+              possible: false,
+              ...(r.kind === "state" ? { stretch: { from: "2026-01-04", to: null } } : {}),
+            },
+          ],
+        });
+      });
+      right.set(r.id, read.read_id);
+      expect(await reason(r), r.kind).toBe("correct");
+    }
+    // The reads just made saw the wrong values.
+    const { confirm } = await repairValues(s.store, ctx());
+    const done = await repairValues(s.store, ctx(), { confirm: confirm as string });
+    const op = done.repaired?.[0]?.op as number;
+    for (const r of both) {
+      const left = await marks(r);
+      expect(left.length, r.kind).toBeGreaterThan(0);
+      expect(left.map((x) => x.read_id)).not.toContain(right.get(r.id));
+      for (const x of left)
+        expect([x.reason, Number(x.since_op), x.lifted_by]).toEqual(["correct", op, null]);
+      expect(await reason(r), r.kind).toBe("correct");
+    }
+    // A row it did not put right gets no mark from it.
+    for (const r of rows.filter((x) => x.title === "other"))
+      expect((await marks(r)).filter((x) => Number(x.since_op) === op)).toEqual([]);
+    // Run again there is nothing to put right, so no mark is added; nor by the same confirmation.
+    const all = () => sql("SELECT id, since_op, lifted_by FROM affected_marks ORDER BY id");
+    const were = await all();
+    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    await expect(
+      repairValues(s.store, ctx(), { confirm: confirm as string }),
+    ).rejects.toMatchObject({ code: "confirmation_mismatch" });
+    expect(await all()).toEqual(were);
+    await replays();
+  });
+
+  it("`values.repair` of many reads over all its rows: past the cap, one mark a connection and table", async () => {
+    await end("carried out");
+    const both = rows.filter((r) => r.title === "both");
+    const each = Math.floor(MARK_CAP / both.length) + 1;
+    for (const r of both) {
+      const { ver } = await rowNow(r);
+      const [, op, restores] = /^v([0-9]+)\.([0-9]+)$/.exec(ver) as unknown as string[];
+      await s.store.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO read_log (read_id, actor, at, pos, operation)
+           SELECT 'rd_' || $1 || i, $2, '2026-11-10T21:00:00.000Z', $3::bigint, 'query'
+           FROM generate_series(1, $4::int) AS i`,
+          [r.kind, USER, op, each] as never,
+        );
+        await tx.query(
+          `INSERT INTO read_log_rows (read_id, k, table_id, target, ver_op, ver_restore_count)
+           SELECT 'rd_' || $1 || i, 0, $2, $3, $4::bigint, $5::int FROM generate_series(1, $6::int) AS i`,
+          [r.kind, r.table, r.id, op, restores, each] as never,
+        );
+      });
+    }
+    const { confirm } = await repairValues(s.store, ctx());
+    await repairValues(s.store, ctx(), { confirm: confirm as string });
+    // Fewer than the cap on each table: it is counted over the whole operation.
+    expect(each).toBeLessThan(MARK_CAP);
+    expect(
+      await sql("SELECT read_id, actor, table_id, target, reason FROM affected_marks ORDER BY 3"),
+    ).toEqual(
+      both
+        .map((r) => r.table)
+        .sort()
+        .map((table_id) => ({
+          read_id: null,
+          actor: USER,
+          table_id,
+          target: null,
+          reason: "correct",
+        })),
+    );
   });
 
   it("a later write goes by the values settled: the same is a noop, another field keeps them", async () => {

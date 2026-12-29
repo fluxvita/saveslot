@@ -909,7 +909,7 @@ interface AnchorStore {
 | 抽取租约 | `jobs` | 未交的工作项回池 | 后续 |
 | `run/last-failure.json`（本机服务上一次启动失败的原因码与时刻，主目录下，不在数据目录里；服务就绪后删掉） | `daemon` | `saveslot status` 少说一句"上次启动失败的原因"，别的都不受影响 | 有 |
 
-`audit` 只存取 `possibly_affected` 标记（`affected_marks`）；"值恢复后撤掉标记"所需的历史值比较由 `read` 做，`ops` 在写入、删除确认、撤回之后调用。
+`audit` 只存取 `possibly_affected` 标记（`affected_marks`）；"值恢复后撤掉标记"所需的历史值比较由 `read` 做，`ops` 在写入、删除确认、撤回与 `values.repair` 之后调用。
 
 **固定的会话设置**（写进 `meta`，两个后端相同，重放一致性依赖它们）：编码 `UTF8`（`length`、`substr` 按字符计依赖它）；时区 `UTC`；内核自身的表与受限 SQL 的文本排序用 `C` 排序规则；十进制数用 `numeric`；日期输出格式 ISO；字符串字面量里的反斜杠不转义（`standard_conforming_strings = on`，受限 SQL 打印出的字面量依赖它）。业务层面的"哪一天"由 slot 的时区在应用层换算，不依赖数据库会话时区，也不依赖两个后端各自带的时区库；应用层用的时区库版本随 SaveSlot 版本钉死；建出内部日期列所用的版本记进 `meta`（见上表业务表一行）。
 

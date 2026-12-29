@@ -39,6 +39,7 @@ import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
+import { compareMarks, impactOf, recordMarks } from "../write/affected-reads.ts";
 import { detectPremises } from "../write/detect-premises.ts";
 import { WriteError } from "../write/errors.ts";
 import { loadRow, type RowWork, refreshReferenced, settleItems } from "../write/pipeline.ts";
@@ -263,35 +264,36 @@ async function repairSlot(tx: Tx, ctx: OpsContext, found: WrongInSlot): Promise<
   // A partition wrong by itself may be all there is to put right. Its derived write then follows a
   // head that lists no row, which `apply` takes only with it in the log: both applied together.
   const rowless = rows.length === 0;
+  const headEvents: NewEvent[] = [
+    {
+      type: "values.resettled",
+      slot: slot.slot,
+      blocks: {
+        ctx: {
+          now: ctx.now,
+          today: todayIn(ctx.now, slot.timezone),
+          ruleset_version: 1,
+          policy_version: stored.policyVersion,
+        },
+        target: {},
+        ...Object.fromEntries(
+          rows.map((r, k) => [
+            `rows/${k}`,
+            {
+              table: r.table,
+              [isState(r.table) ? "entity" : "row"]: r.id,
+              fields: [...r.fields].sort(),
+            },
+          ]),
+        ),
+        ...Object.fromEntries(restated.map((b, k) => [`restated/${k}`, b])),
+      },
+    } as NewEvent,
+  ];
   const head = await appendOperation(tx, {
     actor: ctx.actor,
     now: ctx.now,
-    events: [
-      {
-        type: "values.resettled",
-        slot: slot.slot,
-        blocks: {
-          ctx: {
-            now: ctx.now,
-            today: todayIn(ctx.now, slot.timezone),
-            ruleset_version: 1,
-            policy_version: stored.policyVersion,
-          },
-          target: {},
-          ...Object.fromEntries(
-            rows.map((r, k) => [
-              `rows/${k}`,
-              {
-                table: r.table,
-                [isState(r.table) ? "entity" : "row"]: r.id,
-                fields: [...r.fields].sort(),
-              },
-            ]),
-          ),
-          ...Object.fromEntries(restated.map((b, k) => [`restated/${k}`, b])),
-        },
-      } as NewEvent,
-    ],
+    events: headEvents,
   });
   let last: PreparedOperation = head;
   if (!rowless) {
@@ -302,16 +304,27 @@ async function repairSlot(tx: Tx, ctx: OpsContext, found: WrongInSlot): Promise<
       await applyEvents(tx, eventsOf(last));
     };
     await more(await refreshedItems(tx, ctx, head.op as Seq, schema, rows));
+    const baseOf = (id: TableId) => {
+      const t = schema.tables.find((x) => x.id === id);
+      return t?.kind === "base" ? t : undefined;
+    };
     const premises = await detectPremises(
       tx,
       head.op as never,
-      (id) => {
-        const t = schema.tables.find((x) => x.id === id);
-        return t?.kind === "base" ? t : undefined;
-      },
+      baseOf,
       undefined,
       rows.map((r) => ({ table: r.table as TableId, row: r.id, seq: head.op as Seq })),
     );
+    // The reads that saw a value put right are marked as by a correction, and the marks on the rows
+    // compared as after any change: one whose value reads again as its read saw it goes (02-integrity
+    // «Querying the reads a correction affects»).
+    const impact = await impactOf(tx, head.op, ctx.actor, headEvents, baseOf);
+    await compareMarks(
+      tx,
+      head.op,
+      rows.map((r) => ({ table: baseTable(r.table), id: r.id })),
+    );
+    if (impact !== undefined) await recordMarks(tx, head.op, impact);
     await more(premises === undefined ? [] : [premises]);
   }
 

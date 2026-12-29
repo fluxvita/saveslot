@@ -196,9 +196,19 @@ export async function impactOf(
   tableOf: (id: TableId) => CompiledBaseTable | undefined,
 ): Promise<Impact | undefined> {
   // What triggers it, from the request alone: a `correct` or a `revoke`, or any write on a state
-  // table. An insert or update on an event or timeless table reaches no read.
+  // table, or a repair of values. An insert or update on an event or timeless table reaches no read.
   const targets = new Map<string, BaseTarget>();
+  // A `values.resettled` puts values right: a correction of the rows it lists, on a state table too.
+  const resettled: { target_table: string; target_row: string }[] = [];
   for (const e of events) {
+    if (e.type === "values.resettled")
+      for (const [path, b] of Object.entries(e.blocks)) {
+        if (!/^rows\/[0-9]+$/.test(path)) continue;
+        const r = b as { table: TableId; row?: string; entity?: string };
+        const id = (r.row ?? r.entity) as string;
+        targets.set(id, { table: r.table, intents: new Set(["correct"]) });
+        resettled.push({ target_table: r.table, target_row: id });
+      }
     if (e.type !== "write.base") continue;
     const t = e.blocks["target"] as {
       table: TableId;
@@ -225,7 +235,8 @@ export async function impactOf(
        AND EXISTS (SELECT 1 FROM base_sources b WHERE b.event_seq = e.seq AND b.status = 'applied')`,
     [op],
   );
-  if (bases.rows.length === 0) return undefined;
+  const changed = [...bases.rows, ...resettled];
+  if (changed.length === 0) return undefined;
   const head = events[0]?.blocks ?? {};
   const ctx = (head["ctx"] ?? {}) as { now?: string; today?: string };
   // Read once, and only when some earlier read is a candidate.
@@ -233,7 +244,7 @@ export async function impactOf(
   let excluded: Set<string> | undefined;
   let triggered = false;
   const marks: AffectedMark[] = [];
-  for (const b of bases.rows) {
+  for (const b of changed) {
     const t = tableOf(b.target_table as TableId);
     if (t === undefined) continue;
     const id = b.target_row;
