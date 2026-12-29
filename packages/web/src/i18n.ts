@@ -1116,7 +1116,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       resegmented: "有效期分段已调整",
       sources_changed: "源数据引用已更新",
     },
-    privacyDeleteRowComesBack: "删除前不存在，删除后重新出现",
+    privacyDeleteRowComesBack: "删除后会重新出现（之前不在）",
     privacyDeleteNotDeletedLabels: {
       external_file: "SaveSlot 之外的外部文件",
       schema_text: "表与字段的结构定义文本",
@@ -1797,7 +1797,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       resegmented: "Time ranges adjusted",
       sources_changed: "Source links updated",
     },
-    privacyDeleteRowComesBack: "Not there before, back after the deletion",
+    privacyDeleteRowComesBack: "Comes back after the deletion (not there before)",
     privacyDeleteNotDeletedLabels: {
       external_file: "External files outside SaveSlot",
       schema_text: "Table and field schema text",

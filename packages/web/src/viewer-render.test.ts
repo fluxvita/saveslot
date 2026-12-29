@@ -1002,8 +1002,8 @@ describe("Viewer React rendering contracts", () => {
     const first = preview.rows[0];
     if (first === undefined) throw new Error("the sample preview has no row");
     for (const [locale, says, not] of [
-      ["en", "Not there before, back after the deletion", "Reverted to earlier values"],
-      ["zh-CN", "删除前不存在，删除后重新出现", "回退为更早的值"],
+      ["en", "Comes back after the deletion (not there before)", "Reverted to earlier values"],
+      ["zh-CN", "删除后会重新出现（之前不在）", "回退为更早的值"],
     ] as const) {
       const html = renderToStaticMarkup(
         createElement(PrivacyDeletionPreviewBody, {
