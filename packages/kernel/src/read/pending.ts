@@ -70,24 +70,25 @@ import {
 } from "../schema/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import {
-  READABLE_CONTENT,
-  readableContentOf,
-  uncelledItems,
-  withholdingOn,
-} from "../store/readable-content.ts";
+import { READABLE_CONTENT, readableContentOf, withholdingOn } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
 import { type DeletionItemOut, type DeletionStates, deletionItemOf } from "./deletion-item.ts";
-import type { EndCell } from "./ends.ts";
 import { taskOf } from "./history.ts";
-import { joinWithheld, type Piece, piecesOver, rowCellsAsOf, rowOf } from "./item-state.ts";
+import {
+  fieldsOf,
+  joinWithheld,
+  type Piece,
+  piecesOver,
+  rowCellsAsOf,
+  rowOf,
+} from "./item-state.ts";
 import { closedItemVersion } from "./item-version.ts";
 import { rebuildEstimate } from "./migration-estimate.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, reachOf, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
-import { privacyDeletionSeen, seesWhole } from "./sources.ts";
+import { privacyDeletionSeen } from "./sources.ts";
 import { statedBy, statedDays } from "./stated-days.ts";
 import { actors } from "./timeline.ts";
 
@@ -1003,26 +1004,19 @@ async function sideOf(
     );
   if (n.isState) {
     const whole = piecesOver(t, cells, e.scope, e.unit);
-    // Its cuts are given less those at a day only removed content states, judged as `history`'s
-    // `as_of` judges them, with the items that have no cell (`uncelledItems`).
+    // Its cuts are given less those at a day no request kept states on the item's fields, judged as
+    // `history`'s `as_of` judges a stretch's ends (./ends.ts).
     const row = e.row as string;
-    const withholding =
-      o.withheld === true && whole.length > 1 ? await withholdingOn(tx, t.id, row) : undefined;
-    const days = withholding?.touched ? await statedDays(tx, t, [row], op) : undefined;
-    const pieces =
-      withholding?.any === true
-        ? joinWithheld(
-            t,
-            [
-              ...(cells as unknown as EndCell[]),
-              ...(await uncelledItems(tx, t.id, [row], op)).filter(
-                (c) => c.rec_from <= op && (c.rec_to === null || c.rec_to > op),
-              ),
-            ],
-            whole,
-            statedBy(days?.get(row), op),
-          )
-        : whole;
+    const days =
+      o.withheld === true && whole.length > 1 && (await withholdingOn(tx, t.id, row)).touched
+        ? (await statedDays(tx, t, [row], op)).get(row)
+        : undefined;
+    const pieces = joinWithheld(
+      fieldsOf(t, e.unit).map((f) => f.id),
+      cells,
+      whole,
+      statedBy(days, op),
+    );
     const who = await actorsOfOps(
       tx,
       pieces.flatMap((p) => (p.op !== undefined ? [p.op] : [])),

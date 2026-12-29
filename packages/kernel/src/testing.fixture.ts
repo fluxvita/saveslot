@@ -101,14 +101,11 @@ export {
 export * from "./store/anchor-conformance.fixture.ts";
 export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
 export { type KernelCatalog, kernelCatalog } from "./store/kernel-catalog.fixture.ts";
-// An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test);
-// and the revokes of an interval in effect by record time, as the reads of ends take them
-// (`revokeItems`, store-pglite interval-ends-as-of.test).
+// An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test).
 export {
   READABLE_CONTENT,
   rawContentOf,
   readableContentOf,
-  revokeItems,
 } from "./store/readable-content.ts";
 export { versionOps } from "./store/version-ops.ts";
 // A store of format 6 taken back to the shape of format 5, for the step from 5 to 6 on either
