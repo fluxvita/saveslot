@@ -18,7 +18,6 @@ import {
 import { candidateSources } from "../judge/ends.ts";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
 import type { ItemRef, OpRecord, RowCrossing, Target, Unit } from "../judge/index.ts";
-import { uniqueRefs } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { type RowState, refOf } from "../judge/state.ts";
 import type { NewEvent } from "../log/build.ts";
