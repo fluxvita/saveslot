@@ -866,6 +866,54 @@ describe.each(HOW)("a read of a constant, flagged since, the deletion %s", (how)
   );
 });
 
+// A stretch of history a deletion, carried out, erased: the row changed there, though what changed
+// it is gone. A constant filled in there or after it is not taken for seen by one who saw the row
+// before (02-integrity-and-records «Querying the reads a correction affects»).
+describe.each([
+  { fields: ["amount"], state: "current" },
+  { fields: ["owner"], state: "changed" },
+])("a premise on $fields as seen before what a deletion erased", ({ fields, state }) => {
+  it.each(["before the deletion", "after it, the row then written back"])(
+    `is ${state}, a constant filled in %s`,
+    async (filled) => {
+      const inside = filled === "before the deletion";
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said keepone", "2026-01-01", { amount: "1" });
+      const seen = ver;
+      await say("we said secretword", { valid_from: "2026-03-01", set: { amount: "777" } });
+      if (inside) await draft([budget([AMOUNT, FILLED])]);
+      else await say("we said another", { valid_from: "2026-03-01", set: { amount: "5" } });
+      const d = await drop("secretword");
+      await finish("executed", d.id, ["secretword"]);
+      if (!inside) {
+        await draft([budget([AMOUNT, FILLED])]);
+        // The last version was given in what is erased: read again before writing.
+        const r: Any = await query(s.store, ctx(), { table: "budget", entity } as never);
+        await say(
+          "we said again",
+          { valid_from: "2026-03-01", set: { amount: "1" }, acknowledge: ["overwrite"] },
+          r.rows[0].ver,
+        );
+      }
+      expect((await shown()).filter((x) => !x.endsWith(" 1 unset"))).toEqual([]);
+      await w("we said other", [
+        {
+          table: "budget",
+          intent: "insert",
+          valid_from: "2026-01-01",
+          set: { amount: "5", owner: "eve" },
+          premises: [
+            { table: "budget", entity, ver: seen, fields, valid_during: ["2026-01-01", null] },
+          ],
+        },
+      ]);
+      expect(await rows("SELECT state FROM premise_decls")).toEqual([{ state }]);
+      await same();
+    },
+    T,
+  );
+});
+
 describe.each(HOW)("two people, the deletion %s", (how) => {
   it(
     "a stretch on the days one stated, the entity changed by the other: the other's values stay",
