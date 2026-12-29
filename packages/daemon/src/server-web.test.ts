@@ -1823,7 +1823,7 @@ describe("the web viewer's routes, server mode", () => {
         ...(init.body != null ? { body: init.body as string } : {}),
       });
       if (r.headers["set-cookie"] !== undefined) cookie = cookieOf(r);
-      return new Response(r.body, { status: r.status });
+      return new Response(r.body === "" ? null : r.body, { status: r.status });
     };
     const client = new WebClient({ fetch: browser });
     const { code, verifier } = await codeFor(await login());
@@ -2007,6 +2007,124 @@ describe("the web viewer's routes, server mode", () => {
       expect([cancelled.status, cancelled.body.error]).toEqual([200, undefined]);
       const kept = await client.queryTable({ table: "larder.jars", row });
       expect(kept.rows.map((r) => r.values["grams"])).toEqual(["340"]);
+    },
+    T,
+  );
+
+  it(
+    "every request of the viewer's client that is not a plain read is one the service takes: sent by the client itself, whose bodies a test that writes its own does not see",
+    async () => {
+      const { row } = await twoSlotsOfJars("cellarium", "loft");
+      const { client: signedInClient } = await viewerClient();
+      const called = new Set<string>();
+      const client = new Proxy(signedInClient, {
+        get: (on, name) => {
+          const f = Reflect.get(on, name);
+          if (typeof f !== "function") return f;
+          return (...a: unknown[]) => {
+            called.add(String(name));
+            return f.apply(on, a);
+          };
+        },
+      });
+      const { v1, slot, issue } = await manager();
+      // What other tests left waiting counts towards how many may wait.
+      expect((await v1("POST", "/v1/confirmations/reject")).status).toBe(200);
+      /** The refusal's code and reason: what each is refused for, never its form. */
+      const refusal = (p: Promise<unknown>) =>
+        p.then(
+          () => "answered",
+          (e: WebError) => [e.code, e.reason, e.body?.error?.message],
+        );
+      const ASKED = ["reverification_required", undefined, expect.any(String)];
+      const NONE = (reason: string) => ["not_found", reason, expect.any(String)];
+
+      // Artifacts.
+      const spec = (title: string) => ({
+        spec_version: 1,
+        title,
+        queries: { rows: { sql: "SELECT content FROM cellarium.jars" } },
+        blocks: [{ id: "all", type: "list", query: "rows", column: "content" }],
+      });
+      const made = await v1("POST", "/v1/artifacts", { slot: "cellarium", spec: spec("Jars") });
+      expect(made.status, made.body).toBe(200);
+      const { id } = json(made).artifact;
+      const rev = async () => (await client.getArtifact(id)).artifact.rev_token;
+      const seen = await client.evaluateArtifact(id, { params: {} });
+      expect(seen).toMatchObject({ queries: { rows: { rows: [["plum jam"]] } } });
+      const patch = [{ op: "replace", path: "/title", value: "Jars, renamed" }] as const;
+      await client.updateArtifact(id, { base_rev: await rev(), patch: [...patch] });
+      await client.restoreArtifact(id, { base_rev: await rev(), to_rev: 1 });
+      expect((await client.getArtifact(id)).artifact.title).toBe("Jars");
+
+      // Sharing: what is asked for is recorded, and what names nothing is not found.
+      expect(await refusal(client.inviteToShare(id, "all-invite"))).toEqual(ASKED);
+      const invited = json(await v1("POST", `/v1/artifacts/${id}/shares`)).id;
+      expect(await client.unshare(id, invited)).toMatchObject({ withdrawn: true });
+      const named = { invitation: `in_${"0".repeat(16)}`, acceptance: "x" };
+      expect(await refusal(client.confirmShare(id, named, "all-confirm"))).toEqual(
+        NONE("invitation"),
+      );
+      expect(
+        await refusal(client.evaluateShared(`sh_${"0".repeat(16)}`, { params: {}, etag: "x" })),
+      ).toEqual(NONE("share"));
+      expect(await client.setOwnName("Robin")).toEqual({ name: "Robin" });
+      expect(await client.setOwnName(null)).toEqual({ name: undefined });
+      await client.deleteArtifact(id, await rev());
+
+      // Connections, a policy, an export, a slot.
+      expect(await refusal(client.issueConnection({ name: "Shed" }, "all-issue"))).toEqual(ASKED);
+      const agent = await issue("Loft · Agent");
+      expect((await client.updateConnection(agent.id, { name: "Loft" })).name).toBe("Loft");
+      await client.revokeConnection(agent.id);
+      expect(
+        await refusal(client.setPolicy("loft", { undo_revoke_others: "apply" }, "all-policy")),
+      ).toEqual(ASKED);
+      expect(await refusal(client.exportAll("all-export"))).toEqual(ASKED);
+      await client.removeSlot(await slot("attic"));
+
+      // Records, and a deletion previewed, confirmed and cancelled.
+      const table = "cellarium.jars";
+      expect((await client.queryTable({ table, row })).rows).toHaveLength(1);
+      const timeline = await client.history({ mode: "timeline", table, row, expand_sources: true });
+      const source = JSON.stringify(timeline.entries).match(/s_[0-9A-Z]{16}/)?.[0] as `s_${string}`;
+      const preview = await client.previewPrivacyDeletion({ sources: [source] });
+      const { deletion } = await client.confirmPrivacyDeletion(preview.confirm);
+      await client.resolvePendingItem(deletion.id, { decision: "cancel" });
+
+      await client.logout();
+      // `redeem` made the session. The rest send a GET with a query: one added to the client is
+      // called above, or named here.
+      const reads = [
+        "artifactHealth",
+        "fresh",
+        "getActivity",
+        "getActivityTables",
+        "getConfirmation",
+        "getPendingItem",
+        "getPolicy",
+        "getSource",
+        "getTable",
+        "getTableById",
+        "getTables",
+        "listArtifacts",
+        "listConnections",
+        "listPending",
+        "listReads",
+        "listShared",
+        "listShares",
+        "listSlots",
+        "ownName",
+        "readSession",
+        "resolveTableById",
+      ];
+      const all = Object.entries(Object.getOwnPropertyDescriptors(WebClient.prototype))
+        .filter(([name, d]) => name !== "constructor" && typeof d.value === "function")
+        .map(([name]) => name);
+      expect(
+        all.filter((x) => !called.has(x) && x !== "redeem").sort(),
+        "a method of the client neither called here nor known to be a read",
+      ).toEqual(reads);
     },
     T,
   );

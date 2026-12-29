@@ -204,6 +204,9 @@ export function handleSharing(
     };
     return { status: 200, body };
   }
+  // The service takes no body here, and refuses one.
+  if (own[2] === undefined && method === "POST" && req.body !== "")
+    return errorOf(400, "invalid_argument", { param: "body" });
   if (own[2] === undefined && method === "POST")
     return ask("artifact.share_invite", () => {
       sharing.invitations.push({
