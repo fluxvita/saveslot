@@ -302,7 +302,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "store/erased.ts": {
       why: "the rows a tombstone touches and their stretches (version-table-after-erasure.md §1, §2), and whether a deletion carried out touched a row's events (a write's refusal as the replay's, `executed_deletion_on_row`): deletion events' `positions`, `results/*/target` and `target`, metadata no deletion lists, read as stored",
-      readers: { touchedByDeletion: 3, executedTouching: 1 },
+      readers: { positionsAt: 1, touchedBy: 2, executedTouching: 1 },
     },
     "store/restated.ts": {
       why: "each existence item's latest restatement, whether it is a restore or a revoke now, as apply/deletion.ts reads it, for settling a row's items (apply/row-items.ts); a timeline reads the restatements through READABLE_CONTENT",
