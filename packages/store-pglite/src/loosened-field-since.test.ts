@@ -1,0 +1,208 @@
+// A field made optional changes whether a row or entity exists (05-time «Intervals without a
+// value»), and what the log and the tables hold of it is told by the definition of when it was
+// written: the register of first creations by that of the deletion which last changed it
+// (03-deletion «First-creation mark (recomputed)»: a schema change since does not change it), the open cells
+// by that of the write which last settled the row. Fictional data.
+
+import { pending, resolve } from "@fluxvita/saveslot-kernel";
+import { describe, expect, it } from "vitest";
+import {
+  AMOUNT,
+  type Any,
+  budget,
+  ctx,
+  draft,
+  drop,
+  end,
+  finish,
+  type Kind,
+  type Op,
+  rows,
+  s,
+  same,
+  say,
+  start,
+  T,
+  text,
+  useFilledConstants,
+  w,
+} from "./testing/filled-constants.fixture.ts";
+
+useFilledConstants();
+
+const LOOSE = text("amount");
+const [NOTE, MORE] = [text("note"), text("more")];
+
+describe.each(["none", "event", "state"] as const)(
+  "a row of kind %s a pending deletion took, its required field made optional since",
+  (kind) => {
+    const from: Op = kind === "state" ? { valid_from: "2026-03-25" } : {};
+    const day: Op = kind === "event" ? { on: "2026-05-05" } : {};
+    const cited = (field: string) =>
+      kind === "event" ? { evidence_by_field: { on: [0], [field]: [0] } } : {};
+    const op = (target: Op, field: string, value: string) => ({
+      table: "budget",
+      ...target,
+      ...from,
+      set: { [field]: value, ...day },
+      ...cited(field),
+    });
+    const taken = async () => {
+      await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+      const one = await w("said one", [
+        { ...op({}, "amount", "secret1"), intent: "insert", evidence_by_field: undefined },
+      ]);
+      const { target, ver } = one.ops[0];
+      await w("said two", [op({ ...target, ver, intent: "update" }, "note", "n2")]);
+      const d = await drop("said one");
+      // The version a read gives now: the deletion's.
+      const [c] = await rows(
+        "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+      );
+      return { target, ver: `v${c.seq}.0`, id: d.id };
+    };
+    it.each([
+      ["only", [[LOOSE, NOTE]]],
+      [
+        "and the table rebuilt",
+        [
+          [LOOSE, NOTE],
+          [LOOSE, NOTE, MORE],
+        ],
+      ],
+    ])(
+      "takes a write (made optional %s)",
+      async (_, drafts) => {
+        const { target, ver, id } = await taken();
+        for (const fields of drafts) await draft([budget(fields, kind as Kind)]);
+        const r = await w("said three", [op({ ...target, ver, intent: "update" }, "note", "n3")]);
+        expect([r.ops[0].fields.note].flat()).toMatchObject([{ after: "n3", result: "applied" }]);
+        await same();
+        // As on any row written since a deletion touched it (07-scope-v1): refused, and changes nothing.
+        await expect(end("cancelled", id)).rejects.toMatchObject({
+          detail: { reason: "not_implemented", kind: "ops_after_deletion" },
+        });
+        await finish("executed", id, ["secret1"]);
+      },
+      T,
+    );
+    it(
+      "is not found while the field is required still",
+      async () => {
+        const { target, ver } = await taken();
+        await expect(
+          w("said three", [op({ ...target, ver, intent: "update" }, "note", "n3")]),
+        ).rejects.toMatchObject({ code: "not_found", detail: { deletions: [expect.any(String)] } });
+      },
+      T,
+    );
+  },
+);
+
+describe("the cells of an entity settled since its field was made optional", () => {
+  const NO_VALUE = "rec_to IS NULL AND field_id = 'f2' AND no_value";
+  const undo = async (words: string) => {
+    const [x] = await rows(
+      "SELECT e.op FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.path = 'text' AND c.body LIKE $1",
+      [`%${words}%`],
+    );
+    await say("said undo", { intent: undefined, ver: undefined, revert: { undo: Number(x.op) } });
+    for (const { id } of await rows("SELECT id FROM pending_items WHERE state = 'open'")) {
+      const i: Any = await pending(s.store, ctx(), { id } as never);
+      await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
+    }
+  };
+  /** An amount, a note undone inside it (`amount`: that undone too), then the amount optional. */
+  const undone = async (amount = false) => {
+    await draft([budget([AMOUNT, NOTE])]);
+    await start("said zero", "2027-02-02", { amount: "a0", note: "n0" });
+    await say("said one", { valid_from: "2026-03-25", set: { amount: "secret1" } });
+    await say("said two", {
+      valid_from: "2026-05-03",
+      valid_to: "2026-08-11",
+      set: { note: "n2" },
+    });
+    await undo("said two");
+    if (amount) await undo("said one");
+    await draft([budget([LOOSE, NOTE])]);
+  };
+  const later = () =>
+    say("said three", { valid_from: "2027-05-05", set: { amount: "secret3", note: "n3" } });
+  const gone = async (how: "executed" | "cancelled", ...words: string[]) => {
+    const d = await drop(...words);
+    await finish(how, d.id, how === "executed" ? ["secret1"] : []);
+  };
+  /** What settled the entity last, by the definition of now. */
+  const LAST: Record<string, () => Promise<void>> = {
+    "a write": async () => {
+      await undone(true);
+      await later();
+    },
+    "a deletion carried out, no write since": async () => {
+      await undone();
+      await gone("executed", "said one");
+    },
+    "a deletion still pending": async () => {
+      await undone();
+      await drop("said one");
+    },
+    "the cancellation of a deletion, no write since": async () => {
+      await undone(true);
+      await gone("cancelled", "said zero");
+    },
+    "a deletion that took the last write too": async () => {
+      await undone();
+      await later();
+      await gone("executed", "said one", "said three");
+    },
+  };
+  const rebuilt = async () => {
+    await draft([budget([LOOSE, NOTE, MORE])]).catch(() => {});
+    return (await rows("SELECT type FROM log_events ORDER BY seq")).at(-1)?.type;
+  };
+  const DAMAGES: Record<string, string> = {
+    gone: `DELETE FROM t_t1_v1__ver WHERE ${NO_VALUE}`,
+    "begun late": `UPDATE t_t1_v1__ver SET valid_from = valid_from + 3 WHERE ${NO_VALUE}`,
+    "ended early": `UPDATE t_t1_v1__ver SET valid_to = valid_to - 3 WHERE ${NO_VALUE}`,
+    "saying nothing": `UPDATE t_t1_v1__ver SET src_event = NULL, src_field = NULL, src_k = NULL, no_value = NULL WHERE ${NO_VALUE}`,
+  };
+
+  describe.each(Object.keys(LAST))("by %s", (last) => {
+    it(
+      "whole, are carried over a rebuild, and the log replays to them",
+      async () => {
+        await (LAST[last] as () => Promise<void>)();
+        expect(await rows(`SELECT 1 FROM t_t1_v1__ver WHERE ${NO_VALUE}`)).toHaveLength(1);
+        expect(await rebuilt()).toBe("schema.switched");
+        await same();
+      },
+      T,
+    );
+    it.each(Object.keys(DAMAGES))(
+      "a cell without a value %s, stop the rebuild",
+      async (damage) => {
+        await (LAST[last] as () => Promise<void>)();
+        const done = await s.store.write((tx) => tx.query(`${DAMAGES[damage]} RETURNING 1`));
+        expect(done.rows).toHaveLength(1);
+        expect(await rebuilt()).toBe("schema.migration_failed");
+      },
+      T,
+    );
+  });
+
+  it.each(["said one", "said three"])(
+    "a write rebuilt over, then taken by a deletion, %s first: carried over, and the log replays to them",
+    async (first) => {
+      await undone();
+      await later();
+      expect(await rebuilt()).toBe("schema.switched");
+      await gone("executed", first, ...(first === "said one" ? ["said three"] : ["said one"]));
+      await draft([budget([LOOSE, NOTE, MORE, text("last")])]);
+      expect((await rows("SELECT type FROM log_events ORDER BY seq")).at(-1)?.type).toBe(
+        "schema.switched",
+      );
+      await same();
+    },
+    T,
+  );
+});

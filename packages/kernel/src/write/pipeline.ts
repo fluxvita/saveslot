@@ -49,7 +49,9 @@ import {
   type SourceId,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
+import { versionsOfTable } from "../apply/entity-keys.ts";
 import { ApplyError, internalDetailOf } from "../apply/index.ts";
+import { askingOtherwise, definitionsBefore } from "../apply/loosened.ts";
 import { constsOf, rowItems } from "../apply/row-items.ts";
 import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { lastRead, type ReadBuffer } from "../audit/index.ts";
@@ -1497,6 +1499,25 @@ async function existsNow(tx: Tx, ctx: RowContext, id: string): Promise<boolean> 
 }
 
 /**
+ * Whether the table required other fields at some time since the first pending deletion touching row
+ * or entity `id`: what that deletion recorded of its first creation was by that definition.
+ */
+async function loosenedSinceDeletion(tx: Tx, table: string, id: string): Promise<boolean> {
+  const first = (await readPendingTargets(tx)).on(table, id)?.deletions[0];
+  if (first === undefined) return false;
+  const since = await tx.query<{ seq: unknown }>(
+    "SELECT confirmed_seq AS seq FROM deletions WHERE id = $1",
+    [first],
+  );
+  const versions = await versionsOfTable(tx, table);
+  const last = versions.at(-1);
+  const now = last?.compiled.tables.find((t) => t.id === table);
+  if (last === undefined || now?.kind !== "base") return false;
+  const before = definitionsBefore(versions, table, undefined, last.sv, Number(since.rows[0]?.seq));
+  return askingOtherwise(before, now).length > 0;
+}
+
+/**
  * A row or entity as a request finds it: its state rebuilt from its events, and its open items
  * with what they hold (conflicts and proposals; a flagged item on it is judged again at the
  * request's end, ./flagged.ts).
@@ -1578,8 +1599,15 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   if (replayed !== undefined || (read.given?.touchedBy.length ?? 0) > 0)
     await heldToSource(tx, ctx, id, asWritten, state, param);
   // The replay's first creation and the register of first creations agree (03-deletion
-  // «First-creation mark (recomputed)»: the deletion records the change, `apply` registers it).
-  if (replayed !== undefined && (view(state).created !== undefined) !== (origin === ctx.table)) {
+  // «First-creation mark (recomputed)»: the deletion records the change, `apply` registers it, by the
+  // definition of then). A write left without a required field is a first creation by a definition
+  // that asks for it no longer and is not registered: a schema change since does not change the mark.
+  const created = replayed !== undefined && view(state).created !== undefined;
+  if (
+    replayed !== undefined &&
+    created !== (origin === ctx.table) &&
+    !(created && (await loosenedSinceDeletion(tx, ctx.table, id)))
+  ) {
     throw new WriteError(
       "internal",
       `${id}: the replay's first creation and the register of first creations disagree`,

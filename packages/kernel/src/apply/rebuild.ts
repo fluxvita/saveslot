@@ -40,6 +40,7 @@ import { type ConvertFailure, convertFieldValue, type TableMap } from "./convert
 import {
   askingOtherwise,
   definitionsBefore,
+  definitionsSettling,
   gainedByDefinition,
   gainedEmpties,
 } from "./loosened.ts";
@@ -332,20 +333,17 @@ export async function planRebuildRow(
   const filled = state
     ? unionOf(...[...new Set(consts.map((x) => x.target))].map((f) => recorded(f)))
     : [];
-  const gained = gainedByDefinition(
-    definitionsBefore(spec.versions, to.id, spec.from.physical.table, spec.sv),
+  const before = await definitionsSettling(
+    tx,
+    spec.versions,
     to,
-    items,
-    settled,
-    openCells,
+    spec.from.physical.table,
+    spec.sv,
+    rowId,
+    spec.switchSeq,
   );
-  const empties = gainedEmpties(
-    definitionsBefore(spec.versions, to.id, spec.from.physical.table, spec.sv),
-    to,
-    items,
-    settled,
-    openCells,
-  );
+  const gained = gainedByDefinition(before, to, items, settled, openCells);
+  const empties = gainedEmpties(before, to, items, settled, openCells);
   /** Where the entity may have a value now and had none before the switch. */
   const given = unionOf(filled, gained);
   const sameSrc = (

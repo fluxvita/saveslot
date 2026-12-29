@@ -5,26 +5,62 @@
 // was required has no value, the entity then has one by the definition of now, though no cell says
 // so. That is no defect of the cells, and no change of whatever settles the row next.
 
-import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
+import type { CompiledBaseTable, Seq } from "@fluxvita/saveslot-contract-core";
+import type { ReadTx } from "../store/ports.ts";
 import { type IntervalSet, interval, minus, unionOf, WHOLE } from "../time/index.ts";
 import { type Settled, type SettleItem, settle } from "./settle.ts";
 import type { SlotVersion } from "./shapes.ts";
 import { type OpenCell, settleTable } from "./write-base.ts";
 
 /**
- * The definitions of base table `table` before version `sv` its open cells may be settled by: those
- * with the physical table `physical`, as a switch to another settles every row.
+ * The definitions of base table `table` before version `sv` in effect after event `since` (all of
+ * them without it); with `physical`, those with that physical table only.
  */
 export function definitionsBefore(
   versions: readonly SlotVersion[],
   table: string,
+  physical: string | undefined,
+  sv: number,
+  since = 0,
+): CompiledBaseTable[] {
+  return versions.flatMap((v, i) => {
+    if (v.sv >= sv || (versions[i + 1]?.switchedSeq ?? Number.POSITIVE_INFINITY) <= since)
+      return [];
+    const t = v.compiled.tables.find((x) => x.id === table);
+    return t?.kind === "base" && (physical === undefined || t.physical.table === physical)
+      ? [t]
+      : [];
+  });
+}
+
+/**
+ * The definitions before version `sv` the open cells of row or entity `rowId` may be settled by at
+ * event `at`: those with the physical table `physical`, as a switch to another settles every row,
+ * and in effect since the row was last settled whole: by a write to it, or by a deletion or
+ * cancellation that changed it. One that touched it and changed nothing is not looked for: releases
+ * before 0.7.0 left the cells of such a row as they were, and nothing recorded says which one did.
+ */
+export async function definitionsSettling(
+  tx: ReadTx,
+  versions: readonly SlotVersion[],
+  now: CompiledBaseTable,
   physical: string,
   sv: number,
-): CompiledBaseTable[] {
-  return versions.flatMap((v) => {
-    const t = v.sv < sv ? v.compiled.tables.find((x) => x.id === table) : undefined;
-    return t?.kind === "base" && t.physical.table === physical ? [t] : [];
-  });
+  rowId: string,
+  at: Seq,
+): Promise<CompiledBaseTable[]> {
+  const before = definitionsBefore(versions, now.id, physical, sv);
+  if (askingOtherwise(before, now).length === 0) return before;
+  const r = await tx.query<{ seq: unknown }>(
+    `SELECT max(x.seq) AS seq FROM (
+       SELECT max(seq) AS seq FROM log_events
+       WHERE target_table = $1 AND target_row = $2 AND type = 'write.base' AND seq < $3
+       UNION ALL
+       SELECT max(op) AS seq FROM deletion_versions WHERE table_id = $1 AND row_id = $2 AND op < $3
+     ) x`,
+    [now.id, rowId, at],
+  );
+  return definitionsBefore(versions, now.id, physical, sv, Number(r.rows[0]?.seq ?? 0));
 }
 
 /** Those of `before` that required other fields than `now` does. */
