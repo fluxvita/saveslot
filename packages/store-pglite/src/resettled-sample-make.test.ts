@@ -8,9 +8,11 @@
 //
 //   SAVESLOT_OLD_UNIT_OUT=<dir> pnpm exec vitest run packages/store-pglite/src/resettled-sample-make.test.ts
 //
-// It writes `cancelled.ndjson.gz` and `restated.ndjson.gz`. In the second the undo of row `undo` is
+// It writes `cancelled.ndjson.gz`, `restated.ndjson.gz` and `narrow.ndjson.gz`. In the second the undo of row `undo` is
 // kept, and a correction between the two it goes back over is deleted by a deletion of its own, left
-// pending: the cancellation of the first then gives the write-back a value itself. Fictional data.
+// pending: the cancellation of the first then gives the write-back a value itself. In the third, a rate of 1.34
+// is corrected to 1.3 (the same with one decimal) or to 1.36, or 1.3 to 1.34 and that is undone, and the
+// deletion is of all of them. Fictional data.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,7 +81,7 @@ const documentOf = (base: number | null, after: boolean) => ({
   })),
 });
 
-it.runIf(OUT !== undefined).each(["cancelled", "restated"])(
+it.runIf(OUT !== undefined).each(["cancelled", "restated", "narrow"])(
   "writes the sample %s",
   async (name) => {
     const restated = name === "restated";
@@ -136,7 +138,43 @@ it.runIf(OUT !== undefined).each(["cancelled", "restated"])(
     try {
       await createTenant(store, ctx());
       await schemaDraft(store, ctx(), { document: documentOf(null, false) } as never);
-      for (const kind of KINDS)
+      const narrow = name === "narrow";
+      if (narrow)
+        for (const kind of KINDS)
+          for (const [title, first_rate, rate] of [
+            ["same", "1.34", "1.3"],
+            ["differs", "1.34", "1.36"],
+            ["undone", "1.3", "1.34"],
+          ]) {
+            const from = kind === "state" ? { valid_from: "2026-01-04" } : {};
+            const first = await w(`${kind} ${title} one`, {
+              table: kind,
+              intent: "insert",
+              ...from,
+              set: {
+                title,
+                ...(kind === "event" ? { on: "2026-01-04" } : {}),
+                amount: { value: "5", unit: "kg" },
+                rate: first_rate,
+              },
+            });
+            const second = await w(`${kind} ${title} two`, {
+              table: kind,
+              intent: "correct",
+              ...first.ops[0].target,
+              ver: first.ops[0].ver,
+              ...from,
+              set: { rate },
+            });
+            if (title === "undone")
+              await w(`${kind} ${title} three`, {
+                table: kind,
+                ...first.ops[0].target,
+                ver: second.ops[0].ver,
+                revert: { undo: second.seq },
+              });
+          }
+      for (const kind of narrow ? [] : KINDS)
         for (const title of ["both", "apart", "undo", "other"]) {
           const from = kind === "state" ? { valid_from: "2026-01-04" } : {};
           const at = `${kind} ${title}`;
@@ -173,7 +211,17 @@ it.runIf(OUT !== undefined).each(["cancelled", "restated"])(
             });
         }
       const cancels: string[] = [];
-      for (const kind of KINDS) {
+      if (narrow)
+        for (const kind of KINDS)
+          for (const title of ["same", "differs", "undone"])
+            cancels.push(
+              await remove(
+                `${kind} ${title} one`,
+                `${kind} ${title} two`,
+                ...(title === "undone" ? [`${kind} undone three`] : []),
+              ),
+            );
+      for (const kind of narrow ? [] : KINDS) {
         cancels.push(await remove(`${kind} both one`, `${kind} both two`));
         cancels.push(
           await remove(

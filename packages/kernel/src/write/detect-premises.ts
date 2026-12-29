@@ -130,6 +130,8 @@ export async function detectPremises(
   op: OpNumber,
   tableOf: (id: TableId) => CompiledBaseTable | undefined,
   restoresRead?: readonly RestorePoint[],
+  /** The rows a `values.resettled` heading the operation lists: it changes them with no base event. */
+  resettled: readonly { readonly table: TableId; readonly row: string; readonly seq: Seq }[] = [],
 ): Promise<NewEvent | undefined> {
   // The targets the operation changed, with the first base event changing each (09 §5.10
   // `by_event`): one with an item that took effect; one whose items all became candidates or wait
@@ -145,6 +147,7 @@ export async function detectPremises(
   for (const b of bases.rows)
     if (!firsts.has(b.target_row))
       firsts.set(b.target_row, { table: b.target_table as TableId, seq: Number(b.seq) as Seq });
+  for (const x of resettled) firsts.set(x.row, { table: x.table, seq: x.seq });
   const blocks: Record<string, unknown>[] = [];
   let slot: string | undefined;
   // Where a declaration's seen version reads, as of its declaration (04-contract §15).

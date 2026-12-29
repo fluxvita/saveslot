@@ -12,42 +12,27 @@ import {
   type LogVerifyResult,
   verifyLog,
 } from "../log/index.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 import { begin } from "./management.ts";
+import { orFailed } from "./or-failed.ts";
+import { wrongEntries, wrongValues } from "./wrong-values.ts";
 
 /** `log.verify` for a user session. */
 export async function logVerify(store: TenantStore, ctx: OpsContext): Promise<LogVerifyResult> {
   return store.read(async (tx) => {
     await begin(tx, ctx);
     const checked = await verifyLog(tx);
-    // What deletions carried out left behind: reported apart, not problems.
+    // Reported apart, not problems of the log: what deletions carried out left behind, and values
+    // that are not what the log gives.
     return {
       ...checked,
       left_in_entries: await orFailed(tx, entriesLeftBehind),
       left_values: await orFailed(tx, valuesLeftBehind),
+      values: await orFailed(tx, async (t) => wrongEntries(await wrongValues(t))),
     };
   });
-}
-
-/**
- * A part of the check worked out by itself: its failure fails this part only (behind a savepoint, so
- * that a failed statement does not end the transaction).
- */
-async function orFailed<R>(
-  tx: ReadTx,
-  part: (tx: ReadTx) => Promise<R>,
-): Promise<R | { readonly failed: true }> {
-  await tx.query("SAVEPOINT left_behind");
-  try {
-    const r = await part(tx);
-    await tx.query("RELEASE SAVEPOINT left_behind");
-    return r;
-  } catch {
-    await tx.query("ROLLBACK TO SAVEPOINT left_behind");
-    return { failed: true };
-  }
 }
 
 /** 04-contract-types §8.5 `LogEndResult`: the newest event, or null for a log with none. */

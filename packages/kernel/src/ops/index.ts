@@ -46,6 +46,7 @@ export * from "./repair-empty-cells.ts";
 export * from "./repair-leftovers.ts";
 export * from "./repair-retired.ts";
 export * from "./repair-sources.ts";
+export * from "./repair-values.ts";
 export * from "./resolve.ts";
 export * from "./restore.ts";
 export {

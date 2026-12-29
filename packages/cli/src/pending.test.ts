@@ -417,7 +417,7 @@ describe("pending (06 §5.1)", () => {
       `  the migration to schema v2 failed; the slot stays as it is: runs.distance in row ${row} does not convert (out_of_range; the first such value as of now)`,
     );
     expect(detail({ target_sv: 2, state: "failed" })).toContain(
-      "  the migration to schema v2 failed; the slot stays as it is",
+      "  the migration to schema v2 failed; the slot stays as it is. If saveslot verify lists values of its tables that differ from what the log gives, put them right first (saveslot verify --repair), then submit the change again",
     );
     expect(detail({ target_sv: 2, state: "building" }).join("\n")).not.toContain("failed");
   });
@@ -727,6 +727,46 @@ describe("verify (06 §4.8)", () => {
       "problems found",
     ]);
     expect(verifyFound(both)).toBe(true);
+  });
+  it("values that differ from what the log gives: by ID and name, not problems", () => {
+    const wrong: LogVerifyResult = {
+      ...VERIFY,
+      values: {
+        wrong: [
+          { slot: "home", table: "food", row: "r_1", fields: ["amount", "rate"] },
+          {
+            slot: "home",
+            table: "budget",
+            entity: "e_1",
+            fields: ["amount"],
+            blocked: "pending_deletion",
+          },
+          { slot: "home", table: "daily", partition: "p_1" },
+        ],
+        wrong_total: 5,
+      },
+    };
+    expect(render(logVerified(wrong), terminal).split("\n")).toEqual([
+      "120 events · chain intact",
+      "  content removed by deletions: 2",
+      "  values that differ from what the log gives: 5",
+      "    「home.food」 「r_1」: 「amount, rate」",
+      "    「home.budget」 「e_1」: 「amount」; a pending deletion touches it: check again once that is carried out or cancelled",
+      "    「home.daily」 「p_1」: a derived row too many or missing",
+      "    and 2 more",
+      "no problems found in the log; values that differ from it: 5; to see each and put it right: saveslot verify --repair",
+    ]);
+    expect(verifyFound(wrong)).toBe(false);
+    const unchecked = [{ slot: "home", table: "daily" }];
+    expect(
+      render(
+        logVerified({ ...VERIFY, values: { wrong: [], wrong_total: 0, unchecked } }),
+        terminal,
+      ).split("\n"),
+    ).toContain("  not checked, the rule fails on the data as it is: 「home.daily」");
+    expect(
+      render(logVerified({ ...VERIFY, values: { failed: true } }), terminal).split("\n"),
+    ).toContain("  values that differ from what the log gives: could not be worked out");
   });
   it("entries deletions carried out before 0.5.0 left behind: listed by position, not problems", () => {
     const left: LogVerifyResult = {

@@ -183,6 +183,7 @@ import {
   proposalPolicies,
   readSlots,
   readUnderAnotherTask,
+  resettledOn,
   rowEvents,
   rowTable,
   rowVersions,
@@ -2885,6 +2886,17 @@ async function writeIn(
           }),
         );
       }
+    }
+    // An operation that put the row's values right (09 §5.14 `values.resettled`) is no write:
+    // undone, the wrong ones would be back.
+    if (o.undo !== undefined && !isNew) {
+      const n = o.undo.target;
+      if ((await resettledOn(tx, id, n - 1, n + 1)).length > 0)
+        throw new WriteError(
+          "invalid_argument",
+          "this operation put values right that were not what the log gives; there is no write to undo",
+          { reason: "undo_target", param: `${param}/revert/undo` },
+        );
     }
     // A key added to a row (04-write-and-read «Adding keys to rows that have none»): the row holds it already
     // (the same: nothing to add; another: `key_field_changed`), or the key's state decides — held by

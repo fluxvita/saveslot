@@ -1027,6 +1027,8 @@ const itemRef = (x: ItemRef): string => `${x.event}/${x.target}/${x.k}`;
  * its last block can be an older one than that of the item it takes its value from, and nothing else
  * restates it (earlier-results-sample.test.ts, "chain"). In a log of this version the restatements
  * go from item to item carried, and give the same without it.
+ * A `restated/<k>` of a `values.resettled` never decides here: it has the deps of the block it
+ * copies (09 §5.14), so a deletion that lists the one lists the other.
  */
 function lastGivenIn(
   ctx: RowContext,

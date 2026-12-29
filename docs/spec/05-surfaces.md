@@ -1143,6 +1143,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 | `GET /v1/reads` | `reads.list` | `connection`, `slot`, `table`, `of_task` (lists only reads that carry this task identifier), `since`, `until`, `limit`, `cursor`, `per_connection` (each connection's latest reads in one call; not with `limit` or `cursor`) | User session |
 | `GET /v1/log/verify` | `log.verify` | — | User session |
 | `GET /v1/log/end` | `log.end` | — | User session |
+| `POST /v1/values/repair` | `values.repair` | — | User session |
 | `GET /v1/channels` | `channels.list` | — | `saveslot.read`, range all slots |
 | `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`, range all slots |
 | `POST /v1/log/reconcile` | `log.reconcile`: returns synchronously, and the time grows with the size of the log | — | User session |

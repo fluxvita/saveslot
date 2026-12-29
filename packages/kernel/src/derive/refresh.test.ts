@@ -5,9 +5,9 @@
 
 import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import { loadRsql } from "../rules/index.ts";
+import { loadRsql, RuleEvaluationError } from "../rules/index.ts";
 import { derivedSchema, rule } from "../rules/rsql/rules.fixture.ts";
-import { type BaseChange, derivedWrites, type Query } from "./refresh.ts";
+import { type BaseChange, derivedWrites, fillWrites, type Query } from "./refresh.ts";
 
 let WEEKLY: ReturnType<typeof derivedSchema>;
 let WHOLE: ReturnType<typeof derivedSchema>;
@@ -387,6 +387,24 @@ describe("derivedWrites: consistency of what is stored", () => {
         routed({ rules: new Map([[sql, []]]), partitions: { t9: [["x", '["2026-11-02"]']] } }),
       ),
     ).rejects.toThrow("a partition without an ID");
+  });
+
+  it("two rows with one key are the rule failing on the data, at a switch as in a refresh", async () => {
+    const query = routed({
+      rules: new Map([
+        [
+          await sqlOf(WEEKLY, "t9"),
+          [week("2026-11-02", "1.00", "1"), week("2026-11-02", "2.00", "1")],
+        ],
+      ]),
+    });
+    const tables = WEEKLY.tables.filter((t) => t.id === "t9") as never;
+    const filled = fillWrites({ query, schema: WEEKLY, tables, newPartitionId: ids(), readPos: 9 });
+    for (const failing of [run(WEEKLY, query), filled]) {
+      const e = await failing.catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RuleEvaluationError);
+      expect(e).toMatchObject({ reason: "two_rows_one_key" });
+    }
   });
 
   it("a row not under the key its partition was registered with: no write at all", async () => {

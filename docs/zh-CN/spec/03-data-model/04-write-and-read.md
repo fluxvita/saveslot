@@ -480,6 +480,7 @@ schema 可以为事件类表与无时间表声明 `duplicate_keys`：一组或�
   | 回退、`undo`；系统裁定；由 `resolve` 触发的写入（确认、采纳候选、回到冲突前、`flagged` 的撤销） | 可以，按普通写入处理 |
   | 删除确认、撤回删除的操作号 | `invalid_argument`；撤回删除用 `deletion` 事项的 `cancel` |
   | schema 切换的操作号 | `invalid_argument`（`undo_target`），提示提交新的 schema 草稿：切换不是一次写入，常量补出的项也从不列进回退记录 |
+  | 修好这一行 / 实体的 `values.repair` 的操作号 | `invalid_argument`（`undo_target`），说明原因：它不是一次写入，没有添加贡献，撤回它只会把错的值放回去 |
   | 不是这一行 / 实体的写入 | `invalid_argument` |
 
 - **意图可以省略**：默认沿用第 n 次写入的意图；第 n 次是撤销或系统裁定时默认 `correct`（那次结果不对，之前读到的值受影响）；由 `resolve` 触发的写入沿用被执行的那次写入的意图。调用方仍可显式给 `update` / `correct`。
