@@ -106,7 +106,8 @@
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
 | 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
-| 5 | 版本 4，加上 0.7.0 带来的：`principal.registered` 的 `v` = 3，登记成员；`principal.scope_changed` 的 `v` = 4，改成员的 scope 与 slot 范围；`principal.revoked` 的 `v` = 3，因账户注销吊销成员与他签发的连接实例；`principal.registered` 的 `v` = 4、`principal.scope_changed` 的 `v` = 5、`principal.revoked` 的 `v` = 4，成员能写入与管理，租户的用户主体也能改权限、能吊销；`tenant.responsible_named` 的 `v` = 5（都见 §5.3） |
+| 5 | 版本 4，加上 0.7.0 带来的：`principal.registered` 的 `v` = 3，登记成员；`principal.scope_changed` 的 `v` = 4，改成员的 scope 与 slot 范围；`principal.revoked` 的 `v` = 3，因账户注销吊销成员与他签发的连接实例（都见 §5.3） |
+| 6 | 版本 5，加上 0.8.0 带来的：`principal.registered` 的 `v` = 4、`principal.scope_changed` 的 `v` = 5、`principal.revoked` 的 `v` = 4，成员能写入与管理，租户的用户主体也能改权限、能吊销；`tenant.responsible_named`（`v` = 6）（都见 §5.3） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -618,7 +619,7 @@
 |---|---|---|
 | `principal` | 元 | `{"principal": <主体 ID>, "change": "rc_…"}`：新的负责账户在这个租户里的主体，与这次指定的编号 |
 
-运维给共享租户另指定了负责账户（[`02-architecture.md`](02-architecture.md) §9「共享租户」）。负责账户的权威在控制面，这条只让管理者看得到运维做过这件事；负责账户自己换人不写它。`actor` 是 `system`，`trigger` 是 `operator`。这个类型在事件格式版本 5 引入，第一个 `v` 就是 5。
+运维给共享租户另指定了负责账户（[`02-architecture.md`](02-architecture.md) §9「共享租户」）。负责账户的权威在控制面，这条只让管理者看得到运维做过这件事；负责账户自己换人不写它。`actor` 是 `system`，`trigger` 是 `operator`。这个类型在事件格式版本 6 引入，第一个 `v` 就是 6。
 
 `apply`：不改任何表。`actor`、`trigger` 不是上面的写法，或块里的主体不是当时有效、有 `saveslot.manage` 的人时停止。
 
