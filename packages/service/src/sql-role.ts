@@ -11,7 +11,6 @@
 
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { type AppTx, ident, tolerating } from "./app-storage.ts";
-import { sqlStateOf } from "./tenant-deletion.ts";
 
 /** The role by default (06-cli §4.1 `SAVESLOT_SQL_ROLE`). */
 export const DEFAULT_SQL_ROLE = "saveslot_sql";
@@ -124,8 +123,8 @@ export async function openSqlRole(store: TenantStore, role: string): Promise<Sql
       return as;
     });
   } catch (e) {
-    const sqlState = sqlStateOf(e);
-    return { enabled: false, why: "error", ...(sqlState !== undefined ? { sqlState } : {}) };
+    const sqlState = (e as { sqlState?: unknown } | null)?.sqlState;
+    return { enabled: false, why: "error", ...(typeof sqlState === "string" ? { sqlState } : {}) };
   }
 }
 

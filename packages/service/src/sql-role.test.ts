@@ -13,7 +13,6 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PostgresBackend } from "../../store-postgres/src/index.ts";
 import { TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
 import {
   type RoleDatabase,
@@ -84,10 +83,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
   const tenant = async (name: string, createrole: boolean) => {
     const db = await roleDatabase({ name, createrole, tenant: true });
     const role = roleName(`${name}_sql`);
-    const store = await new PostgresBackend({ cells: { c: db.cell } }).open(
-      { kind: "postgres", cell: "c", database: db.database },
-      { create: true },
-    );
+    const store = await db.openStore();
     made.push({ db, store, others: [role] });
     await createTenant(store, ctx());
     await draft(store, null, ["notes"]);

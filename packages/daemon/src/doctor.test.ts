@@ -115,6 +115,7 @@ describe("doctor without a service", () => {
       "start at login": "skipped",
       // Files of the home, read without the service.
       "application-layer storage": "pass",
+      "restricted SQL": "pass",
       "Artifact deletion register": "pass",
       "clock, data scale, slot names": "skipped",
     });

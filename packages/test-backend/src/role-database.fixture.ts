@@ -4,7 +4,8 @@
 // the server, not to a database: their names carry the run's prefix, and `drop` removes the
 // database and every role the test made.
 
-import { BUILTIN_LOCALE } from "../../store-postgres/src/backend.ts";
+import type { TenantStore } from "../../kernel/src/index.ts";
+import { BUILTIN_LOCALE, PostgresBackend } from "../../store-postgres/src/backend.ts";
 import { Connection, type PostgresCell } from "../../store-postgres/src/connection.ts";
 import {
   cellFromEnv,
@@ -24,8 +25,8 @@ export interface RoleDatabase {
   /** The role's name, and the database's. */
   readonly role: string;
   readonly database: string;
-  /** The server with the role as its user: what a storage backend opens the database with. */
-  readonly cell: PostgresCell;
+  /** The database opened as a tenant's store, as the role (made with `tenant`). */
+  openStore(): Promise<TenantStore>;
   /** Runs `fn` in one transaction as the role, committed when it returns. */
   asRole<T>(fn: (tx: RoleTx) => Promise<T>): Promise<T>;
   /** The same, on a second database the role owns (made at the first call): another tenant. */
@@ -103,7 +104,11 @@ export async function roleDatabase(o: {
   return {
     role,
     database,
-    cell,
+    openStore: () =>
+      new PostgresBackend({ cells: { c: cell } }).open(
+        { kind: "postgres", cell: "c", database },
+        { create: true },
+      ),
     asRole: (fn) => asRoleOn(database, fn),
     async asRoleOnSecond(fn) {
       if (!secondMade) {
