@@ -1579,6 +1579,35 @@ describe("sharing an Artifact with another account, server mode", () => {
   );
 
   it(
+    "resuming with what the list gave before another change: refused at once, and nothing recorded",
+    async () => {
+      const share = await shared();
+      const change = async (sql: string) => {
+        const { artifact: now } = (await d.v1("GET", `/v1/artifacts/${artifact}`)).json;
+        const r = await d.v1("PATCH", `/v1/artifacts/${artifact}`, {
+          body: { base_rev: now.rev_token, spec: spec(sql) },
+        });
+        expect(r.status, r.text).toBe(200);
+        const [x] = (await listed()).shares;
+        expect(x).toMatchObject({ share, state: "paused" });
+        return x.acceptance as string;
+      };
+      const resume = (acceptance: string) =>
+        web("POST", `/web/${shares}/confirm`, { body: { share, acceptance } });
+      const waiting = async () => (await d.v1("GET", "/v1/confirmations")).text;
+      const old = await change("SELECT b FROM notes");
+      const now = await change("SELECT b FROM notes WHERE b LIKE 'closed%'");
+      const before = await waiting();
+      expect(refused(await resume(old))).toEqual([409, "confirmation_mismatch", "changed"]);
+      expect(await waiting()).toBe(before);
+      // The one it has now is recorded, and seen to be.
+      page(await resume(now));
+      expect(await waiting()).not.toBe(before);
+    },
+    T,
+  );
+
+  it(
     "withdrawn between asking and the page: nobody to name, so only a refusal is offered",
     async () => {
       await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
