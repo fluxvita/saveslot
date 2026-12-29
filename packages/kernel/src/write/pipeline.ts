@@ -1433,7 +1433,23 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
     ).rows.map((r) => Number(r.seq)),
   );
   const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
-  const records = decodeRecords(ctx, own);
+  let records: ReturnType<typeof decodeRecords>;
+  try {
+    records = decodeRecords(ctx, own);
+  } catch (e) {
+    // A block a carried-out deletion cleared: whether the row would exist cannot be told, and the
+    // pending deletions are not named.
+    if (
+      e instanceof WriteError &&
+      e.detail.reason === "not_implemented" &&
+      (await executedTouching(
+        tx,
+        own.map((x) => x.header.seq as number),
+      ))
+    )
+      return false;
+    throw e;
+  }
   const executed = (
     await tx.query<{ seq: unknown }>(
       "SELECT confirmed_seq AS seq FROM deletions WHERE state = 'executed'",
@@ -1574,9 +1590,24 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   // (03-deletion «Cancelling a deletion and the grace period»; the reference evaluator refuses it
   // alike). Where setting the revokes aside would show it, it is a revoked one. Asked of a row read
   // as the log last gave it too: one written to after a deletion can be taken away by the next.
+  // There a deletion carried out may have restated an item of the row, on which this refuses: then
+  // the write is answered below, without naming the pending ones.
   if (origin === ctx.table && !existsWithRevokesAside(state)) {
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
-    if (touched !== undefined && (await existsWithoutPending(tx, ctx)))
+    const without = async () => {
+      try {
+        return await existsWithoutPending(tx, ctx);
+      } catch (e) {
+        if (
+          replayed === undefined &&
+          e instanceof WriteError &&
+          e.detail.reason === "not_implemented"
+        )
+          return false;
+        throw e;
+      }
+    };
+    if (touched !== undefined && (await without()))
       throw new WriteError("not_found", "no such row or entity", {
         reason: "row" in ctx.target ? "row" : "entity",
         param,

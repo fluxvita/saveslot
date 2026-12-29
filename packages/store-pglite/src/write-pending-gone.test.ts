@@ -39,7 +39,7 @@ const ctx = () =>
     visibility: { kind: "all" },
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
-    now: `2026-11-10T08:${String(++minute).padStart(2, "0")}:00.000Z`,
+    now: new Date(Date.UTC(2026, 10, 10, 8, ++minute)).toISOString(),
     confirmation: null,
   });
 beforeAll(async () => {
@@ -257,6 +257,47 @@ it.each(["pending", "carried out"] as const)(
         ["not_found", "entity", named],
         ["not_found", "entity", named],
       ]);
+    }
+  },
+  T,
+);
+
+it.each(["pending", "carried out"] as const)(
+  "an entity gone, another deletion on it pending, a block of its own cleared: not found, the deletion of its first write %s",
+  async (state) => {
+    const { w, del, execute, shown } = await setup(PLANS);
+    const one = await w(
+      [{ table: "plans", intent: "insert", valid_from: "2026-10-01", set: { x: "1" } }],
+      "R01 one",
+    );
+    const entity = one.ops[0].target.entity as string;
+    const y = async (ver: string, days: Any, value: string, text: string) =>
+      verOf(
+        await w(
+          [{ table: "plans", intent: "update", entity, ver, ...days, set: { y: value } }],
+          text,
+        ),
+      );
+    const two = await y(
+      verOf(one),
+      { valid_from: "2026-10-20", valid_to: "2026-10-25" },
+      "end",
+      "R02 yend",
+    );
+    // No end given: it stops at the day the write before stated.
+    const three = await y(two, { valid_from: "2026-10-12" }, "until", "R03 yy");
+    const yend = await del("R02 yend");
+    await del("R03 yy");
+    const first = await del("R01 one");
+    await execute(yend);
+    if (state === "carried out") await execute(first);
+    expect(await shown("2026-10-15")).toEqual([]);
+    for (const op of [
+      { intent: "update", valid_from: "2026-10-02", set: { x: "2" } },
+      { intent: "revoke" },
+    ]) {
+      const e = await thrown(() => w([{ table: "plans", entity, ver: three, ...op }], "R04 again"));
+      expect([e?.code, e?.detail?.reason]).toEqual(["not_found", "entity"]);
     }
   },
   T,
