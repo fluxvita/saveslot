@@ -657,9 +657,9 @@ async function enterSession(
 ): Promise<{ readonly leave: () => Promise<void> }> {
   const was = (
     reader === undefined
-      ? await tx.query<{ path: string }>("SELECT current_setting('search_path') AS path")
-      : await tx.query<{ path: string; role: string; readable: number | null }>(
-          `SELECT current_setting('search_path') AS path, current_setting('role') AS role, (
+      ? await tx.query<{ search_path: string }>("SHOW search_path")
+      : await tx.query<{ search_path: string; role: string; readable: number | null }>(
+          `SELECT current_setting('search_path') AS search_path, current_setting('role') AS role, (
              SELECT CASE WHEN pg_has_role(current_user, r.oid, 'SET')
                  AND has_schema_privilege(r.oid, 'public', 'USAGE') THEN (
                SELECT count(*)::int FROM pg_catalog.pg_class c
@@ -669,8 +669,8 @@ async function enterSession(
              FROM pg_catalog.pg_roles r WHERE r.rolname = $1) AS readable`,
           [reader.role, tables] as never,
         )
-  ).rows[0] as { path?: string; role?: string; readable?: number | null } | undefined;
-  if (was?.path === undefined) throw new Error("the search path is not readable");
+  ).rows[0] as { search_path?: string; role?: string; readable?: number | null } | undefined;
+  if (was?.search_path === undefined) throw new Error("the search path is not readable");
   const as = reader !== undefined && was.readable === tables.length ? reader.role : undefined;
   if (reader !== undefined && as === undefined)
     reader.onMissing?.(tables.length - (was.readable ?? 0));
@@ -680,7 +680,7 @@ async function enterSession(
   else await tx.query(`SELECT ${settings}, set_config('role', $1, true)`, [as]);
   return {
     leave: async () => {
-      const path = was.path as string;
+      const path = was.search_path as string;
       if (as === undefined) await tx.query("SELECT set_config('search_path', $1, true)", [path]);
       else
         await tx.query("SELECT set_config('role', $2, true), set_config('search_path', $1, true)", [
