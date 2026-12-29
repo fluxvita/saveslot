@@ -50,7 +50,9 @@ CREATE ROLE saveslot_sql NOLOGIN;
 GRANT saveslot_sql TO saveslot WITH INHERIT FALSE, SET TRUE;
 ```
 
-The role's name is `SAVESLOT_SQL_ROLE`, `saveslot_sql` by default; two deployments on one server name two, and it cannot be the one of `SAVESLOT_APP_ROLE`. SaveSlot grants it the tables when it opens each user's database; you need not. Without the role everything works as before, and the service log says whether it is used (`restricted_sql_role`).
+The role's name is `SAVESLOT_SQL_ROLE`, `saveslot_sql` by default; two deployments on one server name two, and it cannot be the one of `SAVESLOT_APP_ROLE`. SaveSlot grants it the tables when it opens each user's database; you need not. Without the role everything works as before, and the queries run as SaveSlot's own role.
+
+The service log (standard error of `server start`) says whether it is used; `saveslot doctor` checks local mode only and does not report it. After each start, the first opening of a user's database writes one `restricted_sql_role`: with `enabled` `1` the role is used; with `0` there is a reason, `why`: `no_role`, there is no such role or it is not granted to SaveSlot's role; `role_attributes`, the role can log in, has another attribute, or belongs to another role; `error`, the check or the grant failed. If it is not used, make the role and grant it as above, then restart the server. A `restricted_sql_role_missing` in the log says that some table is not granted to it yet: those queries are answered as usual, and the next opening of that database grants it.
 
 **Plaintext left behind after a deletion needs two more grants and one setting.** After a privacy deletion comes due, SaveSlot has to make sure the deleted plaintext cannot be found in the database files either. SaveSlot makes the users' databases itself, so cleaning the tables, indexes and statistics in them needs no further grant; cleaning the instance's write-ahead log needs two more grants for this role, and the instance must also turn off reuse of write-ahead log segments:
 

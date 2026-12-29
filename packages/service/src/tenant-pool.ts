@@ -227,7 +227,7 @@ export interface TenantPoolOptions {
   /** The role restricted SQL runs as (06-cli §4.1 `SAVESLOT_SQL_ROLE`); absent: `DEFAULT_SQL_ROLE`. */
   readonly sqlRole?: string;
   /**
-   * Whether restricted SQL runs as that role, and when not, why: once a process for each answer
+   * Whether restricted SQL runs as that role, and when not, why: once a process for each of the two
    * (02-architecture §9 `restricted_sql_role`).
    */
   readonly onSqlRole?: (tenant: TenantId, opened: SqlRoleOpened) => void;
@@ -586,8 +586,8 @@ export class TenantPool {
   readonly #upgradeFailed = new Map<TenantId, UpgradeFailure>();
   /** The tenants of the first layer told, once a process, that they could have two. */
   readonly #appCouldTold = new Set<TenantId>();
-  /** The answers about restricted SQL's role told so far. */
-  readonly #sqlRoleTold = new Set<string>();
+  /** Told so far that restricted SQL has its role, and that it has not: once each. */
+  readonly #sqlRoleTold = new Set<boolean>();
   readonly #missingGrants = new MissingGrants((tenant, tables) =>
     this.options.onSqlRoleMissing?.(tenant as TenantId, tables),
   );
@@ -1621,9 +1621,8 @@ export class TenantPool {
       const sqlRole = this.options.sqlRole ?? DEFAULT_SQL_ROLE;
       const reading = await openSqlRole(store, sqlRole);
       try {
-        const answer = reading.enabled ? "enabled" : `${reading.why} ${reading.sqlState ?? ""}`;
-        if (!this.#sqlRoleTold.has(answer)) {
-          this.#sqlRoleTold.add(answer);
+        if (!this.#sqlRoleTold.has(reading.enabled)) {
+          this.#sqlRoleTold.add(reading.enabled);
           this.options.onSqlRole?.(tenant, reading);
         }
       } catch {

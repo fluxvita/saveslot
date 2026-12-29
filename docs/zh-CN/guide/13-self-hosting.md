@@ -50,7 +50,9 @@ CREATE ROLE saveslot_sql NOLOGIN;
 GRANT saveslot_sql TO saveslot WITH INHERIT FALSE, SET TRUE;
 ```
 
-角色名是 `SAVESLOT_SQL_ROLE`，默认 `saveslot_sql`；同一服务器上的两个部署各取一个，也不能与 `SAVESLOT_APP_ROLE` 相同。表的授权由 SaveSlot 在打开每个用户的 database 时补上，不用你做。没有这个角色时一切照常，服务日志会说明用没用上（`restricted_sql_role`）。
+角色名是 `SAVESLOT_SQL_ROLE`，默认 `saveslot_sql`；同一服务器上的两个部署各取一个，也不能与 `SAVESLOT_APP_ROLE` 相同。表的授权由 SaveSlot 在打开每个用户的 database 时补上，不用你做。没有这个角色时一切照常，查询以 SaveSlot 自己的角色执行。
+
+用没用上看服务日志（`server start` 的标准错误），`saveslot doctor` 只检查本机模式、不报这一项。每次启动之后，第一次打开某个用户的 database 时写一条 `restricted_sql_role`：`enabled` 是 `1` 就是用上了；是 `0` 时附原因 `why`，`no_role` 是没有这个角色或没授给 SaveSlot 的角色，`role_attributes` 是角色能登录、带有别的属性或属于别的角色，`error` 是核对或授权出错。没用上的，照上面建好角色并授权，再重启服务器。日志里出现 `restricted_sql_role_missing`，是有表还没授给它，那几句查询照常回答，下一次打开这个 database 时补上。
 
 **删除之后的明文残留，还要两项授权和一项设置。** 隐私删除到期后，SaveSlot 要让数据库的文件里也搜不到被删的明文。用户的库是 SaveSlot 自己建的，清这个库里的表、索引与统计信息不用另外授权；清实例的预写日志，要这个角色多两项授权，实例还要关掉预写日志段的复用：
 
