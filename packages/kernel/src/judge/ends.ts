@@ -14,7 +14,8 @@ import { constantsNamedNow, type Item, type Limit, type RowState, refKey, refOf 
  * place this is worked out, for every block naming where a stretch's ends come from (`ack/<j>`,
  * `candidates`, `current`, `previous`, `impact`, `proposed`, `scope_valid`, `results`), and for a deletion to
  * follow a block naming only what gave its interval directly (`restated/<k>`). `own`: items not in the state yet (a write's own,
- * while it is judged).
+ * while it is judged). A switch's constant met on the way keeps its days by its own `deps` alone, so those a
+ * deletion's replay no longer has (a write left with nothing to do, `dropped`) are named as they are.
  */
 export function endOrigins(
   state: RowState,
@@ -23,6 +24,7 @@ export function endOrigins(
   own: readonly Item[] = [],
 ): ItemRef[] {
   const out = new Map(refs.map((r) => [refKey(r), r]));
+  const held = new Set([...state.items, ...own].map((x) => refKey(refOf(x))));
   for (const p of points) {
     if (p === null) continue;
     const there = new Map(
@@ -38,6 +40,8 @@ export function endOrigins(
       seen.add(key);
       out.set(key, refOf(x));
       next.push(...x.deps.map(refKey));
+      if (x.schemaConst !== undefined)
+        for (const d of x.deps) if (!held.has(refKey(d))) out.set(refKey(d), d);
     }
   }
   return [...out.values()];
