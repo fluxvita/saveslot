@@ -50,6 +50,8 @@ const EXAMPLE = { about: "food spending", period: "this month" };
 
 export interface LookupInput {
   readonly actor: ReadEntry["actor"];
+  /** As `sql`'s, passed on to each statement. */
+  readonly readsUnrecorded?: true;
   readonly task: string | null;
   /** The entry instant: today is its day in the table's slot's zone. */
   readonly now: Instant;
@@ -729,6 +731,7 @@ export async function lookupInTx(tx: ReadTx, input: LookupInput): Promise<Lookup
     const timeoutMs = input.timeoutMs;
     const out = await sqlInTx(tx, {
       actor: input.actor,
+      ...(input.readsUnrecorded === true ? { readsUnrecorded: true as const } : {}),
       task: a.task,
       now: input.now,
       visibility: input.visibility,

@@ -8,6 +8,11 @@ import type { QueryReadResult } from "./types.ts";
 
 export interface QueryInput {
   readonly actor: PrincipalId;
+  /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`): `possibly_affected`,
+   * worked out from what the caller read, is not given (13-web-viewer/02-sessions §1).
+   */
+  readonly readsUnrecorded?: true;
   /** The context's task; the parameters' own `task` takes its place when given. */
   readonly task: string | null;
   readonly now: Instant;

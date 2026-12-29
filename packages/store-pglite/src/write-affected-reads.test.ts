@@ -19,6 +19,7 @@ import {
   eventsOf,
   executeDeletion,
   loadRsql,
+  lookup,
   previewDeletion,
   query,
   resolve,
@@ -375,6 +376,35 @@ describe("possibly_affected marks", () => {
       await writing([{ intent: "revoke", table: "runs", row: a.target.row, ver: c.ops[0]?.ver }]);
       const seen = await reading({ table: "runs", include_revoked: true }, B);
       expect(reasonOn(seen, a.target.row)).toBe("revoke");
+    },
+    T,
+  );
+
+  it(
+    "a caller whose reads are not recorded (a web session) is given no mark for the same principal's recorded reads",
+    async () => {
+      const a = await run("2026-11-03", 15);
+      await reading({ table: "runs" }, B);
+      await writing([
+        { intent: "correct", table: "runs", row: a.target.row, ver: a.ver, set: { km: 5 } },
+      ]);
+      const statement = { sql: "SELECT day, km FROM health.runs" };
+      const asked = { about: "runs", rows: 5 };
+      const given = async (unrecorded: boolean) => {
+        const c = () => ({ ...ctx(B), ...(unrecorded ? { reads_unrecorded: true as const } : {}) });
+        return {
+          query: JSON.stringify(await query(s.store, c(), { table: "runs" })),
+          sql: JSON.stringify(await sql(s.store, c(), statement)),
+          lookup: JSON.stringify(await lookup(s.store, c(), asked)),
+        };
+      };
+      const web = await given(true);
+      // The user session's own read keeps its marks: only the web session is given none.
+      const own = await given(false);
+      for (const k of ["query", "sql", "lookup"] as const) {
+        expect([k, own[k].includes("possibly_affected")]).toEqual([k, true]);
+        expect([k, web[k].includes("possibly_affected")]).toEqual([k, false]);
+      }
     },
     T,
   );

@@ -116,6 +116,11 @@ export interface SqlInput {
    */
   readonly role?: string;
   readonly actor: ReadEntry["actor"];
+  /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`): `possibly_affected`,
+   * worked out from what the caller read, is not given (13-web-viewer/02-sessions §1).
+   */
+  readonly readsUnrecorded?: true;
   readonly task: string | null;
   /** The entry instant: the evaluation time when the call gives no `at`. */
   readonly now: Instant;
@@ -530,7 +535,8 @@ async function identitiesOf(
 
 async function recordedOf(
   tx: ReadTx,
-  actor: string,
+  /** Whose impact query's marks are counted; none when undefined. */
+  marksOf: string | undefined,
   tables: readonly TableRead[],
   restore: number,
   identities: ReadonlyMap<string, string[] | undefined>,
@@ -584,7 +590,8 @@ async function recordedOf(
     for (const [row, flags] of await readFlagsOf(tx, id, ids)) mark(id, row, flags);
     for (const row of (await changedPremiseCovers(tx, t.table as CompiledBaseTable, ids)).keys())
       premised.add(`${id}/${row}`);
-    const marks = await marksOn(tx, actor, id, ids);
+    if (marksOf === undefined) continue;
+    const marks = await marksOn(tx, marksOf, id, ids);
     for (const target of ids)
       if (shownReason(marks, target) !== undefined) affected.add(`${id}/${target}`);
   }
@@ -801,7 +808,13 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
         : {}),
   };
 
-  const recorded = await recordedOf(tx, input.actor, rewritten.tables, restore, identities);
+  const recorded = await recordedOf(
+    tx,
+    input.readsUnrecorded === true ? undefined : input.actor,
+    rewritten.tables,
+    restore,
+    identities,
+  );
   const readIds = [
     ...new Set([
       ...rewritten.tables.map((t) => t.table.id as string),

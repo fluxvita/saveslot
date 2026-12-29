@@ -346,6 +346,7 @@ async function queryDerivedOverLinked(
         } as never);
       return queryInTx(tx, {
         actor: ctx.actor,
+        ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
         task: ctx.task,
         now: ctx.now,
         visibility: ctx.visibility,
@@ -483,6 +484,7 @@ export async function query(
       }
       return queryInTx(tx, {
         actor: ctx.actor,
+        ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
         task: ctx.task,
         now: ctx.now,
         visibility: ctx.visibility,
@@ -840,6 +842,7 @@ export async function sql(
     store.enforcesStatementTimeout === true ? (options.timeoutMs ?? SQL_TIMEOUT_MS) : undefined;
   const base = {
     actor: ctx.actor,
+    ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
     task: ctx.task,
     now: ctx.now,
     visibility: ctx.visibility,
@@ -1010,6 +1013,7 @@ export async function lookup(
     store.enforcesStatementTimeout === true ? (options.timeoutMs ?? SQL_TIMEOUT_MS) : undefined;
   const input = {
     actor: ctx.actor,
+    ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
     task: ctx.task,
     now: ctx.now,
     visibility: ctx.visibility,
