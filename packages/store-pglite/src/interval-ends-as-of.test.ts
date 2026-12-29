@@ -1547,6 +1547,19 @@ describe("a field's no value a removed revoke caused (#651)", () => {
     const found = await s.store.read((tx) => revokeItems(tx, table.id, [entity], upTo));
     return found.map((i) => [i.vf, i.vt, i.rec_from]);
   };
+  /** The intent recorded by the last base write of operation `op`. */
+  const intentOf = (op: number): Promise<string> =>
+    s.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ intent: string }>(
+            `SELECT c.body::jsonb ->> 'intent' AS intent FROM log_events e
+             JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+             WHERE e.op = $1 AND e.type = 'write.base' ORDER BY e.seq DESC LIMIT 1`,
+            [op],
+          )
+        ).rows[0]?.intent as string,
+    );
   const fill = async (entity: string, amount: string) =>
     confirmFirst(
       await w(`${amount} from 11-05 to 11-25`, {
@@ -1657,6 +1670,7 @@ describe("a field's no value a removed revoke caused (#651)", () => {
         "2026-11-20",
         opOf(back),
       ]);
+      expect(await intentOf(opOf(back))).toBe("update");
       const f = await fill(entity, "6000");
       await deleteSource("DELETED none from 11-10 to 11-20");
       const inGap = (await asOf(entity, opOf(f))).rows.filter(
@@ -1664,6 +1678,52 @@ describe("a field's no value a removed revoke caused (#651)", () => {
       );
       expect(inGap.length).toBeGreaterThan(0);
       for (const x of inGap) expect("note" in x.values).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    "an undone request, a later revoke and then an update: the earlier revoke is written back, and counts",
+    async () => {
+      // A revoke 11-10..11-20; one request with a revoke 11-12..11-25 and, after it, a note for
+      // October. Undone: existence was revoked over 11-12..11-20 before the request, so a revoke is
+      // written back there; the event's intent is that of the request's last write, the update.
+      const { entity, ver } = await base();
+      const first = await w("none from 11-10 to 11-20", {
+        intent: "revoke",
+        entity,
+        ver,
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+      });
+      const both = {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "none from 11-12 to 11-25, and a note" }],
+        idempotency_key: `k-${++n}`,
+        ops: [
+          { intent: "revoke", valid_from: "2026-11-12", valid_to: "2026-11-25" },
+          {
+            intent: "update",
+            valid_from: "2026-10-15",
+            valid_to: "2026-10-20",
+            set: { note: "k" },
+          },
+        ].map((op) => ({ table: "budget", entity, ver: first.ops[0].ver, ...op })),
+      };
+      const later: Any = await write(s.store, ctx(), both as never);
+      const u = await confirmFirst(
+        await w("undo that request", {
+          entity,
+          ver: await verNow(entity),
+          revert: { undo: later.seq },
+        }),
+      );
+      expect(await intentOf(opOf(u))).toBe("update");
+      expect(await revokesOn(entity, opOf(u))).toContainEqual([
+        "2026-11-12",
+        "2026-11-20",
+        opOf(u),
+      ]);
     },
     T,
   );
