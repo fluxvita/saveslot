@@ -145,11 +145,11 @@ describe("refusals as text: what the samples do not show", () => {
   // A cancellation refused that the row's later pending deletions stand in the way of
   // (07-scope-v1 §7 «Cancellations in this version»): which to cancel first, only on the user's word.
   it("a cancellation refused with the deletions to cancel first: which, in their order, and what comes back", () => {
-    const say = (deletions?: string[]) =>
+    const say = (deletions?: string[], kind = "cancellation_opens_item") =>
       text({
         code: "not_in_this_version",
         reason: "not_implemented",
-        kind: "cancellation_opens_item",
+        kind,
         message: "m",
         ...(deletions === undefined ? {} : { deletions }),
       });
@@ -159,7 +159,24 @@ describe("refusals as text: what the samples do not show", () => {
     expect(say(["pi_D3X7T10N0000BBBB", "pi_D3X7T10N0000AAAA"])).toContain(
       "(pending_resolve pi_D3X7T10N0000BBBB cancel, then pending_resolve pi_D3X7T10N0000AAAA cancel)",
     );
+    expect(say(["pi_D3X7T10N0000AAAA"], "item_numbered_anew")).toBe(say(["pi_D3X7T10N0000AAAA"]));
     expect(say()).not.toContain("pending_resolve");
+  });
+
+  // 07-scope-v1 §7 `item_numbered_anew`: which operation's sources to delete as well.
+  it("a deletion refused over an undo: what to delete with it, on the user's word", () => {
+    const say = (more: Record<string, unknown>) =>
+      text({
+        code: "not_in_this_version",
+        reason: "not_implemented",
+        kind: "item_numbered_anew",
+        message: "m",
+        ...more,
+      });
+    expect(say({ undone: 26 }).split("\n").at(-1)).toMatch(
+      /^Nothing was deleted\. .*every source of .*26.* together with it may go through.*only if the user asks\.$/,
+    );
+    expect(say({})).not.toContain("together with it");
   });
 
   it("revoked without the operation that revoked it: the general step", () => {

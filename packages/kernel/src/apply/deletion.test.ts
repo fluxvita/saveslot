@@ -59,7 +59,6 @@ const write = (seq: number, value: string, source: number, from: string, to?: st
 const stored = (from: string, to?: string) => ({
   status: "applied" as const,
   valid: iv(from, to),
-  schemaConst: false,
 });
 const cell = (from: string, to: string | null, event: number, rec: number): OpenCell => ({
   field: "f2",
@@ -608,19 +607,7 @@ describe("the plan of a deletion.confirmed", () => {
   });
 
   describe("not applied in this version: refused, not worked out", () => {
-    const withPosition = (path: string, seq = 22) => {
-      const e = event();
-      e["positions"] = [...(e["positions"] as JsonValue[]), { seq, path }];
-      return e;
-    };
-    it("a schema constant's backfill listed", () => {
-      stops(
-        () => planDeletionConfirmed(SELF, withPosition("backfill/t2/f2/0", 5), INPUT),
-        "not_implemented",
-        /backfill/,
-      );
-    });
-    it("a result on a schema constant", () => {
+    it("a result on a schema constant the row does not have", () => {
       const e = event();
       const changed = {
         ...(e["results/0/fields/f2/0"] as Record<string, JsonValue>),
@@ -628,8 +615,8 @@ describe("the plan of a deletion.confirmed", () => {
       };
       stops(
         () => planDeletionConfirmed(SELF, event({ "results/0/fields/f2/0": changed }), INPUT),
-        "not_implemented",
-        /schema constant/,
+        "inconsistent",
+        /f2/,
       );
     });
     it("a restatement numbering an item anew", () => {

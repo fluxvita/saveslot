@@ -54,7 +54,7 @@ import { constsOf, rowItems } from "../apply/row-items.ts";
 import { slotVersions, versionAt } from "../apply/shapes.ts";
 import { lastRead, type ReadBuffer } from "../audit/index.ts";
 import { sameValue } from "../delta/index.ts";
-import { endOrigins, endsOf } from "../judge/ends.ts";
+import { endOrigins, endsOf, recordedDeps, withoutConstants } from "../judge/ends.ts";
 import {
   awaitingImpact,
   conflictImpact,
@@ -2529,11 +2529,13 @@ async function writeIn(
             const mine = hull([...x.valid]);
             for (const p of [h.from, h.to]) {
               if (p === null || mine === undefined || (p !== mine.from && p !== mine.to)) continue;
-              const givers = new Set(state.givers(p, x.f, x.at).map((g) => itemKey(g)));
+              // The span's deps have what a switch's constant rests on in its place.
+              const there = state.givers(p, x.f, x.at);
+              const givers = new Set([...there, ...withoutConstants(state, there)].map(itemKey));
               deps.push(...x.deps.filter((d) => givers.has(itemKey(d))));
             }
           }
-          deps = unique(deps);
+          deps = [...recordedDeps(state, unique(deps))];
         }
       } else if (table.time.type === "event") {
         const tf = table.time.field as FieldId;

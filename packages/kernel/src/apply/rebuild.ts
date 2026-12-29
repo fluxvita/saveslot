@@ -292,7 +292,10 @@ export async function planRebuildRow(
   // a converted cell is closed only where they meet it, and what is left of it, less them, is
   // covered exactly by its reopened remainders (same field and source, same value; of an empty
   // cell, empty ones, which `withoutEmpty` below then leaves unopened). Anything else,
-  // a constant spread wider than recorded included, is a defect.
+  // a constant spread wider than recorded included, is a defect. One thing more a cell may do, in a
+  // replay where a write of the row is already cleared: show on a stretch a constant was recorded
+  // for. The entity had a value there when it was filled and has none here before the switch; the
+  // constant gives it one (09 §5.5), and what other fields hold there shows with it.
   const recorded = (field: string): IntervalSet =>
     state
       ? unionOf(
@@ -305,6 +308,9 @@ export async function planRebuildRow(
         : [];
   const cellSet = (from: string | null, to: string | null): IntervalSet =>
     state ? interval(from as never, to as never) : [WHOLE];
+  const filled = state
+    ? unionOf(...[...new Set(consts.map((x) => x.target))].map((f) => recorded(f)))
+    : [];
   const sameSrc = (
     a: { event: number; target: string; k: number } | null,
     b: { event: number; target: string; k: number } | null,
@@ -322,22 +328,28 @@ export async function planRebuildRow(
         throw inconsistent(`a constant of ${cell.field} settles where the switch records none`);
     } else if (!emptyOf(cell)) {
       // What is left of a converted cell the constant cut: inside one, with its source and value.
-      const inside = openCells.some(
-        (c) =>
+      const at = cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null);
+      const converted = openCells
+        .filter(
+          (c) =>
+            c.field === cell.field &&
+            sameSrc(c.src, cell.by) &&
+            c.no_value === (cell.noValue === true) &&
+            canonicalize(openValues.get(cellKey(c)) as JsonValue) ===
+              canonicalize(cell.value as JsonValue),
+        )
+        .map((c) => cellSet(c.valid_from, c.valid_to));
+      if (minus(minus(at, unionOf(...converted)), filled).length > 0)
+        throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
+      // Where the field was left without a value, it is empty still, and by the same item.
+      for (const c of openCells)
+        if (
+          c.no_value &&
           c.field === cell.field &&
-          sameSrc(c.src, cell.by) &&
-          c.no_value === (cell.noValue === true) &&
-          sameSet(
-            meet(
-              cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null),
-              cellSet(c.valid_from, c.valid_to),
-            ),
-            cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null),
-          ) &&
-          canonicalize(openValues.get(cellKey(c)) as JsonValue) ===
-            canonicalize(cell.value as JsonValue),
-      );
-      if (!inside) throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
+          meet(at, cellSet(c.valid_from, c.valid_to)).length > 0 &&
+          !(cell.value === null && sameSrc(c.src, cell.by))
+        )
+          throw inconsistent(`cell of ${cell.field} settles to a value where it had none`);
     }
   }
   // On a state table every stretch the switch records settles as the constant's (09 §5.5: as
@@ -363,7 +375,12 @@ export async function planRebuildRow(
       // An empty cell (nothing gives it a value) the switch leaves as it is (below).
       if (c.src === null && !c.no_value) continue;
       const whole = cellSet(c.valid_from, c.valid_to);
-      const left = minus(whole, recorded(c.field));
+      // A constant gives the entity a value (09 §5.5), so it closes what says that there is none: a
+      // revoke's cell, which is on no field, and a field's `no_value` cell, which shows as empty there,
+      // from the same item (held to it above). In a replay without a write already cleared, both can
+      // still stand at the switch.
+      const none = c.field === "existence" || c.no_value;
+      const left = minus(whole, none ? filled : recorded(c.field));
       // An empty converted cell (no source, not `no_value`) is reopened as empty remainders, which
       // have no source either: they are its own.
       const empty = c.src === null && !c.no_value;
@@ -372,11 +389,14 @@ export async function planRebuildRow(
           .filter(
             (y) =>
               y.field === c.field &&
-              (empty ? y.by === null && y.noValue !== true : sameSrc(y.by, c.src)),
+              (empty
+                ? y.by === null && y.noValue !== true
+                : sameSrc(y.by, c.src) && (y.noValue === true) === c.no_value),
           )
           .map((y) => cellSet(y.valid?.from ?? null, y.valid?.to ?? null)),
       );
-      if (sameSet(left, whole) || !sameSet(meet(remainders, whole), left))
+      const wider = minus(remainders, whole).length > 0;
+      if ((sameSet(left, whole) && !wider) || !sameSet(meet(remainders, whole), left))
         throw inconsistent(`converted cell of ${x.field} does not settle again`);
     }
 

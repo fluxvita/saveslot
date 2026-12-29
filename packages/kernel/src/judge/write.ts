@@ -24,7 +24,7 @@ import {
   within,
 } from "../time/index.ts";
 import { conflictingOps, externalOn, externalSince } from "./conflicts.ts";
-import { candidateSources, endOrigins } from "./ends.ts";
+import { candidateSources, endOrigins, withoutConstantDeps } from "./ends.ts";
 import { JudgeError } from "./errors.ts";
 import type {
   Conflict,
@@ -502,7 +502,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
   }
 
   const warnings = awaiting || !state.isState ? [] : coveredCorroborations(state, applied, curAt);
-  const items = numbered(drafts);
+  const items = withoutConstantDeps(state, numbered(drafts));
   // A write is one candidate in one item: every part of it that met a revoke goes to the one
   // conflict on existence (09-references-conflict-sync «Revoke and concurrent changes»; 09 §5.8 "the same
   // `write.base` is at most one candidate in the same item").
@@ -847,23 +847,26 @@ export function judgeRevoke(state: RowState, r: RevokeInput, replay?: ReplayOpti
   // candidate below whatever this says.)
   const awaiting =
     r.hold === true || (r.referenced === true && (!state.isState || r.valid === undefined));
-  const items = numbered([
-    conflict
-      ? {
-          target: "existence",
-          status: "candidate",
-          valid: seenValid,
-          content: { kind: "revoke" },
-          deps: seenDeps,
-        }
-      : {
-          target: "existence",
-          status: awaiting ? "awaiting" : "applied",
-          valid,
-          content: { kind: "revoke" },
-          deps,
-        },
-  ]);
+  const items = withoutConstantDeps(
+    state,
+    numbered([
+      conflict
+        ? {
+            target: "existence",
+            status: "candidate",
+            valid: seenValid,
+            content: { kind: "revoke" },
+            deps: seenDeps,
+          }
+        : {
+            target: "existence",
+            status: awaiting ? "awaiting" : "applied",
+            valid,
+            content: { kind: "revoke" },
+            deps,
+          },
+    ]),
+  );
   const own = asItems(items, { op: n, index: r.index, event: r.event });
   return {
     ...none,

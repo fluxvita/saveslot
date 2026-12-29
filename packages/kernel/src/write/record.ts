@@ -96,6 +96,8 @@ export interface RowContext {
    * for the replay of a deletion or a cancellation; `shape` is the version's after the last.
    */
   readonly crossings?: readonly RowCrossing[];
+  /** What the deletion being worked out takes away, not in the log yet (`RowCrossing.spared`). */
+  readonly deleting?: ReadonlySet<string>;
 }
 
 /** A stored event, parsed: its header fields this mapping reads, and its blocks by path. */

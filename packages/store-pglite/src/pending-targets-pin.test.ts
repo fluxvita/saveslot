@@ -197,7 +197,7 @@ it(
         decision: "confirm",
         item_ver: d.item.item_ver,
       } as never);
-      expect(done.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["budget"] });
+      expect(done.schema).toEqual({ switched: true, sv: 2 });
       expect(reads).toBe(2);
 
       // A deletion confirmed after the build (of a row the switch left alone: a deletion on a row

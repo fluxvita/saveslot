@@ -21,11 +21,11 @@ import {
   WHOLE,
   within,
 } from "../time/index.ts";
-import { endOrigins } from "./ends.ts";
+import { endOrigins, withoutConstants } from "./ends.ts";
 import { view } from "./judge.ts";
 import type { ItemRef, Restatement } from "./model.ts";
 import { uniqueRefs } from "./resolve.ts";
-import { EVERYTHING, type RowState, refKey, refOf } from "./state.ts";
+import { EVERYTHING, type Item, type RowState, refKey, refOf } from "./state.ts";
 import { allAtOnce, type Steps } from "./steps.ts";
 
 /** One stretch of a field after the replay (`results/<k>/fields/<f>/<j>`), without the row. */
@@ -35,6 +35,8 @@ export interface Stretch {
   /** `null`: nothing gives it, or an explicit clearing (then `carried` names the clearing). */
   readonly value: FieldValue | null;
   readonly carried: readonly ItemRef[];
+  /** The value is a schema switch's constant, named so and never carried (09 §5.7). */
+  readonly schemaConst?: NonNullable<Item["schemaConst"]>;
   /** State tables only. */
   readonly valid?: IntervalSet;
   readonly deps: readonly ItemRef[];
@@ -116,21 +118,22 @@ function giverOn(state: RowState, f: FieldId, s: Interval): ItemRef | undefined 
  * point): at each end, every contribution in effect with an end of its interval there, on the same
  * field or on existence, on both sides, covered ones included; where the end is a boundary between
  * a value and none (a required field without a value on one side), also those on the fields that
- * decide "has a value". With each, what its own end there came from (its `deps`), of any field: an
- * end not given stops where the entity began to have a value when the item was judged, and that day
+ * decide "has a value", on a field whose constant from a schema switch shows on either side, and
+ * those constants themselves, which give their stretch a value (the caller names their sources
+ * instead, `withoutConstants`). With each, what its own end there came from (its `deps`), of any
+ * field: an end not given stops where the entity began to have a value when the item was judged, and that day
  * need not be a boundary any more. With them, the givers of the neighbouring stretches there (a
  * no_value write-back, the revoke leaving a hole).
  */
 export function endGivers(state: RowState, f: FieldId, valid: IntervalSet): ItemRef[] {
   const out: ItemRef[] = [];
   const segs = state.pieces([valid]);
-  const valued = state.decidingFields();
-  const endingAt = (p: BizPoint, targets: readonly string[]) => {
+  const endingAt = (p: BizPoint, targets: readonly string[], constants: boolean) => {
     const found = state.items.filter(
       (x) =>
         x.valid.some((v) => v.from === p || v.to === p) &&
         (x.status === "applied" || x.status === "corroborated") &&
-        targets.includes(x.target),
+        (targets.includes(x.target) || (constants && x.schemaConst !== undefined)),
     );
     // With what gave an item its own end there, followed to the write that stated the day.
     return endOrigins(state, found.map(refOf), [p]);
@@ -147,8 +150,9 @@ export function endGivers(state: RowState, f: FieldId, valid: IntervalSet): Item
         n !== undefined &&
         inner !== undefined &&
         state.hasValue(inner, EVERYTHING) !== state.hasValue(n, EVERYTHING);
-      out.push(...endingAt(p, [f, "existence", ...(boundary ? valued : [])]));
-      for (const r of boundary ? [f, ...valued] : [f]) {
+      const deciding = boundary ? state.boundaryFields([inner, n], EVERYTHING) : [];
+      out.push(...endingAt(p, [f, "existence", ...deciding], boundary));
+      for (const r of [f, ...deciding]) {
         for (const s of [inner, n]) {
           const g = s === undefined ? undefined : giverOn(state, r, s);
           if (g !== undefined && (r === f ? s === n : true)) out.push(g);
@@ -210,6 +214,9 @@ export function* rowResultSteps(
   const fields = [...new Set([...Object.keys(vb.fields), ...Object.keys(va.fields)])]
     .filter((f) => !gone.has(f))
     .sort() as FieldId[];
+  const constants = new Map(
+    after.items.filter((x) => x.schemaConst !== undefined).map((x) => [refKey(refOf(x)), x]),
+  );
   const stretches: Stretch[] = [];
   if (va.exists) {
     for (const f of fields) {
@@ -231,20 +238,25 @@ export function* rowResultSteps(
           existenceTouched !== undefined &&
           (!after.isState || !isNothing(meet(x.valid, existenceTouched)));
         if (!(changed || fromRestated || touched || creatorChanged)) continue;
-        const carried = x.by !== undefined ? [x.by] : [];
+        const constant = x.by === undefined ? undefined : constants.get(refKey(x.by))?.schemaConst;
+        const carried = x.by !== undefined && constant === undefined ? [x.by] : [];
         stretches.push({
           field: f,
           j: after.isState ? j : 0,
           value: x.value,
           carried,
+          ...(constant !== undefined ? { schemaConst: constant } : {}),
           ...(after.isState
             ? {
                 valid: x.valid,
-                deps: uniqueRefs([
-                  ...carried,
-                  ...(x.noValueBy !== undefined ? [x.noValueBy] : []),
-                  ...endGivers(after, f, x.valid),
-                ]),
+                deps: withoutConstants(
+                  after,
+                  uniqueRefs([
+                    ...carried,
+                    ...(x.noValueBy !== undefined ? [x.noValueBy] : []),
+                    ...endGivers(after, f, x.valid),
+                  ]),
+                ),
               }
             : { deps: [] }),
         });
@@ -312,7 +324,9 @@ export function* rowResultSteps(
     recreated.length > 0 ||
     gapsChanged;
   const gaps =
-    listed && after.isState ? { gaps: va.gaps, deps: gapGivers(after, va.gaps) } : undefined;
+    listed && after.isState
+      ? { gaps: va.gaps, deps: withoutConstants(after, gapGivers(after, va.gaps)) }
+      : undefined;
   return {
     listed,
     existedBefore: vb.exists,

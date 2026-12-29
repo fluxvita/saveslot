@@ -13,7 +13,7 @@
 // - State tables: the stretches, by entity then start, adjacent ones run together. Each block's
 //   `deps` are the contributions giving its two ends (§5.5: 05-time «Contributions that give a stop point», both sides,
 //   covered ones too, on this field and on existence; at a value ↔ no value boundary also on the
-//   fields defining "has a value"; not followed through their own `deps`).
+//   fields defining "has a value"), followed to the write that stated the day (`fillSources`).
 
 import type {
   CompiledBaseField,
@@ -25,7 +25,11 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { convertFieldValue, type TableMap } from "../apply/convert.ts";
 import { decodeStored } from "../apply/rebuild.ts";
-import { EVERYTHING, type ItemRef, stateFromRecord } from "../judge/index.ts";
+import { storedValid } from "../apply/write-base.ts";
+import { fillSources } from "../judge/across.ts";
+import { endsOf } from "../judge/ends.ts";
+import { type ItemRef, stateFromRecord } from "../judge/index.ts";
+import { constantsNamedNow, EVERYTHING } from "../judge/state.ts";
 import { pinPendingTargets } from "../pending/pending-targets.ts";
 import { compareDecimal } from "../schema/index.ts";
 import { physical, selectOf } from "../store/layout.ts";
@@ -146,19 +150,14 @@ export async function backfillBlocks(
         restores ??= await restoreHistory(tx);
         loaded = { entity: s.entity, state: await entityState(tx, from, s.entity, restores) };
       }
-      const st = loaded.state;
-      const refs = new Map<string, ItemRef>();
-      for (const p of [s.from, s.to]) {
-        if (p === null) continue;
-        for (const d of st.givers(p as never, f.id as FieldId, EVERYTHING))
-          refs.set(`${d.event}/${d.target}/${d.k}`, d);
-      }
-      const deps = [...refs.values()].sort(
-        (a, b) =>
-          a.event - b.event ||
-          (a.target < b.target ? -1 : a.target > b.target ? 1 : 0) ||
-          a.k - b.k,
-      );
+      // From the state as read before the switch, in the version switched from: a field this switch
+      // drops may define "has a value" there.
+      const before = loaded.state;
+      const deps = constantsNamedNow()
+        ? endsOf(storedValid(s.from, s.to)).flatMap((p) =>
+            p === null ? [] : before.givers(p, f.id as FieldId, EVERYTHING),
+          )
+        : fillSources(before, f.id as FieldId, storedValid(s.from, s.to));
       out[`backfill/${to.id}/${f.id}/${n++}`] = {
         entity: s.entity,
         valid: s.to === null ? { from: s.from } : { from: s.from, to: s.to },

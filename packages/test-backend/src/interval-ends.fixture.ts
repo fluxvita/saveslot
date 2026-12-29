@@ -13,6 +13,7 @@
 // block naming only one of them (`delete-days-left.prop.test.ts` in store-pglite is for that).
 
 import type { ReadTx, TenantStore, Tx } from "@fluxvita/saveslot-kernel";
+import { DAY_BLOCKS } from "@fluxvita/saveslot-kernel/testing";
 
 // biome-ignore lint/suspicious/noExplicitAny: blocks read as JSON
 type Any = any;
@@ -24,22 +25,11 @@ interface Event {
   readonly blocks: Map<string, Any>;
 }
 
-/** The blocks that may keep a stretch of days another contribution gives (09-event-format §3.5). */
-export const KINDS = [
-  "span/*/*",
-  "ack/*",
-  "backfill/*/*/*",
-  "ops/*/premise_valid/*",
-  "candidates/*",
-  "current/*",
-  "previous/*",
-  "impact/*",
-  "proposed/*",
-  "scope_valid",
-  "results/*/fields/*/*",
-  "results/*/existence",
-  "restated/*",
-] as const;
+/**
+ * The blocks that may keep a stretch of days another contribution gives (09-event-format §3.5): the
+ * kernel's own list, by which a deletion looks for days no one is named for.
+ */
+export const KINDS = DAY_BLOCKS;
 export type Kind = (typeof KINDS)[number];
 const PATTERNS = KINDS.map((k) => [k, new RegExp(`^${k.replaceAll("*", "[^/]+")}$`)] as const);
 export const kindOf = (path: string): Kind | undefined =>
