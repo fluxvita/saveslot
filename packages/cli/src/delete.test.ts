@@ -435,7 +435,10 @@ describe("what comes back, and what history goes (04-contract-types §4.7)", () 
         { target, from: 21 },
       ],
       history_erased_total: 60,
-      history_erased_tables: [{ table: "health.runs", count: 60 }],
+      history_erased_tables: [
+        { table: "health.runs", count: 48 },
+        { table: "health.runs", dropped_table: "t3", count: 12 },
+      ],
     };
     const text = render(deletionPreview(preview(1, more) as never, { handle: false }), terminal);
     expect(text).toMatch(
@@ -447,7 +450,9 @@ describe("what comes back, and what history goes (04-contract-types §4.7)", () 
     expect(text).toContain("fields not deleted included (58 more not listed):");
     expect(text).toMatch(/health\.runs .*from #24 \(its values do not change\)/);
     expect(text).toMatch(/health\.weight .*from #21$/m);
-    expect(text).toContain("all of them by table: health.runs 60");
+    expect(text).toMatch(
+      /all of them by table: health\.runs 48, health\.runs \(dropped, .*t3.*\) 12$/m,
+    );
   });
 });
 

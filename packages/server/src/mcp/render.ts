@@ -4452,7 +4452,7 @@ function historyErasedLines(r: R): Line[] {
     const tables = arr(r["history_erased_tables"]).map(obj);
     out.push(
       t`  all of them by table: ${join(
-        tables.map((x) => t`${tableOf(x["table"])} ${count(x["count"])}`),
+        tables.map((x) => t`${targetOf(x)} ${count(x["count"])}`),
         t`, `,
       )}`,
     );

@@ -3316,7 +3316,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       history_erased_total: 60,
       history_erased_tables: [
         { table: "expenses", count: 58 },
-        { table: "budgets", count: 2 },
+        { table: "expenses", dropped_table: "t3", count: 2 },
       ],
     };
     const text = outside(renderStrict("deletion_preview", { ...preview, ...more }));
@@ -3330,7 +3330,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(text).toContain("fields not deleted included (60):");
     expect(text).toMatch(/expenses .* from #24 \(its values do not change\)/);
     expect(text).toMatch(/budgets .* from #21\n/);
-    expect(text).toMatch(/all of them by table: expenses 58, budgets 2/);
+    expect(text).toMatch(/all of them by table: expenses 58, expenses \(dropped, .*t3.*\) 2/);
   });
 
   it("the receipt's states: each place, its state and since when, never that every backup was erased", () => {
