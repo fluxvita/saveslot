@@ -728,7 +728,7 @@ function* replayIn(
     r.kind === "schema_switch" && r.across ? [r.across] : [],
   );
   // The version before the next of these switches, and after the last the current one: a switch that
-  // did not rebuild the table changed its shape too (a field added, one no longer required).
+  // is none of them changed its shape too (an optional field added, fields grouped).
   let crossed = 0;
   const shapeNow = () => crossings[crossed]?.from ?? current;
   let table = shapeNow();

@@ -1,7 +1,8 @@
 // Deletions on an entity that schema switches filled constants into, over whole histories
 // (03-data-model/03-deletion.md «Other», the row for the constant `backfill`; 09-event-format §3.5):
 // writes that wait, are acknowledged, undone and confirmed, by two people; earlier deletions carried
-// out, cancelled or still pending; one switch that fills a constant or two; the log in the shape of
+// out, cancelled or still pending; one switch that fills a constant or two, and one that makes the
+// required field optional, with a rebuild at once, later or not; the log in the shape of
 // this version or of one before 0.7.0. After every deletion, confirmed and then carried out or
 // cancelled: the log replays from empty and imports from its export to the same tables, and nothing
 // a request deleted said, its days included, is in any table. Every request states days of its own,
@@ -93,7 +94,13 @@ afterAll(async () => {
 }, 240_000);
 
 const text = (name: string, more: Op = {}) => ({ name, type: "text", description: name, ...more });
-async function draft(base_version: number | null, owner: Op, note: Op = {}) {
+async function draft(
+  base_version: number | null,
+  owner: Op,
+  note: Op = {},
+  amount: Op = { required: true },
+  more: readonly Op[] = [],
+) {
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
@@ -105,7 +112,7 @@ async function draft(base_version: number | null, owner: Op, note: Op = {}) {
           kind: "base",
           description: "a budget",
           time: { type: "state", granularity: "date" },
-          fields: [text("amount", { required: true }), text("owner", owner), text("note", note)],
+          fields: [text("amount", amount), text("owner", owner), text("note", note), ...more],
         },
       ],
     },
@@ -150,6 +157,11 @@ const step = fc.record({
     "ackover",
     "switch",
     "switch",
+    // The required field made optional: alone, or with a field added, which rebuilds the table; and
+    // a field added later.
+    "loosen",
+    "loosen",
+    "rebuild",
   ),
   at: fc.nat({ max: 11 }),
   days: fc.option(fc.integer({ min: 1, max: 6 }), { nil: undefined }),
@@ -184,6 +196,9 @@ const LEADS: readonly (readonly Step[])[] = [
   // A second switch over the gap, its constant beside a value given there.
   [lead("gap"), lead("ackover"), lead("switch")],
   [lead("gap"), lead("over"), lead("switch")],
+  // The required field made optional over the gap, and the table rebuilt.
+  [lead("gap"), lead("loosen", true)],
+  [lead("ackover"), lead("loosen"), lead("rebuild")],
 ];
 /** Refused by the rules: the request leaves nothing. */
 const refused = (e: unknown) => {
@@ -199,6 +214,81 @@ const refused = (e: unknown) => {
 const only: Step[] = [{ how: "write", at: 0, days: undefined, set: ["amount"], clear: false }];
 /** Histories this search found, run every time, before the random ones. */
 const FOUND = [
+  // `amount` made optional and no rebuild since, an entity without one on some days: a deletion that
+  // touches it and does not list it left it as it was, a replay settled it (seeds 52 and 53,
+  // 20:0:0:1:2:2:2:6:3:7:3:3:6:3:2:3:2:2:2:2:3 and
+  // 126:0:2:2:3:3:3:3:6:5:4:5:5:4:4:5:5:4:4:4:4:4:4:5:4:7:6:3:4:3:3:3:4:5:4:5:4:6:3:4:4:3:4:5:1).
+  [
+    { owner: false, at: 0, split: "any" },
+    [],
+    [lead("loosen")],
+    [1666645564],
+    "executed",
+    false,
+    9,
+    false,
+  ],
+  [
+    { owner: false, at: 0, split: "any" },
+    [],
+    [lead("loosen")],
+    [544672969],
+    "executed",
+    false,
+    6,
+    false,
+  ],
+  // The same, the deletion putting a candidate in effect there: refused at its confirmation (seed 54,
+  // 41:0:1:3:3:4:0:0:0:2:2:2:2:4:4:4:4:4:6:7:6:6:6:8:1:12:16:9).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("loosen"), { ...lead("write", true), set: ["owner"] }] as Step[],
+    [114598611],
+    "executed",
+    false,
+    9,
+    true,
+  ],
+  // An undo that waited, put in effect by a cancellation once `amount` was optional: a value was gone
+  // that nobody had taken back (seed 51, 47:0:0:1:4:3:6:6:6:6:6:4:4:4:4:4:4:7:1).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("loosen"), lead("write")],
+    [0],
+    "cancelled",
+    false,
+    7,
+    false,
+  ],
+  // A second switch filling between stretches settled while `amount` was required: its blocks named
+  // nobody for the days they end at (seed 53, 92:0:1:2:1:3:3:4:4:4:4:4:5).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("loosen"), lead("switch")],
+    [0],
+    "executed",
+    false,
+    1,
+    false,
+  ],
+  // A write and a deletion after the switch that made `amount` optional had rebuilt the table: the
+  // confirmation stopped at a row it did not list (seed 1067787179, 20:0:4:3:3:3:6:6:6:5:5:5:5:4:4:4:4:4).
+  [
+    { owner: false, at: 0, split: "any" },
+    [
+      { how: "gap", at: 0, days: undefined, set: ["amount"], clear: false },
+      { how: "write", at: 0, days: undefined, set: ["amount"], clear: false },
+    ] as Step[],
+    only,
+    [923938744],
+    "cancelled",
+    true,
+    13,
+    false,
+  ],
   // The second switch's constant where the undo left no value and the first one's goes: the log did
   // not replay (seed 36, 15:0:1:1:2:2:2:1:1:1:2:3:1:2:1:1:1:1:1:4:1:1:1:1:1:1:1:1:1:1:1:2:1:2:6:1:1:1).
   [{ owner: false, at: 0, split: "first" }, [], only, [0], "executed", false, 11, false],
@@ -217,6 +307,19 @@ const FOUND = [
     "executed",
     false,
     0,
+    false,
+  ],
+  // A stretch the entity has only since `amount` is optional, shown once a deletion and its
+  // cancellation settle the row (seed 43,
+  // 82:0:2:2:2:2:9:4:4:3:7:7:5:5:5:2:4:2:2:2:2:9:3:3:3:2:2:2:3:3:2:3).
+  [
+    { owner: false, at: 0, split: "any" },
+    [],
+    [{ how: "loosen", at: 0, days: undefined, set: ["amount"], clear: false }] as Step[],
+    [1065229046],
+    "cancelled",
+    false,
+    1,
     false,
   ],
 ] as const;
@@ -250,6 +353,27 @@ const property = async () => {
     const seqs: number[] = [];
     let named = false;
     let gapUndo: number | undefined;
+    // What the table's definition is since the first switch: `note` filled, `amount` optional, fields added.
+    let [tight, loose, added] = [false, false, 0];
+    // `amount` was made optional and no switch has rebuilt the table since: no row is settled by it.
+    let unsettled = false;
+    const redefine = async (to: { tight?: boolean; loose?: boolean; added?: number }) => {
+      const next = { tight, loose, added, ...to };
+      await draft(
+        sv,
+        { required: true },
+        next.tight ? { required: true, ...(tight ? {} : { backfill: { const: "none" } }) } : {},
+        next.loose ? {} : { required: true },
+        Array.from({ length: next.added }, (_, i) => text(`more${i}`)),
+      );
+      const now = Number((await rows("SELECT current_sv FROM slots"))[0].current_sv);
+      if (now === sv) return false;
+      sv = now;
+      unsettled =
+        next.tight === tight && next.added === added && (unsettled || next.loose !== loose);
+      ({ tight, loose, added } = next);
+      return true;
+    };
     const waiting: { id: string; of: { gone?: boolean } }[] = [];
     const withPremise = picks[0] !== undefined && picks[0] % 16 === 0;
     let other: string | undefined;
@@ -304,11 +428,20 @@ const property = async () => {
         return;
       }
       if (x.how === "switch") {
-        if (sv !== 2) return;
+        if (tight || sv < 2) return;
         // Refused beside a pending deletion on the table: the version stays.
-        await draft(2, { required: true }, { required: true, backfill: { const: "none" } });
-        sv = Number((await rows("SELECT current_sv FROM slots"))[0].current_sv);
-        count("second switch");
+        if (await redefine({ tight: true })) count("second switch");
+        return;
+      }
+      if (x.how === "loosen" || x.how === "rebuild") {
+        if (sv < 2 || (x.how === "loosen" && loose)) return;
+        const to = x.how === "loosen" ? { loose: true } : {};
+        if (
+          await redefine({ ...to, ...(x.how === "rebuild" || x.clear ? { added: added + 1 } : {}) })
+        ) {
+          count(x.how === "rebuild" ? "rebuilt" : "loosened");
+          if (x.how === "loosen" && x.clear) count("loosened and rebuilt");
+        }
         return;
       }
       if (x.how === "drop") {
@@ -454,7 +587,7 @@ const property = async () => {
         const set = {
           amount: `a${nn}`,
           ...(sv > 1 || x.clear ? { owner: `o${nn}` } : {}),
-          ...(sv > 2 ? { note: `n${nn}` } : {}),
+          ...(tight ? { note: `n${nn}` } : {}),
         };
         await put(
           { entity, intent: "update", ver: await cur(), acknowledge: ["overwrite"], ...span, set },
@@ -474,7 +607,7 @@ const property = async () => {
             acknowledge: ["overwrite"],
             valid_from: dayOf(3, j, 0),
             ...(open ? {} : { valid_to: dayOf(7, j, 1) }),
-            set: { owner: `o${nn}`, ...(open || sv > 2 ? { note: `n${nn}` } : {}) },
+            set: { owner: `o${nn}`, ...(open || tight ? { note: `n${nn}` } : {}) },
           },
           [dayOf(3, j, 0), ...(open ? [] : [dayOf(7, j, 1)])],
         );
@@ -632,7 +765,16 @@ const property = async () => {
         return;
       }
       count("cancelled");
-      expect(await table()).toEqual(was);
+      const after = await table();
+      if (!unsettled) expect(after).toEqual(was);
+      else {
+        // The row is settled by the deletion and its cancellation, so the stretches it has only since
+        // `amount` is optional show (05-time «When a required field is made optional»): these alone.
+        expect(after).toEqual(expect.arrayContaining(was));
+        const more = after.filter((x) => !was.includes(x)).map((x) => JSON.parse(x).f_f1);
+        expect(more).toEqual(more.map(() => null));
+        if (more.length > 0) count("shown once settled");
+      }
     } else {
       await executeDeletion(s.store, anchor, {
         tenant: TENANT as never,
@@ -690,7 +832,7 @@ const property = async () => {
     { numRuns: runs + FOUND.length, examples: FOUND.map((x) => [...x] as never) },
   );
   const of = (k: string) => tally[k] ?? 0;
-  for (const k of ["second switch", "over", "gap"])
+  for (const k of ["second switch", "over", "gap", "loosened"])
     expect(of(k), k).toBeGreaterThanOrEqual(runs * 0.1);
   expect(of("histories old")).toBeGreaterThanOrEqual(runs * 0.2);
   expect(of("refused")).toBeLessThanOrEqual(runs * 0.4);

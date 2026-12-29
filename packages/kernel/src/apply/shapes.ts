@@ -122,22 +122,53 @@ const baseTable = (c: CompiledSchema, table: string) => {
  * The switches that rebuilt base table `table` otherwise than by only adding optional fields, in
  * order: what was written before one is in another shape than what was written after.
  */
-export function rebuildsOf(
+export const rebuildsOf = (
   versions: readonly SlotVersion[],
   table: string,
-): { readonly at: SlotVersion; readonly from: SlotVersion }[] {
+): { readonly at: SlotVersion; readonly from: SlotVersion }[] =>
+  switchesWhere(
+    versions,
+    table,
+    (was, is) => was.physical.table !== is.physical.table && !addsOptionalFieldsOnly(was, is),
+  );
+
+const requiredOf = (t: CompiledBaseTable) =>
+  t.fields
+    .filter((f) => f.required === true)
+    .map((f) => f.id)
+    .sort()
+    .join();
+
+/**
+ * The switches a deletion's replay of a row of `table` judges what came before by the version before
+ * (03-deletion «Replay rules», "Across a schema switch"): those that rebuilt it (`rebuildsOf`), and
+ * those after which other fields are required, which change where a row has a value and so what is
+ * of high impact: a write that awaits a person must not take effect for that.
+ */
+export const partingSwitches = (
+  versions: readonly SlotVersion[],
+  table: string,
+): { readonly at: SlotVersion; readonly from: SlotVersion }[] =>
+  switchesWhere(
+    versions,
+    table,
+    (was, is) =>
+      (was.physical.table !== is.physical.table && !addsOptionalFieldsOnly(was, is)) ||
+      requiredOf(was) !== requiredOf(is),
+  );
+
+/** The switches that changed base table `table` as `parts` says, in order. */
+function switchesWhere(
+  versions: readonly SlotVersion[],
+  table: string,
+  parts: (was: CompiledBaseTable, is: CompiledBaseTable) => boolean,
+): { at: SlotVersion; from: SlotVersion }[] {
   const out: { at: SlotVersion; from: SlotVersion }[] = [];
   let from: SlotVersion | undefined;
   for (const at of versions) {
     const was = from === undefined ? undefined : baseTable(from.compiled, table);
     const is = baseTable(at.compiled, table);
-    if (
-      from !== undefined &&
-      was !== undefined &&
-      is !== undefined &&
-      was.physical.table !== is.physical.table &&
-      !addsOptionalFieldsOnly(was, is)
-    )
+    if (from !== undefined && was !== undefined && is !== undefined && parts(was, is))
       out.push({ at, from });
     from = at;
   }

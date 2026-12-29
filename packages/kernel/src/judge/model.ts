@@ -510,14 +510,14 @@ export type OpRecord =
 export interface SwitchRecord extends RecordBase {
   readonly kind: "schema_switch";
   readonly items: readonly FillItem[];
-  /** A switch that rebuilt the table, for a deletion's replay: what comes before it is in `from`. */
+  /** A switch that parts the row, for a deletion's replay: what comes before it is in `from`. */
   readonly across?: RowCrossing;
   /** The candidates and the awaiting writes it superseded on the row (09 §6.6 `schema_switched`). */
   readonly decided?: readonly DecidedItem[];
   readonly closedAwaiting?: readonly DecidedItem[];
 }
 
-/** A switch that rebuilt a table, as a replay goes through it. */
+/** A switch that rebuilt a table or changed which fields it requires, as a replay goes through it. */
 export interface Crossing {
   readonly from: TableShape;
   readonly to: TableShape;

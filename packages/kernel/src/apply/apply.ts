@@ -90,6 +90,7 @@ import { eraseRetiredIn, eraseStretchIn } from "./erase.ts";
 import { filledStretches, fillingSwitches, rowConstants } from "./fills.ts";
 import type { FreshRows, SlotVersions } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
+import { definitionsBefore } from "./loosened.ts";
 import {
   ApplyError,
   type BlockDepRow,
@@ -1206,6 +1207,12 @@ async function readDeletion(
         removed: goneBySeq.get(Number(x.seq)) ?? [],
       })),
       addedSince,
+      before: definitionsBefore(
+        versions,
+        tableId,
+        table.physical.table,
+        versionAt(versions, ev.seq),
+      ),
       stored: items,
       // Of the filled stretches those in effect: at a confirmation, what the source table has
       // (another pending deletion may have taken one); at a cancellation, `listed` says.

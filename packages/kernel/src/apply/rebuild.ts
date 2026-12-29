@@ -37,6 +37,7 @@ import type { ReadTx, SqlValue } from "../store/ports.ts";
 import { type IntervalSet, interval, meet, minus, sameSet, unionOf, WHOLE } from "../time/index.ts";
 import { canonical, rationalOf } from "../values/index.ts";
 import { type ConvertFailure, convertFieldValue, type TableMap } from "./convert.ts";
+import { definitionsBefore, gainedByDefinition } from "./loosened.ts";
 import { ApplyError, type Backfill, type Change } from "./model.ts";
 import { type ConstOf, rowItems } from "./row-items.ts";
 import type { SettleItem } from "./settle.ts";
@@ -295,7 +296,8 @@ export async function planRebuildRow(
   // a constant spread wider than recorded included, is a defect. One thing more a cell may do, in a
   // replay where a write of the row is already cleared: show on a stretch a constant was recorded
   // for. The entity had a value there when it was filled and has none here before the switch; the
-  // constant gives it one (09 §5.5), and what other fields hold there shows with it.
+  // constant gives it one (09 §5.5), and what other fields hold there shows with it. And so it is
+  // where a field was made optional since the row was settled last (./loosened.ts).
   const recorded = (field: string): IntervalSet =>
     state
       ? unionOf(
@@ -311,6 +313,15 @@ export async function planRebuildRow(
   const filled = state
     ? unionOf(...[...new Set(consts.map((x) => x.target))].map((f) => recorded(f)))
     : [];
+  const gained = gainedByDefinition(
+    definitionsBefore(spec.versions, to.id, spec.from.physical.table, spec.sv),
+    to,
+    items,
+    settled,
+    openCells,
+  );
+  /** Where the entity may have a value now and had none before the switch. */
+  const given = unionOf(filled, gained);
   const sameSrc = (
     a: { event: number; target: string; k: number } | null,
     b: { event: number; target: string; k: number } | null,
@@ -342,7 +353,7 @@ export async function planRebuildRow(
               canonicalize(cell.value as JsonValue),
         )
         .map((c) => cellSet(c.valid_from, c.valid_to));
-      if (minus(minus(at, unionOf(...converted)), filled).length > 0)
+      if (minus(minus(at, unionOf(...converted)), given).length > 0)
         throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
       // Where the field was left without a value, it is empty still, and by the same item.
       for (const c of openCells)
@@ -359,12 +370,12 @@ export async function planRebuildRow(
   // recorded, whether or not the entity exists there).
   if (state)
     for (const field of new Set(consts.map((x) => x.target))) {
-      const given = unionOf(
+      const built = unionOf(
         ...settled.cells
           .filter((c) => c.field === field && c.by?.event === spec.switchSeq)
           .map((c) => cellSet(c.valid?.from ?? null, c.valid?.to ?? null)),
       );
-      if (!sameSet(given, recorded(field)))
+      if (!sameSet(built, recorded(field)))
         throw inconsistent(
           `a constant of ${field} the switch records does not settle where recorded`,
         );
@@ -381,9 +392,9 @@ export async function planRebuildRow(
       // A constant gives the entity a value (09 §5.5), so it closes what says that there is none: a
       // revoke's cell, which is on no field, and a field's `no_value` cell, which shows as empty there,
       // from the same item (held to it above). In a replay without a write already cleared, both can
-      // still stand at the switch.
+      // still stand at the switch. A field made optional takes both away in the same way.
       const none = c.field === "existence" || c.no_value;
-      const left = minus(whole, none ? filled : recorded(c.field));
+      const left = minus(whole, none ? given : recorded(c.field));
       // An empty converted cell (no source, not `no_value`) is reopened as empty remainders, which
       // have no source either: they are its own.
       const empty = c.src === null && !c.no_value;
