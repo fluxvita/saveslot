@@ -4166,7 +4166,14 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
       t`${head} stays revoked: what the deleted sources gave it is removed from its history${ver}`,
     );
   } else {
-    const what = said(ROW_RESULTS, result) ?? t`kept (${untrusted(String(result ?? ""))})`;
+    // There only after the deletion: not kept, as it was not there. Where the rows' details are
+    // left out, whether it was there before is not said either.
+    const what =
+      row["absent_before"] === true
+        ? t`comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, for example)`
+        : result === "fields_reverted" && detailsOmitted
+          ? t`some fields go back to an earlier value`
+          : (said(ROW_RESULTS, result) ?? t`kept (${untrusted(String(result ?? ""))})`);
     out.push(t`${head} ${what}${ver}`);
     const cleared = arr(row["cleared"]);
     if (cleared.length > 0) out.push(t`  cleared: ${join(cleared.map(fieldOf), t`, `)}`);

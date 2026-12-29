@@ -1041,6 +1041,8 @@ interface DeletionRowResult {
   /** sources_changed：取值没变，这一行因为给出者、判定结果或给出它们的块被重新给出而列出（例：被删的写入给出的值，另有一次佐证或
    *  后来的写入给出同一个值；给出空洞的撤销因删除被重新解析，空洞仍在原处；某一项只是被原样重述）。 */
   result: "deleted" | "kept_fields_cleared" | "fields_reverted" | "resegmented" | "sources_changed";
+  /** 这一行 / 实体删除前不存在、删除后存在：例如删除让去掉它的那次带区间的撤销不再生效。这时 result 是 fields_reverted，它的样子在 after 里。其他情形不给。在预览与回执里现算，不进事件：重发得到的回执对实体给出它（实体的 fields_reverted 只有这一个意思），对行不给（omitted：rows）。 */
+  absent_before?: true;
   /** 删除后的样子。事件类表与无时间表给 values；状态类表给 spans。deleted 时不给；事件类表或无时间表的行删除后不存在、又不是被这次删除删掉的，也不给：它删除前也不存在（一直撤销着），结果是 sources_changed，被删来源给它的值从它的历史里去掉。删除后存在、字段全为空的行给空的 values，所以凭给不给 after 就能分清这两种。 */
   after?: { values?: Values; spans?: Span[] };
   /** 只有状态类表：删除后由有值变成无值的区间，以及原因。没有时不给；整个实体被删（deleted）时也不给，由 result 表达。一个区间只列一次：落在某次撤销因这次删除延伸出的部分之内取 revocation_extended，否则 required_field_removed（删除前已在撤销之内、只是填补空洞的写入被删的，也取 required_field_removed）。
@@ -2364,7 +2366,7 @@ interface DeleteResult extends CommonResult {
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
-   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标与新 ver：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
+   *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标、result、absent_before 与新 ver（重发得到的回执只对实体有 absent_before）：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
    *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）。 */
   omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later

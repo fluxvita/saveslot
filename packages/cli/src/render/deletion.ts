@@ -85,6 +85,11 @@ const RESULT_WORDS: ReadonlyMap<string, Part[]> = new Map([
   ["sources_changed", t`kept, its values unchanged: only what they rest on changes`],
 ]);
 
+/** A row there only after the deletion (`absent_before`): not kept, as it was not there. */
+const BACK = t`comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, for example)`;
+/** Where the rows' details are left out, whether the row was there before is not said either. */
+const REVERTED = t`some fields go back to an earlier value`;
+
 /**
  * A row's or entity's result and the grounds for it (03-deletion «What the preview and the receipt must state»): a whole
  * row deleted names the required fields only the deleted sources give; a kept one, what it is
@@ -119,7 +124,11 @@ function rowLines(row: R, detailsOmitted = false): Line[] {
     ];
   }
   out.push(
-    t`${head} ${RESULT_WORDS.get(String(result)) ?? code(String(result), ROW_RESULTS)}${ver}`,
+    row["absent_before"] === true
+      ? t`${head} ${BACK}${ver}`
+      : result === "fields_reverted" && detailsOmitted
+        ? t`${head} ${REVERTED}${ver}`
+        : t`${head} ${RESULT_WORDS.get(String(result)) ?? code(String(result), ROW_RESULTS)}${ver}`,
   );
   const cleared = arr(row["cleared"]);
   if (cleared.length > 0) out.push(t`  cleared: ${join(cleared.map(fieldOf), t`, `)}`);
