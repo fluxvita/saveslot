@@ -214,6 +214,30 @@ const refused = (e: unknown) => {
 const only: Step[] = [{ how: "write", at: 0, days: undefined, set: ["amount"], clear: false }];
 /** Histories this search found, run every time, before the random ones. */
 const FOUND = [
+  // An undo that waited, put in effect by a cancellation once `amount` was optional: a value was gone
+  // that nobody had taken back (seed 51, 47:0:0:1:4:3:6:6:6:6:6:4:4:4:4:4:4:7:1).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("loosen"), lead("write")],
+    [0],
+    "cancelled",
+    false,
+    7,
+    false,
+  ],
+  // A second switch filling between stretches settled while `amount` was required: its blocks named
+  // nobody for the days they end at (seed 53, 92:0:1:2:1:3:3:4:4:4:4:4:5).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("loosen"), lead("switch")],
+    [0],
+    "executed",
+    false,
+    1,
+    false,
+  ],
   // A write and a deletion after the switch that made `amount` optional had rebuilt the table: the
   // confirmation stopped at a row it did not list (seed 1067787179, 20:0:4:3:3:3:6:6:6:5:5:5:5:4:4:4:4:4).
   [
