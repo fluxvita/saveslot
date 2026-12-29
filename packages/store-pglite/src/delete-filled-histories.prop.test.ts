@@ -214,6 +214,42 @@ const refused = (e: unknown) => {
 const only: Step[] = [{ how: "write", at: 0, days: undefined, set: ["amount"], clear: false }];
 /** Histories this search found, run every time, before the random ones. */
 const FOUND = [
+  // `amount` made optional and no rebuild since, an entity without one on some days: a deletion that
+  // touches it and does not list it left it as it was, a replay settled it (seeds 52 and 53,
+  // 20:0:0:1:2:2:2:6:3:7:3:3:6:3:2:3:2:2:2:2:3 and
+  // 126:0:2:2:3:3:3:3:6:5:4:5:5:4:4:5:5:4:4:4:4:4:4:5:4:7:6:3:4:3:3:3:4:5:4:5:4:6:3:4:4:3:4:5:1).
+  [
+    { owner: false, at: 0, split: "any" },
+    [],
+    [lead("loosen")],
+    [1666645564],
+    "executed",
+    false,
+    9,
+    false,
+  ],
+  [
+    { owner: false, at: 0, split: "any" },
+    [],
+    [lead("loosen")],
+    [544672969],
+    "executed",
+    false,
+    6,
+    false,
+  ],
+  // The same, the deletion putting a candidate in effect there: refused at its confirmation (seed 54,
+  // 41:0:1:3:3:4:0:0:0:2:2:2:2:4:4:4:4:4:6:7:6:6:6:8:1:12:16:9).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("loosen"), { ...lead("write", true), set: ["owner"] }] as Step[],
+    [114598611],
+    "executed",
+    false,
+    9,
+    true,
+  ],
   // An undo that waited, put in effect by a cancellation once `amount` was optional: a value was gone
   // that nobody had taken back (seed 51, 47:0:0:1:4:3:6:6:6:6:6:4:4:4:4:4:4:7:1).
   [

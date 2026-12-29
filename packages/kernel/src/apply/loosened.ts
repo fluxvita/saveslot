@@ -27,6 +27,15 @@ export function definitionsBefore(
   });
 }
 
+/** Those of `before` that required other fields than `now` does. */
+export function askingOtherwise(
+  before: readonly CompiledBaseTable[],
+  now: CompiledBaseTable,
+): CompiledBaseTable[] {
+  const asked = (t: CompiledBaseTable) => settleTable(t).required.toSorted().join();
+  return before.filter((t) => asked(t) !== asked(now));
+}
+
 /**
  * Where a row or entity settled as `settled` from `items` by definition `now` exists, no open cell
  * says that it did, and by one of the definitions `before`, which asked for other fields, it did
@@ -39,8 +48,7 @@ export function gainedByDefinition(
   settled: Settled,
   openCells: readonly OpenCell[],
 ): IntervalSet {
-  const asked = (t: CompiledBaseTable) => settleTable(t).required.toSorted().join();
-  const others = before.filter((t) => asked(t) !== asked(now));
+  const others = askingOtherwise(before, now);
   if (others.length === 0) return [];
   const where = (s: Settled): IntervalSet =>
     unionOf(...s.rows.map((r) => (r.valid === undefined ? [WHOLE] : [r.valid])));

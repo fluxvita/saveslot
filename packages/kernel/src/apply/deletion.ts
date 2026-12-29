@@ -43,7 +43,7 @@ import type { SqlValue } from "../store/ports.ts";
 import { canonical, type Interval, type IntervalSet, meet, WHOLE } from "../time/index.ts";
 import type { RowConstant } from "./fills.ts";
 import { keyedTable } from "./key-fields.ts";
-import { gainedByDefinition } from "./loosened.ts";
+import { askingOtherwise, gainedByDefinition } from "./loosened.ts";
 import { ApplyError, type Change, type PhysicalTable } from "./model.ts";
 import {
   type Cell,
@@ -855,7 +855,19 @@ function planRows(
     const isState = row.table.time.type === "state";
     // Where the row exists by a definition later than the one its cells are settled by, not by this
     // event (./loosened.ts): no result lists it.
-    const gained = gainedByDefinition(row.before ?? [], row.table, items, settled, row.openCells);
+    // Told from the row as this event met it, too: what the deletion puts in effect may give the row
+    // a value there by the definition before as well, and the results compare with a row that had
+    // one. Not in a replay with a write already cleared: that is not the row the event met.
+    const earlier = askingOtherwise(row.before ?? [], row.table);
+    const gainedBy = (xs: readonly SettleItem[], s: Settled) =>
+      gainedByDefinition(earlier, row.table, xs, s, row.openCells);
+    const gainedAsMet = (): IntervalSet => {
+      if (earlier.length === 0 || row.clearedLater || row.staleBefore) return [];
+      const met = registered(row, itemsAfter(seq, row, new Map(), new Set()).items);
+      const as = settleRowChanges(row.table, row.rowId, met, row.openCells, row.count, seq, intent);
+      return gainedBy(met, as.settled);
+    };
+    const gained = canonical([...gainedBy(items, settled), ...gainedAsMet()]);
     const settledChanges = withoutAddedFields(settling, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty
     // storage, ./apply.ts `clearedLater`): what this event recorded may rest on what D' removed, so
@@ -896,18 +908,22 @@ function planRows(
             !x.no_value &&
             !x.revoked,
         );
+      const opens = cells?.kind === "cells" ? cells.rows : [];
+      const closes = cells?.kind === "cells" ? cells.close : [];
       const changed =
         cells?.kind === "cells" &&
-        (cells.rows.some((x) =>
+        (opens.some((x) =>
           ["src_event", "no_value", "revoked"].some(
             (c) => (x[cells.columns.indexOf(c)] ?? null) !== null,
           ),
         ) ||
-          cells.close.some((c) => says(c.field, c.valid_from, c.rec_from)));
-      if (!isState && !exists && row.count === 0) changes.push(...settledChanges);
-      // Changed by the definition alone: left as it is, as the switch left it.
-      else if (changed && (gained.length === 0 || movedOutside(row, settled, () => gained)))
+          closes.some((c) => says(c.field, c.valid_from, c.rec_from)));
+      const gone = !isState && !exists && row.count === 0;
+      // Only what a definition later than its cells gives it may change, and is settled now, as a
+      // replay in which the write is already cleared settles it (`staleBefore` above).
+      if (!gone && changed && (gained.length === 0 || movedOutside(row, settled, () => gained)))
         throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
+      if (gone || changed || opens.length > 0) changes.push(...settledChanges);
       continue;
     }
     changes.push(...settledChanges);
