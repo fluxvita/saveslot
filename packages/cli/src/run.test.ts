@@ -1188,6 +1188,15 @@ describe("pending, reads, verify", () => {
       expect(bodies).toEqual([]);
     });
 
+    it("confirmed, and no operation in the answer: not called done", async () => {
+      repairing();
+      answer = (_req, res) => json(res, 200, { wrong, confirm });
+      const r = await cli(["verify", "--repair", "--yes"], { env: {} });
+      expect(r.code).toBe(1);
+      expect(r.out).not.toContain("put right");
+      expect(r.err).toContain(TEXTS.verifyRepairNotDone);
+    });
+
     it("--yes: not asked, the list written with the result; without --repair, a usage error", async () => {
       repairing();
       const r = await cli(["verify", "--repair", "--yes"], { env: { NO_COLOR: "1" }, tty: true });

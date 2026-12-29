@@ -372,7 +372,7 @@ const ARTIFACT_KEYS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** A required, non-empty string parameter. */
-const text = (p: Obj, k: string) => {
+const text = (p: Obj, k: string): string => {
   const v = p[k];
   if (typeof v !== "string" || v === "") {
     throw new ContractError("invalid_argument", `${k} is required`, {
@@ -380,6 +380,7 @@ const text = (p: Obj, k: string) => {
       param: k,
     });
   }
+  return v;
 };
 
 /**

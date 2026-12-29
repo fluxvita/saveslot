@@ -1783,6 +1783,8 @@ async function verifyRepair(
     if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
   }
   const r = await c.repairValues({ confirm });
+  // The list says what was to be put right; only the operations say that it was.
+  if ((r.repaired ?? []).length === 0) throw new Failed(TEXTS.verifyRepairNotDone, 1);
   // Not asked: what was changed is said after all, once.
   return { json: r, lines: [...(asks ? [] : valuesToRepair(found)), ...valuesRepaired(r)] };
 }

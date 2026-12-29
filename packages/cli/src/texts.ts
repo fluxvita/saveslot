@@ -863,6 +863,9 @@ export const TEXTS = {
   verifyRepairOlderService: s(
     "this service cannot put values right; update the service, then run saveslot verify --repair again",
   ),
+  verifyRepairNotDone: s(
+    "the service did not say that anything was put right: look at the values again with saveslot verify",
+  ),
   verifyRepairAsk: s("Put these values right? They stay in the history as they were read. [y/N] "),
 
   // query and history (06 §4.7)
