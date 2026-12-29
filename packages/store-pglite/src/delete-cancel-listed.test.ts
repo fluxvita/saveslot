@@ -1,15 +1,13 @@
 // A cancellation bringing back an item, its conflict item with it, while another pending deletion
-// lists entries that item uses (07-scope «Cancellations in this version»:
-// `items_restored`). A state entity: an insert (#A), an interval revoke at the insert's version, a
+// lists entries that item uses (09-event-format «item.refreshed», `entries_restored`). A state entity: an insert (#A), an interval revoke at the insert's version, a
 // write over part of it at the same version (a candidate: the revoke came after the version it
 // saw), and another write. D3 deletes the insert's words and restates the candidate as in effect;
 // D1 deletes the candidate's words; D0 deletes the revoke's. D0 and D3, pending, list entries the
 // conflict item uses (its previous value as the merge gave it, its current values and impact as the
-// refresh gave them), the item closed then. Cancelling D1 would put the item back open; carried out,
-// D0 and D3 would clear those entries and leave the open item without them. This version does not
-// give a restored item's entries again: the cancellation is refused whole. With D0 cancelled first,
-// D3 lists no entry the item uses now (the refresh no longer gives the previous value it lists),
-// and the cancellation goes through. Fictional names.
+// refresh gave them), the item closed then. Cancelling D1 puts the item back open and
+// gives its entries again, so that D0 and D3, carried out, take none from it. With D0 cancelled
+// first, D3 lists no entry the item uses now (the refresh no longer gives the previous value it
+// lists). Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -265,12 +263,10 @@ describe("a cancellation bringing back an item whose entries other pending delet
   }, T);
 
   it(
-    "D1 cancelled with D0 and D3 pending: refused, nothing written; replays agree before and after D3 and D0 are carried out",
+    "D1 cancelled with D0 and D3 pending: the item gives its entries again; replays agree before and after D3 and D0 are carried out",
     async () => {
-      const { d0, d1, d3, carryOut, tail, refusal } = await history();
-      const at = await tail();
-      expect(await refusal(d1.id)).toEqual(["internal", "not_implemented", "items_restored"]);
-      expect(await tail()).toBe(at);
+      const { d0, d1, d3, carryOut, refusal } = await history();
+      expect(await refusal(d1.id)).toBeUndefined();
       expect(await replays()).toEqual({ whole: [], batch1: [] });
       await carryOut(d3, d0);
       expect(await replays()).toEqual({ whole: [], batch1: [] });
@@ -279,11 +275,9 @@ describe("a cancellation bringing back an item whose entries other pending delet
   );
 
   it(
-    "D0, confirmed after D1, named by the refusal: cancelled first, D1's cancellation goes through",
+    "D0, confirmed after D1, cancelled first: D1's cancellation goes through",
     async () => {
-      const { d0, d1, refusal, named } = await history();
-      await refusal(d1.id);
-      expect(named()).toEqual([d0.id]);
+      const { d0, d1, refusal } = await history();
       for (const id of [d0.id, d1.id]) expect(await refusal(id)).toBeUndefined();
       expect(await replays()).toEqual({ whole: [], batch1: [] });
     },

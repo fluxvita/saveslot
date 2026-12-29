@@ -1,15 +1,15 @@
-// The entry blocks an item uses now (`entryBlocksInUse`): what a cancellation restoring the item
-// checks against the other pending deletions' lists (07-scope «Cancellations in this
-// version»: `items_restored`). Hand-written item events; fictional IDs.
+// The entry blocks an item uses now (`entryBlocksInUse`), which a cancellation restoring the item
+// checks against the other pending deletions' lists, and gives again when one is listed
+// (09-event-format «item.refreshed» `entries_restored`). Hand-written item events; fictional IDs.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
-import { STATE } from "@fluxvita/saveslot-reference/testing";
+import { EVENT, STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
 import type { ItemsResult } from "../judge/fates.ts";
-import { emptyState } from "../judge/judge.ts";
-import { shape } from "../judge/scenarios.fixture.ts";
+import { emptyState, judgeOp } from "../judge/judge.ts";
+import { shape, toInput } from "../judge/scenarios.fixture.ts";
 import type { StoredEvent } from "../write/record.ts";
-import { cancellationItemEventsOf, entryBlocksInUse } from "./deletion-items.ts";
+import { cancellationItemEventsOf, entryBlocksInUse, itemsFromLog } from "./deletion-items.ts";
 
 const ITEM = `pi_${"1".repeat(16)}`;
 const OTHER = `pi_${"2".repeat(16)}`;
@@ -57,6 +57,18 @@ describe("the entry blocks an item uses now", () => {
   it("not a candidate a refresh dropped", () => {
     expect(entryBlocksInUse(ITEM, events, new Set([0]))).not.toContain("16 candidates/0");
     expect(entryBlocksInUse(ITEM, events, new Set([0]))).toContain("20 candidates/1");
+  });
+
+  it("its interval and proposed values: of the last event giving them, the latter not by a merge", () => {
+    const more = [
+      ev(16, "item.created", ITEM, ["current/0", "proposed/0", "scope_valid"]),
+      ev(20, "item.merged", ITEM, ["scope_valid"]),
+    ];
+    expect(entryBlocksInUse(ITEM, more, new Set()).sort()).toEqual(
+      ["16 current/0", "16 proposed/0", "20 scope_valid"].sort(),
+    );
+    const refreshed = [...more, ev(22, "item.refreshed", ITEM, ["current/0"])];
+    expect(entryBlocksInUse(ITEM, refreshed, new Set())).toEqual(["22 current/0"]);
   });
 
   it("not another item's, nor blocks that are no entry", () => {
@@ -150,5 +162,122 @@ describe("a cancellation whose item layer opens an item", () => {
   it("the last deletion on the row, its member not one the log left in no item: refused, cancellation_opens_item", () => {
     expect(() => cancellationItemEventsOf(input(true, []))).toThrow(refused);
     expect(() => cancellationItemEventsOf(input(true, ["41/f3"]))).toThrow(refused);
+  });
+});
+
+// Another pending deletion can list an entry of a closed item that says the same on the state
+// after: it restated what the entry rests on, without changing what the entry says. Carried out, it
+// clears the block, so an item put back must not rest on it.
+describe("an item put back, or open all along, whose entries say what they said", () => {
+  const table = shape(EVENT);
+  const write = (op: number, seen: number, value: string) => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    fields: { f2: { value, sources: [`S${op}`] } },
+  });
+  let after = emptyState(table);
+  for (const op of [write(10, 0, "1"), write(20, 10, "2"), write(30, 10, "3")])
+    after = judgeOp(after, toInput(op as never)).state;
+  const put = (given: readonly StoredEvent[], listed: readonly string[]) =>
+    cancellationItemEventsOf({
+      slot: "sl_home",
+      events: given,
+      items: itemsFromLog(given, after).items,
+      layer: {
+        fates: new Map(),
+        superseded: [],
+        restored: given.some((e) => e.header.type === "item.superseded") ? [ITEM] : [],
+        refreshed: [],
+        opened: [],
+        unheld: [],
+      },
+      after,
+      self: 60 as Seq,
+      cancelled: 40,
+      opOf: (seq: Seq) => seq as number,
+      listed: new Set(listed),
+    }).events;
+  const created: StoredEvent = {
+    header: { type: "item.created", seq: 32 as Seq, op: 30 as never },
+    blocks: {
+      target: { item: ITEM, type: "conflict", unit: ["f2"], origin_event: 31 },
+      "candidates/0": { event: 31, items: [{ field: "f2", k: 0, value: "3" }], deps: [] },
+    },
+  };
+  // The item with its contents as the state after gives them, then superseded by the deletion.
+  const [first] = put([created], []);
+  const given: StoredEvent[] = [
+    created,
+    {
+      header: { type: "item.refreshed", seq: 35 as Seq, op: 35 as never },
+      blocks: (first as { blocks: StoredEvent["blocks"] }).blocks,
+    },
+    {
+      header: { type: "item.superseded", seq: 41 as Seq, op: 40 as never },
+      blocks: { target: { item: ITEM, reason: "deleted", by_event: 40 } },
+    },
+  ];
+  const at = itemsFromLog(given, after).items.get(ITEM)?.candidateAt.get(0);
+
+  it("none listed: nothing is given again", () => {
+    expect(put(given, [])).toEqual([]);
+  });
+
+  it("another item's entry listed: nothing is given again", () => {
+    expect(put(given, ["17 previous/0"])).toEqual([]);
+  });
+
+  it("an entry of a group listed: the groups are given again, the candidate is not", () => {
+    const path = Object.keys((first as { blocks: object }).blocks).find((p) =>
+      /^(current|previous|impact)\/0$/.test(p),
+    );
+    const [e, ...more] = put(given, [`35 ${path}`]);
+    expect(more).toEqual([]);
+    expect(e?.blocks).toMatchObject({ target: { item: ITEM, cause: "entries_restored" } });
+    expect(e?.blocks).toHaveProperty([path as string]);
+    expect(e?.blocks).not.toHaveProperty(["candidates/0"]);
+  });
+
+  it("its candidate listed: given again by its index", () => {
+    const [e] = put(given, [`${at} candidates/0`]);
+    expect(e?.blocks).toMatchObject({
+      target: { item: ITEM, cause: "entries_restored" },
+      "candidates/0": { event: 31 },
+    });
+    expect(e?.blocks["target"]).not.toHaveProperty("restored_candidates");
+  });
+
+  // The same item, never superseded.
+  const open = given.slice(0, 2);
+
+  it("open all along, none listed: nothing is given again", () => {
+    expect(put(open, [])).toEqual([]);
+  });
+
+  it("open all along, its candidate listed: given again by its index", () => {
+    const [e, ...more] = put(open, [`${at} candidates/0`]);
+    expect(more).toEqual([]);
+    expect(e?.blocks).toMatchObject({
+      target: { item: ITEM, cause: "entries_restored" },
+      "candidates/0": { event: 31 },
+    });
+  });
+
+  it("open all along, its candidate last given with another value: given again as it is", () => {
+    const other = open.map((e) =>
+      e.header.seq !== at
+        ? e
+        : {
+            ...e,
+            blocks: {
+              ...e.blocks,
+              "candidates/0": { event: 31, items: [{ field: "f2", k: 0, value: "9" }], deps: [] },
+            },
+          },
+    );
+    const [e] = put(other, []);
+    expect(e?.blocks["candidates/0"]).toMatchObject({ items: [{ value: "3" }] });
   });
 });

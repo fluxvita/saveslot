@@ -22,6 +22,7 @@ import {
   executeDeletion,
   pending,
   planDeletionOf,
+  policySet,
   previewDeletion,
   type ReadTx,
   readEvents,
@@ -44,7 +45,9 @@ type Any = any;
 
 export const TENANT = `tn_${"8".repeat(26)}`;
 const AGENT = `ci_${"2".repeat(26)}`;
-const USER = `u_${"1".repeat(26)}`;
+/** A second connection, for a table made with `others`. */
+export const OTHER = `ci_${"3".repeat(26)}`;
+export const USER = `u_${"1".repeat(26)}`;
 
 /** The words each write was said with. */
 export type Said = "three" | "five" | "nine early" | "nine wide" | "nine narrow" | "other";
@@ -52,6 +55,8 @@ export type Said = "three" | "five" | "nine early" | "nine wide" | "nine narrow"
 export const C = "conflict of nine wide";
 export const S = "awaiting of nine wide, opened by D1";
 export const S2 = "awaiting of nine narrow, opened by D1";
+
+const ITEM_CONTENT = /^(scope_valid|(candidates|current|previous|proposed|impact)\/\d+)$/;
 
 /**
  * One live tenant (`s`), a store to replay it into (`scratch`), and one a backup is put back into
@@ -107,8 +112,20 @@ export class CancelSuccessor {
     return this.rowsOf(this.s.store, sql, p);
   }
 
-  /** The tenant and its slot, anew. */
-  async reset(): Promise<void> {
+  /**
+   * The tenant and its slot, anew: the table of the history above, or (`table`) one with these
+   * text fields, those of `together` in one conflict unit and those of `required` required; of
+   * days, unless `time` says otherwise (an event's day is its field `date`). `others`: OTHER writes
+   * too; `userConfirms`: an undo or a revoke of what another wrote waits for the user.
+   */
+  async reset(table?: {
+    readonly fields: readonly string[];
+    readonly together?: readonly string[];
+    readonly required?: readonly string[];
+    readonly time?: "state" | "event" | "none";
+    readonly others?: boolean;
+    readonly userConfirms?: boolean;
+  }): Promise<void> {
     await this.s.reset();
     this.minute = 0;
     this.writes.clear();
@@ -119,7 +136,8 @@ export class CancelSuccessor {
     this.dir = mkdtempSync(join(tmpdir(), "saveslot-cancel-successor-anchor-"));
     this.anchor = openFileAnchorStore(join(this.dir, "anchor.json"));
     await createTenant(this.s.store, this.ctx());
-    await registerActors(this.s.store, [AGENT]);
+    await registerActors(this.s.store, table?.others === true ? [AGENT, OTHER] : [AGENT]);
+    const time = table?.time ?? "state";
     await schemaDraft(this.s.store, this.ctx(), {
       document: {
         slot: "home",
@@ -130,12 +148,33 @@ export class CancelSuccessor {
             name: "plans",
             kind: "base",
             description: "a plan over time",
-            time: { type: "state", granularity: "date" },
-            fields: [{ name: "note", type: "text", description: "a note" }],
+            time:
+              time === "state"
+                ? { type: "state", granularity: "date" }
+                : time === "event"
+                  ? { type: "event", field: "date" }
+                  : { type: "none" },
+            fields: [
+              ...(time === "event"
+                ? [{ name: "date", type: "date", required: true, description: "its day" }]
+                : []),
+              ...(table?.fields ?? ["note"]).map((name) => ({
+                name,
+                type: "text",
+                ...(table?.required?.includes(name) === true ? { required: true } : {}),
+                description: `a ${name}`,
+              })),
+            ],
+            ...(table?.together !== undefined ? { together: [[...table.together]] } : {}),
           },
         ],
       },
     });
+    if (table?.userConfirms === true)
+      await policySet(this.s.store, this.ctx(), {
+        slot: "home",
+        undo_revoke_others: "user_confirms",
+      } as never);
   }
 
   close(): void {
@@ -152,25 +191,35 @@ export class CancelSuccessor {
   }
 
   /**
+   * One write by a connection (or `actor`), of `op` on the table: said with `texts`, one source each, the fields
+   * and the interval citing those `by` names. It is known by the first of them.
+   */
+  async write(
+    op: Any,
+    texts: readonly string[],
+    by?: Record<string, number[]>,
+    actor = AGENT,
+  ): Promise<Any> {
+    const r: Any = await write(this.s.store, this.ctx(actor), {
+      sv: 1,
+      evidence: texts.map((text) => ({ kind: "user_message", text })),
+      ops: [{ table: "plans", ...op, ...(by !== undefined ? { evidence_by_field: by } : {}) }],
+    } as never);
+    const base = await this.rows(
+      "SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1",
+      [r.seq],
+    );
+    if (base[0] !== undefined) this.writes.set(Number(base[0].seq), texts[0] as string);
+    return r;
+  }
+
+  /**
    * The history above; "nine narrow" with `two`; with `other`, "other" inserts a second entity
    * over [11-05, 11-11), a row none of the others touches. With `tag`, another such entity, each
    * of its writes said with its words and the tag ("five #2"): histories on entities apart.
    */
   async history(two: boolean, other = false, tag = ""): Promise<void> {
-    const say = async (op: Any, said: string): Promise<Any> => {
-      const text = `${said}${tag}`;
-      const r: Any = await write(this.s.store, this.ctx(AGENT), {
-        sv: 1,
-        evidence: [{ kind: "user_message", text }],
-        ops: [op],
-      });
-      const base = await this.rows(
-        "SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1",
-        [r.seq],
-      );
-      this.writes.set(Number(base[0].seq), text);
-      return r;
-    };
+    const say = (op: Any, said: string): Promise<Any> => this.write(op, [`${said}${tag}`]);
     const first = await say(
       {
         intent: "insert",
@@ -354,7 +403,7 @@ export class CancelSuccessor {
    */
   async items(
     store: TenantStore = this.s.store,
-  ): Promise<Map<string, { name: string; origin: number; state: string }>> {
+  ): Promise<Map<string, { name: string; origin: number; state: string; unit: string[] }>> {
     const created = await this.rowsOf(
       store,
       `SELECT c.body, d.id AS by FROM log_events e JOIN log_content c ON c.seq = e.seq
@@ -364,7 +413,7 @@ export class CancelSuccessor {
     const state = new Map(
       (await this.rowsOf(store, "SELECT id, state FROM pending_items")).map((x) => [x.id, x.state]),
     );
-    const out = new Map<string, { name: string; origin: number; state: string }>();
+    const out = new Map<string, { name: string; origin: number; state: string; unit: string[] }>();
     for (const x of created) {
       const t = JSON.parse(x.body);
       if (t.type !== "conflict" && t.type !== "awaiting_confirmation") continue;
@@ -373,7 +422,53 @@ export class CancelSuccessor {
         name: `${t.type === "conflict" ? "conflict" : "awaiting"} of ${this.said(t.origin_event)}${by !== undefined ? `, opened by ${by}` : ""}`,
         origin: Number(t.origin_event),
         state: state.get(t.item),
+        unit: t.unit,
       });
+    }
+    return out;
+  }
+
+  /**
+   * What each open item shows, by its name (with "a deletion" for the deletion that opened it), its
+   * unit, and path, as the log last gives it: its candidates by their index, less those dropped; every other
+   * group as the latest event giving the groups gave it (09-event-format «item.refreshed»).
+   * `listed`: whether a deletion still pending lists the block.
+   */
+  async contents(): Promise<Map<string, Map<string, { body: string | null; listed: boolean }>>> {
+    const listed = new Set(
+      (
+        await this.rows(
+          `SELECT c.body FROM deletions d
+           JOIN log_content c ON c.seq = d.confirmed_seq AND c.path = 'positions'
+           WHERE d.state = 'pending'`,
+        )
+      ).flatMap((x) => JSON.parse(x.body).map((p: Any) => `${p.seq} ${p.path}`)),
+    );
+    const blocks = await this.rows(
+      `SELECT e.seq, e.type, t.body AS target, c.path, c.body FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       LEFT JOIN log_content c ON c.seq = e.seq AND c.path <> 'target'
+       WHERE e.type IN ('item.created', 'item.merged', 'item.refreshed') ORDER BY e.seq, c.path`,
+    );
+    const out = new Map<string, Map<string, { body: string | null; listed: boolean }>>();
+    for (const [id, item] of await this.items()) {
+      if (item.state !== "open") continue;
+      const now = new Map<string, { body: string | null; listed: boolean }>();
+      let last: number | undefined;
+      for (const x of blocks) {
+        const target = JSON.parse(x.target);
+        if (target.item !== id) continue;
+        if (last !== Number(x.seq)) {
+          for (const p of [...now.keys()]) if (!p.startsWith("candidates/")) now.delete(p);
+          for (const k of target.dropped_candidates ?? []) now.delete(`candidates/${k}`);
+          last = Number(x.seq);
+        }
+        if (x.path !== null && ITEM_CONTENT.test(x.path))
+          now.set(x.path, { body: x.body, listed: listed.has(`${x.seq} ${x.path}`) });
+      }
+      let name = openName(item);
+      while (out.has(name)) name += ", another";
+      out.set(name, now);
     }
     return out;
   }
@@ -749,6 +844,10 @@ export class CancelSuccessor {
     return { deletions, items, impact, writes, cells: cells.sort() };
   }
 }
+
+/** An item's name and unit, whichever deletion opened it. */
+export const openName = (item: { readonly name: string; readonly unit: readonly string[] }) =>
+  `${item.name.replace(/opened by .*$/, "opened by a deletion")}, on ${[...item.unit].sort().join(", ")}`;
 
 /** Where a store's log ends. */
 export const endOf = async (store: TenantStore) => (await store.read((tx) => readTail(tx)))?.seq;

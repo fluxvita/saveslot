@@ -107,18 +107,24 @@ describe("a refused cancellation naming the row's later pending deletions (07-sc
   it("cancelling these first, in the order given, the refused one goes through; none named once an earlier one was cancelled before a later one, or where a deletion of an earlier version left a write in no item", async () => {
     const seen: Record<string, number> = {};
     await fc.assert(
-      fc.asyncProperty(sample, async ({ two, old, others, order }) => {
+      // "five" at any place among the deletions: a deletion before it is the one refused.
+      fc.asyncProperty(sample, fc.nat(), async ({ two, old, others, order }, place) => {
         await h.reset();
         await h.history(two);
-        const ids = [old ? (await h.oldDeleteFive()).id : (await h.deleteSaid("five", "D1")).id];
-        for (const [i, t] of others.entries()) ids.push((await h.deleteSaid(t, `D${i + 2}`)).id);
+        const texts = [...others];
+        texts.splice(old ? 0 : place % (others.length + 1), 0, "five");
+        const ids: string[] = [];
+        for (const [i, t] of texts.entries())
+          ids.push(
+            (old && i === 0 ? await h.oldDeleteFive() : await h.deleteSaid(t, `D${i + 1}`)).id,
+          );
         const pendingNow = new Set(ids);
         let outOfOrder = false;
         const cancelled = (x: string) => {
           pendingNow.delete(x);
           outOfOrder ||= [...pendingNow].some((y) => ids.indexOf(y) > ids.indexOf(x));
         };
-        const where = { two, old, others, order };
+        const where = { two, old, texts, order };
         for (const k of order) {
           const id = ids[k] as string;
           if (!pendingNow.has(id)) continue;
@@ -155,7 +161,7 @@ describe("a refused cancellation naming the row's later pending deletions (07-sc
     );
     if (process.env["PROP_OUTCOMES"] !== undefined)
       appendFileSync(process.env["PROP_OUTCOMES"], `${JSON.stringify({ seed: SEED, seen })}\n`);
-    expect(seen["items_restored: named"] ?? 0).toBeGreaterThan(0);
+    expect(seen["cancellation_opens_item: named"] ?? 0).toBeGreaterThan(0);
   });
 });
 

@@ -544,7 +544,7 @@ function leftUnheld(
 /** Whether `e` is a refusal that cancelling the row's later pending deletions first may get around. */
 function laterMayHelp(e: unknown): e is WriteError {
   const kind = e instanceof WriteError && (e.detail as { kind?: unknown } | undefined)?.kind;
-  return kind === "cancellation_opens_item" || kind === "items_restored";
+  return kind === "cancellation_opens_item";
 }
 
 /** Whether `e` is the refusal of a case this version does not reach. */
