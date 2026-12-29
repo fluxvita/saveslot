@@ -61,14 +61,47 @@ export function gainedByDefinition(
   );
   const unsaid = minus(where(settled), shown);
   if (unsaid.length === 0) return [];
-  return unionOf(
-    ...others.map((t) => {
-      const shape = settleTable(t);
-      const own = new Set<string>(shape.fields);
-      const gone = items.flatMap((x) =>
-        x.target === "existence" || own.has(x.target) ? [] : [x.target],
-      );
-      return minus(unsaid, where(settle({ ...shape, gone: [...new Set(gone)] }, items)));
-    }),
+  return unionOf(...others.map((t) => minus(unsaid, where(settledBy(t, items)))));
+}
+
+/** `items` settled by an earlier definition of the table: a field it did not have is as one dropped. */
+function settledBy(t: CompiledBaseTable, items: readonly SettleItem[]): Settled {
+  const shape = settleTable(t);
+  const own = new Set<string>(shape.fields);
+  const gone = items.flatMap((x) =>
+    x.target === "existence" || own.has(x.target) ? [] : [x.target],
   );
+  return settle({ ...shape, gone: [...new Set(gone)] }, items);
+}
+
+/**
+ * The same for the cells that say why an entity has no value (./settle.ts `settleState`: a
+ * no-value item's on a field that decides it, a revoke's), by field: the fields that decide it are
+ * the required ones, or every field when none is, so a field made optional has them on fields that
+ * had none. Where one settles that no open cell of its field says and an earlier definition did not
+ * give.
+ */
+export function gainedEmpties(
+  before: readonly CompiledBaseTable[],
+  now: CompiledBaseTable,
+  items: readonly SettleItem[],
+  settled: Settled,
+  openCells: readonly OpenCell[],
+): (field: string) => IntervalSet {
+  const saying = (s: Settled, field: string): IntervalSet =>
+    unionOf(
+      ...s.cells
+        .filter((c) => c.field === field && (c.noValue === true || c.revoked === true))
+        .map((c) => (c.valid === undefined ? [WHOLE] : [c.valid])),
+    );
+  if (now.time.type !== "state" || !settled.cells.some((c) => c.noValue || c.revoked))
+    return () => [];
+  const others = askingOtherwise(before, now).map((t) => settledBy(t, items));
+  return (field) => {
+    const open = openCells
+      .filter((c) => c.field === field && (c.no_value || c.revoked))
+      .map((c) => interval(c.valid_from as never, c.valid_to as never));
+    const unsaid = minus(saying(settled, field), unionOf(...open));
+    return unionOf(...others.map((s) => minus(unsaid, saying(s, field))));
+  };
 }

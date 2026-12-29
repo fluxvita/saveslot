@@ -89,9 +89,11 @@ const rowOf = async (kind: Kind) => {
     },
   ]);
 };
-const undoAmount = async () => {
+/** The request that said `words` undone, and confirmed where that waits. */
+const undo = async (words: string) => {
   const [x] = await rows<{ seq: unknown }>(
-    "SELECT s.seq AS seq FROM log_content c JOIN log_events e ON e.seq = c.seq JOIN log_events s ON s.op = e.op AND s.seq = s.op WHERE c.path = 'text' AND c.body LIKE '%said two%'",
+    "SELECT e.op AS seq FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.path = 'text' AND c.body LIKE $1",
+    [`%${words}%`],
   );
   await say("said undo", { intent: undefined, ver: undefined, revert: { undo: Number(x?.seq) } });
   for (const { id } of await rows("SELECT id FROM pending_items WHERE state = 'open'")) {
@@ -99,6 +101,8 @@ const undoAmount = async () => {
     await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
   }
 };
+
+const undoAmount = () => undo("said two");
 
 describe.each(Object.keys(CHANGES))("%s", (name) => {
   const change = CHANGES[name] as (kind: Kind) => Promise<void>;
@@ -148,6 +152,37 @@ describe.each(Object.keys(CHANGES))("%s", (name) => {
     T,
   );
 });
+
+// The cells that say why the entity has no value lie on the fields that decide it: every field, once
+// none is required. The undo of a note has one only by the new definition.
+describe.each(["all", "a part"] as const)(
+  "a note undone, then made optional and rebuilt",
+  (which) => {
+    it.each(HOW)(
+      `the writes that gave the field on ${which} of the days deleted, %s: replays and imports the same`,
+      async (how) => {
+        await draft([budget([AMOUNT, NOTE])]);
+        if (which === "a part") await start("said one", "2026-12-28", { amount: "a1" });
+        const two = { amount: "secret2" };
+        if (which === "a part") await say("said two", { valid_from: "2026-03-25", set: two });
+        else await start("said two", "2026-03-25", two);
+        await say("said three", {
+          valid_from: "2026-05-03",
+          valid_to: "2026-08-11",
+          set: { note: "n3" },
+        });
+        await undo("said three");
+        await draft([budget([LOOSE, NOTE])]);
+        await draft([budget([LOOSE, NOTE, MORE])]);
+        const before = await table();
+        const d = await drop("said two");
+        await finish(how, d.id, ["secret2", "2026-03-25"]);
+        if (how === "cancelled") expect(await table()).toEqual(before);
+      },
+      T,
+    );
+  },
+);
 
 // On a state table: delete-filled-histories.prop.test.ts, the histories of seed 59.
 describe.each(["event", "none"] as const)(

@@ -37,7 +37,12 @@ import type { ReadTx, SqlValue } from "../store/ports.ts";
 import { type IntervalSet, interval, meet, minus, sameSet, unionOf, WHOLE } from "../time/index.ts";
 import { canonical, rationalOf } from "../values/index.ts";
 import { type ConvertFailure, convertFieldValue, type TableMap } from "./convert.ts";
-import { askingOtherwise, definitionsBefore, gainedByDefinition } from "./loosened.ts";
+import {
+  askingOtherwise,
+  definitionsBefore,
+  gainedByDefinition,
+  gainedEmpties,
+} from "./loosened.ts";
 import { ApplyError, type Backfill, type Change } from "./model.ts";
 import { type ConstOf, rowItems } from "./row-items.ts";
 import type { SettleItem } from "./settle.ts";
@@ -334,6 +339,13 @@ export async function planRebuildRow(
     settled,
     openCells,
   );
+  const empties = gainedEmpties(
+    definitionsBefore(spec.versions, to.id, spec.from.physical.table, spec.sv),
+    to,
+    items,
+    settled,
+    openCells,
+  );
   /** Where the entity may have a value now and had none before the switch. */
   const given = unionOf(filled, gained);
   const sameSrc = (
@@ -367,7 +379,8 @@ export async function planRebuildRow(
               canonicalize(cell.value as JsonValue),
         )
         .map((c) => cellSet(c.valid_from, c.valid_to));
-      if (minus(minus(at, unionOf(...converted)), given).length > 0)
+      const said = cell.noValue || cell.revoked ? unionOf(given, empties(cell.field)) : given;
+      if (minus(minus(at, unionOf(...converted)), said).length > 0)
         throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
       // Where the field was left without a value, it is empty still, and by the same item.
       for (const c of openCells)
