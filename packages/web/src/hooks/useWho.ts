@@ -15,7 +15,7 @@ export function useWho(locale: ViewerLocale): Who {
   const me = useContext(Me);
   const s = getStrings(locale);
   return (actor, within) => {
-    if (actor.kind !== "user" || actor.id !== me) return actor.name;
+    if (actor.id !== me) return actor.name;
     return within === undefined ? s.you : s.youWithin;
   };
 }
