@@ -139,13 +139,15 @@ const undo = (r: Any, o = {}) => send({ intent: "correct", revert: { undo: r.seq
 const shown = (side: Any) =>
   side.spans.map((x: Any) => [x.valid_from, x.valid_to, x.values?.word ?? "left out"]);
 
-/** Confirms the deletion of the source of the request `op`; the operation it was confirmed at. */
-const remove = async (op: number): Promise<number> => {
+/** Confirms the deletion of what the request `said`, or of that text; the operation it was confirmed at. */
+const remove = async (said: number | string): Promise<number> => {
   const [source] = (
     await s.store.read((tx) =>
       tx.query<{ id: string }>(
-        "SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
-        [op],
+        `SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq
+         JOIN log_content c ON c.seq = s.seq AND c.path = 'text'
+         WHERE ${typeof said === "number" ? "e.op = $1" : "c.body LIKE $1"}`,
+        [typeof said === "number" ? said : `%${JSON.stringify(said)}%`],
       ),
     )
   ).rows;
@@ -154,7 +156,7 @@ const remove = async (op: number): Promise<number> => {
   } as never)) as Any;
   await confirmDeletion(s.store, openFileAnchorStore(join(dir, `${++anchors}.json`)), ctx(), {
     binding,
-    handle: "dc_1",
+    handle: `dc_${anchors}`,
   } as never);
   const [last] = (
     await s.store.read((tx) =>
@@ -236,6 +238,50 @@ it(
     expect(JSON.stringify(later)).not.toContain("partially_deleted");
     // As of a moment before the deletion, the revoke's end was the day the deleted source gave.
     expect(JSON.stringify(await asOf(kept.seq))).toContain("partially_deleted");
+  },
+  T,
+);
+
+it(
+  "a candidate one deletion put in effect, its interval listed by the next, is what the item shows",
+  async () => {
+    const first = await set("first", "2026-01-04");
+    const day = { valid_from: "2026-01-10", valid_to: "2026-01-11" };
+    /** Said by one who saw only the first write; the days in a source of their own when `dated`. */
+    const say = async (word: string, dated: boolean): Promise<Any> =>
+      write(s.store, ctx(), {
+        sv: 1,
+        evidence: (dated ? [word, `the days of ${word}`] : [word]).map((text) => ({
+          kind: "user_message",
+          text,
+        })),
+        ops: [
+          {
+            table: "things",
+            entity,
+            ver: first.ops[0].ver,
+            intent: "update",
+            set: { word },
+            ...day,
+            evidence_by_field: { word: [0], valid: [dated ? 1 : 0] },
+          },
+        ],
+      } as never);
+    await say("second", true);
+    const third = await say("third", true);
+    await say("fourth", false);
+    const id = JSON.stringify(third).match(/"item":"(pi_\w+)"/)?.[1];
+    expect(id).toBeDefined();
+    const item = async (): Promise<Any> => pending(s.store, ctx(), { id } as never);
+    expect(shown((await item()).effective)).toEqual([["2026-01-10", "2026-01-11", "second"]]);
+
+    // The first deletion puts "third" in effect; the second, of a day it has too, lists its block.
+    await remove("second");
+    await remove("the days of second");
+    expect((await now()).values.word).toBe("third");
+    const { effective } = await item();
+    expect(shown(effective)).toEqual([["2026-01-10", "2026-01-11", "third"]]);
+    expect(effective.partially_deleted).toBeUndefined();
   },
   T,
 );
