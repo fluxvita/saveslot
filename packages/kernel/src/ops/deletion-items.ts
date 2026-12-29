@@ -15,6 +15,7 @@ import {
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { oldPlanNow } from "../delete/positions.ts";
 import { candidateSources, withoutConstants } from "../judge/ends.ts";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
 import type { ItemRef, OpRecord, RowCrossing, Target, Unit } from "../judge/index.ts";
@@ -403,6 +404,8 @@ const withoutDeps = (x: Readonly<Record<string, unknown>>): Record<string, unkno
  * back. An item on existence shows every field, and its blocks give none of them.
  */
 function showsTheSame(before: RowState, after: RowState, t: TrackedItem, at: Limit): boolean {
+  // A log written as releases before 0.5.0 did has no version for this.
+  if (oldPlanNow()) return true;
   const scope = scopeFor(after, t);
   const fields = t.unit === "existence" ? after.table.fields : t.unit.fields;
   // By stretch, neighbours that read the same joined: a cut that another field makes, or that only
@@ -670,6 +673,7 @@ export function itemEventsOf(input: {
     // back on the row need not be named by any of its entries.
     if (
       t !== undefined &&
+      !oldPlanNow() &&
       !(
         showsTheSame(input.before, after, t, at) &&
         sameEntries(showing(input.before, x, t), showing(after, x, t), after)
