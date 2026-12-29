@@ -1,0 +1,698 @@
+// Deletions on an entity that schema switches filled constants into, over whole histories
+// (03-data-model/03-deletion.md «Other», the row for the constant `backfill`; 09-event-format §3.5):
+// writes that wait, are acknowledged, undone and confirmed, by two people; earlier deletions carried
+// out, cancelled or still pending; one switch that fills a constant or two; the log in the shape of
+// this version or of one before 0.7.0. After every deletion, confirmed and then carried out or
+// cancelled: the log replays from empty and imports from its export to the same tables, and nothing
+// a request deleted said, its days included, is in any table. Every request states days of its own,
+// so each day tells whose it is. Which stretches go is delete-filled-constants.prop.test.ts's.
+// Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  JudgeError,
+  pending,
+  previewDeletion,
+  query,
+  resolve,
+  schemaDraft,
+  WriteError,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
+import { propRuns } from "@fluxvita/saveslot-reference/testing";
+import fc from "fast-check";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import {
+  checkEndsNow,
+  endsMayBeUnnamed,
+} from "../../test-backend/src/interval-ends-off.fixture.ts";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+vi.setConfig({ testTimeout: 260_000 });
+const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+fc.configureGlobal({
+  interruptAfterTimeLimit: 240_000,
+  markInterruptAsFailure: true,
+  ...(SEED !== undefined ? { seed: SEED } : {}),
+  ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+});
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+type Op = Record<string, unknown>;
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+const B = `ci_${"3".repeat(26)}`;
+const tally: Record<string, number> = {};
+const count = (k: string, by = 1) => {
+  tally[k] = (tally[k] ?? 0) + by;
+};
+let s: ReusableStore;
+let ra: ReusableStore;
+let rb: ReusableStore;
+let root: string;
+let anchor: AnchorStore;
+let minute = 0;
+let n = 0;
+const now = () =>
+  new Date(Date.parse("2026-11-14T09:00:00.000Z") + ++minute * 60_000).toISOString();
+const ctx = (actor = USER) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+const rows = <R = Any>(sql: string, p: readonly unknown[] = []) =>
+  s.store.read(async (tx) => (await tx.query<R>(sql, p as never)).rows);
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "saveslot-filled-histories-"));
+  s = await openReusable("saveslot-filled-histories-");
+  ra = await openReusable("saveslot-filled-histories-a-");
+  rb = await openReusable("saveslot-filled-histories-b-");
+}, 240_000);
+afterAll(async () => {
+  for (const x of [s, ra, rb]) await x?.close();
+  rmSync(root, { recursive: true, force: true });
+}, 240_000);
+
+const text = (name: string, more: Op = {}) => ({ name, type: "text", description: name, ...more });
+async function draft(base_version: number | null, owner: Op, note: Op = {}) {
+  const d: Any = await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      timezone: "UTC",
+      base_version,
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "a budget",
+          time: { type: "state", granularity: "date" },
+          fields: [text("amount", { required: true }), text("owner", owner), text("note", note)],
+        },
+      ],
+    },
+  } as never);
+  if (d.outcome === "pending")
+    await resolve(s.store, ctx(), {
+      id: d.item.id,
+      decision: "confirm",
+      item_ver: d.item.item_ver,
+    } as never);
+}
+
+const step = fc.record({
+  how: fc.constantFrom(
+    "write",
+    "stale",
+    "take",
+    "undo",
+    "wait",
+    "ack",
+    "ackundo",
+    "confirm",
+    "reject",
+    "revoke",
+    "same",
+    "premise",
+    "drop",
+    // Over the whole gap: waiting, or acknowledged; the write whose undo leaves the gap undone, by one
+    // who has read it, by another, left waiting; and that undone again.
+    "across",
+    "across",
+    "ackacross",
+    "ackacross",
+    "gap",
+    "gap",
+    "gap",
+    "gapwait",
+    "ungap",
+    "ungap",
+    // Over a constant in the gap, on days of its own; and a second switch, filling another field.
+    "over",
+    "ackover",
+    "switch",
+    "switch",
+  ),
+  at: fc.nat({ max: 11 }),
+  days: fc.option(fc.integer({ min: 1, max: 6 }), { nil: undefined }),
+  set: fc.uniqueArray(fc.constantFrom("amount", "owner", "note"), { minLength: 1, maxLength: 2 }),
+  clear: fc.boolean(),
+});
+type Step = typeof step extends fc.Arbitrary<infer S> ? S : never;
+/** The days of request `j`: no other request has one of them, nor the clock (a deletion's due day). */
+const dayOf = (slot: number, j: number, end: 0 | 1) =>
+  new Date(Date.UTC(2020, 0, 1 + slot * 40 + j * 2 + end)).toISOString().slice(0, 10);
+const lead = (how: Step["how"], clear = false, days?: number): Step => ({
+  how,
+  at: 0,
+  days,
+  set: ["amount"],
+  clear,
+});
+/** What reaches an entry or an `ack` over the gap at once, before the random steps. */
+const LEADS: readonly (readonly Step[])[] = [
+  [],
+  [lead("across"), lead("gap", true)],
+  [lead("across"), lead("gap", true)],
+  [lead("across"), lead("gapwait", true)],
+  [lead("gap"), lead("ackacross")],
+  [lead("gap"), lead("ungap")],
+  [lead("gap"), lead("stale", true)],
+  [lead("gapwait", true), lead("across")],
+  // A request over the constant in the gap, then what keeps the gap's stretches: acknowledged, waiting.
+  [lead("gap"), lead("over"), lead("ackacross")],
+  [lead("gap"), lead("over"), lead("stale", true)],
+  [lead("over"), lead("across"), lead("gap", true)],
+  // A second switch over the gap, its constant beside a value given there.
+  [lead("gap"), lead("ackover"), lead("switch")],
+  [lead("gap"), lead("over"), lead("switch")],
+];
+/** Refused by the rules: the request leaves nothing. */
+const refused = (e: unknown) => {
+  const { code } = e as Any;
+  if (
+    !(e instanceof WriteError || e instanceof JudgeError) &&
+    (code === undefined || code === "internal")
+  )
+    throw e;
+  count("steps refused");
+};
+
+const only: Step[] = [{ how: "write", at: 0, days: undefined, set: ["amount"], clear: false }];
+/** Histories this search found, run every time, before the random ones. */
+const FOUND = [
+  // The second switch's constant where the undo left no value and the first one's goes: the log did
+  // not replay (seed 36, 15:0:1:1:2:2:2:1:1:1:2:3:1:2:1:1:1:1:1:4:1:1:1:1:1:1:1:1:1:1:1:2:1:2:6:1:1:1).
+  [{ owner: false, at: 0, split: "first" }, [], only, [0], "executed", false, 11, false],
+  // A request over the constant, then an acknowledged write, as before 0.7.0: its day was left in the
+  // `ack` block (seed 32, 32:0:1:3:3:4:4:5:4:4:5:5:5:5:5:5:5:5:5:5:5:11:5:5:5:5:5:10:3:6:3:5:3).
+  [{ owner: false, at: 4, split: "any" }, [], only, [1197057826], "executed", true, 8, false],
+  // A second switch refused beside a pending deletion (seed 34, 29:0:0:0:3:4:4:4:4:4:4:4:4:4).
+  [
+    { owner: false, at: 0, split: "none" },
+    [],
+    [
+      { how: "drop", at: 0, days: 1, set: ["amount"], clear: false },
+      { how: "switch", at: 0, days: undefined, set: ["amount"], clear: false },
+    ] as Step[],
+    [0],
+    "executed",
+    false,
+    0,
+    false,
+  ],
+] as const;
+
+const property = async () => {
+  const said = new Map<
+    number,
+    { words: string; days: string[]; seq: number; gone?: boolean; dropped?: boolean }
+  >();
+  const run = async (
+    first: { owner: boolean; at: number; split: "none" | "any" | "first" },
+    before: readonly Step[],
+    after: readonly Step[],
+    picks: readonly number[],
+    how: "executed" | "cancelled",
+    old: boolean,
+    leading: number,
+    dropLast: boolean,
+  ) => {
+    await s.reset();
+    minute = 0;
+    said.clear();
+    anchor = openFileAnchorStore(join(root, `anchor-${++n}.json`));
+    await createTenant(s.store, ctx());
+    await registerActors(s.store, [B]);
+    await draft(null, {});
+    let sv = 1;
+    let j = 0;
+    let entity: string | undefined;
+    const vers: string[] = [];
+    const seqs: number[] = [];
+    let named = false;
+    let gapUndo: number | undefined;
+    const waiting: { id: string; of: { gone?: boolean } }[] = [];
+    const withPremise = picks[0] !== undefined && picks[0] % 16 === 0;
+    let other: string | undefined;
+    let otherVer: string | undefined;
+    const cur = async (e = entity) =>
+      ((await query(s.store, ctx(), { table: "budget", entity: e } as never)) as Any).rows[0]
+        ?.ver ?? vers.at(-1);
+    const put = async (op: Op, days: string[], actor = USER, apart = false) => {
+      const words = `word${String(j).padStart(2, "0")}said`;
+      const r: Any = await write(s.store, ctx(actor), {
+        sv,
+        evidence: [{ kind: "user_message", text: words }],
+        ops: [{ table: "budget", ...op }],
+      } as never);
+      said.set(j, { words, days, seq: r.seq });
+      const o = r.ops[0];
+      entity ??= o.target.entity;
+      if (apart) otherVer = o.ver ?? otherVer;
+      else {
+        if (o.ver !== undefined) vers.push(o.ver);
+        seqs.push(r.seq);
+      }
+    };
+    const skeleton = first.split !== "none";
+    const zero = dayOf(skeleton ? 11 : first.at, 0, 0);
+    await put(
+      {
+        intent: "insert",
+        valid_from: zero,
+        set: {
+          amount: "a00",
+          ...(first.owner && first.split === "none" ? { owner: "o00" } : {}),
+        },
+      },
+      [zero],
+    );
+    const take = async (x: Step) => {
+      j++;
+      if (x.how === "take") {
+        const open = await rows(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'conflict' ORDER BY id",
+        );
+        const id = open[x.at % Math.max(1, open.length)]?.id;
+        if (id === undefined) return;
+        const i: Any = await pending(s.store, ctx(), { id } as never);
+        await resolve(s.store, ctx(), {
+          id,
+          item_ver: i.item_ver,
+          decision: "take_candidate",
+          candidate: 0,
+        } as never);
+        return;
+      }
+      if (x.how === "switch") {
+        if (sv !== 2) return;
+        // Refused beside a pending deletion on the table: the version stays.
+        await draft(2, { required: true }, { required: true, backfill: { const: "none" } });
+        sv = Number((await rows("SELECT current_sv FROM slots"))[0].current_sv);
+        count("second switch");
+        return;
+      }
+      if (x.how === "drop") {
+        // An earlier deletion, by this version's rules: a release before 0.7.0 refused one here.
+        const old = named;
+        constantsNamedForTests(false);
+        try {
+          const alive = [...said].filter(([, y]) => !y.gone && !y.dropped);
+          if (alive.length === 0) return;
+          const [, y] = alive[x.at % alive.length] as (typeof alive)[number];
+          const [src] = await rows(
+            "SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+            [`%${y.words}%`],
+          );
+          const { binding } = await previewDeletion(s.store, { sources: [src.id] } as never);
+          const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+            binding,
+            handle: `dm_${n}_${j}`,
+          } as never);
+          // Not before the switch, which is refused beside a pending deletion.
+          if (x.days !== undefined && sv > 1) {
+            // Left in its grace period beside the last one.
+            y.dropped = true;
+            waiting.push({ id: d.deletion.id, of: y });
+            count("earlier deletion left pending");
+          } else if (x.clear) {
+            await executeDeletion(s.store, anchor, {
+              tenant: TENANT as never,
+              id: d.deletion.id,
+              now: now(),
+            } as never);
+            y.gone = true;
+            count("earlier deletion executed");
+          } else {
+            await cancelDeletion(s.store, anchor, ctx(), {
+              id: d.deletion.id,
+              request: { content: "cancel" },
+            } as never);
+            count("earlier deletion cancelled");
+          }
+        } finally {
+          constantsNamedForTests(old);
+        }
+        return;
+      }
+      if (x.how === "confirm" || x.how === "reject") {
+        const open = await rows(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation' ORDER BY id",
+        );
+        const id = open[x.at % Math.max(1, open.length)]?.id;
+        if (id === undefined) return;
+        const i: Any = await pending(s.store, ctx(), { id } as never);
+        await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: x.how } as never);
+        count(x.how);
+        return;
+      }
+      if (x.how === "wait") {
+        await put({ entity, revert: { undo: seqs[x.at % seqs.length] } }, [], B);
+        return;
+      }
+      if (x.how === "gap" || x.how === "gapwait") {
+        const r0 = seqs.length;
+        const open0 = (await rows("SELECT id FROM pending_items WHERE state = 'open'")).map(
+          (y) => y.id,
+        );
+        await put({ entity, revert: { undo: seqs[1] } }, [], x.clear ? B : USER);
+        if (seqs.length > r0) gapUndo = seqs.at(-1);
+        if (x.how === "gapwait") return;
+        // Its own item only: a write that waits stays, and its item is given again.
+        const mine = await rows(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation' ORDER BY id",
+        );
+        const id = mine.find((y) => !open0.includes(y.id))?.id;
+        if (id !== undefined) {
+          const i: Any = await pending(s.store, ctx(x.clear ? B : USER), { id } as never);
+          await resolve(s.store, ctx(x.clear ? B : USER), {
+            id,
+            item_ver: i.item_ver,
+            decision: "confirm",
+          } as never);
+        }
+        count("gap");
+        return;
+      }
+      if (x.how === "ungap") {
+        if (gapUndo === undefined) return;
+        await put(
+          { entity, ver: await cur(), acknowledge: ["overwrite"], revert: { undo: gapUndo } },
+          [],
+        );
+        count("ungap");
+        return;
+      }
+      if (x.how === "ackundo") {
+        await put(
+          {
+            entity,
+            ver: await cur(),
+            acknowledge: ["overwrite"],
+            revert: { undo: seqs[x.at % seqs.length] },
+          },
+          [],
+        );
+        count("ackundo");
+        return;
+      }
+      if (x.how === "undo") {
+        await put({ entity, revert: { undo: seqs[x.at % seqs.length] } }, [], x.clear ? B : USER);
+        // One that takes days' values away waits: confirmed.
+        for (const { id } of await rows(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation'",
+        )) {
+          const i: Any = await pending(s.store, ctx(), { id } as never);
+          await resolve(s.store, ctx(), {
+            id,
+            item_ver: i.item_ver,
+            decision: "confirm",
+          } as never);
+          count("undone");
+        }
+        return;
+      }
+      const over = x.how === "across" || x.how === "ackacross";
+      const from = dayOf(over ? 1 : x.at, j, 0);
+      const to = over
+        ? dayOf(13, j, 1)
+        : x.days === undefined
+          ? undefined
+          : dayOf(x.at + x.days, j, 1);
+      const nn = String(j).padStart(2, "0");
+      const span = { valid_from: from, ...(to === undefined ? {} : { valid_to: to }) };
+      const stated = [from, ...(to === undefined ? [] : [to])];
+      if (x.how === "across") {
+        await put(
+          { entity, intent: "update", ver: await cur(), ...span, set: { amount: `a${nn}` } },
+          stated,
+        );
+        count("across");
+        return;
+      }
+      if (x.how === "ack" || x.how === "ackacross") {
+        // Every required field, so that it may fall where the entity has no value.
+        const set = {
+          amount: `a${nn}`,
+          ...(sv > 1 || x.clear ? { owner: `o${nn}` } : {}),
+          ...(sv > 2 ? { note: `n${nn}` } : {}),
+        };
+        await put(
+          { entity, intent: "update", ver: await cur(), acknowledge: ["overwrite"], ...span, set },
+          stated,
+        );
+        count(x.how);
+        return;
+      }
+      if (x.how === "over" || x.how === "ackover") {
+        // On a field a switch fills, inside the gap; open at its end, and of two fields, or neither.
+        const open = x.how === "ackover";
+        await put(
+          {
+            entity,
+            intent: "update",
+            ver: await cur(),
+            acknowledge: ["overwrite"],
+            valid_from: dayOf(3, j, 0),
+            ...(open ? {} : { valid_to: dayOf(7, j, 1) }),
+            set: { owner: `o${nn}`, ...(open || sv > 2 ? { note: `n${nn}` } : {}) },
+          },
+          [dayOf(3, j, 0), ...(open ? [] : [dayOf(7, j, 1)])],
+        );
+        count(x.how);
+        return;
+      }
+      if (x.how === "revoke") {
+        await put({ entity, intent: "revoke", ver: await cur(), ...span }, stated);
+        count("revoke");
+        return;
+      }
+      if (x.how === "same") {
+        const r: Any = await query(s.store, ctx(), { table: "budget", entity } as never);
+        const v = r.rows[0]?.values?.amount;
+        if (v === undefined || v === null) return;
+        await put(
+          { entity, intent: "update", ver: vers[0], ...span, set: { amount: v } },
+          stated,
+          B,
+        );
+        count("same");
+        return;
+      }
+      if (x.how === "premise") {
+        // Such a row is in no deletion of this version (`premise`): few histories.
+        if (!withPremise) return;
+        // Another entity's write resting on this one: the range follows from this one's days.
+        const only = { valid_from: from };
+        const kept = entity;
+        entity = other;
+        try {
+          await put(
+            {
+              ...(other === undefined
+                ? { intent: "insert", ...only, set: { amount: `a${nn}`, owner: `o${nn}` } }
+                : {
+                    entity: other,
+                    intent: "update",
+                    ver: otherVer,
+                    ...only,
+                    set: { amount: `a${nn}` },
+                  }),
+              premises: [{ table: "budget", entity: kept, ver: await cur(kept) }],
+            },
+            [from],
+            USER,
+            true,
+          );
+          other = entity;
+          count("premise");
+        } finally {
+          entity = kept;
+        }
+        return;
+      }
+      await put(
+        {
+          entity,
+          intent: "update",
+          ver: x.how === "stale" ? vers[0] : vers.at(-1),
+          valid_from: from,
+          ...(to === undefined ? {} : { valid_to: to }),
+          set: Object.fromEntries(
+            x.set.map((f) => [f, x.clear && f !== "amount" ? null : `${f[0]}${nn}`]),
+          ),
+        },
+        [from, ...(to === undefined ? [] : [to])],
+      );
+    };
+    // Two filled stretches, told apart by construction: the field given on a part in the middle only;
+    // `first`: and the request deleted states the beginning of the earlier one alone.
+    if (skeleton) {
+      const step = { at: 0, days: undefined, clear: false };
+      await take({ ...step, how: "write", set: ["amount"] });
+      const shape = first.at % 3;
+      // The constant stops and begins again, begins, or stops at this request's days.
+      await take({
+        ...step,
+        how: "write",
+        at: shape === 1 ? 0 : 4,
+        days: shape === 2 ? 9 : 3,
+        set: ["owner"],
+      });
+    }
+    for (const x of before) await take(x).catch(refused);
+    await draft(1, { required: true, backfill: { const: "unset" } });
+    sv = 2;
+    if (old) {
+      named = true;
+      constantsNamedForTests(true);
+      endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them, naming the constant");
+    }
+    try {
+      for (const x of LEADS[skeleton ? leading : 0] as readonly Step[])
+        await take(x).catch(refused);
+      for (const x of after) await take(x).catch(refused);
+      if (dropLast) await take({ ...lead("drop"), at: picks[0] as number, days: 2 }).catch(refused);
+    } finally {
+      named = false;
+      constantsNamedForTests(false);
+    }
+    count(old ? "histories old" : "histories new");
+    // The table by the versions made: a draft refused beside a pending deletion is in the log too.
+    const table = async () => {
+      const [last] = await rows<{ name: string }>(
+        `SELECT table_name AS name FROM information_schema.tables
+         WHERE table_schema = current_schema() AND table_name ~ '^t_t1_v[0-9]+$'
+         ORDER BY length(table_name) DESC, table_name DESC LIMIT 1`,
+      );
+      return (await rows<{ r: Any }>(`SELECT to_jsonb(x) - 'last_ver' AS r FROM "${last?.name}" x`))
+        .map((x) => (typeof x.r === "string" ? x.r : JSON.stringify(x.r)))
+        .sort();
+    };
+    const was = await table();
+    const all = [...said.values()].filter((x) => !x.gone && !x.dropped);
+    if (all.length === 0) return;
+    const edge = [...said.values()]
+      .filter((x) => !x.gone && !x.dropped)
+      .indexOf(said.get(2) as never);
+    const chosen = first.split === "first" && edge >= 0 ? [edge, ...picks.slice(1)] : picks;
+    const gone = [...new Set(chosen.map((p) => all[p % all.length] as (typeof all)[number]))];
+    const sources = await rows<{ id: string }>(
+      `SELECT DISTINCT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND (${gone.map((_, i) => `c.body LIKE $${i + 1}`).join(" OR ")})`,
+      gone.map((x) => `%${x.words}%`),
+    );
+    expect(sources).toHaveLength(gone.length);
+    let d: Any;
+    try {
+      const { binding } = await previewDeletion(s.store, {
+        sources: sources.map((x) => x.id),
+      } as never);
+      d = await confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${n}` } as never);
+    } catch (e) {
+      // Still refused whole (07-scope-v1 «7. Deletion»): an undo made after the switch of a write
+      // the constant lay over, which gives something back only once the constant is gone; and a
+      // write the deletion turns into a conflict's candidate, which would open an item.
+      const { kind, reason } = (e as Any)?.detail ?? {};
+      if (reason !== "not_implemented") throw e;
+      // The rule by the day leaves nothing out: the refusal is for a kind of block not foreseen.
+      if (kind === "day_without_source") throw e;
+      count("refused");
+      return;
+    }
+    await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
+    if (how === "cancelled") {
+      try {
+        await cancelDeletion(s.store, anchor, ctx(), {
+          id: d.deletion.id,
+          request: { content: "cancel" },
+        } as never);
+      } catch (e) {
+        if ((e as Any)?.detail?.reason !== "not_implemented") throw e;
+        count("refused cancellation");
+        return;
+      }
+      count("cancelled");
+      expect(await table()).toEqual(was);
+    } else {
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: d.deletion.id,
+        now: now(),
+      } as never);
+      count("executed");
+      for (const w of waiting) {
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: w.id,
+          now: now(),
+        } as never);
+        w.of.gone = true;
+        count("the pending one executed after it");
+      }
+      const tables = await rows<{ t: string }>(
+        "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'",
+      );
+      const erased = [...said.values()].filter((x) => x.gone || gone.includes(x as never));
+      for (const m of erased.flatMap((x) => [x.words, ...x.days]))
+        for (const { t } of tables)
+          expect(
+            await rows(`SELECT x::text AS x FROM "${t}" x WHERE x::text LIKE $1 LIMIT 1`, [
+              `%${m}%`,
+            ]),
+            `${m} in ${t}`,
+          ).toEqual([]);
+    }
+    await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
+  };
+  const checked = async (...history: Parameters<typeof run>) => {
+    // One that failed before this has left its findings: they are not this one's.
+    await checkEndsNow().catch(() => {});
+    await run(...history);
+    await checkEndsNow();
+  };
+  const runs = propRuns(20);
+  await fc.assert(
+    fc.asyncProperty(
+      fc.record({
+        owner: fc.boolean(),
+        at: fc.nat({ max: 11 }),
+        split: fc.constantFrom("none" as const, "any" as const, "first" as const, "first" as const),
+      }),
+      fc.array(step, { maxLength: 3 }),
+      fc.array(step, { minLength: 1, maxLength: 5 }),
+      fc.array(fc.nat(), { minLength: 1, maxLength: 2 }),
+      fc.constantFrom("executed" as const, "executed" as const, "cancelled" as const),
+      fc.boolean(),
+      fc.nat({ max: LEADS.length - 1 }),
+      fc.boolean(),
+      checked,
+    ),
+    { numRuns: runs + FOUND.length, examples: FOUND.map((x) => [...x] as never) },
+  );
+  const of = (k: string) => tally[k] ?? 0;
+  for (const k of ["second switch", "over", "gap"])
+    expect(of(k), k).toBeGreaterThanOrEqual(runs * 0.1);
+  expect(of("histories old")).toBeGreaterThanOrEqual(runs * 0.2);
+  expect(of("refused")).toBeLessThanOrEqual(runs * 0.4);
+};
+it("the log replays and imports to the same, and nothing a deleted request said is left", property);

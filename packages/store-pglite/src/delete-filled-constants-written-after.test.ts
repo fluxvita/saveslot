@@ -653,9 +653,10 @@ describe.each([false, true])("a stale write that stops where a constant does, ol
         valid_to: "2026-07-07",
         set: { amount: "4", owner: "eve" },
       });
-      const other = await drop("keeptwo");
+      // Off for both: the first deletion would list the block for its own day, and it would go with it.
       unsaidDaysOffForTests(rule === "off");
       try {
+        const other = await drop("keeptwo");
         if (rule === "off") {
           await expect(drop("secretword")).rejects.toMatchObject({
             detail: { kind: "day_without_source", row: entity },

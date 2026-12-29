@@ -4,7 +4,14 @@
 // deletion takes the first one's away. In logs of this version and as releases before 0.7.0 wrote
 // them. Fictional values.
 
-import { applyEvents, pending, query, readEvents, resolve } from "@fluxvita/saveslot-kernel";
+import {
+  applyEvents,
+  pending,
+  query,
+  readEvents,
+  resolve,
+  schemaDraft,
+} from "@fluxvita/saveslot-kernel";
 import { constantsNamedForTests, unsaidDaysOffForTests } from "@fluxvita/saveslot-kernel/testing";
 import { describe, expect, it } from "vitest";
 import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
@@ -26,6 +33,7 @@ import {
   ra,
   rows,
   s,
+  same,
   say,
   shown,
   start,
@@ -257,6 +265,85 @@ describe("two switches, the first one's constant deleted", () => {
       );
       expect(changed.rows.length).toBeGreaterThan(0);
       await expect(copied(before, at)).rejects.toThrow(/settles to a value where it had none/);
+    },
+    T,
+  );
+});
+
+// A switch that fills a constant rebuilds the table, after which a deletion still pending on it could
+// not be cancelled (03-deletion «Cancelling a deletion and the grace period»): its confirmation is
+// refused and leaves nothing half made. The draft itself, submitted, is in the log.
+describe("a second switch beside a pending deletion", () => {
+  it.each(HOW)(
+    "is refused, with no version made; it goes through once the deletion is %s",
+    async (how) => {
+      await draft([budget([AMOUNT, text("owner"), text("note")])]);
+      await start("we said one", "2026-10-01", { amount: "1" });
+      await say("we said secretword", { valid_from: "2026-12-12", set: { amount: "2" } });
+      await draft([budget([AMOUNT, FILLED, text("note")])]);
+      const d = await drop("secretword");
+
+      const submitted: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          timezone: "UTC",
+          base_version: 2,
+          tables: [
+            budget([
+              AMOUNT,
+              text("owner", { required: true }),
+              text("note", { required: true, backfill: { const: "none" } }),
+            ]),
+          ],
+        },
+      } as never);
+      expect(submitted.outcome).toBe("pending");
+      const { id } = submitted.item;
+      const confirm = async () => {
+        const i: Any = await pending(s.store, ctx(), { id } as never);
+        return resolve(s.store, ctx(), {
+          id,
+          item_ver: i.item_ver,
+          decision: "confirm",
+        } as never);
+      };
+      const log = () => rows("SELECT seq, op, type FROM log_events ORDER BY seq");
+      const before = await log();
+      const error: Any = await confirm().then(
+        () => undefined,
+        (e) => e,
+      );
+      const names = (
+        await rows<{ t: string }>(
+          "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY 1",
+        )
+      ).map((x) => x.t);
+      const named: string[] = [];
+      for (const t of names)
+        if (
+          (await rows(`SELECT 1 FROM "${t}" x WHERE x::text LIKE '%t_t1_v3%' LIMIT 1`)).length > 0
+        )
+          named.push(t);
+      const holds = await rows(
+        "SELECT e.type, c.path FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.body LIKE '%t_t1_v3%'",
+      );
+      expect(error).toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "pending_deletion_target", param: "decision", deletions: [d.id] },
+      });
+      expect(await log()).toEqual(before);
+      expect(names.filter((t) => t.startsWith("t_t1_v3"))).toEqual([]);
+      expect(named).toEqual(["log_content"]);
+      expect(holds).toEqual([{ type: "schema.compiled", path: "compiled" }]);
+      expect(await rows("SELECT current_sv::int AS sv FROM slots")).toEqual([{ sv: 2 }]);
+      expect(await rows(`SELECT state FROM pending_items WHERE id = '${id}'`)).toEqual([
+        { state: "open" },
+      ]);
+
+      await finish(how, d.id, ["secretword", "2026-12-12"]);
+      await confirm();
+      expect(await rows("SELECT current_sv::int AS sv FROM slots")).toEqual([{ sv: 3 }]);
+      await same();
     },
     T,
   );

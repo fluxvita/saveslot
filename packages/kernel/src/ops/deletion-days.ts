@@ -1,9 +1,9 @@
 // The days a deletion of a row with a switch's constant would leave behind (09-event-format §3.5,
 // "Logs written before 0.7.0"): a block keeps a stretch ending where a constant stops or begins, or
-// where a request lying over one does, and names nothing that says so. Releases before 0.7.0 wrote such blocks, of several kinds, so the rule
-// here goes by the day and not by the kind: `unsaidAt` lists them, and `leftAt`, which asks neither
-// for a block's kind nor for what it names, finds what a list still leaves out, for the deletion to
-// be refused. Pure, on the row's events as read.
+// where a request lying over one does, and names nothing that says so. Releases before 0.7.0 wrote
+// such blocks, of several kinds, so the rule here goes by the day and not by the kind: `unsaidAt`
+// lists them, and `leftAt`, which asks neither for a block's kind nor for what it names, finds what a
+// list still leaves out, for the deletion to be refused. Pure, on the row's events as read.
 
 import type { BizPoint, Seq } from "@fluxvita/saveslot-contract-core";
 import type { BlockAddress, ItemRef } from "../judge/index.ts";
@@ -93,7 +93,7 @@ export interface DaysInput {
 }
 
 const keyOf = (x: Item) => `${x.event}/${x.target}`;
-/** The days that may not stay for nothing: the ends of the constants cleared, and those deleted requests stated. */
+/** The days that need someone who stays: the ends of the constants cleared, and those deleted requests stated. */
 const daysOf = ({ state, gone, deleted }: DaysInput): ReadonlySet<string> => {
   const keys = new Set(gone.map(refKey));
   return new Set(
@@ -123,9 +123,10 @@ export function unsaidDaysOffForTests(on: boolean): void {
 
 /**
  * The row's blocks that keep a day a constant of `gone` stops or begins at, or a contribution of
- * `deleted` stated, where nothing they name, followed at that day (`deps` of `deps`), and no contribution of their own event stated it. An
- * interval of a contribution's own (`span/…`, `restated/<k>`) only where the deletion gives it
- * again (`again`, `<event>/<target>/<k>`): cleared otherwise, the log would not have it at all.
+ * `deleted` stated, where nothing they name, followed at that day (`deps` of `deps`), and no
+ * contribution of their own event stated it. An interval of a contribution's own (`span/…`,
+ * `restated/<k>`) only where the deletion gives it again (`again`, `<event>/<target>/<k>`): cleared
+ * otherwise, the log would not have it at all.
  */
 export function unsaidAt(input: DaysInput, again: ReadonlySet<string>): BlockAddress[] {
   const days = daysOf(input);
