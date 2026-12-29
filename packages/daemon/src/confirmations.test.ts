@@ -1507,6 +1507,46 @@ describe("sharing an Artifact with another account, server mode", () => {
   );
 
   it(
+    "the name the owner fills in from the viewer: on the invitation, in the list and on what is shared; cleared, on none",
+    async () => {
+      const named = async (name: string | null) => {
+        const r = await web("PATCH", "/web/tenant", { body: { user_name: name } });
+        expect([r.status, r.json.user_name]).toEqual([200, name ?? undefined]);
+      };
+      const NONE = "They gave no name";
+      const { link } = (await d.v1("POST", `/v1/${shares}`)).json;
+      const cookie = await b.login({ user: "other" });
+      const invitation = async () => {
+        const r = await b.post("/invite", cookie, { token: new URL(link).hash.slice(1) });
+        expect(r.status, r.text).toBe(200);
+        return [r.text.includes("Robin of the Meadow"), r.text.includes(NONE)];
+      };
+      expect(await invitation()).toEqual([false, true]);
+      await named("Robin of the Meadow");
+      expect(await invitation()).toEqual([true, false]);
+      await named(null);
+      expect(await invitation()).toEqual([false, true]);
+
+      const share = await shared();
+      const from = async () => {
+        const list = (await sam("GET", "/v1/shared")).json.shared;
+        const listedOne = list.find((x: { share: string }) => x.share === share);
+        const seen = await see(share);
+        // Both are there, whatever the name: a missing `from` is not a missing share.
+        expect([listedOne?.title, seen.json.share]).toEqual(["Open <notes>", share]);
+        return [listedOne.from, seen.json.from];
+      };
+      expect(await from()).toEqual([undefined, undefined]);
+      await named("Robin of the Meadow");
+      expect(await from()).toEqual(["Robin of the Meadow", "Robin of the Meadow"]);
+      await named(null);
+      expect(await from()).toEqual([undefined, undefined]);
+      expect((await web("DELETE", `/web/${shares}/${share}`)).status).toBe(200);
+    },
+    T,
+  );
+
+  it(
     "paused by a changed query: the page has the old and the new, and warns; resumed, seen again",
     async () => {
       const share = await shared();
