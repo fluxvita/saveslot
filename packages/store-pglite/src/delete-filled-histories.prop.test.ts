@@ -1,7 +1,8 @@
 // Deletions on an entity that schema switches filled constants into, over whole histories
 // (03-data-model/03-deletion.md «Other», the row for the constant `backfill`; 09-event-format §3.5):
 // writes that wait, are acknowledged, undone and confirmed, by two people; earlier deletions carried
-// out, cancelled or still pending; one switch that fills a constant or two; the log in the shape of
+// out, cancelled or still pending; one switch that fills a constant or two, and one that makes the
+// required field optional, with a rebuild at once, later or not; the log in the shape of
 // this version or of one before 0.7.0. After every deletion, confirmed and then carried out or
 // cancelled: the log replays from empty and imports from its export to the same tables, and nothing
 // a request deleted said, its days included, is in any table. Every request states days of its own,
@@ -93,7 +94,13 @@ afterAll(async () => {
 }, 240_000);
 
 const text = (name: string, more: Op = {}) => ({ name, type: "text", description: name, ...more });
-async function draft(base_version: number | null, owner: Op, note: Op = {}) {
+async function draft(
+  base_version: number | null,
+  owner: Op,
+  note: Op = {},
+  amount: Op = { required: true },
+  more: readonly Op[] = [],
+) {
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
@@ -105,7 +112,7 @@ async function draft(base_version: number | null, owner: Op, note: Op = {}) {
           kind: "base",
           description: "a budget",
           time: { type: "state", granularity: "date" },
-          fields: [text("amount", { required: true }), text("owner", owner), text("note", note)],
+          fields: [text("amount", amount), text("owner", owner), text("note", note), ...more],
         },
       ],
     },
@@ -150,6 +157,11 @@ const step = fc.record({
     "ackover",
     "switch",
     "switch",
+    // The required field made optional: alone, or with a field added, which rebuilds the table; and
+    // a field added later.
+    "loosen",
+    "loosen",
+    "rebuild",
   ),
   at: fc.nat({ max: 11 }),
   days: fc.option(fc.integer({ min: 1, max: 6 }), { nil: undefined }),
@@ -184,6 +196,9 @@ const LEADS: readonly (readonly Step[])[] = [
   // A second switch over the gap, its constant beside a value given there.
   [lead("gap"), lead("ackover"), lead("switch")],
   [lead("gap"), lead("over"), lead("switch")],
+  // The required field made optional over the gap, and the table rebuilt.
+  [lead("gap"), lead("loosen", true)],
+  [lead("ackover"), lead("loosen"), lead("rebuild")],
 ];
 /** Refused by the rules: the request leaves nothing. */
 const refused = (e: unknown) => {
@@ -250,6 +265,23 @@ const property = async () => {
     const seqs: number[] = [];
     let named = false;
     let gapUndo: number | undefined;
+    // What the table's definition is since the first switch: `note` filled, `amount` optional, fields added.
+    let [tight, loose, added] = [false, false, 0];
+    const redefine = async (to: { tight?: boolean; loose?: boolean; added?: number }) => {
+      const next = { tight, loose, added, ...to };
+      await draft(
+        sv,
+        { required: true },
+        next.tight ? { required: true, ...(tight ? {} : { backfill: { const: "none" } }) } : {},
+        next.loose ? {} : { required: true },
+        Array.from({ length: next.added }, (_, i) => text(`more${i}`)),
+      );
+      const now = Number((await rows("SELECT current_sv FROM slots"))[0].current_sv);
+      if (now === sv) return false;
+      sv = now;
+      ({ tight, loose, added } = next);
+      return true;
+    };
     const waiting: { id: string; of: { gone?: boolean } }[] = [];
     const withPremise = picks[0] !== undefined && picks[0] % 16 === 0;
     let other: string | undefined;
@@ -304,11 +336,18 @@ const property = async () => {
         return;
       }
       if (x.how === "switch") {
-        if (sv !== 2) return;
+        if (tight || sv < 2) return;
         // Refused beside a pending deletion on the table: the version stays.
-        await draft(2, { required: true }, { required: true, backfill: { const: "none" } });
-        sv = Number((await rows("SELECT current_sv FROM slots"))[0].current_sv);
-        count("second switch");
+        if (await redefine({ tight: true })) count("second switch");
+        return;
+      }
+      if (x.how === "loosen" || x.how === "rebuild") {
+        if (sv < 2 || (x.how === "loosen" && loose)) return;
+        const to = x.how === "loosen" ? { loose: true } : {};
+        if (
+          await redefine({ ...to, ...(x.how === "rebuild" || x.clear ? { added: added + 1 } : {}) })
+        )
+          count(x.how === "rebuild" ? "rebuilt" : x.clear ? "loosened and rebuilt" : "loosened");
         return;
       }
       if (x.how === "drop") {
@@ -454,7 +493,7 @@ const property = async () => {
         const set = {
           amount: `a${nn}`,
           ...(sv > 1 || x.clear ? { owner: `o${nn}` } : {}),
-          ...(sv > 2 ? { note: `n${nn}` } : {}),
+          ...(tight ? { note: `n${nn}` } : {}),
         };
         await put(
           { entity, intent: "update", ver: await cur(), acknowledge: ["overwrite"], ...span, set },
@@ -474,7 +513,7 @@ const property = async () => {
             acknowledge: ["overwrite"],
             valid_from: dayOf(3, j, 0),
             ...(open ? {} : { valid_to: dayOf(7, j, 1) }),
-            set: { owner: `o${nn}`, ...(open || sv > 2 ? { note: `n${nn}` } : {}) },
+            set: { owner: `o${nn}`, ...(open || tight ? { note: `n${nn}` } : {}) },
           },
           [dayOf(3, j, 0), ...(open ? [] : [dayOf(7, j, 1)])],
         );
@@ -690,7 +729,7 @@ const property = async () => {
     { numRuns: runs + FOUND.length, examples: FOUND.map((x) => [...x] as never) },
   );
   const of = (k: string) => tally[k] ?? 0;
-  for (const k of ["second switch", "over", "gap"])
+  for (const k of ["second switch", "over", "gap", "loosened"])
     expect(of(k), k).toBeGreaterThanOrEqual(runs * 0.1);
   expect(of("histories old")).toBeGreaterThanOrEqual(runs * 0.2);
   expect(of("refused")).toBeLessThanOrEqual(runs * 0.4);
