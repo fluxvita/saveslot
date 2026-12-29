@@ -1515,7 +1515,7 @@ describe("a field's no value a removed revoke caused (#651)", () => {
   /** The entity's version, read on a day outside the revoke: today is inside its gap. */
   const verNow = async (entity: string): Promise<string> =>
     (
-      ((await query(s.store, ctx(), { table: "budget", at: "2026-11-08" } as never)) as Any)
+      ((await query(s.store, ctx(), { table: "budget", valid_at: "2026-11-08" } as never)) as Any)
         .rows as Any[]
     ).find((y) => y.entity === entity).ver;
   const gapRows = (r: Any) =>
