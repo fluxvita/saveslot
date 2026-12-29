@@ -324,6 +324,9 @@ it(
   async () => {
     await candidate("trips");
     const id = await remove(PLACE);
+    const open = () => rows("SELECT type FROM pending_items WHERE state = 'open'");
+    // What is left of the candidate stands against the row's value.
+    expect(await open()).toEqual([{ type: "conflict" }]);
     await schemaDraft(s.store, ctx(), {
       document: {
         slot: "home",
@@ -341,9 +344,7 @@ it(
       decision: "confirm",
     } as never);
     expect(dropped.schema.switched).toBe(true);
-    const open = () => rows("SELECT type FROM pending_items WHERE state = 'open' ORDER BY type");
-    // The deletion itself, waiting for its time; the row's item closed with the table.
-    expect(await open()).toEqual([{ type: "deletion" }]);
+    expect(await open()).toEqual([]);
     await sameFromEmpty();
     await cancel(id);
     expect(await open()).toEqual([]);
