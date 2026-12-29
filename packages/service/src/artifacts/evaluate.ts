@@ -46,6 +46,8 @@ export interface QueryFailure {
   readonly code: string;
   readonly reason?: string;
   readonly line?: number;
+  /** Seconds, of a failure of the moment only (`unavailable`): the same query may work later. */
+  readonly retry_after?: number;
 }
 
 /** A table's ID, as the evaluation result gives it. */
@@ -123,21 +125,30 @@ export const columnsOf = (
 function failureOf(e: unknown): QueryFailure | undefined {
   if (!(e instanceof ReadError)) {
     // The service's own refusals of a read come as ContractErrors with a code (a linked table's).
-    const x = e as { name?: unknown; code?: unknown; detail?: { reason?: unknown } } | null;
+    const x = e as {
+      name?: unknown;
+      code?: unknown;
+      detail?: { reason?: unknown; retry_after?: unknown };
+    } | null;
     if (x?.name === "ContractError" && typeof x.code === "string")
       return {
         code: x.code,
         ...(typeof x.detail?.reason === "string" ? { reason: x.detail.reason } : {}),
+        ...retryOf(x.code, x.detail?.retry_after),
       };
     return undefined;
   }
-  const detail = e.detail as { reason?: unknown; line?: unknown };
+  const detail = e.detail as { reason?: unknown; line?: unknown; retry_after?: unknown };
   return {
     code: e.code,
     ...(typeof detail.reason === "string" ? { reason: detail.reason } : {}),
     ...(typeof detail.line === "number" ? { line: detail.line } : {}),
+    ...retryOf(e.code, detail.retry_after),
   };
 }
+
+const retryOf = (code: string, after: unknown): { retry_after?: number } =>
+  code === "unavailable" && typeof after === "number" ? { retry_after: after } : {};
 
 /** Runs the queries of `spec`: the outcomes, the results that ran, the failures, the skipped. */
 export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {

@@ -73,8 +73,11 @@ const watch: LinkedProvider = {
       structure_version: "1",
     },
   }),
-  read: async (): Promise<LinkedReadAnswer> => ({ outcome: "rows", rows: steps, filtered: [] }),
+  read: async (): Promise<LinkedReadAnswer> =>
+    away ?? { outcome: "rows", rows: steps, filtered: [] },
 };
+/** What the watch answers in place of rows; set by a test. */
+let away: LinkedReadAnswer | undefined;
 const providers = linkedProviders({ channels: watch });
 
 let t: LocalTenant;
@@ -996,6 +999,84 @@ describe("artifact.get: the summary's health when the call itself concludes one 
       expect(b["health"]).toBe("broken");
       expect((b["problems"] as Loose[]).map((x) => x["code"])).toContain("trial_budget_exceeded");
       expect(await stored(both)).toBe("ok");
+    },
+    T,
+  );
+
+  it(
+    "a provider not reached for the moment: listed, and nothing concluded; another problem still is",
+    async () => {
+      const slot = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'watch'")).rows[0]
+            ?.id as string,
+      );
+      const spec = (more: object = {}) => ({
+        spec_version: 1,
+        title: "Steps",
+        queries: { steps: { sql: "SELECT day, steps FROM steps" }, ...more },
+        blocks: [{ id: "l", type: "list", query: "steps", column: "steps" }],
+      });
+      const made: string[] = [];
+      const asked = async (before: "ok" | "broken", s: object) => {
+        const id = `ar_${"M".repeat(13)}${String(++n).padStart(3, "0")}`;
+        await put(id, slot, s, { health: before });
+        made.push(id);
+        const o = { tenant: { ...served(), linked: providers } };
+        const evaluated = (await get({ artifact: id, evaluate: true }, o))["artifact"].health;
+        const afterwards = await stored(id);
+        const r = await get({ artifact: id, check: true }, o);
+        return { r, seen: [evaluated, afterwards, r["artifact"].health, await stored(id)] };
+      };
+      const moment = {
+        path: "/queries/steps",
+        code: "unavailable",
+        reason: "linked_unreachable",
+        retry_after: 30,
+        blocks: ["l"],
+      };
+      try {
+        away = { outcome: "unreachable", retry_after: 30 };
+        for (const before of ["ok", "broken"] as const) {
+          const { r, seen } = await asked(before, spec());
+          expect(seen).toEqual([before, before, before, before]);
+          expect([r["health"], r["problems"]]).toEqual([before, [moment]]);
+        }
+        // Left stored by a slot's deletion that was cancelled: the slot is live, and answered so.
+        for (const how of [{ evaluate: true }, { check: true }, { evaluate: true, check: true }]) {
+          const id = `ar_${"M".repeat(13)}${String(++n).padStart(3, "0")}`;
+          await put(id, slot, spec(), { health: "source_removed" });
+          made.push(id);
+          const r = await get(
+            { artifact: id, ...how },
+            { tenant: { ...served(), linked: providers } },
+          );
+          expect([r["artifact"].health, r["artifact"].slot_name]).toEqual(["broken", "watch"]);
+          expect(await stored(id)).toBe("broken");
+          if ("check" in how) expect([r["health"], r["problems"]]).toEqual(["broken", [moment]]);
+          if ("evaluate" in how)
+            expect(r["evaluation"].queries.steps.error).toEqual({
+              code: "unavailable",
+              reason: "linked_unreachable",
+            });
+        }
+        const both = await asked("ok", spec({ gone: { sql: "SELECT x FROM nowhere" } }));
+        expect(both.seen).toEqual(["broken", "broken", "broken", "broken"]);
+        expect(both.r["problems"]).toContainEqual(moment);
+        // Not to be tried again: a problem as any other, with why.
+        away = { outcome: "unsupported" };
+        const { r, seen } = await asked("ok", spec());
+        expect(seen).toEqual(["broken", "broken", "broken", "broken"]);
+        const [p] = r["problems"] as Loose[];
+        expect([p?.["reason"], p?.["retry_after"]]).toEqual(["linked_unsupported", undefined]);
+      } finally {
+        away = undefined;
+        await t.store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, async (x) => {
+            for (const id of made) await x.query(`DELETE FROM ${S}.artifacts WHERE id = $1`, [id]);
+          }),
+        );
+      }
     },
     T,
   );

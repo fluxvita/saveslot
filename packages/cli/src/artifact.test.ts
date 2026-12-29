@@ -306,6 +306,20 @@ describe("saveslot artifact health", () => {
     expect(r.out).toContain("health broken · 1 problem");
     expect(r.out).toContain("unknown_field");
   });
+
+  it("a source not reached for the moment: why, and that there is nothing to repair", async () => {
+    const problem = { path: "/queries/w", code: "unavailable", blocks: ["b1"] };
+    const problems = [
+      { ...problem, reason: "linked_unreachable", retry_after: 30 },
+      { ...problem, reason: "linked_unsupported" },
+    ];
+    answer = (_, res) => json(res, 200, { health: "ok", problems });
+    const lines = (await cli(["artifact", "health", AR])).out.split("\n");
+    expect(lines.find((x) => x.includes("(linked_unreachable)"))).toContain(
+      "for the moment only: check again later, nothing to repair",
+    );
+    expect(lines.find((x) => x.includes("(linked_unsupported)"))).not.toContain("moment");
+  });
 });
 
 /**
