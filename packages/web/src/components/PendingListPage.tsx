@@ -7,6 +7,7 @@ import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import type { WebClient } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { mergePendingListItems, runPendingListLoad } from "../pending-helpers.ts";
 import { formatTargetLabel } from "../record-format.ts";
@@ -68,6 +69,7 @@ export function PendingListRow({
   readonly onOpenItem: (itemId: string) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const summaryText = renderSummaryText(item, locale);
   const href = pendingItemPath(item.id);
 
@@ -105,7 +107,7 @@ export function PendingListRow({
             </span>
           )}
           <span>
-            {item.opened_by.name} · <InstantText at={item.opened_at} locale={locale} />
+            {who(item.opened_by)} · <InstantText at={item.opened_at} locale={locale} />
           </span>
         </div>
       </div>

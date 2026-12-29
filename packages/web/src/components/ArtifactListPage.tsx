@@ -3,6 +3,7 @@
 import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import {
   ChevronDownIcon,
@@ -46,6 +47,7 @@ export function ArtifactListPage({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -224,7 +226,7 @@ export function ArtifactListPage({
                   </div>
                   <div className="wv-artifact-card-meta">
                     <span title={formatInstantFull(a.updated_at, locale)}>
-                      {s.updatedByAt(a.updated_by.name, formatInstantShort(a.updated_at, locale))}
+                      {s.updatedByAt(who(a.updated_by), formatInstantShort(a.updated_at, locale))}
                     </span>
                     <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>
                   </div>

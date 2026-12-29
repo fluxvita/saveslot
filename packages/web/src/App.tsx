@@ -12,7 +12,7 @@
 // Unrecognized paths and missing/frozen/unauthorized targets all render the unified NotFoundView.
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { browserSharing } from "./activity-hub.ts";
 import { isSettled } from "./asked.ts";
 import { type BootState, boot, viewerPath } from "./boot.ts";
@@ -34,6 +34,7 @@ import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
 import { SlotsListPage } from "./components/SlotsListPage.tsx";
 import { TableDetailPage } from "./components/TableDetailPage.tsx";
 import { TopBar } from "./components/TopBar.tsx";
+import { Me } from "./hooks/useWho.ts";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import { announceUser } from "./identity.ts";
 import {
@@ -115,6 +116,15 @@ function browserBootPlace() {
 
 /** How soon to read the session again when reading it failed (no answer, a 5xx). */
 const SESSION_RETRY_MS = 5_000;
+
+/** The page itself; who did something is said there as `me` sees it. */
+function Main({ me, children }: { readonly me: string | undefined; readonly children: ReactNode }) {
+  return (
+    <Me.Provider value={me}>
+      <main className="wv-main">{children}</main>
+    </Me.Provider>
+  );
+}
 
 export function App({
   client: first,
@@ -359,7 +369,7 @@ export function App({
         />
       )}
 
-      <main className="wv-main" key={userId ?? ""}>
+      <Main key={userId ?? ""} me={userId}>
         <span className="wv-eng-tk is-tl" aria-hidden="true" />
         <span className="wv-eng-tk is-tr" aria-hidden="true" />
         {signOutError !== null && (
@@ -561,7 +571,7 @@ export function App({
         {state?.kind === "ready" && missing && (
           <NotFoundView locale={locale} onGoHome={() => navigate(slotsPath())} />
         )}
-      </main>
+      </Main>
     </div>
   );
 }

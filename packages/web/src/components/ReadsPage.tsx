@@ -8,6 +8,7 @@ import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import type { WebClient } from "../client.ts";
 import { everyPage } from "../cursor-list.ts";
 import { useCursorList } from "../hooks/useCursorList.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatTargetLabel } from "../record-format.ts";
 import { CursorListBody } from "./CursorListBody.tsx";
@@ -23,6 +24,7 @@ export function ReadRow({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const rows = read.rows ?? [];
   const total = read.rows_total ?? rows.length;
   const kind = s.readsActorKind[read.actor.kind];
@@ -34,7 +36,7 @@ export function ReadRow({
     <div className="wv-pending-row">
       <div className="wv-pending-row-main">
         <div className="wv-pending-row-head">
-          <span className="wv-pending-summary">{read.actor.name}</span>
+          <span className="wv-pending-summary">{who(read.actor)}</span>
           {kind !== undefined && <span className="wv-meta-chip">{kind}</span>}
           {read.actor.state !== undefined && (
             <span className="wv-mark-chip is-neutral">{s.connectionStates[read.actor.state]}</span>

@@ -23,6 +23,8 @@ Every page reads through the operations of the "What it does" table in [`README.
 
 A page reads only what it shows; a list does not fetch each item's details to fill itself.
 
+**Who did it**: wherever a principal is shown (`Actor`, [`../04-contract-types.md`](../04-contract-types.md) §1.6), the user signed in is written "You", not by name or ID; they are told by the user ID, not by the name, in both modes. Any other principal is written as `Actor.name` gives it. What the user's own connections wrote still carries the connection's name: which agent wrote it has to be visible.
+
 ## 2. Reads and the read record
 
 - **A web session's reads are not in the read record, and past reads are not taken as seen**: none of the reads of §1 writes `read_log` or updates `last_read`, and none falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1) (03-data-model/02-integrity-and-records.md "The read record"). The person reads their own data; the read record keeps what connections read, and what a user session reads on the command line or the API. Where the deployer turns call records on, in server mode, they show the deployer when a web session called which operation, not what it read; the user does not see them, and local mode has none ([`../02-architecture.md`](../02-architecture.md) §9 "Call records").

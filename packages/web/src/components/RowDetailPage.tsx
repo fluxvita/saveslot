@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type OfOneTable, type WebClient, WebError } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { dispatchRecordTarget, formatRecordValue, isDeletedValue } from "../record-format.ts";
@@ -111,6 +112,7 @@ export function TimelineEntryCard({
   readonly onOpenSource: (sourceId: string) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const viaText = viaLabel(entry.via, locale);
 
   return (
@@ -123,7 +125,7 @@ export function TimelineEntryCard({
         </div>
         <div className="wv-timeline-actions">
           <span className="wv-rev-meta num">
-            {entry.actor.name} ·{" "}
+            {who(entry.actor)} ·{" "}
             <InstantText at={entry.recorded_at} timeZone={timeZone} locale={locale} />
           </span>
           <button
@@ -273,6 +275,7 @@ export function RowDetailPage({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
 
   const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
   const [table, setTable] = useState<BrowsingCatalogTable | null>(null);
@@ -573,7 +576,7 @@ export function RowDetailPage({
             <span className="wv-mono-id num">{s.recordsVerLabel(row.ver)}</span>
           )}
           {row.changed_by !== undefined && (
-            <span className="wv-rev-meta">{s.recordsChangedBy(row.changed_by.name)}</span>
+            <span className="wv-rev-meta">{s.recordsChangedBy(who(row.changed_by, "within"))}</span>
           )}
         </div>
         <MarksBadges
@@ -868,7 +871,7 @@ export function RowDetailPage({
                       <div className="wv-produced-list">
                         {timeline.reads.map((r) => (
                           <div key={r.read} className="wv-rev-meta num">
-                            {r.actor.name} · #{r.seq} ·{" "}
+                            {who(r.actor)} · #{r.seq} ·{" "}
                             <InstantText at={r.at} timeZone={timeline.timezone} locale={locale} />
                             {r.task !== undefined ? ` · ${r.task}` : ""}
                           </div>

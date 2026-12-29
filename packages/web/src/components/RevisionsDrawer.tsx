@@ -5,6 +5,7 @@
 import type { ArtifactRevisionEntry } from "@fluxvita/saveslot-contract";
 import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { Overlay } from "./Overlay.tsx";
 
@@ -34,6 +35,7 @@ export function RevisionsDrawer({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const [revisions, setRevisions] = useState<readonly ArtifactRevisionEntry[]>(initialRevisions);
   const [nextCursor, setNextCursor] = useState<string | undefined>(initialNextCursor);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -142,7 +144,7 @@ export function RevisionsDrawer({
                   </div>
 
                   <div className="wv-rev-meta" title={formatInstantFull(r.at, locale)}>
-                    {s.updatedByAt(r.actor.name, formatInstantShort(r.at, locale))}
+                    {s.updatedByAt(who(r.actor), formatInstantShort(r.at, locale))}
                   </div>
 
                   {r.note !== undefined && r.note !== "" && (
