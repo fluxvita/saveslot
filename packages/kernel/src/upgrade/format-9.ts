@@ -27,10 +27,6 @@
 // It adds the index of `external_keys` by the row that yielded a key: a write to a table with an
 // external key looks entries up by it, once an op, and read the whole table without it. Few rows
 // ever yield a key, so the index holds only those.
-//
-// Format 9 is not settled until the first tag that writes it. Until then a store already at 9 (a
-// development build's) does not run this step again and lacks what is added here after it was made:
-// such stores are rebuilt, not upgraded, and no sample of format 9 is made.
 
 import { AFFECTED_MARKS_DDL, EXTERNAL_KEYS_YIELDED_DDL } from "../store/format-v1.ts";
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
