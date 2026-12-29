@@ -236,7 +236,7 @@ describe("a read made for an account an Artifact is shared with", () => {
       const read = (km: number, origin: object) =>
         sql(
           s.store,
-          ctx(A),
+          ctx(B),
           { sql: `SELECT day FROM health.runs WHERE km = ${km}` },
           { origin: origin as never },
         );
@@ -244,14 +244,13 @@ describe("a read made for an account an Artifact is shared with", () => {
       await read(15, shared);
       await read(7, shared);
       const correct = (r: typeof both) =>
-        writing(
-          [{ intent: "correct", table: "runs", row: r.target.row, ver: r.ver, set: { km: 5 } }],
-          B,
-        );
+        writing([
+          { intent: "correct", table: "runs", row: r.target.row, ver: r.ver, set: { km: 5 } },
+        ]);
       // Two reads recorded under the owner's user, one of them the owner's.
       expect((await correct(both)).affected_reads).toMatchObject({ count: 1, possible: 1 });
       expect((await correct(theirs)).affected_reads?.count ?? 0).toBe(0);
-      const flagged = (await reading({ table: "runs" }, A)).rows
+      const flagged = (await reading({ table: "runs" }, B)).rows
         .filter((x) => x.marks?.possibly_affected !== undefined)
         .map((x) => x.row);
       expect(flagged).toEqual([both.target.row]);
