@@ -756,6 +756,39 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     );
   });
 
+  it("a row stored in two stretches that settle to one: each value as it reads now, no other field", async () => {
+    await end("carried out");
+    const r = rows.find((x) => x.kind === "state" && x.title === "both") as Row;
+    const stored = r.versions.replace(/__ver$/, "");
+    const rate = r.fields["rate"] as string;
+    // As two values of before the change read that are one after it: 2.26 and 2.34, both 2.3.
+    const [now] = await sql(`SELECT * FROM ${stored} WHERE entity_id = $1`, [r.id]);
+    expect(now).toBeDefined();
+    const column = Object.keys(now).find((c) => c.endsWith(rate)) as string;
+    await s.store.write(async (tx) => {
+      await tx.query(
+        `INSERT INTO ${stored} SELECT (jsonb_populate_record(b, $2::jsonb)).* FROM ${stored} b WHERE entity_id = $1`,
+        [r.id, JSON.stringify({ valid_from: "2026-02-01", [column]: "1.27" })] as never,
+      );
+      await tx.query(
+        `UPDATE ${stored} SET valid_to = '2026-02-01' WHERE entity_id = $1 AND valid_from < '2026-02-01'`,
+        [r.id] as never,
+      );
+    });
+    const { wrong } = await repairValues(s.store, ctx());
+    const listed = wrong.find((x) => x.entity === r.id);
+    expect(listed?.fields).toEqual(["amount", "rate"]);
+    const rates = listed?.values.filter((v) => v.field === "rate") ?? [];
+    expect(rates.map((v) => [v.valid?.from, v.valid?.to, v.before, v.after])).toEqual([
+      ["2026-01-04", "2026-02-01", "1.34", "1.3"],
+      ["2026-02-01", null, "1.27", "1.3"],
+    ]);
+    // The amount is wrong the same way in both: one change over the whole.
+    const amounts = listed?.values.filter((v) => v.field === "amount") ?? [];
+    expect(amounts).toHaveLength(1);
+    expect(amounts[0]?.before).not.toBeNull();
+  });
+
   it("a later write goes by the values settled: the same is a noop, another field keeps them", async () => {
     await end("carried out");
     const wrong = rows.filter((r) => r.title !== "other");

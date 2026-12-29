@@ -150,6 +150,8 @@ correction source R ──change_sources──> correction write (e.g. C5)
   | `values.repair` (contract section 10) | The value read was not what the log gives, and is put right | Checked (same as a correction, on state tables too) | "The value you read has been corrected" |
   | `update` | Supplements or modifies information; the earlier read was correct at the time | Not checked | none |
 
+  A `values.repair` is judged by the values of the version table. Where a later write of another field had already put right what the row reads as now, and only the version table still had the wrong value, a read made after that write saw the right value and is flagged all the same: which of the two a read saw is not recorded, and reporting too much is preferred.
+
   State tables: **any write that makes a value change is checked**, regardless of whether the start of validity is before or after the present. If the (field, valid-time interval) in which the value actually changed intersects the valid-time condition recorded in read_log, and the version that read read is earlier than this write, it is flagged. The reason code depends on the case:
 
   | Case | `reason` | Wording |

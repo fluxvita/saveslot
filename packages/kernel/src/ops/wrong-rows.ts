@@ -149,10 +149,51 @@ function differsAsGiven(
   );
 }
 
-interface StoredRow {
+export interface StoredRow {
   readonly from: string | null;
   readonly to: string | null;
   readonly values: ReadonlyMap<FieldId, FieldValue>;
+}
+
+/**
+ * What each field reads as before and after, where that differs. The two may be cut at other
+ * points: two stretches whose values are one once converted settle to one. So the time line is cut
+ * at the ends of both, and the pieces of one change that meet are joined again.
+ */
+export function valuesChanged(
+  fields: readonly FieldId[],
+  before: readonly StoredRow[],
+  after: readonly StoredRow[],
+): WrongValue[] {
+  const all = [...before, ...after];
+  const cuts = [...new Set(all.flatMap((r) => [r.from, r.to]))].filter((x) => x !== null).sort();
+  // `null` at either end: open there (and both ends of a row with no business time).
+  const points: (string | null)[] = [null, ...cuts, null];
+  const on = (rows: readonly StoredRow[], from: string | null, to: string | null) =>
+    rows.find(
+      (r) =>
+        (r.from === null || (from !== null && r.from <= from)) &&
+        (r.to === null || (to !== null && to <= r.to)),
+    );
+  const out: WrongValue[] = [];
+  for (const field of fields) {
+    let last: WrongValue | undefined;
+    for (let i = 0; i + 1 < points.length; i++) {
+      const [from, to] = [points[i] ?? null, points[i + 1] ?? null];
+      const was = on(before, from, to)?.values.get(field) ?? null;
+      const is = on(after, from, to)?.values.get(field) ?? null;
+      if (same(was, is)) {
+        last = undefined;
+      } else if (last !== undefined && same(last.before, was) && same(last.after, is)) {
+        last = { ...last, to };
+        out[out.length - 1] = last;
+      } else {
+        last = { field, from, to, before: was, after: is };
+        out.push(last);
+      }
+    }
+  }
+  return out;
 }
 
 /** The row as its tables have it: the business table's rows, and the value of each open cell. */
@@ -252,17 +293,16 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
       const { settled } = settleRowChanges(t, id, shaped.items, [], 0, 0 as Seq, "");
       const stored = await storedOf(tx, t, id);
       const wrong = new Set<FieldId>();
-      const values: WrongValue[] = [];
-      for (const r of settled.rows) {
-        const [from, to] = [r.valid?.from ?? null, r.valid?.to ?? null];
-        const s = stored.rows.find((x) => x.from === from && x.to === to);
-        for (const f of t.fields) {
-          const [before, after] = [s?.values.get(f.id) ?? null, r.values[f.id] ?? null];
-          if (same(before, after)) continue;
-          wrong.add(f.id);
-          values.push({ field: f.id, from, to, before, after });
-        }
-      }
+      const values = valuesChanged(
+        t.fields.map((f) => f.id),
+        stored.rows,
+        settled.rows.map((r) => ({
+          from: r.valid?.from ?? null,
+          to: r.valid?.to ?? null,
+          values: new Map(t.fields.map((f) => [f.id, r.values[f.id] ?? null])),
+        })),
+      );
+      for (const v of values) wrong.add(v.field);
       for (const c of settled.cells) {
         const s = stored.cells.get(cellKey(c));
         if (s !== undefined && !same(s.value, c.value)) wrong.add(c.field as FieldId);
