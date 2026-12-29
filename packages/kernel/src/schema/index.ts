@@ -40,8 +40,11 @@ export {
   unitCodes,
   unitOf,
 } from "@fluxvita/saveslot-schema-core/schema";
+// A row's items with their content, for the reads that need a value of the log and not of a cell.
+export { constsOf, rowItems } from "../apply/row-items.ts";
 export {
   contentThrough,
+  itemsInShape,
   mapsBetween,
   type SlotVersion,
   slotVersions,

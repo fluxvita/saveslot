@@ -117,7 +117,7 @@ import {
   tableChecksum,
 } from "./rebuild.ts";
 import { countTaken, recheckRecomputed, takeRecomputed } from "./recomputed.ts";
-import { planResettled, type ResettledRow, readResettled } from "./resettle.ts";
+import { planResettled, type ResettledRow, readResettled, withValues } from "./resettle.ts";
 import { constsOf, givesContent, rowItems } from "./row-items.ts";
 import {
   dropAllVersions,
@@ -133,6 +133,7 @@ import {
   itemsInShape,
   lastTable,
   mapsBetween,
+  rebuildsOf,
   type SlotVersion,
   slotVersions,
   versionAt,
@@ -1131,7 +1132,12 @@ async function readDeletion(
     const addedSince = new Set<string>(
       was === undefined ? [] : table.fields.flatMap((f) => (before.has(f.id) ? [] : [f.id])),
     );
-    const { openCells, count } = await cellsOf(tx, table, rowId);
+    const read = await cellsOf(tx, table, rowId);
+    const { openCells, count } = read;
+    const openValues =
+      asInBlocks || rebuildsOf(versions, tableId).length === 0
+        ? undefined
+        : (await withValues(tx, table, rowId, read)).openValues;
     const origin = await tx.query<{ origin_seq: unknown }>(
       "SELECT origin_seq FROM row_origins WHERE row_id = $1",
       [rowId],
@@ -1224,6 +1230,7 @@ async function readDeletion(
           ),
       ),
       openCells,
+      ...(openValues === undefined ? {} : { openValues }),
       count,
       origin: origin.rows[0] === undefined ? null : Number(origin.rows[0].origin_seq),
     });

@@ -1,4 +1,4 @@
-// Makes the samples resettled-sample.test.ts reads: rows of three tables (no time, event, state) a
+// Makes the samples resettled-old-unit.test.ts reads: rows of three tables (no time, event, state) a
 // deletion was pending on while their fields changed unit (kg to g) and precision, and that its
 // cancellation left with the value of before the change (#1790), written by release 0.6.0's own
 // kernel and exported by it.

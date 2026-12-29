@@ -4,19 +4,13 @@
 // tables, and every read agrees. In `restated`, the cancellation gives the row `undo` a value of its
 // own, in the unit of before. Fictional data.
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import {
   appendImportEvent,
-  appendOperation,
-  applyEvents,
   cancelDeletion,
   confirmDeletion,
-  createOpsContext,
-  eventsOf,
-  executeDeletion,
   history,
   importIntoStaging,
   logVerify,
@@ -32,398 +26,44 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { MARK_CAP, recordMarks } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { type WrongRow, wrongRows } from "../../kernel/src/ops/wrong-rows.ts";
 import { cellGiver } from "../../kernel/src/store/readable-content.ts";
-import { bodyOf, replicated } from "./testing/export-file.fixture.ts";
+import { bodyOf } from "./testing/export-file.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
-import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+import {
+  type Any,
+  addDerived,
+  append,
+  backToKg,
+  ctx,
+  end,
+  givenValues,
+  leavesUnsound,
+  load,
+  minuteNow,
+  nextNow,
+  passGracePeriod,
+  put,
+  type Row,
+  reads,
+  replays,
+  resettle,
+  rowNow,
+  rowsOf,
+  s,
+  scratch,
+  setStored,
+  spare,
+  sql,
+  TENANT,
+  TOO_LARGE_IN_G,
+  targetOf,
+  USER,
+  useResettledSample,
+} from "./testing/resettled-sample.fixture.ts";
 
-vi.setConfig({ testTimeout: 180_000 });
-const USER = `u_${"1".repeat(26)}`;
-const TENANT = `tn_${"6".repeat(26)}`;
-// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
-type Any = any;
-
-const linesOf = (name: string) =>
-  gunzipSync(
-    readFileSync(
-      new URL(`../../test-backend/fixtures/old-unit/v0.6.0/${name}.ndjson.gz`, import.meta.url),
-    ),
-  )
-    .toString("utf8")
-    .split("\n")
-    .filter((l) => l !== "");
-
-/** In kg: 16 digits; 19 in g, past the 18 a number may have before the point. */
-const TOO_LARGE_IN_G = "9".repeat(16);
-
-let s: ReusableStore;
-let scratch: ReusableStore;
-let spare: ReusableStore;
-beforeAll(async () => {
-  s = await openReusable("saveslot-resettled-");
-  scratch = await openReusable("saveslot-resettled-scratch-");
-  spare = await openReusable("saveslot-resettled-spare-");
-}, 180_000);
-afterAll(async () => {
-  await s?.close();
-  await scratch?.close();
-  await spare?.close();
-}, 180_000);
-
-let minute = 0;
-const nextNow = () =>
-  new Date(Date.parse("2026-11-10T20:00:00.000Z") + ++minute * 60_000).toISOString();
-const ctx = () =>
-  createOpsContext({
-    tenant: TENANT,
-    actor: USER,
-    trigger: null,
-    task: "w",
-    visibility: { kind: "all" },
-    idempotency_window: 600_000,
-    idempotency_key_window: 86_400_000,
-    now: nextNow(),
-    confirmation: null,
-  }) as never;
-const sql = async (q: string, params: unknown[] = []): Promise<Any[]> =>
-  (await s.store.read((tx) => tx.query(q, params as never))).rows as Any[];
-
-/** Why the log of a case does not replay to its tables, where the case itself made it so. */
-let unsound: string | undefined;
-
-async function load(name: string): Promise<void> {
-  await s.reset();
-  unsound = undefined;
-  minute = 0;
-  const staged = await importIntoStaging({ staging: s.store, body: bodyOf(linesOf(name)) });
-  await appendImportEvent(s.store, {
-    user: USER as never,
-    tenant: TENANT as never,
-    manifest: staged.manifest,
-    placeholders: staged.placeholders,
-    now: nextNow() as never,
-  });
-}
-
-interface Row {
-  readonly kind: "none" | "event" | "state";
-  readonly title: string;
-  readonly table: string;
-  /** Its version table, as the sample's current version names it. */
-  readonly versions: string;
-  readonly id: string;
-  readonly fields: Readonly<Record<string, string>>;
-}
-/** The rows of the three tables, by title, and their field IDs by name. */
-async function rowsOf(): Promise<Row[]> {
-  const c = (
-    await sql(
-      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-       WHERE v.state = 'current'`,
-    )
-  )[0].body;
-  const out: Row[] = [];
-  for (const t of JSON.parse(c).tables) {
-    const fields = Object.fromEntries(t.fields.map((f: Any) => [f.name, f.id]));
-    const r: Any = await query(s.store, ctx(), { table: t.name } as never);
-    for (const x of r.rows)
-      out.push({
-        kind: t.name,
-        title: x.values.title,
-        table: t.id,
-        versions: `${t.physical.table}__ver`,
-        id: x.row ?? x.entity,
-        fields,
-      });
-  }
-  return out;
-}
-
-const targetOf = (r: Row) => (r.kind === "state" ? { entity: r.id } : { row: r.id });
-const rowNow = async (r: Row): Promise<Any> =>
-  ((await query(s.store, ctx(), { table: r.kind, ...targetOf(r) } as never)) as Any).rows[0];
-
-/** Corrects `r`, seen at `ver` (its version now, when absent). */
-async function put(r: Row, set: Any, ver?: string): Promise<Any> {
-  const now = await rowNow(r);
-  return write(s.store, ctx(), {
-    sv: Number((await sql("SELECT current_sv FROM slots"))[0].current_sv),
-    evidence: [
-      { kind: "user_message", text: `${r.kind} ${r.title} ${JSON.stringify(set)} ${minute}` },
-    ],
-    ops: [
-      {
-        table: r.kind,
-        intent: "correct",
-        ...targetOf(r),
-        ver: ver ?? now.ver,
-        ...(r.kind === "state" ? { valid_from: "2026-01-04" } : {}),
-        set,
-      },
-    ],
-  } as never);
-}
-
-const pendingNow = () => sql("SELECT id FROM deletions WHERE state = 'pending' ORDER BY id");
-
-/**
- * Ends the deletions the sample leaves pending, as no row one of them affects is settled again.
- * Carried out, the rows keep the values of before the change; withdrawn, those it was pending on
- * read right, and can be deleted from again.
- */
-async function end(how: "carried out" | "withdrawn"): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-anchor-"));
-  try {
-    const anchor = openFileAnchorStore(join(dir, "anchor.json"));
-    if (how === "carried out") minute += 400 * 24 * 60;
-    for (const d of await pendingNow())
-      if (how === "carried out")
-        await executeDeletion(s.store, anchor, {
-          tenant: TENANT,
-          id: d.id,
-          now: nextNow(),
-        } as never);
-      else
-        await cancelDeletion(s.store, anchor, ctx(), {
-          id: d.id,
-          request: { content: "cancel" },
-        } as never);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-/** Changes the amounts' unit back to kg, and adds a field: a change that builds the tables anew. */
-async function backToKg(): Promise<void> {
-  const time = {
-    none: { type: "none" },
-    event: { type: "event", field: "on" },
-    state: { type: "state", granularity: "date" },
-  };
-  const tables = (["none", "event", "state"] as const).map((kind) => ({
-    name: kind,
-    kind: "base",
-    description: kind,
-    time: time[kind],
-    fields: [
-      { name: "title", type: "text", required: true, description: "title" },
-      ...(kind === "event"
-        ? [{ name: "on", type: "date", required: true, description: "day" }]
-        : []),
-      {
-        name: "amount",
-        type: "quantity",
-        scale: 3,
-        rounding: "half_up",
-        unit: "kg",
-        description: "amount",
-      },
-      { name: "rate", type: "decimal", scale: 1, rounding: "half_up", description: "rate" },
-      { name: "note", type: "text", description: "note" },
-      { name: "more", type: "text", description: "one more" },
-    ],
-  }));
-  const d: Any = await schemaDraft(s.store, ctx(), {
-    document: { slot: "home", base_version: 2, timezone: "UTC", tables },
-  } as never);
-  if (d.item !== undefined) {
-    const p: Any = await pending(s.store, ctx(), { id: d.item.id } as never);
-    await resolve(s.store, ctx(), {
-      id: d.item.id,
-      decision: "confirm",
-      item_ver: p.item_ver,
-    } as never);
-  }
-  expect(Number((await sql("SELECT current_sv FROM slots"))[0].current_sv)).toBe(3);
-}
-
-/**
- * Adds the stored derived table `name`, or gives it another rule; no rule: drops it. A change that
- * builds no base table anew.
- */
-async function addDerived(rule: string | undefined, name = "worked"): Promise<void> {
-  const c = JSON.parse(
-    (await sql("SELECT body FROM log_content WHERE path = 'draft' ORDER BY seq DESC LIMIT 1"))[0]
-      .body,
-  );
-  const sv = Number((await sql("SELECT current_sv FROM slots"))[0].current_sv);
-  const names = [...(rule ?? "").matchAll(/ AS (\w+)/g)].map((m) => m[1] as string);
-  const d: Any = await schemaDraft(s.store, ctx(), {
-    document: {
-      ...c,
-      base_version: sv,
-      tables: [
-        ...c.tables.filter((t: Any) => t.name !== name),
-        ...(rule === undefined
-          ? []
-          : [
-              {
-                name,
-                kind: "derived",
-                description: "worked out",
-                rule: { sql: rule, time_dependency: "none" },
-                fields: names.map((x) => ({ name: x, description: x })),
-              },
-            ]),
-      ],
-      ...(rule === undefined ? { drop_tables: [name] } : {}),
-    },
-  } as never);
-  if (d.item !== undefined) {
-    const p: Any = await pending(s.store, ctx(), { id: d.item.id } as never);
-    await resolve(s.store, ctx(), {
-      id: d.item.id,
-      decision: "confirm",
-      item_ver: p.item_ver,
-    } as never);
-  }
-  expect(Number((await sql("SELECT current_sv FROM slots"))[0].current_sv)).toBe(sv + 1);
-}
-
-/** Sets a field of a row, not of a state table, in its table and its open cell, and nothing in the log. */
-async function setStored(r: Row, name: string, value: string): Promise<void> {
-  unsound = "a value set in the tables alone";
-  const field = r.fields[name] as string;
-  const stored = r.versions.replace(/__ver$/, "");
-  const [now] = await sql(`SELECT * FROM ${stored} WHERE row_id = $1`, [r.id]);
-  const column = Object.keys(now).find((c) => c.endsWith(field)) as string;
-  await s.store.write(async (tx) => {
-    await tx.query(`UPDATE ${stored} SET ${column} = $2 WHERE row_id = $1`, [r.id, value] as never);
-    await tx.query(
-      `UPDATE ${r.versions} SET ${column} = $2 WHERE row_id = $1 AND field_id = $3 AND rec_to IS NULL`,
-      [r.id, value, field] as never,
-    );
-  });
-}
-
-/** What a restatement gave, in the unit of before the change or of after it, as it is after it. */
-const converted = (field: string, value: Any) => {
-  if (field === "rate") return Number(value).toFixed(1);
-  return value.unit === "g" ? value : { value: String(Number(value.value) * 1000), unit: "g" };
-};
-
-/** Appends and applies the event for `rows`, with the items a cancellation gave a value itself. */
-async function resettle(
-  rows: readonly Row[],
-  restated: readonly Any[] = [],
-  fields?: readonly string[],
-): Promise<number> {
-  return s.store.write(async (tx) => {
-    const op = await append(tx, rows, restated, fields);
-    await applyEvents(tx, eventsOf(op));
-    return op.op;
-  });
-}
-
-/** Appends the event alone. */
-async function append(
-  tx: Any,
-  rows: readonly Row[],
-  restated: readonly Any[],
-  fields?: readonly string[],
-) {
-  const now = nextNow();
-  return appendOperation(tx, {
-    actor: USER as never,
-    now: now as never,
-    events: [
-      {
-        type: "values.resettled",
-        v: 5,
-        slot: (await tx.query("SELECT id FROM slots")).rows[0]?.id as never,
-        blocks: {
-          ctx: { now, today: "2026-11-10", ruleset_version: 1, policy_version: 1 },
-          target: {},
-          ...Object.fromEntries(
-            rows.map((r, k) => [
-              `rows/${k}`,
-              {
-                table: r.table,
-                [r.kind === "state" ? "entity" : "row"]: r.id,
-                fields: fields ?? [r.fields["amount"], r.fields["rate"]],
-              },
-            ]),
-          ),
-          ...Object.fromEntries(restated.map((b, k) => [`restated/${k}`, b])),
-        },
-      } as never,
-    ],
-  });
-}
-
-/** The values a cancellation gave items of `rows`, converted: what the event restates. */
-async function givenValues(rows: readonly Row[]): Promise<Any[]> {
-  const out: Any[] = [];
-  for (const r of rows) {
-    const names = Object.fromEntries(Object.entries(r.fields).map(([n, f]) => [f, n]));
-    for (const x of await sql(
-      `SELECT DISTINCT b.event_seq, b.field_id, b.k, c.body FROM base_sources b
-       JOIN log_content c ON c.seq = b.given_seq AND c.path = b.given_path
-       WHERE b.row_id = $1 ORDER BY 1, 2, 3`,
-      [r.id],
-    )) {
-      const b = JSON.parse(x.body);
-      const name = names[x.field_id] as string;
-      if ("value" in b && (name === "amount" || name === "rate"))
-        out.push({ ...b, value: converted(name, b.value) });
-    }
-  }
-  return out;
-}
-
-/** The amount and rate a row reads as: now, on a day, as of now, and the last of its timeline. */
-async function reads(r: Row): Promise<string[]> {
-  const target = r.kind === "state" ? { entity: r.id } : { row: r.id };
-  const at = (v: Any) => `${v?.amount?.value} ${v?.rate}`;
-  const one = async (p: Any) =>
-    at(
-      ((await query(s.store, ctx(), { table: r.kind, ...target, ...p } as never)) as Any).rows[0]
-        .values,
-    );
-  const asOf: Any = await history(s.store, ctx(), {
-    table: r.kind,
-    ...target,
-    mode: "as_of",
-    as_of: new Date(Date.parse(nextNow()) + 1000).toISOString(),
-  } as never);
-  return [
-    await one({}),
-    ...(r.kind === "state" ? [await one({ valid_at: "2026-02-01" })] : []),
-    at((asOf.rows?.[0] ?? asOf.row ?? asOf).values),
-  ];
-}
-
-const replays = async () => {
-  await scratch.reset();
-  const r = await reconcileLog({ live: s.store, scratch: scratch.store });
-  expect(r.mismatches).toEqual([]);
-  expect(r.mismatches_total).toBe(0);
-};
-
-/** The log replayed, and exported and imported, without what a deletion holds and with it. */
-const sound = async () => {
-  await replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
-  if ((await pendingNow()).length === 0) return;
-  const lines: string[] = [];
-  await s.store.read((tx) =>
-    writeExport(tx, { includePendingDeletion: true, exportedAt: nextNow() as never }, async (l) => {
-      lines.push(l.replace(/\n$/, ""));
-    }),
-  );
-  await spare.reset();
-  await importIntoStaging({ staging: spare.store, body: bodyOf(lines) });
-  const as = await spare.store.read(replicated);
-  expect(as).toEqual(await s.store.read(replicated));
-};
-
-// Whatever a case is about: where it leaves a log that settled rows again, that log is sound.
-afterEach(async () => {
-  if (unsound !== undefined) return;
-  if ((await sql("SELECT 1 FROM log_events WHERE type = 'values.resettled' LIMIT 1")).length > 0)
-    await sound();
-});
+useResettledSample();
 
 describe.each(["cancelled", "restated"])("the log %s", (name) => {
   let rows: Row[];
@@ -644,7 +284,7 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     await end("carried out");
     const row = rows.find((r) => r.kind === "none" && r.title === "both") as Row;
     // Too large once in g. No version writes this; a row deleted at the switch can hold it.
-    unsound = "a log no release writes";
+    leavesUnsound("a log no release writes");
     await s.store.write(async (tx) => {
       const r = await tx.query(
         `UPDATE log_content c SET body = jsonb_set(c.body::jsonb, '{value,value}', to_jsonb($3::text))::text
@@ -1329,70 +969,45 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     }
   });
 
-  // The rows were written before the switch that changed the unit, and the event after it: what it
-  // gave is in g, what the writes and the sample's cancellations gave is in kg.
-  it.each(["both", "undo", "apart"])(
-    "settled again, then deleted by source, then given back: the row %s",
-    async (title) => {
-      await end("withdrawn");
-      const wrong = rows.filter((r) => r.title !== "other");
-      await resettle(wrong, await givenValues(wrong));
-      const dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-anchor-"));
-      try {
-        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
-        const remove = async (words: string): Promise<string> => {
-          const [x] = await sql(
-            `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
-             WHERE c.path = 'text' AND c.body LIKE $1`,
-            [`%"${words}"%`],
-          );
-          const { binding } = await previewDeletion(s.store, { sources: [x.id] } as never);
-          const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
-            binding,
-            handle: `dc_${words.replaceAll(" ", "_")}_${minute}`,
-          } as never);
-          return d.deletion.id;
-        };
-        const cancel = (id: string) =>
-          cancelDeletion(s.store, anchor, ctx(), { id, request: { content: "cancel" } } as never);
-        const sound = () => replaysAsLive(s.store, scratch, spare, { exportedAt: nextNow() });
-        // In `restated`, the undo gives the value of "mid" back, which is there again.
-        const undone = name === "restated" ? "7000 3.4" : "6000 2.3";
-        const settled = title === "undo" ? undone : "5000 1.3";
-        for (const r of rows.filter((x) => x.title === title)) {
-          const at = `${r.kind} ${title}`;
-          const all = async (want: string, step: string) => {
-            const got = await reads(r);
-            expect(got, `${at}: ${step}`).toEqual(got.map(() => want));
-          };
-          await all(settled, "settled");
-          // The writes' own values, converted: the first write's is 6 kg and 2.26 on every row.
-          const words = title === "apart" ? `${at} one` : `${at} two`;
-          for (const time of ["once", "again"]) {
-            const d = await remove(words);
-            if (title === "apart")
-              expect(await rowNow(r), `${at}: deleted ${time}`).toBeUndefined();
-            else await all(title === "undo" ? settled : "6000 2.3", `deleted ${time}`);
-            await sound();
-            await cancel(d);
-            await all(settled, `given back ${time}`);
-            await sound();
-          }
-          // Judged on what was given back, in its own unit.
-          const [amount, rate] = settled.split(" ");
-          const same = await put(r, { amount: { value: amount, unit: "g" }, rate });
-          const given = Object.values(same.ops[0].fields as Record<string, Any>).flat();
-          expect(
-            given.map((x: Any) => x.result),
-            `${at}: the same value`,
-          ).toEqual(["noop", "noop"]);
-        }
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-    600_000,
-  );
+  it("what a conflict would go back to is the value put right, on its field and on the whole row", async () => {
+    await end("carried out");
+    const wrong = rows.filter((r) => r.title !== "other");
+    const seen = new Map<string, Any>();
+    for (const r of wrong) seen.set(r.id, await rowNow(r));
+    await resettle(wrong, await givenValues(wrong));
+    const opened = async (receipt: Any): Promise<Any> => {
+      const id = JSON.stringify(receipt).match(/"item":"(pi_\w+)"/)?.[1];
+      expect(id).toBeDefined();
+      return pending(s.store, ctx(), { id } as never);
+    };
+    for (const r of wrong) {
+      const name = `${r.kind} ${r.title}`;
+      const before = seen.get(r.id);
+      const right = (await rowNow(r)).values;
+      expect(right.amount, name).not.toEqual(before.values.amount);
+      const item = await opened(await put(r, { amount: { value: "7", unit: "g" } }, before.ver));
+      const previous = item.previous.values ?? item.previous.spans[0].values;
+      expect(previous.amount, name).toEqual(right.amount);
+      await resolve(s.store, ctx(), {
+        id: item.id,
+        decision: "take_previous",
+        item_ver: item.item_ver,
+      } as never);
+      expect((await rowNow(r)).values.amount, name).toEqual(right.amount);
+      if (r.kind === "state") continue;
+      // A revoke that missed it: the item is on the row's existence, `previous` the whole row.
+      const whole = await opened(
+        await write(s.store, ctx(), {
+          sv: Number((await sql("SELECT current_sv FROM slots"))[0].current_sv),
+          evidence: [{ kind: "user_message", text: `drop ${name}` }],
+          ops: [{ table: r.kind, intent: "revoke", ...targetOf(r), ver: before.ver }],
+        } as never),
+      );
+      expect(whole.previous.values.amount, name).toEqual(right.amount);
+      expect(whole.previous.values.rate, name).toEqual(right.rate);
+    }
+    await replays();
+  });
 
   it("the change it made stays in `history` while the value's source is being deleted", async () => {
     await end("withdrawn");
@@ -1470,7 +1085,7 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
           const { binding } = await previewDeletion(s.store, { sources: [x.id] } as never);
           const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
             binding,
-            handle: `dc_${words.replaceAll(" ", "_")}_${minute}`,
+            handle: `dc_${words.replaceAll(" ", "_")}_${minuteNow()}`,
           } as never);
           const listed = await sql(
             `SELECT p.seq, p.path FROM pending_blocks p JOIN deletions d ON d.confirmed_seq = p.deletion_seq
@@ -1544,11 +1159,11 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     await resettle(free, await givenValues(free));
     await replays();
     // Due and not carried out is pending still: the log says so, not the clock.
-    minute += 400 * 24 * 60;
+    passGracePeriod();
     await refused("past the grace period");
 
     // A log that has such an event all the same stops where it is replayed.
-    unsound = "an event that stops";
+    leavesUnsound("an event that stops");
     const bad = held[0] as Row;
     await s.store.write((tx) => append(tx, [bad], []));
     const [{ seq }] = await sql("SELECT max(seq) AS seq FROM log_events");
@@ -1600,112 +1215,5 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
       }
     }
     expect(own).toBe(name === "restated" ? 6 : 0);
-  });
-});
-
-// `narrow`: a rate of 1.34 corrected to 1.3 (`same`) or 1.36 (`differs`), or 1.3 corrected to 1.34 and
-// that undone (`undone`), then one decimal. In the first and the last the rate reads right, and a
-// value that does not comes back once what is over it, or what took it back, is deleted.
-describe.each(["none", "event", "state"] as const)("the log narrow, a row of %s", (kind) => {
-  const dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-narrow-"));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  /** Deletes what `text` said, of the kind's row `title`: confirmed, then carried out. */
-  const deleted = async (title: string, last: string, between: () => Promise<void>) => {
-    const [source] = await sql(
-      `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
-       WHERE c.path = 'text' AND c.body LIKE $1`,
-      [`%"${kind} ${title} ${last}"%`],
-    );
-    const anchor = openFileAnchorStore(join(dir, `${++anchors}.json`));
-    const { binding } = await previewDeletion(s.store, { sources: [source.id] } as never);
-    const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
-      binding,
-      handle: "dc_narrow",
-    } as never);
-    await between();
-    minute += 400 * 24 * 60;
-    await executeDeletion(s.store, anchor, {
-      tenant: TENANT,
-      id: d.deletion.id,
-      now: nextNow(),
-    } as never);
-  };
-  let anchors = 0;
-  const rowOf = async (title: string) =>
-    (await rowsOf()).find((x) => x.kind === kind && x.title === title) as Row;
-  /** The fields the repairs in the log list for `r`. */
-  const listedOf = async (r: Row) =>
-    (
-      await sql("SELECT body FROM log_content WHERE path LIKE 'rows/%' AND body LIKE $1", [
-        `%${r.id}%`,
-      ])
-    ).map((x) => JSON.parse(x.body).fields);
-  const both = (r: Row) => [[r.fields["amount"], r.fields["rate"]].sort()];
-
-  it.each([
-    { title: "same", last: "two", shown: ["amount"], right: "5000 1.3", after: "5000 1.3" },
-    {
-      title: "differs",
-      last: "two",
-      shown: ["amount", "rate"],
-      right: "5000 1.4",
-      after: "5000 1.3",
-    },
-    { title: "undone", last: "three", shown: ["amount"], right: "5000 1.3", after: "5000 1.3" },
-  ])(
-    "put right, then its last word deleted: $title, replayed and imported while pending and after",
-    async ({ title, last, shown, right, after }) => {
-      await load("narrow");
-      const r = await rowOf(title);
-      const list = await repairValues(s.store, ctx());
-      // Shown are the fields that read wrong, now or as of earlier.
-      expect(list.wrong.find((x) => (x.row ?? x.entity) === r.id)?.fields).toEqual(shown);
-      await repairValues(s.store, ctx(), { confirm: list.confirm as string });
-      expect(await listedOf(r)).toEqual(both(r));
-      for (const x of await reads(r)) expect(x).toBe(right);
-      await sound();
-      await deleted(title, last, async () => {
-        for (const x of await reads(r)) expect(x).toBe(after);
-        await sound();
-      });
-      for (const x of await reads(r)) expect(x).toBe(after);
-      expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
-    },
-  );
-
-  it.each([
-    { title: "same", last: "two", after: "5000 1.3" },
-    { title: "differs", last: "two", after: "5000 1.3" },
-    { title: "undone", last: "three", after: "5000 1.3" },
-  ])("its last word deleted, then put right: $title", async ({ title, last, after }) => {
-    await load("narrow");
-    const r = await rowOf(title);
-    await deleted(title, last, async () => {});
-    const list = await repairValues(s.store, ctx());
-    await repairValues(s.store, ctx(), { confirm: list.confirm as string });
-    expect(await listedOf(r)).toEqual(both(r));
-    for (const x of await reads(r)) expect(x).toBe(after);
-    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
-    // Between the deletion and the repair the history of the rate is another in a replay (#1939), of
-    // this row alone; from the repair on it is the same.
-    await scratch.reset();
-    const { mismatches } = await reconcileLog({ live: s.store, scratch: scratch.store });
-    for (const m of mismatches)
-      expect(m).toMatchObject({ table: r.versions, row: r.id, field: r.fields["rate"] });
-    unsound = "#1939";
-    const open = `SELECT to_jsonb(v) AS c FROM "${r.versions}" v WHERE rec_to IS NULL ORDER BY 1`;
-    const as = (x: ReusableStore) => x.store.read(async (tx) => (await tx.query(open)).rows);
-    expect(await as(scratch)).toEqual(await as(s));
-  });
-
-  it("the amount written again in the new unit, then put right: what it is over is settled too", async () => {
-    await load("narrow");
-    const r = await rowOf("differs");
-    await put(r, { amount: { value: "7", unit: "g" } });
-    const list = await repairValues(s.store, ctx());
-    expect(list.wrong.find((x) => (x.row ?? x.entity) === r.id)?.fields).toEqual(["rate"]);
-    await repairValues(s.store, ctx(), { confirm: list.confirm as string });
-    expect(await listedOf(r)).toEqual(both(r));
-    for (const x of await reads(r)) expect(x).toBe("7 1.4");
   });
 });

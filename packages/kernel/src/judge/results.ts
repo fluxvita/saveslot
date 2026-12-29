@@ -186,13 +186,16 @@ export function gapGivers(state: RowState, gaps: IntervalSet): ItemRef[] {
  * (with the deletions still pending before it); `after`: the replay's. `restated`: the replay's
  * restatements. `existenceTouched`: the intervals of existence items deleted or restated and of
  * write-backs that only register restated, before and after (their union); with any, the row is
- * listed and, on a state table, every stretch meeting them.
+ * listed and, on a state table, every stretch meeting them. `misread`: the fields the tables read
+ * otherwise than the log gives before this deletion (a cancellation of before 0.7.0 left them so):
+ * settling the row puts them right, so where the row is listed their values change, and are listed.
  */
 export function* rowResultSteps(
   before: RowState,
   after: RowState,
   restated: readonly Restatement[],
   existenceTouched: IntervalSet | undefined,
+  misread: ReadonlySet<FieldId> = new Set(),
 ): Steps<RowResult> {
   const vb = view(before, [], true);
   // Every field the row had before, also one no item gives any more (empty after).
@@ -218,6 +221,7 @@ export function* rowResultSteps(
     after.items.filter((x) => x.schemaConst !== undefined).map((x) => [refKey(refOf(x)), x]),
   );
   const stretches: Stretch[] = [];
+  let changes = false;
   if (va.exists) {
     for (const f of fields) {
       const now = va.fields[f] ?? [];
@@ -237,7 +241,9 @@ export function* rowResultSteps(
         const touched =
           existenceTouched !== undefined &&
           (!after.isState || !isNothing(meet(x.valid, existenceTouched)));
-        if (!(changed || fromRestated || touched || creatorChanged)) continue;
+        const own = changed || fromRestated || touched || creatorChanged;
+        if (own) changes = true;
+        else if (!misread.has(f)) continue;
         const constant = x.by === undefined ? undefined : constants.get(refKey(x.by))?.schemaConst;
         const carried = x.by !== undefined && constant === undefined ? [x.by] : [];
         stretches.push({
@@ -315,7 +321,7 @@ export function* rowResultSteps(
       }),
     );
   const listed =
-    stretches.length > 0 ||
+    changes ||
     givenBeforeChanged ||
     gapCellsChanged ||
     gapFromRestated ||
@@ -331,7 +337,7 @@ export function* rowResultSteps(
     listed,
     existedBefore: vb.exists,
     existsAfter: va.exists,
-    stretches,
+    stretches: listed ? stretches : [],
     ...(gaps !== undefined ? { gaps } : {}),
     recreated,
   };
@@ -387,9 +393,15 @@ function valuesOf(state: RowState, f: FieldId): string {
  * before, not after); `kept_fields_cleared` (a field with a value before has none anywhere after);
  * `fields_reverted` (an event or timeless table whose values changed, or a row that exists only
  * after); `resegmented` (a state table whose values or their stretches changed, gaps included);
- * `sources_changed` (values the same: listed for its givers or restatements).
+ * `sources_changed` (values the same: listed for its givers or restatements). `misread`: as for
+ * `rowResultSteps`; the value of such a field changes for who reads the row.
  */
-export function outcomeOf(r: RowResult, before: RowState, after: RowState): Outcome {
+export function outcomeOf(
+  r: RowResult,
+  before: RowState,
+  after: RowState,
+  misread: ReadonlySet<FieldId> = new Set(),
+): Outcome {
   if (r.existedBefore && !r.existsAfter) return "deleted";
   if (!r.existedBefore && r.existsAfter) return "fields_reverted";
   const vb = view(before);
@@ -398,7 +410,7 @@ export function outcomeOf(r: RowResult, before: RowState, after: RowState): Outc
   const hasValue = (v: typeof vb, f: FieldId) => (v.fields[f] ?? []).some((x) => x.value !== null);
   if (fields.some((f) => hasValue(vb, f) && !hasValue(va, f))) return "kept_fields_cleared";
   const valuesChanged =
-    fields.some((f) => valuesOf(before, f) !== valuesOf(after, f)) ||
+    fields.some((f) => misread.has(f) || valuesOf(before, f) !== valuesOf(after, f)) ||
     JSON.stringify(vb.gaps) !== JSON.stringify(va.gaps);
   if (!after.isState && valuesChanged) return "fields_reverted";
   if (after.isState && valuesChanged) return "resegmented";
