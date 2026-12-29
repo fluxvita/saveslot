@@ -1394,6 +1394,46 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     600_000,
   );
 
+  it("what a conflict would go back to is the value put right, on its field and on the whole row", async () => {
+    await end("carried out");
+    const wrong = rows.filter((r) => r.title !== "other");
+    const seen = new Map<string, Any>();
+    for (const r of wrong) seen.set(r.id, await rowNow(r));
+    await resettle(wrong, await givenValues(wrong));
+    const opened = async (receipt: Any): Promise<Any> => {
+      const id = JSON.stringify(receipt).match(/"item":"(pi_\w+)"/)?.[1];
+      expect(id).toBeDefined();
+      return pending(s.store, ctx(), { id } as never);
+    };
+    for (const r of wrong) {
+      const name = `${r.kind} ${r.title}`;
+      const before = seen.get(r.id);
+      const right = (await rowNow(r)).values;
+      expect(right.amount, name).not.toEqual(before.values.amount);
+      const item = await opened(await put(r, { amount: { value: "7", unit: "g" } }, before.ver));
+      const previous = item.previous.values ?? item.previous.spans[0].values;
+      expect(previous.amount, name).toEqual(right.amount);
+      await resolve(s.store, ctx(), {
+        id: item.id,
+        decision: "take_previous",
+        item_ver: item.item_ver,
+      } as never);
+      expect((await rowNow(r)).values.amount, name).toEqual(right.amount);
+      if (r.kind === "state") continue;
+      // A revoke that missed it: the item is on the row's existence, `previous` the whole row.
+      const whole = await opened(
+        await write(s.store, ctx(), {
+          sv: Number((await sql("SELECT current_sv FROM slots"))[0].current_sv),
+          evidence: [{ kind: "user_message", text: `drop ${name}` }],
+          ops: [{ table: r.kind, intent: "revoke", ...targetOf(r), ver: before.ver }],
+        } as never),
+      );
+      expect(whole.previous.values.amount, name).toEqual(right.amount);
+      expect(whole.previous.values.rate, name).toEqual(right.rate);
+    }
+    await replays();
+  });
+
   it("the change it made stays in `history` while the value's source is being deleted", async () => {
     await end("withdrawn");
     const wrong = rows.filter((r) => r.title === "both" || r.title === "undo");
