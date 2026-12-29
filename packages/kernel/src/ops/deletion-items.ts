@@ -18,8 +18,9 @@ import {
 import { candidateSources, withoutConstants } from "../judge/ends.ts";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
 import type { ItemRef, OpRecord, RowCrossing, Target, Unit } from "../judge/index.ts";
+import { view } from "../judge/judge.ts";
 import { contributionKey } from "../judge/model.ts";
-import { type Limit, type RowState, refOf } from "../judge/state.ts";
+import { type Item, type Limit, type RowState, refOf } from "../judge/state.ts";
 import type { NewEvent } from "../log/build.ts";
 import { contentBlocks } from "../pending/index.ts";
 import { type IntervalSet, WHOLE } from "../time/index.ts";
@@ -398,32 +399,39 @@ const withoutDeps = (x: Readonly<Record<string, unknown>>): Record<string, unkno
 /**
  * Whether the row reads the same before and after where item `t` is: what `pending` shows as in
  * effect there, read as of the item's version (04-contract-types `ConflictDetail.effective`,
- * `AwaitingDetail.current`). An item on existence shows every field, and its blocks give none of
- * them.
+ * `AwaitingDetail.current`), and a conflict's merge base (`previous`), which `take_previous` writes
+ * back. An item on existence shows every field, and its blocks give none of them.
  */
 function showsTheSame(before: RowState, after: RowState, t: TrackedItem, at: Limit): boolean {
   const scope = scopeFor(after, t);
   const fields = t.unit === "existence" ? after.table.fields : t.unit.fields;
   // By stretch, neighbours that read the same joined: a cut that another field makes, or that only
   // what a value comes from makes, is not shown.
-  const shown = (state: RowState) => {
+  const shown = (state: RowState, as: Limit, by: (x: Item) => unknown) => {
+    // Without valid time: now, whether there is a row; at the merge base, its cells of then.
+    const there = as === at ? view(state).exists : !state.revoked(as);
     const out: { from: unknown; to: unknown; reads: string }[] = [];
     for (const seg of state.isState ? state.piecesIn(scope) : [WHOLE]) {
-      const exists = state.isState ? state.hasValue(seg, at) : !state.revoked(at);
+      const exists = state.isState ? state.hasValue(seg, as) : there;
       const reads = canonicalJson([
         exists,
         ...(exists ? fields : []).map((f) => {
-          const x = state.fieldState(f, seg, at);
-          return x.kind === "value" ? [x.value, x.by.op] : [null];
+          const x = state.fieldState(f, seg, as);
+          return x.kind === "value" ? [x.value, by(x.by)] : [null];
         }),
-      ]);
+      ] as JsonValue);
       const last = out.at(-1);
       if (last !== undefined && last.to === seg.from && last.reads === reads) last.to = seg.to;
       else out.push({ from: seg.from, to: seg.to, reads });
     }
     return canonicalJson(out);
   };
-  return shown(before) === shown(after);
+  const same = (as: Limit, by: (x: Item) => unknown) =>
+    shown(before, as, by) === shown(after, as, by);
+  if (!same(at, (x) => x.op)) return false;
+  // The merge base is read from its own cells, less those a deletion removed: the same value given
+  // by another item is left out there too.
+  return t.type !== "conflict" || same({ upTo: t.mergeBase }, (x) => [x.event, x.target, x.k]);
 }
 
 const hadOf = (x: LogItem, k: number): ReadonlySet<Target> => x.candidateHad.get(k) ?? new Set();

@@ -627,6 +627,77 @@ describe("what an open item shows as in effect, read at its version", () => {
     expect(await h.replaysTheSame()).toEqual([]);
   });
 
+  /** The open item on `unit` as `pending` gives it. */
+  const itemOn = async (unit: string): Promise<Any> => {
+    for (const [id, x] of await h.items()) {
+      if (x.state !== "open") continue;
+      const p = (await pending(h.s.store, h.ctx(), { id })) as Any;
+      if (p.target.unit.includes(unit)) return p;
+    }
+    throw new Error(`no open item on ${unit}`);
+  };
+  const decided = (p: Any, decision: string) =>
+    resolve(
+      h.s.store,
+      h.ctx(),
+      { id: p.id, item_ver: p.item_ver, decision } as never,
+      { anchor: h.anchor } as never,
+    );
+
+  // `take_previous` writes back what is at the merge base: decided on the older version, it would
+  // leave the field empty and take the value in effect with it.
+  it.each(["state", "event", "none"] as const)(
+    "a value at the merge base deleted, on a table of kind %s: a new version, the old one refused",
+    async (time) => {
+      const set = (place: string) => ({ amount: "1", place });
+      await make({
+        time,
+        fields: ["amount", "place"],
+        required: ["amount"],
+        writes: [
+          { set: { amount: "1" }, from: 0, to: "open" },
+          { set: set("1"), from: 0, to: "open", apart: true, dates: true },
+          { set: { place: "2" }, from: 0, to: "open", dates: true, overwrites: true },
+          { does: "revoke", from: 0, to: "open", seen: 1 },
+        ],
+      });
+      const was = await itemOn("*");
+      const d = await h.deleteAll(["place of w1"], "D");
+      const now = await itemOn("*");
+      expect(JSON.stringify(now.effective)).toBe(JSON.stringify(was.effective));
+      expect(JSON.stringify(now.previous)).not.toBe(JSON.stringify(was.previous));
+      expect(now.item_ver).not.toBe(was.item_ver);
+      await h.carryOut(d.id);
+      await expect(decided(was, "take_previous")).rejects.toMatchObject({
+        code: "confirmation_mismatch",
+      });
+    },
+  );
+
+  // The row goes with its required value though no revoke is on it, and comes back with it.
+  it.each(["event", "none"] as const)(
+    "a row that a deletion takes away and its cancellation gives back, on a table of kind %s",
+    async (time) => {
+      await make({
+        time,
+        fields: ["amount", "place", "note"],
+        required: ["amount"],
+        writes: [
+          { set: { amount: "0", place: "0" }, apart: true },
+          { set: { note: "1" }, overwrites: true },
+          { set: { note: "2" }, seen: 0 },
+        ],
+      });
+      const was = await itemOn("note");
+      expect(was.effective.exists).toBe(true);
+      const d = await h.deleteAll(["w0"], "D");
+      expect((await itemOn("note")).effective.exists).toBe(false);
+      await h.cancel(d.id);
+      expect((await itemOn("note")).effective).toEqual(was.effective);
+      expect(await h.replaysTheSame()).toEqual([]);
+    },
+  );
+
   it("keeps its version while what it shows stays: a deletion on other days, and its cancellation", async () => {
     await make({
       fields: ["amount", "place"],

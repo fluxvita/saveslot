@@ -159,10 +159,9 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
 });
 
 // What an earlier version wrote in the item is not what this one is compared with: a decision being
-// made on the item still holds. Not of kind state: there the first write also gives the days, and its
-// deletion closes the item.
+// made on the item still holds. Not of kind state: there what the item shows does change.
 it.each(["none", "event"])(
-  "a log of 0.6.1, an open item on a table of kind %s: keeps its version when another field's source is deleted, and when that is cancelled",
+  "a log of 0.6.1, an open item on a table of kind %s: keeps its version when a value overwritten long before it is deleted, and when that is cancelled",
   async (kind) => {
     await imported(`${kind}-cancelled`);
     const item = async () => {
@@ -175,8 +174,9 @@ it.each(["none", "event"])(
       return (await pending(store(), ctx(), { id: rows[0]?.id as string } as never)) as Any;
     };
     const before = await item();
-    // The first write of the row: the conflict is on `word`, which it does not give.
-    const id = await remove(1);
+    // The first word, overwritten before the version the conflict's candidate saw.
+    const id = await remove(2);
+    expect(before.effective.exists).toBe(true);
     const during = await item();
     expect(during.blocked.deletions).toEqual([id]);
     expect([during.item_ver, during.effective]).toEqual([before.item_ver, before.effective]);
