@@ -140,7 +140,10 @@ export function SharedPage({
       {failed !== undefined && (
         <div className="wv-banner wv-banner-bad" role="alert">
           <span>
-            {t.notUpdated(formatInstantShort(evaluation.at, locale))} {whyUnread(failed, locale)}
+            {(state.earlierChoice === true ? t.notUpdatedForChoice : t.notUpdated)(
+              formatInstantShort(evaluation.at, locale),
+            )}{" "}
+            {whyUnread(failed, locale)}
           </span>
           {again}
         </div>
