@@ -64,7 +64,7 @@ function shown(
 
 /**
  * By field, in the order of the days. `deleted`: the contributions this deletion takes away;
- * `newly`: the writes it puts in effect; `overridden`: what a choice covers only after it.
+ * `newly`: those it puts in effect; `overridden`: what a choice covers only after it.
  */
 export function revertedTo(
   records: readonly OpRecord[],
@@ -72,10 +72,15 @@ export function revertedTo(
   before: RowState,
   after: RowState,
   deleted: ReadonlySet<string>,
-  newly: ReadonlySet<number>,
+  newly: ReadonlySet<string>,
   overridden: readonly { readonly field: FieldId; readonly valid: Interval }[],
 ): RevertedTo[] {
-  const undos = new Set(records.filter((r) => r.kind === "undo").map((r) => r.event as number));
+  // An undo that waited is written by its confirmation.
+  const undos = new Set(
+    records
+      .filter((r) => r.kind === "undo" || (r.kind === "confirm" && r.revert !== undefined))
+      .map((r) => r.event as number),
+  );
   const [was, is] = [itemsOf(before), itemsOf(after)];
   const pieces = piecesOf(before, after);
   const goes = (x: Item | undefined): x is Item =>
@@ -101,7 +106,7 @@ export function revertedTo(
           : []),
       ].find(goes);
       const givers = chain(is, now.by);
-      if (givers.some((x) => newly.has(x.event))) continue;
+      if (givers.some((x) => newly.has(contributionKey(x.event, x.target)))) continue;
       if (overridden.some((x) => x.field === f && within(valid, [x.valid]))) continue;
       const said = givers.at(-1) as Item;
       const next: RevertedTo = {

@@ -1059,10 +1059,13 @@ interface DeletionRowResult {
    *  A stretch is listed where the value after the deletion is different from the one before (or there was none), and the write that gives it was in effect before the deletion too. That write may be earlier than the one deleted, or later: a write given no end stopped at the deleted write, and extends over the stretch after the deletion.
    *  Not listed: a stretch where the value is the same and only its giver changes; one where an optional field becomes empty (see after); a value of a write that takes effect because of the deletion (in now_effective); what a choice made in a conflict covers (in now_overridden). Adjacent stretches with the same value, origin and reason are one entry.
    *  Exactly one of from_seq and schema_const is present: the value of a particular write, or a constant backfill filled in when schema version sv was switched to (there is no write to point to). from_seq is the write that said the value, also where an undo or a resolution wrote it back.
+   *  At most 50 entries for each row, the earliest of all its fields; when there are more, reverted_to_total gives the number of all of them.
    *  reason says why the stretch was otherwise before, the first that applies: revert_source_removed, an undo had written back the value (or its absence); revoke_removed, a revoke left the entity without a value there; otherwise later_write_removed, a write that lay over it, or that another write's end stopped at, is deleted. */
   reverted_to?: Record<FieldName, Array<{ value: Value; from_seq?: Seq; schema_const?: { sv: Sv }; valid?: Interval; reason: "later_write_removed" | "revert_source_removed" | "revoke_removed" }>>;
-  /** State tables only: the intervals without a value before the deletion and with one after it, the counterpart of gaps_opened; adjacent ones are one. Not given when there are none, nor for an entity that does not exist before the deletion. The values are in reverted_to or now_effective. Computed, not in the deletion event. */
+  reverted_to_total?: number;
+  /** State tables only: the intervals without a value before the deletion and with one after it, the counterpart of gaps_opened; adjacent ones are one. Not given when there are none, nor for an entity that does not exist before the deletion. The values are in reverted_to or now_effective. Computed, not in the deletion event. At most 50, the earliest; when there are more, gaps_closed_total gives the number of all of them. */
   gaps_closed?: Interval[];
+  gaps_closed_total?: number;
   /** For each required field, the contributions of the writes that remain after the deletion (an empty array = none): the row continues to exist because of them. */
   basis?: Record<FieldName, Seq[]>;
   /** This row is kept, but its external key is removed together with the deleted contributions: if a connector later syncs the same record again, it adds a different row. See also the warning external_key_resync. */

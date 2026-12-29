@@ -3,9 +3,9 @@
 // (`reverted_to`), and which rows lose a stretch of their history when the deletion is carried out
 // (`history_erased`). Fictional data.
 
-import { confirmDeletion, previewDeletion } from "@fluxvita/saveslot-kernel";
+import { confirmDeletion, pending, previewDeletion, resolve } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CancelSuccessor } from "./testing/cancel-successor.fixture.ts";
+import { CancelSuccessor, OTHER } from "./testing/cancel-successor.fixture.ts";
 import { openReusable } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -64,6 +64,20 @@ async function writes(...ops: readonly [string, Any][]): Promise<number[]> {
     seqs.push(Number(r.seq));
   }
   return seqs;
+}
+
+/** The user confirms, with `words`, what waits: the one open item. */
+async function confirm(words: string): Promise<void> {
+  const open = await h.rows("SELECT id FROM pending_items WHERE state = 'open'");
+  expect(open).toHaveLength(1);
+  const id = open[0]?.id as string;
+  const { item_ver } = (await pending(h.s.store, h.ctx(), { id })) as Any;
+  await resolve(h.s.store, h.ctx(), {
+    id,
+    item_ver,
+    decision: "confirm",
+    evidence: [{ kind: "user_message", text: words }],
+  } as never);
 }
 
 /** The write of each operation, as `from_seq` names it. */
@@ -240,6 +254,129 @@ describe("the value a field goes back to", () => {
           },
         ],
       ]);
+    },
+    T,
+  );
+
+  it(
+    "a value an undo wrote back that waited for the user, its own words deleted: the reason is the undo",
+    async () => {
+      await h.reset({ fields: ["amount"], others: true, userConfirms: true });
+      const one = await h.write({ intent: "insert", ...on(1, 28), set: { amount: "1" } }, ["one"]);
+      const entity = one.ops[0].target.entity as string;
+      const two = await h.write(
+        {
+          intent: "update",
+          entity,
+          ver: one.ops[0].ver,
+          ...on(10, 20),
+          set: { amount: "2" },
+        },
+        ["two"],
+      );
+      const three = await h.write(
+        {
+          intent: "update",
+          entity,
+          ver: two.ops[0].ver,
+          ...on(10, 20),
+          set: { amount: "3" },
+          acknowledge: ["overwrite"],
+        },
+        ["three"],
+        undefined,
+        OTHER,
+      );
+      // It takes away what another connection wrote: it waits.
+      await h.write({ entity, revert: { undo: three.seq } }, ["undo it"]);
+      await confirm("indeed");
+      const { preview } = await remove("two");
+      expect(preview.rows.map((r: Any) => r.reverted_to)).toEqual([
+        {
+          amount: [
+            {
+              value: "1",
+              from_seq: await baseOf(one.seq),
+              valid: span(10, 20),
+              reason: "revert_source_removed",
+            },
+          ],
+        },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a write of which one field takes effect: the other, in effect all along, is listed",
+    async () => {
+      await h.reset({ fields: ["amount", "place"] });
+      const [, , three] = await writes(
+        ["one", { ...on(1, 28), set: { amount: "1", place: "A" } }],
+        ["two", { ...on(1, 28), set: { amount: "2" } }],
+        ["three", { ...on(1, 28), set: { amount: "3", place: "B" }, seen: 0 }],
+        ["four", { ...on(5, 10), set: { place: "C" } }],
+      );
+      const sources = await h.rows(
+        `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+         WHERE c.path = 'text' AND (c.body LIKE '%"two"%' OR c.body LIKE '%"four"%')`,
+      );
+      expect(sources).toHaveLength(2);
+      const { preview } = (await previewDeletion(h.s.store, {
+        sources: sources.map((x: Any) => x.source_id),
+      })) as Any;
+      // Listed with every field of the write, the one in effect before too.
+      expect(preview.now_effective.map((x: Any) => x.fields)).toEqual([
+        { amount: "3", place: "B" },
+      ]);
+      expect(preview.rows.map((r: Any) => r.reverted_to)).toEqual([
+        {
+          place: [
+            {
+              value: "B",
+              from_seq: await baseOf(three as number),
+              valid: span(5, 10),
+              reason: "later_write_removed",
+            },
+          ],
+        },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "more than 50 stretches: the earliest 50 of each list, and how many there are",
+    async () => {
+      const at = (n: number) => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10);
+      await h.reset({ fields: ["amount"] });
+      await writes(
+        ...Array.from(
+          { length: 52 },
+          (_, i) =>
+            [
+              `said ${i}`,
+              { valid_from: at(2 * i), valid_to: at(2 * i + 1), set: { amount: String(i + 1) } },
+            ] as [string, Any],
+        ),
+        // Past the revoke: the entity is there before the deletion too.
+        ["kept", { valid_from: at(200), valid_to: at(210), set: { amount: "99" } }],
+      );
+      const [{ entity }] = (await h.rows(
+        "SELECT DISTINCT target_row AS entity FROM log_events WHERE type = 'write.base'",
+      )) as Any;
+      await h.write({ intent: "revoke", entity, valid_from: at(0), valid_to: at(150) }, ["gone"]);
+      const { preview, receipt } = await remove("gone");
+      for (const { rows } of [preview, receipt]) {
+        const [row] = rows;
+        expect(row.gaps_closed.map((x: Any) => x.valid_from)).toEqual(
+          Array.from({ length: 50 }, (_, i) => at(2 * i)),
+        );
+        expect(row.reverted_to.amount.map((x: Any) => x.value)).toEqual(
+          Array.from({ length: 50 }, (_, i) => String(i + 1)),
+        );
+        expect([row.gaps_closed_total, row.reverted_to_total]).toEqual([52, 52]);
+      }
     },
     T,
   );

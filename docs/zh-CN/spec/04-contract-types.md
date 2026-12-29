@@ -1061,10 +1061,13 @@ interface DeletionRowResult {
    *  列的是这样的段：删后的值与删前的不同（或删前无值），而给出删后那个值的写入在删除之前就已生效。那次写入可以比被删的早，也可以比它晚：没写终点的写入，终点原来停在被删的写入上，删除后延伸过来。
    *  不列：值相同、只换了给出者的段；可选字段变成无值的段（看 after）；因删除才生效的写入给出的值（在 now_effective）；被某次冲突处理盖住的（在 now_overridden）。相邻两段的值、出处与 reason 都相同时合成一段。
    *  from_seq 与 schema_const 二者必有其一：某次写入的值，或 schema 切换到 sv 那一版时补出的常量（没有写入可指）。from_seq 是说出这个值的那次写入，经撤回或处理写回的也一样。
+   *  每行最多列 50 条，取各字段合起来最早的；超出时 reverted_to_total 给出全部条数。
    *  reason 说的是删前那一段为什么是另一个样子，依次取第一个符合的：revert_source_removed，那里的值（或无值）是某次撤回写回的；revoke_removed，实体在那里被一次撤销弄成无值；其余取 later_write_removed，即盖在那里的写入、或挡住了另一次写入终点的写入被删。 */
   reverted_to?: Record<FieldName, Array<{ value: Value; from_seq?: Seq; schema_const?: { sv: Sv }; valid?: Interval; reason: "later_write_removed" | "revert_source_removed" | "revoke_removed" }>>;
-  /** 仅状态类表：删除前无值、删除后有值的区间，与 gaps_opened 相对；相邻的合成一段。没有时不给，删除前不存在的实体也不给。值写在 reverted_to 或 now_effective 里。现算，不在删除事件里。 */
+  reverted_to_total?: number;
+  /** 仅状态类表：删除前无值、删除后有值的区间，与 gaps_opened 相对；相邻的合成一段。没有时不给，删除前不存在的实体也不给。值写在 reverted_to 或 now_effective 里。现算，不在删除事件里。最多列最早的 50 段；超出时 gaps_closed_total 给出全部段数。 */
   gaps_closed?: Interval[];
+  gaps_closed_total?: number;
   /** 每个必填字段删除后还剩哪些写入的贡献（空数组 = 没有了）：这一行靠它们继续存在。 */
   basis?: Record<FieldName, Seq[]>;
   /** 这一行保留下来，但它的来源键随被删的贡献一起去掉：之后连接器再同步同一条记录，会新增另一行。另见提醒 external_key_resync。 */

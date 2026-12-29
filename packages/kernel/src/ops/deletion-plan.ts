@@ -1616,7 +1616,7 @@ export async function planDeletionOf(
         deleted,
         new Set(
           [...result.items.fates].flatMap(([key, fate]) =>
-            fate.kind === "now_effective" ? [Number(key.split("/")[0])] : [],
+            fate.kind === "now_effective" ? [key] : [],
           ),
         ),
         overridden,
@@ -1784,8 +1784,12 @@ export interface PreviewRow {
   readonly gaps_opened?: readonly { readonly valid: Interval; readonly cause: GapCause }[];
   /** State tables: the stretches that have a value again (`gapsClosed`). */
   readonly gaps_closed?: readonly Interval[];
+  /** Of all of them, when more than are listed. */
+  readonly gaps_closed_total?: number;
   /** The fields whose value becomes that of another write, each stretch in the order of the days. */
   readonly reverted_to?: Readonly<Record<string, readonly RevertedToOut[]>>;
+  /** Of all its entries, when more than are listed. */
+  readonly reverted_to_total?: number;
   /** Each required field: the writes (their `write.base` seq) still giving it. */
   readonly basis?: Readonly<Record<string, readonly Seq[]>>;
 }
@@ -1854,12 +1858,23 @@ function coveredBefore(before: RowState, revoke: Item, s: Stretch): boolean {
   );
 }
 
+/** How many stretches a row's `reverted_to` and `gaps_closed` list each, the earliest. */
+const STRETCHES_LISTED = 50;
+
 /** `reverted_to` of a row, by field name; nothing when no field goes back. */
-function revertedOut(r: RowPlan, name: (f: FieldId) => string): Pick<PreviewRow, "reverted_to"> {
+function revertedOut(
+  r: RowPlan,
+  name: (f: FieldId) => string,
+): Pick<PreviewRow, "reverted_to" | "reverted_to_total"> {
   if (r.reverted.length === 0) return {};
   const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
   const out: Record<string, RevertedToOut[]> = {};
-  for (const x of r.reverted) {
+  // The earliest over all the fields; an open beginning first. Of one day, in the fields' order.
+  const from = (x: RevertedTo) => x.valid.from ?? "";
+  const first = [...r.reverted].sort((a, b) =>
+    from(a) < from(b) ? -1 : from(a) > from(b) ? 1 : 0,
+  );
+  for (const x of first.slice(0, STRETCHES_LISTED)) {
     out[name(x.field)] ??= [];
     out[name(x.field)]?.push({
       value: x.value,
@@ -1868,7 +1883,10 @@ function revertedOut(r: RowPlan, name: (f: FieldId) => string): Pick<PreviewRow,
       reason: x.reason,
     });
   }
-  return { reverted_to: out };
+  return {
+    reverted_to: out,
+    ...(first.length > STRETCHES_LISTED ? { reverted_to_total: first.length } : {}),
+  };
 }
 
 /** The preview's rows: each listed row's outcome, what it is after, and what it rests on. */
@@ -1910,7 +1928,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       continue;
     }
     let after: PreviewRow["after"];
-    let gapsOut: Pick<PreviewRow, "gaps_opened" | "gaps_closed"> = {};
+    let gapsOut: Pick<PreviewRow, "gaps_opened" | "gaps_closed" | "gaps_closed_total"> = {};
     if (!r.isState) {
       const values: Record<string, FieldValue> = {};
       for (const [f, stretches] of fields) {
@@ -1961,7 +1979,8 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
         : [];
       gapsOut = {
         ...(gaps.length > 0 ? { gaps_opened: gaps } : {}),
-        ...(closed.length > 0 ? { gaps_closed: closed } : {}),
+        ...(closed.length > 0 ? { gaps_closed: closed.slice(0, STRETCHES_LISTED) } : {}),
+        ...(closed.length > STRETCHES_LISTED ? { gaps_closed_total: closed.length } : {}),
       };
     }
     out.push({

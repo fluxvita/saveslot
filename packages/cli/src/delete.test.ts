@@ -427,6 +427,8 @@ describe("what comes back, and what history goes (04-contract-types §4.7)", () 
           target,
           result: "resegmented",
           gaps_closed: [valid],
+          gaps_closed_total: 52,
+          reverted_to_total: 61,
           reverted_to: { kg: [{ value: "70", from_seq: 21, valid, reason: "revoke_removed" }] },
         },
       ],
@@ -442,11 +444,12 @@ describe("what comes back, and what history goes (04-contract-types §4.7)", () 
     };
     const text = render(deletionPreview(preview(1, more) as never, { handle: false }), terminal);
     expect(text).toMatch(
-      /the values for this period will reappear: 「2026-04-01」 until 「2026-06-01」$/m,
+      /the values for this period will reappear: 「2026-04-01」 until 「2026-06-01」 \(51 more not listed\)$/m,
     );
     expect(text).toMatch(
       /kg .*70.* again \(the value of #21\): the revoke there no longer applies/,
     );
+    expect(text).toContain("and 60 more periods go back to an earlier value or have one again");
     expect(text).toContain("fields not deleted included (58 more not listed):");
     expect(text).toMatch(/health\.runs .*from #24 \(its values do not change\)/);
     expect(text).toMatch(/health\.weight .*from #21$/m);

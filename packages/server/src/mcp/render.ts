@@ -4175,6 +4175,12 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
           : t`  ${fieldOf(f)}${period} goes back to ${fieldValue(x["value"])} (from ${from})${x["reason"] === "revert_source_removed" ? t`: what an undo had written back there is deleted` : []}`,
       );
     }
+    const more = (int(row["reverted_to_total"]) ?? 0) - back.length;
+    if (more > 0) {
+      out.push(
+        t`  and ${num(more)} more periods go back to an earlier value or have one again, not listed`,
+      );
+    }
     const after = obj(row["after"]);
     if (isObj(after["values"])) out.push(t`  after: ${namedValues(after["values"])}`);
     for (const s of arr(after["spans"])) {
@@ -4194,8 +4200,11 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
     }
   }
   const again = arr(row["gaps_closed"]);
+  const hidden = (int(row["gaps_closed_total"]) ?? 0) - again.length;
   if (again.length > 0) {
-    out.push(t`  The values for this period will reappear: ${join(again.map(periodOf), t`, `)}`);
+    out.push(
+      t`  The values for this period will reappear: ${join(again.map(periodOf), t`, `)}${hidden > 0 ? t` (${num(hidden)} more not listed)` : []}`,
+    );
   }
   for (const g of arr(row["gaps_opened"])) {
     const x = obj(g);

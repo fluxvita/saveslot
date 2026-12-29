@@ -84,12 +84,15 @@ export interface DeletionRowResult {
   cleared?: FieldName[];
   /**
    * State tables: the stretches without a value before the deletion and with one after it, the
-   * counterpart of `gaps_opened`. Not given in a receipt rebuilt from the log.
+   * counterpart of `gaps_opened`; the earliest 50. Not given in a receipt rebuilt from the log.
    */
   gaps_closed?: Interval[];
+  /** The number of all of them, given when there are more than listed. */
+  gaps_closed_total?: number;
   /**
    * Each field whose value becomes that of another write in effect before the deletion, one entry a
-   * stretch; `valid` on state tables. Not given in a receipt rebuilt from the log.
+   * stretch; `valid` on state tables. The earliest 50 of the row. Not given in a receipt rebuilt
+   * from the log.
    */
   reverted_to?: Record<
     FieldName,
@@ -101,6 +104,8 @@ export interface DeletionRowResult {
       reason: "later_write_removed" | "revert_source_removed" | "revoke_removed";
     }>
   >;
+  /** The number of all its entries, given when there are more than listed. */
+  reverted_to_total?: number;
   /** Each required field: the writes still giving it after the deletion (`[]`: none). */
   basis?: Record<FieldName, Seq[]>;
   external_key_removed?: true;

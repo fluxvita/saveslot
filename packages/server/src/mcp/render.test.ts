@@ -3291,6 +3291,8 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
           target,
           result: "resegmented",
           gaps_closed: [{ valid_from: "2026-11-01", valid_to: "2026-11-05" }],
+          gaps_closed_total: 52,
+          reverted_to_total: 62,
           reverted_to: {
             amount: [
               {
@@ -3320,7 +3322,10 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       ],
     };
     const text = outside(renderStrict("deletion_preview", { ...preview, ...more }));
-    expect(text).toMatch(/The values for this period will reappear: 2026-11-01 .*2026-11-05/);
+    expect(text).toMatch(
+      /The values for this period will reappear: 2026-11-01 .*2026-11-05.* \(51 more not listed\)/,
+    );
+    expect(text).toContain("and 60 more periods go back to an earlier value or have one again");
     expect(text).toMatch(
       /amount 2026-11-01 .* again \(from #21\): the revoke there no longer applies/,
     );
@@ -3330,7 +3335,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(text).toContain("fields not deleted included (60):");
     expect(text).toMatch(/expenses .* from #24 \(its values do not change\)/);
     expect(text).toMatch(/budgets .* from #21\n/);
-    expect(text).toMatch(/all of them by table: expenses 58, expenses \(dropped, .*t3.*\) 2/);
+    expect(text).toMatch(/all of them by table: expenses 58, expenses \(dropped, .*\) 2/);
   });
 
   it("the receipt's states: each place, its state and since when, never that every backup was erased", () => {

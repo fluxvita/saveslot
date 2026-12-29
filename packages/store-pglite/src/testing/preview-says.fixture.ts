@@ -56,13 +56,13 @@ export function saysWhatChanges(plan: Plan, seen: Said): void {
     const [was, is] = [view(r.result.before), view(r.result.replay.state)] as [Any, Any];
     const newly = new Set(
       [...r.result.items.fates].flatMap(([k, f]: [string, Any]) =>
-        f.kind === "now_effective" ? [Number(k.split("/")[0])] : [],
+        f.kind === "now_effective" ? [k] : [],
       ),
     );
     // The write that said a value: an undo or a resolution gives it back (`carried`).
     const items = r.result.replay.state.items as readonly Any[];
     const saidNow = (by: Any): boolean => {
-      if (newly.has(by.event)) return true;
+      if (newly.has(`${by.event}/${by.target}`)) return true;
       const x = items.find((i) => i.event === by.event && i.target === by.target && i.k === by.k);
       const from = x?.carried?.[0];
       return from !== undefined && saidNow(from);

@@ -317,6 +317,11 @@ export function PrivacyDeletionPreviewBody({
                   )}
                 </div>
               )}
+              {row.gaps_closed !== undefined && row.gaps_closed_total !== undefined && (
+                <div className="wv-rev-meta num">
+                  {s.pendingDeletionTruncated(row.gaps_closed.length, row.gaps_closed_total)}
+                </div>
+              )}
               {row.reverted_to !== undefined && Object.keys(row.reverted_to).length > 0 && (
                 <>
                   {Object.entries(row.reverted_to).flatMap(([field, stretches]) =>
@@ -336,6 +341,14 @@ export function PrivacyDeletionPreviewBody({
                         {x.from_seq !== undefined && ` (#${x.from_seq})`}
                       </div>
                     )),
+                  )}
+                  {row.reverted_to_total !== undefined && (
+                    <div className="wv-rev-meta num">
+                      {s.pendingDeletionTruncated(
+                        Object.values(row.reverted_to).flat().length,
+                        row.reverted_to_total,
+                      )}
+                    </div>
                   )}
                 </>
               )}
