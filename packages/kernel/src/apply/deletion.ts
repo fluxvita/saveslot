@@ -883,21 +883,27 @@ function planRows(
       // source table leaves it, unchecked. A row gone without being listed is not this.
       const exists = isState ? settled.rows.length > 0 : settled.rows.some((x) => !x.revoked);
       const cells = settledChanges.find((c) => c.kind === "cells");
-      // Not the empty cell under a constant, which the switch left open (./rebuild.ts,
-      // `withoutEmpty`) and settling anew does without: it says nothing, and stays.
-      const underConstant = (c: { field: string; valid_from: string | null; rec_from: Seq }) =>
-        row.constants?.some((x) => x.field === c.field) === true &&
-        row.openCells.some(
+      // An empty cell no item gives says nothing (`movedOutside`): the one a switch left open under
+      // its constant (./rebuild.ts, `withoutEmpty`), which settling anew does without, and the ones
+      // it did not open where a field made optional gave the row a value, which settling anew opens.
+      const says = (field: string, from: string | null, opened: Seq) =>
+        !row.openCells.some(
           (x) =>
-            x.field === c.field &&
-            x.valid_from === c.valid_from &&
-            x.rec_from === c.rec_from &&
+            x.field === field &&
+            x.valid_from === from &&
+            x.rec_from === opened &&
             x.src === null &&
-            !x.no_value,
+            !x.no_value &&
+            !x.revoked,
         );
       const changed =
         cells?.kind === "cells" &&
-        (cells.rows.length > 0 || cells.close.some((c) => !underConstant(c)));
+        (cells.rows.some((x) =>
+          ["src_event", "no_value", "revoked"].some(
+            (c) => (x[cells.columns.indexOf(c)] ?? null) !== null,
+          ),
+        ) ||
+          cells.close.some((c) => says(c.field, c.valid_from, c.rec_from)));
       if (!isState && !exists && row.count === 0) changes.push(...settledChanges);
       // Changed by the definition alone: left as it is, as the switch left it.
       else if (changed && (gained.length === 0 || movedOutside(row, settled, () => gained)))

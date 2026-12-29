@@ -214,6 +214,21 @@ const refused = (e: unknown) => {
 const only: Step[] = [{ how: "write", at: 0, days: undefined, set: ["amount"], clear: false }];
 /** Histories this search found, run every time, before the random ones. */
 const FOUND = [
+  // A write and a deletion after the switch that made `amount` optional had rebuilt the table: the
+  // confirmation stopped at a row it did not list (seed 1067787179, 20:0:4:3:3:3:6:6:6:5:5:5:5:4:4:4:4:4).
+  [
+    { owner: false, at: 0, split: "any" },
+    [
+      { how: "gap", at: 0, days: undefined, set: ["amount"], clear: false },
+      { how: "write", at: 0, days: undefined, set: ["amount"], clear: false },
+    ] as Step[],
+    only,
+    [923938744],
+    "cancelled",
+    true,
+    13,
+    false,
+  ],
   // The second switch's constant where the undo left no value and the first one's goes: the log did
   // not replay (seed 36, 15:0:1:1:2:2:2:1:1:1:2:3:1:2:1:1:1:1:1:4:1:1:1:1:1:1:1:1:1:1:1:2:1:2:6:1:1:1).
   [{ owner: false, at: 0, split: "first" }, [], only, [0], "executed", false, 11, false],
@@ -232,6 +247,19 @@ const FOUND = [
     "executed",
     false,
     0,
+    false,
+  ],
+  // A stretch the entity has only since `amount` is optional, shown once a deletion and its
+  // cancellation settle the row (seed 43,
+  // 82:0:2:2:2:2:9:4:4:3:7:7:5:5:5:2:4:2:2:2:2:9:3:3:3:2:2:2:3:3:2:3).
+  [
+    { owner: false, at: 0, split: "any" },
+    [],
+    [{ how: "loosen", at: 0, days: undefined, set: ["amount"], clear: false }] as Step[],
+    [1065229046],
+    "cancelled",
+    false,
+    1,
     false,
   ],
 ] as const;
@@ -267,6 +295,8 @@ const property = async () => {
     let gapUndo: number | undefined;
     // What the table's definition is since the first switch: `note` filled, `amount` optional, fields added.
     let [tight, loose, added] = [false, false, 0];
+    // `amount` was made optional and no switch has rebuilt the table since: no row is settled by it.
+    let unsettled = false;
     const redefine = async (to: { tight?: boolean; loose?: boolean; added?: number }) => {
       const next = { tight, loose, added, ...to };
       await draft(
@@ -279,6 +309,8 @@ const property = async () => {
       const now = Number((await rows("SELECT current_sv FROM slots"))[0].current_sv);
       if (now === sv) return false;
       sv = now;
+      unsettled =
+        next.tight === tight && next.added === added && (unsettled || next.loose !== loose);
       ({ tight, loose, added } = next);
       return true;
     };
@@ -346,8 +378,10 @@ const property = async () => {
         const to = x.how === "loosen" ? { loose: true } : {};
         if (
           await redefine({ ...to, ...(x.how === "rebuild" || x.clear ? { added: added + 1 } : {}) })
-        )
-          count(x.how === "rebuild" ? "rebuilt" : x.clear ? "loosened and rebuilt" : "loosened");
+        ) {
+          count(x.how === "rebuild" ? "rebuilt" : "loosened");
+          if (x.how === "loosen" && x.clear) count("loosened and rebuilt");
+        }
         return;
       }
       if (x.how === "drop") {
@@ -671,7 +705,16 @@ const property = async () => {
         return;
       }
       count("cancelled");
-      expect(await table()).toEqual(was);
+      const after = await table();
+      if (!unsettled) expect(after).toEqual(was);
+      else {
+        // The row is settled by the deletion and its cancellation, so the stretches it has only since
+        // `amount` is optional show (05-time «When a required field is made optional»): these alone.
+        expect(after).toEqual(expect.arrayContaining(was));
+        const more = after.filter((x) => !was.includes(x)).map((x) => JSON.parse(x).f_f1);
+        expect(more).toEqual(more.map(() => null));
+        if (more.length > 0) count("shown once settled");
+      }
     } else {
       await executeDeletion(s.store, anchor, {
         tenant: TENANT as never,
