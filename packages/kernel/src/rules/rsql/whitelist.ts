@@ -176,24 +176,27 @@ export const CASTS: readonly {
   { from: "text", to: "boolean", contexts: ["M"] },
 ];
 
+const CLOCK = "use saveslot_now() or saveslot_today()";
+const JOIN = "join text with ||";
+
 /**
  * Names refused because their result is not determined by their input (11 «Determinism» 1): reported as
- * `nondeterministic_function`, not as an unknown function.
+ * `nondeterministic_function`, not as an unknown function. Each with what to write instead, if any.
  */
-export const NONDETERMINISTIC_FUNCTIONS: ReadonlySet<string> = new Set([
-  "now",
-  "random",
-  "clock_timestamp",
-  "statement_timestamp",
-  "transaction_timestamp",
-  "timeofday",
-  "current_setting",
-  "set_config",
-  "to_char",
-  "concat",
-  "concat_ws",
-  "setseed",
-  "gen_random_uuid",
+export const NONDETERMINISTIC_FUNCTIONS: ReadonlyMap<string, string | undefined> = new Map([
+  ["now", CLOCK],
+  ["random", undefined],
+  ["clock_timestamp", CLOCK],
+  ["statement_timestamp", CLOCK],
+  ["transaction_timestamp", CLOCK],
+  ["timeofday", CLOCK],
+  ["current_setting", undefined],
+  ["set_config", undefined],
+  ["to_char", undefined],
+  ["concat", JOIN],
+  ["concat_ws", JOIN],
+  ["setseed", undefined],
+  ["gen_random_uuid", undefined],
 ]);
 
 /** Window functions whose result depends on the order of tied rows (11 «Window functions»). */
