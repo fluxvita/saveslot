@@ -12,6 +12,7 @@ import {
   createOpsContext,
   createTenant,
   history,
+  pending,
   previewDeletion,
   resolve,
   schemaDraft,
@@ -321,3 +322,64 @@ it(
   },
   T,
 );
+
+describe("an item's details: what a conflict's fields were at its merge base", () => {
+  beforeEach(() => schema([table("date")]), T);
+
+  /**
+   * a from 10-01, 11-10..11-15 and, deleted later, 11-15..11-20; the merge base is after these. The
+   * candidate, on a over 11-05..11-28, conflicts with a write after them.
+   */
+  const previous = async (more?: Record<string, unknown>): Promise<[Any, Any]> => {
+    await put("kept a", { valid_from: "2026-10-01", set: { a: "1" } });
+    if (more !== undefined) await put("kept too", more);
+    await put("kept a to the 15th", on("10", "15", { a: "3" }));
+    await put("DEL a", on("15", "20", { a: "2" }));
+    const seen = ver;
+    await put("kept a since", on("06", "09", { a: "4" }));
+    await put("kept a, seen before", on("05", "28", { a: "9" }), seen);
+    const open: Any = await pending(s.store, ctx(), { status: "open" } as never);
+    const id = (open.items as Any[]).find((x) => x.type === "conflict").id as string;
+    const side = async () => ((await pending(s.store, ctx(), { id })) as Any).previous;
+    const before = await side();
+    await deleteIt();
+    return [before, await side()];
+  };
+  const cuts = (x: Any): Ends[] => (x.spans as Any[]).map(endsOf);
+  const whole = [
+    ["2026-11-05", "2026-11-10"],
+    ["2026-11-10", "2026-11-15"],
+    ["2026-11-15", "2026-11-20"],
+    ["2026-11-20", "2026-11-28"],
+  ];
+
+  it.each([
+    { by: "the deleted write only", more: undefined },
+    { by: "a kept write of another field too", more: on("20", "22", { b: "1" }) },
+  ])(
+    "a day $by states: the two stretches that meet there are one, marked",
+    async ({ more }) => {
+      const [before, after] = await previous(more);
+      expect(cuts(before)).toEqual(whole);
+      // 11-15 a kept write of the field states: that cut stays.
+      expect(cuts(after)).toEqual([whole[0], whole[1], ["2026-11-15", "2026-11-28"]]);
+      expect(after.spans.at(-1).values).toEqual({});
+      expect(after.partially_deleted).toBe(true);
+      expect(JSON.stringify(after)).not.toContain("2026-11-20");
+    },
+    T,
+  );
+
+  it(
+    "a day a kept write of the field states too: the cut stays, the value left out",
+    async () => {
+      const [before, after] = await previous(on("20", "22", { a: "5" }));
+      expect(cuts(after)).toEqual(cuts(before));
+      expect(cuts(after)).toContainEqual(["2026-11-15", "2026-11-20"]);
+      const taken = (after.spans as Any[]).find((x) => endsOf(x)[0] === "2026-11-15");
+      expect(taken.values).toEqual({});
+      expect(after.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
