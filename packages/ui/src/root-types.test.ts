@@ -12,15 +12,15 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 const read = (file: string) => readFileSync(join(SRC, file), "utf8");
 
 /** The root entry's re-exports from its own modules: each module, and the names taken from it. */
-const reexports = [...read("index.ts").matchAll(/^export \{([^}]*)\} from "\.\/([^"]+)";$/gm)].map(
-  (m) => ({
-    file: m[2] as string,
-    names: (m[1] as string)
-      .split(",")
-      .map((n) => n.trim().replace(/^type\s+/, ""))
-      .filter(Boolean),
-  }),
-);
+const reexports = [
+  ...read("index.ts").matchAll(/^export (?:type )?\{([^}]*)\} from "\.\/([^"]+)";$/gm),
+].map((m) => ({
+  file: m[2] as string,
+  names: (m[1] as string)
+    .split(",")
+    .map((n) => n.trim().replace(/^type\s+/, ""))
+    .filter(Boolean),
+}));
 
 it("every dependency type in an exported signature is exported from the root entry", () => {
   expect(reexports.map((r) => r.file)).toContain("artifact-view.tsx");
