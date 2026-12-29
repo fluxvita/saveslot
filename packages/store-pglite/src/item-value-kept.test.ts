@@ -20,7 +20,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -74,6 +74,23 @@ beforeEach(async () => {
           time: { type: "state", granularity: "date" },
           fields: [
             { name: "word", type: "text", description: "word" },
+            { name: "note", type: "text", description: "note" },
+            {
+              name: "about",
+              type: "ref",
+              ref: { table: "keyed", target: "entity" },
+              description: "about",
+            },
+          ],
+        },
+        {
+          name: "keyed",
+          kind: "base",
+          description: "things by name",
+          time: { type: "state", granularity: "date" },
+          entity_key: ["name"],
+          fields: [
+            { name: "name", type: "text", required: true, description: "name" },
             { name: "note", type: "text", description: "note" },
           ],
         },
@@ -242,11 +259,12 @@ it(
   T,
 );
 
-it(
-  "a candidate one deletion put in effect, its interval listed by the next, is what the item shows",
-  async () => {
+describe("a value one deletion put in effect, its interval listed by the next", () => {
+  const day = { valid_from: "2026-01-10", valid_to: "2026-01-11" };
+  let id: string;
+  /** "third" was a candidate against "second", and is in effect once that is deleted. */
+  const twoDeletions = async (): Promise<void> => {
     const first = await set("first", "2026-01-04");
-    const day = { valid_from: "2026-01-10", valid_to: "2026-01-11" };
     /** Said by one who saw only the first write; the days in a source of their own when `dated`. */
     const say = async (word: string, dated: boolean): Promise<Any> =>
       write(s.store, ctx(), {
@@ -270,18 +288,138 @@ it(
     await say("second", true);
     const third = await say("third", true);
     await say("fourth", false);
-    const id = JSON.stringify(third).match(/"item":"(pi_\w+)"/)?.[1];
+    id = JSON.stringify(third).match(/"item":"(pi_\w+)"/)?.[1] as string;
     expect(id).toBeDefined();
-    const item = async (): Promise<Any> => pending(s.store, ctx(), { id } as never);
-    expect(shown((await item()).effective)).toEqual([["2026-01-10", "2026-01-11", "second"]]);
-
-    // The first deletion puts "third" in effect; the second, of a day it has too, lists its block.
+    const { effective }: Any = await pending(s.store, ctx(), { id } as never);
+    expect(shown(effective)).toEqual([["2026-01-10", "2026-01-11", "second"]]);
+    // The second deletion, of a day "third" has too, lists its block.
     await remove("second");
     await remove("the days of second");
     expect((await now()).values.word).toBe("third");
-    const { effective } = await item();
-    expect(shown(effective)).toEqual([["2026-01-10", "2026-01-11", "third"]]);
-    expect(effective.partially_deleted).toBeUndefined();
+  };
+
+  it(
+    "the item shows it",
+    async () => {
+      await twoDeletions();
+      const { effective }: Any = await pending(s.store, ctx(), { id } as never);
+      expect(shown(effective)).toEqual([["2026-01-10", "2026-01-11", "third"]]);
+      expect(effective.partially_deleted).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a later page of a query gives it, the entity written since the first page",
+    async () => {
+      await twoDeletions();
+      const one = entity;
+      entity = "";
+      await set("zebra", "2026-01-04");
+      entity = one;
+      const page = async (position?: string): Promise<Any> =>
+        query(s.store, ctx(), {
+          table: "things",
+          valid_at: "2026-01-10",
+          order: [{ field: "word", dir: "desc" }],
+          limit: 1,
+          ...(position === undefined ? {} : { position }),
+        } as never);
+      const first = await page();
+      expect(first.rows[0].values.word).toBe("zebra");
+      await set("later", "2027-01-01");
+      const second = await page(first.next_position);
+      expect(second.rows).toMatchObject([{ entity: one, values: { word: "third" } }]);
+      expect(JSON.stringify(second)).not.toContain("partially_deleted");
+    },
+    T,
+  );
+});
+
+it(
+  "the timeline gives a value the deletion only cut anew as what the next write changed",
+  async () => {
+    await set("apple", "2026-01-04");
+    const pear = await set("pear", "2026-02-01");
+    await undo(await set("medlar", "2026-01-04", "2026-02-01"));
+    await undo(await set("plum", "2026-01-04", "2026-03-01"));
+    await remove(pear.seq);
+    const fig = await set("fig", "2026-01-04", "2026-03-01");
+    const { entries }: Any = await history(s.store, ctx(), {
+      table: "things",
+      entity,
+      mode: "timeline",
+    } as never);
+    const entry = entries.find((x: Any) => x.seq === fig.seq);
+    expect(entry.fields.word).toMatchObject({ before: "apple", after: "fig" });
   },
   T,
 );
+
+describe("an entity by its key, the block that gave the key listed for its interval alone", () => {
+  const key = { table: "keyed", entity_key: { name: "apple" } };
+  let held: string;
+  const twoDeletions = async (): Promise<void> => {
+    let ver: string | undefined;
+    for (const note of ["one", "two"]) {
+      const r: Any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: [note, `the days of ${note}`].map((text) => ({ kind: "user_message", text })),
+        ops: [
+          {
+            ...key,
+            intent: "update",
+            set: { note },
+            valid_from: "2026-01-04",
+            ...(ver === undefined ? {} : { ver, acknowledge: ["overwrite"] }),
+            evidence_by_field: { name: [0], note: [0], valid: [1] },
+          },
+        ],
+      } as never);
+      ver = r.ops[0].ver;
+      held = r.ops[0].target.entity;
+    }
+    await remove("one");
+    await remove("the days of one");
+    const { rows }: Any = await query(s.store, ctx(), { table: "keyed" } as never);
+    expect(rows).toMatchObject([{ entity: held, values: { name: "apple", note: "two" } }]);
+  };
+
+  it(
+    "`history` finds it while it holds the key",
+    async () => {
+      await twoDeletions();
+      const byKey = async (): Promise<string> => {
+        const r: Any = await history(s.store, ctx(), { ...key, mode: "timeline" } as never);
+        return r.target.entity;
+      };
+      expect(await byKey()).toBe(held);
+      // Its last write deleted too, nobody holds the key: as one never held.
+      await remove("two");
+      await expect(byKey()).rejects.toThrow("no such entity_key");
+    },
+    T,
+  );
+
+  it(
+    "the summary of it a referring row gives, as of a moment after, has its values",
+    async () => {
+      await twoDeletions();
+      const { seq }: Any = await send({
+        intent: "insert",
+        set: { word: "about it", about: held },
+        valid_from: "2026-01-04",
+      });
+      const r: Any = await history(s.store, ctx(), {
+        table: "things",
+        entity,
+        mode: "as_of",
+        as_of: seq,
+        detail: "detailed",
+      } as never);
+      expect(r.rows[0].detail.fields.about.ref.values).toEqual({ name: "apple", note: "two" });
+      expect(JSON.stringify(r)).not.toContain("partially_deleted");
+    },
+    T,
+  );
+});
