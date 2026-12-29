@@ -4930,6 +4930,8 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
       out.push(
         // A place in the Spec, which may name the author's queries: inside the boundary.
         t`  ${untrusted(String(p["path"] ?? ""))}: ${codeIn(p["code"], PROBLEM_CODES)}${p["sql_reason"] !== undefined ? t` (${codeIn(p["sql_reason"], SQL_REASON)})` : []}${
+          p["reason"] !== undefined ? t` (${codeIn(p["reason"], REASONS)})` : []
+        }${p["retry_after"] !== undefined ? t` · for the moment only: check again later, nothing to repair` : []}${
           blocks.length > 0
             ? t` · blocks ${join(
                 blocks.map((b) => [untrusted(String(b))]),

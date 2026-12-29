@@ -3290,7 +3290,7 @@ interface ArtifactHealthResult extends CommonResult {
   problems?: ArtifactProblem[];
 }
 
-interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode; sql_reason?: ValidationDetail["sql_reason"]; blocks: string[] }   // sql_reason 与 ValidationDetail 的同一套取值
+interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode; sql_reason?: ValidationDetail["sql_reason"]; reason?: ErrorReason; retry_after?: number; blocks: string[] }   // sql_reason 与 ValidationDetail 的同一套取值；reason 与 retry_after 只随 unavailable 给出，同错误里的；带 retry_after 的只是暂时的问题（04-contract §18）
 ```
 
 ### 10.3 写

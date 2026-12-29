@@ -18,7 +18,7 @@ import type {
   UntrustedText,
   WriteCommonParams,
 } from "./common.ts";
-import type { ErrorCode } from "./errors.ts";
+import type { ErrorCode, ErrorReason } from "./errors.ts";
 import type { InvitationBase, InvitationId } from "./invitations.ts";
 import type { SqlResult } from "./read.ts";
 import type { ArtifactColumn, ValidationDetail, ValidationDetailCode } from "./validation.ts";
@@ -188,6 +188,9 @@ export interface ArtifactProblem {
   path: string;
   code: ValidationDetailCode | ErrorCode;
   sql_reason?: ValidationDetail["sql_reason"];
+  /** Of `unavailable`, as the error gives them. With `retry_after` it is of the moment: nothing to repair. */
+  reason?: ErrorReason<"unavailable">;
+  retry_after?: number;
   blocks: string[];
 }
 

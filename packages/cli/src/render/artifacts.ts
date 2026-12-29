@@ -15,6 +15,7 @@ import {
   type ArtifactWriteResult,
   BLOCK_SHAPES,
   ERROR_CODES,
+  ERROR_REASONS,
   SQL_REASONS,
   VALIDATION_DETAIL_CODES,
 } from "@fluxvita/saveslot-client";
@@ -43,6 +44,8 @@ const PROBLEM_CODES: ReadonlySet<string> = new Set<string>([
 const QUERY_STATUSES: ReadonlySet<string> = new Set(["ok", "failed", "skipped", "source_removed"]);
 /** Why a query of the Spec was refused, or `timeout` (04-contract-types §9): saveslot's own codes. */
 const SQL_REASON: ReadonlySet<string> = new Set<string>([...SQL_REASONS, "timeout"]);
+
+const UNAVAILABLE_REASON: ReadonlySet<string> = new Set<string>(ERROR_REASONS.unavailable);
 
 const healthOf = (x: unknown): Part => code(String(x ?? ""), HEALTH);
 const tokenOf = (x: unknown): Part => revToken(String(x ?? ""));
@@ -106,9 +109,14 @@ export function artifactList(r: ArtifactListResult): Line[] {
 function problemLine(x: unknown): Line {
   const p = obj(x);
   const reason = str(p["sql_reason"]);
+  const why = str(p["reason"]);
   const blocks = arr(p["blocks"]).map((b) => [untrusted(String(b))]);
   return t`- ${untrusted(String(p["path"] ?? ""))}: ${code(String(p["code"] ?? ""), PROBLEM_CODES)}${
     reason !== undefined ? t` (${code(reason, SQL_REASON)})` : []
+  }${why !== undefined ? t` (${code(why, UNAVAILABLE_REASON)})` : []}${
+    p["retry_after"] !== undefined
+      ? t` · for the moment only: check again later, nothing to repair`
+      : []
   }${blocks.length > 0 ? t` · blocks ${join(blocks, t`, `)}` : []}`;
 }
 

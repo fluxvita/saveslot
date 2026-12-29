@@ -88,4 +88,4 @@
   - **按草稿的基础版本绑定**：每条查询绑定时，这个 slot 按草稿编译时所基于的版本，所以草稿当场生效还是待确认、请求是否重发，列出的都一样（Artifact 本身按当时的读：其间新建、改过或删掉的会让列表跟着变）。草稿改到了什么，按 ID 从它的编译结果读（`draftNameChanges`，[`../02-architecture.md`](../02-architecture.md) §4）。
   - **在基础版本上就绑不上的查询不算**：它在这份草稿之前就已经坏了，不是这份草稿弄坏的，健康检查已经会报它。
   - **slot 改名只算写了 slot 名的查询**：slot 改名后旧名不再解析（[`../03-data-model/07-schema-evolution.md`](../03-data-model/07-schema-evolution.md)「旧名字还认多久」），把表写成 `slot_name.table_name` 的查询立刻失败；只写表名的按表解析，不受影响。
-- 健康检查（[`../04-contract.md`](../04-contract.md) §18「健康检查」）给出失效的查询与区块，Agent 据此修。
+- 健康检查（[`../04-contract.md`](../04-contract.md) §18「健康检查」）给出失效的查询与区块，Agent 据此修。只是暂时的失败另外标明，不用 Agent 修。

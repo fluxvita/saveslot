@@ -540,6 +540,8 @@ export interface ViewerStrings extends UiStrings {
   checkingHealth: string;
   healthOkSummary: string;
   healthBrokenSummary: string;
+  healthMomentarySummary: string;
+  healthMomentaryProblem: string;
   healthSourceRemovedSummary: string;
   affectedBlocks: (blocks: string[]) => string;
   noProblemsListed: string;
@@ -1185,6 +1187,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     checkingHealth: "检查中…",
     healthOkSummary: "所有查询与区块绑定均正常。",
     healthBrokenSummary: "部分查询或字段已失效，需要由你的 Agent 根据下方明细修复。",
+    healthMomentarySummary:
+      "部分数据的来源暂时连不上，这次没能查全。页面不需要修复，请稍后重新检查。",
+    healthMomentaryProblem: "来源暂时连不上，不需要修复，请稍后重新检查。",
     healthSourceRemovedSummary: "该页面依赖的数据空间已被移除，无法继续读取数据。",
     affectedBlocks: (blocks) => `受影响区块：${blocks.join("、")}`,
     noProblemsListed: "未返回具体异常明细。",
@@ -1872,6 +1877,10 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     healthOkSummary: "All queries and block bindings are healthy.",
     healthBrokenSummary:
       "One or more queries or bindings failed. Share these details with your agent to fix.",
+    healthMomentarySummary:
+      "Some data comes from a source that cannot be reached right now, so not everything could be checked. Nothing needs repair: check again later.",
+    healthMomentaryProblem:
+      "The source cannot be reached right now. Nothing to repair: check again later.",
     healthSourceRemovedSummary:
       "The referenced slot has been removed, so this Artifact can no longer evaluate.",
     affectedBlocks: (blocks) => `Affected blocks: ${blocks.join(", ")}`,

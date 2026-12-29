@@ -3290,7 +3290,7 @@ interface ArtifactHealthResult extends CommonResult {
   problems?: ArtifactProblem[];
 }
 
-interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode; sql_reason?: ValidationDetail["sql_reason"]; blocks: string[] }   // sql_reason has the same set of values as ValidationDetail's
+interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode; sql_reason?: ValidationDetail["sql_reason"]; reason?: ErrorReason; retry_after?: number; blocks: string[] }   // sql_reason has the same set of values as ValidationDetail's; reason and retry_after only with unavailable, as in the error; with retry_after the problem is of the moment (04-contract §18)
 ```
 
 ### 10.3 Writes

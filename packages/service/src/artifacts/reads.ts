@@ -430,10 +430,15 @@ async function evaluateAs(
   return { params: r.params, evaluated, removed: false };
 }
 
-/** The health of an evaluation at the defaults, and its problems (04-contract §18 «Health check»). */
+/**
+ * The health of an evaluation at the defaults, and its problems (04-contract §18 «Health check»).
+ * `stored`: the health to answer when nothing but failures of the moment (`retry_after`) was found,
+ * which conclude nothing.
+ */
 function healthOf(
   spec: ArtifactSpec,
   e: Evaluated | undefined,
+  stored: StoredHealth,
 ): { health: StoredHealth; problems: ArtifactProblem[]; complete: boolean } {
   if (e === undefined) return { health: "source_removed", problems: [], complete: true };
   const users = blocksOf(spec);
@@ -447,6 +452,10 @@ function healthOf(
         : f.code === "sql_timeout"
           ? { sql_reason: "timeout" as const }
           : {}),
+      ...(f.code === "unavailable" && f.reason !== undefined
+        ? { reason: f.reason as NonNullable<ArtifactProblem["reason"]> }
+        : {}),
+      ...(f.retry_after !== undefined ? { retry_after: f.retry_after } : {}),
       blocks: users.get(name) ?? [],
     });
   for (const name of e.skipped)
@@ -464,6 +473,8 @@ function healthOf(
       blocks: block !== undefined ? [block] : [],
     });
   }
+  if (problems.length > 0 && problems.every((p) => p.retry_after !== undefined))
+    return { health: stored, problems, complete: false };
   return {
     health: problems.length > 0 ? "broken" : "ok",
     problems,
@@ -837,7 +848,7 @@ async function evaluation(
   };
   // Health is written by an evaluation of the current revision at the defaults, within the budget.
   if (defaults && revision.rev === found.artifact.rev) {
-    const h = healthOf(spec, r.evaluated);
+    const h = healthOf(spec, r.evaluated, found.artifact.health);
     if (h.complete) return { result, health: h.health };
   }
   return { result };
@@ -921,7 +932,7 @@ interface Checked {
 async function check(c: ArtifactCall, s: ArtifactSetting, found: Seen): Promise<Checked> {
   const { spec } = specOf(found.artifact.spec);
   const r = await evaluateAs(c, s, found, found.artifact.rev, spec, undefined);
-  const h = healthOf(spec, r.evaluated);
+  const h = healthOf(spec, r.evaluated, found.artifact.health);
   // Its slot gone meanwhile (frozen or removed: seen in the transaction that wrote the health, or,
   // with no complete conclusion to write, read again after the queries): the answer is that check's,
   // as a call made a moment later would get it, not what queries on a slot gone concluded.
