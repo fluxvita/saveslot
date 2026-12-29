@@ -19,12 +19,18 @@ import { candidateSources, withoutConstants } from "../judge/ends.ts";
 import type { ItemStanding, ItemsGiven, ItemsResult, PendingKind } from "../judge/fates.ts";
 import type { ItemRef, OpRecord, RowCrossing, Target, Unit } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
-import { type RowState, refOf } from "../judge/state.ts";
+import { type Limit, type RowState, refOf } from "../judge/state.ts";
 import type { NewEvent } from "../log/build.ts";
 import { contentBlocks } from "../pending/index.ts";
-import type { IntervalSet } from "../time/index.ts";
+import { type IntervalSet, WHOLE } from "../time/index.ts";
 import { WriteError } from "../write/errors.ts";
-import { itemContents, type TrackedItem, trackedItems, withProposals } from "../write/pipeline.ts";
+import {
+  itemContents,
+  scopeFor,
+  type TrackedItem,
+  trackedItems,
+  withProposals,
+} from "../write/pipeline.ts";
 import { refIn, type StoredEvent } from "../write/record.ts";
 
 /** A pending item of the row, as its events say. */
@@ -380,6 +386,46 @@ const sameEntries = (
   return all(a) === all(b);
 };
 
+/** Content blocks by path without their `deps`: what they show, not what it comes from. */
+const withoutDeps = (x: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(x).map(([p, y]) => {
+      const { deps: _, ...rest } = y as Record<string, unknown>;
+      return [p, rest];
+    }),
+  );
+
+/**
+ * Whether the row reads the same before and after where item `t` is: what `pending` shows as in
+ * effect there, read as of the item's version (04-contract-types `ConflictDetail.effective`,
+ * `AwaitingDetail.current`). An item on existence shows every field, and its blocks give none of
+ * them.
+ */
+function showsTheSame(before: RowState, after: RowState, t: TrackedItem, at: Limit): boolean {
+  const scope = scopeFor(after, t);
+  const fields = t.unit === "existence" ? after.table.fields : t.unit.fields;
+  // By stretch, neighbours that read the same joined: a cut that another field makes, or that only
+  // what a value comes from makes, is not shown.
+  const shown = (state: RowState) => {
+    const out: { from: unknown; to: unknown; reads: string }[] = [];
+    for (const seg of state.isState ? state.piecesIn(scope) : [WHOLE]) {
+      const exists = state.isState ? state.hasValue(seg, at) : !state.revoked(at);
+      const reads = canonicalJson([
+        exists,
+        ...(exists ? fields : []).map((f) => {
+          const x = state.fieldState(f, seg, at);
+          return x.kind === "value" ? [x.value, x.by.op] : [null];
+        }),
+      ]);
+      const last = out.at(-1);
+      if (last !== undefined && last.to === seg.from && last.reads === reads) last.to = seg.to;
+      else out.push({ from: seg.from, to: seg.to, reads });
+    }
+    return canonicalJson(out);
+  };
+  return shown(before) === shown(after);
+}
+
 const hadOf = (x: LogItem, k: number): ReadonlySet<Target> => x.candidateHad.get(k) ?? new Set();
 
 /** A candidate's block with its values as a switch converts them. */
@@ -441,6 +487,8 @@ export function itemEventsOf(input: {
   readonly events: readonly StoredEvent[];
   readonly items: ReadonlyMap<string, LogItem>;
   readonly layer: ItemsResult;
+  /** The state before the deletion. */
+  readonly before: RowState;
   readonly after: RowState;
   readonly records: readonly OpRecord[];
   readonly listed: ReadonlySet<string>;
@@ -586,7 +634,18 @@ export function itemEventsOf(input: {
     );
     if (candidateListed || entryListed) {
       refreshed.set(x.id, { item: x.id, cause: "entries_deleted", left: [], back: [] });
+      continue;
     }
+    // Or what it shows is another on the state after: what the deletion puts in effect or gives
+    // back on the row need not be named by any of its entries.
+    if (
+      t !== undefined &&
+      !(
+        showsTheSame(input.before, after, t, at) &&
+        sameEntries(withoutDeps(contentsOf(t)), withoutDeps(contentsGiven(x.id, input.events)), after)
+      )
+    )
+      refreshed.set(x.id, { item: x.id, cause: "entries_deleted", left: [], back: [] });
   }
   const refreshEvents: NewEvent[] = [];
   for (const r of [...refreshed.values()].sort((a, b) => (a.item < b.item ? -1 : 1))) {
@@ -699,6 +758,8 @@ export function cancellationItemEventsOf(input: {
   readonly events: readonly StoredEvent[];
   readonly items: ReadonlyMap<string, LogItem>;
   readonly layer: ItemsResult;
+  /** The state before the cancellation. */
+  readonly before: RowState;
   readonly after: RowState;
   /** The cancellation event's seq (`by_event`, the contents' operation). */
   readonly self: Seq;
@@ -780,7 +841,8 @@ export function cancellationItemEventsOf(input: {
     }
   }
   // Every other item open after: given again only where its contents on the state after differ
-  // from those it was last given (09 §5.8: the groups are given whole each time).
+  // from those it was last given (09 §5.8: the groups are given whole each time), or what it shows
+  // of the row from what it showed before.
   const unlessSame = new Set<string>();
   for (const id of open.keys()) {
     if (gone.has(id) || refreshed.has(id)) continue;
@@ -863,7 +925,9 @@ export function cancellationItemEventsOf(input: {
       dropped.length === 0 &&
       restored.length === 0 &&
       Object.keys(regiven).length === 0 &&
-      sameEntries(contents, contentsGiven(r.item, input.events), after)
+      sameEntries(contents, contentsGiven(r.item, input.events), after) &&
+      // One put back has the cancellation's version already.
+      (restoredNow.has(r.item) || showsTheSame(input.before, after, t, at))
     )
       continue;
     refreshEvents.push({

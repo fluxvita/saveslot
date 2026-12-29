@@ -1674,6 +1674,7 @@ export async function planDeletionOf(
         events: r.events,
         items: r.items,
         layer: r.result.items,
+        before: r.result.before,
         after: r.result.replay.state,
         records: r.records,
         listed,
