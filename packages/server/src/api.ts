@@ -578,6 +578,7 @@ const ROUTES: readonly Route[] = [
   route("PATCH", "/v1/tenant", "tenants_rename", { operation: "tenants.rename", body: true }),
   route("GET", "/v1/log/verify", "log_verify", { operation: "log.verify" }),
   route("GET", "/v1/log/end", "log_end", { operation: "log.end" }),
+  route("POST", "/v1/values/repair", "values_repair", { operation: "values.repair", body: true }),
   // A list, or with `q` a search (05-surfaces §14); one source by its ID.
   route("GET", "/v1/sources", "sources", {
     operation: "sources",

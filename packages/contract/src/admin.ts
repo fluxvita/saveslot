@@ -266,6 +266,79 @@ export interface LogVerifyResult {
    * from 0.7.0; earlier services do not have it.
    */
   left_values?: { failed: true } | { left: LeftValue[]; untold: LeftValue[] };
+  /**
+   * Values that read as something other than what the log gives (decision record
+   * put-wrong-values-right.md), not problems of the log: at most 100, `wrong_total` counts all. One
+   * of `row`, `entity` and `partition`; none for a derived group never registered. `fields` is
+   * absent when a whole derived row is there too many or missing. `blocked`: not put right yet.
+   * `unchecked`: the derived tables whose rule could not be evaluated on the data as it is.
+   */
+  values?:
+    | { failed: true }
+    | {
+        wrong: Array<{
+          slot: string;
+          table: string;
+          row?: string;
+          entity?: string;
+          partition?: string;
+          fields?: string[];
+          blocked?: "pending_deletion" | "not_convertible";
+        }>;
+        wrong_total: number;
+        unchecked?: Array<{ slot: string; table: string }>;
+      };
+}
+
+/**
+ * 04-contract-types §8.12 `values.repair`: without `confirm`, what is wrong with each value as it is
+ * and as it is put right, nothing written; with the `confirm` that list came with, all of it put
+ * right. A user session's.
+ */
+export interface ValuesRepairParams {
+  confirm?: string;
+}
+
+/** A row, entity or derived group whose values are not what the log gives. */
+export interface ValuesRepairEntry {
+  slot: string;
+  table: string;
+  row?: string;
+  entity?: string;
+  /** A derived group's; none for one never registered. */
+  partition?: string;
+  /** A derived group's key, by field name; empty for a whole aggregate. */
+  group?: Record<string, unknown>;
+  /** The derived row should not be there (`extra`) or is not there (`missing`). */
+  whole?: "extra" | "missing";
+  /** A row's or entity's fields put right; one not in `values` reads right now and wrong as of earlier. */
+  fields?: string[];
+  /** `valid`: the stretch of an entity's timeline the value holds on. */
+  values: Array<{
+    field: string;
+    valid?: { from: string | null; to: string | null };
+    before: unknown;
+    after: unknown;
+  }>;
+  /**
+   * Shown, not put right, and without its values. `rule_failed`: with it put right, the rule of the derived table `rule_of`, which reads its table, fails on the data.
+   */
+  blocked?: "pending_deletion" | "not_convertible" | "rule_failed";
+  rule_of?: string;
+}
+
+export interface ValuesRepairResult {
+  wrong: ValuesRepairEntry[];
+  /**
+   * The derived tables whose own values could not be checked, their rule failing on the data and not
+   * because of a row put right; given when there are any. `took_too_long`: working out what it
+   * comes to with the rows right took too long; it is worked out when they are put right.
+   */
+  unchecked?: Array<{ slot: string; table: string; reason?: "took_too_long" }>;
+  /** Given without `confirm` when there is something to put right. */
+  confirm?: string;
+  /** Given with `confirm`: the operation that put each slot's values right. */
+  repaired?: Array<{ slot: string; op: number }>;
 }
 
 /** A block of `LogVerifyResult.left_values`, with what kind of copy it is. */

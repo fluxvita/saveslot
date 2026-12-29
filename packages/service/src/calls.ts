@@ -99,6 +99,8 @@ export const OPERATIONS = {
   "tenants.rename": { scope: "user_session" },
   "log.verify": { scope: "user_session" },
   "log.end": { scope: "user_session" },
+  // Values that are not what the log gives, shown and, confirmed, put right (04-contract §17).
+  "values.repair": { scope: "user_session" },
   // Streams NDJSON, not a JSON result: `runExport`, not `runOperation`.
   export: { scope: "user_session" },
   // Artifacts (04-contract §18): reading, evaluating and checking need saveslot.read only; the

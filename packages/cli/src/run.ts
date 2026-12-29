@@ -92,7 +92,13 @@ import {
 import { applyRemove, hostFilePath, isWritableHost, lineDiff, planRemove } from "./host-file.ts";
 import { isOfficialId, officialSkillFiles, SkillAnswerBad } from "./official-skill.ts";
 import { activityLine, activityList, activityTables, positionWord } from "./render/activity.ts";
-import { logVerified, readsList, verifyFound } from "./render/admin.ts";
+import {
+  logVerified,
+  readsList,
+  valuesRepaired,
+  valuesToRepair,
+  verifyFound,
+} from "./render/admin.ts";
 import { channelsText } from "./render/channels.ts";
 import {
   alreadyLines,
@@ -253,10 +259,14 @@ const OWN_OPTIONS = {
   source: { type: "string", multiple: true },
   args: { type: "string" },
   write: { type: "boolean" },
+  // `verify`: put right the values it lists.
+  repair: { type: "boolean" },
   path: { type: "boolean" },
   out: { type: "string" },
 } as const;
 type OwnValue = string | string[] | boolean;
+/** An option the parser knows: a command cannot take one that is not in the list above. */
+type OwnOption = keyof typeof OWN_OPTIONS;
 
 /** A command's own option: a string; repeated ones as a list; flags as true. */
 const ownString = (o: Options, k: string): string | undefined =>
@@ -385,7 +395,7 @@ interface Output {
 
 interface Command {
   /** The options of this command besides the global ones (string-valued). */
-  readonly options: readonly string[];
+  readonly options: readonly OwnOption[];
   /**
    * An old spelling (06 §4 «The command list»): the command it runs as, said on stderr before it
    * runs. The next minor version removes it.
@@ -501,7 +511,7 @@ async function activityListCommand(
 }
 
 const command = (
-  options: readonly string[],
+  options: readonly OwnOption[],
   run: Command["run"],
   hint?: Command["hint"],
   whenBroken?: Static,
@@ -1739,6 +1749,44 @@ function sharingIO(o: Options, io: CliIO, env: Env): SharingIO {
   const { ask } = io;
   if (io.stdinIsTTY !== true || ask === undefined) return {};
   return { ask: (lines) => ask(render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))) };
+}
+
+/**
+ * `saveslot verify --repair [--yes]` (06 §4.8; 04-contract §17 `values.repair`): the values that
+ * are not what the log gives, each as it is and as it is put right, confirmed y/N, and put right by
+ * the `confirm` the list came with. With nothing to put right, the list alone.
+ */
+async function verifyRepair(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  const c = await client();
+  const asks = !ownFlag(o, "yes");
+  if (asks && (io.stdinIsTTY !== true || io.ask === undefined))
+    throw new NotDone(TEXTS.verifyRepairNoTerminal);
+  const found = await c.repairValues().catch((e: unknown) => {
+    // A service from before the operation has no such route.
+    if (e instanceof ContractCallError && e.code === "not_found")
+      throw new Failed(TEXTS.verifyRepairOlderService, 1);
+    throw e;
+  });
+  const { confirm } = found;
+  if (confirm === undefined) return { json: found, lines: valuesToRepair(found) };
+  if (asks && io.ask !== undefined) {
+    const prompt = render(
+      [...valuesToRepair(found), [words(TEXTS.verifyRepairAsk)]],
+      boundaryFor(io.stderrIsTTY, o.tags, env),
+    );
+    const answer = await io.ask(prompt);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await c.repairValues({ confirm });
+  // The list says what was to be put right; only the operations say that it was.
+  if ((r.repaired ?? []).length === 0) throw new Failed(TEXTS.verifyRepairNotDone, 1);
+  // Not asked: what was changed is said after all, once.
+  return { json: r, lines: [...(asks ? [] : valuesToRepair(found)), ...valuesRepaired(r)] };
 }
 
 /**
@@ -3117,8 +3165,10 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   [
     "verify",
     userOnly(
-      command([], async (o, client) => {
+      command(["repair", "yes"], async (o, client, io, env) => {
         if (o.args.length > 0) throw new UsageError(TEXTS.verifyArgs);
+        if (ownFlag(o, "repair")) return verifyRepair(o, client, io, env);
+        if (ownFlag(o, "yes")) throw new UsageError(TEXTS.verifyYes);
         const r = await (await client()).logVerify();
         // Problems found: 9 (06 §6.2), with the result written all the same.
         return { json: r, lines: logVerified(r), exit: verifyFound(r) ? 9 : 0 };
@@ -3531,6 +3581,7 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "snippet",
   "skill install",
   "skill uninstall",
+  "verify",
 ]);
 
 /** The commands' names (`slot list`, `query`): for the tests of each one's `--help`. */
@@ -3680,7 +3731,7 @@ export async function run(
     }
   }
   const own: Record<string, OwnValue> = {};
-  for (const k of Object.keys(OWN_OPTIONS)) {
+  for (const k of Object.keys(OWN_OPTIONS) as OwnOption[]) {
     const v = values[k];
     if (v === undefined) continue;
     if (!found.options.includes(k)) {

@@ -358,7 +358,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       const f = obj(m["failure"]);
       out.push(
         f["table"] === undefined
-          ? t`  the migration to schema v${count(m["target_sv"])} failed; the slot stays as it is`
+          ? t`  the migration to schema v${count(m["target_sv"])} failed; the slot stays as it is. If saveslot verify lists values of its tables that differ from what the log gives, put them right first (saveslot verify --repair), then submit the change again`
           : t`  the migration to schema v${count(m["target_sv"])} failed; the slot stays as it is: ${name(String(f["table"]))}.${name(String(f["field"]))} in row ${idOf(f["row"])} does not convert (${codeOf(f["reason"], CONVERT_FAILURES)}; the first such value as of now)`,
       );
     }

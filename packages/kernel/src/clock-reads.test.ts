@@ -1,9 +1,12 @@
 // K7 (02-architecture §3): the kernel does not read the clock. "Now" comes in with the call and is
 // recorded in the event; replay uses only the times the events hold. This scans the kernel's
-// non-test source for a read of the clock. The allow-list has two files; a new entry needs a reason
-// in this file. Both time how long something ran, with `performance.now()`, never recorded and never
-// in a result:
+// non-test source for a read of the clock. The allow-list has three files; a new entry needs a
+// reason in this file. Each times how long something ran, with `performance.now()`, never recorded
+// and never in a result:
 // - read/sql.ts, the restricted SQL read: a statement's run time against its limit;
+// - ops/repair-values.ts, the list of wrong values worked out by a repair that is undone: its run time
+//   against its limit. Past it the list says so and has the rows alone; the repair that is confirmed
+//   and recorded has no limit;
 // - store/turns.ts, a long computation giving others their turn: how long it has gone on, and how
 //   long the turn lasts. The computation is told nothing of either (store/turns.test.ts).
 
@@ -47,6 +50,7 @@ const CLOCK_READS: readonly [string, RegExp][] = [
 
 /** The reads each file may have, by label: counted, so a third one is not let in with them. */
 const ALLOWED: Record<string, Record<string, number>> = {
+  "ops/repair-values.ts": { "performance.now": 2 },
   "read/sql.ts": { "performance.now": 2 },
   "store/turns.ts": { "performance.now": 5 },
 };

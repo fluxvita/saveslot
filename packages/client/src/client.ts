@@ -123,6 +123,8 @@ import type {
   SqlResult,
   TimelineParams,
   TimelineResult,
+  ValuesRepairParams,
+  ValuesRepairResult,
   WaitingConfirmation,
   WriteResult,
 } from "@fluxvita/saveslot-contract";
@@ -369,6 +371,11 @@ export interface Client {
   readsList(p?: ReadsListParams): Promise<ReadsListResult>;
   logVerify(): Promise<LogVerifyResult>;
   logEnd(): Promise<LogEndResult>;
+  /**
+   * The values that are not what the log gives, as they are and as they would be, and with the
+   * `confirm` that list came with, put right (04-contract §17 `values.repair`): a user session only.
+   */
+  repairValues(p?: ValuesRepairParams): Promise<ValuesRepairResult>;
   /**
    * `activity` (`feed`): the operations after a position, newest first or in order (05-surfaces
    * §14 `GET /v1/activity`); with `wait_ms`, a long poll.
@@ -754,6 +761,8 @@ export function createClient(o: ClientOptions): Client {
     readsList: async (p = {}) => get("/v1/reads", p) as Promise<ReadsListResult>,
     logVerify: async () => get("/v1/log/verify") as Promise<LogVerifyResult>,
     logEnd: async () => get("/v1/log/end") as Promise<LogEndResult>,
+    repairValues: async (p = {}) =>
+      send({ method: "POST", path: "/v1/values/repair", body: p }) as Promise<ValuesRepairResult>,
     // A position goes in the query string as `<seq>:<restore_count>` (05-surfaces §14).
     activity: async (p = {}) => {
       const { after, before, ...rest } = p;

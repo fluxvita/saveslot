@@ -188,6 +188,7 @@ What can be done with the command line:
 | Write (only with an agent's connection token) | `saveslot record write`, `saveslot record undo`, `saveslot record upsert` |
 | See who read what | `saveslot reads` |
 | Verify, replay comparison (the replay comparison is not provided yet in this version) | `saveslot verify`, `saveslot verify --replay` |
+| Values an earlier version left other than what the log gives: seen, and put right once confirmed | `saveslot verify --repair` |
 | Export (optionally encrypted with a passphrase), import into an empty account | `saveslot export`, `saveslot import` |
 
 Three design points are worth knowing:
