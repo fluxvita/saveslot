@@ -810,6 +810,55 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind) => {
   );
 });
 
+// A flag on an earlier read (02-integrity-and-records «Querying the reads a correction affects»)
+// keeps the stretch that changed: days as well, which may be in no table after the deletion.
+describe.each(HOW)("a read of a constant, flagged since, the deletion %s", (how) => {
+  it.each([
+    { what: "what was written over it", words: ["laterword"] },
+    { what: "what stated its end", words: ["secretword"] },
+    { what: "both", words: ["laterword", "secretword"] },
+  ])(
+    "of $what",
+    async ({ words }) => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said keepone", "2026-01-01", { amount: "1" });
+      await say("we said secretword", {
+        valid_from: "2026-02-03",
+        valid_to: "2026-08-09",
+        set: { owner: "ann" },
+      });
+      await draft([budget([AMOUNT, FILLED])]);
+      expect(await fills()).toHaveLength(2);
+      await query(s.store, ctx(B), {
+        table: "budget",
+        valid_during: ["2026-01-01", null],
+      } as never);
+      await say("we said laterword", {
+        valid_from: "2026-09-10",
+        valid_to: "2026-10-11",
+        set: { owner: "otto" },
+      });
+      const stretches = () => rows("SELECT valid_from, valid_to FROM affected_marks");
+      const flagged = [{ valid_from: "2026-09-10", valid_to: "2026-10-11" }];
+      expect(await stretches()).toEqual(flagged);
+      const before = await shown();
+      const d = await drop(...words);
+      // Words with a letter no hash has: the log is searched with its hashes in it.
+      await finish(how, d.id, [
+        ...words,
+        ...(words.includes("laterword") ? ["otto", "2026-09-10", "2026-10-11"] : []),
+        ...(words.includes("secretword") ? ["ann", "2026-02-03", "2026-08-09"] : []),
+      ]);
+      if (how === "cancelled") {
+        expect(await shown()).toEqual(before);
+        expect(await stretches()).toEqual(flagged);
+      } else
+        for (const x of await stretches()) expect(x).toEqual({ valid_from: null, valid_to: null });
+    },
+    T,
+  );
+});
+
 describe.each(HOW)("two people, the deletion %s", (how) => {
   it(
     "a stretch on the days one stated, the entity changed by the other: the other's values stay",
