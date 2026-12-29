@@ -513,7 +513,7 @@ async function repairSlot(
             {
               table: r.table,
               [isState(r.table) ? "entity" : "row"]: r.id,
-              fields: [...r.fields].sort(),
+              fields: [...r.settles].sort(),
             },
           ]),
         ),

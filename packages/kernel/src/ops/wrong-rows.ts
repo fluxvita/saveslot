@@ -44,7 +44,14 @@ export interface WrongRow {
   readonly slot: string;
   readonly table: string;
   readonly id: string;
+  /** Those with a wrong value, now or as of earlier. */
   readonly fields: readonly FieldId[];
+  /**
+   * What the event lists: `fields`, and those with a contribution in effect whose value converts to
+   * another, though the row reads right (1.34 corrected to 1.3, then one decimal: 1.3 both). Once the
+   * contribution over it is deleted, a replay from empty meets the row with the 1.34 (09 §5.14).
+   */
+  readonly settles: readonly FieldId[];
   /**
    * Not put right: a pending deletion touches the row, or an item of it does not convert (then
    * `fields` is that item's, and there are no values).
@@ -284,6 +291,7 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
           table,
           id,
           fields: f === "existence" ? [] : [f],
+          settles: [],
           blocked: held ? "pending_deletion" : "not_convertible",
           values: [],
           restate: [],
@@ -326,11 +334,18 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
         if (!stored.cells.has(cellKey(c)) && !blank) wrong.add(c.field as FieldId);
       }
       for (const [key, c] of stored.cells) if (!after.has(key)) wrong.add(c.field as FieldId);
+      const settles = new Set(wrong);
+      shaped.items.forEach((x, i) => {
+        const given = (items[i] as RowItem).content as unknown as JsonValue;
+        if (canonicalize(given) !== canonicalize(x.content as unknown as JsonValue))
+          settles.add(x.target as FieldId);
+      });
       out.push({
         slot,
         table,
         id,
         fields: t.fields.flatMap((f) => (wrong.has(f.id) ? [f.id] : [])),
+        settles: held ? [] : t.fields.flatMap((f) => (settles.has(f.id) ? [f.id] : [])),
         ...(held ? { blocked: "pending_deletion" as const, values: [] } : { values }),
         restate: held ? [] : restate,
       });
