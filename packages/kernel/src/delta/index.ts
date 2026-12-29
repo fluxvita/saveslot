@@ -11,6 +11,7 @@ export {
 export { sameValue, valueText } from "./same-value.ts";
 export { cellsAt, sourceItemsAt } from "./sources.ts";
 export {
+  besideChanged,
   type Decode,
   type StateCell,
   type StateOptions,

@@ -27,7 +27,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import type { ReadBuffer, ReadEntry } from "../audit/index.ts";
-import { sameValue, stateFromCells, targetDelta } from "../delta/index.ts";
+import { besideChanged, sameValue, stateFromCells, targetDelta } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
 import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
@@ -589,11 +589,18 @@ export async function changesInTx(
         continue;
       }
       const [before, after] = [asOf(op - 1), asOf(op)];
+      const near = state
+        ? besideChanged(
+            cells.filter(
+              (c) => Number(c.rec_from) === op || (c.rec_to !== null && Number(c.rec_to) === op),
+            ),
+          )
+        : () => true;
       // `delta` counts existence (a revoke, or its taking back) and the fields apart.
       const delta = new Map(
         targetDelta(
-          stateFromCells(t, before, options),
-          stateFromCells(t, after, options),
+          stateFromCells(t, before.filter(near), options),
+          stateFromCells(t, after.filter(near), options),
           // Two withheld values run together: a cut only inside removed content is not one
           // (the decision on interval ends, §3); a change is still judged by each its own.
           (x, y) => isPlaceholder(x) && isPlaceholder(y),
