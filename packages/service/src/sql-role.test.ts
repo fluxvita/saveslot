@@ -7,11 +7,13 @@ import {
   createTenant,
   loadRsql,
   noteSqlReader,
+  resumeMigrations,
   schemaDraft,
   sql,
   type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
 import {
@@ -136,6 +138,67 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
       await draft(store, 1, ["notes", "places"]);
       expect(await readable(db, role)).toEqual(["t_t1_v1", "t_t2_v2"]);
       expect(await ask(store, "SELECT word FROM places")).toEqual([]);
+      expect(missing).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a derived table, and a table rebuilt by a migration and the derived one filled again: each granted",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_f", true);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: true });
+      const missing: number[] = [];
+      noteSqlReader(store, { role, onMissing: (n) => missing.push(n) });
+      const counted = (rule: string) => ({
+        name: "counted",
+        kind: "derived",
+        description: "notes by word",
+        rule: { sql: rule, time_dependency: "none" },
+        fields: [
+          { name: "word", description: "the word" },
+          { name: "n", description: "how many notes" },
+        ],
+      });
+      const define = (base: number, tables: unknown[]) =>
+        schemaDraft(store, ctx(), {
+          document: { slot: "home", base_version: base, timezone: "UTC", tables },
+        } as never);
+      const RULE = "SELECT word, count(*) AS n FROM notes GROUP BY word";
+      await define(1, [table("notes"), counted(RULE)]);
+      expect(await ask(store, "SELECT word FROM counted")).toEqual([["plum"]]);
+      const before = await readable(db, role);
+      expect(before).toHaveLength(2);
+
+      // A field more on a table with rows: rebuilt, once confirmed; the rule changed as well.
+      const notes = table("notes");
+      const more = { name: "more", type: "text", description: "more" };
+      await define(2, [
+        { ...notes, fields: [...notes.fields, more] },
+        counted("SELECT word, count(*) AS n FROM notes WHERE word <> 'fig' GROUP BY word"),
+      ]);
+      await store.write(async (tx) => {
+        const [x] = (
+          await tx.query<{ slot_id: string }>(
+            "SELECT slot_id FROM schema_versions WHERE sv = 3 AND state = 'pending'",
+          )
+        ).rows;
+        const { actor, now } = ctx();
+        await startMigrationForTests(tx, {
+          slot: x?.slot_id as string,
+          from: 2,
+          to: 3,
+          id: `m_${"1".repeat(16)}`,
+          actor,
+          now,
+        });
+      });
+      const r = await resumeMigrations(store, { now: ctx().now });
+      expect(r.map((x: Any) => x.outcome)).toEqual(["switched"]);
+      expect(await ask(store, "SELECT word, more FROM notes")).toEqual([["plum", null]]);
+      expect(await ask(store, "SELECT word FROM counted")).toEqual([["plum"]]);
+      const after = await readable(db, role);
+      expect(after.filter((t) => !before.includes(t)).length).toBeGreaterThan(0);
       expect(missing).toEqual([]);
     },
     T,
