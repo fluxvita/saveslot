@@ -1050,7 +1050,7 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
   it("builds the new base table, gives every table its catalog row, moves the pointer", () => {
     const changes = planEvent(switched(), inputs(withT5));
     expect(changes).toEqual([
-      { kind: "ddl", sql: baseTableDdl(T5 as never) },
+      { kind: "ddl", sql: baseTableDdl(T5 as never), read: ["t_t5_v2"] },
       ...["t1", "t2", "t3", "t4", "t5"].flatMap((id) => [
         { kind: "catalog_insert", table_id: id, sv: 2, slot: SLOT, structure: expect.any(String) },
         ...(id === "t5" ? [{ kind: "counts_init", table_id: "t5" }] : []),
@@ -1124,7 +1124,11 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
       switched({ migration_id: MIGRATION, rebuilt_tables: ["t1"] }, blocks),
       inputs(v2),
     );
-    expect(changes[0]).toEqual({ kind: "ddl", sql: baseTableDdl(rebuilt as never) });
+    expect(changes[0]).toEqual({
+      kind: "ddl",
+      sql: baseTableDdl(rebuilt as never),
+      read: ["t_t1_v2"],
+    });
     const r = changes.find((c) => c.kind === "table_rebuild");
     expect(r).toMatchObject({
       kind: "table_rebuild",
