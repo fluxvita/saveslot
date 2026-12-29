@@ -1098,6 +1098,74 @@ describe("a deletion previewed and confirmed", () => {
     T,
   );
 
+  const october = { table: "budget", valid_from: "2026-10-01" } as const;
+  /** A budget from october, then `revokes` of it, each with its own words. */
+  const revokedBudget = async (revokes: readonly (readonly [Any, string])[]) => {
+    const first = await w(
+      [{ ...october, intent: "insert", set: { amount: "5000" } }],
+      "budget is 5000 from october",
+    );
+    const entity = first.ops[0].target.entity as string;
+    let ver = first.ops[0].ver;
+    for (const [interval, words] of revokes) {
+      const r = await w([{ intent: "revoke", table: "budget", entity, ver, ...interval }], words);
+      ver = r.ops[0].ver;
+    }
+  };
+
+  it(
+    "an entity that comes back: a repeated receipt says so too (absent_before)",
+    async () => {
+      await revokedBudget([[{ valid_from: "2026-10-01" }, "no budget since october"]]);
+      const { binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no budget since october")],
+      });
+      await confirm(binding);
+      const again = await confirm(binding);
+      expect(again.replayed).toBe(true);
+      expect(again.rows.map((r) => [r.result, r.absent_before])).toEqual([
+        ["fields_reverted", true],
+      ]);
+    },
+    T,
+  );
+
+  it.each([
+    {
+      name: "one of two revokes, the other still covering it",
+      revokes: [
+        [{ valid_from: "2026-11-01" }, "none since november"],
+        [{ valid_from: "2026-10-01" }, "none since october"],
+      ],
+      deleted: ["none since november"],
+    },
+    {
+      name: "the revoke together with the only value",
+      revokes: [[{ valid_from: "2026-10-01" }, "none since october"]],
+      deleted: ["none since october", "budget is 5000 from october"],
+    },
+    {
+      name: "a revoke without an interval",
+      revokes: [[{}, "that was not a budget"]],
+      deleted: ["that was not a budget"],
+    },
+  ] as { name: string; revokes: [Any, string][]; deleted: string[] }[])(
+    "an entity that does not come back: $name deleted: no absent_before",
+    async ({ revokes, deleted }) => {
+      await revokedBudget(revokes);
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: await Promise.all(deleted.map((x) => sourceId(x))),
+      });
+      expect(preview.rows.filter((r) => "absent_before" in r)).toEqual([]);
+      const receipt = await confirm(binding);
+      expect(receipt.rows.filter((r) => "absent_before" in r)).toEqual([]);
+      const again = await confirm(binding);
+      expect(again.rows.filter((r) => "absent_before" in r)).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
   it(
     "an entity there before the deletion whose value goes back to an earlier one: no absent_before",
     async () => {
