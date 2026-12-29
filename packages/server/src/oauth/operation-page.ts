@@ -185,8 +185,8 @@ export async function operationPage(o: OperationPage): Promise<number> {
       new Date(Date.parse(now) + FORM_SECONDS * 1000).toISOString(),
     );
     const para = (s: string) => `<p>${escapeHtml(s)}</p>`;
-    const button = (value: string, label: string) =>
-      `<p><button type="submit" name="choice" value="${value}">${escapeHtml(label)}</button></p>`;
+    const button = (value: string, label: string, main = false) =>
+      `<button type="submit" name="choice" value="${value}"${main ? ' class="primary"' : ""}>${escapeHtml(label)}</button>`;
     const started = w.started[p.asker.from]({
       ago: minutes(Date.parse(now) - Date.parse(p.createdAt)),
       left: minutes(Date.parse(p.expiresAt) - Date.parse(now)),
@@ -211,9 +211,10 @@ export async function operationPage(o: OperationPage): Promise<number> {
       `<form method="post" action="${CONFIRM_PATH}${escapeHtml(token)}" autocomplete="off">`,
       `<input type="hidden" name="form_token" value="${escapeHtml(formToken)}">`,
       `<input type="hidden" name="offered" value="${offered}">`,
-      ...(doable ? [button(DO, words.action)] : []),
+      `<div class="actions">`,
+      ...(doable ? [button(DO, words.action, true)] : []),
       button(DECLINE, w.refuse),
-      "</form>",
+      "</div></form>",
     ];
     return send(res, status, page(t, body.join("\n"), heading));
   };

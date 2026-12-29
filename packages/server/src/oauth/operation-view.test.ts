@@ -82,11 +82,72 @@ describe("the parameters", () => {
   });
 });
 
+it("a share resumed: the old SQL above the new, both whole, not in columns", () => {
+  const sql = (where: string) => `SELECT kind, sum(amount) AS total FROM expenses ${where}`;
+  const html = shown("artifact.share_confirm", {
+    artifact: { id: "af_1", title: "Weekly spending" },
+    slot: home,
+    columns: { daily: ["kind", "total"] },
+    params: [],
+    changes: {
+      queries: [
+        { name: "daily", before: { sql: sql("WHERE kind <> 'rent'") }, after: { sql: sql("") } },
+      ],
+      params: [],
+      columns_added: [],
+      columns_removed: [],
+      tables: [],
+    },
+  });
+  expect(html).not.toContain("<table");
+  const at = [t.share.before, "&lt;&gt; ", t.share.after, "FROM expenses </bdi>"].map((s) =>
+    html.indexOf(s, html.indexOf('class="compare"')),
+  );
+  expect(at).not.toContain(-1);
+  expect(at).toEqual(at.toSorted((a, b) => a - b));
+});
+
 it("a new token is on the result once, with what to do if it is lost", () => {
   const p = op("connections.issue", { name: "phone", scopes: ["a"], slots: "all" });
   const html = operationResult(t, p, { token: "slt_example" });
   expect(html.split("slt_example")).toHaveLength(2);
   for (const s of [t.once, t.lostToken, "<bdi>phone</bdi>"]) expect(html).toContain(s);
+});
+
+it("a code alone in its line, which the page shows large, is only the short code or what is given once", () => {
+  // As `dd>code:only-child` in confirm-html.ts picks it: the one element there, text beside it or not.
+  const alone = (html: string) =>
+    [...html.matchAll(/<dd>(.*?)<\/dd>/g)].flatMap(
+      ([, dd]) => /^[^<]*<code>([^<]*)<\/code>[^<]*$/.exec(dd as string)?.[1] ?? [],
+    );
+  const share = {
+    artifact: { id: "af_1", title: "Weekly spending" },
+    slot: home,
+    columns: { daily: ["kind"] },
+    params: ["period"],
+  };
+  const policy = { slot: home, policy: { auto_apply: ["a"] }, set: { auto_apply: ["b"] } };
+  const all: Readonly<Record<PendingKind, object>> = {
+    "connections.issue": { name: "phone", scopes: ["a"], slots: [home] },
+    "connections.update": { id: "ci_1", name: "phone", slots: [home, work], from: [home] },
+    "policy.set": policy,
+    export: { after_seq: 3, include_pending_deletion: true },
+    "artifact.share_invite": share,
+    "artifact.share_confirm": share,
+  };
+  const other = { account: "blair", code: "7K2M9Q" };
+  for (const [kind, params] of Object.entries(all) as [PendingKind, object][])
+    expect([kind, alone(operationParams(t, op(kind, params), String, other))]).toEqual([
+      kind,
+      kind === "artifact.share_confirm" ? ["7K2M9Q"] : [],
+    ]);
+  const result = (kind: PendingKind, r: object) =>
+    alone(operationResult(t, op(kind, all[kind]), r));
+  expect(result("connections.issue", { token: "slt_example" })).toEqual(["slt_example"]);
+  expect(result("artifact.share_invite", { link: "https://s.example/i" })).toEqual([
+    "https://s.example/i",
+  ]);
+  expect(result("artifact.share_confirm", { account: "blair" })).toEqual([]);
 });
 
 describe("the Chinese pages", () => {
