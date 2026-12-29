@@ -77,7 +77,7 @@
 
 **`etag`** 是对给出的内容（除去求值时刻 `at`，`from` 算在内）算的带密钥哈希，密钥的派生含授权 ID。每次检查都求值，规则同连接实例（[`03-evaluation.md`](03-evaluation.md) §7），但不含 `tables_changed_at`。
 
-**读取记录**记在所有者的用户主体名下，网页会话不记的规则在这里不适用：看的人不是所有者本人。读取来源另带授权 ID（`share`）与查看者 ID（`viewer`）。查看者 ID（`vw_…`）随机生成，同一个账户在同一个租户里的几份授权用同一个；它不是用户 ID，也推不出用户 ID。这些读取只写读取记录：**不算所有者自己读过**，不更新 `last_read`，不参与 `ver`、`item_ver`、`sv` 的兜底与 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。
+**读取记录**记在所有者的用户主体名下，网页会话不记的规则在这里不适用：看的人不是所有者本人。读取来源另带授权 ID（`share`）与查看者 ID（`viewer`）。查看者 ID（`vw_…`）随机生成，同一个账户在同一个租户里的几份授权用同一个；它不是用户 ID，也推不出用户 ID。这些读取只写读取记录：**不算所有者自己读过**，不更新 `last_read`，不参与 `ver`、`item_ver`、`sv` 的兜底与 `my_last_read`，也不进纠错影响查询、不带 `possibly_affected` 标记（[`../03-data-model/02-integrity-and-records.md`](../03-data-model/02-integrity-and-records.md)「纠错影响查询」；[`../04-contract.md`](../04-contract.md) 第 2 节）。
 
 **限流**：每个请求先计入调用方自己租户的限流，给了不存在的授权 ID 的也计，所以试 ID 一样受限；`shared.list` 只计这一份。求值另按授权计：每份同时至多 1 次，每分钟至多 30 次。求值占用所有者租户的一个进行中请求的名额。任何一处超出都报同一个 `rate_limited`，不说是哪一处，否则对方看得出所有者在忙。
 
