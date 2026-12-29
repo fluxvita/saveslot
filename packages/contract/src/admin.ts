@@ -321,8 +321,7 @@ export interface ValuesRepairEntry {
     after: unknown;
   }>;
   /**
-   * Shown, not put right, and without its values. `rule_failed`, only with `confirm`: with it put
-   * right, the rule of the derived table `rule_of`, which reads its table, fails on the data.
+   * Shown, not put right, and without its values. `rule_failed`: with it put right, the rule of the derived table `rule_of`, which reads its table, fails on the data.
    */
   blocked?: "pending_deletion" | "not_convertible" | "rule_failed";
   rule_of?: string;
@@ -331,10 +330,11 @@ export interface ValuesRepairEntry {
 export interface ValuesRepairResult {
   wrong: ValuesRepairEntry[];
   /**
-   * The derived tables whose own values could not be checked, their rule failing on the data as it
-   * is; given when there are any. With `confirm`, as before the values were put right.
+   * The derived tables whose own values could not be checked, their rule failing on the data and not
+   * because of a row put right; given when there are any. `took_too_long`: working out what it
+   * comes to with the rows right took too long; it is worked out when they are put right.
    */
-  unchecked?: Array<{ slot: string; table: string }>;
+  unchecked?: Array<{ slot: string; table: string; reason?: "took_too_long" }>;
   /** Given without `confirm` when there is something to put right. */
   confirm?: string;
   /** Given with `confirm`: the operation that put each slot's values right. */

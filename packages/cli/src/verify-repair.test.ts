@@ -76,6 +76,17 @@ describe("verify --repair", () => {
     ).toBe("  could not be checked before: 「home.daily」; run saveslot verify again");
   });
 
+  it("a derived table not worked out in time: it follows the rows, and is not shown first", () => {
+    const unchecked = [
+      { slot: "home", table: "daily", reason: "took_too_long" as const },
+      { slot: "home", table: "weekly" },
+    ];
+    expect(lines(valuesToRepair({ ...FOUND, unchecked })).slice(-2)).toEqual([
+      "  not checked, the rule fails on the data as it is: 「home.weekly」",
+      "  worked out again once the rows are right; the new values could not be shown first, as working them out took too long: 「home.daily」",
+    ]);
+  });
+
   it("left since a derived rule fails: which one, and what to do", () => {
     const wrong: ValuesRepairResult["wrong"] = [
       {
@@ -91,7 +102,7 @@ describe("verify --repair", () => {
     expect(lines(valuesRepaired({ wrong, repaired: [{ slot: "home", op: 41 }] }))).toEqual([
       "put right: 0",
       "  「home」: #41",
-      "  「home.food」 「r_1」: left as it is; with it put right, the rule of 「daily」 fails on the data: change that rule or drop that table, then run this again",
+      "  「home.food」 「r_1」: left as it is; with it put right, the rule of 「daily」 fails on the data: change that rule or drop that table, or wait for a pending deletion that touches the data to end, then run this again",
     ]);
   });
 

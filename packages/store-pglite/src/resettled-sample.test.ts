@@ -867,7 +867,21 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     expect(list.unchecked).toBeUndefined();
     await s.store.write((tx) => tx.query(`UPDATE "${t.table_name}" SET f_f2 = 40`));
     const both = await repairValues(s.store, ctx());
-    expect(both.wrong.filter((x) => x.table === "worked").length).toBe(wrong.length);
+    const listed = both.wrong.filter((x) => x.table === "worked");
+    expect(listed.length).toBe(wrong.length);
+    // Its rule reads rows put right with it: what each group comes to is worked out from them right.
+    // The group of 5 has no row left then, where the rows as they are would give 1.
+    const five = listed.find((x) => (x.group?.["k"] as Any)?.value === "5");
+    expect(five?.whole).toBe("extra");
+    expect(five?.values.find((v) => v.field === "n")).toEqual({
+      field: "n",
+      before: "40",
+      after: null,
+    });
+    const comesTo = listed
+      .filter((x) => x.whole !== "extra")
+      .map((x) => `${(x.group as Any).k.value}: ${x.values.find((v) => v.field === "n")?.after}`);
+    expect(comesTo.length).toBeGreaterThan(0);
     await repairValues(s.store, ctx(), { confirm: both.confirm as string });
     const counted = new Map<string, number>();
     for (const x of ((await query(s.store, ctx(), { table: "none" } as never)) as Any).rows) {
@@ -877,6 +891,8 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     expect([...counted.keys()]).toContain(own);
     expect([...counted.keys()]).toContain("5000");
     expect(await groups()).toEqual([...counted].map(([k, n]) => `${k}: ${n}`).sort());
+    expect([...counted.keys()]).not.toContain("5");
+    expect(await groups()).toEqual(expect.arrayContaining(comesTo));
     // One derived write a group.
     const twice = await sql(
       `SELECT t.body::jsonb ->> 'partition' AS p FROM log_events e
@@ -925,6 +941,13 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     await setStored(r, "rate", "1.34");
     const other = rows.find((x) => x.kind === "none" && x.title === "other") as Row;
     expect((await rowNow(other)).values.rate).toBe("1.3");
+    // A table made now with such a rule: refused as one that fails on the data.
+    await expect(
+      addDerived('SELECT rate AS k, count(note) AS n FROM "none" GROUP BY rate', "made"),
+    ).rejects.toMatchObject({
+      code: "validation_failed",
+      detail: { details: [{ code: "rule_sql_rejected", sql_reason: "runtime" }] },
+    });
 
     const seen: Any = await logVerify(s.store, ctx());
     expect(seen.values).toMatchObject({
@@ -933,7 +956,8 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
       unchecked: [{ slot: "home", table: "worked" }],
     });
     const list = await repairValues(s.store, ctx());
-    expect(list.unchecked).toEqual([{ slot: "home", table: "worked" }]);
+    // With the row right the rule does not fail: the table is worked out, and none of it changes.
+    expect(list.unchecked).toBeUndefined();
     expect(list.wrong.map((x) => [x.row, x.fields])).toEqual([[r.id, ["rate"]]]);
     const done = await repairValues(s.store, ctx(), { confirm: list.confirm as string });
     expect(done.repaired).toHaveLength(1);
@@ -979,32 +1003,29 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     expect(list.unchecked).toEqual([{ slot: "home", table: "worked" }]);
     const done = await repairValues(s.store, ctx(), { confirm: list.confirm as string });
     expect(done.repaired).toHaveLength(1);
-    const none = done.wrong.filter((x) => x.table === "none");
+    // What is left is said before it is confirmed, and is what was left.
+    expect(done.wrong).toEqual(list.wrong);
+    const none = list.wrong.filter((x) => x.table === "none");
     expect(none.length).toBeGreaterThan(0);
     for (const x of none)
       expect([x.blocked, x.rule_of, x.values]).toEqual(["rule_failed", "worked", []]);
     const others = done.wrong.filter((x) => x.table !== "none");
     expect(others.length).toBeGreaterThan(0);
     expect(others.every((x) => x.blocked === undefined)).toBe(true);
-    // One operation in the log for the two tries; what was left is listed as before.
+    // One operation in the log for all the tries; what was left is listed as before.
     const heads = await sql("SELECT count(*) AS n FROM log_events WHERE type = 'values.resettled'");
     expect(Number(heads[0].n)).toBe(1);
     const left = await repairValues(s.store, ctx());
     expect(left.wrong).toEqual(list.wrong.filter((x) => x.table === "none"));
 
-    // Nothing else left to put right: refused, with what to do, and nothing written.
+    // Nothing else left to put right: nothing to confirm, and nothing written by looking.
+    expect(left.confirm).toBeUndefined();
     const before = await lastSeq();
-    await expect(
-      repairValues(s.store, ctx(), { confirm: left.confirm as string }),
-    ).rejects.toMatchObject({
-      code: "validation_failed",
-      message: expect.stringContaining("Change that rule or drop the table first"),
-      detail: { details: [{ code: "rule_eval_failed", table: "worked" }] },
-    });
+    await repairValues(s.store, ctx());
     expect(await lastSeq()).toBe(before);
   });
 
-  it("two rules that fail: what either reads is left, each with its own; all left, refused with both", async () => {
+  it("two rules that fail: what either reads is left, each with its own; all left, nothing to confirm", async () => {
     await end("carried out");
     await failingRule();
     await failingRule("event", "days");
@@ -1017,19 +1038,7 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     expect([why("none"), why("event"), why("state")]).toEqual([["worked"], ["days"], [undefined]]);
     const left = await repairValues(s.store, ctx());
     expect([...new Set(left.wrong.map((x) => x.table))]).toEqual(["none", "event"]);
-    const before = await lastSeq();
-    await expect(
-      repairValues(s.store, ctx(), { confirm: left.confirm as string }),
-    ).rejects.toMatchObject({
-      code: "validation_failed",
-      detail: {
-        details: [
-          { code: "rule_eval_failed", table: "worked" },
-          { code: "rule_eval_failed", table: "days" },
-        ],
-      },
-    });
-    expect(await lastSeq()).toBe(before);
+    expect(left.confirm).toBeUndefined();
     expect((await repairValues(s.store, ctx())).wrong).toEqual(left.wrong);
   });
 
@@ -1049,6 +1058,204 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
       expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
     },
   );
+
+  it("a list worked out by a repair undone leaves every table as it was; past its time it has the rows alone, and is confirmed as such", async () => {
+    await end("carried out");
+    await addDerived('SELECT amount AS k, count(title) AS n FROM "none" GROUP BY amount');
+    await failingRule("event", "days");
+    const all = async () => {
+      const tables = await sql(
+        "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1",
+      );
+      const out: Record<string, string> = {};
+      for (const { t } of tables)
+        out[t] = (
+          await sql(
+            `SELECT coalesce(string_agg(x::text, E'\\n' ORDER BY x::text), '') AS c FROM "${t}" x`,
+          )
+        )[0].c;
+      return out;
+    };
+    const before = await all();
+    for (const t of ["log_events", "log_content", "read_log", "affected_marks", "partitions"])
+      expect(Object.keys(before)).toContain(t);
+    let writes = 0;
+    const counting = (enforced: boolean): Any => ({
+      ...s.store,
+      enforcesStatementTimeout: enforced,
+      read: (f: Any) => s.store.read(f),
+      write: (f: Any) => {
+        writes++;
+        return s.store.write(f);
+      },
+    });
+    const list = await repairValues(counting(false), ctx());
+    // Tried twice: the rule of `days` fails with the rows right, and holds back its table.
+    expect(writes).toBe(2);
+    expect(list.wrong.some((x) => x.blocked === "rule_failed")).toBe(true);
+    expect(await all()).toEqual(before);
+
+    // Asked again, the same list and the same confirmation.
+    expect(await repairValues(s.store, ctx())).toEqual(list);
+
+    const late = await repairValues(counting(true), ctx(), {}, { limitMs: 1 });
+    expect(writes).toBe(3);
+    expect(await all()).toEqual(before);
+    expect(late.unchecked).toEqual([
+      { slot: "home", table: "worked", reason: "took_too_long" },
+      { slot: "home", table: "days", reason: "took_too_long" },
+    ]);
+    // The rows with their values, those of `days` too: that its rule fails is not known yet.
+    expect(late.wrong.length).toBe(list.wrong.length);
+    expect(late.wrong.every((x) => x.blocked === undefined && x.values.length > 0)).toBe(true);
+    expect(late.confirm).toBeDefined();
+    expect(late.confirm).not.toBe(list.confirm);
+    // Confirmed: put right as the full list would have been, the rule that fails holding back its
+    // table; the next operation number, as if no list had been asked for.
+    const tail = Number(await lastSeq());
+    const done = await repairValues(s.store, ctx(), { confirm: late.confirm as string });
+    expect(done.repaired?.[0]?.op).toBe(tail + 1);
+    expect(done.wrong).toEqual(list.wrong);
+    const counted = new Map<string, number>();
+    for (const x of ((await query(s.store, ctx(), { table: "none" } as never)) as Any).rows) {
+      const k = String(x.values.amount.value);
+      counted.set(k, (counted.get(k) ?? 0) + 1);
+    }
+    expect([...counted.keys()]).toContain("5000");
+    const worked: Any = await query(s.store, ctx(), { table: "worked" } as never);
+    expect(worked.rows.map((x: Any) => `${x.values.k.value}: ${x.values.n}`).sort()).toEqual(
+      [...counted].map(([k, n]) => `${k}: ${n}`).sort(),
+    );
+  });
+
+  it("two slots, the second failing: the first is as it was too; then both, an operation each", async () => {
+    await end("carried out");
+    const d: Any = await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "shed",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "tools",
+            kind: "base",
+            description: "tools",
+            time: { type: "none" },
+            fields: [{ name: "title", type: "text", required: true, description: "title" }],
+          },
+          {
+            name: "counted",
+            kind: "derived",
+            description: "how many",
+            rule: { sql: 'SELECT count(title) AS n FROM "tools"', time_dependency: "none" },
+            fields: [{ name: "n", description: "n" }],
+          },
+        ],
+      },
+    } as never);
+    if (d.item !== undefined) {
+      const p: Any = await pending(s.store, ctx(), { id: d.item.id } as never);
+      await resolve(s.store, ctx(), {
+        id: d.item.id,
+        decision: "confirm",
+        item_ver: p.item_ver,
+      } as never);
+    }
+    await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "a saw" }],
+      ops: [{ table: "shed.tools", intent: "insert", set: { title: "saw" } }],
+    } as never);
+    const [t] = await sql(
+      "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'd\\_t%'",
+    );
+    await s.store.write((tx) => tx.query(`UPDATE "${t.table_name}" SET f_f1 = 40`));
+    const list = await repairValues(s.store, ctx());
+    expect([...new Set(list.wrong.map((x) => x.slot))].sort()).toEqual(["home", "shed"]);
+
+    // The store fails as the second slot's operation is written.
+    let heads = 0;
+    const failing = {
+      ...s.store,
+      read: (f: Any) => s.store.read(f),
+      write: (f: Any) =>
+        s.store.write((tx) =>
+          f({
+            exec: (q: string) => tx.exec(q),
+            query: (q: string, p: Any) => {
+              if (
+                /INSERT INTO log_events/.test(q) &&
+                JSON.stringify(p).includes("values.resettled")
+              )
+                if (++heads === 2) throw new Error("the disk is full");
+              return tx.query(q, p);
+            },
+          }),
+        ),
+    } as never;
+    const tail = await lastSeq();
+    await expect(repairValues(failing, ctx(), { confirm: list.confirm as string })).rejects.toThrow(
+      "the disk is full",
+    );
+    expect(heads).toBe(2);
+    expect(await lastSeq()).toBe(tail);
+    expect(await repairValues(s.store, ctx())).toEqual(list);
+
+    const done = await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+    expect(done.repaired?.map((x) => x.slot).sort()).toEqual(["home", "shed"]);
+    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    await replays();
+  });
+
+  it("a write between the list and its confirmation: of another row it stands, of a listed one it is looked at again", async () => {
+    await end("carried out");
+    const other = rows.find((x) => x.kind === "none" && x.title === "other") as Row;
+    const listed = rows.find((x) => x.kind === "none" && x.title === "both") as Row;
+    const list = await repairValues(s.store, ctx());
+    await put(listed, { amount: { value: "6", unit: "g" } });
+    await expect(
+      repairValues(s.store, ctx(), { confirm: list.confirm as string }),
+    ).rejects.toMatchObject({ code: "confirmation_mismatch", detail: { reason: "changed" } });
+    const again = await repairValues(s.store, ctx());
+    await put(other, { note: "in between" });
+    const done = await repairValues(s.store, ctx(), { confirm: again.confirm as string });
+    expect(done.repaired).toHaveLength(1);
+    expect((await rowNow(other)).values.note).toBe("in between");
+    expect((await reads(listed))[0]).toBe("6 1.3");
+    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    await replays();
+  });
+
+  it("a log that holds a repair is exported and imported: every read the same, nothing wrong", async () => {
+    await end("carried out");
+    const list = await repairValues(s.store, ctx());
+    await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+    const before = [];
+    for (const r of rows) before.push(await reads(r));
+    const lines: string[] = [];
+    await s.store.read((tx) =>
+      writeExport(
+        tx,
+        { includePendingDeletion: true, exportedAt: nextNow() as never },
+        async (l) => {
+          lines.push(l.replace(/\n$/, ""));
+        },
+      ),
+    );
+    await s.reset();
+    const staged = await importIntoStaging({ staging: s.store, body: bodyOf(lines) });
+    await appendImportEvent(s.store, {
+      user: USER as never,
+      tenant: TENANT as never,
+      manifest: staged.manifest,
+      placeholders: staged.placeholders,
+      now: nextNow() as never,
+    });
+    const after = [];
+    for (const r of rows) after.push(await reads(r));
+    expect(after).toEqual(before);
+    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+  });
 
   it("a later write goes by the values settled: the same is a noop, another field keeps them", async () => {
     await end("carried out");

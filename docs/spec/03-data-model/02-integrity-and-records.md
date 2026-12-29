@@ -147,7 +147,7 @@ correction source R ──change_sources──> correction write (e.g. C5)
   | Correction (`correct`, explicitly marked by the agent) | The old value was wrong all along | Checked | "The value you read has been corrected" |
   | Revoking a row (`revoke`, including one triggered by a `flagged` item) | This record should never have existed, and any read that contains it is wrong | Checked | "A record contained in the value you read has been revoked" |
   | System ruling (a candidate becomes the value in effect on the spot under the conflict rules; not produced in the first version) | The value in effect was changed by a rule, and the old value read earlier is no longer the value in effect | Checked (same as a correction) | "The value you read has changed under the conflict rules" |
-  | `values.repair` (contract section 10) | The value read was not what the log gives, and is put right | Checked (same as a correction, on state tables too) | "The value you read has been corrected" |
+  | `values.repair` (contract section 17) | The value read was not what the log gives, and is put right | Checked (same as a correction, on state tables too) | "The value you read has been corrected" |
   | `update` | Supplements or modifies information; the earlier read was correct at the time | Not checked | none |
 
   A `values.repair` is judged by the values of the version table. Where a later write of another field had already put right what the row reads as now, and only the version table still had the wrong value, a read made after that write saw the right value and is flagged all the same: which of the two a read saw is not recorded, and reporting too much is preferred.

@@ -228,7 +228,7 @@ function repairEntries(r: ValuesRepairResult): Line[] {
       return [t`${at}: left as it is; a value of it does not convert to the current definition`];
     if (w.blocked === "rule_failed")
       return [
-        t`${at}: left as it is; with it put right, the rule of ${untrusted(w.rule_of ?? "")} fails on the data: change that rule or drop that table, then run this again`,
+        t`${at}: left as it is; with it put right, the rule of ${untrusted(w.rule_of ?? "")} fails on the data: change that rule or drop that table, or wait for a pending deletion that touches the data to end, then run this again`,
       ];
     const said =
       w.whole === "extra"
@@ -256,7 +256,16 @@ function repairEntries(r: ValuesRepairResult): Line[] {
 
 /** `saveslot verify --repair`, before it is confirmed (06 §4.8). */
 export function valuesToRepair(r: ValuesRepairResult): Line[] {
-  const unchecked = r.unchecked === undefined ? [] : [notChecked(r.unchecked)];
+  const failing = (r.unchecked ?? []).filter((u) => u.reason === undefined);
+  const late = (r.unchecked ?? []).filter((u) => u.reason === "took_too_long");
+  const unchecked = [
+    ...(failing.length > 0 ? [notChecked(failing)] : []),
+    ...(late.length > 0
+      ? [
+          t`  worked out again once the rows are right; the new values could not be shown first, as working them out took too long: ${untrusted(late.map((u) => `${u.slot}.${u.table}`).join(", "))}`,
+        ]
+      : []),
+  ];
   if (r.wrong.length === 0)
     return [
       unchecked.length > 0

@@ -78,6 +78,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "RetryOnLostConnection",
   "RsqlError",
   "RuleEvaluationError",
+  "RuleStillFails",
   "SchemaDraftError",
   "SecretFileError",
   "ServerRestoreError",

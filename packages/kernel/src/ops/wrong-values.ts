@@ -23,11 +23,15 @@ export interface WrongInSlot {
   readonly partitions: readonly WrongPartition[];
   /** The derived tables that could not be checked, by ID. */
   readonly unchecked: readonly string[];
+  /** Of `values.repair`: those not worked out in time with the rows right, by ID. */
+  readonly late?: readonly string[];
 }
 
 export interface UncheckedTable {
   readonly slot: string;
   readonly table: string;
+  /** Working it out took too long; not given: its rule fails on the data. */
+  readonly reason?: "took_too_long";
 }
 
 /** What is wrong, by slot; a slot with nothing wrong and every table checked is left out. */
@@ -52,9 +56,10 @@ const nameIn = (c: CompiledSchema, table: string) => {
 export function uncheckedOf(found: readonly WrongInSlot[]): {
   readonly unchecked?: readonly UncheckedTable[];
 } {
-  const unchecked = found.flatMap(({ slot, unchecked: ids }) =>
-    ids.map((id) => ({ slot: slot.name, table: nameIn(slot.compiled, id).name })),
-  );
+  const unchecked = found.flatMap(({ slot, unchecked: ids, late = [] }): UncheckedTable[] => {
+    const at = (id: string) => ({ slot: slot.name, table: nameIn(slot.compiled, id).name });
+    return [...ids.map(at), ...late.map((id) => ({ ...at(id), reason: "took_too_long" as const }))];
+  });
   return unchecked.length > 0 ? { unchecked } : {};
 }
 

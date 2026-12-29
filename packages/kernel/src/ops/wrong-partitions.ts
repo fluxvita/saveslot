@@ -15,6 +15,7 @@ import type {
   Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { type DerivedWrite, derivedWrites } from "../derive/index.ts";
+import { RuleEvaluationError } from "../rules/index.ts";
 import { derivedLayout } from "../rules/rsql/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { orFailed } from "./or-failed.ts";
@@ -37,6 +38,9 @@ export interface CheckedPartitions {
   readonly unchecked: readonly string[];
 }
 
+/** The rule of a derived table failing on the data; any other error is a defect, and is thrown. */
+export const ruleFailed = (e: unknown): boolean => e instanceof RuleEvaluationError;
+
 /** The wrong partitions of the slot whose current definition is `schema`. */
 export async function wrongPartitions(
   tx: ReadTx,
@@ -46,7 +50,7 @@ export async function wrongPartitions(
   const unchecked: string[] = [];
   for (const t of schema.tables) {
     if (t.kind !== "derived") continue;
-    const r = await orFailed(tx, (part) => wrongIn(part, schema, t));
+    const r = await orFailed(tx, (part) => wrongIn(part, schema, t), ruleFailed);
     if ("failed" in r) unchecked.push(t.id);
     else wrong.push(...r);
   }
@@ -59,7 +63,7 @@ async function wrongIn(
   schema: CompiledSchema,
   t: CompiledDerivedTable,
 ): Promise<WrongPartition[]> {
-  const unregistered = new Set<PartitionId>();
+  let n = 0;
   const writes = await derivedWrites({
     query: (sql, params) => tx.query<Record<string, unknown>>(sql, params as never),
     schema,
@@ -68,28 +72,38 @@ async function wrongIn(
     changes: schema.tables.flatMap((b) =>
       b.kind === "base" ? [{ table: b.id, row: "", fields: [] }] : [],
     ),
-    // Nothing is appended: an ID that only tells a group not registered from the others.
-    newPartitionId: () => {
-      const id = `p_unregistered_${unregistered.size}` as PartitionId;
-      unregistered.add(id);
-      return id;
-    },
+    // Nothing is appended: an ID no registered group has.
+    newPartitionId: () => `p_unregistered_${n++}` as PartitionId,
     readPos: 0 as Seq,
   });
-  // Whether a row is stored is asked, not read off the changes: a stored row may hold nothing but
-  // nulls outside its key.
+  return asStored(tx, t, writes);
+}
+
+/**
+ * `writes` of `t`, not applied yet, as what they change of its stored rows. Whether a row is stored
+ * is asked, not read off the changes: a stored row may hold nothing but nulls outside its key.
+ */
+export async function asStored(
+  tx: ReadTx,
+  t: CompiledDerivedTable,
+  writes: readonly DerivedWrite[],
+): Promise<WrongPartition[]> {
   if (writes.length === 0) return [];
   const l = derivedLayout(t);
-  const r = await tx.query<{ id: string }>(
+  const ids = [writes.map((w) => w.target.partition)] as never;
+  const among = async (sql: string) =>
+    new Set((await tx.query<{ id: string }>(sql, ids)).rows.map((x) => x.id));
+  const stored = await among(
     `SELECT ${l.partition} AS id FROM "${l.table}" WHERE ${l.partition} = ANY($1)`,
-    [writes.map((w) => w.target.partition)] as never,
   );
-  const stored = new Set(r.rows.map((x) => x.id));
+  const registered = await among(
+    "SELECT partition_id AS id FROM partitions WHERE partition_id = ANY($1)",
+  );
   return writes.map((w) => {
     const { table, partition, emptied } = w.target;
     return {
       table,
-      ...(unregistered.has(partition) ? {} : { partition }),
+      ...(registered.has(partition) ? { partition } : {}),
       groupKey: w.groupKey,
       changes: w.changes,
       kind: emptied ? "extra" : stored.has(partition) ? "value" : "missing",

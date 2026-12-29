@@ -448,7 +448,12 @@ export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]
     >();
     for (const d of rows) {
       const k = keyText(d.key);
-      if (byKey.has(k)) throw new Error(`derived rule ${t.rule.id}: two rows with one key`);
+      if (byKey.has(k))
+        throw new RuleEvaluationError(
+          undefined,
+          "two_rows_one_key",
+          `derived rule ${t.rule.id}: two rows with one key`,
+        );
       byKey.set(k, { key: d.key, values: { ...d.values } });
     }
     const reads = [...new Set(t.rule.depends_on.map((d) => d.table))]
