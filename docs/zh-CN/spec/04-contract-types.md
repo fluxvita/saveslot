@@ -1325,7 +1325,7 @@ interface ConflictDetail extends ItemBase {
   /** take_previous 会回到的样子：合并基（各候选所带 ver 中最早的那个版本）上的值，按合并基的操作号读这一行，范围同 effective。
    *  partially_deleted：合并基那一刻有值出自仍待执行的删除去掉的贡献，那些字段不出现在 values（或各段的 values）里，不写成 null；
    *  这里是合并基那一刻记下的样子去掉被删内容，不是重放之后的样子，take_previous 写回的是重放里那个位置上的状态，两者可以不同（data-model「删除」的「版本表」）。
-   *  旧版本留下的、与日志给出的不一致的值（contract 第 17 节），给日志给出的值，不论之后修好了没有，take_previous 回到的就是它；history 的 as_of 仍给当时读到的值。 */
+   *  旧版本留下的、与日志给出的不一致的值（contract 第 17 节），给日志给出的值，不论之后修好了没有，take_previous 回到的就是它，单位与精度按事项的 sv（已关闭的事项是它最后一次处于未决时的版本）；history 的 as_of 仍给当时读到的值。 */
   previous: { seq: Seq; exists: boolean; values?: Values; spans?: Span[]; partially_deleted?: true };
   /** take_previous 会回掉的写入：合并基之后在这个冲突单元上生效过的全部写入；以及单元外、合并基之后在事项区间里给出值、
    *  会随 take_previous 让这一段回到无值而失去值的写入（合并基处这一段是无值时，见「时间 · 高影响写入」④ 的第三种成因）。 */

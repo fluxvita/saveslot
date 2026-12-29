@@ -219,6 +219,10 @@ export function contentThrough(
   return { ok: true, content: c };
 }
 
+/** The version an item's content is in. */
+export const versionOfItem = (versions: readonly SlotVersion[], x: RowItem): number =>
+  x.constSv ?? versionAt(versions, x.shapeSeq);
+
 /**
  * A row's items in the shape of version `to` of table `table`: each one's content converted from the
  * version it was written in. An item of a field dropped on the way stays as it is: it still
@@ -235,7 +239,7 @@ export function itemsInShape(
   | (ConvertFailure & { readonly item: RowItem }) {
   const out: SettleItem[] = [];
   for (const x of items) {
-    const sv = x.constSv ?? versionAt(versions, x.shapeSeq);
+    const sv = versionOfItem(versions, x);
     const c = contentThrough(mapsBetween(versions, table, sv, to), x.target, x.content);
     if (!c.ok) return { ...c, item: x };
     const { shapeSeq: _, constSv: __, ...item } = x;

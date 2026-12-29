@@ -50,6 +50,7 @@ export {
   type SlotVersion,
   slotVersions,
   versionAt,
+  versionOfItem,
 } from "../apply/shapes.ts";
 export {
   type ChangedFields,

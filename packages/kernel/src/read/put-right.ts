@@ -11,6 +11,7 @@ import {
   rebuildsOf,
   rowItems,
   slotVersions,
+  versionOfItem,
 } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 
@@ -30,7 +31,9 @@ const valued = (c: RowCell) =>
  * `cells`, each with the value of the contribution it came from, converted to version `sv`, in
  * `right`: what a write back to it gives. The contribution is the one the cell names: only what the
  * cell held can be wrong, whether an operation has put the row right since, or none has. As they
- * are on a table no switch rebuilt, where a cell holds what was given.
+ * are on a table no switch rebuilt, where a cell holds what was given. So is a cell whose content a
+ * cancellation gave again in a version after `sv` (a closed item is read in the version it was last
+ * open in): a value is converted to later versions only, and what the cell holds stands.
  */
 export async function putRight(
   tx: ReadTx,
@@ -52,7 +55,7 @@ export async function putRight(
         x.target === (c.src_field as FieldId) &&
         x.k === Number(c.src_k),
     );
-    if (item === undefined) return c;
+    if (item === undefined || versionOfItem(versions, item) > input.sv) return c;
     const shaped = itemsInShape(versions, input.table.id, input.sv, [item]);
     const content = shaped.ok ? shaped.items[0]?.content : undefined;
     return content?.kind === "value" ? { ...c, right: content.value } : c;
