@@ -178,3 +178,20 @@ export function constsOf(tx: ReadTx, slot: string): ConstOf {
       : undefined;
   };
 }
+
+/**
+ * `items` with the content a deletion or a cancellation at `v` 1 gave read as of the item's own
+ * event: such an event either has no switch before it since then, or is of a release that did not
+ * convert. Any other event gives in the version of its own time.
+ */
+export async function givenBefore(tx: ReadTx, items: readonly RowItem[]): Promise<RowItem[]> {
+  const givers = [...new Set(items.flatMap((x) => (x.shapeSeq === x.event ? [] : [x.shapeSeq])))];
+  if (givers.length === 0) return [...items];
+  const r = await tx.query<{ seq: unknown }>(
+    `SELECT seq FROM log_events WHERE seq = ANY($1)
+       AND type IN ('deletion.confirmed', 'deletion.cancelled') AND header::jsonb ->> 'v' = '1'`,
+    [givers] as never,
+  );
+  const old = new Set(r.rows.map((x) => Number(x.seq)));
+  return items.map((x) => (old.has(x.shapeSeq as number) ? { ...x, shapeSeq: x.event as Seq } : x));
+}

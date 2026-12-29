@@ -1,12 +1,18 @@
-// The value a past cell should have had, where a `values.resettled` has since put its field right on
-// the row (09-event-format §5.14): for what a decision still open would go back to
+// The value a past cell should have had, on a row an earlier release left not converted (5 kg read
+// as 5 g; 09-event-format §5.14): for what a decision still open would go back to
 // (`ConflictDetail.previous`). A read by record time is not changed: it gives what was read then.
 
 import type { CompiledBaseTable, FieldId, FieldValue, Seq } from "@fluxvita/saveslot-contract-core";
 import type { RowCell } from "../pending/index.ts";
-import { constsOf, itemsInShape, rowItems, slotVersions } from "../schema/index.ts";
+import {
+  constsOf,
+  givenBefore,
+  itemsInShape,
+  rebuildsOf,
+  rowItems,
+  slotVersions,
+} from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
 
 export interface PutRightInput {
   readonly slot: string;
@@ -14,10 +20,6 @@ export interface PutRightInput {
   readonly sv: number;
   readonly table: CompiledBaseTable;
   readonly row: string;
-  /** The operation the cells are read at. */
-  readonly at: number;
-  /** The last operation looked at: one after it is not known here. */
-  readonly upTo: number;
 }
 
 /** Whether `cell` gives a value a write or a write-back of the row gave. */
@@ -25,31 +27,25 @@ const valued = (c: RowCell) =>
   c.src_event !== null && c.revoked !== true && c.no_value !== true && c.withheld !== true;
 
 /**
- * `cells`, those of a field put right after `at` with the value of the contribution they came from,
- * converted to version `sv`, in `right`. The contribution is the same before and after: only what
- * the cell held was wrong.
+ * `cells`, each with the value of the contribution it came from, converted to version `sv`, in
+ * `right`: what a write back to it gives. The contribution is the one the cell names: only what the
+ * cell held can be wrong, whether an operation has put the row right since, or none has. As they
+ * are on a table no switch rebuilt, where a cell holds what was given.
  */
 export async function putRight(
   tx: ReadTx,
   input: PutRightInput,
   cells: readonly RowCell[],
 ): Promise<RowCell[]> {
-  const listed = await tx.query<{ body: string }>(
-    `SELECT c.body FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path LIKE 'rows/%'
-     WHERE e.type = 'values.resettled' AND e.slot = $1 AND e.op > $2 AND e.op <= $3`,
-    [input.slot, input.at, input.upTo],
-  );
-  const fields = new Set<string>();
-  for (const x of listed.rows) {
-    const b = JSON.parse(x.body) as { row?: string; entity?: string; fields: string[] };
-    if ((b.row ?? b.entity) === input.row) for (const f of b.fields) fields.add(f);
-  }
-  if (!cells.some((c) => fields.has(c.field_id) && valued(c))) return [...cells];
-
-  const items = await rowItems(tx, input.table.id, input.row, constsOf(tx, input.slot));
   const versions = await slotVersions(tx, input.slot);
+  if (rebuildsOf(versions, input.table.id).length === 0 || !cells.some(valued)) return [...cells];
+
+  const items = await givenBefore(
+    tx,
+    await rowItems(tx, input.table.id, input.row, constsOf(tx, input.slot)),
+  );
   return cells.map((c) => {
-    if (!fields.has(c.field_id) || !valued(c)) return c;
+    if (!valued(c)) return c;
     const item = items.find(
       (x) =>
         x.event === (Number(c.src_event) as Seq) &&
