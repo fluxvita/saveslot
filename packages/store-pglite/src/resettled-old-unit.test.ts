@@ -1009,6 +1009,41 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     await replays();
   });
 
+  it.each([false, true])(
+    "what a conflict opened before the repair would go back to is given converted, repaired since: %s",
+    async (repaired) => {
+      await end("carried out");
+      const wrong = rows.filter((r) => r.title !== "other");
+      const items = new Map<string, { id: string; read: Any }>();
+      for (const r of wrong) {
+        const read: Any = await rowNow(r);
+        await put(r, { amount: { value: "7", unit: "g" } }, read.ver);
+        const late = await put(r, { amount: { value: "8", unit: "g" } }, read.ver);
+        const id = JSON.stringify(late).match(/"item":"(pi_\w+)"/)?.[1] as string;
+        expect(id).toBeDefined();
+        items.set(r.id, { id, read });
+      }
+      if (repaired) {
+        const { confirm } = await repairValues(s.store, ctx());
+        if (confirm !== undefined) await repairValues(s.store, ctx(), { confirm });
+      }
+      for (const r of wrong) {
+        const name = `${r.kind} ${r.title}`;
+        const { id, read } = items.get(r.id) as { id: string; read: Any };
+        const item: Any = await pending(s.store, ctx(), { id } as never);
+        const previous = item.previous.values ?? item.previous.spans[0].values;
+        expect(previous.amount, name).not.toEqual(read.values.amount);
+        await resolve(s.store, ctx(), {
+          id,
+          decision: "take_previous",
+          item_ver: item.item_ver,
+        } as never);
+        expect((await rowNow(r)).values.amount, name).toEqual(previous.amount);
+      }
+      await replays();
+    },
+  );
+
   it("the change it made stays in `history` while the value's source is being deleted", async () => {
     await end("withdrawn");
     const wrong = rows.filter((r) => r.title === "both" || r.title === "undo");

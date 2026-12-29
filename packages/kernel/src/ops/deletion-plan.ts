@@ -115,7 +115,6 @@ import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
-
 import { misreadFields } from "./wrong-rows.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */

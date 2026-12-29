@@ -8,8 +8,11 @@ import {
   cancelDeletion,
   confirmDeletion,
   executeDeletion,
+  pending,
   previewDeletion,
   repairValues,
+  resolve,
+  schemaDraft,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, describe, expect, it } from "vitest";
@@ -39,8 +42,15 @@ useResettledSample();
 describe.each(["none", "event", "state"] as const)("the log narrow, a row of %s", (kind) => {
   const dir = mkdtempSync(join(tmpdir(), "saveslot-resettled-narrow-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  /** Deletes what `text` said, of the kind's row `title`: confirmed, then carried out. */
-  const deleted = async (title: string, last: string, between: () => Promise<void>) => {
+  /**
+   * Deletes what `text` said, of the kind's row `title`: confirmed, then carried out, unless
+   * `between` says that it cancelled it.
+   */
+  const deleted = async (
+    title: string,
+    last: string,
+    between: (cancel: () => Promise<unknown>) => Promise<unknown>,
+  ) => {
     const [source] = await sql(
       `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND c.body LIKE $1`,
@@ -52,7 +62,12 @@ describe.each(["none", "event", "state"] as const)("the log narrow, a row of %s"
       binding,
       handle: "dc_narrow",
     } as never);
-    await between();
+    const cancel = () =>
+      cancelDeletion(s.store, anchor, ctx(), {
+        id: d.deletion.id,
+        request: { content: "cancel" },
+      } as never);
+    if ((await between(cancel)) === true) return;
     passGracePeriod();
     await executeDeletion(s.store, anchor, {
       tenant: TENANT,
@@ -99,6 +114,81 @@ describe.each(["none", "event", "state"] as const)("the log narrow, a row of %s"
         await sound();
       });
       for (const x of await reads(r)) expect(x).toBe(after);
+      expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    },
+  );
+
+  /** The sample's tables with `fee` filled in, then with the amount in kg again and `fee` shorter. */
+  const withFee = (base: number, step: "filled" | "shorter") => ({
+    slot: "home",
+    base_version: base,
+    timezone: "UTC",
+    tables: (["none", "event", "state"] as const).map((name) => ({
+      name,
+      kind: "base",
+      description: name,
+      time: {
+        none: { type: "none" },
+        event: { type: "event", field: "on" },
+        state: { type: "state", granularity: "date" },
+      }[name],
+      fields: [
+        { name: "title", type: "text", required: true, description: "title" },
+        ...(name === "event"
+          ? [{ name: "on", type: "date", required: true, description: "day" }]
+          : []),
+        {
+          name: "amount",
+          type: "quantity",
+          scale: 3,
+          rounding: "half_up",
+          unit: step === "filled" ? "g" : "kg",
+          description: "amount",
+        },
+        { name: "rate", type: "decimal", scale: 1, rounding: "half_up", description: "rate" },
+        { name: "note", type: "text", description: "note" },
+        {
+          name: "fee",
+          type: "decimal",
+          required: true,
+          scale: step === "filled" ? 2 : 1,
+          rounding: "half_up",
+          description: "fee",
+          ...(step === "filled" ? { backfill: { const: "1.36" } } : {}),
+        },
+      ],
+    })),
+  });
+
+  it.each(["carried out", "cancelled"])(
+    "put right, a constant filled in, converted again, then its last word deleted: %s",
+    async (end) => {
+      await load("narrow");
+      const { confirm } = await repairValues(s.store, ctx());
+      await repairValues(s.store, ctx(), { confirm: confirm as string });
+      for (const step of ["filled", "shorter"] as const) {
+        const sv = Number((await sql("SELECT current_sv FROM slots"))[0].current_sv);
+        const { item }: Any = await schemaDraft(s.store, ctx(), {
+          document: withFee(sv, step),
+        } as never);
+        if (item === undefined) continue;
+        const { item_ver }: Any = await pending(s.store, ctx(), { id: item.id } as never);
+        await resolve(s.store, ctx(), { id: item.id, decision: "confirm", item_ver } as never);
+      }
+      const r = await rowOf("differs");
+      const now = async () => {
+        const { amount, rate, fee } = (await rowNow(r)).values;
+        return `${amount.value} ${amount.unit} ${rate} ${fee}`;
+      };
+      expect(await now()).toBe("5 kg 1.4 1.4");
+      await sound();
+      await deleted("differs", "two", async (cancel) => {
+        expect(await now()).toBe("5 kg 1.3 1.4");
+        await sound();
+        if (end === "cancelled") await cancel();
+        return end === "cancelled";
+      });
+      expect(await now()).toBe(end === "cancelled" ? "5 kg 1.4 1.4" : "5 kg 1.3 1.4");
       expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
     },
   );
