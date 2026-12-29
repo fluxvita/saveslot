@@ -6,12 +6,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type LinkedProvider,
+  linkedProviders,
   readsList,
   type StorageBackend,
   schemaDraft,
   type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../../test-backend/src/second-connection.fixture.ts";
@@ -658,6 +661,65 @@ describe("an Artifact shared by an invitation", () => {
         await change("FROM spend", "FROM gone");
         const r = await list();
         expect(r).toMatchObject({ blocked: "share_unavailable" });
+        expect(r).not.toHaveProperty("gives");
+        expect(r.invitations[0]).toMatchObject({ status: "accepted", account: "A name" });
+        expect(r.invitations[0]).not.toHaveProperty("acceptance");
+      },
+      T,
+    );
+
+    it(
+      "one that reads a linked table: that, and neither what it gives nor an acceptance",
+      async () => {
+        const text = (name: string) => ({ name, type: "text" as const, description: name });
+        const bank: LinkedProvider = {
+          ...unsupportedProvider(),
+          resolve: async () => ({
+            outcome: "resolved",
+            resolution: {
+              fields: [
+                { name: "day", type: "date", description: "the day" },
+                text("item"),
+                text("amount"),
+              ],
+              time: { type: "event", field: "day" },
+              structure_version: "1",
+            },
+          }),
+        };
+        slot = `bank_${++n}`;
+        const document = {
+          slot,
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "spend",
+              kind: "base",
+              description: "one row per purchase",
+              time: { type: "none" },
+              fields: [text("item"), text("amount")],
+            },
+            {
+              name: "payments",
+              kind: "linked",
+              description: "payments, from the bank",
+              link: { provider: "channels", target: "bank/payments" },
+            },
+          ],
+        };
+        await schemaDraft(t.store, call().ctx, { document } as never, {
+          linked: linkedProviders({ channels: bank }),
+        });
+        artifact = await create();
+        await accepted();
+        // Of the table of the slot's own first: so what follows is for the linked one.
+        const own = await list();
+        expect(own).toHaveProperty("gives");
+        expect(own.invitations[0]).toHaveProperty("acceptance");
+        await change("FROM spend", "FROM payments");
+        const r = await list();
+        expect(r).toMatchObject({ blocked: "share_linked_table" });
         expect(r).not.toHaveProperty("gives");
         expect(r.invitations[0]).toMatchObject({ status: "accepted", account: "A name" });
         expect(r.invitations[0]).not.toHaveProperty("acceptance");
