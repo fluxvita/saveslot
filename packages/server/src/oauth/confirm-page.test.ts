@@ -9,6 +9,7 @@
 // that needs a fresh login is refused. The identity provider is the test's own, signing in by a
 // cookie. Fictional IDs, names and values.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -610,10 +611,8 @@ describe("the page, pending_item", () => {
       const token = tokenOf(u.pending[0].confirm_url);
       const r = await get(`/confirm/${token}`, "s-0");
       expect(r.status).toBe(200);
-      for (const [k, v] of PAGE_HEADERS) expect(r.headers.get(k)).toBe(v);
-      expect(r.headers.get("content-security-policy")).toBe(
-        "default-src 'none'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-      );
+      const policy = "content-security-policy";
+      for (const [k, v] of PAGE_HEADERS) if (k !== policy) expect(r.headers.get(k)).toBe(v);
       expect(r.headers.get("cache-control")).toBe("no-store");
       expect(r.headers.get("x-frame-options")).toBe("DENY");
       expect(r.headers.get("cross-origin-opener-policy")).toBe("same-origin");
@@ -629,7 +628,16 @@ describe("the page, pending_item", () => {
       const choices = [...html.matchAll(/name="choice" value="([^"]+)"/g)].map((m) => m[1]);
       expect(choices).toEqual(["confirm", "reject", "decline"]);
       expect(html).not.toContain("<script");
-      expect(html).not.toContain("<style");
+      // One style, allowed by its hash and nothing wider; no element has one of its own.
+      const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1] as string);
+      expect(styles).toHaveLength(1);
+      const hash = createHash("sha256")
+        .update(styles[0] as string)
+        .digest("base64");
+      expect(r.headers.get(policy)).toBe(
+        `default-src 'none'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'sha256-${hash}'`,
+      );
+      expect(html).not.toMatch(/<[^>]*\sstyle=/);
       expect((await row(token))?.shown_at).toBe(clock);
       // GET does not use it.
       expect((await row(token))?.used_at).toBeNull();

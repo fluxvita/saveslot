@@ -82,6 +82,31 @@ describe("the parameters", () => {
   });
 });
 
+it("a share resumed: the old SQL above the new, both whole, not in columns", () => {
+  const sql = (where: string) => `SELECT kind, sum(amount) AS total FROM expenses ${where}`;
+  const html = shown("artifact.share_confirm", {
+    artifact: { id: "af_1", title: "Weekly spending" },
+    slot: home,
+    columns: { daily: ["kind", "total"] },
+    params: [],
+    changes: {
+      queries: [
+        { name: "daily", before: { sql: sql("WHERE kind <> 'rent'") }, after: { sql: sql("") } },
+      ],
+      params: [],
+      columns_added: [],
+      columns_removed: [],
+      tables: [],
+    },
+  });
+  expect(html).not.toContain("<table");
+  const at = [t.share.before, "&lt;&gt; ", t.share.after, "FROM expenses </bdi>"].map((s) =>
+    html.indexOf(s, html.indexOf('class="compare"')),
+  );
+  expect(at).not.toContain(-1);
+  expect(at).toEqual(at.toSorted((a, b) => a - b));
+});
+
 it("a new token is on the result once, with what to do if it is lost", () => {
   const p = op("connections.issue", { name: "phone", scopes: ["a"], slots: "all" });
   const html = operationResult(t, p, { token: "slt_example" });

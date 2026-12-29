@@ -18,8 +18,8 @@
 // `CONFIRM_CLICK_DELAY_MS` of the page being shown: refused, the token not used); the form token,
 // bound to the choices the page offered, and the choice one of them or Decline; then the token is
 // used, once, whatever follows: Decline executes nothing, a choice runs what the kind executes.
-// Whether a token is used or expired is said only to a user of its account, after the login. The pages carry the login page's headers (02-architecture; no script, no style,
-// nothing loaded), with `Cross-Origin-Opener-Policy: same-origin`. The token is only in the path:
+// Whether a token is used or expired is said only to a user of its account, after the login. The pages carry the login page's headers (02-architecture; no script,
+// nothing loaded) and one style of their own, with `Cross-Origin-Opener-Policy: same-origin`. The token is only in the path:
 // the routes are logged by name, never by path.
 
 import { randomBytes } from "node:crypto";
@@ -220,12 +220,13 @@ export async function handleConfirm(
       `<input type="hidden" name="form_token" value="${escapeHtml(formToken)}">`,
       `<input type="hidden" name="offered" value="${escapeHtml(offered)}">`,
       `<p>${escapeHtml(t.signedInAs(who.name))}</p>`,
+      `<div class="choices">`,
       ...view.choices.map(
         (c) =>
-          `<p><button type="submit" name="choice" value="${escapeHtml(c.value)}">${escapeHtml(c.label)}</button></p>`,
+          `<button type="submit" name="choice" value="${escapeHtml(c.value)}">${escapeHtml(c.label)}</button>`,
       ),
-      `<p><button type="submit" name="choice" value="${DECLINE}">${escapeHtml(t.decline)}</button></p>`,
-      "</form>",
+      `<button type="submit" name="choice" value="${DECLINE}">${escapeHtml(t.decline)}</button>`,
+      "</div></form>",
     );
     return send(res, status, page(t, parts.join("\n")));
   };

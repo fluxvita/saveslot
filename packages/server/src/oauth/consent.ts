@@ -175,7 +175,7 @@ const ARROW_ICON =
  * The pages' look: a white card on a softly lit ground, the handheld at its corner, amber for the
  * one main button. Everything is in the page itself: it loads no font, style or image.
  */
-const STYLE = `*{box-sizing:border-box}
+export const STYLE = `*{box-sizing:border-box}
 ::selection{background:#fbe3a6;color:#161a2b}
 html{color-scheme:light;min-height:100%;background:#fcfbf8}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column;color:#161a2b;font:14.5px/1.6 Geist,-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
