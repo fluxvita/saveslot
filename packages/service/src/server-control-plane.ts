@@ -89,10 +89,8 @@ export interface ControlDb {
  * (12-artifacts/04-lifecycle §2), both empty: it only adds. 6 adds what a whole tenant's deletion
  * keeps (02-architecture §9 «Deleting a whole tenant (server mode)»): `tenants`' deletion columns and its three
  * deletion states, `deleted_tenants`, `tenant_deletion_keys`; and the due-time index covers the
- * entries `intent` too. 7 adds the names of
- * a tenant and of its user, and the invitations to other accounts (§9 «Inviting and confirming»).
- * Format 7 is not released yet: what this version adds to the control tables goes into its step, as
- * only a released format keeps a sample to upgrade from (02-architecture §8 «The control database's upgrade»).
+ * entries `intent` too. 7 adds the names of a tenant and of its user, and the invitations to other
+ * accounts (§9 «Inviting and confirming»).
  */
 export const CONTROL_FORMAT = 7;
 

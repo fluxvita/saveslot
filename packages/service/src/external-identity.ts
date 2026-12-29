@@ -120,9 +120,6 @@ import { createServerTenant, creatingBusy, ServerTenantError } from "./server-te
  * OAuth client that started a login with its state (`external_states.client_id`). 4 records when a
  * login was established and the person's last interactive sign-in (`external_logins.created_at`,
  * `auth_time`).
- *
- * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
- * database a build of `main` made in between has to be made again.
  */
 export const EXTERNAL_FORMAT = 4;
 

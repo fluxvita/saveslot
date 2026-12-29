@@ -44,6 +44,11 @@ export interface Tx extends ReadTx {
    * has none: its caller runs the statements with `exec` (02-architecture §7 «Dropping a table waits a bounded time»).
    */
   execBounded?(statements: readonly string[], ms: number): Promise<void>;
+  /**
+   * Lets the role restricted SQL runs as (./sql-reader.ts) read `tables`, by their physical names,
+   * made in this transaction. Absent, or with no such role: nothing to do.
+   */
+  letReaderRead?(tables: readonly string[]): Promise<void>;
 }
 
 /** Reference to a physical snapshot. Used only to speed things up; treated as a backup. Not in v1. */

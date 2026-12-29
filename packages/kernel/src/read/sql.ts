@@ -9,7 +9,8 @@
 //
 // The session. A statement of the caller runs with `standard_conforming_strings = on` (the printed
 // string literals leave a backslash alone), `search_path = pg_catalog` (functions are printed
-// without a schema, tables with theirs), and on a backend that has one, a `statement_timeout`.
+// without a schema, tables with theirs), and on a backend that has one, a `statement_timeout`; where
+// the deployment has a role for it, as that role (store/sql-reader.ts).
 // They are set for the transaction (`SET LOCAL`) and put back before the read record is worked out,
 // which reads the kernel's own tables by the search path they are kept under.
 //
@@ -67,6 +68,7 @@ import {
   type TableRead,
 } from "../rules/index.ts";
 import { type ReadTx, type SqlValue, sqlStateOf } from "../store/ports.ts";
+import type { SqlReader } from "../store/sql-reader.ts";
 import { startOfDay, zonedText } from "../time/index.ts";
 import { formerVersions, switchedVersionAt } from "./former.ts";
 import { byDay, linkedWindow } from "./linked.ts";
@@ -116,6 +118,11 @@ export interface SqlInput {
    * (store/session-role.ts). Absent, nothing is compared.
    */
   readonly role?: string;
+  /**
+   * The role the statement itself runs as, where the deployment has one and it may read every table
+   * the statement names (store/sql-reader.ts). Absent: as the transaction's.
+   */
+  readonly reader?: SqlReader;
   readonly actor: ReadEntry["actor"];
   readonly task: string | null;
   /** The entry instant: the evaluation time when the call gives no `at`. */
@@ -637,6 +644,54 @@ export function refuseFieldLevel(v: Visibility): void {
   }
 }
 
+/**
+ * Sets the session a caller's statement runs in, for the transaction, and gives what puts it back.
+ * With a `reader`, its role too, where it may read every one of `tables`, those the statement as
+ * rewritten names: asked once, here, before it runs. Whether the role may be set goes by the
+ * session's user, as the database judges it, not by a role the login sets by default. Where it may
+ * not, the statement runs as it would without one, and the reader is told.
+ */
+async function enterSession(
+  tx: ReadTx,
+  tables: readonly string[],
+  reader: SqlReader | undefined,
+): Promise<{ readonly leave: () => Promise<void> }> {
+  const was = (
+    reader === undefined
+      ? await tx.query<{ search_path: string }>("SHOW search_path")
+      : await tx.query<{ search_path: string; role: string; readable: number | null }>(
+          `SELECT current_setting('search_path') AS search_path, current_setting('role') AS role, (
+             SELECT CASE WHEN pg_has_role(session_user, r.oid, 'SET')
+                 AND has_schema_privilege(r.oid, 'public', 'USAGE') THEN (
+               SELECT count(*)::int FROM pg_catalog.pg_class c
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'public' AND c.relname = ANY($2::text[])
+                 AND has_table_privilege(r.oid, c.oid, 'SELECT')) END
+             FROM pg_catalog.pg_roles r WHERE r.rolname = $1) AS readable`,
+          [reader.role, tables] as never,
+        )
+  ).rows[0] as { search_path?: string; role?: string; readable?: number | null } | undefined;
+  if (was?.search_path === undefined) throw new Error("the search path is not readable");
+  const as = reader !== undefined && was.readable === tables.length ? reader.role : undefined;
+  if (reader !== undefined && as === undefined)
+    reader.onMissing?.(typeof was.readable === "number" ? tables.length - was.readable : undefined);
+  const settings =
+    "set_config('standard_conforming_strings', 'on', true), set_config('search_path', 'pg_catalog', true)";
+  if (as === undefined) await tx.query(`SELECT ${settings}`);
+  else await tx.query(`SELECT ${settings}, set_config('role', $1, true)`, [as]);
+  return {
+    leave: async () => {
+      const path = was.search_path as string;
+      if (as === undefined) await tx.query("SELECT set_config('search_path', $1, true)", [path]);
+      else
+        await tx.query("SELECT set_config('role', $2, true), set_config('search_path', $1, true)", [
+          path,
+          was.role as string,
+        ]);
+    },
+  };
+}
+
 export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   const begun = (input.clock ?? (() => performance.now()))();
   const params = input.params;
@@ -753,10 +808,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   }
 
   // The session, then the statement.
-  const saved = (await tx.query<{ search_path: string }>("SHOW search_path")).rows[0]?.search_path;
-  if (saved === undefined) throw new Error("the search path is not readable");
-  await tx.query("SET LOCAL standard_conforming_strings = on");
-  await tx.query("SET LOCAL search_path = pg_catalog");
+  const session = await enterSession(tx, rewritten.physical, input.reader);
   if (input.timeoutMs !== undefined) {
     if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1)
       throw new Error("a statement timeout is a whole number of milliseconds");
@@ -783,10 +835,19 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
     for (const t of rewritten.tables)
       identities.set(`${t.slot}/${t.table.id}`, await identitiesOf(tx, t, arm));
   } catch (e) {
-    if (e instanceof ReadError) throw e;
+    // Not the database's: the transaction goes on taking statements, as the role it had.
+    if (e instanceof ReadError) {
+      // Cancelled by the last statement's limit: the transaction is aborted, and runs nothing more.
+      await session.leave().catch(() => {});
+      throw e;
+    }
+    // Refused by the database, for want of a privilege too: never run again as another role.
     throw failed(e, clock() - begun, input.onDatabaseError ?? logDatabaseError);
   }
-  await tx.query("SELECT set_config('search_path', $1, true)", [saved]);
+  // Under the last statement's limit still.
+  await session.leave().catch((e: unknown) => {
+    throw failed(e, clock() - begun, input.onDatabaseError ?? logDatabaseError);
+  });
 
   const shown = fetched.slice(0, rowsPerPage);
   // Linked tables read: one fetch a call, so no later page (04-contract «Reading linked tables»).
