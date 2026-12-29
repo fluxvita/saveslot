@@ -383,6 +383,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         events,
         items: logItems.items,
         layer: result.items,
+        before: result.before,
         after: result.replay.state,
         self,
         cancelled: d.confirmed,
