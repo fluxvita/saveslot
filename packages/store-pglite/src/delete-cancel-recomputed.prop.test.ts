@@ -11,10 +11,10 @@
 // - An item then decided gives the same row and leaves the same items open.
 // - No deletion left lists an entry an open item uses: carrying them out takes none away.
 // - The log replays the same from empty, after the cancellations and at the end.
+// - What `pending` shows of an open item beside its entries is the same: the values in effect where
+//   it is, and those at a conflict's merge base, both read at the item's version.
 //
-// What `pending` reads beside the log (a conflict's current side, read at the item's version) is
-// not compared: a cancellation that leaves an item's entries as they are does not move that. And
-// on a table without days, a candidate that repeats an earlier value of its field may name less in
+// On a table without days, a candidate that repeats an earlier value of its field may name less in
 // `deps` when given again: written, it names the write that changed the value since, though there
 // is no interval to cut (what a later deletion of that write finds is
 // delete-cancel-sources-left-out.test.ts's). It may name nothing more, and all others name the same.
@@ -257,12 +257,46 @@ async function decide({ how, which }: Decided): Promise<string> {
 }
 
 /**
+ * What `pending` shows of each open item beside its entries: the values in effect where it is (a
+ * conflict's `effective`, an awaiting item's `current`) and those at a conflict's merge base, with
+ * the writes that gave them (an operation after the writes, `last`, is a deletion's).
+ */
+async function shown(last: number) {
+  const out: Record<string, unknown> = {};
+  const side = (x: Any): unknown =>
+    x === undefined
+      ? undefined
+      : JSON.parse(
+          JSON.stringify(x, (key, v) =>
+            key === "actor" ? undefined : key === "seq" ? (v > last ? "after" : v) : v,
+          ),
+        );
+  for (const [id, x] of await h.items()) {
+    if (x.state !== "open") continue;
+    const p = (await pending(h.s.store, h.ctx(), { id })) as Any;
+    // An open item always has one of the two: without it nothing would be compared.
+    expect(p.effective ?? p.current).toBeDefined();
+    out[openName(x)] = {
+      now: side(p.effective ?? p.current),
+      previous: side(p.previous),
+    };
+  }
+  return out;
+}
+
+/**
  * What the row and its items are, then after the decision (the items by name: its events are at
  * other places in a log with other deletions), then with the deletions `left` carried out.
  */
-async function settle(left: readonly string[], decided: Decided | undefined, side: string) {
+async function settle(
+  left: readonly string[],
+  decided: Decided | undefined,
+  side: string,
+  written: number,
+) {
   const items = await plain();
   const row = await cells(false);
+  const show = await shown(written);
   expect({ side, listed: await listed() }).toEqual({ side, listed: [] });
   expect({ side, replay: await h.replaysTheSame() }).toEqual({ side, replay: [] });
   const last = await h.tail();
@@ -283,7 +317,7 @@ async function settle(left: readonly string[], decided: Decided | undefined, sid
     expect({ side, items: out.items }, "carried out").toEqual({ side, items });
   if (left.length > 0 || decision !== undefined)
     expect({ side, replay: await h.replaysTheSame() }).toEqual({ side, replay: [] });
-  return { items, row, decision, after, out };
+  return { items, row, show, decision, after, out };
 }
 
 /**
@@ -366,6 +400,7 @@ async function check(
   const refused = writesRefused.map((r) => `write: ${r}`);
   const reached = new Set(kindsOf(x, made));
   const first = await plain();
+  const written = await h.tail();
   const end = (e: Reached["end"]): Reached => ({ end: e, refused, reached });
   if (Object.keys(first).length === 0) return end("nothing open");
   const itemsOf = new Map<number, number>();
@@ -427,6 +462,7 @@ async function check(
     pendingOnes.map((i) => ids[i] as string),
     x.decided,
     "cancelled",
+    written,
   );
 
   expect((await make(x)).made).toEqual(made);
@@ -440,7 +476,7 @@ async function check(
       return end("refused without the others");
     }
   }
-  const want = await settle(left, x.decided, "never confirmed");
+  const want = await settle(left, x.decided, "never confirmed", written);
   const less = () => reached.add("a candidate naming less than when written");
   const { items, out } = got;
   expect({
@@ -514,6 +550,237 @@ describe("an item open all along", () => {
       await holds({ ...x, words: ["w3", "w1"], order });
     },
   );
+});
+
+describe("what an open item shows as in effect, read at its version", () => {
+  it.each([{ order: [0] }, { order: [1] }, { order: [2] }, { order: [0, 1] }, { order: [2, 0] }])(
+    "a value given back to a stretch another write covers: cancelled $order",
+    async ({ order }) => {
+      const x: History = {
+        fields: ["amount", "place"],
+        together: ["amount", "place"],
+        required: ["amount"],
+        writes: [
+          { set: { amount: "0", place: "0" }, from: 0, to: "open" },
+          {
+            set: { amount: "1", place: "1" },
+            from: 9,
+            to: "next_change",
+            apart: true,
+            dates: true,
+            overwrites: true,
+          },
+          {
+            set: { amount: "2", place: "2" },
+            from: 19,
+            to: "next_change",
+            apart: true,
+            dates: true,
+            overwrites: true,
+          },
+          { set: { amount: "3" }, from: 13, to: "next_change", overwrites: true },
+          { does: "revoke", from: 40, to: 57, seen: 1 },
+        ],
+      };
+      const words = ["place of w1", "dates of w2", "amount of w1"];
+      await holds({ ...x, words, order });
+    },
+  );
+
+  // Not a member of the item, and named by none of its entries: only what it shows says it changed.
+  it("a write a deletion puts in effect over a candidate: shown at once, and not once cancelled", async () => {
+    await make({
+      fields: ["amount", "place", "note"],
+      writes: [
+        { set: { amount: "0", place: "0" }, from: 0, to: "open" },
+        { set: { note: "1" }, from: 7, to: 18 },
+        { set: { amount: "2", place: "2", note: "2" }, from: 10, to: "open", seen: 1 },
+        { set: { amount: "3", place: "3" }, from: 51, to: "open", seen: 0 },
+        { set: { amount: "4", place: "4" }, from: 5, to: "open", seen: 0 },
+      ],
+    });
+    const conflict = async () => {
+      for (const [id, x] of await h.items()) {
+        if (x.state !== "open" || !openName(x).startsWith("conflict")) continue;
+        const p = (await pending(h.s.store, h.ctx(), { id })) as Any;
+        if (p.effective.spans?.[0]?.values?.amount === undefined) continue;
+        return {
+          item_ver: p.item_ver,
+          amounts: p.effective.spans.map((y: Any) => [y.valid_from, y.values?.amount]),
+        };
+      }
+      return undefined;
+    };
+    const before = await conflict();
+    expect(before?.amounts).toEqual([
+      [day(5), "0"],
+      [day(51), "3"],
+    ]);
+    const deletion = await h.deleteAll(["w1"], "D");
+    expect((await conflict())?.amounts).toEqual([
+      [day(5), "0"],
+      [day(10), "2"],
+      [day(51), "3"],
+    ]);
+    await h.cancel(deletion.id);
+    expect((await conflict())?.amounts).toEqual(before?.amounts);
+    expect(await h.replaysTheSame()).toEqual([]);
+  });
+
+  /** The open item on `unit` as `pending` gives it. */
+  const itemOn = async (unit: string): Promise<Any> => {
+    for (const [id, x] of await h.items()) {
+      if (x.state !== "open") continue;
+      const p = (await pending(h.s.store, h.ctx(), { id })) as Any;
+      if (p.target.unit.includes(unit)) return p;
+    }
+    throw new Error(`no open item on ${unit}`);
+  };
+  const decided = (p: Any, decision: string) =>
+    resolve(
+      h.s.store,
+      h.ctx(),
+      { id: p.id, item_ver: p.item_ver, decision } as never,
+      { anchor: h.anchor } as never,
+    );
+
+  // What an item shows beside the row: here what taking a candidate or going back would change. An
+  // item a deletion left behind is told by another on the row, confirmed and cancelled: that gives
+  // every open item its contents of now, and changes nothing itself.
+  it("leaves no item behind of which only the contents beside the row's values change", async () => {
+    const set = (v: string) => ({ amount: v, place: v });
+    await make({
+      fields: ["amount", "place"],
+      required: ["amount"],
+      writes: [
+        { set: set("0"), from: 10, to: "open" },
+        { set: set("1"), from: 0, to: "open", overwrites: true },
+        { set: set("2"), from: 0, to: 12, seen: 0 },
+        { set: set("3"), from: 0, to: 12, dates: true, apart: true, seen: 0 },
+      ],
+    });
+    const all = async () => {
+      const out: Record<string, unknown> = {};
+      for (const [id, x] of await h.items()) {
+        if (x.state !== "open") continue;
+        const { item_ver: _, ...shows } = (await pending(h.s.store, h.ctx(), { id })) as Any;
+        out[id] = shows;
+      }
+      return out;
+    };
+    for (const words of ["w1", "amount of w3"]) {
+      await h.deleteAll([words], `D of ${words}`);
+      const left = await all();
+      expect(Object.keys(left).length).toBeGreaterThan(0);
+      await h.cancel((await h.deleteAll([FAR], `far after ${words}`)).id);
+      expect(await all(), words).toEqual(left);
+    }
+  });
+
+  // `take_previous` writes back what is at the merge base: decided on the older version, it would
+  // leave the field empty and take the value in effect with it.
+  it.each(["state", "event", "none"] as const)(
+    "a value at the merge base deleted, on a table of kind %s: a new version, the old one refused",
+    async (time) => {
+      const set = (place: string) => ({ amount: "1", place });
+      await make({
+        time,
+        fields: ["amount", "place"],
+        required: ["amount"],
+        writes: [
+          { set: { amount: "1" }, from: 0, to: "open" },
+          { set: set("1"), from: 0, to: "open", apart: true, dates: true },
+          { set: { place: "2" }, from: 0, to: "open", dates: true, overwrites: true },
+          { does: "revoke", from: 0, to: "open", seen: 1 },
+        ],
+      });
+      const was = await itemOn("*");
+      const d = await h.deleteAll(["place of w1"], "D");
+      const now = await itemOn("*");
+      expect(JSON.stringify(now.effective)).toBe(JSON.stringify(was.effective));
+      expect(JSON.stringify(now.previous)).not.toBe(JSON.stringify(was.previous));
+      expect(now.item_ver).not.toBe(was.item_ver);
+      await h.carryOut(d.id);
+      await expect(decided(was, "take_previous")).rejects.toMatchObject({
+        code: "confirmation_mismatch",
+      });
+    },
+  );
+
+  // The row goes with its required value though no revoke is on it, and comes back with it.
+  it.each(["event", "none"] as const)(
+    "a row that a deletion takes away and its cancellation gives back, on a table of kind %s",
+    async (time) => {
+      await make({
+        time,
+        fields: ["amount", "place", "note"],
+        required: ["amount"],
+        writes: [
+          { set: { amount: "0", place: "0" }, apart: true },
+          { set: { note: "1" }, overwrites: true },
+          { set: { note: "2" }, seen: 0 },
+        ],
+      });
+      const was = await itemOn("note");
+      expect(was.effective.exists).toBe(true);
+      const d = await h.deleteAll(["w0"], "D");
+      expect((await itemOn("note")).effective.exists).toBe(false);
+      await h.cancel(d.id);
+      expect((await itemOn("note")).effective).toEqual(was.effective);
+      expect(await h.replaysTheSame()).toEqual([]);
+    },
+  );
+
+  it("keeps its version while what it shows stays: a deletion on other days, and its cancellation", async () => {
+    await make({
+      fields: ["amount", "place"],
+      writes: [
+        { set: { amount: "0", place: "0" }, from: 0, to: "open" },
+        { set: { amount: "1" }, from: 10, to: "open" },
+        { set: { amount: "2" }, from: 20, to: "open", seen: 0 },
+        { does: "revoke", from: 40, to: 57, seen: 0 },
+      ],
+    });
+    const versions = async () => {
+      const out: string[] = [];
+      for (const [id, x] of await h.items())
+        if (x.state === "open")
+          out.push(((await pending(h.s.store, h.ctx(), { id })) as Any).item_ver);
+      return out.sort();
+    };
+    const before = await versions();
+    expect(before).toHaveLength(2);
+    const deletion = await h.deleteAll([FAR], "D");
+    expect(await versions()).toEqual(before);
+    await h.cancel(deletion.id);
+    expect(await versions()).toEqual(before);
+  });
+
+  // The day w1's words state is where w3 ends, by a block the deletion of w2 also lists.
+  it("a stretch cut at a day a write kept states", async () => {
+    await holds({
+      fields: ["note", "amount", "place"],
+      together: ["amount", "place"],
+      required: ["amount"],
+      writes: [
+        { set: { note: "0", amount: "0", place: "0" }, from: 0, to: "open" },
+        { set: { amount: "0" }, from: 27, to: 28, dates: true, seen: 0 },
+        { set: { amount: "2", place: "2" }, from: 27, to: 28, by: "user", seen: 0 },
+        {
+          set: { amount: "3", place: "3" },
+          from: 23,
+          to: "next_change",
+          apart: true,
+          by: "user",
+          seen: 2,
+        },
+        { does: "revoke", from: 57, to: 86, seen: 1 },
+        { does: "revoke", seen: 2 },
+      ],
+      words: ["w1", "w2", "dates of w1"],
+      order: [0, 2],
+    });
+  });
 });
 
 it("one write with candidates in several items: every item the deletion opened is closed", async () => {

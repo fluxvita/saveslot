@@ -325,6 +325,19 @@ describe("an undo that leaves no value, and a correction given neither end", () 
   );
 
   it(
+    "existence running on by a deleted write's words only: its open end is left out",
+    async () => {
+      await put("kept a", on("01", "10", { a: "1" }));
+      const undone = await put("DEL a", { ...on("10", undefined, { a: "2" }), valid_to: "open" });
+      const x = await put("undo it", { intent: "correct", revert: { undo: undone } });
+      expect(await entry(x, "*")).toEqual([["2026-11-10", null]]);
+      await deleteIt();
+      expect(await entry(x, "*")).toEqual([["2026-11-10", "—"]]);
+    },
+    T,
+  );
+
+  it(
     "a correction given neither end does not state the open end it was given",
     async () => {
       await put("kept a", on("01", "20", { a: "1" }));
