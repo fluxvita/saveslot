@@ -14,6 +14,7 @@ import {
   type ActivityWaitLimits,
   DEFAULT_APP_ROLE,
   DEFAULT_DELETION_GRACE_S,
+  DEFAULT_SQL_ROLE,
   MAX_DELETION_GRACE_S,
   type ProxyEntryProblem,
   parseProxyEntry,
@@ -55,6 +56,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_TENANT_IDLE",
   "SAVESLOT_RESIDUE_REWRITE_LIMIT_MB",
   "SAVESLOT_APP_ROLE",
+  "SAVESLOT_SQL_ROLE",
   "SAVESLOT_TENANT_DELETION_GRACE",
   "SAVESLOT_CALL_RECORDS",
   "SAVESLOT_SETUP_URL",
@@ -211,6 +213,11 @@ export interface ServerConfig {
    * environment always has it).
    */
   readonly appRole?: string;
+  /**
+   * The role restricted SQL runs as (06-cli §4.1 `SAVESLOT_SQL_ROLE`; 02-architecture §7
+   * «Restricted SQL on PostgreSQL»). Absent: `DEFAULT_SQL_ROLE`.
+   */
+  readonly sqlRole?: string;
   /**
    * A whole tenant's deletion's default grace period, in seconds (`SAVESLOT_TENANT_DELETION_GRACE`,
    * 0 to 21 days; 02-architecture §9 «Deleting a whole tenant (server mode)»). Absent:
@@ -739,12 +746,20 @@ export function readServerConfig(
     take("SAVESLOT_TENANT_CONNECTIONS", false, within(MAX_TENANT_CONNECTIONS)) ??
     DEFAULT_TENANTS.maxOpen;
   // A PostgreSQL role name: 1 to 63 bytes, no control characters (it is written quoted).
-  const appRole =
-    take("SAVESLOT_APP_ROLE", false, (s) => {
-      if (Buffer.byteLength(s, "utf8") > 63 || /\p{Cc}/u.test(s))
-        throw new Bad("a role name, at most 63 bytes");
-      return s;
-    }) ?? DEFAULT_APP_ROLE;
+  const roleName = (s: string): string => {
+    if (Buffer.byteLength(s, "utf8") > 63 || /\p{Cc}/u.test(s))
+      throw new Bad("a role name, at most 63 bytes");
+    return s;
+  };
+  const appRole = take("SAVESLOT_APP_ROLE", false, roleName) ?? DEFAULT_APP_ROLE;
+  // Not one role for both: restricted SQL would own the application layer's tables.
+  const sqlRole = take("SAVESLOT_SQL_ROLE", false, roleName) ?? DEFAULT_SQL_ROLE;
+  if (sqlRole === appRole)
+    problems.push({
+      kind: "malformed",
+      variable: "SAVESLOT_SQL_ROLE",
+      what: "another role than SAVESLOT_APP_ROLE",
+    });
   const idleSeconds =
     take("SAVESLOT_TENANT_IDLE", false, within(MAX_TENANT_IDLE_SECONDS)) ??
     DEFAULT_TENANTS.idleSeconds;
@@ -849,6 +864,7 @@ export function readServerConfig(
     tenants: { maxOpen, idleSeconds, readConnections },
     residueRewriteLimitMb,
     appRole,
+    sqlRole,
     deletionGraceSeconds,
     ...(callRecords ? { callRecords: true as const } : {}),
     ...(setupUrl !== undefined ? { setupUrl } : {}),

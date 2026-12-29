@@ -253,7 +253,11 @@ async function reaches(tx: AppTx): Promise<boolean> {
 }
 
 /** Runs `statement` in a savepoint, a failure with one of `states` taken as done by another. */
-async function tolerating(tx: AppTx, statement: string, states: readonly string[]): Promise<void> {
+export async function tolerating(
+  tx: AppTx,
+  statement: string,
+  states: readonly string[],
+): Promise<void> {
   await tx.query("SAVEPOINT app_role");
   try {
     await tx.query(statement);

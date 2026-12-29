@@ -78,6 +78,7 @@ const record = (db: ControlDb, cell: CellIdentity) =>
       deletionGraceS: 0,
       cell,
       appRole: "saveslot_app",
+      sqlRole: "saveslot_sql",
       recentLoginSeconds: 600,
     }),
     { exclusive: true },

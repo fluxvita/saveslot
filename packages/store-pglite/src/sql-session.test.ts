@@ -69,14 +69,14 @@ describe("the settings of the session", () => {
     const r = await runSql(s, { sql: "SELECT note FROM spend" });
     const texts = r.statements.map((x) => x.text);
     const at = (needle: string) => texts.findIndex((t) => t.includes(needle));
-    expect(texts).toContain("SET LOCAL standard_conforming_strings = on");
-    expect(texts).toContain("SET LOCAL search_path = pg_catalog");
+    const set =
+      "set_config('standard_conforming_strings', 'on', true), set_config('search_path', 'pg_catalog', true)";
+    expect(texts).toContain(`SELECT ${set}`);
     const main = at("OFFSET 0 LIMIT");
-    expect(at("SET LOCAL search_path = pg_catalog")).toBeLessThan(main);
-    expect(at("SET LOCAL standard_conforming_strings = on")).toBeLessThan(main);
+    expect(at(set)).toBeLessThan(main);
     // Put back before the kernel's own tables are read for the record.
-    expect(at("SELECT set_config('search_path'")).toBeGreaterThan(main);
-    expect(at("SELECT set_config('search_path'")).toBeLessThan(at('FROM "t_t1_v1__ver"'));
+    expect(at("SELECT set_config('search_path', $1")).toBeGreaterThan(main);
+    expect(at("SELECT set_config('search_path', $1")).toBeLessThan(at('FROM "t_t1_v1__ver"'));
     expect(await settings()).toEqual(before);
   });
 

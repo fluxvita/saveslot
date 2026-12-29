@@ -53,6 +53,7 @@ export const TESTED = [
   "packages/server/src/oauth/operation-page.test.ts",
   "packages/service/src/server-tenant.test.ts",
   // Application-layer storage: its two layers of isolation are roles, a PostgreSQL server's.
+  "packages/service/src/sql-role.test.ts",
   "packages/service/src/app-storage.test.ts",
   // The Artifact deletion register's tables in the control database.
   "packages/service/src/artifact-register-server.test.ts",

@@ -32,6 +32,7 @@ const BASE: FingerprintInput = {
   deletionGraceS: 604800,
   cell: { by: "system_identifier", value: "7712000000000000001" },
   appRole: "saveslot_app",
+  sqlRole: "saveslot_sql",
   recentLoginSeconds: 600,
 };
 
@@ -53,6 +54,7 @@ describe("the fingerprint of a process's settings", () => {
       [{ ...BASE, deletionGraceS: 0 }, "deletion_grace"],
       [{ ...BASE, cell: { by: "system_identifier", value: "7712000000000000002" } }, "cell"],
       [{ ...BASE, appRole: "saveslot_app_staging" }, "app_role"],
+      [{ ...BASE, sqlRole: "saveslot_sql_staging" }, "sql_role"],
       [{ ...BASE, webOrigin: "https://view.example.com" }, "web"],
       [{ ...BASE, apiAliases: ["app.example.com"] }, "api_aliases"],
       [{ ...BASE, artifactUrl: "https://app.example.com/a/{id}" }, "artifact_url"],

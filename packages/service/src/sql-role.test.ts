@@ -1,0 +1,206 @@
+// The role restricted SQL runs as (02-architecture §7 «Restricted SQL on PostgreSQL»), on
+// PostgreSQL, as a service's role that is no superuser. That a statement ran as the role is told
+// by row security: a table with it on and no policy shows its rows to its owner alone.
+
+import {
+  createOpsContext,
+  createTenant,
+  loadRsql,
+  noteSqlReader,
+  schemaDraft,
+  sql,
+  type TenantStore,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PostgresBackend } from "../../store-postgres/src/index.ts";
+import { TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
+import {
+  type RoleDatabase,
+  roleDatabase,
+  roleName,
+} from "../../test-backend/src/role-database.fixture.ts";
+import { ident } from "./app-storage.ts";
+import { MissingGrants, openSqlRole } from "./sql-role.ts";
+
+const T = 120_000;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+
+it("a table the role may not read is told once a minute for each tenant", () => {
+  let now = 0;
+  const told: [string, number][] = [];
+  const m = new MissingGrants((tenant, n) => told.push([tenant, n]), { now: () => now });
+  m.tell("a", 1);
+  m.tell("a", 2);
+  m.tell("b", 1);
+  now = 59_999;
+  m.tell("a", 3);
+  now = 60_000;
+  m.tell("a", 4);
+  expect(told).toEqual([
+    ["a", 1],
+    ["b", 1],
+    ["a", 4],
+  ]);
+});
+
+describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreSQL", () => {
+  const made: { db: RoleDatabase; store: TenantStore; others: string[] }[] = [];
+  beforeAll(loadRsql, T);
+  afterAll(async () => {
+    for (const { db, store, others } of made) {
+      await store.close();
+      await db.drop(others);
+    }
+  }, T);
+
+  let minute = 0;
+  const ctx = () =>
+    createOpsContext({
+      tenant: `tn_${"3".repeat(26)}`,
+      actor: `u_${"4".repeat(26)}`,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_key_window: 86_400_000,
+      idempotency_window: 600_000,
+      now: new Date(Date.UTC(2026, 10, 5, 8, ++minute)).toISOString(),
+      confirmation: null,
+    });
+  const table = (name: string) => ({
+    name,
+    kind: "base",
+    description: name,
+    time: { type: "none" },
+    fields: [{ name: "word", type: "text", description: "a word" }],
+  });
+  const draft = (store: TenantStore, base: number | null, names: string[]) =>
+    schemaDraft(store, ctx(), {
+      document: { slot: "home", base_version: base, timezone: "UTC", tables: names.map(table) },
+    } as never);
+
+  /** A tenant with the table `notes` and a row, in a database of a role that is no superuser. */
+  const tenant = async (name: string, createrole: boolean) => {
+    const db = await roleDatabase({ name, createrole, tenant: true });
+    const role = roleName(`${name}_sql`);
+    const store = await new PostgresBackend({ cells: { c: db.cell } }).open(
+      { kind: "postgres", cell: "c", database: db.database },
+      { create: true },
+    );
+    made.push({ db, store, others: [role] });
+    await createTenant(store, ctx());
+    await draft(store, null, ["notes"]);
+    await write(store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "the word is plum" }],
+      ops: [{ intent: "insert", table: "notes", set: { word: "plum" } }],
+    } as never);
+    return { db, role, store };
+  };
+  const ask = async (store: TenantStore, text = "SELECT word FROM notes") =>
+    ((await sql(store, ctx(), { sql: text } as never)) as Any).rows;
+  /** The tables of the tenant the role may read. */
+  const readable = async (db: RoleDatabase, role: string) =>
+    (
+      await db.asServer(
+        `SELECT c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relkind = 'r' AND has_table_privilege($1, c.oid, 'SELECT')
+          ORDER BY 1`,
+        [role],
+      )
+    ).rows.map((x) => x["t"]);
+
+  it(
+    "made and granted; a statement runs as it, and the transaction goes on as the service's",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_a", true);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: true });
+      expect(await openSqlRole(store, role)).toEqual({ enabled: true });
+      // Of all the tenant's tables, the log's among them, the business table alone.
+      expect(await readable(db, role)).toEqual(["t_t1_v1"]);
+
+      noteSqlReader(store, { role });
+      expect(await ask(store)).toEqual([["plum"]]);
+      await db.asServer("ALTER TABLE t_t1_v1 ENABLE ROW LEVEL SECURITY");
+      expect(await ask(store)).toEqual([]);
+      noteSqlReader(store, undefined);
+      expect(await ask(store)).toEqual([["plum"]]);
+    },
+    T,
+  );
+
+  it(
+    "a table made later may be read from the transaction making it, with the role noted",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_b", true);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: true });
+      const missing: number[] = [];
+      noteSqlReader(store, { role, onMissing: (n) => missing.push(n) });
+      await draft(store, 1, ["notes", "places"]);
+      expect(await readable(db, role)).toEqual(["t_t1_v1", "t_t2_v2"]);
+      expect(await ask(store, "SELECT word FROM places")).toEqual([]);
+      expect(missing).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a table it may not read: answered as the service's role, and told; the next opening grants it",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_c", true);
+      await openSqlRole(store, role);
+      const missing: number[] = [];
+      noteSqlReader(store, { role, onMissing: (n) => missing.push(n) });
+      await db.asServer(`REVOKE SELECT ON t_t1_v1 FROM ${ident(role)}`);
+      expect(await ask(store)).toEqual([["plum"]]);
+      expect(missing).toEqual([1]);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: true });
+      expect(await ask(store)).toEqual([["plum"]]);
+      expect(missing).toEqual([1]);
+    },
+    T,
+  );
+
+  it(
+    "refused for a privilege while it runs: rejected, not run again as the service's role",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_d", true);
+      await openSqlRole(store, role);
+      // A policy with a function the role may not call: the owner, whom no policy holds, reads on.
+      for (const x of [
+        "CREATE FUNCTION public.no() RETURNS boolean LANGUAGE sql AS 'SELECT true'",
+        "REVOKE EXECUTE ON FUNCTION public.no() FROM PUBLIC",
+        "CREATE POLICY p ON t_t1_v1 USING (public.no())",
+        "ALTER TABLE t_t1_v1 ENABLE ROW LEVEL SECURITY",
+      ])
+        await db.asServer(x);
+      expect(await ask(store)).toEqual([["plum"]]);
+      noteSqlReader(store, { role });
+      await expect(ask(store)).rejects.toMatchObject({ code: "sql_rejected" });
+      // The connection goes on as the service's role.
+      noteSqlReader(store, undefined);
+      expect(await ask(store)).toEqual([["plum"]]);
+    },
+    T,
+  );
+
+  it(
+    "no role and none it may make; one with an attribute or in another role: not used, and why",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_e", false);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: false, why: "no_role" });
+      await db.asServer(`CREATE ROLE ${ident(role)} NOLOGIN`);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: false, why: "no_role" });
+      await db.asServer(`GRANT ${ident(role)} TO ${ident(db.role)} WITH INHERIT FALSE, SET TRUE`);
+      await db.asServer(`GRANT pg_read_all_data TO ${ident(role)}`);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: false, why: "role_attributes" });
+      await db.asServer(`REVOKE pg_read_all_data FROM ${ident(role)}`);
+      await db.asServer(`ALTER ROLE ${ident(role)} CREATEDB`);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: false, why: "role_attributes" });
+      await db.asServer(`ALTER ROLE ${ident(role)} NOCREATEDB`);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: true });
+    },
+    T,
+  );
+});
