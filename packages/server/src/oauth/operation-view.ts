@@ -80,7 +80,7 @@ const whole = (raw: string) =>
 
 /** A declaration to compare: a query's SQL as it is written, the rest of it below. */
 function declared(t: OperationTexts, x: Readonly<Record<string, unknown>> | undefined): string {
-  if (x === undefined) return escapeHtml(t.share.absent);
+  if (x === undefined) return `<p>${escapeHtml(t.share.absent)}</p>`;
   const { sql, ...rest } = x;
   return [
     ...(typeof sql === "string" ? [whole(sql)] : []),
@@ -94,7 +94,7 @@ function changesHtml(t: OperationTexts, c: ShareChanges): string {
     title: string,
     x: { before?: Record<string, unknown>; after?: Record<string, unknown> },
   ) =>
-    `<p>${typedName(t, title)}</p><table><tr><th>${escapeHtml(s.before)}</th><th>${escapeHtml(s.after)}</th></tr><tr><td>${declared(t, x.before)}</td><td>${declared(t, x.after)}</td></tr></table>`;
+    `<div class="compare"><p>${typedName(t, title)}</p><h3>${escapeHtml(s.before)}</h3>${declared(t, x.before)}<h3>${escapeHtml(s.after)}</h3>${declared(t, x.after)}</div>`;
   const columns = (xs: ShareChanges["columns_added"]) =>
     list(xs.map((x) => typedName(t, `${x.query}.${x.column}`)));
   return [
@@ -202,7 +202,7 @@ export function operationParams(
 
 /** Something given only on this page, once: a new token, or a link of a kind added later. */
 export const shownOnce = (t: OperationTexts, label: string, value: string, lost: string): string =>
-  `<p><strong>${escapeHtml(t.once)}</strong></p><dl>${row(label, `<code>${escapeHtml(value)}</code>`)}</dl><p>${escapeHtml(lost)}</p>`;
+  `<div class="once"><p><strong>${escapeHtml(t.once)}</strong></p><dl>${row(label, `<code>${escapeHtml(value)}</code>`)}</dl><p>${escapeHtml(lost)}</p></div>`;
 
 /** What it came to, for the page after the `POST`. */
 export function operationResult(t: OperationTexts, p: PendingOperation, result: unknown): string {
