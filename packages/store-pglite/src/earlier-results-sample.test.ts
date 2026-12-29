@@ -11,6 +11,7 @@ import { gunzipSync } from "node:zlib";
 import {
   appendImportEvent,
   importIntoStaging,
+  pending,
   query,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
@@ -156,6 +157,35 @@ describe.each(KINDS)("a log of 0.6.1, a table of kind %s", (kind) => {
     await replaysTheSame();
   }, 240_000);
 });
+
+// What an earlier version wrote in the item is not what this one is compared with: a decision being
+// made on the item still holds. Not of kind state: there the first write also gives the days, and its
+// deletion closes the item.
+it.each(["none", "event"])(
+  "a log of 0.6.1, an open item on a table of kind %s: keeps its version when another field's source is deleted, and when that is cancelled",
+  async (kind) => {
+    await imported(`${kind}-cancelled`);
+    const item = async () => {
+      const { rows } = await store().read((tx) =>
+        tx.query<{ id: string }>(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'conflict'",
+        ),
+      );
+      expect(rows).toHaveLength(1);
+      return (await pending(store(), ctx(), { id: rows[0]?.id as string } as never)) as Any;
+    };
+    const before = await item();
+    // The first write of the row: the conflict is on `word`, which it does not give.
+    const id = await remove(1);
+    const during = await item();
+    expect(during.blocked.deletions).toEqual([id]);
+    expect([during.item_ver, during.effective]).toEqual([before.item_ver, before.effective]);
+    await cancel(id);
+    expect(await item()).toEqual(before);
+    await replaysTheSame();
+  },
+  240_000,
+);
 
 // Before 0.6.2 an item was not restated when one it carries was: the last write-back keeps the
 // block the deletion of "medlar" gave it, by the first "quince", though the write-back it takes its

@@ -618,6 +618,28 @@ export function itemEventsOf(input: {
     slot: input.slot as never,
     blocks: { target: { item, reason: "deleted", by_event: self } } as never,
   }));
+  // What an open item's entries show on a state of the row. Worked out on both, not taken from the
+  // log for the one before: an earlier version may have written the same otherwise.
+  const showing = (state: RowState, x: LogItem, t: TrackedItem) => {
+    const members = new Set(
+      [...x.candidates]
+        .filter(([k]) => !x.dropped.has(k))
+        .flatMap(([k, b]) =>
+          [...hadOf(x, k)].map((g) => contributionKey((b as { event: number }).event, g)),
+        ),
+    );
+    const status = x.type === "conflict" ? "candidate" : "awaiting";
+    const refs = state.items
+      .filter(
+        (y) =>
+          y.status === status &&
+          (x.type === "conflict"
+            ? members.has(contributionKey(y.event, y.target))
+            : y.event === t.origin),
+      )
+      .map(refOf);
+    return withoutDeps(contentBlocks(itemContents(state, { ...t, refs }, at)));
+  };
   // Refreshed: judge's (members leaving), and every other open item an entry of which is listed.
   const gone = new Set(layer.superseded);
   const refreshed = new Map(layer.refreshed.map((r) => [r.item, r]));
@@ -642,7 +664,7 @@ export function itemEventsOf(input: {
       t !== undefined &&
       !(
         showsTheSame(input.before, after, t, at) &&
-        sameEntries(withoutDeps(contentsOf(t)), withoutDeps(contentsGiven(x.id, input.events)), after)
+        sameEntries(showing(input.before, x, t), showing(after, x, t), after)
       )
     )
       refreshed.set(x.id, { item: x.id, cause: "entries_deleted", left: [], back: [] });
