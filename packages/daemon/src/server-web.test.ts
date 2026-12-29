@@ -1709,6 +1709,34 @@ describe("the web viewer's routes, server mode", () => {
   );
 
   it(
+    "the user's own name through /web: filled in, changed and cleared, as /v1 then gives it; one that is no name refused",
+    async () => {
+      const { web, v1 } = await manager();
+      const own = async () => json(await v1("GET", "/v1/tenants")).tenants[0].user_name;
+      for (const [name, then] of [
+        ["Robin", "Robin"],
+        ["Robin of the Meadow", "Robin of the Meadow"],
+        [null, undefined],
+      ]) {
+        const r = await web("PATCH", "/web/tenant", { user_name: name });
+        expect([r.status, json(r).user_name]).toEqual([200, then]);
+        const seen = await web("GET", "/web/tenants");
+        expect([seen.status, json(seen).tenants[0].user_name, await own()]).toEqual([
+          200,
+          then,
+          then,
+        ]);
+      }
+      const bad = await web("PATCH", "/web/tenant", { user_name: "a\nb" });
+      expect([bad.status, json(bad).error]).toEqual([
+        400,
+        expect.objectContaining({ code: "invalid_argument", param: "user_name" }),
+      ]);
+    },
+    T,
+  );
+
+  it(
     "a connection revoked through /web: a long poll of it that waits ends 401 at its next read, and so does its next request; revoking again answers the same",
     async () => {
       const { web, v1, slot, issue, seen } = await manager();

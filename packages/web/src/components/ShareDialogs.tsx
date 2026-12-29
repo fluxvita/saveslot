@@ -3,7 +3,7 @@
 // (docs/spec/13-web-viewer/05-browsing.md «Sharing one's own Artifact»).
 
 import type { ArtifactSharesResult, ShareChanges, ShareGives } from "@fluxvita/saveslot-contract";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { WebError } from "../client.ts";
 import { useAsk, useFresh } from "../hooks/useAsked.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
@@ -11,6 +11,7 @@ import type { SharedStrings } from "../i18n-shared.ts";
 import { titlesOf } from "../share-titles.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
 import { type AskDialogProps, askRefusal, Fresh } from "./AskDialogs.tsx";
+import { NameDialog, NameShown, type OwnName } from "./NameDialog.tsx";
 
 /** `id`: of the invitation accepted, or of the paused share. */
 export type ShareStep =
@@ -73,71 +74,97 @@ export function ShareDialog({
     p.onUnauthorized,
   );
   const about = now === undefined ? undefined : subjectOf(step, now);
+  const [naming, setNaming] = useState(false);
+  const [renamed, setRenamed] = useState<OwnName>();
   const refusal = (e: WebError) => {
     const words = askRefusal(p.locale)(e);
     if (words === undefined) return e.reason === undefined ? undefined : t.refused[e.reason];
     return step.kind === "invite" && e.reason === "quota" ? `${words} ${t.inviteQuota}` : words;
   };
+  // The name's dialog is beside this one, not inside it: what is below an open one is inert.
   return (
-    <ActionDialog
-      {...p}
-      title={{ invite: t.invite, confirm: t.confirm, resume: t.resume }[step.kind]}
-      confirm={s.asked.submit}
-      note={s.asked.notYet}
-      noAnswer={s.asked.noAnswer}
-      ready={about !== undefined && failed === undefined}
-      refusal={refusal}
-      run={async () => {
-        if (about === undefined) return;
-        if (about.acceptance === undefined) {
-          await ask(
-            { kind: "artifact.share_invite", place, target: artifactId, name: title },
-            { artifactId },
-            (key) => client.inviteToShare(artifactId, key),
-          );
-        } else {
-          const { acceptance } = about;
-          const id = step.kind === "invite" ? "" : step.id;
-          const named = step.kind === "confirm" ? { invitation: id } : { share: id };
-          await ask(
-            { kind: "artifact.share_confirm", place, target: id, name: about.account ?? "" },
-            { artifactId, ...named, acceptance },
-            (key) => client.confirmShare(artifactId, { ...named, acceptance }, key),
-          );
-        }
-        onDone();
-      }}
-    >
-      <Fresh failed={failed} loading={now === undefined} locale={p.locale}>
-        {about === undefined ? (
-          <p className="wv-hint-text">{t.whyNot(now?.blocked)}</p>
-        ) : (
-          <>
-            {about.account !== undefined && (
-              <dl className="wv-share-facts">
-                <dt>{step.kind === "confirm" ? t.account : t.accountOnly}</dt>
-                <dd>{about.account}</dd>
-                {about.code !== undefined && (
-                  <>
-                    <dt>{t.code}</dt>
-                    <dd className="num">{about.code}</dd>
-                  </>
-                )}
-              </dl>
-            )}
-            {step.kind === "confirm" && <p className="wv-hint-text">{t.codeHint}</p>}
-            {about.changes !== undefined && <Changes changes={about.changes} t={t} />}
-            <Gives gives={about.gives} blocks={blocks} t={t} />
-            <ul className="wv-share-notes">
-              {step.kind === "invite" && <li>{t.confirmLater}</li>}
-              <li>{t.live}</li>
-              <li>{t.agentWords}</li>
-              <li>{t.notTakenBack}</li>
-            </ul>
-          </>
-        )}
-      </Fresh>
-    </ActionDialog>
+    <>
+      <ActionDialog
+        {...p}
+        title={{ invite: t.invite, confirm: t.confirm, resume: t.resume }[step.kind]}
+        confirm={s.asked.submit}
+        note={s.asked.notYet}
+        noAnswer={s.asked.noAnswer}
+        ready={about !== undefined && failed === undefined}
+        refusal={refusal}
+        run={async () => {
+          if (about === undefined) return;
+          if (about.acceptance === undefined) {
+            await ask(
+              { kind: "artifact.share_invite", place, target: artifactId, name: title },
+              { artifactId },
+              (key) => client.inviteToShare(artifactId, key),
+            );
+          } else {
+            const { acceptance } = about;
+            const id = step.kind === "invite" ? "" : step.id;
+            const named = step.kind === "confirm" ? { invitation: id } : { share: id };
+            await ask(
+              { kind: "artifact.share_confirm", place, target: id, name: about.account ?? "" },
+              { artifactId, ...named, acceptance },
+              (key) => client.confirmShare(artifactId, { ...named, acceptance }, key),
+            );
+          }
+          onDone();
+        }}
+      >
+        <Fresh failed={failed} loading={now === undefined} locale={p.locale}>
+          {about === undefined ? (
+            <p className="wv-hint-text">{t.whyNot(now?.blocked)}</p>
+          ) : (
+            <>
+              {about.account !== undefined && (
+                <dl className="wv-share-facts">
+                  <dt>{step.kind === "confirm" ? t.account : t.accountOnly}</dt>
+                  <dd>{about.account}</dd>
+                  {about.code !== undefined && (
+                    <>
+                      <dt>{t.code}</dt>
+                      <dd className="num">{about.code}</dd>
+                    </>
+                  )}
+                </dl>
+              )}
+              {step.kind === "confirm" && <p className="wv-hint-text">{t.codeHint}</p>}
+              {step.kind === "invite" && (
+                <NameShown
+                  client={client}
+                  locale={p.locale}
+                  changed={renamed}
+                  onEdit={() => setNaming(true)}
+                  onUnauthorized={p.onUnauthorized}
+                />
+              )}
+              {about.changes !== undefined && <Changes changes={about.changes} t={t} />}
+              <Gives gives={about.gives} blocks={blocks} t={t} />
+              <ul className="wv-share-notes">
+                {step.kind === "invite" && <li>{t.confirmLater}</li>}
+                <li>{t.live}</li>
+                <li>{t.agentWords}</li>
+                <li>{t.notTakenBack}</li>
+              </ul>
+            </>
+          )}
+        </Fresh>
+      </ActionDialog>
+      {naming && (
+        <NameDialog
+          client={client}
+          locale={p.locale}
+          onClose={() => setNaming(false)}
+          onDone={(name) => {
+            setRenamed(name);
+            setNaming(false);
+          }}
+          onUnauthorized={p.onUnauthorized}
+        />
+      )}
+    </>
   );
 }
 

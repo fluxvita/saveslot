@@ -23,6 +23,7 @@ import { AsciiAmbientCanvas } from "./components/AsciiAmbientCanvas.tsx";
 import { LeaveDialog } from "./components/AskDialogs.tsx";
 import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
 import { ConnectionsPage } from "./components/ConnectionsPage.tsx";
+import { NameDialog } from "./components/NameDialog.tsx";
 import { NotFoundView } from "./components/NotFoundView.tsx";
 import { PendingDetailPage } from "./components/PendingDetailPage.tsx";
 import { PendingListPage } from "./components/PendingListPage.tsx";
@@ -144,6 +145,8 @@ export function App({
   const [signingOut, setSigningOut] = useState(false);
   /** Asked about first: something waits for confirmation, or is being carried out. */
   const [leaving, setLeaving] = useState(false);
+  /** Whose name is being changed: by its client, so not another user's who signs in meanwhile. */
+  const [naming, setNaming] = useState<WebClient>();
   /** The slot just removed, for the list of slots to say so, until the person goes on. */
   const [removedSlot, setRemovedSlot] = useState<string | undefined>(undefined);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -355,7 +358,17 @@ export function App({
           if (client.asked.list().some((x) => !isSettled(x))) setLeaving(true);
           else void handleSignOut();
         }}
+        onOwnName={() => setNaming(client)}
       />
+      {naming === client && served && (
+        <NameDialog
+          client={client}
+          locale={locale}
+          onClose={() => setNaming(undefined)}
+          onDone={() => setNaming(undefined)}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
       {leaving && state?.kind === "ready" && (
         <LeaveDialog
           client={client}

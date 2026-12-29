@@ -718,6 +718,8 @@ describe.each([
         "/v1/reads",
         "/v1/activity",
         "/v1/slots/{}/activity/tables",
+        // The names a user fills in are the server mode's too.
+        ...(d.browser !== undefined ? ["/v1/tenants"] : []),
         "/v1/sources",
         "/v1/confirmations/{}",
         "/v1/artifacts",
@@ -1433,9 +1435,9 @@ describe("sharing an Artifact with another account, server mode", () => {
     expect(r.status, r.text).toBe(200);
     return code(r);
   };
-  /** Made and confirmed on the command line. */
-  const shared = async (): Promise<string> => {
-    await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
+  /** Made, unless its link is given, and confirmed on the command line. */
+  const shared = async (made?: string): Promise<string> => {
+    await accept(made ?? (await d.v1("POST", `/v1/${shares}`)).json.link);
     const [i] = (await listed()).invitations;
     const r = await d.v1("POST", `/v1/${shares}/confirm`, {
       body: { invitation: i.id, acceptance: i.acceptance },
@@ -1502,6 +1504,46 @@ describe("sharing an Artifact with another account, server mode", () => {
       expect((await web("DELETE", `/web/${shares}/${share}`)).json).toEqual(off.json);
       expect(refused(await see(share))).toEqual([404, "not_found", "share"]);
       expect((await sam("GET", "/v1/shared")).json).toEqual({ shared: [] });
+    },
+    T,
+  );
+
+  it(
+    "the name the owner fills in from the viewer: on the invitation, in the list and on what is shared; cleared, on none",
+    async () => {
+      const named = async (name: string | null) => {
+        const r = await web("PATCH", "/web/tenant", { body: { user_name: name } });
+        expect([r.status, r.json.user_name]).toEqual([200, name ?? undefined]);
+      };
+      const NONE = "They gave no name";
+      const { link } = (await d.v1("POST", `/v1/${shares}`)).json;
+      const cookie = await b.login({ user: "other" });
+      const invitation = async () => {
+        const r = await b.post("/invite", cookie, { token: new URL(link).hash.slice(1) });
+        expect(r.status, r.text).toBe(200);
+        return [r.text.includes("Robin of the Meadow"), r.text.includes(NONE)];
+      };
+      expect(await invitation()).toEqual([false, true]);
+      await named("Robin of the Meadow");
+      expect(await invitation()).toEqual([true, false]);
+      await named(null);
+      expect(await invitation()).toEqual([false, true]);
+
+      const share = await shared(link);
+      const from = async () => {
+        const list = (await sam("GET", "/v1/shared")).json.shared;
+        const listedOne = list.find((x: { share: string }) => x.share === share);
+        const seen = await see(share);
+        // Both are there, whatever the name: a missing `from` is not a missing share.
+        expect([listedOne?.title, seen.json.share]).toEqual(["Open <notes>", share]);
+        return [listedOne.from, seen.json.from];
+      };
+      expect(await from()).toEqual([undefined, undefined]);
+      await named("Robin of the Meadow");
+      expect(await from()).toEqual(["Robin of the Meadow", "Robin of the Meadow"]);
+      await named(null);
+      expect(await from()).toEqual([undefined, undefined]);
+      expect((await web("DELETE", `/web/${shares}/${share}`)).status).toBe(200);
     },
     T,
   );

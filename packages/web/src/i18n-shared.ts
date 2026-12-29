@@ -36,6 +36,28 @@ export interface SharedStrings {
   readonly whyNot: (blocked: string | undefined) => string;
   readonly whyNotResume: (blocked: string) => string;
 
+  /** One's own name («One's own name»). */
+  readonly own: {
+    readonly title: string;
+    readonly label: string;
+    readonly save: string;
+    readonly clear: string;
+    readonly whoSees: string;
+    readonly records: string;
+    readonly without: string;
+    readonly tooLong: (max: number) => string;
+    readonly malformed: string;
+    readonly noAnswer: string;
+    /** In the dialog that invites. */
+    readonly shown: string;
+    readonly none: string;
+    readonly unread: string;
+    readonly fill: string;
+    readonly change: string;
+    /** The account's place in the header, by the account's name. */
+    readonly open: (account: string) => string;
+  };
+
   readonly invite: string;
   readonly inviteQuota: string;
   readonly confirmLater: string;
@@ -171,6 +193,24 @@ export const SHARED_ZH: SharedStrings = {
       ? "现在不能恢复：它用到了外部只读表的数据。"
       : "现在不能恢复：它有查询用不了，或者引用的数据空间已经不在。",
 
+  own: {
+    title: "你的名字",
+    label: "名字",
+    save: "保存",
+    clear: "清掉名字",
+    whoSees: "收到你邀请的人、看你分享的页面的人会看到这个名字，用来认出是谁分享的。",
+    records: "你自己的记录里，写明是你做的地方也用它，能读这些记录的连接看得到。",
+    without: "可以不填：对方会看到「分享的人没有填名字」，不会看到你的账户名。",
+    tooLong: (max) => `名字最多 ${max} 个字符。`,
+    malformed: "这个名字不能用：不能含换行等控制字符。",
+    noAnswer: "没有收到答复，可能已经保存了。可以再试一次。",
+    shown: "对方看到的你的名字",
+    none: "你还没有填名字，对方会看到「分享的人没有填名字」",
+    unread: "没能读到你的名字，不影响发出邀请。",
+    fill: "填写名字",
+    change: "修改名字",
+    open: (account) => `${account}：你的名字`,
+  },
   invite: "发出邀请",
   inviteQuota: "未完结的邀请也有上限，可以撤回不用的。",
   confirmLater: "对方接受之后，还要你再确认一次才生效。",
@@ -289,6 +329,27 @@ export const SHARED_EN: SharedStrings = {
       ? "It cannot be resumed now: it uses data of an external read-only table."
       : "It cannot be resumed now: one of its queries does not work, or a slot it uses is gone.",
 
+  own: {
+    title: "Your name",
+    label: "Name",
+    save: "Save",
+    clear: "Clear the name",
+    whoSees:
+      "Shown to the people you invite and to those who view what you share, so that they can tell who it is from.",
+    records:
+      "It also stands in your own records where you did something, for the connections that read them.",
+    without:
+      "You can leave it empty: they then see that the person who shared it has not given a name, and not your account name.",
+    tooLong: (max) => `A name has at most ${max} characters.`,
+    malformed: "This name cannot be used: it may not have line breaks or other control characters.",
+    noAnswer: "There was no answer; the name may have been saved. You can try again.",
+    shown: "Your name, as they see it",
+    none: "You have not given a name, and they will see that",
+    unread: "Your name could not be read; you can invite all the same.",
+    fill: "Give a name",
+    change: "Change the name",
+    open: (account) => `${account}: your name`,
+  },
   invite: "Invite someone",
   inviteQuota: "Open invitations are limited too; you can withdraw the ones you do not need.",
   confirmLater: "After they accept, nothing is shared until you confirm once more.",

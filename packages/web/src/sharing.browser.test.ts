@@ -185,6 +185,59 @@ it(
 );
 
 it(
+  "one's own name: filled in from the invitation, changed and cleared from the header, and never needed to invite",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(HOME);
+    const saved: unknown[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PATCH" && r.url().endsWith("/web/tenant")) saved.push(r.postDataJSON());
+    });
+    await openDrawer(page);
+    await button(page, t.invite).click();
+    const invite = dialog(page, t.invite);
+    const mine = dialog(page, t.own.title);
+    await invite.getByText(t.own.none).waitFor();
+    await invite.getByRole("button", { name: t.own.fill }).click();
+    const save = mine.getByRole("button", { name: t.own.save });
+    await mine.getByLabel(t.own.label).fill("x".repeat(65));
+    await mine.getByText(t.own.tooLong(64)).waitFor();
+    expect(await save.isDisabled()).toBe(true);
+    // By the keyboard too: this saves the name, and does not send the invitation below.
+    await mine.getByLabel(t.own.label).fill(" Robin ");
+    await mine.getByLabel(t.own.label).press("Enter");
+    await invite.getByText("Robin", { exact: true }).waitFor();
+    expect(await mine.count()).toBe(0);
+    expect(await invite.getByRole("button", { name: s.asked.submit }).isEnabled()).toBe(true);
+    await invite.getByRole("button", { name: s.cancel }).click();
+    await drawer(page).getByRole("button", { name: s.close }).click();
+
+    const account = page.locator(".wv-user-pill");
+    await account.click();
+    await mine.getByLabel(t.own.label).waitFor();
+    expect(await mine.getByLabel(t.own.label).inputValue()).toBe("Robin");
+    expect(await save.isDisabled()).toBe(true);
+    await mine.getByLabel(t.own.label).fill("");
+    await mine.getByRole("button", { name: t.own.clear }).click();
+    await mine.waitFor({ state: "detached" });
+    expect(saved).toEqual([{ user_name: "Robin" }, { user_name: null }]);
+
+    // Not read: the invitation can be sent all the same, and the name cannot be changed.
+    await page.route("**/web/tenants", (r) => r.abort());
+    await account.click();
+    await mine.getByRole("alert").waitFor();
+    expect(await save.isDisabled()).toBe(true);
+    await mine.getByRole("button", { name: s.cancel }).click();
+    await openDrawer(page);
+    await button(page, t.invite).click();
+    await invite.getByText(t.own.unread).waitFor();
+    expect(await invite.getByRole("button", { name: s.asked.submit }).isEnabled()).toBe(true);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
   "an invitation: nothing is sent when it cannot be read, open ones are named as limited, and the link is said to be elsewhere",
   async (ctx) => {
     if (skipped()) return ctx.skip();

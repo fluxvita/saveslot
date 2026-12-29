@@ -140,7 +140,8 @@ const invalid = (param: string, reason: ErrorReason<"invalid_argument"> = "malfo
  * user principal narrowed. The Artifacts, `activity` (read only, its long poll included), browsing
  * (the reads of the slots, their data, the pending items, the read audit and the connections) and
  * the steps that need a person (`resolve`, and a deletion by source data: `deletion_preview`,
- * `delete`), and management (a connection revoked, renamed or narrowed, an empty slot removed). What
+ * `delete`), and management (a connection revoked, renamed or narrowed, an empty slot removed),
+ * and the name the user goes by with those they share with (`tenants.list`, `tenants.rename`). What
  * it may only ask for, to be confirmed by a person elsewhere, is not here but in `PENDING_KINDS`
  * (pending-operations.ts); a connection's wider slot range is asked for too. Checked before the
  * idempotency record is looked up (13-web-viewer/02-sessions §3); one outside both is
@@ -171,6 +172,8 @@ export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "connections.update",
   "connections.revoke",
   "slots.remove",
+  "tenants.list",
+  "tenants.rename",
   "resolve",
   "deletion_preview",
   "delete",
