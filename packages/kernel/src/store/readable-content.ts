@@ -200,11 +200,20 @@ export const cellWithheld = (v: string, withholding: boolean, t: CompiledBaseTab
                         WHERE t.seq = c.removed_by AND t.path = 'target'), c.removed_by))))${t.time.type === "state" ? ` OR ${revokedNoValue(v, t)}` : ""})`;
 
 /**
+ * SQL: whether existence item `x` (an alias of `log_content`: an `existence/<k>` or a restatement of
+ * one) brings the row back; else it revokes. The item says it, not its event: a revert's
+ * intent is its caller's, or that of what it takes back (09-event-format §6.2).
+ */
+const restores = (x: string): string =>
+  `COALESCE((${x}.body::jsonb ->> 'restored')::boolean, FALSE)`;
+
+/**
  * SQL, a state table's only: whether field cell `v` (an alias of `t`'s version table) is a stretch
- * of no value a revoke request caused that a deletion still pending took away (03-data-model/
- * 03-deletion «There are two kinds of revoke», «Version table»): a cell no contribution gave, over part of the interval of a
- * revoke request on its row recorded at or before it, in effect then (its `existence/<k>` applied,
- * and so the latest restatement of it that counts up to the cell), whose interval parameter
+ * of no value a revoke caused that a deletion still pending took away (03-data-model/03-deletion
+ * «There are two kinds of revoke», «Version table»): a cell no contribution gave, over part of the
+ * interval of a revoke on its row, a request's or one written back, recorded at or before
+ * it, in effect then (its `existence/<k>` applied, and so the latest restatement of it that
+ * counts up to the cell), whose interval parameter
  * (`ops/<i>/valid`) or `span/existence/<k>` is listed by a deletion confirmed after the cell, and
  * where, just before the revoke, a cell of the field with a value was in effect over that part (the
  * revoke took a value away there). The whole cell is withheld when its part inside the interval is
@@ -216,7 +225,6 @@ const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
   return `(${v}.src_event IS NULL AND ${v}.field_id <> 'existence' AND ${v}.revoked IS NOT TRUE AND EXISTS (
      SELECT 1 FROM log_events rv
      JOIN log_content rt ON rt.seq = rv.seq AND rt.path = 'target' AND rt.body IS NOT NULL
-       AND rt.body::jsonb ->> 'intent' = 'revoke' AND rt.body::jsonb ->> 'cause' = 'request'
      JOIN log_content rx ON rx.seq = rv.seq AND rx.path ~ '^existence/[0-9]+$'
        AND rx.body IS NOT NULL AND rx.body::jsonb ->> 'status' = 'applied'
      JOIN log_content rs ON rs.seq = rv.seq AND rs.path = 'span/' || rx.path
@@ -228,14 +236,14 @@ const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
      WHERE rv.type = 'write.base' AND rv.target_row = ${v}.row_id AND rv.op <= ${v}.rec_from
        AND iv.lo < iv.hi
        AND COALESCE((
-         SELECT rc.body::jsonb ->> 'status' FROM log_events re
+         SELECT rc.body::jsonb ->> 'status' = 'applied' AND NOT ${restores("rc")} FROM log_events re
          JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
            AND rc.body::jsonb ? 'existence'
            AND (rc.body::jsonb ->> 'event')::bigint = rv.seq
            AND rc.body::jsonb ->> 'existence' = split_part(rx.path, '/', 2)
          WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= ${v}.rec_from
            AND NOT ${cancelledBy("re", `${v}.rec_from`)}
-         ORDER BY re.seq DESC LIMIT 1), 'applied') = 'applied'
+         ORDER BY re.seq DESC LIMIT 1), NOT ${restores("rx")})
        AND ((SELECT max(p.deletion_seq) FROM pending_blocks p
              WHERE p.seq = rv.op AND p.path = 'ops/' || (rt.body::jsonb ->> 'op_index') || '/valid')
               > ${v}.rec_from
@@ -668,9 +676,10 @@ export async function underItems(
 /**
  * The revokes of an interval on `rows` of table `table` in effect by record time, each giving as one
  * record-time stretch, as `restoredExistence` gives restored existence: from the revoke's own
- * `span/existence/<k>` on its `write.base` (`target.intent` `revoke` from a request: its interval
- * the caller's words; a revoke a resolution writes back has a resolved interval, from others), or a deletion's or
- * cancellation's restatement of it, in operation order (`inEffect`). Where a later write restored
+ * `span/existence/<k>` on its `write.base` (an item that does not restore existence, `restores`: a
+ * request's, its interval the caller's words; or one written back by a resolution or a revert, its
+ * interval resolved, with no parameter of its own, so judged by `listed`), or a deletion's or cancellation's
+ * restatement of it, in operation order (`inEffect`). Where a later write restored
  * existence over part of a revoke's gap, its cell is gone there, and a field the write did not set
  * keeps a cell no contribution gave, cut at the revoke's days: those days are the revoke's
  * (03-deletion «Version table», an end of a stretch cut by a revoke goes with that revoke's interval), so
@@ -693,6 +702,7 @@ export async function revokeItems(
     op: unknown;
     cancel_op: unknown;
     status: string | null;
+    restored: boolean;
     vf: string | null;
     vt: string | null;
     spanned: boolean;
@@ -705,26 +715,24 @@ export async function revokeItems(
   }>(
     `WITH base AS (
        SELECT e.seq, e.op, e.target_row AS row_id FROM log_events e
-       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
-         AND t.body::jsonb ->> 'intent' = 'revoke' AND t.body::jsonb ->> 'cause' = 'request'
        WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = ANY($2) AND e.op <= $3
      ), given AS (
        SELECT b.row_id, b.seq AS event, substring(sp.path FROM 16)::int AS k, b.seq AS gseq,
-              sp.path AS gpath, b.op, x.body::jsonb ->> 'status' AS status,
+              sp.path AS gpath, b.op, x.body::jsonb ->> 'status' AS status, ${restores("x")} AS restored,
               sp.body::jsonb -> 'valid' AS valid, NULL::bigint AS cancel_op
        FROM base b
        JOIN log_content sp ON sp.seq = b.seq AND sp.path ~ '^span/existence/[0-9]+$' AND sp.body IS NOT NULL
        JOIN log_content x ON x.seq = b.seq AND x.path = substring(sp.path FROM 6) AND x.body IS NOT NULL
        UNION ALL
        SELECT b.row_id, b.seq, (rc.body::jsonb ->> 'existence')::int, re.seq, rc.path, re.op,
-              rc.body::jsonb ->> 'status', rc.body::jsonb -> 'valid', ${cancellationOf("re")}
+              rc.body::jsonb ->> 'status', ${restores("rc")}, rc.body::jsonb -> 'valid', ${cancellationOf("re")}
        FROM log_events re
        JOIN log_content rc ON rc.seq = re.seq AND rc.path LIKE 'restated/%' AND rc.body IS NOT NULL
          AND rc.body::jsonb ? 'existence'
        JOIN base b ON b.seq = (rc.body::jsonb ->> 'event')::bigint
        WHERE re.type IN ('deletion.confirmed', 'deletion.cancelled') AND re.op <= $3
      )
-     SELECT g.row_id, g.event, g.k, g.op, g.status, g.cancel_op,
+     SELECT g.row_id, g.event, g.k, g.op, g.status, g.restored, g.cancel_op,
             g.valid ->> 'from' AS vf, g.valid ->> 'to' AS vt, g.valid IS NOT NULL AS spanned,
             (SELECT max(p.deletion_seq) FROM pending_blocks p
               WHERE p.seq = g.gseq AND p.path = g.gpath) AS listed_by,
@@ -749,8 +757,9 @@ export async function revokeItems(
   const out: UncelledItem[] = [];
   for (const givings of byItem.values())
     for (const { g: x, from: op, to } of inEffect(givings)) {
-      // A giving without an interval (a `dropped` restatement) still closes the one before.
-      if (x.status !== "applied" || !x.spanned) continue;
+      // A giving without an interval (a `dropped` restatement) still closes the one before, as does
+      // one that restores existence.
+      if (x.status !== "applied" || x.restored || !x.spanned) continue;
       const vf = x.vf ?? null;
       const vt = x.vt ?? null;
       const from_mode = x.fm === "given" && x.fv === vf ? x.fm : null;

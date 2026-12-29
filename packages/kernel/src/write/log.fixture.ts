@@ -227,7 +227,18 @@ export function eventsOfSteps(
       const enc = encodeResolution(ctx, j, {
         item,
         ...(candidate !== undefined ? { candidate } : {}),
-        intent: "update",
+        // As a resolution writes it (./resolve.ts, 09 §6.1 «Intent»): that of the write it takes or
+        // confirms, a revoke's `revoke`; for `take_previous`, of the latest write taken back.
+        intent: intentAt(
+          out,
+          r.kind === "take_candidate"
+            ? r.take
+            : r.kind === "take_previous"
+              ? Math.max(-1, ...r.revert.entries.map((x) => x.event))
+              : r.kind === "confirm" || r.kind === "reject"
+                ? r.target
+                : -1,
+        ),
         sv: 1,
         // The item's version: the operation that last opened or joined it (09 §5.8 `item_op`).
         itemOp: version,
@@ -248,6 +259,14 @@ export function eventsOfSteps(
   }
   return out;
 }
+
+/** The intent of the `write.base` at `event` among `made`; `update` where there is none. */
+const intentAt = (made: readonly (readonly LoggedEvent[])[], event: number) =>
+  ((
+    made.flat().find((e) => e.type === "write.base" && e.seq === event)?.blocks["target"] as
+      | { intent?: string }
+      | undefined
+  )?.intent ?? "update") as "insert" | "update" | "revoke";
 
 /**
  * The events of one request with several ops (09 §4.2): one `write.head` with every op's blocks,

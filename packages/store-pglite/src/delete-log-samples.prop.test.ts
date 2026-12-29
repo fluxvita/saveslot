@@ -3771,4 +3771,70 @@ describe("fixed histories through the delete operation's entry", () => {
     expect(await giverStates(r.store, [60], "all", "2026-11-03")).toBe(true);
     await daysCheck(r);
   });
+
+  // Seed 382944533 (path 46:3:2:2:2:6:6:6:6:6:9:10:10:11:14:14:9:9:13:15:15:15:15:12:12:12:12:12:12:12:12:12:12:10):
+  // an insert of f2 from 10-01 (#1); f3 from 11-01 (#2); a revoke 11-01..11-03 seen at #1, a
+  // candidate (#3), taken (#4); f2 from 11-01 (#5), which writes existence back over the gap and
+  // leaves f3 there without a value. Before the deletion `as_of` ends a stretch at 11-03, where f3
+  // goes from no value to #2's: no item ends there, and the revoke's cell was recorded over. The
+  // revoke the resolution wrote back gives it, by the block recording its interval (03-deletion
+  // «Version table»).
+  const adopted = async (deleted: number) => {
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        // Says 11-03 too, a day no later state shows: whatever is deleted, a request kept states it.
+        sv(1, 0, "1", "2026-10-01", "2026-11-03"),
+        sv(2, 1, "1", "2026-10-01"),
+        sv(3, 2, "a", "2026-11-01", undefined, {
+          fields: { f3: { value: "a", sources: ["S3"] } },
+        } as Partial<Op>),
+        {
+          kind: "revoke",
+          op: 4,
+          event: 5,
+          seen: 2,
+          ...span("2026-11-01", "2026-11-03"),
+          acknowledge: undefined,
+        } as unknown as Op,
+        {
+          kind: "resolve",
+          op: 5,
+          event: 6,
+          decision: "take_candidate",
+          candidates: [42],
+          take: 42,
+          unit: "existence",
+        } as unknown as Op,
+        sv(6, 5, "1", "2026-11-01"),
+      ],
+      deletions: [[deleted]],
+    });
+    const at: Json = await history(r.store, READ_CTX(), {
+      table: "entities",
+      entity: ENTITY,
+      mode: "as_of",
+      as_of: 60,
+    } as never);
+    return { r, rows: at.rows as Json[], days: daysUnder(at.rows, ["valid_from", "valid_to"]) };
+  };
+
+  it("the days check: an end of a revoke a resolution wrote back, its cell written over since (state table)", async () => {
+    const { r, days } = await adopted(3);
+    expect(days).toContain("2026-11-03");
+    expect(await giverStates(r.store, [60], "all", "2026-11-03")).toBe(true);
+    await daysCheck(r);
+  });
+
+  it("the days check: the same end, the revoke deleted (state table)", async () => {
+    const { r, rows, days } = await adopted(4);
+    expect(days).not.toContain("2026-11-03");
+    // Nor that f3 has no value from 11-01, which the revoke took away: left out, not null.
+    expect(rows.map((x) => x.values)).toEqual([
+      { [NAME["f2"] as string]: "1" },
+      { [NAME["f2"] as string]: "1", [NAME["f3"] as string]: "a" },
+    ]);
+    expect(await giverStates(r.store, [60], "all", "2026-11-03")).toBe(false);
+    await daysCheck(r);
+  });
 });
