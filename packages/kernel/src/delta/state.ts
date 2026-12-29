@@ -79,6 +79,27 @@ export function segmentsOf(
 }
 
 /**
+ * Whether a cell of a state entity meets the days an operation changed, given the cells it opened
+ * and closed: from the first of those days to the last. Every other cell is in effect both before
+ * and after it, so the two states are alike outside those days, and `targetDelta` gives the same
+ * for the cells that meet them as for all. It is for reading many operations of one entity: with
+ * the whole of it put together for each, the time grows with the cube of its writes.
+ */
+export function besideChanged(
+  changed: readonly Pick<StateCell, "vf" | "vt">[],
+): (c: Pick<StateCell, "vf" | "vt">) => boolean {
+  let from: string | undefined;
+  let to: string | null = "";
+  for (const c of changed) {
+    const start = c.vf ?? "";
+    if (from === undefined || start < from) from = start;
+    if (to !== null && (c.vt === null || c.vt > to)) to = c.vt;
+  }
+  return (c) =>
+    from !== undefined && (c.vt === null || c.vt >= from) && (to === null || (c.vf ?? "") <= to);
+}
+
+/**
  * The state of a target from its cells in effect at one version position. Which table the cells
  * belong to is the caller's: a row that is not in the table has no cell and reads as `absent`.
  */
