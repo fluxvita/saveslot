@@ -3,6 +3,7 @@
 import type { ArtifactHealthResult } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
+import { healthSummary, onlyMomentary } from "../health-text.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { Overlay } from "./Overlay.tsx";
 
@@ -45,14 +46,8 @@ export function HealthDrawer({
     void runCheck();
   }, [runCheck]);
 
-  const summaryText =
-    result?.health === "ok"
-      ? s.healthOkSummary
-      : result?.health === "broken"
-        ? s.healthBrokenSummary
-        : result?.health === "source_removed"
-          ? s.healthSourceRemovedSummary
-          : "";
+  const momentary = onlyMomentary(result?.problems);
+  const summaryText = result === null ? "" : healthSummary(result, s);
 
   return (
     <Overlay label={s.healthTitle} onEscape={onClose}>
@@ -100,7 +95,11 @@ export function HealthDrawer({
                     <div className="wv-problem-code">
                       {p.code}
                       {p.sql_reason !== undefined ? `: ${p.sql_reason}` : ""}
+                      {p.reason !== undefined ? `: ${p.reason}` : ""}
                     </div>
+                    {p.retry_after !== undefined && !momentary && (
+                      <div className="wv-rev-meta">{s.healthMomentaryProblem}</div>
+                    )}
                     <div className="wv-problem-path">{p.path}</div>
                     {p.blocks.length > 0 && (
                       <div className="wv-rev-meta">{s.affectedBlocks(p.blocks)}</div>

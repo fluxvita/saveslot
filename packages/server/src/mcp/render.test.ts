@@ -4238,6 +4238,22 @@ describe("the Artifact results: what the tool review found (#1144)", () => {
     });
     expect(t).toMatch(new RegExp(`\n {2}${tag("/queries/daily")}: query_failed \\(timeout\\)`));
   });
+
+  it("a health check's source not reached for the moment: why, and nothing to repair", () => {
+    const problem = { path: "/queries/daily", code: "unavailable", blocks: [] };
+    const t = renderStrict("artifact_get", {
+      ...base,
+      health: "ok",
+      problems: [
+        { ...problem, reason: "linked_unreachable", retry_after: 30 },
+        { ...problem, reason: "linked_unsupported" },
+      ],
+    });
+    expect(t).toContain(
+      "unavailable (linked_unreachable) · for the moment only: check again later, nothing to repair",
+    );
+    expect(t).toMatch(/unavailable \(linked_unsupported\)\n/);
+  });
 });
 
 describe("the Artifact results: what the first review found", () => {
