@@ -4,7 +4,8 @@
 // (./wrong-partitions.ts). Slots a whole-slot deletion froze are not looked at. Reads only.
 //
 // While a base row is wrong, the derived rows worked out from it agree with it and are not found:
-// putting the row right recomputes them.
+// putting the row right recomputes them. Where it makes a rule fail, that derived table is named as not
+// checked, and does not stand in the way of the row.
 
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import type { WrongValueEntry } from "../log/verify.ts";
@@ -20,15 +21,23 @@ export interface WrongInSlot {
   readonly slot: VisibleSlot;
   readonly rows: readonly WrongRow[];
   readonly partitions: readonly WrongPartition[];
+  /** The derived tables that could not be checked, by ID. */
+  readonly unchecked: readonly string[];
 }
 
-/** What is wrong, by slot; a slot with nothing wrong is left out. */
+export interface UncheckedTable {
+  readonly slot: string;
+  readonly table: string;
+}
+
+/** What is wrong, by slot; a slot with nothing wrong and every table checked is left out. */
 export async function wrongValues(tx: ReadTx): Promise<WrongInSlot[]> {
   const out: WrongInSlot[] = [];
   for (const slot of await visibleSlots(tx, { kind: "all" })) {
     const rows = await wrongRows(tx, slot.slot);
-    const partitions = await wrongPartitions(tx, slot.compiled);
-    if (rows.length > 0 || partitions.length > 0) out.push({ slot, rows, partitions });
+    const { wrong: partitions, unchecked } = await wrongPartitions(tx, slot.compiled);
+    if (rows.length > 0 || partitions.length > 0 || unchecked.length > 0)
+      out.push({ slot, rows, partitions, unchecked });
   }
   return out;
 }
@@ -39,10 +48,21 @@ const nameIn = (c: CompiledSchema, table: string) => {
   return t;
 };
 
+/** The derived tables not checked, by name; nothing given when every one was. */
+export function uncheckedOf(found: readonly WrongInSlot[]): {
+  readonly unchecked?: readonly UncheckedTable[];
+} {
+  const unchecked = found.flatMap(({ slot, unchecked: ids }) =>
+    ids.map((id) => ({ slot: slot.name, table: nameIn(slot.compiled, id).name })),
+  );
+  return unchecked.length > 0 ? { unchecked } : {};
+}
+
 /** `log.verify`'s `values`: names and IDs, never a value. */
 export function wrongEntries(found: readonly WrongInSlot[]): {
   wrong: WrongValueEntry[];
   wrong_total: number;
+  unchecked?: readonly UncheckedTable[];
 } {
   const all = found.flatMap(({ slot, rows, partitions }): WrongValueEntry[] => {
     const named = (table: string, ids: readonly string[]) =>
@@ -76,5 +96,5 @@ export function wrongEntries(found: readonly WrongInSlot[]): {
       ),
     ];
   });
-  return { wrong: all.slice(0, LISTED_MAX), wrong_total: all.length };
+  return { wrong: all.slice(0, LISTED_MAX), wrong_total: all.length, ...uncheckedOf(found) };
 }

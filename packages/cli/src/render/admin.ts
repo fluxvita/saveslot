@@ -191,9 +191,20 @@ export function logVerified(r: LogVerifyResult): Line[] {
     if (wrong.some((w) => w["blocked"] === undefined))
       out.push(t`    to see each value and put it right: saveslot verify --repair`);
   }
+  const unchecked = arr(differing["unchecked"]).map(obj);
+  if (unchecked.length > 0)
+    out.push(
+      notChecked(
+        unchecked.map((u) => ({ slot: String(u["slot"] ?? ""), table: String(u["table"] ?? "") })),
+      ),
+    );
   out.push(verifyFound(r) ? t`problems found` : t`no problems found`);
   return out;
 }
+
+/** The derived tables whose rule fails on the data as it is, so that their values were not checked. */
+const notChecked = (tables: readonly { slot: string; table: string }[]): Line =>
+  t`  not checked, the rule fails on the data as it is: ${untrusted(tables.map((u) => `${u.slot}.${u.table}`).join(", "))}`;
 
 /** A value as it is shown in a repair: none said as such. */
 const shownValue = (v: unknown): string =>
@@ -241,10 +252,18 @@ function repairEntries(r: ValuesRepairResult): Line[] {
 
 /** `saveslot verify --repair`, before it is confirmed (06 §4.8). */
 export function valuesToRepair(r: ValuesRepairResult): Line[] {
-  if (r.wrong.length === 0) return [t`no value differs from what the log gives`];
+  const unchecked = r.unchecked === undefined ? [] : [notChecked(r.unchecked)];
+  if (r.wrong.length === 0)
+    return [
+      unchecked.length > 0
+        ? t`no value found that differs from what the log gives`
+        : t`no value differs from what the log gives`,
+      ...unchecked,
+    ];
   return [
     t`values that differ from what the log gives: ${num(r.wrong.length)}`,
     ...repairEntries(r),
+    ...unchecked,
   ];
 }
 
@@ -255,5 +274,10 @@ export function valuesRepaired(r: ValuesRepairResult): Line[] {
     t`put right: ${num(r.wrong.length - left.length)}`,
     ...(r.repaired ?? []).map((x) => t`  ${untrusted(x.slot)}: ${op(x.op)}`),
     ...repairEntries({ wrong: left }),
+    ...(r.unchecked === undefined
+      ? []
+      : [
+          t`  could not be checked before: ${untrusted(r.unchecked.map((u) => `${u.slot}.${u.table}`).join(", "))}; run saveslot verify again`,
+        ]),
   ];
 }

@@ -2732,6 +2732,7 @@ interface LogVerifyResult {
           blocked?: "pending_deletion" | "not_convertible";     // values.repair leaves it as it is (contract section 17)
         }>;
         wrong_total: number;
+        unchecked?: Array<{ slot: SlotName; table: TableName }>;   // the stored derived tables whose rule fails on the data as it is; given when there are any
       };
 }
 
@@ -3055,6 +3056,7 @@ interface ValuesRepairResult {
     }>;                         // empty when blocked
     blocked?: "pending_deletion" | "not_convertible";       // listed, not put right
   }>;
+  unchecked?: Array<{ slot: SlotName; table: TableName }>;   // the stored derived tables whose own values could not be checked, their rule failing on the data as it is; with confirm, as before the values were put right
   confirm?: string;             // without confirm, when there is something to put right
   repaired?: Array<{ slot: SlotName; op: Seq }>;            // with confirm: the operation of each slot
 }

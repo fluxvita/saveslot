@@ -50,6 +50,7 @@ import {
   evaluateRule,
   evaluating,
   type RecomputedPartition,
+  RuleEvaluationError,
   rowChecksum,
   type StoredDerivedRow,
 } from "../rules/index.ts";
@@ -112,6 +113,8 @@ export interface DerivedWritesInput {
    * the partitions whose result changed.
    */
   readonly everyPartition?: boolean;
+  /** When given, only these derived tables are refreshed, of those the changes reach. */
+  readonly tables?: ReadonlySet<string>;
 }
 
 const keyText = (values: readonly FieldValue[]) => canonicalize(values as unknown as JcsValue);
@@ -130,11 +133,15 @@ export const NARROWED_KEYS_MAX = 2;
 export type MemberKeys = ReadonlyMap<TableId, ReadonlyMap<string, readonly FieldValue[]>>;
 
 /** The derived tables a write refreshes: stored, reading a table the changes touch. */
-function refreshed(schema: CompiledSchema, changes: readonly BaseChange[]): CompiledDerivedTable[] {
+function refreshed(
+  schema: CompiledSchema,
+  changes: readonly BaseChange[],
+  only?: ReadonlySet<string>,
+): CompiledDerivedTable[] {
   const changed = new Set(changes.map((c) => c.table));
   const out: CompiledDerivedTable[] = [];
   for (const t of schema.tables) {
-    if (t.kind !== "derived") continue;
+    if (t.kind !== "derived" || only?.has(t.id) === false) continue;
     // Computed when read: no derived writes, whatever changed (06-derived «Time dependence»).
     if (computedAtRead(t)) continue;
     // A rule reads base tables only in this version (rules/rsql/analyze.ts refuses a derived one).
@@ -158,9 +165,10 @@ export async function memberKeys(input: {
   readonly query: Query;
   readonly schema: CompiledSchema;
   readonly changes: readonly BaseChange[];
+  readonly tables?: ReadonlySet<string>;
 }): Promise<MemberKeys> {
   const out = new Map<TableId, Map<string, readonly FieldValue[]>>();
-  for (const t of refreshed(input.schema, input.changes)) {
+  for (const t of refreshed(input.schema, input.changes, input.tables)) {
     const e = evaluateRule(input.schema, t.id);
     if (!e.narrowable) continue;
     const rows = [...new Set(input.changes.filter((c) => c.table === e.base).map((c) => c.row))];
@@ -220,7 +228,12 @@ async function refreshTable(
   });
   for (const d of evaluated) {
     const k = keyText(d.key);
-    if (computed.has(k)) throw new Error(`derived rule ${t.rule.id}: two rows with one key`);
+    if (computed.has(k))
+      throw new RuleEvaluationError(
+        undefined,
+        "two_rows_one_key",
+        `derived rule ${t.rule.id}: two rows with one key`,
+      );
     if (affected !== undefined && !affected.has(k))
       throw new Error(`derived rule ${t.rule.id}: a partition recomputed under another key`);
     computed.set(k, { key: d.key, values: { ...d.values } });
@@ -491,7 +504,7 @@ export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]
 export async function derivedWrites(input: DerivedWritesInput): Promise<DerivedWrite[]> {
   const after = input.before === undefined ? undefined : await memberKeys(input);
   const out: DerivedWrite[] = [];
-  for (const t of refreshed(input.schema, input.changes)) {
+  for (const t of refreshed(input.schema, input.changes, input.tables)) {
     const before = input.before?.get(t.id);
     const now = after?.get(t.id);
     // Narrowed: the groups the changed rows were in or are in, when there are few enough of them

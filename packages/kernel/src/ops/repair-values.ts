@@ -9,7 +9,9 @@
 // `blocked` is shown and left as it is.
 //
 // The derived rows worked out from a listed base row change with it and are not in the list: while
-// the row is wrong they agree with it (./wrong-values.ts).
+// the row is wrong they agree with it (./wrong-values.ts). A derived table that could not be checked
+// (`unchecked`: a wrong row can make its rule fail) does not hold back the rows: it is worked out once
+// they are right, and what of it is still wrong by itself is for the next run to find.
 
 import { createHash } from "node:crypto";
 import {
@@ -48,9 +50,10 @@ import { readSlots } from "../write/reads.ts";
 import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { begin } from "./management.ts";
+import { orFailed } from "./or-failed.ts";
 import type { WrongPartition } from "./wrong-partitions.ts";
 import type { WrongRow } from "./wrong-rows.ts";
-import { type WrongInSlot, wrongValues } from "./wrong-values.ts";
+import { type UncheckedTable, uncheckedOf, type WrongInSlot, wrongValues } from "./wrong-values.ts";
 
 /** A value of a row as it reads and as it is put right; on a state table, of a stretch of it. */
 export interface RepairedValue {
@@ -78,6 +81,8 @@ export interface RepairEntry {
 
 export interface ValuesRepairResult {
   readonly wrong: readonly RepairEntry[];
+  /** The derived tables whose own values could not be checked. */
+  readonly unchecked?: readonly UncheckedTable[];
   /** Given with something to put right and nothing written: what to send to have it done. */
   readonly confirm?: string;
   /** Given once done: the operations that did it, one for each slot. */
@@ -139,7 +144,7 @@ function entriesOf(found: readonly WrongInSlot[]): RepairEntry[] {
 const boundTo = (tenant: string, found: readonly WrongInSlot[]): string => {
   const list = canonicalize({
     tenant,
-    slots: found.map(({ slot, rows, partitions }) => ({
+    slots: found.map(({ slot, rows, partitions, unchecked }) => ({
       slot: slot.slot,
       sv: slot.sv,
       rows,
@@ -149,6 +154,7 @@ const boundTo = (tenant: string, found: readonly WrongInSlot[]): string => {
         changes,
         kind,
       })),
+      unchecked,
     })),
   } as unknown as JsonValue);
   return `vr_${createHash("sha256").update(list).digest("hex")}`;
@@ -171,6 +177,7 @@ export async function repairValues(
       return noteEffect(
         {
           wrong: entriesOf(found),
+          ...uncheckedOf(found),
           ...(any ? { confirm: boundTo(ctx.tenant, found) } : {}),
         },
         { effect: "none" },
@@ -193,7 +200,7 @@ export async function repairValues(
     // The call's own record names one operation: the last, when several slots had one each.
     const seq = repaired.at(-1)?.op;
     return noteEffect(
-      { wrong: entriesOf(found), repaired },
+      { wrong: entriesOf(found), ...uncheckedOf(found), repaired },
       seq === undefined
         ? { effect: "none" }
         : { effect: "appended", seq, restores: await restoresOf(store, tx) },
@@ -228,16 +235,23 @@ async function restatedBlocks(tx: ReadTx, rows: readonly WrongRow[]): Promise<Js
     .map((x) => x.block);
 }
 
-/** A rule failing on the data fails the repair as it fails a write (`rule_eval_failed`). */
-async function asWriteError<T>(step: () => Promise<T>): Promise<T> {
+/**
+ * The rule of derived table `table` failing on the data put right fails the repair as it fails a
+ * write (`rule_eval_failed`), and says which table: its rows would not be what the rule gives.
+ */
+async function asWriteError<T>(table: string, step: () => Promise<T>): Promise<T> {
   try {
     return await step();
   } catch (e) {
     if (!(e instanceof RuleEvaluationError)) throw e;
-    throw new WriteError("validation_failed", "a derived rule failed on the data", {
-      reason: "write",
-      details: [{ code: "rule_eval_failed", sql_reason: "runtime" }],
-    });
+    throw new WriteError(
+      "validation_failed",
+      `the rule of derived table ${table} fails on the data, with the values put right too: nothing was written`,
+      {
+        reason: "write",
+        details: [{ code: "rule_eval_failed", table, sql_reason: "runtime" }],
+      },
+    );
   }
 }
 
@@ -259,7 +273,15 @@ async function repairSlot(tx: Tx, ctx: OpsContext, found: WrongInSlot): Promise<
     fields: [],
   }));
   // The groups the rows are in as they are wrong: read before they are put right.
-  const before = await asWriteError(() => memberKeys({ query, schema, changes }));
+  // Where the rule fails on them as they are, the table is recomputed whole.
+  const before = new Map<TableId, ReadonlyMap<string, readonly FieldValue[]>>();
+  for (const t of schema.tables) {
+    if (t.kind !== "derived") continue;
+    const keys = await orFailed(tx, () =>
+      memberKeys({ query, schema, changes, tables: new Set([t.id]) }),
+    );
+    if (keys instanceof Map) for (const [id, k] of keys) before.set(id, k);
+  }
 
   // A partition wrong by itself may be all there is to put right. Its derived write then follows a
   // head that lists no row, which `apply` takes only with it in the log: both applied together.
@@ -336,28 +358,33 @@ async function repairSlot(tx: Tx, ctx: OpsContext, found: WrongInSlot): Promise<
     readPos: last.events.at(-1)?.seq as Seq,
     recomputed,
   };
-  // Every partition the rows were in or are in now, its result changed or not; then, of every
-  // derived table, those still not what the rule gives.
-  const around =
-    changes.length === 0
-      ? []
-      : await asWriteError(() =>
-          derivedWrites({ ...common, changes, before, everyPartition: true }),
-        );
   const keyOf = (w: DerivedWrite) => canonicalize([w.target.table, w.groupKey] as JsonValue);
-  const done = new Set(around.map(keyOf));
-  const others =
-    found.partitions.length === 0
+  const derived: DerivedWrite[] = [];
+  for (const t of schema.tables) {
+    if (t.kind !== "derived") continue;
+    const tables = new Set([t.id]);
+    // Every partition the rows were in or are in now, its result changed or not; then those listed,
+    // still not what the rule gives.
+    const around =
+      changes.length === 0
+        ? []
+        : await asWriteError(t.name, () =>
+            derivedWrites({ ...common, changes, before, everyPartition: true, tables }),
+          );
+    const done = new Set(around.map(keyOf));
+    const others = found.partitions.every((p) => p.table !== t.id)
       ? []
-      : await asWriteError(() =>
+      : await asWriteError(t.name, () =>
           derivedWrites({
             ...common,
-            changes: schema.tables.flatMap((t) =>
-              t.kind === "base" ? [{ table: t.id, row: "", fields: [] }] : [],
+            changes: schema.tables.flatMap((b) =>
+              b.kind === "base" ? [{ table: b.id, row: "", fields: [] }] : [],
             ),
+            tables,
           }),
         );
-  const derived = [...around, ...others.filter((w) => !done.has(keyOf(w)))];
+    derived.push(...around, ...others.filter((w) => !done.has(keyOf(w))));
+  }
   if (rowless && derived.length === 0)
     throw new Error(`nothing to settle again in slot ${slot.slot}, though partitions are wrong`);
   if (derived.length > 0) {

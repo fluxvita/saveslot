@@ -271,6 +271,7 @@ export interface LogVerifyResult {
    * put-wrong-values-right.md), not problems of the log: at most 100, `wrong_total` counts all. One
    * of `row`, `entity` and `partition`; none for a derived group never registered. `fields` is
    * absent when a whole derived row is there too many or missing. `blocked`: not put right yet.
+   * `unchecked`: the derived tables whose rule could not be evaluated on the data as it is.
    */
   values?:
     | { failed: true }
@@ -285,6 +286,7 @@ export interface LogVerifyResult {
           blocked?: "pending_deletion" | "not_convertible";
         }>;
         wrong_total: number;
+        unchecked?: Array<{ slot: string; table: string }>;
       };
 }
 
@@ -324,6 +326,11 @@ export interface ValuesRepairEntry {
 
 export interface ValuesRepairResult {
   wrong: ValuesRepairEntry[];
+  /**
+   * The derived tables whose own values could not be checked, their rule failing on the data as it
+   * is; given when there are any. With `confirm`, as before the values were put right.
+   */
+  unchecked?: Array<{ slot: string; table: string }>;
   /** Given without `confirm` when there is something to put right. */
   confirm?: string;
   /** Given with `confirm`: the operation that put each slot's values right. */

@@ -63,6 +63,19 @@ describe("verify --repair", () => {
     ]);
   });
 
+  it("a derived table not checked is named: in the list, with nothing wrong, and once done", () => {
+    const unchecked = [{ slot: "home", table: "daily" }];
+    const said = "  not checked, the rule fails on the data as it is: 「home.daily」";
+    expect(lines(valuesToRepair({ ...FOUND, unchecked })).at(-1)).toBe(said);
+    expect(lines(valuesToRepair({ wrong: [], unchecked }))).toEqual([
+      "no value found that differs from what the log gives",
+      said,
+    ]);
+    expect(
+      lines(valuesRepaired({ wrong: [], unchecked, repaired: [{ slot: "home", op: 41 }] })).at(-1),
+    ).toBe("  could not be checked before: 「home.daily」; run saveslot verify again");
+  });
+
   it("done: the operations, and only what was left", () => {
     const { confirm: _, ...done } = FOUND;
     expect(lines(valuesRepaired({ ...done, repaired: [{ slot: "home", op: 41 }] }))).toEqual([

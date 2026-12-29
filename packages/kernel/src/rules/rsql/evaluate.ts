@@ -347,12 +347,14 @@ export type EvaluationRefusal =
  * cannot represent (a date outside 0001-01-01 – 9999-12-31, a decimal with more than 18 integer
  * digits; `field` is the field), or the evaluation query failing on the data in the database
  * (SQLSTATE class 22: a value out of range, a division the guard does not cover; `reason` is the
- * SQLSTATE, `field` undefined). Not a kernel fault: the write whose refresh meets it is refused
+ * SQLSTATE, `field` undefined), or two groups the database tells apart whose key is one once read
+ * (`two_rows_one_key`: a row an earlier version left with more decimals than its field has). Not a
+ * kernel fault: the write whose refresh meets it is refused
  * (`rule_eval_failed`).
  */
 export class RuleEvaluationError extends Error {
   readonly code = "rule_eval_failed";
-  readonly reason: "date_out_of_range" | "number_out_of_range" | `22${string}`;
+  readonly reason: "date_out_of_range" | "number_out_of_range" | "two_rows_one_key" | `22${string}`;
   readonly field: FieldId | undefined;
   constructor(
     field: FieldId | undefined,

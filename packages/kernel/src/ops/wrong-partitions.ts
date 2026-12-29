@@ -5,7 +5,8 @@
 // Every stored derived table is evaluated whole, once, and compared partition by partition: the
 // refresh of a write that names no group (derive/refresh.ts), of which nothing is appended. A
 // derived table computed when read holds no rows and is not looked at; nor is a frozen slot.
-// Reads only. A rule that fails on the data throws, as it does in a write.
+// Reads only. A table whose rule fails on the data is named and the others checked: a wrong base row
+// can be what makes it fail, and is put right without it.
 
 import type {
   CompiledDerivedTable,
@@ -16,6 +17,7 @@ import type {
 import { type DerivedWrite, derivedWrites } from "../derive/index.ts";
 import { derivedLayout } from "../rules/rsql/index.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { orFailed } from "./or-failed.ts";
 
 export interface WrongPartition {
   readonly table: string;
@@ -28,18 +30,43 @@ export interface WrongPartition {
   readonly kind: "value" | "extra" | "missing";
 }
 
-/** The wrong partitions of the slot whose current definition is `schema`, by table, then partition. */
+export interface CheckedPartitions {
+  /** By table, then partition. */
+  readonly wrong: readonly WrongPartition[];
+  /** The derived tables that could not be checked, by ID. */
+  readonly unchecked: readonly string[];
+}
+
+/** The wrong partitions of the slot whose current definition is `schema`. */
 export async function wrongPartitions(
   tx: ReadTx,
   schema: CompiledSchema,
+): Promise<CheckedPartitions> {
+  const wrong: WrongPartition[] = [];
+  const unchecked: string[] = [];
+  for (const t of schema.tables) {
+    if (t.kind !== "derived") continue;
+    const r = await orFailed(tx, (part) => wrongIn(part, schema, t));
+    if ("failed" in r) unchecked.push(t.id);
+    else wrong.push(...r);
+  }
+  return { wrong, unchecked };
+}
+
+/** Those of one derived table; none of one computed when read. */
+async function wrongIn(
+  tx: ReadTx,
+  schema: CompiledSchema,
+  t: CompiledDerivedTable,
 ): Promise<WrongPartition[]> {
   const unregistered = new Set<PartitionId>();
   const writes = await derivedWrites({
     query: (sql, params) => tx.query<Record<string, unknown>>(sql, params as never),
     schema,
-    // Every base table as changed, no group named: each derived table is recomputed whole.
-    changes: schema.tables.flatMap((t) =>
-      t.kind === "base" ? [{ table: t.id, row: "", fields: [] }] : [],
+    // Every base table as changed, no group named: the derived table is recomputed whole.
+    tables: new Set([t.id]),
+    changes: schema.tables.flatMap((b) =>
+      b.kind === "base" ? [{ table: b.id, row: "", fields: [] }] : [],
     ),
     // Nothing is appended: an ID that only tells a group not registered from the others.
     newPartitionId: () => {
@@ -51,16 +78,13 @@ export async function wrongPartitions(
   });
   // Whether a row is stored is asked, not read off the changes: a stored row may hold nothing but
   // nulls outside its key.
-  const stored = new Set<string>();
-  for (const id of new Set(writes.map((w) => w.target.table))) {
-    const l = derivedLayout(schema.tables.find((t) => t.id === id) as CompiledDerivedTable);
-    const ids = writes.filter((w) => w.target.table === id).map((w) => w.target.partition);
-    const r = await tx.query<{ id: string }>(
-      `SELECT ${l.partition} AS id FROM "${l.table}" WHERE ${l.partition} = ANY($1)`,
-      [ids] as never,
-    );
-    for (const x of r.rows) stored.add(x.id);
-  }
+  if (writes.length === 0) return [];
+  const l = derivedLayout(t);
+  const r = await tx.query<{ id: string }>(
+    `SELECT ${l.partition} AS id FROM "${l.table}" WHERE ${l.partition} = ANY($1)`,
+    [writes.map((w) => w.target.partition)] as never,
+  );
+  const stored = new Set(r.rows.map((x) => x.id));
   return writes.map((w) => {
     const { table, partition, emptied } = w.target;
     return {

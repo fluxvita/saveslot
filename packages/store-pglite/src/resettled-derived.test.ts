@@ -217,7 +217,7 @@ it(
       s.store.read(async (tx) => {
         const slot = (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as string;
         const now = (await slotVersions(tx, slot)).at(-1);
-        return wrongPartitions(tx, now?.compiled as never);
+        return (await wrongPartitions(tx, now?.compiled as never)).wrong;
       });
     const insert = (date: string, km?: number) =>
       w({ intent: "insert", table: "runs", set: { date, ...(km === undefined ? {} : { km }) } });

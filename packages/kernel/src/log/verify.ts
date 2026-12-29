@@ -93,11 +93,16 @@ export interface LogVerifyResult {
     | { readonly left: readonly LeftValue[]; readonly untold: readonly LeftValue[] };
   /**
    * Values that read as something other than what the log gives; not problems of the log. Worked out
-   * by `log.verify` (../ops/wrong-values.ts). `failed`: as for `left_in_entries`.
+   * by `log.verify` (../ops/wrong-values.ts). `failed`: as for `left_in_entries`. `unchecked`: the
+   * derived tables whose rule could not be evaluated on the data as it is.
    */
   readonly values:
     | { readonly failed: true }
-    | { readonly wrong: readonly WrongValueEntry[]; readonly wrong_total: number };
+    | {
+        readonly wrong: readonly WrongValueEntry[];
+        readonly wrong_total: number;
+        readonly unchecked?: readonly { readonly slot: string; readonly table: string }[];
+      };
 }
 
 /** A copy of a deleted value: the block, and what kind of copy it is. */

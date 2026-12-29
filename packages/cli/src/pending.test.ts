@@ -758,6 +758,13 @@ describe("verify (06 §4.8)", () => {
       "no problems found",
     ]);
     expect(verifyFound(wrong)).toBe(false);
+    const unchecked = [{ slot: "home", table: "daily" }];
+    expect(
+      render(
+        logVerified({ ...VERIFY, values: { wrong: [], wrong_total: 0, unchecked } }),
+        terminal,
+      ).split("\n"),
+    ).toContain("  not checked, the rule fails on the data as it is: 「home.daily」");
     expect(
       render(logVerified({ ...VERIFY, values: { failed: true } }), terminal).split("\n"),
     ).toContain("  values that differ from what the log gives: could not be worked out");

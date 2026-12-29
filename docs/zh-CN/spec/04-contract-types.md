@@ -2732,6 +2732,7 @@ interface LogVerifyResult {
           blocked?: "pending_deletion" | "not_convertible";     // values.repair 不修它（contract 第 17 节）
         }>;
         wrong_total: number;
+        unchecked?: Array<{ slot: SlotName; table: TableName }>;   // 规则在现有数据上求值失败的、存下来的派生表；有才给
       };
 }
 
@@ -3055,6 +3056,7 @@ interface ValuesRepairResult {
     }>;                         // blocked 时为空
     blocked?: "pending_deletion" | "not_convertible";       // 只列出，不修
   }>;
+  unchecked?: Array<{ slot: SlotName; table: TableName }>;   // 自身的值没能检查的、存下来的派生表：规则在现有数据上求值失败；带 confirm 时是修好之前的情形
   confirm?: string;             // 不带 confirm、且有可修的时给
   repaired?: Array<{ slot: SlotName; op: Seq }>;            // 带 confirm：各 slot 的那次操作
 }
