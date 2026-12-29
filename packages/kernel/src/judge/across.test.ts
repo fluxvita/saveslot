@@ -7,10 +7,12 @@ import type { Op } from "@fluxvita/saveslot-reference";
 import { EVENT, STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
 import { acrossSwitches, fillsLeft } from "./across.ts";
+import { endOrigins } from "./ends.ts";
 import { emptyState, judgeOp } from "./judge.ts";
 import { contributionKey, type FillItem, type OpRecord, type RowCrossing } from "./model.ts";
 import { replayDeletion } from "./replay-deletion.ts";
 import { deletedContributions, shape, toInput } from "./scenarios.fixture.ts";
+import { RowState } from "./state.ts";
 
 const put = (op: number, value: string, seen: number): Op =>
   ({
@@ -163,6 +165,30 @@ describe("the sources of a stretch a switch filled, where its block names less o
       names: [11, 31],
       left: ["S20"],
     });
+  });
+
+  // A deletion pending at the switch clears no constant of it. What it takes is named by nothing given
+  // from then on: neither by the constant nor, through it, by a block resting on it (`endOrigins`).
+  it("a constant that stays although a source is deleted: the source is not named", () => {
+    const gone = contributionKey(21 as Seq, F3);
+    const dropped = { event: 31 as Seq, target: F3, k: 0 };
+    const fill: FillItem = {
+      target: F3,
+      k: 0,
+      status: "applied",
+      valid: [{ from: "2026-02-03", to: null }] as never,
+      content: { kind: "value", value: "unset" },
+      deps: [{ event: 21 as Seq, target: F3, k: 0 }, dropped],
+      schemaConst: { sv: 2, field: F3 },
+    };
+    expect(fillsLeft([fill], new Set([gone]))).toEqual([]);
+    const items = fillsLeft([fill], new Set([gone]), new Set([gone]));
+    expect(items.map((x) => x.deps)).toEqual([[dropped]]);
+    const state = new RowState(from, [
+      { kind: "schema_switch", op: 40, index: 0, event: 41, ruleset: 1, items } as never,
+    ]);
+    const constant = { event: 41 as Seq, target: F3, k: 0 };
+    expect(endOrigins(state, [constant], ["2026-02-03" as never])).toEqual([constant, dropped]);
   });
 
   it("an end a write only stops at: followed to the write that states it", () => {

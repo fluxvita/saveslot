@@ -419,6 +419,11 @@ describe("a constant's day stated by a write a deletion leaves with nothing to d
         set: { owner: "eve" },
       });
 
+      const [gave] = await rows<{ seq: number }>(
+        `SELECT e.seq::int AS seq FROM log_events e JOIN log_content c ON c.seq = e.op
+         WHERE e.type = 'write.base' AND c.path = 'ops/0/valid' AND c.body LIKE '%2020-12-28%'`,
+      );
+      expect(gave).toBeDefined();
       const one = await drop("secretword");
       const again = (
         await rows<{ body: string }>(
@@ -448,8 +453,10 @@ describe("a constant's day stated by a write a deletion leaves with nothing to d
           detail: { kind: "executed_deletion_on_row" },
         });
       }
-      for (const x of again)
+      for (const x of again) {
         expect(x.deps).toContainEqual(expect.objectContaining({ event: two?.seq }));
+        expect(x.deps).not.toContainEqual(expect.objectContaining({ event: gave?.seq }));
+      }
     },
     T,
   );
