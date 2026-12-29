@@ -161,6 +161,36 @@ it.each(HOW)(
   T,
 );
 
+it.each(HOW)(
+  "an undo that waits for a person, the field made optional since: another request deleted, %s, does not put it in effect",
+  async (how) => {
+    await draft([budget([AMOUNT, NOTE])]);
+    await start("said one", "2026-12-28", { amount: "a1" });
+    await say("said two", { valid_from: "2026-03-25", set: { amount: "a2" } });
+    await say("said three", { valid_from: "2026-03-25", set: { note: "n3" } });
+    await say("said four", { valid_from: "2027-05-05", set: { note: "secret4" } });
+    const [x] = await rows<{ seq: unknown }>(
+      "SELECT e.op AS seq FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.path = 'text' AND c.body LIKE '%said two%'",
+    );
+    // It would leave the entity without a value, the amount being required: it waits.
+    await say("said undo", { intent: undefined, ver: undefined, revert: { undo: Number(x?.seq) } });
+    const open = () => rows("SELECT id, type FROM pending_items WHERE state = 'open'");
+    const waiting = await open();
+    expect(waiting).toMatchObject([{ type: "awaiting_confirmation" }]);
+    // By this definition the note gives the entity a value there, and the undo is of no high impact.
+    await draft([budget([LOOSE, NOTE])]);
+    const before = await table();
+    const shown = async () => (await table()).filter((r) => r.includes('"a2"')).length;
+    expect(await shown()).toBe(1);
+    const d = await drop("said four");
+    expect([await shown(), await open()]).toEqual([1, waiting]);
+    await finish(how, d.id, ["secret4", "2027-05-05"]);
+    expect([await shown(), await open()]).toEqual([1, waiting]);
+    if (how === "cancelled") expect(await table()).toEqual(before);
+  },
+  T,
+);
+
 describe("a cell that shows up at a rebuild with no change of definition behind it", () => {
   /** The note's open cells taken out by hand, then a switch that rebuilds. */
   const damaged = async (fields: readonly Op[], undone: boolean) => {

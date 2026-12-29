@@ -92,7 +92,7 @@ export interface RowContext {
   /** The table was dropped since: the switch closed its items, and none is opened or put back. */
   readonly dropped?: true;
   /**
-   * The switches that rebuilt the table otherwise than by adding optional fields (`crossingsOf`),
+   * The switches that rebuilt the table or changed which fields it requires (`crossingsOf`),
    * for the replay of a deletion or a cancellation; `shape` is the version's after the last.
    */
   readonly crossings?: readonly RowCrossing[];

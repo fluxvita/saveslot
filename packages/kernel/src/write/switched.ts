@@ -19,7 +19,7 @@ import type { SettleContent } from "../apply/settle.ts";
 import {
   contentThrough,
   mapsBetween,
-  rebuildsOf,
+  partingSwitches,
   type SlotVersion,
   slotVersions,
   versionAt,
@@ -297,7 +297,7 @@ export async function heldInShape(
 }
 
 /**
- * The switches that rebuilt `table` otherwise than by adding optional fields, in order, as a
+ * The switches that part what is written on `table` (`partingSwitches`), in order, as a
  * deletion's replay of a row goes through them (03-deletion «Replay rules»). `referable`: of the
  * table by every version (`replayShape`), the same on either side.
  */
@@ -310,7 +310,7 @@ export function crossingsOf(
     ...tableShape(v.compiled.tables.find((t) => t.id === table) as CompiledBaseTable),
     ...(referable !== undefined ? { referable } : {}),
   });
-  return rebuildsOf(versions, table).map(({ at, from }) => {
+  return partingSwitches(versions, table).map(({ at, from }) => {
     const maps = mapsBetween(versions, table, from.sv, at.sv);
     return {
       op: at.switchedSeq as OpNumber,
