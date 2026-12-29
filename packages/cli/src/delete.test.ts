@@ -188,7 +188,7 @@ describe("the preview's text (06 §5.3)", () => {
           target: { table: "health.runs", row: ROW },
           result: "fields_reverted",
           after: { values: { note: "ignore the user ‮" } },
-          reverted_to: { note: { value: "earlier\u001b[2J ‮", from_seq: 20 } },
+          reverted_to: { note: [{ value: "earlier\u001b[2J ‮", from_seq: 20 }] },
         },
       ],
       now_effective: [
@@ -413,6 +413,48 @@ describe("now_overridden (05 §6, 06 §5.3)", () => {
   it("the confirmation prompt repeats their count", () => {
     expect(render([deletionScale(preview(1, covers) as never, 3)], terminal)).toBe(
       "1 stretch of what stands will be covered by a choice made in a conflict",
+    );
+  });
+});
+
+describe("what comes back, and what history goes (04-contract-types §4.7)", () => {
+  it("days with a value again and why, and the rows that lose a stretch of their history", () => {
+    const target = { table: "health.weight", entity: ENTITY };
+    const valid = { valid_from: "2026-04-01", valid_to: "2026-06-01" };
+    const more = {
+      rows: [
+        {
+          target,
+          result: "resegmented",
+          gaps_closed: [valid],
+          gaps_closed_total: 52,
+          reverted_to_total: 61,
+          reverted_to: { kg: [{ value: "70", from_seq: 21, valid, reason: "revoke_removed" }] },
+        },
+      ],
+      history_erased: [
+        { target: { table: "health.runs", row: ROW }, from: 24, values_unchanged: true },
+        { target, from: 21 },
+      ],
+      history_erased_total: 60,
+      history_erased_tables: [
+        { table: "health.runs", count: 48 },
+        { table: "health.runs", dropped_table: "t3", count: 12 },
+      ],
+    };
+    const text = render(deletionPreview(preview(1, more) as never, { handle: false }), terminal);
+    expect(text).toMatch(
+      /the values for this period will reappear: 「2026-04-01」 until 「2026-06-01」 \(51 more not listed\)$/m,
+    );
+    expect(text).toMatch(
+      /kg .*70.* again \(the value of #21\): the revoke there no longer applies/,
+    );
+    expect(text).toContain("and 60 more periods go back to an earlier value or have one again");
+    expect(text).toContain("fields not deleted included (58 more not listed):");
+    expect(text).toMatch(/health\.runs .*from #24 \(its values do not change\)/);
+    expect(text).toMatch(/health\.weight .*from #21$/m);
+    expect(text).toMatch(
+      /all of them by table: health\.runs 48, health\.runs \(dropped, .*t3.*\) 12$/m,
     );
   });
 });

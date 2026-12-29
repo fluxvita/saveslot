@@ -51,14 +51,27 @@ export async function touchedByDeletion(
   tx: ReadTx,
   confirmed: Seq,
 ): Promise<{ readonly c: Seq; readonly rows: readonly TouchedRow[] }> {
-  const c = confirmed;
-  const positionsOf = async (seq: number) => {
-    const r = await tx.query<{ body: string | null }>(
-      "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
-      [seq],
-    );
-    return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
-  };
+  return { c: confirmed, rows: await touchedBy(tx, await positionsAt(tx, confirmed), confirmed) };
+}
+
+/** The positions a deletion's event lists. */
+async function positionsAt(tx: ReadTx, seq: number): Promise<{ seq: number; path: string }[]> {
+  const r = await tx.query<{ body: string | null }>(
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
+    [seq],
+  );
+  return JSON.parse(r.rows[0]?.body ?? "[]") as { seq: number; path: string }[];
+}
+
+/**
+ * The same for a deletion not confirmed yet, from the positions it would list and the seq c it would
+ * be confirmed at: what its preview says will lose a stretch of history.
+ */
+export async function touchedBy(
+  tx: ReadTx,
+  listed: readonly { readonly seq: number; readonly path: string }[],
+  c: Seq,
+): Promise<readonly TouchedRow[]> {
   /** The rows a list of positions touches by the first rule, with the earliest write's operation on each. */
   const byContribution = async (positions: readonly { seq: number; path: string }[]) => {
     const seqs = [...new Set(positions.filter((p) => CONTRIBUTION.test(p.path)).map((p) => p.seq))];
@@ -78,7 +91,6 @@ export async function touchedByDeletion(
     }
     return out;
   };
-  const listed = await positionsOf(confirmed);
   const touched = await byContribution(listed);
   // The start o's second half: the events whose restatements the deletion lists.
   const restatedIn = [
@@ -116,17 +128,16 @@ export async function touchedByDeletion(
         if (cancelled == null) throw new Error(`no deletion the cancellation ${seq} cancels`);
         ownSeq = Number(cancelled);
       }
-      const itsOwn = await byContribution(await positionsOf(ownSeq));
+      const itsOwn = await byContribution(await positionsAt(tx, ownSeq));
       for (const [key, x] of touched) {
         if (inResults.has(key) || itsOwn.has(key)) x.o = Math.min(x.o, Number(e.op));
       }
     }
   }
-  const rows = [...touched.values()]
+  return [...touched.values()]
     .filter((x) => x.o < c)
     .map((x) => ({ table: x.table, row: x.row, o: x.o as Seq }))
     .sort((a, b) => (a.table < b.table ? -1 : a.table > b.table ? 1 : a.row < b.row ? -1 : 1));
-  return { c, rows };
 }
 
 /** One erased stretch of a row's record time: [from, to) is [o, c). */

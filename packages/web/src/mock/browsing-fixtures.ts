@@ -1652,11 +1652,13 @@ export function buildMockPrivacyDeletionPreview(
         ...(idx % 3 === 1
           ? {
               reverted_to: {
-                amount: {
-                  value: "18.00",
-                  from_seq: 90 - (idx % 10),
-                  reason: "later_write_removed" as const,
-                },
+                amount: [
+                  {
+                    value: "18.00",
+                    from_seq: 90 - (idx % 10),
+                    reason: "later_write_removed" as const,
+                  },
+                ],
               },
             }
           : {}),
@@ -1674,7 +1676,7 @@ export function buildMockPrivacyDeletionPreview(
             },
           },
           reverted_to: {
-            amount: { value: "19.00", from_seq: 97, reason: "later_write_removed" },
+            amount: [{ value: "19.00", from_seq: 97, reason: "later_write_removed" }],
           },
         },
         {
