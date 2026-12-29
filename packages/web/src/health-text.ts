@@ -9,9 +9,11 @@ export const onlyMomentary = (problems: ArtifactHealthResult["problems"]): boole
   problems.length > 0 &&
   problems.every((p) => p.retry_after !== undefined);
 
-/** Whatever the state is, as it is the one stored when only such problems were found. */
 export function healthSummary(r: ArtifactHealthResult, s: ViewerStrings): string {
-  if (onlyMomentary(r.problems)) return s.healthMomentarySummary;
+  // `broken` with only such problems is what was stored: the query that broke may be the one that
+  // could not be run now, so it is not said that nothing needs repair.
+  if (onlyMomentary(r.problems))
+    return r.health === "broken" ? s.healthUnsettledSummary : s.healthMomentarySummary;
   if (r.health === "ok") return s.healthOkSummary;
   return r.health === "broken" ? s.healthBrokenSummary : s.healthSourceRemovedSummary;
 }

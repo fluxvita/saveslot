@@ -21,10 +21,13 @@ const unsupported: ArtifactProblem = {
 it("sends nobody to an agent for a source that cannot be reached for the moment", () => {
   for (const locale of ["en", "zh-CN"] as const) {
     const s = getStrings(locale);
-    for (const health of ["ok", "broken"] as const) {
-      const said = healthSummary({ health, problems: [away] }, s);
-      expect(said).toBe(s.healthMomentarySummary);
-      expect(said).not.toMatch(/agent/i);
+    // Marked for repair before, it is not told that nothing needs repair: this check cannot say.
+    for (const [health, text] of [
+      ["ok", s.healthMomentarySummary],
+      ["broken", s.healthUnsettledSummary],
+    ] as const) {
+      expect(healthSummary({ health, problems: [away] }, s)).toBe(text);
+      expect(text).not.toMatch(/agent/i);
     }
     for (const problems of [[away, gone], [gone], [unsupported]])
       expect(healthSummary({ health: "broken", problems }, s)).toBe(s.healthBrokenSummary);

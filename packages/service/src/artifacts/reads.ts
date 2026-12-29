@@ -433,7 +433,8 @@ async function evaluateAs(
 /**
  * The health of an evaluation at the defaults, and its problems (04-contract §18 «Health check»).
  * `stored`: the health to answer when nothing but failures of the moment (`retry_after`) was found,
- * which conclude nothing.
+ * which conclude nothing. Not a `source_removed`: left by a slot's deletion cancelled since, it says
+ * nothing of the slot live now, and `getOnce` reads it as a slot gone.
  */
 function healthOf(
   spec: ArtifactSpec,
@@ -473,7 +474,11 @@ function healthOf(
       blocks: block !== undefined ? [block] : [],
     });
   }
-  if (problems.length > 0 && problems.every((p) => p.retry_after !== undefined))
+  if (
+    problems.length > 0 &&
+    problems.every((p) => p.retry_after !== undefined) &&
+    stored !== "source_removed"
+  )
     return { health: stored, problems, complete: false };
   return {
     health: problems.length > 0 ? "broken" : "ok",

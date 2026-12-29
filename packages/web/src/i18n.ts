@@ -541,6 +541,7 @@ export interface ViewerStrings extends UiStrings {
   healthOkSummary: string;
   healthBrokenSummary: string;
   healthMomentarySummary: string;
+  healthUnsettledSummary: string;
   healthMomentaryProblem: string;
   healthSourceRemovedSummary: string;
   affectedBlocks: (blocks: string[]) => string;
@@ -1189,6 +1190,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     healthBrokenSummary: "部分查询或字段已失效，需要由你的 Agent 根据下方明细修复。",
     healthMomentarySummary:
       "部分数据的来源暂时连不上，这次没能查全。页面不需要修复，请稍后重新检查。",
+    healthUnsettledSummary:
+      "这个页面标着“查询异常”，但有数据的来源暂时连不上，这次没法确认是否仍有问题。请稍后重新检查。",
     healthMomentaryProblem: "来源暂时连不上，不需要修复，请稍后重新检查。",
     healthSourceRemovedSummary: "该页面依赖的数据空间已被移除，无法继续读取数据。",
     affectedBlocks: (blocks) => `受影响区块：${blocks.join("、")}`,
@@ -1879,6 +1882,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "One or more queries or bindings failed. Share these details with your agent to fix.",
     healthMomentarySummary:
       "Some data comes from a source that cannot be reached right now, so not everything could be checked. Nothing needs repair: check again later.",
+    healthUnsettledSummary:
+      "This Artifact is marked as needing repair, but some of its data comes from a source that cannot be reached right now, so this check could not tell whether it still does. Check again later.",
     healthMomentaryProblem:
       "The source cannot be reached right now. Nothing to repair: check again later.",
     healthSourceRemovedSummary:

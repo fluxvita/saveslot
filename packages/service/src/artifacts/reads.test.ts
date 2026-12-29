@@ -1042,6 +1042,24 @@ describe("artifact.get: the summary's health when the call itself concludes one 
           expect(seen).toEqual([before, before, before, before]);
           expect([r["health"], r["problems"]]).toEqual([before, [moment]]);
         }
+        // Left stored by a slot's deletion that was cancelled: the slot is live, and answered so.
+        for (const how of [{ evaluate: true }, { check: true }, { evaluate: true, check: true }]) {
+          const id = `ar_${"M".repeat(13)}${String(++n).padStart(3, "0")}`;
+          await put(id, slot, spec(), { health: "source_removed" });
+          made.push(id);
+          const r = await get(
+            { artifact: id, ...how },
+            { tenant: { ...served(), linked: providers } },
+          );
+          expect([r["artifact"].health, r["artifact"].slot_name]).toEqual(["broken", "watch"]);
+          expect(await stored(id)).toBe("broken");
+          if ("check" in how) expect([r["health"], r["problems"]]).toEqual(["broken", [moment]]);
+          if ("evaluate" in how)
+            expect(r["evaluation"].queries.steps.error).toEqual({
+              code: "unavailable",
+              reason: "linked_unreachable",
+            });
+        }
         const both = await asked("ok", spec({ gone: { sql: "SELECT x FROM nowhere" } }));
         expect(both.seen).toEqual(["broken", "broken", "broken", "broken"]);
         expect(both.r["problems"]).toContainEqual(moment);
