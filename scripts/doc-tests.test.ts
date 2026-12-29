@@ -1,11 +1,25 @@
-// doc-tests.ts: which pull requests change documents only, on a repository of the test's own.
+// doc-tests.ts: what a pull request can reach, and which tests run for it; `changedFiles` on a
+// repository of the test's own.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { changedFiles, DOC_TESTS, documentsOnly, isDocument, scriptArgs } from "./doc-tests.ts";
+import {
+  changedFiles,
+  DOC_TESTS,
+  isDocument,
+  isWebFile,
+  plan,
+  reach,
+  scriptArgs,
+  shardOf,
+  WEB_PACKAGES,
+  WEB_TESTS,
+  webTests,
+  withDependents,
+} from "./doc-tests.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const dirs: string[] = [];
@@ -32,11 +46,38 @@ describe("isDocument", () => {
     "docs/x.ts",
     "docs/README",
   ])("%s is not", (f) => expect(isDocument(f)).toBe(false));
+});
 
-  it("one file that is not a document, or no file, and everything runs", () => {
-    expect(documentsOnly(["docs/a.md", "README.md"])).toBe(true);
-    expect(documentsOnly(["docs/a.md", "packages/cli/src/run.ts"])).toBe(false);
-    expect(documentsOnly([])).toBe(false);
+describe("reach", () => {
+  const docs = "docs/a.md";
+  const web = "packages/web/src/App.tsx";
+
+  it("documents, the web packages, or both", () => {
+    expect(reach([docs, "README.md", ".changeset/x.md"])).toEqual({ docs: true, web: false });
+    expect(reach([web, "packages/ui/README.md"])).toEqual({ docs: false, web: true });
+    expect(reach([web, docs])).toEqual({ docs: true, web: true });
+  });
+
+  it.each([
+    "packages/kernel/src/index.ts",
+    "packages/artifact/src/index.ts",
+    "packages/test-backend/src/index.fixture.ts",
+    // What depends on what is read from it.
+    "packages/web/package.json",
+    "packages/website/src/x.ts",
+    "pnpm-lock.yaml",
+    "package.json",
+    "vitest.config.ts",
+    "scripts/doc-tests.ts",
+    ".github/workflows/ci.yml",
+  ])("with %s among them, everything", (f) => {
+    expect(isWebFile(f)).toBe(false);
+    expect(reach([web, docs, f])).toBeUndefined();
+  });
+
+  it("not known, or no file: everything", () => {
+    expect(reach(undefined)).toBeUndefined();
+    expect(reach([])).toBeUndefined();
   });
 });
 
@@ -124,5 +165,86 @@ describe("DOC_TESTS", () => {
       ".prop.test.ts",
       ".slow.test.ts",
     ]);
+  });
+});
+
+describe("the tests of the web packages", () => {
+  it("are those of the packages that depend on one too, through others and by any kind of dependency", () => {
+    const root = mkdtempSync(join(tmpdir(), "saveslot-doc-tests-"));
+    dirs.push(root);
+    const add = (dir: string, needs: object) => {
+      mkdirSync(join(root, "packages", dir), { recursive: true });
+      writeFileSync(
+        join(root, "packages", dir, "package.json"),
+        JSON.stringify({ name: `@example/${dir}`, ...needs }),
+      );
+    };
+    const on = (dir: string) => ({ [`@example/${dir}`]: "workspace:*" });
+    add("base", {});
+    add("shown", { dependencies: on("base") });
+    add("host", { devDependencies: on("shown") });
+    add("app", { peerDependencies: on("host") });
+    add("other", { dependencies: on("base") });
+    expect(withDependents(root, ["shown"])).toEqual(["app", "host", "shown"]);
+    expect(() => withDependents(root, ["gone"])).toThrow("packages/gone");
+  });
+
+  it("WEB_TESTS are there, and outside the packages whose tests all run", () => {
+    const dirs = withDependents(ROOT, WEB_PACKAGES).map((p) => `packages/${p}/`);
+    expect(WEB_TESTS.filter((f) => !existsSync(join(ROOT, f)))).toEqual([]);
+    expect(WEB_TESTS.filter((f) => dirs.some((d) => f.startsWith(d)))).toEqual([]);
+  });
+});
+
+describe("plan", () => {
+  const files = (part: "unit" | "prop", changed: string[]) =>
+    plan(ROOT, part, changed).flatMap((r) => ("except" in r.files ? ["everything"] : r.files));
+
+  it("documents only: the tests that read them", () => {
+    expect(files("unit", ["docs/a.md"])).toEqual(DOC_TESTS);
+    expect(files("prop", ["docs/a.md"])).toEqual([]);
+  });
+
+  it("the web only: its tests and those elsewhere that read its files, no browser test", () => {
+    const run = files("unit", ["packages/web/src/client.ts"]);
+    expect(run).toEqual(webTests(ROOT).filter((f) => !f.endsWith(".browser.test.ts")));
+    // One in each web package, and one of the daemon's, which imports the viewer's client by path.
+    expect(run).toContain("packages/web/src/client.test.ts");
+    expect(run).toContain("packages/ui/src/no-html.test.ts");
+    expect(run).toContain("packages/daemon/src/server-web.test.ts");
+    expect(run).not.toContain("packages/daemon/src/start.test.ts");
+    expect(files("prop", ["packages/web/src/client.ts"])).toEqual([]);
+  });
+
+  it("the web and documents: both, each file once", () => {
+    const run = files("unit", ["packages/web/src/client.ts", "docs/a.md"]);
+    expect(run).toEqual(expect.arrayContaining([...DOC_TESTS, ...WEB_TESTS]));
+    expect(new Set(run).size).toBe(run.length);
+  });
+
+  it("the web and one file of the kernel: everything, each test without what it is not listed for", () => {
+    const runs = plan(ROOT, "unit", ["packages/web/src/client.ts", "packages/kernel/src/index.ts"]);
+    expect(runs).toEqual(plan(ROOT, "unit", undefined));
+    const [others, ...listed] = runs;
+    expect(others?.closed).toEqual(["docs", "web"]);
+    // What the first run leaves out, the others have, each file in one of them.
+    const left = others !== undefined && "except" in others.files ? others.files.except : [];
+    const rest = listed.flatMap((r) => ("except" in r.files ? [] : r.files));
+    expect(rest.toSorted()).toEqual(left.toSorted());
+    for (const r of listed) {
+      for (const f of "except" in r.files ? [] : r.files) {
+        expect(r.closed.includes("docs"), f).toBe(!DOC_TESTS.includes(f));
+        expect(r.closed.includes("web"), f).toBe(!webTests(ROOT).includes(f));
+      }
+    }
+  });
+});
+
+describe("shardOf", () => {
+  it("gives each file to one shard, and a shard can be empty", () => {
+    const shards = [1, 2, 3].map((n) => shardOf(["a", "b"], [`--shard=${n}/3`, "--bail=1"]));
+    expect(shards.map((s) => s.files)).toEqual([["a"], ["b"], []]);
+    expect(shards[0]?.args).toEqual(["--bail=1"]);
+    expect(shardOf(["a", "b"], []).files).toEqual(["a", "b"]);
   });
 });
