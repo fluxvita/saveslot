@@ -341,6 +341,15 @@ export async function planRebuildRow(
         .map((c) => cellSet(c.valid_from, c.valid_to));
       if (minus(minus(at, unionOf(...converted)), filled).length > 0)
         throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
+      // Where the field was left without a value, it is empty still, and by the same item.
+      for (const c of openCells)
+        if (
+          c.no_value &&
+          c.field === cell.field &&
+          meet(at, cellSet(c.valid_from, c.valid_to)).length > 0 &&
+          !(cell.value === null && sameSrc(c.src, cell.by))
+        )
+          throw inconsistent(`cell of ${cell.field} settles to a value where it had none`);
     }
   }
   // On a state table every stretch the switch records settles as the constant's (09 §5.5: as
@@ -366,9 +375,12 @@ export async function planRebuildRow(
       // An empty cell (nothing gives it a value) the switch leaves as it is (below).
       if (c.src === null && !c.no_value) continue;
       const whole = cellSet(c.valid_from, c.valid_to);
-      // A constant gives the entity a value (09 §5.5), so it closes a revoke's cell too, which is on no
-      // field: in a replay without a write already cleared, the revoke can still stand at the switch.
-      const left = minus(whole, c.field === "existence" ? filled : recorded(c.field));
+      // A constant gives the entity a value (09 §5.5), so it closes what says that there is none: a
+      // revoke's cell, which is on no field, and a field's `no_value` cell, which shows as empty there,
+      // from the same item (held to it above). In a replay without a write already cleared, both can
+      // still stand at the switch.
+      const none = c.field === "existence" || c.no_value;
+      const left = minus(whole, none ? filled : recorded(c.field));
       // An empty converted cell (no source, not `no_value`) is reopened as empty remainders, which
       // have no source either: they are its own.
       const empty = c.src === null && !c.no_value;
@@ -377,7 +389,9 @@ export async function planRebuildRow(
           .filter(
             (y) =>
               y.field === c.field &&
-              (empty ? y.by === null && y.noValue !== true : sameSrc(y.by, c.src)),
+              (empty
+                ? y.by === null && y.noValue !== true
+                : sameSrc(y.by, c.src) && (y.noValue === true) === c.no_value),
           )
           .map((y) => cellSet(y.valid?.from ?? null, y.valid?.to ?? null)),
       );

@@ -29,6 +29,8 @@
 //   (premises with deletion: the forecast and `premise.changed`);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
+// - `day_without_source`: on a row a switch filled a constant into, a day would stay in a block that
+//   does not say who stated it (./deletion-days.ts; not expected: the list has every such block);
 // - `referenced_revoke_awaiting`: an affected row refers to a row whose revoke awaits for its
 //   referrers (high impact ②), or such a revoke, undecided, is on an affected row;
 //   `revoke_conflict_cleared`, `revoke_noop_now_effective`: on a table that could be referred to
@@ -1532,13 +1534,16 @@ export async function planDeletionOf(
     }
     clearedConstants.push(...constantsGone);
     const goneAlone = [...restatedAlone, ...constantsGone];
-    if (constantsGone.length > 0) {
+    // Asked of every row a switch filled, whether or not a constant goes: a request deleted may lie over
+    // one that stays, and an older log keeps its days unsaid just so.
+    if (records.some((r) => r.kind === "schema_switch" && r.items.length > 0)) {
       const days: DaysInput = {
         row: id,
         events,
         prior: prior.events,
         state: stateFromRecord(shape, records),
         gone: constantsGone.map((x) => x.item),
+        deleted,
       };
       withDays.push(days);
       removalEnds.push(...unsaidAt(days, new Set(restatedAlone.map((x) => itemRef(x.item)))));
@@ -1639,13 +1644,14 @@ export async function planDeletionOf(
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const otherPending = withDays.length === 0 ? [] : await otherDeletions(tx, prior);
   for (const days of withDays)
-    if (leftAt(days, deleted, listed, otherPending).length > 0)
+    if (leftAt(days, listed, otherPending).length > 0)
       throw refuse(
         "day_without_source",
         "leaving a day in a block that does not say who stated it",
         {
           row: days.row,
         },
+        ". Deleting every source written on that row together with these may go through",
       );
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {

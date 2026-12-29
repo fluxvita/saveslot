@@ -1,6 +1,6 @@
 // The days a deletion of a row with a switch's constant would leave behind (09-event-format §3.5,
-// "Logs written before 0.7.0"): a block keeps a stretch ending where a constant stops or begins and
-// names nothing that says so. Releases before 0.7.0 wrote such blocks, of several kinds, so the rule
+// "Logs written before 0.7.0"): a block keeps a stretch ending where a constant stops or begins, or
+// where a request lying over one does, and names nothing that says so. Releases before 0.7.0 wrote such blocks, of several kinds, so the rule
 // here goes by the day and not by the kind: `unsaidAt` lists them, and `leftAt`, which asks neither
 // for a block's kind nor for what it names, finds what a list still leaves out, for the deletion to
 // be refused. Pure, on the row's events as read.
@@ -88,15 +88,26 @@ export interface DaysInput {
   readonly state: RowState;
   /** The constants the deletion clears. */
   readonly gone: readonly ItemRef[];
+  /** What it takes away, by (event, target). */
+  readonly deleted: ReadonlySet<string>;
 }
 
-const daysOf = ({ state, gone }: DaysInput): ReadonlySet<string> => {
+const keyOf = (x: Item) => `${x.event}/${x.target}`;
+/** The days that may not stay for nothing: the ends of the constants cleared, and those deleted requests stated. */
+const daysOf = ({ state, gone, deleted }: DaysInput): ReadonlySet<string> => {
   const keys = new Set(gone.map(refKey));
   return new Set(
-    state.items
-      .filter((x) => x.schemaConst !== undefined && keys.has(refKey(refOf(x))))
-      .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]))
-      .filter((p): p is BizPoint => p !== null),
+    state.items.flatMap((x) =>
+      x.schemaConst === undefined
+        ? deleted.has(keyOf(x))
+          ? x.explicitEnds
+          : []
+        : keys.has(refKey(refOf(x)))
+          ? (x.valid as IntervalSet)
+              .flatMap((v) => [v.from, v.to])
+              .filter((p): p is BizPoint => p !== null)
+          : [],
+    ),
   );
 };
 const states = (x: Item, day: string) =>
@@ -111,8 +122,8 @@ export function unsaidDaysOffForTests(on: boolean): void {
 }
 
 /**
- * The row's blocks that keep a day a constant of `gone` stops or begins at, where nothing they name,
- * followed at that day (`deps` of `deps`), and no contribution of their own event stated it. An
+ * The row's blocks that keep a day a constant of `gone` stops or begins at, or a contribution of
+ * `deleted` stated, where nothing they name, followed at that day (`deps` of `deps`), and no contribution of their own event stated it. An
  * interval of a contribution's own (`span/…`, `restated/<k>`) only where the deletion gives it
  * again (`again`, `<event>/<target>/<k>`): cleared otherwise, the log would not have it at all.
  */
@@ -159,26 +170,25 @@ export interface OtherDeletion {
 
 /**
  * The row's blocks, of whatever kind, that `listed` (`<seq> <path>`) leaves with a day a constant of
- * `gone` stops or begins at and no contribution that stays stated: `deleted`, by (event, target).
+ * `gone` stops or begins at, or a contribution of `deleted` stated, and none that stays did.
  * What another pending deletion takes away does not stay, yet a day it stated is not left in a block
  * that deletion lists: carried out, the block goes; cancelled, who stated the day is there again.
  */
 export function leftAt(
   input: DaysInput,
-  deleted: ReadonlySet<string>,
   listed: ReadonlySet<string>,
   others: readonly OtherDeletion[],
 ): BlockAddress[] {
+  const { deleted } = input;
   const { items } = input.state;
-  const key = (x: Item) => `${x.event}/${x.target}`;
   const stay = items.filter(
-    (x) => !deleted.has(key(x)) && !others.some((o) => o.deleted.has(key(x))),
+    (x) => !deleted.has(keyOf(x)) && !others.some((o) => o.deleted.has(keyOf(x))),
   );
   const days = new Set([...daysOf(input)].filter((d) => !stay.some((x) => states(x, d))));
   if (days.size === 0) return [];
   const goesWith = (block: string, day: string) =>
     others.some(
-      (o) => o.listed.has(block) && items.some((x) => o.deleted.has(key(x)) && states(x, day)),
+      (o) => o.listed.has(block) && items.some((x) => o.deleted.has(keyOf(x)) && states(x, day)),
     );
   const own = new Set(input.events.map((e) => e.header.seq as number));
   const out: BlockAddress[] = [];
