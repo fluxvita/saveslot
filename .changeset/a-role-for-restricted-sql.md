@@ -5,4 +5,6 @@
 "@fluxvita/saveslot-daemon": minor
 ---
 
-In server mode, the queries of `sql` and `lookup` can run as a database role that reads only the business tables and the derived ones (`SAVESLOT_SQL_ROLE`, `saveslot_sql` by default). SaveSlot makes it when its own role has `CREATEROLE`; otherwise make it in advance, as the self-hosting guide says. Without it, everything runs as before. The service log says which (`restricted_sql_role`). The processes of one deployment must have the same setting, and a dump of a user's database now holds grants to the role: make it on a server before you restore there.
+**Before you restore a dump of a user's database on another server, make the role `saveslot_sql` there** (`CREATE ROLE saveslot_sql NOLOGIN`): once this version has opened a database with the role, its dumps hold grants to it, and `pg_restore --exit-on-error` stops at them where the role is missing.
+
+In server mode, the queries of `sql` and `lookup` can run as that role, which reads only the business tables and the derived ones. SaveSlot makes it when its own role has `CREATEROLE` or is a superuser; otherwise make it in advance, as the self-hosting guide says. Without it, everything runs as before, and the service log says which (`restricted_sql_role`). `SAVESLOT_SQL_ROLE` gives it another name; the processes of one deployment must have the same setting.

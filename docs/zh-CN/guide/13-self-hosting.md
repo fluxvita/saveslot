@@ -54,6 +54,30 @@ GRANT saveslot_sql TO saveslot WITH INHERIT FALSE, SET TRUE;
 
 用没用上看服务日志（`server start` 的标准错误），`saveslot doctor` 只检查本机模式、不报这一项。每次启动之后，第一次打开某个用户的 database 时写一条 `restricted_sql_role`：`enabled` 是 `1` 就是用上了；是 `0` 时附原因 `why`，`no_role` 是没有这个角色或没授给 SaveSlot 的角色，`role_attributes` 是角色能登录、带有别的属性或属于别的角色，`error` 是核对或授权出错。没用上的，照上面建好角色并授权，再重启服务器。日志里出现 `restricted_sql_role_missing`，是有表还没授给它，那几句查询照常回答，下一次打开这个 database 时补上。
 
+**超级用户还可以对这个角色收回 PostgreSQL 的一部分函数。这一步可选，SaveSlot 不做**：这些函数属于超级用户，别的角色执行这些语句只会得到警告，什么都不变。它们默认对任何角色都开放：一类会执行传给它的一段文本，可能借此绕过这个角色；另一类是咨询锁与 `pg_notify`，会影响别的会话。以超级用户在每个用户的 database 里执行，`saveslot` 换成 SaveSlot 自己的角色：
+
+```sql
+DO $$
+DECLARE f regprocedure;
+BEGIN
+  FOR f IN SELECT oid FROM pg_proc
+    WHERE pronamespace = 'pg_catalog'::regnamespace
+      AND (proname ~ '_to_xml(schema|_and_xmlschema)?$' OR proname ~ '^pg_(try_)?advisory_'
+        OR proname IN ('ts_stat', 'ts_rewrite', 'pg_notify'))
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO saveslot', f);
+  END LOOP;
+END $$;
+```
+
+会影响什么：
+
+- **只影响这一个 database。** SaveSlot 给新用户建的 database 里没有这一步，要在那里也执行一次；恢复之后也要重做：由不是超级用户的角色恢复时，转储里的这些语句只会得到警告，什么都不变。
+- **连到这个 database 的其他角色**，只要不是超级用户，都受影响：监控或报表工具在这里调用其中某个函数会被拒绝，直到你授给它。
+- **SaveSlot 照常运行**：上面把它们授给了它自己的角色，受限 SQL 本来就一个都不放行。
+- **不要收回 `pg_catalog` 的全部函数。** 运算符也是函数，收回后 SaveSlot 无法运行。
+
 **删除之后的明文残留，还要两项授权和一项设置。** 隐私删除到期后，SaveSlot 要让数据库的文件里也搜不到被删的明文。用户的库是 SaveSlot 自己建的，清这个库里的表、索引与统计信息不用另外授权；清实例的预写日志，要这个角色多两项授权，实例还要关掉预写日志段的复用：
 
 ```sql

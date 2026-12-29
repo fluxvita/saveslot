@@ -54,6 +54,30 @@ The role's name is `SAVESLOT_SQL_ROLE`, `saveslot_sql` by default; two deploymen
 
 The service log (standard error of `server start`) says whether it is used; `saveslot doctor` checks local mode only and does not report it. After each start, the first opening of a user's database writes one `restricted_sql_role`: with `enabled` `1` the role is used; with `0` there is a reason, `why`: `no_role`, there is no such role or it is not granted to SaveSlot's role; `role_attributes`, the role can log in, has another attribute, or belongs to another role; `error`, the check or the grant failed. If it is not used, make the role and grant it as above, then restart the server. A `restricted_sql_role_missing` in the log says that some table is not granted to it yet: those queries are answered as usual, and the next opening of that database grants it.
 
+**A superuser can also take some of PostgreSQL's functions from this role. This is optional, and SaveSlot does not do it**: the functions belong to the superuser, and for any other role the statements only warn and change nothing. Every role may call them by default: those that execute a text given to them, which could get past this role, and advisory locks and `pg_notify`, which reach other sessions. As a superuser, with SaveSlot's own role in place of `saveslot`, in each user's database:
+
+```sql
+DO $$
+DECLARE f regprocedure;
+BEGIN
+  FOR f IN SELECT oid FROM pg_proc
+    WHERE pronamespace = 'pg_catalog'::regnamespace
+      AND (proname ~ '_to_xml(schema|_and_xmlschema)?$' OR proname ~ '^pg_(try_)?advisory_'
+        OR proname IN ('ts_stat', 'ts_rewrite', 'pg_notify'))
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO saveslot', f);
+  END LOOP;
+END $$;
+```
+
+What it affects:
+
+- **That database only.** SaveSlot makes a new user's database without it, so run it there as well, and again after a restore: restored by a role that is no superuser, the dump's statements for it only warn and change nothing.
+- **Every other role that connects to that database** and is no superuser: a monitoring or reporting tool that calls one of these functions there is refused until you grant it.
+- **SaveSlot goes on as before**: it is granted them, and restricted SQL allows none of them.
+- **Do not take back every function of `pg_catalog`.** The operators are functions too, and SaveSlot would stop working.
+
 **Plaintext left behind after a deletion needs two more grants and one setting.** After a privacy deletion comes due, SaveSlot has to make sure the deleted plaintext cannot be found in the database files either. SaveSlot makes the users' databases itself, so cleaning the tables, indexes and statistics in them needs no further grant; cleaning the instance's write-ahead log needs two more grants for this role, and the instance must also turn off reuse of write-ahead log segments:
 
 ```sql

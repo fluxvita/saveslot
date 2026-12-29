@@ -2,6 +2,7 @@
 // PostgreSQL, as a service's role that is no superuser. That a statement ran as the role is told
 // by row security: a table with it on and no policy shows its rows to its owner alone.
 
+import { readFileSync } from "node:fs";
 import {
   createOpsContext,
   createTenant,
@@ -240,6 +241,47 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
       // The connection goes on as the service's role.
       noteSqlReader(store, undefined);
       expect(await ask(store)).toEqual([["plum"]]);
+    },
+    T,
+  );
+
+  it(
+    "the functions a superuser may take back as the guide says: refused as the role, all else as before",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_g", true);
+      await openSqlRole(store, role);
+      noteSqlReader(store, { role });
+      // A statement past the allowlist: the service's role set back, then a text executed.
+      const past = () =>
+        db.asRole(async (tx) => {
+          await tx.query(`SET LOCAL ROLE ${ident(role)}`);
+          return (
+            await tx.query<{ x: string }>(
+              `SELECT set_config('role', $1, true),
+                 query_to_xml('SELECT count(*) AS n FROM log_events', true, true, '')::text AS x`,
+              [db.role],
+            )
+          ).rows[0]?.x;
+        });
+      expect(await past()).toContain("<n>");
+      for (const edition of ["docs/guide", "docs/zh-CN/guide"]) {
+        const guide = readFileSync(
+          new URL(`../../../${edition}/13-self-hosting.md`, import.meta.url),
+          "utf8",
+        );
+        const block = /```sql\n(DO \$\$[\s\S]*?\$\$;)\n```/.exec(guide)?.[1];
+        expect(block).toContain("TO saveslot'");
+        await db.asServer((block as string).replace("TO saveslot'", `TO ${ident(db.role)}'`));
+      }
+      await expect(past()).rejects.toThrow(/permission denied for function query_to_xml/);
+      // Reads, writes (which take an advisory lock) and new tables go on.
+      await write(store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "the word is fig" }],
+        ops: [{ intent: "insert", table: "notes", set: { word: "fig" } }],
+      } as never);
+      await draft(store, 1, ["notes", "places"]);
+      expect(await ask(store, "SELECT word FROM notes ORDER BY word")).toEqual([["fig"], ["plum"]]);
     },
     T,
   );
