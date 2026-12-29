@@ -1653,6 +1653,8 @@ export const targetOf = (r: {
 export interface PreviewRow {
   readonly target: DeletionTarget;
   readonly result: string;
+  /** The row or entity exists only after the deletion: a revoke no longer in effect, for one. */
+  readonly absent_before?: true;
   /** Not given when deleted, nor for a row that does not exist after (revoked throughout). */
   readonly after?: {
     readonly values?: Readonly<Record<string, FieldValue>>;
@@ -1738,6 +1740,8 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
     // Of the fields the table has now: one a switch removed has no name, and reads nowhere.
     const fields = Object.entries(v.fields).filter(([f]) => nameOf.has(f as FieldId));
     const target = targetOf(r);
+    const { existedBefore, existsAfter } = r.result.result;
+    const back = !existedBefore && existsAfter ? { absent_before: true as const } : {};
     const basis: Record<string, Seq[]> = {};
     for (const f of r.shape.required) {
       basis[name(f)] = [
@@ -1812,7 +1816,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
         continue;
       }
     }
-    out.push({ target, result: outcome, after, basis });
+    out.push({ target, result: outcome, ...back, after, basis });
   }
   return out;
 }

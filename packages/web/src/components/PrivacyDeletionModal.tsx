@@ -262,7 +262,9 @@ export function PrivacyDeletionPreviewBody({
                   {formatTargetTable(row.target, locale)} · {formatTargetLabel(row.target, locale)}
                 </span>
                 <span className={`wv-mark-chip ${row.result === "deleted" ? "is-bad" : "is-warn"}`}>
-                  {rowResultLabel(s.privacyDeleteRowResultLabels, row.result)}
+                  {row.absent_before === true
+                    ? s.privacyDeleteRowComesBack
+                    : rowResultLabel(s.privacyDeleteRowResultLabels, row.result)}
                 </span>
               </div>
               {row.cleared !== undefined && row.cleared.length > 0 && (

@@ -231,6 +231,45 @@ describe("the preview's text (06 §5.3)", () => {
   });
 });
 
+describe("a row there only after the deletion (04-contract-types `DeletionRowResult.absent_before`)", () => {
+  const reverted = {
+    target: { table: "health.runs", row: ROW },
+    result: "fields_reverted",
+    after: { values: { date: "2026-11-01" } },
+    basis: { date: [21] },
+  };
+  const back = { ...reverted, absent_before: true };
+  const says = `health.runs ${ROW} comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, for example)`;
+  it("the preview and the receipt say it comes back, not that it is kept, and what it is after", () => {
+    const lines = render(
+      deletionPreview(preview(1, { rows: [back] }) as never, { handle: false }),
+      terminal,
+    ).split("\n");
+    expect(lines[1]).toBe(says);
+    expect(lines[2]).toContain("after:");
+    expect(
+      render(
+        deleteReceipt(receipt({ rows: [{ ...back, ver: "v42.0" }] }) as never),
+        terminal,
+      ).split("\n"),
+    ).toContain(`${says} · ver v42.0`);
+  });
+  it("a repeated receipt, its rows' details left out: neither back nor kept", () => {
+    const text = render(
+      deleteReceipt(
+        receipt({
+          rows: [{ target: reverted.target, result: reverted.result, ver: "v42.0" }],
+          omitted: ["rows"],
+        }) as never,
+      ),
+      terminal,
+    );
+    expect(text).toContain(
+      `health.runs ${ROW} some fields go back to an earlier value · ver v42.0`,
+    );
+  });
+});
+
 describe("a row revoked before and after the deletion (04-contract-types `DeletionRowResult.after`)", () => {
   // Not deleted and no `after`: the row does not exist after the deletion, nor before (else it
   // would be `deleted`): it stays revoked, and what the deleted sources gave it is removed from its

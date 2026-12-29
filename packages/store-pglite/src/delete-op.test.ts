@@ -1067,6 +1067,69 @@ describe("a deletion previewed and confirmed", () => {
   );
 
   it(
+    "a revoke of the whole entity whose start came from the deleted words: the entity comes back, said in the preview and the receipt (absent_before)",
+    async () => {
+      const first = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const entity = (first.ops[0]?.target as { entity: string } | undefined)?.entity;
+      await w(
+        [
+          {
+            intent: "revoke",
+            table: "budget",
+            entity,
+            ver: first.ops[0]?.ver,
+            valid_from: "2026-10-01",
+          },
+        ],
+        "no budget since october",
+      );
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("no budget since october")],
+      });
+      const back = [["fields_reverted", true]];
+      expect(preview.rows.map((r) => [r.result, r.absent_before])).toEqual(back);
+      const receipt = await confirm(binding);
+      expect(receipt.rows.map((r) => [r.result, r.absent_before])).toEqual(back);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "an entity there before the deletion whose value goes back to an earlier one: no absent_before",
+    async () => {
+      const first = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const entity = (first.ops[0]?.target as { entity: string } | undefined)?.entity;
+      await w(
+        [
+          {
+            intent: "correct",
+            table: "budget",
+            entity,
+            valid_from: "2026-10-01",
+            set: { amount: "4000" },
+          },
+        ],
+        "it was 4000",
+      );
+      const { preview, binding } = await previewDeletion(s.store, {
+        sources: [await sourceId("it was 4000")],
+      });
+      const kept = [["resegmented", false]];
+      expect(preview.rows.map((r) => [r.result, "absent_before" in r])).toEqual(kept);
+      const receipt = await confirm(binding);
+      expect(receipt.rows.map((r) => [r.result, "absent_before" in r])).toEqual(kept);
+    },
+    T,
+  );
+
+  it(
     "a state entity deleted as a whole: no gaps_opened, its outcome says it",
     async () => {
       await w(

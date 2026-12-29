@@ -67,6 +67,12 @@ export interface DeletionRowResult {
   target: TargetRef;
   result: DeletionRowResultCode;
   /**
+   * The row or entity does not exist before the deletion and does after it: a revoke the deletion
+   * takes out of effect, for one. `result` is `fields_reverted`. Not given in a receipt rebuilt
+   * from the log.
+   */
+  absent_before?: true;
+  /**
    * What it is after the deletion. Not given when deleted, nor for an event or timeless row that
    * does not exist after and was not deleted (revoked throughout, `sources_changed`: what the
    * deleted sources gave it is removed from its history). A row existing with every field empty
