@@ -259,10 +259,14 @@ const OWN_OPTIONS = {
   source: { type: "string", multiple: true },
   args: { type: "string" },
   write: { type: "boolean" },
+  // `verify`: put right the values it lists.
+  repair: { type: "boolean" },
   path: { type: "boolean" },
   out: { type: "string" },
 } as const;
 type OwnValue = string | string[] | boolean;
+/** An option the parser knows: a command cannot take one that is not in the list above. */
+type OwnOption = keyof typeof OWN_OPTIONS;
 
 /** A command's own option: a string; repeated ones as a list; flags as true. */
 const ownString = (o: Options, k: string): string | undefined =>
@@ -391,7 +395,7 @@ interface Output {
 
 interface Command {
   /** The options of this command besides the global ones (string-valued). */
-  readonly options: readonly string[];
+  readonly options: readonly OwnOption[];
   /**
    * An old spelling (06 §4 «The command list»): the command it runs as, said on stderr before it
    * runs. The next minor version removes it.
@@ -507,7 +511,7 @@ async function activityListCommand(
 }
 
 const command = (
-  options: readonly string[],
+  options: readonly OwnOption[],
   run: Command["run"],
   hint?: Command["hint"],
   whenBroken?: Static,
@@ -3725,7 +3729,7 @@ export async function run(
     }
   }
   const own: Record<string, OwnValue> = {};
-  for (const k of Object.keys(OWN_OPTIONS)) {
+  for (const k of Object.keys(OWN_OPTIONS) as OwnOption[]) {
     const v = values[k];
     if (v === undefined) continue;
     if (!found.options.includes(k)) {

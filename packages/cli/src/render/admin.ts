@@ -188,8 +188,6 @@ export function logVerified(r: LogVerifyResult): Line[] {
       );
     }
     if (total > wrong.length) out.push(t`    and ${num(total - wrong.length)} more`);
-    if (wrong.some((w) => w["blocked"] === undefined))
-      out.push(t`    to see each value and put it right: saveslot verify --repair`);
   }
   const unchecked = arr(differing["unchecked"]).map(obj);
   if (unchecked.length > 0)
@@ -198,7 +196,16 @@ export function logVerified(r: LogVerifyResult): Line[] {
         unchecked.map((u) => ({ slot: String(u["slot"] ?? ""), table: String(u["table"] ?? "") })),
       ),
     );
-  out.push(verifyFound(r) ? t`problems found` : t`no problems found`);
+  const found = verifyFound(r) ? t`problems found` : t`no problems found`;
+  if (wrong.length === 0) out.push(found);
+  else {
+    // The log and the values are said apart: a sound log beside wrong values is not "no problems".
+    const total = int(differing["wrong_total"]) ?? wrong.length;
+    const how = wrong.some((w) => w["blocked"] === undefined)
+      ? t`; to see each and put it right: saveslot verify --repair`
+      : [];
+    out.push(t`${found} in the log; values that differ from it: ${num(total)}${how}`);
+  }
   return out;
 }
 

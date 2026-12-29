@@ -754,8 +754,7 @@ describe("verify (06 §4.8)", () => {
       "    「home.budget」 「e_1」: 「amount」; a pending deletion touches it: check again once that is carried out or cancelled",
       "    「home.daily」 「p_1」: a derived row too many or missing",
       "    and 2 more",
-      "    to see each value and put it right: saveslot verify --repair",
-      "no problems found",
+      "no problems found in the log; values that differ from it: 5; to see each and put it right: saveslot verify --repair",
     ]);
     expect(verifyFound(wrong)).toBe(false);
     const unchecked = [{ slot: "home", table: "daily" }];

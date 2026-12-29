@@ -1118,6 +1118,88 @@ describe("pending, reads, verify", () => {
     expect(bad.out).toContain("problems found");
   });
 
+  it("verify with values that differ: 0, and the last line does not call it all well", async () => {
+    const wrong = [{ slot: "home", table: "food", row: "r_1", fields: ["amount"] }];
+    answering({ ...VERIFY, values: { wrong } });
+    const r = await cli(["verify"], { env: {}, tty: true });
+    expect(r.code).toBe(0);
+    expect(r.out.trimEnd().split("\n").at(-1)).toBe(
+      "no problems found in the log; values that differ from it: 1; to see each and put it right: saveslot verify --repair",
+    );
+    answering({ ...VERIFY, values: { wrong: [{ ...wrong[0], blocked: "pending_deletion" }] } });
+    const held = await cli(["verify"], { env: {}, tty: true });
+    expect(held.out.trimEnd().split("\n").at(-1)).toBe(
+      "no problems found in the log; values that differ from it: 1",
+    );
+  });
+
+  describe("verify --repair, from the command line", () => {
+    const confirm = `vr_${"0".repeat(64)}`;
+    const wrong = [
+      {
+        slot: "home",
+        table: "food",
+        row: "r_1",
+        fields: ["amount"],
+        values: [{ field: "amount", before: "5", after: "5000" }],
+      },
+    ];
+    const repairing = () => {
+      seen.length = 0;
+      bodies.length = 0;
+      asked.length = 0;
+      answer = (_req, res) => {
+        const given = (bodies.at(-1) as { confirm?: string } | undefined)?.confirm;
+        json(
+          res,
+          200,
+          given === undefined
+            ? { wrong, confirm }
+            : { wrong, repaired: [{ slot: "home", op: 41 }] },
+        );
+      };
+    };
+
+    it("shows the list, asks, and sends the confirmation of that list", async () => {
+      repairing();
+      const r = await cli(["verify", "--repair"], {
+        env: { NO_COLOR: "1" },
+        tty: true,
+        answers: ["y"],
+      });
+      expect(r.err).toBe("");
+      expect(r.code).toBe(0);
+      expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual([
+        "POST /v1/values/repair",
+        "POST /v1/values/repair",
+      ]);
+      expect(bodies).toEqual([{}, { confirm }]);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain("「amount」: 「5」 -> 「5000」");
+      expect(r.out).toContain("put right: 1");
+    });
+
+    it("declined, or no terminal to ask on: nothing is confirmed", async () => {
+      repairing();
+      expect((await cli(["verify", "--repair"], { env: {}, answers: ["n"] })).code).toBe(8);
+      expect(bodies).toEqual([{}]);
+      repairing();
+      expect((await cli(["verify", "--repair"], { env: {} })).code).toBe(8);
+      expect(bodies).toEqual([]);
+    });
+
+    it("--yes: not asked, the list written with the result; without --repair, a usage error", async () => {
+      repairing();
+      const r = await cli(["verify", "--repair", "--yes"], { env: { NO_COLOR: "1" }, tty: true });
+      expect(r.code).toBe(0);
+      expect(asked).toEqual([]);
+      expect(bodies).toEqual([{}, { confirm }]);
+      expect(r.out).toContain("「amount」: 「5」 -> 「5000」");
+      expect(r.out).toContain("put right: 1");
+      expect((await cli(["verify", "--yes"], { env: {} })).code).toBe(2);
+    });
+  });
+
   it("verify after a restore: its gap listed with 0; with a break beside it, 9 and the gap listed still", async () => {
     const gaps = [{ after: 1, before: 5, restore: 5 }];
     const listed = "a gap a restore left: after #1, before #5 (restore #5)";
