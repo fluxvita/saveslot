@@ -212,8 +212,77 @@ const refused = (e: unknown) => {
 };
 
 const only: Step[] = [{ how: "write", at: 0, days: undefined, set: ["amount"], clear: false }];
+/** As the first pick, of a fixed history only: every request that gave the entity an amount. */
+const ALL_AMOUNTS = -1;
+const REBUILT: Step[] = [lead("loosen"), lead("rebuild"), lead("switch"), lead("write")];
 /** Histories this search found, run every time, before the random ones. */
 const FOUND = [
+  // An undo of the owner, `amount` made optional and the table rebuilt, every request that gave an
+  // amount deleted: the undo's cell without a value is on the owner only by the new definition, and
+  // the import stopped at the rebuild (found with the search steered to such histories).
+  [
+    { owner: false, at: 0, split: "first" },
+    [{ ...lead("ackundo"), at: 11 }],
+    REBUILT,
+    [ALL_AMOUNTS],
+    "executed",
+    false,
+    0,
+    false,
+  ],
+  [
+    { owner: false, at: 0, split: "first" },
+    [lead("write"), { ...lead("ackundo"), at: 6 }],
+    REBUILT,
+    [ALL_AMOUNTS],
+    "executed",
+    false,
+    0,
+    false,
+  ],
+  [
+    { owner: false, at: 0, split: "any" },
+    [{ ...lead("undo"), at: 2 }],
+    REBUILT,
+    [ALL_AMOUNTS],
+    "executed",
+    false,
+    0,
+    false,
+  ],
+  [
+    { owner: false, at: 0, split: "any" },
+    [lead("write"), { ...lead("undo"), at: 10 }],
+    REBUILT,
+    [ALL_AMOUNTS],
+    "executed",
+    false,
+    0,
+    false,
+  ],
+  // `amount` made optional and the table rebuilt, then a constant filled in; the writes that gave
+  // `amount` deleted. The entity had no cell in the import, the rebuild left it out, and the next
+  // switch stopped (seed 59, 98:0:1:2:3:3:3:3:3:3:3:3:3:3:3).
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("switch"), lead("write")],
+    [0],
+    "executed",
+    false,
+    14,
+    true,
+  ],
+  [
+    { owner: false, at: 0, split: "first" },
+    [],
+    [lead("switch"), lead("write")],
+    [0],
+    "cancelled",
+    false,
+    14,
+    true,
+  ],
   // `amount` made optional and no rebuild since, an entity without one on some days: a deletion that
   // touches it and does not list it left it as it was, a replay settled it (seeds 52 and 53,
   // 20:0:0:1:2:2:2:6:3:7:3:3:6:3:2:3:2:2:2:2:3 and
@@ -729,6 +798,18 @@ const property = async () => {
       .indexOf(said.get(2) as never);
     const chosen = first.split === "first" && edge >= 0 ? [edge, ...picks.slice(1)] : picks;
     const gone = [...new Set(chosen.map((p) => all[p % all.length] as (typeof all)[number]))];
+    if (picks[0] === ALL_AMOUNTS) {
+      const gave = await rows<{ body: string }>(
+        `SELECT DISTINCT c.body FROM base_sources b
+         JOIN log_content c ON c.seq = b.source_seq AND c.path = 'text' WHERE b.field_id = 'f1'`,
+      );
+      gone.splice(
+        0,
+        gone.length,
+        ...all.filter((x) => gave.some((g) => g.body?.includes(x.words))),
+      );
+      expect(gone.length).toBeGreaterThan(1);
+    }
     const sources = await rows<{ id: string }>(
       `SELECT DISTINCT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
        WHERE c.path = 'text' AND (${gone.map((_, i) => `c.body LIKE $${i + 1}`).join(" OR ")})`,
