@@ -3131,6 +3131,7 @@ interface ValidationDetail {
   /** rule_sql_rejected, nondeterministic_function, unit_inference_failed, migrate_failed, rule_eval_failed: the finer cause, with the same set of values as the reason of sql_rejected. */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime"
     | "timeout";                   // only for an Artifact's query_failed: this query timed out in the trial run
+  sql_message?: UntrustedText;     // query_failed of an Artifact only, not given for a timeout: what `sql` says of the same SQL when it refuses it; it can quote names of the SQL, shown as untrusted content
   columns?: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;   // binding_* of an Artifact: the columns the query actually has
   provider_reason?: UntrustedText; // link_refused only: the reason the provider gave, outside text shown as untrusted content; at most 512 code points
   provider_reason_truncated?: true; // link_refused: the provider's reason was longer and is cut
@@ -3192,7 +3193,7 @@ type ValidationDetailCode =
   | "spec_version"                  // an unrecognized spec_version
   | "unknown_block_type"            // an unrecognized block type
   | "args_mismatch"                 // the number of $n in a query differs from that of args
-  | "query_failed"                  // in the trial run, restricted SQL rejects the query or it fails while running; carries sql_reason, line
+  | "query_failed"                  // in the trial run, restricted SQL rejects the query or it fails while running; carries sql_reason, line, sql_message, suggestion
   | "binding_column_missing"        // a column a block binds is not in the query result; carries columns
   | "binding_type_mismatch"         // the column's type or unit does not fit this binding; carries columns
   | "binding_shape"                 // the shape of the query does not fit this block (such as the trial run of a scalar binding returning several rows)

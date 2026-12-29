@@ -3131,6 +3131,7 @@ interface ValidationDetail {
   /** rule_sql_rejected、nondeterministic_function、unit_inference_failed、migrate_failed、rule_eval_failed：细分原因，与 sql_rejected 的 reason 同一套取值。 */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime"
     | "timeout";                   // 只用于 Artifact 的 query_failed：试跑时这条查询超时
+  sql_message?: UntrustedText;     // 只用于 Artifact 的 query_failed，超时不给：`sql` 拒绝同一条 SQL 时说的话；可能引用 SQL 里的名字，按不可信内容呈现
   columns?: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;   // Artifact 的 binding_*：查询实际有的列
   provider_reason?: UntrustedText; // 只用于 link_refused：提供方给的原因，外部文字，按不可信内容呈现；至多 512 个码点
   provider_reason_truncated?: true; // link_refused：提供方给的原因更长，已截断
@@ -3192,7 +3193,7 @@ type ValidationDetailCode =
   | "spec_version"                  // 不认识的 spec_version
   | "unknown_block_type"            // 不认识的区块类型
   | "args_mismatch"                 // 查询的 $n 个数与 args 不同
-  | "query_failed"                  // 试跑时受限 SQL 拒绝或执行出错；带 sql_reason、line
+  | "query_failed"                  // 试跑时受限 SQL 拒绝或执行出错；带 sql_reason、line、sql_message、suggestion
   | "binding_column_missing"        // 区块绑定的列不在查询结果里；带 columns
   | "binding_type_mismatch"         // 列的类型或单位不合这个绑定；带 columns
   | "binding_shape"                 // 查询的形状不合这个区块（如标量绑定的试跑返回了多行）

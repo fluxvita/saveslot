@@ -63,6 +63,7 @@ export const UNTRUSTED_FIELDS = {
   "SourcesGetResult.excerpt": { tool: "source_get" },
   "ItemResolution.note": { tool: "pending_show" },
   EntityKeyText: { tool: "record_write" },
+  "ValidationDetail.sql_message": { tool: "artifact_create" },
   "ValidationDetail.provider_reason": { tool: "slot_create" },
   "ChannelsListResult.name": { tool: "channel_list" },
   "ChannelsListResult.connect_at": { tool: "channel_list" },

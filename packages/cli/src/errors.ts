@@ -183,6 +183,8 @@ export function describeError(
         ...(typeof x["sql_reason"] === "string"
           ? [t`${words(TEXTS.detailSqlReason)} ${code(x["sql_reason"], SQL_REASON)}`]
           : []),
+        // What `sql` says of an Artifact's query: it can quote the SQL's names, so inside the boundary.
+        ...(typeof x["sql_message"] === "string" ? [t`${untrusted(x["sql_message"])}`] : []),
         // A binding's query as it is (04-contract-types §9 `columns`), as the MCP text gives it.
         ...(Array.isArray(x["columns"]) && x["columns"].length > 0
           ? [

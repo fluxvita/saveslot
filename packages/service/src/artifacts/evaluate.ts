@@ -48,6 +48,10 @@ export interface QueryFailure {
   readonly line?: number;
   /** Seconds, of a failure of the moment only (`unavailable`): the same query may work later. */
   readonly retry_after?: number;
+  /** What the read says of the SQL, which can quote names of it; not of a timeout. */
+  readonly message?: string;
+  /** The fix the read gives, such as the SQL fragment to write instead. */
+  readonly suggestion?: string;
 }
 
 /** A table's ID, as the evaluation result gives it. */
@@ -138,12 +142,19 @@ function failureOf(e: unknown): QueryFailure | undefined {
       };
     return undefined;
   }
-  const detail = e.detail as { reason?: unknown; line?: unknown; retry_after?: unknown };
+  const detail = e.detail as {
+    reason?: unknown;
+    line?: unknown;
+    retry_after?: unknown;
+    suggestion?: unknown;
+  };
   return {
     code: e.code,
     ...(typeof detail.reason === "string" ? { reason: detail.reason } : {}),
     ...(typeof detail.line === "number" ? { line: detail.line } : {}),
     ...retryOf(e.code, detail.retry_after),
+    ...(e.code !== "sql_timeout" ? { message: e.message } : {}),
+    ...(typeof detail.suggestion === "string" ? { suggestion: detail.suggestion } : {}),
   };
 }
 

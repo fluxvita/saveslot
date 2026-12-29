@@ -339,7 +339,7 @@ interface Trial {
 
 /**
  * Step 3 and 4: the trial run as the caller, on the slot, with the parameters' defaults, then the
- * bindings. A query that failed is `query_failed` (with its `sql_reason`, `line`); one not run in
+ * bindings. A query that failed is `query_failed` (with its `sql_reason`, `line`, `sql_message`, `suggestion`); one not run in
  * the budget is `trial_budget_exceeded` at the first such. The reads are kept with `rev` 0 when the
  * save is refused here; otherwise by the caller once the save is done.
  *
@@ -436,6 +436,8 @@ async function trialOnce(
           ? { sql_reason: f.reason }
           : {}),
       ...(f.line !== undefined ? { line: f.line } : {}),
+      ...(f.message !== undefined ? { sql_message: f.message } : {}),
+      ...(f.suggestion !== undefined ? { suggestion: f.suggestion } : {}),
     });
   const first = evaluated.skipped[0];
   if (first !== undefined)
