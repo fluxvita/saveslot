@@ -139,7 +139,7 @@ interface Interval {
   valid_to: BizTime | null;        // null = 一直延续
   valid_to_inclusive?: DateStr;    // 只在 date 粒度且 valid_to 非 null 时给：区间里的最后一天
 }
-/** history 的 changes 条目的区间：同 Interval，但一端出自仍待执行的删除去掉的内容时那个键缺着（缺着不是 null，null 是开口；valid_to_inclusive 随 valid_to 一起缺），这一条标 partially_deleted。 */
+/** history 的 changes 条目的区间：同 Interval，但在仍待执行的删除碰到的行上，没有保留的请求为这个字段写明那一天时，那个键缺着（缺着不是 null，null 是开口；valid_to_inclusive 随 valid_to 一起缺），这一条标 partially_deleted。 */
 interface ChangeInterval { valid_from?: BizTime | null; valid_to?: BizTime | null; valid_to_inclusive?: DateStr }
 ```
 
@@ -404,7 +404,7 @@ interface Row extends TargetRef {
   historical?: true;             // as_of 读到的历史版本
   values: Values;                // 字段名 → 值。只含请求的 fields（默认全部）
   /** 状态类表：这一段的生效区间。一段一行；同一实体的各段 entity 与 ver 相同。
-   *  history 的 as_of 里，一端出自仍待执行的删除去掉的内容时这个键缺着（valid_to 缺着时 valid_to_inclusive 一起缺），这一行标 partially_deleted；
+   *  history 的 as_of 里，在仍待执行的删除碰到的行上，在这里有端点的所选字段都没有保留的请求写明那一天时，这个键缺着（valid_to 缺着时 valid_to_inclusive 一起缺），这一行标 partially_deleted；
    *  缺着不是开口：开口的终点是 valid_to: null。 */
   valid_from?: BizTime;
   valid_to?: BizTime | null;
@@ -837,7 +837,7 @@ interface AsOfResult extends CommonResult, PageResult {
   sv: Sv;                        // 当时的 schema 版本，值按它解释
   timezone: string;              // slot 现在的时区（同 catalog 的 timezone）：结果里的时刻按它显示
   rows: Row[];                   // ver 是 HistoricalVer，historical: true；目标当时不存在则为空
-  /** 有内容因删除没有给出：有行带 partially_deleted，或有一段没列出（值与起点都不给；或带 valid_at 时只有不给的那一端才定得了它命中没有），这几样出自仍待执行的删除；或有行或实体在这个时刻落在已执行的删除抹掉的一段里，不列出。
+  /** 有内容因删除没有给出：有行带 partially_deleted，或有一段没列出（有值不给、又没有一个字段给得出值；或带 valid_at 时只有不给的那一端才定得了它命中没有），这几样出自仍待执行的删除；或有行或实体在这个时刻落在已执行的删除抹掉的一段里，不列出。
    *  结果为空时也给：那不等于目标当时不存在。 */
   partially_deleted?: true;
   other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // as_of: {task} 时：同一任务对这个目标的其余读取，从新到旧

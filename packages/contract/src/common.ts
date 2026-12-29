@@ -84,9 +84,9 @@ export interface Interval {
 
 /**
  * 04-contract-types §1.3 `ChangeInterval`: a `history` `changes` entry's interval. As `Interval`,
- * but an end that came from content a deletion still pending removed is left out (left out is not
- * `null`, which is open; `valid_to_inclusive` goes with `valid_to`), the entry then marked
- * `partially_deleted`.
+ * but on a row a deletion still pending touches, an end on a day no kept request states for the
+ * field is left out (left out is not `null`, which is open; `valid_to_inclusive` goes with
+ * `valid_to`), the entry then marked `partially_deleted`.
  */
 export interface ChangeInterval {
   valid_from?: BizTime | null;

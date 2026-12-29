@@ -139,7 +139,7 @@ interface Interval {
   valid_to: BizTime | null;        // null = continues indefinitely
   valid_to_inclusive?: DateStr;    // given only when the granularity is date and valid_to is not null: the last day in the interval
 }
-/** The interval of a history changes entry: as Interval, but an end that came from content a deletion still pending removed leaves its key out (left out is not null, which is open; valid_to_inclusive is left out with valid_to), and the entry is marked partially_deleted. */
+/** The interval of a history changes entry: as Interval, but on a row a deletion still pending touches, an end on a day no kept request states for that field leaves its key out (left out is not null, which is open; valid_to_inclusive is left out with valid_to), and the entry is marked partially_deleted. */
 interface ChangeInterval { valid_from?: BizTime | null; valid_to?: BizTime | null; valid_to_inclusive?: DateStr }
 ```
 
@@ -403,7 +403,7 @@ interface Row extends TargetRef {
   historical?: true;             // a historical version read with as_of
   values: Values;                // field name → value. Contains only the requested fields (all by default)
   /** State table: the valid interval of this segment. One row per segment; the segments of the same entity have the same entity and ver.
-   *  In history's as_of, an end from content a deletion still pending removed leaves this key out (valid_to_inclusive is left out with valid_to), and the row is marked partially_deleted;
+   *  In history's as_of, on a row a deletion still pending touches, an end on a day no kept request states for a field read that ends there leaves this key out (valid_to_inclusive is left out with valid_to), and the row is marked partially_deleted;
    *  left out is not open: an open end is valid_to: null. */
   valid_from?: BizTime;
   valid_to?: BizTime | null;
@@ -836,7 +836,7 @@ interface AsOfResult extends CommonResult, PageResult {
   sv: Sv;                        // the schema version at that time, by which values are interpreted
   timezone: string;              // the slot's current time zone (same as timezone in catalog): instants in the result are shown in it
   rows: Row[];                   // ver is a HistoricalVer, historical: true; empty if the target did not exist at that time
-  /** Something was not given for a deletion: a row carries partially_deleted, or a stretch is not listed (no value and no start given; or, with valid_at, only the end not given could decide whether it hits), these for a deletion still pending; or a row or entity lies at this moment in a stretch an executed deletion erased, and is not listed.
+  /** Something was not given for a deletion: a row carries partially_deleted, or a stretch is not listed (a value withheld and no field with a value to give; or, with valid_at, only the end not given could decide whether it hits), these for a deletion still pending; or a row or entity lies at this moment in a stretch an executed deletion erased, and is not listed.
    *  Given when the result is empty too: that is not the target missing then. */
   partially_deleted?: true;
   other_reads?: Array<{ read: ReadId; seq: Seq; at: Instant }>;   // with as_of: {task}: the other reads of this target by the same task, latest first

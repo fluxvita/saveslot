@@ -51,19 +51,13 @@ import {
 import { computedAtRead } from "../rules/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import {
-  cellEnds,
-  cellWithheld,
-  uncelledItems,
-  withholdingIn,
-  withholdingOn,
-} from "../store/readable-content.ts";
+import { cellWithheld, withholdingIn, withholdingOn } from "../store/readable-content.ts";
 import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
 import { danglingOf, erasedTargets, revokedTargets } from "./dangling.ts";
 import { rowDetails } from "./detail.ts";
-import { type CellEnds, stretchEnds } from "./ends.ts";
+import { rowEndGiven } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { bizPoint, kindOf, recordMoment, type TableKind, taskOf } from "./params.ts";
 
@@ -521,8 +515,6 @@ type Cell = {
   src_op: unknown;
   /** Its value came from a contribution no longer readable: not given (./versions.ts). */
   withheld: boolean | null;
-  /** Where its ends came from (`cellEnds`): null when nothing is withheld in this tenant. */
-  ends: CellEnds | null;
 } & Record<string, unknown>;
 
 /** The cells of the target in effect after operation `s`. */
@@ -540,8 +532,7 @@ async function cellsAsOf(tx: ReadTx, t: CompiledBaseTable, id: string, s: number
   const r = await tx.query<Cell>(
     `SELECT field_id, ${interval}, rec_from, intent, revoked, no_value, src_event,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
-       ${cellWithheld("v", withholding, t)} AS withheld,
-       ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${cols.join(", ")}
+       ${cellWithheld("v", withholding, t)} AS withheld, ${cols.join(", ")}
      FROM ${versions} v
      WHERE row_id = $1 AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
     [id, s],
@@ -1074,20 +1065,13 @@ export async function asOfInTx(
       const correct = (await correctSpansOf(tx, src, [target.id], point.seq)).get(target.id);
       const readAll = new Set<string>(src.fields.map((f) => f.id));
       const segments = segmentsOf(src, cells);
-      // Which ends came from content a deletion still pending removed: judged on the stretches
-      // as merged (the decision on interval ends, §1, §2).
-      // With existence a write-back restored, which has no cell, in effect then (ends.ts
-      // `restoreVotes`); not part of the stretches themselves.
-      const withholding = await withholdingOn(tx, src.id, target.id);
-      const restored = withholding.any
-        ? (await uncelledItems(tx, src.id, [target.id], point.seq)).filter(
-            (c) => c.rec_from <= point.seq && (c.rec_to === null || c.rec_to > point.seq),
-          )
-        : [];
-      const days = withholding.touched
+      // Which ends are given while a deletion is pending: judged on the stretches as merged, by
+      // the days the requests kept state (ends.ts).
+      const days = (await withholdingOn(tx, src.id, target.id)).touched
         ? (await statedDays(tx, src, [target.id], point.seq)).get(target.id)
         : undefined;
-      const ends = stretchEnds(src, [...cells, ...restored], segments, statedBy(days, point.seq));
+      const stated = statedBy(days, point.seq);
+      const given = (p: string | null) => rowEndGiven([...readAll], cells, p, stated);
       const revoked = await gone(segments.map((s) => s.values));
       // Ref targets inside an erased stretch then: not revoked, and the row is partially deleted.
       const erasedRefs = await erasedTargets(
@@ -1111,17 +1095,12 @@ export async function asOfInTx(
         fromWithheld: boolean;
         toWithheld: boolean;
       }[] = [];
-      for (const [i, s] of segments.entries()) {
-        const { fromWithheld, toWithheld, ownFromWithheld } = ends[i] as (typeof ends)[number];
-        // Nothing left: no value given and no start of its own, only an end that would draw the
-        // removed write's range again (§1, §2): judged by the stretch's own item, not by the point,
-        // since its start given by a neighbour would still show where the removed write began. A
-        // kept null is a value given: something must be withheld (03-deletion «Version table»).
-        if (
-          ownFromWithheld &&
-          s.withheld.length > 0 &&
-          Object.values(s.values).every((x) => x === null)
-        ) {
+      for (const s of segments) {
+        const fromWithheld = !given(s.from);
+        const toWithheld = !given(s.to);
+        // Nothing left: a value withheld and none given, only days that would draw the removed
+        // write's range again (03-deletion «Version table»). A kept null is not a value given.
+        if (s.withheld.length > 0 && Object.values(s.values).every((x) => x === null)) {
           partial = true;
           continue;
         }
@@ -1174,7 +1153,7 @@ export async function asOfInTx(
           ver,
           historical: true,
           values: byName(shown.table, s.values),
-          // An end that came from content a deletion still pending removed is left out (§2).
+          // On a row a pending deletion touches, an end no kept request states is left out (§2).
           ...(fromWithheld ? {} : { valid_from: s.from as BizPoint }),
           ...(toWithheld ? {} : { valid_to: s.to as BizPoint | null }),
           ...(date && s.to !== null && !toWithheld
