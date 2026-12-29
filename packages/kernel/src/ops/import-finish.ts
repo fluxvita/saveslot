@@ -315,10 +315,13 @@ export function importContractError(e: unknown): ImportContractError | undefined
 /**
  * The message to give with `importContractError`'s error. A refusal that says what to do instead
  * (`replay_failed` with `kind` `pending_deletion_placeholder`) gives the kernel's own words, which
- * name no content of the file; any other refusal is "the import was refused", its reason and
- * position saying the rest.
+ * name no content of the file. A log that does not replay is said so, with where it stopped, that
+ * nothing was imported, and what to do: the file may be the only copy, and need not be damaged. Any
+ * other refusal is "the import was refused", its reason and position saying the rest.
  */
 export function importContractMessage(e: unknown): string {
   if (e instanceof ImportRejected && e.kind === "pending_deletion_placeholder") return e.message;
+  if (e instanceof ImportRejected && e.reason === "replay_failed")
+    return `the import stopped${e.seq === undefined ? "" : ` at event #${e.seq}`}: this version cannot replay the log from there. Nothing was imported, and what was here before is unchanged. Keep the file: this does not mean that it is damaged. Try again with a newer version of SaveSlot; if it stops there too, report the event number and the version, without the content of the file`;
   return "the import was refused";
 }
