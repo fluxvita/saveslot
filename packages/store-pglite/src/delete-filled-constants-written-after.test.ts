@@ -387,6 +387,74 @@ describe.each([false, true])("an entry the first of two deletions gave, old %s",
   );
 });
 
+// A stretch the constant fills begins where a kept request emptied the field. The value it emptied
+// deleted, that request has nothing left to do and its contribution is dropped, but the day is still
+// its own: the entries the deletion gives again name it, and go with it when it is deleted too.
+describe("a constant's day stated by a write a deletion leaves with nothing to do", () => {
+  it.each([
+    ["both pending", "executed"],
+    ["both pending", "cancelled"],
+    ["the first carried out", "executed"],
+  ] as const)(
+    "the entries given again go with that write's request, %s, the first %s",
+    async (when, first) => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said one", "2020-08-28", { amount: "1" });
+      await say("we said secretword", {
+        valid_from: "2020-12-28",
+        valid_to: "2021-03-19",
+        set: { owner: "dora" },
+      });
+      await say("we said wordtwo", { valid_from: "2021-02-08", set: { owner: null } });
+      for (const { id } of await rows("SELECT id FROM pending_items WHERE state = 'open'")) {
+        const i: Any = await pending(s.store, ctx(), { id } as never);
+        await resolve(s.store, ctx(), { id, item_ver: i.item_ver, decision: "confirm" } as never);
+      }
+      await draft([budget([AMOUNT, FILLED])]);
+      const read: Any = await query(s.store, ctx(), { table: "budget", entity } as never);
+      nowSeen(read.rows[0].ver);
+      await say("we said three", {
+        valid_from: "2021-01-07",
+        valid_to: "2021-03-29",
+        set: { owner: "eve" },
+      });
+
+      const one = await drop("secretword");
+      const again = (
+        await rows<{ body: string }>(
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.type = 'item.refreshed' AND c.path ~ '^(current|impact)/' AND c.body LIKE '%2021-02-08%'`,
+        )
+      ).map((x) => JSON.parse(x.body));
+      expect(again.length).toBeGreaterThan(0);
+      await same();
+      const [two] = await rows<{ seq: number }>(
+        `SELECT e.seq::int AS seq FROM log_events e JOIN log_content c ON c.seq = e.op
+         WHERE e.type = 'write.base' AND c.path = 'ops/0/valid' AND c.body LIKE '%2021-02-08%'`,
+      );
+      if (when === "both pending") {
+        const next = await drop("wordtwo");
+        await same();
+        await end(first, one.id);
+        await same();
+        await end("executed", next.id);
+        expect(await holding(["wordtwo", "2021-02-08"])).toEqual([]);
+        await same();
+      } else {
+        await end(first, one.id);
+        expect(await holding(["secretword", "dora", "2020-12-28", "2021-03-19"])).toEqual([]);
+        // A row a deletion was carried out on: refused whole in this version (07-scope-v1 «7. Deletion»).
+        await expect(drop("wordtwo")).rejects.toMatchObject({
+          detail: { kind: "executed_deletion_on_row" },
+        });
+      }
+      for (const x of again)
+        expect(x.deps).toContainEqual(expect.objectContaining({ event: two?.seq }));
+    },
+    T,
+  );
+});
+
 // Two pending deletions that take one constant by the same contribution: a request with two sources,
 // each deletion one of them, the second another request as well. In any order of cancelling and
 // carrying out, what one carried out deleted is gone, and with both cancelled all is as it was.
