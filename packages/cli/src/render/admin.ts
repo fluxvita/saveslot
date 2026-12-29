@@ -226,6 +226,10 @@ function repairEntries(r: ValuesRepairResult): Line[] {
       ];
     if (w.blocked === "not_convertible")
       return [t`${at}: left as it is; a value of it does not convert to the current definition`];
+    if (w.blocked === "rule_failed")
+      return [
+        t`${at}: left as it is; with it put right, the rule of ${untrusted(w.rule_of ?? "")} fails on the data: change that rule or drop that table, then run this again`,
+      ];
     const said =
       w.whole === "extra"
         ? t`${at}: a derived row that should not be there, removed`

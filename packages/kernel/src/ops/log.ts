@@ -12,7 +12,7 @@ import {
   type LogVerifyResult,
   verifyLog,
 } from "../log/index.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 import { begin } from "./management.ts";

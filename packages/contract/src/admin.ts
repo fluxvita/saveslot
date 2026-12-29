@@ -320,8 +320,12 @@ export interface ValuesRepairEntry {
     before: unknown;
     after: unknown;
   }>;
-  /** Shown, not put right, and without its values. */
-  blocked?: "pending_deletion" | "not_convertible";
+  /**
+   * Shown, not put right, and without its values. `rule_failed`, only with `confirm`: with it put
+   * right, the rule of the derived table `rule_of`, which reads its table, fails on the data.
+   */
+  blocked?: "pending_deletion" | "not_convertible" | "rule_failed";
+  rule_of?: string;
 }
 
 export interface ValuesRepairResult {

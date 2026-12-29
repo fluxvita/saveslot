@@ -235,28 +235,36 @@ async function backToKg(): Promise<void> {
   expect(Number((await sql("SELECT current_sv FROM slots"))[0].current_sv)).toBe(3);
 }
 
-/** Adds the stored derived table `worked`: a change that builds no base table anew. */
-async function addDerived(rule: string): Promise<void> {
+/**
+ * Adds the stored derived table `name`, or gives it another rule; no rule: drops it. A change that
+ * builds no base table anew.
+ */
+async function addDerived(rule: string | undefined, name = "worked"): Promise<void> {
   const c = JSON.parse(
     (await sql("SELECT body FROM log_content WHERE path = 'draft' ORDER BY seq DESC LIMIT 1"))[0]
       .body,
   );
   const sv = Number((await sql("SELECT current_sv FROM slots"))[0].current_sv);
-  const names = [...rule.matchAll(/ AS (\w+)/g)].map((m) => m[1] as string);
+  const names = [...(rule ?? "").matchAll(/ AS (\w+)/g)].map((m) => m[1] as string);
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: {
       ...c,
       base_version: sv,
       tables: [
-        ...c.tables,
-        {
-          name: "worked",
-          kind: "derived",
-          description: "worked out",
-          rule: { sql: rule, time_dependency: "none" },
-          fields: names.map((name) => ({ name, description: name })),
-        },
+        ...c.tables.filter((t: Any) => t.name !== name),
+        ...(rule === undefined
+          ? []
+          : [
+              {
+                name,
+                kind: "derived",
+                description: "worked out",
+                rule: { sql: rule, time_dependency: "none" },
+                fields: names.map((x) => ({ name: x, description: x })),
+              },
+            ]),
       ],
+      ...(rule === undefined ? { drop_tables: [name] } : {}),
     },
   } as never);
   if (d.item !== undefined) {
@@ -270,7 +278,7 @@ async function addDerived(rule: string): Promise<void> {
   expect(Number((await sql("SELECT current_sv FROM slots"))[0].current_sv)).toBe(sv + 1);
 }
 
-/** Sets a field of a row with no time in its table and its open cell, and nothing in the log. */
+/** Sets a field of a row, not of a state table, in its table and its open cell, and nothing in the log. */
 async function setStored(r: Row, name: string, value: string): Promise<void> {
   const field = r.fields[name] as string;
   const stored = r.versions.replace(/__ver$/, "");
@@ -881,6 +889,25 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     await replays();
   });
 
+  it("a derived group of a row put right has its write though its result is the same", async () => {
+    await end("carried out");
+    // By title: what is wrong of the rows, amount and rate, is not in it.
+    await addDerived('SELECT title AS k, count(title) AS n FROM "none" GROUP BY title');
+    const list = await repairValues(s.store, ctx());
+    const done = await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+    const op = done.repaired?.[0]?.op;
+    const given = async () =>
+      ((await query(s.store, ctx(), { table: "worked" } as never)) as Any).rows
+        .filter((x: Any) => String(x.ver).includes(String(op)))
+        .map((x: Any) => x.values.k)
+        .sort();
+    const put = list.wrong.filter((x) => x.table === "none").map((x) => x.row);
+    expect(put.length).toBeGreaterThan(0);
+    const titles = rows.filter((x) => put.includes(x.id)).map((x) => x.title);
+    expect(await given()).toEqual(expect.arrayContaining(titles));
+    await replays();
+  });
+
   it("a wrong row that makes a rule fail is put right, and the table worked out after", async () => {
     await end("carried out");
     const first = await repairValues(s.store, ctx());
@@ -921,34 +948,107 @@ describe.each(["cancelled", "restated"])("the log %s", (name) => {
     ]);
   });
 
-  it("a rule that fails with the rows right too: refused, the table named, nothing written", async () => {
-    await end("carried out");
+  /** Two rows of `kind` whose amounts add up past the digits a number may have, and their sum. */
+  async function failingRule(kind: "none" | "event" = "none", name = "worked"): Promise<void> {
     for (const title of ["one", "two"])
       await write(s.store, ctx(), {
-        sv: 2,
-        evidence: [{ kind: "user_message", text: `${title}: 1 g` }],
+        sv: Number((await sql("SELECT current_sv FROM slots"))[0].current_sv),
+        evidence: [{ kind: "user_message", text: `${kind} ${title}: 1 g on 2026-01-05` }],
         ops: [
-          { table: "none", intent: "insert", set: { title, amount: { value: "1", unit: "g" } } },
+          {
+            table: kind,
+            intent: "insert",
+            set: {
+              title,
+              amount: { value: "1", unit: "g" },
+              ...(kind === "event" ? { on: "2026-01-05" } : {}),
+            },
+          },
         ],
       } as never);
-    await addDerived('SELECT sum(amount) AS n FROM "none"');
-    // Two amounts whose sum is past the digits a number may have.
-    for (const x of await rowsOf())
-      if (x.kind === "none" && ["one", "two"].includes(x.title))
-        await setStored(x, "amount", "9".repeat(18));
-    const tail = async () => (await sql("SELECT max(seq) AS n FROM log_events"))[0].n;
-    const before = await tail();
+    await addDerived(`SELECT sum(amount) AS n FROM "${kind}"`, name);
+    for (const x of (await rowsOf()).filter((r) => r.kind === kind))
+      if (["one", "two"].includes(x.title)) await setStored(x, "amount", "9".repeat(18));
+  }
+  const lastSeq = async () => (await sql("SELECT max(seq) AS n FROM log_events"))[0].n;
+
+  it("a rule that fails with the rows right too: the tables it reads are left, the others put right", async () => {
+    await end("carried out");
+    await failingRule();
     const list = await repairValues(s.store, ctx());
     expect(list.unchecked).toEqual([{ slot: "home", table: "worked" }]);
+    const done = await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+    expect(done.repaired).toHaveLength(1);
+    const none = done.wrong.filter((x) => x.table === "none");
+    expect(none.length).toBeGreaterThan(0);
+    for (const x of none)
+      expect([x.blocked, x.rule_of, x.values]).toEqual(["rule_failed", "worked", []]);
+    const others = done.wrong.filter((x) => x.table !== "none");
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every((x) => x.blocked === undefined)).toBe(true);
+    // One operation in the log for the two tries; what was left is listed as before.
+    const heads = await sql("SELECT count(*) AS n FROM log_events WHERE type = 'values.resettled'");
+    expect(Number(heads[0].n)).toBe(1);
+    const left = await repairValues(s.store, ctx());
+    expect(left.wrong).toEqual(list.wrong.filter((x) => x.table === "none"));
+
+    // Nothing else left to put right: refused, with what to do, and nothing written.
+    const before = await lastSeq();
     await expect(
-      repairValues(s.store, ctx(), { confirm: list.confirm as string }),
+      repairValues(s.store, ctx(), { confirm: left.confirm as string }),
     ).rejects.toMatchObject({
       code: "validation_failed",
+      message: expect.stringContaining("Change that rule or drop the table first"),
       detail: { details: [{ code: "rule_eval_failed", table: "worked" }] },
     });
-    expect(await tail()).toBe(before);
-    expect((await repairValues(s.store, ctx())).wrong).toEqual(list.wrong);
+    expect(await lastSeq()).toBe(before);
   });
+
+  it("two rules that fail: what either reads is left, each with its own; all left, refused with both", async () => {
+    await end("carried out");
+    await failingRule();
+    await failingRule("event", "days");
+    const list = await repairValues(s.store, ctx());
+    expect(list.unchecked?.map((x) => x.table)).toEqual(["worked", "days"]);
+    const done = await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+    const why = (kind: string) => [
+      ...new Set(done.wrong.filter((x) => x.table === kind).map((x) => x.rule_of)),
+    ];
+    expect([why("none"), why("event"), why("state")]).toEqual([["worked"], ["days"], [undefined]]);
+    const left = await repairValues(s.store, ctx());
+    expect([...new Set(left.wrong.map((x) => x.table))]).toEqual(["none", "event"]);
+    const before = await lastSeq();
+    await expect(
+      repairValues(s.store, ctx(), { confirm: left.confirm as string }),
+    ).rejects.toMatchObject({
+      code: "validation_failed",
+      detail: {
+        details: [
+          { code: "rule_eval_failed", table: "worked" },
+          { code: "rule_eval_failed", table: "days" },
+        ],
+      },
+    });
+    expect(await lastSeq()).toBe(before);
+    expect((await repairValues(s.store, ctx())).wrong).toEqual(left.wrong);
+  });
+
+  it.each(["changed", "dropped"])(
+    "a rule that fails, %s while the rows are wrong: then they are put right",
+    async (how) => {
+      await end("carried out");
+      await failingRule();
+      if (how === "changed") await addDerived('SELECT count(title) AS n FROM "none"');
+      else await addDerived(undefined);
+      const list = await repairValues(s.store, ctx());
+      expect(list.unchecked).toBeUndefined();
+      const none = list.wrong.filter((x) => x.table === "none");
+      expect(none.length).toBeGreaterThan(0);
+      const done = await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+      expect(done.wrong.every((x) => x.blocked === undefined)).toBe(true);
+      expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    },
+  );
 
   it("a later write goes by the values settled: the same is a noop, another field keeps them", async () => {
     await end("carried out");

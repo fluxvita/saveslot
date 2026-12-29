@@ -76,6 +76,25 @@ describe("verify --repair", () => {
     ).toBe("  could not be checked before: 「home.daily」; run saveslot verify again");
   });
 
+  it("left since a derived rule fails: which one, and what to do", () => {
+    const wrong: ValuesRepairResult["wrong"] = [
+      {
+        slot: "home",
+        table: "food",
+        row: "r_1",
+        fields: ["amount"],
+        values: [],
+        blocked: "rule_failed",
+        rule_of: "daily",
+      },
+    ];
+    expect(lines(valuesRepaired({ wrong, repaired: [{ slot: "home", op: 41 }] }))).toEqual([
+      "put right: 0",
+      "  「home」: #41",
+      "  「home.food」 「r_1」: left as it is; with it put right, the rule of 「daily」 fails on the data: change that rule or drop that table, then run this again",
+    ]);
+  });
+
   it("done: the operations, and only what was left", () => {
     const { confirm: _, ...done } = FOUND;
     expect(lines(valuesRepaired({ ...done, repaired: [{ slot: "home", op: 41 }] }))).toEqual([

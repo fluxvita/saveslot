@@ -11,11 +11,14 @@
 // The derived rows worked out from a listed base row change with it and are not in the list: while
 // the row is wrong they agree with it (./wrong-values.ts). A derived table that could not be checked
 // (`unchecked`: a wrong row can make its rule fail) does not hold back the rows: it is worked out once
-// they are right, and what of it is still wrong by itself is for the next run to find.
+// they are right, and what of it is still wrong by itself is for the next run to find. A rule that
+// fails then too holds back the rows of the tables it reads, as its derived rows could not follow
+// them; the rest is put right.
 
 import { createHash } from "node:crypto";
 import {
   type CompiledBaseTable,
+  type CompiledDerivedTable,
   type CompiledSchema,
   canonicalize,
   type EntityId,
@@ -76,7 +79,9 @@ export interface RepairEntry {
   /** The fields put right; those with no entry in `values` read right now and wrong as of earlier. */
   readonly fields?: readonly string[];
   readonly values: readonly RepairedValue[];
-  readonly blocked?: "pending_deletion" | "not_convertible";
+  /** `rule_failed`: with it put right, the rule of the derived table `rule_of` fails on the data. */
+  readonly blocked?: "pending_deletion" | "not_convertible" | "rule_failed";
+  readonly rule_of?: string;
 }
 
 export interface ValuesRepairResult {
@@ -89,7 +94,7 @@ export interface ValuesRepairResult {
   readonly repaired?: readonly { readonly slot: string; readonly op: Seq }[];
 }
 
-function entriesOf(found: readonly WrongInSlot[]): RepairEntry[] {
+function entriesOf(found: readonly WrongInSlot[], held: HeldBack = new Map()): RepairEntry[] {
   return found.flatMap(({ slot, rows, partitions }) => {
     const tableOf = (id: string) => {
       const t = slot.compiled.tables.find((x) => x.id === id);
@@ -98,6 +103,11 @@ function entriesOf(found: readonly WrongInSlot[]): RepairEntry[] {
     };
     const nameIn = (table: string, field: string) =>
       tableOf(table).fields.find((f) => f.id === field)?.name ?? field;
+    // Left as it was, and which derived table's rule is why.
+    const left = (table: string): Partial<RepairEntry> => {
+      const failing = held.get(slot.slot)?.get(table);
+      return failing === undefined ? {} : { values: [], blocked: "rule_failed", rule_of: failing };
+    };
     const row = (r: WrongRow): RepairEntry => {
       const t = tableOf(r.table);
       const state = t.kind === "base" && t.time.type === "state";
@@ -112,7 +122,7 @@ function entriesOf(found: readonly WrongInSlot[]): RepairEntry[] {
           before: v.before,
           after: v.after,
         })),
-        ...(r.blocked !== undefined ? { blocked: r.blocked } : {}),
+        ...(r.blocked !== undefined ? { blocked: r.blocked } : left(r.table)),
       };
     };
     const partition = (p: WrongPartition): RepairEntry => {
@@ -131,6 +141,7 @@ function entriesOf(found: readonly WrongInSlot[]): RepairEntry[] {
           before: c.before,
           after: c.after,
         })),
+        ...left(p.table),
       };
     };
     return [...rows.map(row), ...partitions.map(partition)];
@@ -183,29 +194,67 @@ export async function repairValues(
         { effect: "none" },
       );
     });
-  return store.write(async (tx) => {
-    await begin(tx, ctx);
-    const found = await wrongValues(tx);
-    if (boundTo(ctx.tenant, found) !== confirm)
-      throw new WriteError(
-        "confirmation_mismatch",
-        "the values to put right are not those confirmed: look at them again",
-        { reason: "changed" },
-      );
-    const repaired: { slot: string; op: Seq }[] = [];
-    for (const x of found) {
-      if (toRepair(x).length === 0 && x.partitions.length === 0) continue;
-      repaired.push({ slot: x.slot.name, op: await repairSlot(tx, ctx, x) });
+  // A rule that still fails with the rows put right holds back the rows of the tables it reads, and
+  // nothing else: all is undone and done again without them.
+  const held: HeldBack = new Map();
+  for (;;) {
+    try {
+      return await store.write((tx) => repairIn(store, tx, ctx, confirm, held));
+    } catch (e) {
+      if (!(e instanceof RuleStillFails)) throw e;
+      const tables = held.get(e.slot) ?? new Map<string, string>();
+      if (tables.has(e.table.id)) throw e;
+      for (const id of [e.table.id, ...e.table.rule.depends_on.map((d) => d.table)])
+        if (!tables.has(id)) tables.set(id, e.table.name);
+      held.set(e.slot, tables);
     }
-    // The call's own record names one operation: the last, when several slots had one each.
-    const seq = repaired.at(-1)?.op;
-    return noteEffect(
-      { wrong: entriesOf(found), ...uncheckedOf(found), repaired },
-      seq === undefined
-        ? { effect: "none" }
-        : { effect: "appended", seq, restores: await restoresOf(store, tx) },
+  }
+}
+
+async function repairIn(
+  store: TenantStore,
+  tx: Tx,
+  ctx: OpsContext,
+  confirm: string,
+  held: HeldBack,
+): Promise<ValuesRepairResult> {
+  await begin(tx, ctx);
+  const found = await wrongValues(tx);
+  if (boundTo(ctx.tenant, found) !== confirm)
+    throw new WriteError(
+      "confirmation_mismatch",
+      "the values to put right are not those confirmed: look at them again",
+      { reason: "changed" },
     );
-  });
+  const repaired: { slot: string; op: Seq }[] = [];
+  for (const all of found) {
+    const x = withoutHeld(all, held);
+    if (toRepair(x).length === 0 && x.partitions.length === 0) continue;
+    repaired.push({ slot: x.slot.name, op: await repairSlot(tx, ctx, x) });
+  }
+  if (repaired.length === 0 && held.size > 0) {
+    const tables = [...new Set([...held.values()].flatMap((m) => [...m.values()]))];
+    throw new WriteError(
+      "validation_failed",
+      `nothing was put right: with the values right, the rule of ${tables.join(", ")} still fails on the data. Change that rule or drop the table first, then put the values right`,
+      {
+        reason: "write",
+        details: tables.map((table) => ({
+          code: "rule_eval_failed",
+          table,
+          sql_reason: "runtime",
+        })),
+      },
+    );
+  }
+  // The call's own record names one operation: the last, when several slots had one each.
+  const seq = repaired.at(-1)?.op;
+  return noteEffect(
+    { wrong: entriesOf(found, held), ...uncheckedOf(found), repaired },
+    seq === undefined
+      ? { effect: "none" }
+      : { effect: "appended", seq, restores: await restoresOf(store, tx) },
+  );
 }
 
 /** A `restated/<k>`: the block that last gave the item, with the value in the current version. */
@@ -235,24 +284,44 @@ async function restatedBlocks(tx: ReadTx, rows: readonly WrongRow[]): Promise<Js
     .map((x) => x.block);
 }
 
-/**
- * The rule of derived table `table` failing on the data put right fails the repair as it fails a
- * write (`rule_eval_failed`), and says which table: its rows would not be what the rule gives.
- */
-async function asWriteError<T>(table: string, step: () => Promise<T>): Promise<T> {
+/** The rule of a stored derived table failing on the data put right. */
+class RuleStillFails extends Error {
+  readonly slot: string;
+  readonly table: CompiledDerivedTable;
+  constructor(slot: string, table: CompiledDerivedTable, cause: RuleEvaluationError) {
+    super(`the rule of ${table.name} fails on the data`, { cause });
+    this.slot = slot;
+    this.table = table;
+  }
+}
+
+async function namingRule<T>(
+  slot: string,
+  table: CompiledDerivedTable,
+  step: () => Promise<T>,
+): Promise<T> {
   try {
     return await step();
   } catch (e) {
-    if (!(e instanceof RuleEvaluationError)) throw e;
-    throw new WriteError(
-      "validation_failed",
-      `the rule of derived table ${table} fails on the data, with the values put right too: nothing was written`,
-      {
-        reason: "write",
-        details: [{ code: "rule_eval_failed", table, sql_reason: "runtime" }],
-      },
-    );
+    throw e instanceof RuleEvaluationError ? new RuleStillFails(slot, table, e) : e;
   }
+}
+
+/**
+ * What is left as it is since the rule of a derived table fails with it put right, by slot: the
+ * base tables that rule reads, and the derived table, each with the derived table's name.
+ */
+type HeldBack = Map<string, Map<string, string>>;
+
+/** `x` without what is held back. */
+function withoutHeld(x: WrongInSlot, held: HeldBack): WrongInSlot {
+  const tables = held.get(x.slot.slot);
+  if (tables === undefined) return x;
+  return {
+    ...x,
+    rows: x.rows.filter((r) => !tables.has(r.table)),
+    partitions: x.partitions.filter((p) => !tables.has(p.table)),
+  };
 }
 
 /** One slot's operation (09 §4.7), appended and applied; its number. */
@@ -368,13 +437,13 @@ async function repairSlot(tx: Tx, ctx: OpsContext, found: WrongInSlot): Promise<
     const around =
       changes.length === 0
         ? []
-        : await asWriteError(t.name, () =>
+        : await namingRule(slot.slot, t, () =>
             derivedWrites({ ...common, changes, before, everyPartition: true, tables }),
           );
     const done = new Set(around.map(keyOf));
     const others = found.partitions.every((p) => p.table !== t.id)
       ? []
-      : await asWriteError(t.name, () =>
+      : await namingRule(slot.slot, t, () =>
           derivedWrites({
             ...common,
             changes: schema.tables.flatMap((b) =>

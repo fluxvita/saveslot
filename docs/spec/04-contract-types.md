@@ -3054,7 +3054,8 @@ interface ValuesRepairResult {
       valid?: { from: string | null; to: string | null };   // state tables: the stretch, open where null
       before: unknown; after: unknown;                       // null: no value
     }>;                         // empty when blocked
-    blocked?: "pending_deletion" | "not_convertible";       // listed, not put right
+    blocked?: "pending_deletion" | "not_convertible" | "rule_failed";   // listed, not put right; rule_failed only with confirm (contract section 17)
+    rule_of?: TableName;        // rule_failed: the derived table whose rule fails on the data with this put right
   }>;
   unchecked?: Array<{ slot: SlotName; table: TableName }>;   // the stored derived tables whose own values could not be checked, their rule failing on the data as it is; with confirm, as before the values were put right
   confirm?: string;             // without confirm, when there is something to put right
@@ -3245,6 +3246,7 @@ Which operations return which error codes:
 | `policy.get` | `not_found` (`slot`) |
 | `policy.set` | `not_found` (`slot`), `invalid_argument` (`missing`: neither `auto_apply` nor `undo_revoke_others` given; `auto_apply`: an unknown or repeated category; `undo_revoke_others`: neither `apply` nor `user_confirms`), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |
 | `log.reconcile` | `rate_limited` (`busy`: the same tenant already has one running) |
+| `values.repair` | `confirmation_mismatch` (`changed`: the list is no longer the one confirmed), `validation_failed` (`rule_eval_failed`, with `table`: with the values put right, the rule of each derived table named fails on the data, and nothing else is left to put right, contract section 17) |
 | `import` | `invalid_argument` (`tenant_not_empty`), `import_rejected`, `rate_limited` (`busy`: this tenant already has an import in progress), `too_large` (`import_line`) |
 | `artifact.catalog` | `invalid_argument` (`unknown_block_type`) |
 | `artifact.list` | `not_found` (`slot`: the slot given in the `slot` filter does not exist or is not visible) |

@@ -3054,7 +3054,8 @@ interface ValuesRepairResult {
       valid?: { from: string | null; to: string | null };   // 状态类表：哪一段，null 是不设端点
       before: unknown; after: unknown;                       // null：没有值
     }>;                         // blocked 时为空
-    blocked?: "pending_deletion" | "not_convertible";       // 只列出，不修
+    blocked?: "pending_deletion" | "not_convertible" | "rule_failed";   // 只列出，不修；rule_failed 只在带 confirm 时有（contract 第 17 节）
+    rule_of?: TableName;        // rule_failed：修好它之后，规则在数据上求值失败的那张派生表
   }>;
   unchecked?: Array<{ slot: SlotName; table: TableName }>;   // 自身的值没能检查的、存下来的派生表：规则在现有数据上求值失败；带 confirm 时是修好之前的情形
   confirm?: string;             // 不带 confirm、且有可修的时给
@@ -3245,6 +3246,7 @@ type ValidationDetailCode =
 | `policy.get` | `not_found`（`slot`） |
 | `policy.set` | `not_found`（`slot`）、`invalid_argument`（`missing`：`auto_apply` 与 `undo_revoke_others` 都没给；`auto_apply`：未知或重复的类别；`undo_revoke_others`：不是 `apply` 或 `user_confirms`）、`not_in_this_version`（`param` 指到不能改的策略键）、`insufficient_scope`（`required_scope: "user_session"`） |
 | `log.reconcile` | `rate_limited`（`busy`：同一租户已有一次在跑） |
+| `values.repair` | `confirmation_mismatch`（`changed`：清单与确认的那份不同了）、`validation_failed`（`rule_eval_failed`，带 `table`：各值修好之后，所列各派生表的规则在数据上求值失败，而没有别的可修，contract 第 17 节） |
 | `import` | `invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`：这个租户已有一次导入在进行）、`too_large`（`import_line`） |
 | `artifact.catalog` | `invalid_argument`（`unknown_block_type`） |
 | `artifact.list` | `not_found`（`slot`：`slot` 过滤给的 slot 不存在或不可见） |
