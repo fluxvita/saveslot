@@ -18,6 +18,7 @@ import {
   eventsOf,
   ImportLineTooLarge,
   ImportRejected,
+  importContractMessage,
   importIntoStaging,
   MAX_IMPORT_LINE_BYTES,
   type NewEvent,
@@ -377,6 +378,16 @@ describe("a file apply cannot replay", () => {
         (x: unknown) => x,
       );
       expect((e as Error).message).toBe("apply stopped at this event");
+      // What the caller is told: where, that nothing changed, and to keep the file.
+      const told = importContractMessage(e);
+      for (const x of [
+        `#${deletion.seq}`,
+        "Nothing was imported",
+        "Keep the file",
+        "newer version",
+      ])
+        expect(told).toContain(x);
+      expect(told).not.toMatch(/\bt\d+\b|\bf\d+\b/);
     },
     T,
   );

@@ -339,7 +339,13 @@ async function buildAndSwitch(
     if (was?.kind !== "base" || next?.kind !== "base") continue;
     Object.assign(
       fills,
-      await backfillBlocks(tx, was, next, tableMapOf(was, next, tightenedOf(to.changes, t))),
+      await backfillBlocks(
+        tx,
+        was,
+        next,
+        tableMapOf(was, next, tightenedOf(to.changes, t)),
+        m.from,
+      ),
     );
   }
 

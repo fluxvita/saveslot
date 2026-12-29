@@ -26,6 +26,7 @@ import {
   end,
   entity,
   FILLED,
+  fills,
   finish,
   HOW,
   nowSeen,
@@ -344,6 +345,76 @@ describe("a second switch beside a pending deletion", () => {
       await confirm();
       expect(await rows("SELECT current_sv::int AS sv FROM slots")).toEqual([{ sv: 3 }]);
       await same();
+    },
+    T,
+  );
+});
+
+// Earlier releases made such a switch beside a pending deletion. A second deletion that takes a
+// contribution the first one takes as well, and the constant with it, is refused while the first is
+// pending: the row as judged without the constant is not what the table holds.
+describe("a deletion pending since before the switch, in a log of an earlier release", () => {
+  it.each(HOW)(
+    "a second one taking the same contribution is refused until the first is %s",
+    async (how) => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await w(
+        "",
+        [
+          {
+            table: "budget",
+            intent: "insert",
+            valid_from: "2026-10-01",
+            set: { amount: "1", owner: "dora" },
+            evidence_by_field: { owner: [0], amount: [1], valid: [1] },
+          },
+        ],
+        undefined,
+        [
+          { kind: "user_message", text: "we said ownerword" },
+          { kind: "user_message", text: "we said dayword" },
+        ],
+      );
+      const first = await drop("ownerword");
+      // This version refuses the switch: made as if the deletion were not there.
+      const state = (to: string) =>
+        s.store.write((tx) =>
+          tx.query("UPDATE deletions SET state = $2 WHERE id = $1", [first.id, to]),
+        );
+      await state("cancelled");
+      await draft([budget([AMOUNT, FILLED])]);
+      await state("pending");
+      expect(await fills()).toHaveLength(1);
+      await same();
+      const before = await shown();
+      expect(before).toEqual(["2026-10-01.. 1 unset"]);
+
+      const log = () => rows("SELECT seq, type FROM log_events ORDER BY seq");
+      const written = await log();
+      await expect(drop("dayword")).rejects.toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "pending_deletion_target", deletions: [first.id] },
+      });
+      expect(await log()).toEqual(written);
+      expect(await shown()).toEqual(before);
+
+      await finish(how, first.id, how === "executed" ? ["ownerword", "dora"] : []);
+      if (how === "executed") {
+        expect(await shown()).toEqual(before);
+        // A row a deletion was carried out on takes no further one in this version.
+        await expect(drop("dayword")).rejects.toMatchObject({
+          detail: { kind: "executed_deletion_on_row" },
+        });
+        return;
+      }
+      const both = await shown();
+      const second = await drop("dayword");
+      expect(second.fills).toBe(1);
+      expect(await shown()).toEqual([]);
+      await finish("cancelled", second.id);
+      expect(await shown()).toEqual(both);
+      await finish("executed", (await drop("dayword")).id, ["dayword", "2026-10-01"]);
+      expect(await shown()).toEqual([]);
     },
     T,
   );

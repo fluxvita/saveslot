@@ -14,6 +14,9 @@
 //   `deps` are the contributions giving its two ends (§5.5: 05-time «Contributions that give a stop point», both sides,
 //   covered ones too, on this field and on existence; at a value ↔ no value boundary also on the
 //   fields defining "has a value"), followed to the write that stated the day (`fillSources`).
+//   A field made optional since the entity was settled last leaves its stretches as they were, by the
+//   definition of then (05-time «Intervals without a value»): an end there is a value ↔ no value
+//   boundary by that definition only, and its givers are found by it (../apply/loosened.ts).
 
 import type {
   CompiledBaseField,
@@ -24,6 +27,8 @@ import type {
   JsonValue,
 } from "@fluxvita/saveslot-contract-core";
 import { convertFieldValue, type TableMap } from "../apply/convert.ts";
+import { versionsOfTable } from "../apply/entity-keys.ts";
+import { definitionsBefore } from "../apply/loosened.ts";
 import { decodeStored } from "../apply/rebuild.ts";
 import { storedValid } from "../apply/write-base.ts";
 import { fillSources } from "../judge/across.ts";
@@ -40,6 +45,8 @@ import { tableShape } from "../write/plan.ts";
 import { rowEvents } from "../write/reads.ts";
 import { readRowRecords } from "../write/row-as-given.ts";
 import { recordsInShape } from "../write/switched.ts";
+
+type State = ReturnType<typeof stateFromRecord>;
 
 /** How many row IDs one `backfill_rows/<t>/<f>/<n>` block holds at most (09 §5.5). */
 export const BACKFILL_ROWS_PER_BLOCK = 10_000;
@@ -83,13 +90,14 @@ const depOut = (d: ItemRef): JsonValue =>
 
 /**
  * The `backfill_rows/*` or `backfill/*` blocks of rebuilding table `from` (the version switched
- * from) as `to` (the one switched to), by path. Empty when nothing is filled.
+ * from, `fromSv`) as `to` (the one switched to), by path. Empty when nothing is filled.
  */
 export async function backfillBlocks(
   tx: ReadTx,
   from: CompiledBaseTable,
   to: CompiledBaseTable,
   map: TableMap,
+  fromSv: number,
 ): Promise<Record<string, JsonValue>> {
   const fields = filledFields(to, map);
   if (fields.length === 0) return {};
@@ -100,6 +108,8 @@ export async function backfillBlocks(
   pinPendingTargets(tx);
   /** The restore history, read once and only when a stretch needs its givers. */
   let restores: Awaited<ReturnType<typeof restoreHistory>> | undefined;
+  /** The definitions the entities' stretches may still be settled by, read once, when needed. */
+  let earlier: readonly CompiledBaseTable[] | undefined;
   const { business } = physical(from);
   const kept = from.fields.filter((f) => map.fields.get(f.id)?.op !== "drop");
   const selects = kept.flatMap((f) => selectOf(f).map((s, i) => `${s} AS "v_${f.id}_${i}"`));
@@ -144,7 +154,7 @@ export async function backfillBlocks(
       else stretches.push({ entity, from: vf, to: vt });
     }
     let n = 0;
-    let loaded: { entity: string; state: ReturnType<typeof stateFromRecord> } | undefined;
+    let loaded: { entity: string; state: State; earlier?: State[] } | undefined;
     for (const s of stretches) {
       if (loaded?.entity !== s.entity) {
         restores ??= await restoreHistory(tx);
@@ -153,11 +163,35 @@ export async function backfillBlocks(
       // From the state as read before the switch, in the version switched from: a field this switch
       // drops may define "has a value" there.
       const before = loaded.state;
+      const mine = loaded;
+      /** The state by the definition the end `p` is a value ↔ no value boundary by; `before` if none. */
+      const settledBy = async (p: Parameters<State["hasValueBoundary"]>[0]): Promise<State> => {
+        if (before.hasValueBoundary(p, EVERYTHING)) return before;
+        restores ??= await restoreHistory(tx);
+        earlier ??= definitionsBefore(
+          await versionsOfTable(tx, from.id),
+          from.id,
+          from.physical.table,
+          fromSv,
+        );
+        if (mine.earlier === undefined) {
+          mine.earlier = [];
+          for (const t of earlier) mine.earlier.push(await entityState(tx, t, s.entity, restores));
+        }
+        return mine.earlier.find((x) => x.hasValueBoundary(p, EVERYTHING)) ?? before;
+      };
+      const statedBy = async () => {
+        let deps: ItemRef[] = [];
+        for (const p of endsOf(storedValid(s.from, s.to)))
+          if (p !== null)
+            deps = fillSources(await settledBy(p), f.id as FieldId, [{ from: p, to: null }], deps);
+        return deps;
+      };
       const deps = constantsNamedNow()
         ? endsOf(storedValid(s.from, s.to)).flatMap((p) =>
             p === null ? [] : before.givers(p, f.id as FieldId, EVERYTHING),
           )
-        : fillSources(before, f.id as FieldId, storedValid(s.from, s.to));
+        : await statedBy();
       out[`backfill/${to.id}/${f.id}/${n++}`] = {
         entity: s.entity,
         valid: s.to === null ? { from: s.from } : { from: s.from, to: s.to },

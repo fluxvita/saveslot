@@ -1,0 +1,74 @@
+// A field made optional changes what "has a value" asks of the row or entity (05-time «Intervals
+// without a value», 03-deletion «Existence of a row or entity») and settles no row: the version
+// only changes metadata (07-schema-evolution «Kinds of change and means of migration»), so the cells stay
+// as the definition before settled them until something settles the row again. Where the field that
+// was required has no value, the entity then has one by the definition of now, though no cell says
+// so. That is no defect of the cells, and no change of whatever settles the row next.
+
+import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
+import { type IntervalSet, interval, minus, unionOf, WHOLE } from "../time/index.ts";
+import { type Settled, type SettleItem, settle } from "./settle.ts";
+import type { SlotVersion } from "./shapes.ts";
+import { type OpenCell, settleTable } from "./write-base.ts";
+
+/**
+ * The definitions of base table `table` before version `sv` its open cells may be settled by: those
+ * with the physical table `physical`, as a switch to another settles every row.
+ */
+export function definitionsBefore(
+  versions: readonly SlotVersion[],
+  table: string,
+  physical: string,
+  sv: number,
+): CompiledBaseTable[] {
+  return versions.flatMap((v) => {
+    const t = v.sv < sv ? v.compiled.tables.find((x) => x.id === table) : undefined;
+    return t?.kind === "base" && t.physical.table === physical ? [t] : [];
+  });
+}
+
+/** Those of `before` that required other fields than `now` does. */
+export function askingOtherwise(
+  before: readonly CompiledBaseTable[],
+  now: CompiledBaseTable,
+): CompiledBaseTable[] {
+  const asked = (t: CompiledBaseTable) => settleTable(t).required.toSorted().join();
+  return before.filter((t) => asked(t) !== asked(now));
+}
+
+/**
+ * Where a row or entity settled as `settled` from `items` by definition `now` exists, no open cell
+ * says that it did, and by one of the definitions `before`, which asked for other fields, it did
+ * not: the stretches the change of definition gave it. An event or timeless row: all or nothing.
+ */
+export function gainedByDefinition(
+  before: readonly CompiledBaseTable[],
+  now: CompiledBaseTable,
+  items: readonly SettleItem[],
+  settled: Settled,
+  openCells: readonly OpenCell[],
+): IntervalSet {
+  const others = askingOtherwise(before, now);
+  if (others.length === 0) return [];
+  const where = (s: Settled): IntervalSet =>
+    unionOf(...s.rows.map((r) => (r.valid === undefined ? [WHOLE] : [r.valid])));
+  const shown = unionOf(
+    ...openCells
+      .filter((c) => c.field !== "existence" && !c.no_value)
+      .map((c) =>
+        now.time.type === "state" ? interval(c.valid_from as never, c.valid_to as never) : [WHOLE],
+      ),
+  );
+  const unsaid = minus(where(settled), shown);
+  if (unsaid.length === 0) return [];
+  return unionOf(
+    ...others.map((t) => {
+      const shape = settleTable(t);
+      const own = new Set<string>(shape.fields);
+      const gone = items.flatMap((x) =>
+        x.target === "existence" || own.has(x.target) ? [] : [x.target],
+      );
+      return minus(unsaid, where(settle({ ...shape, gone: [...new Set(gone)] }, items)));
+    }),
+  );
+}
