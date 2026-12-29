@@ -63,6 +63,7 @@ import { erasedStretches, inErasedStretch, touchedByDeletion } from "../store/er
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import { readSlots } from "./reads.ts";
+import { seenThroughSwitches } from "./seen-state.ts";
 
 export type { AffectedReason } from "../audit/index.ts";
 
@@ -272,7 +273,7 @@ export async function impactOf(
     const stateSeen = async (v: number) => {
       let s = seen.get(v);
       if (s === undefined) {
-        s = await read(v);
+        s = await read(await seenThroughSwitches(tx, t, id, v, erased ?? []));
         seen.set(v, s);
       }
       return s;
@@ -609,6 +610,16 @@ function judge(tx: ReadTx, op: OpNumber) {
     }
     return s;
   };
+  const saws = new Map<string, number>();
+  const sawAt = async (t: CompiledBaseTable, id: string, at: number) => {
+    const k = `${t.id}/${id}@${at}`;
+    let v = saws.get(k);
+    if (v === undefined) {
+      v = await seenThroughSwitches(tx, t, id, at, await erasedOf(t, id));
+      saws.set(k, v);
+    }
+    return v;
+  };
   return async (t: CompiledBaseTable, m: MarkOnTarget): Promise<Verdict> => {
     restore ??= restoreAt(await restoreHistory(tx), op);
     // The version the read saw: its record of the target, else its table-level record's position.
@@ -624,7 +635,8 @@ function judge(tx: ReadTx, op: OpNumber) {
     const state = t.time.type === "state";
     const scope = state ? markScope(m.valid, m.from, m.to) : {};
     if (scope === undefined) return { kind: "differs" };
-    const ds = premiseDelta(await stateOf(t, m.target, at), await stateOf(t, m.target, op), scope);
+    const saw = await sawAt(t, m.target, at);
+    const ds = premiseDelta(await stateOf(t, m.target, saw), await stateOf(t, m.target, op), scope);
     if (ds.length === 0) return { kind: "held" };
     // A stretch restored in part: what still differs, where every difference tells its stretches.
     if (!state || m.from === null) return { kind: "differs" };

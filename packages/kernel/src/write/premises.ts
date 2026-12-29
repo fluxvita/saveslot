@@ -50,6 +50,7 @@ import {
 } from "./erased-versions.ts";
 import { locateByKey, type WrittenHere } from "./keys.ts";
 import { deletionChanges, rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
+import { seenThroughSwitches } from "./seen-state.ts";
 
 /** How many declarations in force may point at one target (02-integrity «Limits»). */
 let fanInLimit = 1000;
@@ -599,7 +600,7 @@ async function stateWhenWritten(
   if (later.length === 0) return r;
   const scope = scopeOf(r, t, ctx);
   const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });
-  const seen = await read(from);
+  const seen = await read(await seenThroughSwitches(tx, t, id, from, stretches));
   // Each later version against the one seen: the last stretch all differing starts at `since`.
   const states: TargetState[] = [];
   for (const v of later) states.push(await read(v));
