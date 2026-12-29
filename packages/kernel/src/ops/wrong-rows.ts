@@ -269,15 +269,16 @@ async function storedOf(
 /**
  * The fields of a row the business table has with another value than the row settles to now, as a
  * cancellation of an earlier release left them: a deletion that lists the row puts them right, and
- * says so. None on a table no switch rebuilt, nor where an item does not convert.
+ * says so. None on a table no switch rebuilt, nor where an item does not convert. `versions`: the
+ * slot's (`slotVersions`), read once by the caller.
  */
 export async function misreadFields(
   tx: ReadTx,
   slot: string,
+  versions: readonly SlotVersion[],
   t: CompiledBaseTable,
   id: string,
 ): Promise<ReadonlySet<FieldId>> {
-  const versions = await slotVersions(tx, slot);
   const now = versions.at(-1);
   if (
     now === undefined ||

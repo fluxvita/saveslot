@@ -1435,7 +1435,7 @@ export async function planDeletionOf(
             : undefined,
           replayOthers,
           state,
-          await misreadFields(tx, slot, table, id),
+          await misreadFields(tx, slot, slotShapes, table, id),
         ),
       );
       if (ctx.dropped === true) result = { ...result, items: noItems(result.items) };
