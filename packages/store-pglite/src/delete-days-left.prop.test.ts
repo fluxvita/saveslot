@@ -281,9 +281,10 @@ const KEEP =
  * - `named`: the write that stated the day is in the block's own `deps`;
  * - `chain`: a contribution's own interval, naming what gives its ends directly: the write is
  *   reached link by link, through the intervals the log gave the contributions named.
- * Known and not made here: `backfill/…` of `schema.switched` and `ops/<i>/premise_valid/<j>` of
- * `write.head` name what gives their ends directly, and a deletion on a row with one is refused
- * (`schema_const`, `premise`), so nothing is left by it; `duplicate` keeps no day.
+ * Not made here: `backfill/…` of `schema.switched`, which names every write that stated its days
+ * (delete-filled-constants.prop.test.ts); and `ops/<i>/premise_valid/<j>` of `write.head`, which
+ * names what gives its ends directly, a deletion on a row with one being refused (`premise`), so
+ * nothing is left by it. `duplicate` keeps no day.
  */
 const DAY_KINDS: readonly (readonly [RegExp, "said" | "named" | "chain"])[] = [
   [/^write\.head ops\/\d+\/valid$/, "said"],

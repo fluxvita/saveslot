@@ -75,7 +75,7 @@ import type { RowContext, StoredEvent } from "../write/record.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { ResolveReceipt } from "../write/resolve.ts";
 import { recordsAsGiven } from "../write/row-as-given.ts";
-import { crossingsOf } from "../write/switched.ts";
+import { crossingsOf, withFills } from "../write/switched.ts";
 import type { OpsContext } from "./context.ts";
 import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
 import { refreshDerivedAround } from "./deletion-derived.ts";
@@ -286,9 +286,8 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     await refuseRowShapes(tx, table, id);
     const shape = replayShape(table, slotShapes);
     const isState = shape.kind === "state";
-    const ctx: RowContext = {
+    const read: RowContext = {
       ...(droppedIn(versions, table.id) ? { dropped: true as const } : {}),
-      crossings: crossingsOf(slotShapes, table.id, shape.referable),
       table: table.id,
       target: isState ? { entity: id as never } : { row: id as never },
       shape,
@@ -298,7 +297,17 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     const events: StoredEvent[] = await rowEvents(tx, table.id, id, {
       includePendingDeletionBlocks: true,
     });
-    return { table, isState, ctx, events };
+    const crossings = await withFills(
+      tx,
+      read,
+      crossingsOf(slotShapes, table.id, shape.referable),
+      slotShapes,
+      d.slot,
+      id,
+      events,
+      prior,
+    );
+    return { table, isState, ctx: { ...read, crossings }, events };
   };
   const rows: CancelRow[] = [];
   const cancelledAt = cancellationsOf(prior);
@@ -332,8 +341,9 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         reason: "inconsistent",
       });
     }
+    const later = laterFirst(prior, d, withIt.touchedBy, events, logItems.orphans) ?? [];
     // An item index a restatement gives that the (event, target) did not have.
-    for (const r of result.replay.restated) {
+    const anew = result.replay.restated.find((r) => {
       const had = result.before.items.some(
         (x) => x.event === r.item.event && x.target === r.item.target && x.k === r.item.k,
       );
@@ -343,17 +353,20 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
           "items" in x &&
           x.items.some((y) => y.target === r.item.target && y.k === r.item.k),
       );
-      if (!had && !given) {
-        throw refuse("item_numbered_anew", "numbering an item anew", {
-          row: id,
-          item: `${r.item.event}/${r.item.target}/${r.item.k}`,
-        });
-      }
+      return !had && !given;
+    });
+    if (anew !== undefined) {
+      const e = refuse("item_numbered_anew", "numbering an item anew", {
+        row: id,
+        item: `${anew.item.event}/${anew.item.target}/${anew.item.k}`,
+      });
+      if (later.length === 0) throw e;
+      held ??= e;
+      continue;
     }
     // A candidate or an awaiting write the cancellation's replay leaves in an item an earlier
     // cancellation superseded (the item layer's `unheld`): this version puts no such item back
     // and opens none (07-scope «Cancellations in this version»).
-    const later = laterFirst(prior, d, withIt.touchedBy, events, logItems.orphans) ?? [];
     if (result.items.unheld.length > 0) {
       const e = refuse("cancellation_opens_item", "leaving a pending write in no open item", {
         row: id,

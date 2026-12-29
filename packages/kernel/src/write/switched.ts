@@ -13,6 +13,7 @@ import type {
   Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { TableMap } from "../apply/convert.ts";
+import { filledStretches, fillingSwitches } from "../apply/fills.ts";
 import { constsOf } from "../apply/row-items.ts";
 import type { SettleContent } from "../apply/settle.ts";
 import {
@@ -24,18 +25,28 @@ import {
   versionAt,
 } from "../apply/shapes.ts";
 import { storedValid } from "../apply/write-base.ts";
+import { fillSources } from "../judge/across.ts";
+import { JudgeError } from "../judge/errors.ts";
 import type {
   ItemContent,
+  ItemRef,
   OpRecord,
   RecordedItem,
   RowCrossing,
   SwitchRecord,
   TableShape,
 } from "../judge/index.ts";
+import type { FillItem } from "../judge/model.ts";
+import { replaySteps } from "../judge/replay-deletion.ts";
+import { type RowState, refKey } from "../judge/state.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
+import { takingTurns } from "../store/turns.ts";
+import type { IntervalSet } from "../time/index.ts";
+import { type PriorLog, priorDeletions, rowInputs } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
 import { tableShape } from "./plan.ts";
+import { type RowContext, refIn, type StoredEvent } from "./record.ts";
 
 /**
  * What one transaction has read for this file, so that a write judging several rows of a slot that
@@ -48,12 +59,14 @@ interface TxCache {
   readonly slotOf: Map<string, string | null>;
   readonly versions: Map<string, { readonly at: string; readonly versions: SlotVersion[] }>;
   readonly blocks: Map<string, Map<string, RecordedItem["deps"]>>;
+  /** The filled stretches' blocks without `deps`, by switch and table (`filledStretches`). */
+  readonly bare: Map<string, readonly { readonly path: string; readonly body: string }[]>;
 }
 const caches = new WeakMap<ReadTx, TxCache>();
 const cacheOf = (tx: ReadTx): TxCache => {
   let c = caches.get(tx);
   if (c === undefined) {
-    c = { slotOf: new Map(), versions: new Map(), blocks: new Map() };
+    c = { slotOf: new Map(), versions: new Map(), blocks: new Map(), bare: new Map() };
     caches.set(tx, c);
   }
   return c;
@@ -322,4 +335,124 @@ export function crossingsOf(
       ),
     };
   });
+}
+
+/**
+ * `crossings` with each switch's constants on the row, as a deletion's replay goes through them
+ * (03-deletion «Other», the row for the constant `backfill`): as the switch's blocks record them,
+ * those a pending deletion lists included, not as the source table has them now. `events`: the
+ * row's, pending deletions' blocks included.
+ */
+export async function withFills(
+  tx: ReadTx,
+  ctx: RowContext,
+  crossings: readonly RowCrossing[],
+  versions: readonly SlotVersion[],
+  slot: string,
+  row: string,
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+): Promise<RowCrossing[]> {
+  const { table } = ctx;
+  const rowSeqs = events.map((e) => e.header.seq);
+  const constOf = constsOf(tx, slot);
+  const filling = new Set(fillingSwitches(versions, table).map((v) => v.at.switchedSeq));
+  const out: RowCrossing[] = [];
+  for (const x of crossings) {
+    const sv = versionAt(versions, x.event);
+    if (!filling.has(x.event)) {
+      out.push(x);
+      continue;
+    }
+    const item = async (field: FieldId, k: number, valid: IntervalSet, deps: ItemRef[]) => {
+      const value = await constOf(sv, table, field);
+      if (value === undefined)
+        throw inconsistent(`no constant backfill of ${field} in version ${sv}`);
+      return {
+        target: field,
+        k,
+        status: "applied",
+        valid,
+        content: { kind: "value", value: value as FieldValue },
+        deps,
+        schemaConst: { sv, field },
+      } satisfies FillItem;
+    };
+    const fills: FillItem[] = [];
+    if (x.to.kind === "state") {
+      const blocks = await filledStretches(tx, x.event, table, row, rowSeqs, cacheOf(tx).bare);
+      const at =
+        blocks.length === 0
+          ? undefined
+          : await readAtSwitch(
+              tx,
+              { ...ctx, crossings: out, shape: x.from },
+              x,
+              slot,
+              events,
+              prior,
+            );
+      for (const b of blocks) {
+        // An item of an earlier switch an old block lists stays named: the log's state follows it.
+        const named = b.deps.map(refIn);
+        const deps = [
+          ...(at === undefined ? [] : fillSources(at, b.field, b.valid, named)),
+          ...named,
+        ];
+        fills.push({ ...(await item(b.field, b.k, b.valid, deps)), path: b.path });
+      }
+    } else {
+      // No block of an event or timeless table is ever listed: the source table has them all.
+      const r = await tx.query<{ field_id: string }>(
+        `SELECT field_id FROM base_sources
+         WHERE row_id = $1 AND event_seq = $2 AND n = 0 AND source_kind = 'schema_const'
+         ORDER BY field_id COLLATE "C"`,
+        [row, x.event],
+      );
+      for (const f of r.rows)
+        fills.push(await item(f.field_id as FieldId, 0, storedValid(null, null), []));
+    }
+    out.push({ ...x, fills });
+  }
+  return out;
+}
+
+/**
+ * The row as it was read when switch `x` was made, where a deletion had touched it by then: with
+ * the restatements of the deletions not cancelled then. None otherwise, or where this version does
+ * not read such a row (its deletion is refused for that).
+ */
+async function readAtSwitch(
+  tx: ReadTx,
+  ctx: RowContext,
+  x: RowCrossing,
+  slot: string,
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+): Promise<RowState | undefined> {
+  if (!prior.events.some((e) => e.header.seq < x.event)) return undefined;
+  const then = rowInputs(
+    ctx,
+    events.filter((e) => e.header.seq < x.event),
+    await priorDeletions(tx, slot, x.event),
+  );
+  if ("kind" in then || then.touchedBy.length === 0) return undefined;
+  try {
+    return (
+      await takingTurns(
+        replaySteps(
+          x.from,
+          then.records,
+          then.pendingBefore,
+          [],
+          then.latest,
+          new Set(),
+          then.keptEffective,
+        ),
+      )
+    ).state;
+  } catch (e) {
+    if (e instanceof JudgeError && e.reason === "not_implemented") return undefined;
+    throw e;
+  }
 }

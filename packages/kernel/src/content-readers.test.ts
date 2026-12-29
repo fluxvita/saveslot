@@ -197,6 +197,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the entity key index: an entity's key from the blocks of its creating event as the store holds them, a block a pending deletion lists included (a pending deletion is judged where the index is read, write/keys.ts); `apply` and the upgrade to format 6 set the index by it",
       readers: { storedKeys: 1 },
     },
+    "apply/fills.ts": {
+      why: "the stretches a switch filled a constant into, on one entity (metadata but for their interval): a block a pending deletion lists included, since the constant is taken away by what the deletion lists and comes back with its cancellation; no body is shown",
+      readers: { filledStretches: 2 },
+    },
     "apply/row-items.ts": {
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
@@ -387,10 +391,6 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "read/timeline.ts": { why: META, readers: { timelineInTx: 1 } },
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
-    "schema/source-deletion.ts": {
-      why: `${META} (a switch's \`target\`)`,
-      readers: { lostAtSwitch: 1 },
-    },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
     "write/pipeline.ts": {
       why: `${META}; and ${SCHEMA_TEXT} (definitionsAt: the earlier versions of slots visibleSlots gave); and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused; and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,

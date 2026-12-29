@@ -9,8 +9,8 @@
 // - entries: an entry of an item that event's operation gave again.
 //
 // What still states a value: a write's item on the field that did not take it over, whatever its
-// status. (A constant a schema switch filled in does too, but this version makes no deletion on a
-// row holding one.) A switch that converts the field (its type, dimension, unit or precision) writes no
+// status. (A constant a schema switch filled in does too, and is not counted yet: a copy of one that
+// a deletion gave back is reported though the schema states it. Too much, never too little.) A switch that converts the field (its type, dimension, unit or precision) writes no
 // item again, so values from the two sides of one are not compared: with such a statement on the
 // other side the copy is `untold`, not `left`.
 //

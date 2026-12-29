@@ -4,11 +4,11 @@
 
 import type { FieldId, Seq } from "@fluxvita/saveslot-contract-core";
 import type { Op } from "@fluxvita/saveslot-reference";
-import { EVENT } from "@fluxvita/saveslot-reference/testing";
+import { EVENT, STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
-import { acrossSwitches } from "./across.ts";
+import { acrossSwitches, fillsLeft } from "./across.ts";
 import { emptyState, judgeOp } from "./judge.ts";
-import { contributionKey, type OpRecord, type RowCrossing } from "./model.ts";
+import { contributionKey, type FillItem, type OpRecord, type RowCrossing } from "./model.ts";
 import { replayDeletion } from "./replay-deletion.ts";
 import { deletedContributions, shape, toInput } from "./scenarios.fixture.ts";
 
@@ -92,4 +92,88 @@ describe("a candidate whose item a later write closed before a switch that remov
       expect(after("S40")).toEqual([then]);
     },
   );
+});
+
+describe("the sources of a stretch a switch filled, where its block names less or none", () => {
+  const F2 = "f2" as FieldId;
+  const F3 = "f3" as FieldId;
+  const say = (op: number, f: FieldId, from: string, to?: string): Op =>
+    ({
+      kind: "write",
+      op,
+      event: op + 1,
+      seen: op - 10,
+      valid: {
+        from: { mode: "given", value: from },
+        to: to === undefined ? { mode: "next_change" } : { mode: "given", value: to },
+      },
+      fields: { [f]: { value: `v${op}`, sources: [`S${op}`], explicit: true } },
+    }) as unknown as Op;
+  // The second gives f3 no end: it stops where the first of f3 begins.
+  const ops = [
+    say(10, F2, "2026-01-02"),
+    say(20, F3, "2026-03-04", "2026-04-05"),
+    say(30, F3, "2026-02-03"),
+  ];
+  const from = { ...shape(STATE), referable: true };
+  /** The switch's stretch over `valid`, its block naming `named`; which deletions leave it. */
+  const filled = (valid: FillItem["valid"], named: FillItem["deps"] = []) => {
+    let state = emptyState(from);
+    const records: OpRecord[] = [];
+    for (const x of ops) {
+      const r = judgeOp(state, toInput(x));
+      records.push(r.judgement.record);
+      state = r.state;
+    }
+    const fill: FillItem = {
+      target: F3,
+      k: 0,
+      status: "applied",
+      valid,
+      content: { kind: "value", value: "unset" },
+      deps: named,
+      schemaConst: { sv: 2, field: F3 },
+    };
+    const across = acrossSwitches(
+      [
+        {
+          op: 40 as never,
+          event: 41 as Seq,
+          from,
+          to: from,
+          convert: (_, c) => c,
+          closes: new Set(),
+          units: { candidates: new Map(), awaiting: new Map() },
+          fills: [fill],
+        },
+      ],
+      records,
+    );
+    const got = across.flatMap((r) => (r.kind === "schema_switch" ? r.items : [])) as FillItem[];
+    return {
+      names: got[0]?.deps.map((d) => d.event),
+      left: ["S10", "S20", "S30"].filter(
+        (x) => fillsLeft(got, deletedContributions(ops, new Set([x]), true)).length > 0,
+      ),
+    };
+  };
+
+  it("none named: found from the row, each end's own", () => {
+    expect(filled([{ from: "2026-01-02", to: "2026-02-03" }] as never)).toEqual({
+      names: [11, 31],
+      left: ["S20"],
+    });
+  });
+
+  it("an end a write only stops at: followed to the write that states it", () => {
+    const named = [{ event: 31 as Seq, target: F3, k: 0 }];
+    expect(filled([{ from: "2026-03-04", to: null }] as never, named)).toEqual({
+      names: [21, 31],
+      left: ["S10"],
+    });
+  });
+
+  it("an end nothing on the row states: any deletion of the row takes it", () => {
+    expect(filled([{ from: "2026-05-06", to: null }] as never)).toEqual({ names: [], left: [] });
+  });
 });

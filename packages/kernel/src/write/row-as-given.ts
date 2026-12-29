@@ -166,7 +166,7 @@ export function recordsAsGiven(
             ? { onExistence: true as const }
             : {}),
           ...(own?.schemaConst !== undefined ? { schemaConst: own.schemaConst } : {}),
-          ...(own?.constSource !== undefined ? { constSource: own.constSource } : {}),
+          ...(b.constSource !== undefined ? { constSource: b.constSource } : {}),
         });
       }
     }

@@ -118,7 +118,7 @@ export interface ErrorDetails {
    * 07-scope-v1 §3.4: a deletion that changed its target carried out: those deletions; an operation
    * on the target judged again by a replay: every deletion listing the target; a missed event's
    * change no longer told: that event's deletion; a cancellation refused with `kind`
-   * `cancellation_opens_item`: the later pending deletions of the rows it
+   * `cancellation_opens_item` or `item_numbered_anew`: the later pending deletions of the rows it
    * touched and of the rows these touched, in the order in which to cancel them first).
    */
   deletions?: ItemId[];
@@ -275,6 +275,11 @@ export interface ErrorDetails {
   // not_in_this_version
   value?: unknown;
   operation?: string;
+  /**
+   * A deletion refused with `kind` `item_numbered_anew` over an undo: the operation undone, whose
+   * sources deleted together with those named may let the deletion through (07-scope-v1 §7).
+   */
+  undone?: Seq;
 
   // internal
   /** Incident number for investigation; no content. */

@@ -17,6 +17,7 @@
 import type { FieldId, FieldValue, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
 import { ALL, complement, type IvSet, isEmpty, normalize, subtract, union } from "./interval.ts";
 import type {
+  Constraint,
   Conversion,
   Evaluation,
   FieldSegment,
@@ -27,16 +28,7 @@ import type {
   TableSchema,
 } from "./model.ts";
 
-export type { Conversion, NumberShape, Rounding } from "./model.ts";
-
-/** A field's constraints in the new version, as far as a constant `backfill` is judged by them. */
-export interface Constraint {
-  readonly required?: boolean;
-  /** Bounds as exact decimal text, in the field's new unit. */
-  readonly min?: string;
-  readonly max?: string;
-  readonly values?: readonly string[];
-}
+export type { Constraint, Conversion, NumberShape, Rounding } from "./model.ts";
 
 /** A switch as the reference applies it to one row or entity. */
 export interface SwitchSpec {
@@ -182,7 +174,7 @@ function breaks(value: FieldValue, k: Constraint): boolean {
  * it exists: an event or timeless row not revoked (`[ALL]`), or none; on a state table the stretches
  * where the entity exists and the field has no value, or a value breaking the constraint.
  */
-function broken(ev: Evaluation, f: FieldId, k: Constraint): IvSet {
+export function broken(ev: Evaluation, f: FieldId, k: Constraint): IvSet {
   if (!ev.exists) return [];
   const existing = ev.kind === "state" ? complement(ev.gaps) : [ALL];
   const segs = ev.fields[f] ?? [];

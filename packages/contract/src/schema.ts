@@ -153,13 +153,6 @@ export interface SchemaImpact {
   /** Derived rules whose group keys come from free-text fields. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;
-  /**
-   * A draft that waits: the tables, written already, that it gives a constant `backfill` for. A
-   * source that recorded a row the switch fills the constant into can then no longer be deleted,
-   * whatever else it recorded, nor can one that later changes such a row; any other row can be
-   * deleted by its source. Absent when there are none.
-   */
-  source_deletion_lost?: TableName[];
 }
 
 /** 04-contract-types §5.3 `SchemaDraftParams`. A new slot has `base_version: null`. */

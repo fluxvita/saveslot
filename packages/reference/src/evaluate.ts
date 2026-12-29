@@ -70,7 +70,7 @@ import type {
   ValidParam,
   WriteOp,
 } from "./model.ts";
-import { convertValue, switchItem } from "./switch.ts";
+import { broken, convertValue, switchItem } from "./switch.ts";
 import { stateWithoutIndices } from "./views.ts";
 
 type Target = FieldId | "existence";
@@ -91,12 +91,26 @@ interface Item {
   readonly defaultEnd: boolean;
   readonly from: Point | null;
   /**
+   * A schema switch's constant. It is no change of the row (01-objects «The version mark ver»): read
+   * at any version, one before the switch included, the row has it, and no writer missed it.
+   */
+  readonly constant?: true;
+  /**
    * A candidate put back by a cancellation and judged a corroboration (03-deletion «Cancelling a deletion and the grace period»):
    * it only closes the candidate and adds sources. No endpoints, gives no blocking points.
    */
   readonly putBack?: true;
   /** A put-back corroboration whose value is gone: the candidate the grace-period decision closed. */
   readonly closedByDecision?: true;
+}
+
+/** A stretch a schema switch's constant fills, with the contributions that stated or carried its ends. */
+interface Fill {
+  readonly field: FieldId;
+  readonly value: FieldValue;
+  readonly valid: IvSet;
+  /** By (event, target); empty but on a state table. */
+  readonly sources: ReadonlySet<string>;
 }
 
 /** An interval block of an item as given by an event. */
@@ -212,6 +226,8 @@ interface Recorded {
    * its item's (09 §5.8 `item.created` `target.unit`), whatever is grouped with what later.
    */
   readonly units: Map<string, readonly FieldId[]>;
+  /** The constants a schema switch gave, as first evaluated, by its operation. */
+  readonly fills: Map<OpNumber, readonly Fill[]>;
   /** Candidates put back by a cancellation after their item was resolved, judged at that point. */
   readonly rejudged: Map<string, "dropped" | "corroborated" | "candidate">;
   /** The cancellation that judged each put-back candidate: its corroboration is judged as of it. */
@@ -278,6 +294,7 @@ function emptyRecorded(): Recorded {
     switchClosed: new Set(),
     switchClosedAwaiting: new Set(),
     units: new Map(),
+    fills: new Map(),
     rejudged: new Map(),
     rejudgedAt: new Map(),
     external: [],
@@ -366,6 +383,9 @@ class Replay {
   /** The switches replayed so far, and the fields they removed. */
   readonly switches: SwitchOp[] = [];
   readonly removedFields = new Set<FieldId>();
+  /** What the constants of each switch replayed fill (`Recorded.fills`), and who gives their ends. */
+  readonly fills = new Map<OpNumber, readonly Fill[]>();
+  readonly fillLines = new Map<string, Map<Point, { own: boolean; by: Set<string> }>>();
   /** Candidates a switch of this replay closed (`etKey`). */
   readonly switchClosed = new Set<string>();
   readonly ops: readonly Op[];
@@ -385,6 +405,7 @@ class Replay {
     const ids = new Set<FieldId>(schema.required);
     for (const o of ops) {
       if (o.kind === "write") for (const f of Object.keys(o.fields)) ids.add(f as FieldId);
+      if (o.kind === "switch") for (const f of Object.keys(o.backfill ?? {})) ids.add(f as FieldId);
     }
     this.fieldIds = [...ids].sort();
     // People's decisions are executed as recorded (03-deletion «Two principles», deviation one): a
@@ -527,7 +548,12 @@ class Replay {
   fieldState(f: FieldId, seg: Iv, limit: number): FieldState {
     let best: Item | undefined;
     for (const it of this.items) {
-      if (it.op > limit || it.status !== "applied" || !covers(it.valid, seg)) continue;
+      if (
+        (it.op > limit && it.constant !== true) ||
+        it.status !== "applied" ||
+        !covers(it.valid, seg)
+      )
+        continue;
       const isField =
         it.target === f && (it.content.kind === "value" || it.content.kind === "noValue");
       if (!isField && it.content.kind !== "revoke") continue;
@@ -546,6 +572,12 @@ class Replay {
 
   /** State tables: a point has a value when every required field has one (05-time «Intervals without a value»). */
   hasValue(seg: Iv, limit: number): boolean {
+    // A constant gives its stretch a value whether or not the entity has one there (09 §5.5).
+    const filled = this.fieldIds.some((f) => {
+      const st = this.fieldState(f, seg, limit);
+      return st.kind === "value" && st.by.constant === true;
+    });
+    if (filled) return true;
     const req = this.schema.required.length > 0 ? this.schema.required : this.fieldIds;
     const states = req.map((f) => this.fieldState(f, seg, limit).kind);
     return this.schema.required.length > 0
@@ -807,7 +839,9 @@ class Replay {
     cur: number,
     exempt = false,
   ): { op: number; changed: IvSet; exempt: IvSet }[] {
-    const applied = this.items.filter((x) => x.op > seen && x.op <= cur && x.status === "applied");
+    const applied = this.items.filter(
+      (x) => x.op > seen && x.op <= cur && x.status === "applied" && x.constant !== true,
+    );
     const ops = [...new Set(applied.map((x) => x.op))].sort((a, b) => a - b);
     const segs = this.segments();
     return ops
@@ -1510,7 +1544,7 @@ class Replay {
 
   /** See `Recorded.lines`: `parts`, the stretches `o` was split into on field `f`. */
   linesOf(
-    o: WriteOp | RevokeOp,
+    o: WriteOp | RevokeOp | SwitchOp,
     /** `any`: a revoke's, which ends by default where any field changes. */
     f: FieldId | "any",
     parts: readonly IvSet[],
@@ -1534,8 +1568,17 @@ class Replay {
       // too (05-time «State of a state table: per field, per instant»).
       const none = (s: Iv | undefined) =>
         s === undefined || (f !== "any" && this.vis(f, s, seen) === NO_VALUE);
-      const edge = none(segs.find((x) => x.to === p)) !== none(segs.find((x) => x.from === p));
+      const sides = [segs.find((x) => x.to === p), segs.find((x) => x.from === p)];
+      const edge = none(sides[0]) !== none(sides[1]);
       const { required } = this.schema;
+      // A constant gives its stretch a value (09 §5.5), so there it gives the end as well, and so does
+      // what lies on its field where it shows.
+      const constant = this.fieldIds.filter((g) =>
+        sides.some((x) => {
+          const st = x === undefined ? undefined : this.fieldState(g, x, seen);
+          return st?.kind === "value" && st.by.constant === true;
+        }),
+      );
       const by = this.items.filter(
         (x) =>
           x.op <= cur &&
@@ -1546,10 +1589,16 @@ class Replay {
           (f === "any" ||
             x.target === f ||
             x.target === "existence" ||
-            (edge && (required.length === 0 || required.includes(x.target as FieldId)))),
+            (edge &&
+              (required.length === 0 ||
+                x.constant === true ||
+                [...required, ...constant].includes(x.target as FieldId)))),
       );
       out.set(p, {
-        own: o.valid !== "corrected_span" && (res.from === p || res.explicitEnds.includes(p)),
+        own:
+          o.kind !== "switch" &&
+          o.valid !== "corrected_span" &&
+          (res.from === p || res.explicitEnds.includes(p)),
         by: new Set(by.map((x) => etKey(x.event, x.target))),
       });
     }
@@ -1587,9 +1636,12 @@ class Replay {
     // Not told apart by the evaluation: an item's own start or end.
     if (line === undefined || line.own) return true;
     return [...line.by].some((k) => {
-      const at = k.indexOf("/");
+      if (this.deletedKey(k) || !this.given(k, p)) return false;
+      // A constant gives a day only while it has a stretch with it.
+      const o = this.opsByEvent.get(Number(k.slice(0, k.indexOf("/"))));
       return (
-        !this.deletedItem(Number(k.slice(0, at)), k.slice(at + 1) as Target) && this.given(k, p)
+        o?.kind !== "switch" ||
+        this.items.some((x) => etKey(x.event, x.target) === k && endsAt(x, p))
       );
     });
   }
@@ -1843,7 +1895,9 @@ class Replay {
     // ver row): a ver before it is not current. A corroboration makes no version and leaves the
     // ver as it was (05-time «Writing with the same value»): only items applied after it count.
     return (
-      !this.items.some((x) => x.op > seen && x.op < o.op && x.status === "applied") &&
+      !this.items.some(
+        (x) => x.op > seen && x.op < o.op && x.status === "applied" && x.constant !== true,
+      ) &&
       !this.rec.external.some(
         (e) => e.op > seen && e.op < o.op && (e.changedEntity || this.wholeOn(e, "existence")),
       )
@@ -2132,6 +2186,7 @@ class Replay {
             x.status === "applied" &&
             x.op > rec.mergeBase &&
             x.op < n &&
+            x.constant !== true &&
             !rec.cover.has(etKey(x.event, x.target)) &&
             x.content.kind !== "uncovered" &&
             !(revokeOnField(x) && (!this.isState || judging)) &&
@@ -2574,6 +2629,7 @@ class Replay {
       if (
         x.op > mergeBase &&
         x.op < n &&
+        x.constant !== true &&
         effective(x.status) &&
         inUnit(o.unit, x.target) &&
         !isEmpty(intersect(x.valid, domain))
@@ -2658,6 +2714,7 @@ class Replay {
           x.status === "applied" &&
           x.op > asOf &&
           x.op < n &&
+          x.constant !== true &&
           !entries.has(etKey(x.event, x.target)) &&
           (x.content.kind === "revoke" || (x.target === t && x.content.kind !== "uncovered")),
       );
@@ -2772,6 +2829,7 @@ class Replay {
           !entries.has(etKey(x.event, x.target)) &&
           x.op > lower &&
           x.op < n &&
+          x.constant !== true &&
           // A no-value item gives no value to lose with the stretch's.
           (under(x, revokedBack) || (x.content.kind === "value" && under(x, normalize(emptied)))),
       );
@@ -2882,6 +2940,8 @@ class Replay {
    * item on a field in `closes` is closed, also one that is open in this replay only.
    */
   switchTo(o: SwitchOp): void {
+    // On the row as the version before has it: its required fields, not those switched to.
+    const fills = this.rec.fills.get(o.op) ?? this.fillsOf(o);
     for (const key of this.openOn(o.closes ?? [])) {
       if (key.awaiting) this.resolvedAwaiting.add(key.event);
       else this.switchClosed.add(etKey(key.event, key.target));
@@ -2897,6 +2957,105 @@ class Replay {
       if (c?.kind === "drop") this.removedFields.add(f as FieldId);
     this.switches.push(o);
     this.schema = o.schema;
+    this.fills.set(o.op, fills);
+    for (const [k, x] of fills.entries())
+      if (![...x.sources].some((s) => this.deletedKey(s)))
+        this.items.push({
+          event: o.event,
+          target: x.field,
+          k,
+          op: o.op,
+          status: "applied",
+          valid: x.valid,
+          content: { kind: "value", value: x.value },
+          constant: true,
+          explicitEnds: [],
+          defaultEnd: false,
+          from: null,
+        });
+  }
+
+  /**
+   * What the constants of switch `o` fill, each stretch on its own, and who stated or carried its
+   * ends: the contributions with an end there on the field and on existence, and on the fields that
+   * decide whether the entity has a value where it begins or stops having one, each followed
+   * through who gave it that end (`Recorded.lines`).
+   */
+  fillsOf(o: SwitchOp): Fill[] {
+    const now = this.result();
+    const out: Fill[] = [];
+    for (const [f, value] of Object.entries(o.backfill ?? {}) as [FieldId, FieldValue][]) {
+      const lines = new Map<Point, { own: boolean; by: Set<string> }>();
+      for (const s of broken(now, f, o.constraints?.[f] ?? {})) {
+        const sources = new Set<string>();
+        const met = new Set<string>();
+        const add = (key: string, p: Point) => {
+          if (met.has(`${key} ${p}`)) return;
+          met.add(`${key} ${p}`);
+          const cut = key.indexOf("/");
+          const event = Number(key.slice(0, cut));
+          const line = this.rec.lines.get(key)?.get(p);
+          const constant = this.opsByEvent.get(event)?.kind === "switch";
+          if (!constant) sources.add(key);
+          const by = this.opsByEvent.get(event);
+          // What a decision or an undo wrote back is followed below: `lines` has all it settled, the
+          // candidates not taken too, for whether a day is still given.
+          if (line !== undefined && by?.kind !== "resolve" && by?.kind !== "undo") {
+            if (!line.own) for (const k of line.by) add(k, p);
+            return;
+          }
+          // A decision's item, or a write-back: it took the end with what it carries, or with what
+          // it settles: a candidate taken, the candidates a previous value was taken over, the
+          // items an undo takes back.
+          const settled = [
+            ...this.items
+              .filter((x) => etKey(x.event, x.target) === key && endsAt(x, p))
+              .flatMap((x) => (x.carried ?? []).map((c) => etKey(c.event, c.target))),
+            ...(by?.kind === "resolve"
+              ? [...(this.rec.decidedItems.get(by.op) ?? [])].filter(
+                  (k) => by.take === undefined || k.startsWith(`${by.take}/`),
+                )
+              : []),
+            ...(by === undefined ? [] : (this.rec.revertRecords.get(by.op) ?? [])).map((x) =>
+              etKey(x.event, x.target),
+            ),
+          ];
+          const ending = this.items.filter((x) => endsAt(x, p));
+          const own = ending.filter((x) => settled.includes(etKey(x.event, x.target)));
+          // An undo's write-back that none of these ends there was cut by another write before it.
+          const target = key.slice(cut + 1);
+          const cutBy = ending.filter(
+            (x) =>
+              by?.kind === "undo" &&
+              x.op < by.op &&
+              effective(x.status) &&
+              (target === "existence" || x.target === "existence" || x.target === target),
+          );
+          for (const x of own.length > 0 ? own : cutBy) add(etKey(x.event, x.target), p);
+        };
+        if (this.isState)
+          for (const [p, line] of this.linesOf(
+            o,
+            f,
+            [[s]],
+            { from: null, explicitEnds: [], valid: [s] },
+            INF,
+            INF,
+          )) {
+            for (const k of line.by) add(k, p);
+            lines.set(p, line);
+          }
+        out.push({ field: f, value, valid: [s], sources });
+      }
+      this.fillLines.set(etKey(o.event, f), lines);
+    }
+    return out;
+  }
+
+  /** Whether the contribution `key`, as (event, target), is deleted. */
+  deletedKey(key: string): boolean {
+    const at = key.indexOf("/");
+    return this.deletedItem(Number(key.slice(0, at)), key.slice(at + 1) as Target);
   }
 
   /** The candidates and awaiting items, by (event, target), open now on a unit with one of `fields`. */
@@ -3249,6 +3408,11 @@ class Replay {
         ...(rec.history.get(key) ?? []),
         ...xs.map((x) => ({ k: x.k, valid: x.valid, by: "write" })),
       ]);
+    }
+    const fills = this.fills.get(o.op);
+    if (fills !== undefined && !rec.fills.has(o.op)) {
+      rec.fills.set(o.op, fills);
+      for (const [key, lines] of this.fillLines) rec.lines.set(key, lines);
     }
     for (const key of this.noops) if (key.startsWith(`${o.event}/`)) rec.noops.add(key);
     if (o.kind === "write") for (const f of o.noop ?? []) rec.noops.add(etKey(o.event, f));

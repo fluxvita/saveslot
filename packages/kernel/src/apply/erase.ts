@@ -80,18 +80,6 @@ export async function eraseStretchIn(
   }
   const t = `"${versions}"`;
   const alive = (at: string) => `(rec_to IS NULL OR rec_to > ${at})`;
-  // Opened in [o, c) and not alive after c: removed.
-  await tx.query(
-    `DELETE FROM ${t} WHERE row_id = $1 AND rec_from >= $2 AND rec_from < $3 AND NOT ${alive("$3")}`,
-    [row, o, c],
-  );
-  // Opened in [o, c) and alive after c: opened at c instead, intent `deletion`.
-  await tx.query(
-    `UPDATE ${t} SET rec_from = $3, intent = 'deletion'
-     WHERE row_id = $1 AND rec_from >= $2 AND rec_from < $3 AND ${alive("$3")}`,
-    [row, o, c],
-  );
-  // Across o and alive after c: a copy from c on, intent `deletion` (before closing them at o).
   // The catalog read with this statement's snapshot, not `to_regclass` (the connection's cache).
   const cols = await tx.query<{ attname: string }>(
     `SELECT a.attname FROM pg_catalog.pg_attribute a
@@ -105,6 +93,35 @@ export async function eraseStretchIn(
   if (!names.includes("rec_from") || !names.includes("intent")) {
     throw new Error(`no version table ${versions}`);
   }
+  // The empty cell a switch leaves open under its constant (./rebuild.ts, `withoutEmpty`) says
+  // nothing beside it, and at c the two would hold one place: it ends there.
+  if (["src_event", "no_value", "revoked"].every((n) => names.includes(n))) {
+    const empty = (x: string) =>
+      `(${x}.src_event IS NULL AND ${x}.no_value IS NOT TRUE AND ${x}.revoked IS NOT TRUE)`;
+    const meets = names.includes("valid_from")
+      ? `AND (y.valid_to IS NULL OR x.valid_from IS NULL OR y.valid_to > x.valid_from)
+         AND (x.valid_to IS NULL OR y.valid_from IS NULL OR x.valid_to > y.valid_from)`
+      : "";
+    await tx.query(
+      `UPDATE ${t} x SET rec_to = $2 WHERE x.row_id = $1 AND x.rec_from < $2
+         AND (x.rec_to IS NULL OR x.rec_to > $2) AND ${empty("x")}
+         AND EXISTS (SELECT 1 FROM ${t} y WHERE y.row_id = x.row_id AND y.field_id = x.field_id
+           AND y.rec_from < $2 AND (y.rec_to IS NULL OR y.rec_to > $2) AND NOT ${empty("y")} ${meets})`,
+      [row, c],
+    );
+  }
+  // Opened in [o, c) and not alive after c: removed.
+  await tx.query(
+    `DELETE FROM ${t} WHERE row_id = $1 AND rec_from >= $2 AND rec_from < $3 AND NOT ${alive("$3")}`,
+    [row, o, c],
+  );
+  // Opened in [o, c) and alive after c: opened at c instead, intent `deletion`.
+  await tx.query(
+    `UPDATE ${t} SET rec_from = $3, intent = 'deletion'
+     WHERE row_id = $1 AND rec_from >= $2 AND rec_from < $3 AND ${alive("$3")}`,
+    [row, o, c],
+  );
+  // Across o and alive after c: a copy from c on, intent `deletion` (before closing them at o).
   const list = names.map((n) => `"${n}"`).join(", ");
   const picked = names
     .map((n) => (n === "rec_from" ? "$3::bigint" : n === "intent" ? "'deletion'" : `"${n}"`))

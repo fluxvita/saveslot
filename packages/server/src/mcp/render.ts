@@ -3527,7 +3527,6 @@ function resolve(r: R, now: Date): Line[] {
           ...(sc["slot"] !== undefined
             ? [t`Slot renamed to ${tableOf(sc["slot"])}: name it so from now on.`]
             : []),
-          ...sourceDeletionLost(sc["source_deletion_lost"], "", true),
         ]
       : migrationOf(sc);
   const cancelled = isObj(r["cancelled"]) ? cancelledLines(r) : [];
@@ -3733,21 +3732,6 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
   return t`${pad === "" ? [] : t`  `}Impact: ${rowCount(impact["rows_affected"])} to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }
 
-/**
- * What confirming takes from the rows already in the tables it rebuilds or drops (04-contract-types
- * §5.3 `source_deletion_lost`; 07-scope-v1 §7): said before, with what to do first; after it, as what has happened.
- */
-function sourceDeletionLost(x: unknown, pad: "" | "  ", done: boolean): Line[] {
-  const tables = arr(x);
-  if (tables.length === 0) return [];
-  const names = join(tables.map(tableOf), t`, `);
-  return [
-    done
-      ? t`A source that recorded something in ${names} until now can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there; records added from now on can be deleted by their source. Tell the user.`
-      : t`${pad === "" ? [] : t`  `}Once confirmed, a source that recorded something in ${names} until then can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records there: tell the user before confirming; if something is to go, delete it first and wait until that deletion has run.`,
-  ];
-}
-
 /** Why a recorded value does not convert (04-contract-types `MigrationStatus` `failure`). */
 const failureWhy = (x: unknown): Part[] =>
   x === "out_of_range"
@@ -3805,7 +3789,6 @@ function schemaChangeItem(r: R, now: Date, who?: RenderFor): Line[] {
     t`  Draft ${idOf(r["draft"])} → schema v${count(r["target_sv"])}`,
     ...changeLines(r["changes"], open, "    "),
     schemaImpactLine(r["impact"], "  "),
-    ...sourceDeletionLost(obj(r["impact"])["source_deletion_lost"], "  ", false),
     ...migrationLines(r["migration"]),
     ...closedLines(r),
   ];
@@ -3853,7 +3836,6 @@ function schemaChange(
   }
   out.push(...viewLine(r));
   out.push(...changeLines(r["changes"], !applied, "  "), schemaImpactLine(r["impact"], ""));
-  out.push(...sourceDeletionLost(obj(r["impact"])["source_deletion_lost"], "", false));
   // The unconfirmed draft this one took the place of (04-contract-types §5.3 `superseded_draft`).
   if (typeof r["superseded_draft"] === "string") {
     out.push(
@@ -5877,9 +5859,16 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
   // A write whose version seen is before deletions that changed its row (04-contract-types
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
   if (c === "not_in_this_version" && reason === "not_implemented") {
+    // A deletion refused over an undo with more to put back: what to delete with it.
+    if (error["kind"] === "item_numbered_anew" && int(error["undone"]) !== undefined) {
+      return t`Nothing was deleted. Tell the user: what was to be deleted lies over an undo of ${op(error["undone"])}. Deleting every source of ${op(error["undone"])} together with it may go through (history_show gives them); that removes what they said for good: do it only if the user asks.`;
+    }
     const ids = arr(error["deletions"]);
     // A cancellation refused, with the row's later pending deletions to cancel before it.
-    if (ids.length > 0 && error["kind"] === "cancellation_opens_item") {
+    if (
+      ids.length > 0 &&
+      ["cancellation_opens_item", "item_numbered_anew"].includes(error["kind"] as string)
+    ) {
       return t`Nothing was cancelled. Tell the user: later deletions touch the same records and are still in their grace period. Cancelling ${ids.length === 1 ? t`it` : t`them`} first (${join(
         ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
         t`, then `,
