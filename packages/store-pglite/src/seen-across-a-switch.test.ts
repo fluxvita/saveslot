@@ -4,17 +4,24 @@
 // (01-objects «The version mark `ver`»): a row read before the switch and one read after it carry the same `ver`,
 // and both hold again when the constant is written back. Fictional values.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   appendImportEvent,
+  cancelDeletion,
+  confirmDeletion,
   createOpsContext,
   createTenant,
   pending,
+  previewDeletion,
   query,
   readTail,
   resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -96,10 +103,10 @@ async function draft(kind: Kind, base_version: number | null, more: readonly Op[
 const rows = <R = Any>(sql: string) =>
   s.store.read(async (tx) => (await tx.query<R>(sql, [])).rows);
 /** One op by the writer; what waits for a confirmation is confirmed. */
-const w = async (op: Op): Promise<Any> => {
+const w = async (op: Op, words = "as said"): Promise<Any> => {
   const r: Any = await write(s.store, ctx(), {
     sv,
-    evidence: [{ kind: "user_message", text: "as said" }],
+    evidence: [{ kind: "user_message", text: words }],
     ops: [{ table: "budget", ...op }],
   } as never);
   const items = Object.values(r.ops[0].fields ?? {})
@@ -309,6 +316,159 @@ describe("a change of the row between what was seen and the switch", () => {
         filled ? [["correct"], ["changed"]] : [[], ["current"]],
       );
       await replays();
+    },
+    T,
+  );
+});
+
+// What changes the row and what does not, where the version mark alone does not say (01-objects «The
+// version mark `ver`»).
+describe("the row's own change between what was seen and the switch", () => {
+  it(
+    "is a decision that leaves a stretch without a value, though it gives no version",
+    async () => {
+      await draft("state", null);
+      const first = await w({
+        intent: "insert",
+        valid_from: "2026-11-05",
+        set: { amount: "1", note: "a" },
+      });
+      const at = { ...first.target, table: "budget", intent: "update" };
+      const all = { valid_from: "2026-11-01", valid_to: "2026-11-07" };
+      const part = { valid_from: "2026-11-01", valid_to: "2026-11-03" };
+      const now = async () =>
+        (
+          (await query(s.store, ctx(), {
+            table: "budget",
+            ...first.target,
+            valid_during: ["2026-11-01", null],
+          } as never)) as Any
+        ).rows[0]?.ver;
+      const back = async () => {
+        const [open] = await rows<{ id: string }>(
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'conflict'",
+        );
+        const i: Any = await pending(s.store, ctx(), { id: open?.id } as never);
+        await resolve(s.store, ctx(), {
+          id: open?.id,
+          item_ver: i.item_ver,
+          decision: "take_previous",
+        } as never);
+      };
+      // A revoke taken back, over days before the entity begins; a value then written there.
+      const revoked = await w({ ...at, intent: "revoke", ver: first.ver, ...all });
+      await w({ ...at, ver: first.ver, ...all, set: { amount: "2" } }, "said two");
+      await back();
+      const seen = await w(
+        {
+          ...at,
+          ver: await now(),
+          ...part,
+          set: { amount: "1" },
+          acknowledge: ["overwrite"],
+        },
+        "said again",
+      );
+      await query(s.store, ctx(READER), {
+        table: "budget",
+        valid_during: [part.valid_from, part.valid_to],
+      } as never);
+      await w({
+        intent: "insert",
+        valid_from: "2026-01-02",
+        set: { amount: "9" },
+        premises: [
+          {
+            ...first.target,
+            table: "budget",
+            ver: seen.ver,
+            valid_during: [part.valid_from, part.valid_to],
+          },
+        ],
+      });
+      // One who had not seen the value there; taken back to what was before both: nothing.
+      await w(
+        { ...at, ver: revoked.ver, valid_from: "2026-11-01", set: { amount: "3" } },
+        "said late",
+      );
+      await back();
+      expect(await now()).toBe(seen.ver);
+      const marked = () =>
+        rows<{ read: string }>("SELECT read_id AS read, reason FROM affected_marks ORDER BY id");
+      const marks = await marked();
+      expect(marks.length).toBeGreaterThan(0);
+      expect(await premises()).toEqual(["changed"]);
+
+      await draft("state", 1, [OWNER]);
+      // The row's own change, away from what was seen.
+      await w({ ...at, ver: seen.ver, valid_from: "2026-11-05", set: { note: "n" } });
+      // The row's own change marks later reads too: those marked before are marked still.
+      expect(await marked()).toEqual(expect.arrayContaining([...marks]));
+      expect(await premises()).toEqual(["changed"]);
+      await replays();
+    },
+    T,
+  );
+
+  it.each(KINDS)(
+    "is no deletion that left every value as it was, on a row of kind %s",
+    async (kind) => {
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-seen-switch-anchor-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        await draft(kind, null);
+        const set = { amount: "1", ...(kind === "event" ? { on: "2026-01-02" } : {}) };
+        const from = kind === "state" ? { valid_from: "2026-01-02" } : {};
+        const row = await w({ intent: "insert", set, ...from }, "we said it first");
+        await w(
+          {
+            ...row.target,
+            table: "budget",
+            intent: "update",
+            ver: row.ver,
+            // The same value from another source.
+            set,
+            evidence_by_field: { amount: [0], ...(kind === "event" ? { on: [0] } : {}) },
+            ...from,
+          },
+          "we said it again",
+        );
+        await query(s.store, ctx(READER), {
+          table: "budget",
+          ...(kind === "state" ? { valid_during: ["2026-01-02", null] } : {}),
+        } as never);
+
+        const [source] = await rows<{ id: string }>(
+          "SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE '%it first%'",
+        );
+        const { binding } = await previewDeletion(s.store, { sources: [source?.id] } as never);
+        const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: "dc_1",
+        } as never);
+        const outcomes = await rows<{ o: string }>(
+          "SELECT body::jsonb ->> 'outcome' AS o FROM log_content WHERE path LIKE 'results/%/target'",
+        );
+        expect(outcomes.map((x) => x.o)).toEqual(["sources_changed"]);
+        await cancelDeletion(s.store, anchor, ctx(), {
+          id: d.deletion.id,
+          request: { content: "cancel" },
+        } as never);
+
+        await draft(kind, 1, [OWNER]);
+        const now: Any = await query(s.store, ctx(), { table: "budget", ...row.target } as never);
+        const changed = await correct(
+          kind,
+          { target: row.target, ver: now.rows[0].ver },
+          { owner: "ann" },
+        );
+        expect(await flags()).toEqual(["correct"]);
+        await correct(kind, changed, { owner: "unset" });
+        expect(await flags()).toEqual([]);
+        await replays();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
     T,
   );

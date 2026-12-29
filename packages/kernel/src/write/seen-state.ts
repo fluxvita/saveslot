@@ -10,12 +10,12 @@
 import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
 import type { ErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { rowVersions } from "./reads.ts";
+import { deletionChanges } from "./reads.ts";
 
 /**
  * The position at which to read row `row` of table `t` as seen at position `at`: that of the last
- * switch that filled a constant into the row after `at` and before the row's next version or erased
- * stretch; `at` itself when there is none. `at` is not inside a stretch: the caller asks first.
+ * switch that filled a constant into the row after `at` and before the row's next change of its own
+ * or erased stretch; `at` itself when there is none. `at` is not inside a stretch: the caller asks first.
  */
 export async function seenThroughSwitches(
   tx: ReadTx,
@@ -32,9 +32,35 @@ export async function seenThroughSwitches(
   );
   if (r.rows.length === 0) return at;
   const next = Math.min(
-    ...[...(await rowVersions(tx, verTable, row)), ...stretches.map((x) => x.from)].filter(
+    ...[...(await ownChanges(tx, t, row, at)), ...stretches.map((x) => x.from)].filter(
       (v) => v > at,
     ),
   );
   return Math.max(at, ...r.rows.map((x) => Number(x.op)).filter((op) => op < next));
+}
+
+/**
+ * The operations after `at` that changed row `row` itself: every one but a switch that opened or
+ * closed a cell of it, and the deletions that changed it. Wider than its versions (`rowVersions`):
+ * a decision that leaves a stretch without a value can close cells and open none, which gives no
+ * `ver`, yet what was seen there is gone. A deletion that lists the row only as `sources_changed`
+ * may cut its cells too, and is no change of it (01-objects «The version mark `ver`»).
+ */
+async function ownChanges(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  row: string,
+  at: number,
+): Promise<number[]> {
+  const verTable = `${t.physical.table}__ver`;
+  const r = await tx.query<{ op: unknown; type: string | null }>(
+    `SELECT o.op, (SELECT e.type FROM log_events e WHERE e.op = o.op
+         AND e.type IN ('schema.switched', 'deletion.confirmed', 'deletion.cancelled') LIMIT 1) AS type
+     FROM (SELECT rec_from AS op FROM "${verTable}" WHERE row_id = $1 AND rec_from > $2
+           UNION SELECT rec_to FROM "${verTable}" WHERE row_id = $1 AND rec_to > $2) o`,
+    [row, at],
+  );
+  const own = r.rows.filter((x) => x.type === null).map((x) => Number(x.op));
+  const deletions = await deletionChanges(tx, row, at, Number.MAX_SAFE_INTEGER);
+  return [...own, ...deletions.map((d) => d.op)];
 }
