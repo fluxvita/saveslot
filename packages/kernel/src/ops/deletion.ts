@@ -518,9 +518,13 @@ function previewOf(
   };
 }
 
-/** `history_erased`, its total and its tables: the rows the plan touches. */
-function historyErasedOf(
-  plan: DeletionPlan,
+/**
+ * `history_erased`, its total and its tables: the rows the plan touches. It only informs, so it
+ * refuses nothing: a row touched that `rows` does not have is listed all the same, not marked, as
+ * whether its values stay is not known.
+ */
+export function historyErasedOf(
+  plan: Pick<DeletionPlan, "rows" | "touched">,
 ): Pick<DeletionPreview, "history_erased" | "history_erased_total" | "history_erased_tables"> {
   if (plan.touched.length === 0) return {};
   const planned = new Map(plan.rows.map((r) => [`${r.table.id} ${r.id}`, r]));
@@ -529,23 +533,16 @@ function historyErasedOf(
   const first: HistoryErased[] = [];
   const others: HistoryErased[] = [];
   for (const x of plan.touched) {
-    // A row is touched by a contribution taken away or given again, on a row worked out here.
-    const r = planned.get(`${x.table} ${x.row}`);
-    if (r === undefined) {
-      throw new WriteError("internal", "a deletion touching a row it does not work out", {
-        reason: "inconsistent",
-      });
-    }
-    const target = targetOf(r);
+    const { target } = x;
     const { row: _row, entity: _entity, ...named } = target;
     tables.set(x.table, { ...named, count: (tables.get(x.table)?.count ?? 0) + 1 });
-    const { listed, existsAfter } = r.result.result;
-    const unseen = !listed || r.result.outcome === "sources_changed";
+    const r = planned.get(`${x.table} ${x.row}`)?.result;
+    const unseen = r === undefined || !r.result.listed || r.outcome === "sources_changed";
     // Of a row revoked before and after, the values kept on it may change.
     (unseen ? first : others).push({
       target,
       from: x.o,
-      ...(unseen && existsAfter ? { values_unchanged: true as const } : {}),
+      ...(unseen && r?.result.existsAfter === true ? { values_unchanged: true as const } : {}),
     });
   }
   const all = [...first, ...others];

@@ -242,7 +242,7 @@ export interface DeletionPlan {
   readonly self: Seq;
   readonly positions: readonly BlockAddress[];
   /** The rows and entities it touches: each loses its history from `o` to `self` at the execution. */
-  readonly touched: readonly TouchedRow[];
+  readonly touched: readonly (TouchedRow & { readonly target: DeletionTarget })[];
   /** The derived writes the deletion appends, as its trial worked them out; none without one. */
   readonly derived?: readonly DerivedWrite[];
   /**
@@ -1731,7 +1731,19 @@ export async function planDeletionOf(
     restated,
     self,
     positions,
-    touched: await touchedBy(tx, positions, self),
+    // Named by the slot's versions, not by `rows`: a row no `RowPlan` is worked out for has its name too.
+    touched: (await touchedBy(tx, positions, self)).map((x) => {
+      const t = lastTable(versions, x.table);
+      return {
+        ...x,
+        target: targetOf({
+          table: { id: x.table, name: t?.name ?? x.table },
+          dropped: droppedIn(versions, x.table),
+          id: x.row,
+          isState: t?.kind === "base" && t.time.type === "state",
+        }),
+      };
+    }),
     items,
     itemEvents,
     affected,
