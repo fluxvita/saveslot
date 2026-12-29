@@ -24,7 +24,7 @@ import { tablesRebuilt } from "../apply/cut-off.ts";
 import { decodeStored } from "../apply/rebuild.ts";
 import { constsOf, type RowItem, rowItems } from "../apply/row-items.ts";
 import type { SettleItem } from "../apply/settle.ts";
-import { itemsInShape, type SlotVersion, slotVersions } from "../apply/shapes.ts";
+import { itemsInShape, rebuildsOf, type SlotVersion, slotVersions } from "../apply/shapes.ts";
 import { cellKey, settleRowChanges } from "../apply/write-base.ts";
 import { readPendingTargets } from "../pending/pending-targets.ts";
 import { CONTRIBUTION } from "../store/erased.ts";
@@ -266,6 +266,47 @@ async function storedOf(
   };
 }
 
+/**
+ * The fields of a row the business table has with another value than the row settles to now, as a
+ * cancellation of an earlier release left them: a deletion that lists the row puts them right, and
+ * says so. None on a table no switch rebuilt, nor where an item does not convert.
+ */
+export async function misreadFields(
+  tx: ReadTx,
+  slot: string,
+  t: CompiledBaseTable,
+  id: string,
+): Promise<ReadonlySet<FieldId>> {
+  const versions = await slotVersions(tx, slot);
+  const now = versions.at(-1);
+  if (
+    now === undefined ||
+    rebuildsOf(versions, t.id).length === 0 ||
+    !now.compiled.tables.some((x) => x.id === t.id)
+  )
+    return new Set();
+  const items = await givenBefore(tx, await rowItems(tx, t.id, id, constsOf(tx, slot)));
+  const shaped = itemsInShape(versions, t.id, now.sv, items);
+  if (items.length === 0 || !shaped.ok) return new Set();
+  const { settled } = settleRowChanges(t, id, shaped.items, [], 0, 0 as Seq, "");
+  const values = valuesChanged(
+    t.fields.map((f) => f.id),
+    (await storedOf(tx, t, id)).rows,
+    settledRows(t, settled),
+  );
+  return new Set(values.map((v) => v.field));
+}
+
+const settledRows = (
+  t: CompiledBaseTable,
+  settled: ReturnType<typeof settleRowChanges>["settled"],
+): StoredRow[] =>
+  settled.rows.map((r) => ({
+    from: r.valid?.from ?? null,
+    to: r.valid?.to ?? null,
+    values: new Map(t.fields.map((f) => [f.id, r.values[f.id] ?? null])),
+  }));
+
 /** The wrong rows of `slot`, by table, then row. */
 export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
   const versions = await slotVersions(tx, slot);
@@ -304,11 +345,7 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
       const values = valuesChanged(
         t.fields.map((f) => f.id),
         stored.rows,
-        settled.rows.map((r) => ({
-          from: r.valid?.from ?? null,
-          to: r.valid?.to ?? null,
-          values: new Map(t.fields.map((f) => [f.id, r.values[f.id] ?? null])),
-        })),
+        settledRows(t, settled),
       );
       for (const v of values) wrong.add(v.field);
       for (const c of settled.cells) {

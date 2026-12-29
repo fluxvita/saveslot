@@ -1673,30 +1673,123 @@ describe.each(["none", "event", "state"] as const)("the log narrow, a row of %s"
     },
   );
 
-  it.each([
-    { title: "same", last: "two", after: "5000 1.3" },
-    { title: "differs", last: "two", after: "5000 1.3" },
-    { title: "undone", last: "three", after: "5000 1.3" },
-  ])("its last word deleted, then put right: $title", async ({ title, last, after }) => {
+  const DELETED = [
+    { title: "same", last: "two" },
+    { title: "differs", last: "two" },
+  ];
+  /** The row's open cells of the two amounts: the operation that opened each, and its value. */
+  const open = async (r: Row) =>
+    (
+      await sql(
+        `SELECT rec_from, to_jsonb(v) ->> ('f_' || field_id) AS value FROM "${r.versions}" v
+         WHERE row_id = $1 AND rec_to IS NULL AND field_id IN ($2, $3) ORDER BY field_id`,
+        [r.id, r.fields["amount"], r.fields["rate"]],
+      )
+    ).map((c) => [Number(c.rec_from), Number(c.value)]);
+
+  it.each(DELETED.flatMap((x) => ["carried out", "cancelled"].map((how) => ({ ...x, how }))))(
+    "a deletion puts the row it lists right, and says so: $title, $how",
+    async ({ title, last, how }) => {
+      await load("narrow");
+      const r = await rowOf(title);
+      const saw = (await rowNow(r)).ver;
+      const [source] = await sql(
+        `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq
+         WHERE c.path = 'text' AND c.body LIKE $1`,
+        [`%"${kind} ${title} ${last}"%`],
+      );
+      const anchor = openFileAnchorStore(join(dir, `${++anchors}.json`));
+      const p: Any = await previewDeletion(s.store, { sources: [source.id] } as never);
+      const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+        binding: p.binding,
+        handle: "dc_narrow",
+      } as never);
+      // The amount read 5 g: its value changes, whatever becomes of the rate.
+      const result = kind === "state" ? "resegmented" : "fields_reverted";
+      for (const row of [p.preview.rows[0], d.rows[0]]) {
+        expect(row.result).toBe(result);
+        const after = kind === "state" ? row.after.spans.at(-1).values : row.after.values;
+        expect([after.amount, after.rate]).toEqual([{ value: "5000", unit: "g" }, "1.3"]);
+      }
+      expect(d.rows[0].ver).not.toBe(saw);
+      const listed = await sql(
+        "SELECT path, body FROM log_content WHERE seq = $1 AND path LIKE 'results/0/%'",
+        [d.seq],
+      );
+      const paths = listed.map((x) => x.path.split("/").slice(2, 4).join("/"));
+      expect(paths).toEqual(
+        expect.arrayContaining([`fields/${r.fields["amount"]}`, `fields/${r.fields["rate"]}`]),
+      );
+      for (const x of await reads(r)) expect(x).toBe("5000 1.3");
+      expect(await open(r)).toEqual([
+        [d.seq, 5000],
+        [d.seq, 1.3],
+      ]);
+      await sound();
+      if (how === "cancelled")
+        await cancelDeletion(s.store, anchor, ctx(), {
+          id: d.deletion.id,
+          request: { content: "cancel" },
+        } as never);
+      else {
+        minute += 400 * 24 * 60;
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT,
+          id: d.deletion.id,
+          now: nextNow(),
+        } as never);
+      }
+      const rate = how === "cancelled" && title === "differs" ? "1.4" : "1.3";
+      for (const x of await reads(r)) expect(x).toBe(`5000 ${rate}`);
+      await sound();
+      // Nothing is left to put right on the row, and the others are.
+      const list = await repairValues(s.store, ctx());
+      expect(list.wrong.filter((x) => (x.row ?? x.entity) === r.id)).toEqual([]);
+      await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+      expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+    },
+  );
+
+  it("a deletion that lists no row puts none right: the row waits for the repair", async () => {
     await load("narrow");
-    const r = await rowOf(title);
-    await deleted(title, last, async () => {});
+    const r = await rowOf("undone");
+    const before = await open(r);
+    // What the undo says is deleted; the write it takes back stays taken back.
+    await deleted("undone", "three", async () => {
+      expect(await open(r)).toEqual(before);
+      await sound();
+    });
+    expect(await open(r)).toEqual(before);
+    await sound();
     const list = await repairValues(s.store, ctx());
+    expect(list.wrong.find((x) => (x.row ?? x.entity) === r.id)?.fields).toEqual(["amount"]);
     await repairValues(s.store, ctx(), { confirm: list.confirm as string });
-    expect(await listedOf(r)).toEqual(both(r));
-    for (const x of await reads(r)) expect(x).toBe(after);
-    expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
-    // Between the deletion and the repair the history of the rate is another in a replay (#1939), of
-    // this row alone; from the repair on it is the same.
-    await scratch.reset();
-    const { mismatches } = await reconcileLog({ live: s.store, scratch: scratch.store });
-    for (const m of mismatches)
-      expect(m).toMatchObject({ table: r.versions, row: r.id, field: r.fields["rate"] });
-    unsound = "#1939";
-    const open = `SELECT to_jsonb(v) AS c FROM "${r.versions}" v WHERE rec_to IS NULL ORDER BY 1`;
-    const as = (x: ReusableStore) => x.store.read(async (tx) => (await tx.query(open)).rows);
-    expect(await as(scratch)).toEqual(await as(s));
+    for (const x of await reads(r)) expect(x).toBe("5000 1.3");
   });
+
+  it.each(DELETED)(
+    "a deletion on a row that reads right opens no cell but those whose giver changed: $title",
+    async ({ title, last }) => {
+      await load("narrow");
+      const r = await rowOf(title);
+      const list = await repairValues(s.store, ctx());
+      await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+      const [amount] = await open(r);
+      await deleted(title, last, async () => {
+        const [now, rate] = await open(r);
+        expect(now).toEqual(amount);
+        expect(rate?.[0]).toBeGreaterThan(amount?.[0] as number);
+        const [t] = await sql(
+          `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.type = 'deletion.confirmed' AND c.path = 'results/0/target' ORDER BY c.seq DESC LIMIT 1`,
+        );
+        const changed = title === "differs";
+        expect(JSON.parse(t.body).outcome).toBe(
+          !changed ? "sources_changed" : kind === "state" ? "resegmented" : "fields_reverted",
+        );
+      });
+    },
+  );
 
   it("the amount written again in the new unit, then put right: what it is over is settled too", async () => {
     await load("narrow");

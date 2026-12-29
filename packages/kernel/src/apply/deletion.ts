@@ -106,6 +106,13 @@ export interface DeletionRow {
   /** Its items in the source table but those constants, by `"<event>/<target>/<k>"`. */
   readonly stored: ReadonlyMap<string, StoredItem>;
   readonly openCells: readonly OpenCell[];
+  /**
+   * What the open cells hold, by `cellKey`, where `inShape` converts. A cancellation of before
+   * 0.7.0 left cells as their blocks had them (5 kg read as 5 g); which of them a replay meets at
+   * this event depends on what was cleared since, and a cell is known by its giver, not its value.
+   * So one that holds another value than it settles to opens anew: both then have the same.
+   */
+  readonly openValues?: ReadonlyMap<string, FieldValue>;
   readonly count: number;
   /** `row_origins`: the write that first created it, if one did. */
   readonly origin: Seq | null;
@@ -770,6 +777,7 @@ function planRows(
       columns: BASE_SOURCE_COLUMNS,
       rows: items.flatMap((x) => after.rows(x, regsJson(x.reverted))),
     });
+    const result = results.find((x) => x.id === row.rowId);
     const { settled, changes: settling } = settleRowChanges(
       row.table,
       row.rowId,
@@ -779,8 +787,10 @@ function planRows(
       seq,
       intent,
       after.renewed,
+      new Set(),
+      // Not of a row touched and not listed: its cells are held to stay as they are (below).
+      result === undefined ? undefined : row.openValues,
     );
-    const result = results.find((x) => x.id === row.rowId);
     const isState = row.table.time.type === "state";
     const settledChanges = withoutAddedFields(settling, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty

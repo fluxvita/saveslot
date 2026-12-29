@@ -1100,6 +1100,8 @@ export function* deletionSteps(
   others?: ReplayOthers,
   /** The state before this deletion, where the caller has worked it out from the same. */
   given?: RowState,
+  /** The fields the tables read otherwise than the log gives (`rowResultSteps`). */
+  misread?: ReadonlySet<FieldId>,
 ): Steps<DeletionResult> {
   // The state before it: the records as written, unless a pending deletion or a cancellation's
   // keeping in effect makes it otherwise.
@@ -1130,7 +1132,7 @@ export function* deletionSteps(
     others,
   );
   const changed = [...deleted].filter((k) => !pendingBefore.has(k));
-  return yield* resultOf(table, records, before, replay, changed, items, latest);
+  return yield* resultOf(table, records, before, replay, changed, items, latest, [], misread);
 }
 
 /** `deletionSteps` in one go. */
@@ -1162,6 +1164,7 @@ function* resultOf(
   latest: LatestGiven,
   /** Items put back that no contribution put back gives and the event does not restate. */
   back: readonly ItemRef[] = [],
+  misread?: ReadonlySet<FieldId>,
 ): Steps<DeletionResult> {
   // The intervals of existence items deleted, put back or restated, and of write-backs that only
   // register restated, before (as last given) and after.
@@ -1196,13 +1199,19 @@ function* resultOf(
       ? canonical(touched.flat())
       : ALL_TIME;
   yield;
-  const result = yield* rowResultSteps(before, replay.state, replay.restated, existenceTouched);
+  const result = yield* rowResultSteps(
+    before,
+    replay.state,
+    replay.restated,
+    existenceTouched,
+    misread,
+  );
   yield;
   return {
     replay,
     before,
     result,
-    ...(result.listed ? { outcome: outcomeOf(result, before, replay.state) } : {}),
+    ...(result.listed ? { outcome: outcomeOf(result, before, replay.state, misread) } : {}),
     items: itemsResult(before, replay.state, records, items),
   };
 }
