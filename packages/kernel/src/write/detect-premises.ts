@@ -29,6 +29,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import { stretchesOf } from "./erased-versions.ts";
 import { reasonOf } from "./premises.ts";
+import { seenThroughSwitches } from "./seen-state.ts";
 
 /** A declaration as `premise_decls` has it. */
 interface StoredDecl {
@@ -163,6 +164,15 @@ export async function detectPremises(
     if (decls.length === 0) continue;
     const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });
     const stretches = await stretchesOf(tx, t.id, id);
+    // The row as seen, by the version seen: many declarations can have seen the same.
+    const seenStates = new Map<number, Awaited<ReturnType<typeof read>>>();
+    const seenState = async (at: number) => {
+      const known = seenStates.get(at);
+      if (known !== undefined) return known;
+      const state = await read(await seenThroughSwitches(tx, t, id, at, stretches));
+      seenStates.set(at, state);
+      return state;
+    };
     const before = await read(op - 1);
     const after = await read(op);
     const changed: { op: number; i: number; j: number; reason: string }[] = [];
@@ -181,7 +191,7 @@ export async function detectPremises(
         // so a changed one is not taken back (the decision on the version table after erasure, §7,
         // fifth point), even where that value itself was not deleted.
         !inErasedStretch(stretches, seenAt(d)) &&
-        premiseDelta(await read(seenAt(d)), after, scope).length === 0
+        premiseDelta(await seenState(seenAt(d)), after, scope).length === 0
       ) {
         matched.push(ref);
       }
