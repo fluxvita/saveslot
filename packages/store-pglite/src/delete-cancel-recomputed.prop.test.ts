@@ -440,7 +440,8 @@ async function check(
       await h.cancel(id);
     } catch (e) {
       const why = refusal(e);
-      expect(why).toBe("cancellation_opens_item");
+      // The two these histories reach (07-scope-v1 «Cancellations in this version»).
+      expect(["cancellation_opens_item", "item_numbered_anew"]).toContain(why);
       refused.push(`cancellation: ${why}`);
       continue;
     }
@@ -503,6 +504,31 @@ async function holds(x: History & Plan & { readonly decided?: Decided }): Promis
   expect({ end: r.end, refused: r.refused }).toEqual({ end: "compared", refused: [] });
   return r;
 }
+
+it("a cancellation leaving an undo more to put back is refused, naming the later deletion to cancel first", async () => {
+  const x: History = {
+    fields: ["amount", "place"],
+    required: ["amount"],
+    userConfirms: true,
+    writes: [
+      { set: { amount: "0", place: "0" }, from: 0, to: "open" },
+      { set: { amount: "1", place: "1" }, from: 0, to: 1, by: "other", overwrites: true },
+      { set: { amount: "0" }, from: 0, to: 1, by: "other", overwrites: true },
+      { does: "undo", of: 1 },
+    ],
+  };
+  expect(await make(x)).toEqual({ made: [0, 1, 2, 3], refused: [] });
+  const [items, row] = [await plain(), await cells(false)];
+  const first = (await h.deleteAll(["w1"], "D0")).id;
+  const later = (await h.deleteAll(["w2"], "D1")).id;
+  // With only w2 deleted, the undo would put back the amount too, which it did not when written.
+  await expect(h.cancel(first)).rejects.toMatchObject({
+    detail: { kind: "item_numbered_anew", deletions: [later] },
+  });
+  await h.cancel(later);
+  await h.cancel(first);
+  expect([await plain(), await cells(false)]).toEqual([items, row]);
+});
 
 describe("an item open all along", () => {
   const next: History = {
