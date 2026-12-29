@@ -26,6 +26,8 @@ export interface SharedState {
   readonly checking: boolean;
   /** The last check failed: what is shown, when anything is, is from before it. */
   readonly failed?: unknown;
+  /** With `failed` and `shown`: what is shown is for other parameters than those chosen last. */
+  readonly earlierChoice?: true;
   /** The last check found what is shown unchanged, at this moment. */
   readonly unchangedAt?: Date;
 }
@@ -111,7 +113,10 @@ export class SharedRefresh {
       clearTimeout(this.#timer);
       return;
     }
-    this.#wait(this.#now() - this.#checkedAt >= CHECK_AGAIN_MS ? 0 : CHECK_EVERY_MS);
+    // Limited by the last check: that one gave nothing, so again once the wait is over.
+    const limited = this.#notBefore > this.#checkedAt;
+    const due = limited || this.#now() - this.#checkedAt >= CHECK_AGAIN_MS;
+    this.#wait(due ? 0 : CHECK_EVERY_MS);
   }
 
   /** Ends it: nothing is kept of what was shared once the page is left. */
@@ -168,7 +173,7 @@ export class SharedRefresh {
         // What was chosen is kept, and sent once the wait is over.
         if (refused.retryAfter !== undefined)
           this.#notBefore = this.#now() + refused.retryAfter * 1000;
-        return this.#end({ ...now, failed, checking: false });
+        return this.#end(this.#notUpdated(now, failed));
       }
       // Others were chosen meanwhile: what this one gave is no longer what is asked for.
       if (chosen !== params) continue;
@@ -177,12 +182,17 @@ export class SharedRefresh {
         this.#set(rest);
         continue;
       }
-      if (answer === undefined) return this.#end({ ...now, failed, checking: false });
+      if (answer === undefined) return this.#end(this.#notUpdated(now, failed));
       if ("not_modified" in answer)
         return this.#end({ ...now, unchangedAt: new Date(this.#now()), checking: false });
       this.#madeWith = params;
       return this.#end({ kind: "shown", evaluation: answer, ...kept, checking: false });
     }
+  }
+
+  #notUpdated(now: SharedState, failed: unknown): SharedState {
+    const earlier = now.kind === "shown" && !sameParams(now.params, this.#madeWith);
+    return { ...now, failed, ...(earlier ? { earlierChoice: true } : {}), checking: false };
   }
 
   #end(s: SharedState) {
@@ -196,6 +206,18 @@ export class SharedRefresh {
 }
 
 /** `s` without what the last check said of itself. */
-function without({ failed: _f, unchangedAt: _u, ...s }: SharedState): SharedState {
+function without({
+  failed: _f,
+  unchangedAt: _u,
+  earlierChoice: _e,
+  ...s
+}: SharedState): SharedState {
   return s;
+}
+
+/** By their values: a choice changed and changed back is the same one. */
+function sameParams(a: SharedParams = {}, b: SharedParams = {}): boolean {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
+    (k) => JSON.stringify(a[k]) === JSON.stringify(b[k]),
+  );
 }

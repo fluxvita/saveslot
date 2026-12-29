@@ -197,11 +197,48 @@ it("limited: what was chosen last is kept, and sent once the wait is over", asyn
     evaluation: { etag: "b" },
     params: c,
     failed: expect.any(WebError),
+    earlierChoice: true,
   });
   await vi.advanceTimersByTimeAsync(1_000);
   expect(sent.slice(1)).toEqual([{ params: b }, { params: c }, { params: c }]);
   expect(page.state()).toMatchObject({ evaluation: { etag: "c" }, params: c });
   expect(page.state()).not.toHaveProperty("failed");
+  expect(page.state()).not.toHaveProperty("earlierChoice");
+});
+
+it("limited, then away and back within the wait: sent when the wait is over, not in five minutes", async () => {
+  const c = { who: "c" };
+  answers = [made("a"), refused(429, "rate_limited", 10), made("c")];
+  await page.check();
+  await page.choose(c);
+  hidden = true;
+  page.seen();
+  await vi.advanceTimersByTimeAsync(4_000);
+  hidden = false;
+  page.seen();
+  await vi.advanceTimersByTimeAsync(5_999);
+  expect(sent).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent[2]).toEqual({ params: c });
+  // Answered: from then on as after any other check.
+  page.seen();
+  await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS - 1);
+  expect(sent).toHaveLength(3);
+});
+
+it("not updated: said to be for an earlier choice only when it is, by the values chosen", async () => {
+  const failed = () => refused(503, "unavailable");
+  answers = [made("a"), made("b"), failed(), failed(), failed()];
+  await page.check();
+  await page.choose({ who: "b" });
+  await page.check();
+  expect(page.state()).toMatchObject({ failed: expect.any(WebError) });
+  expect(page.state()).not.toHaveProperty("earlierChoice");
+  await page.choose({ who: "c" });
+  expect(page.state()).toMatchObject({ evaluation: { etag: "b" }, earlierChoice: true });
+  await page.choose({ who: "b" });
+  expect(page.state()).toMatchObject({ failed: expect.any(WebError) });
+  expect(page.state()).not.toHaveProperty("earlierChoice");
 });
 
 it("signed out: nothing of it is kept, and no more is asked", async () => {

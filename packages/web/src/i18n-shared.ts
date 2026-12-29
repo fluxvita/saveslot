@@ -18,6 +18,8 @@ export interface SharedStrings {
   readonly unread: string;
   /** What is shown is of the evaluation at `at`. */
   readonly notUpdated: (at: string) => string;
+  /** The same, when what is shown is for the parameters chosen before. */
+  readonly notUpdatedForChoice: (at: string) => string;
 
   // The owner's side («Sharing one's own Artifact»).
   readonly sharing: string;
@@ -147,6 +149,7 @@ export const SHARED_ZH: SharedStrings = {
   unreadTitle: "读不到",
   unread: "暂时读不到，稍后再试",
   notUpdated: (at) => `没能更新，显示的内容截至 ${at}。`,
+  notUpdatedForChoice: (at) => `没能按新的选择更新，显示的仍是之前选择的结果，截至 ${at}。`,
 
   sharing: "分享",
   view: "查看分享",
@@ -254,6 +257,8 @@ export const SHARED_EN: SharedStrings = {
   unreadTitle: "Could not be read",
   unread: "Could not be read just now; try again later",
   notUpdated: (at) => `Could not be updated. What is shown is as of ${at}.`,
+  notUpdatedForChoice: (at) =>
+    `Could not be updated for your new choice. What is shown is still for the one before, as of ${at}.`,
 
   sharing: "Sharing",
   view: "View sharing",
