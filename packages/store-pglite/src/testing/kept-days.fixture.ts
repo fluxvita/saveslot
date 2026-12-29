@@ -198,9 +198,8 @@ export async function endsOf(
       const mine = all
         .flat()
         .filter((c) => scope === "row" || scope === "existence" || scope.includes(c.field_id));
-      const ends = [
-        ...new Set(mine.flatMap((c) => (side === "to" ? [c.vf, c.vt] : [c.vf]))),
-      ].filter((d) => {
+      // A stretch may start where another cell ends, and end where another starts.
+      const ends = [...new Set(mine.flatMap((c) => [c.vf, c.vt]))].filter((d) => {
         if (d === null) return side === "to" && mine.some((c) => c.vt === null);
         if (other === undefined || other === null) return true;
         return side === "to" ? d > other : d < other;

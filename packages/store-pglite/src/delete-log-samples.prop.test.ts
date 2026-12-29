@@ -526,7 +526,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
   );
 
   it.runIf(isState)(
-    "the days check: a revoke over no existence gives no day only a removed write states, the side after not meeting it (fixed sample)",
+    "the days check: a revoke over no existence, a removed write starting at its day (fixed sample)",
     async () => {
       // Seed 42 (path 2:0:0:0:0:0:0:0:0:0:2:1:1:4:4:2:2:2:2:3:4:9:7:7:8:2:2:2:4:2:2:6:4:6:8:5:4:3:2:3:23):
       // the row from 11-05 (#10); a revoke 11-01..11-03 (#60) over no existence, so with no cell;
@@ -644,7 +644,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
   );
 
   it.runIf(isState)(
-    "the days check: a revoke whose cell a deletion's replay took away gives no day only a removed write states (fixed sample)",
+    "the days check: a revoke whose cell a deletion's replay took away, a removed write ending at its day (fixed sample)",
     async () => {
       // Seed 777777 (path 15:0:0:0:0:0:0:0:0:0:0:0:0:4:4:4:4:6:9:14:12:14:15:11:6:6:11:13:13:10):
       // an insert from 10-01 (#10); a revoke 11-03..11-09 (#20); a candidate 11-05..11-07 (#30);
@@ -767,7 +767,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
   );
 
   it.runIf(isState)(
-    "the days check: a revoke gives no day where the cell breaking off there was written after it (fixed sample)",
+    "the days check: a revoke's end, the cell breaking off there written after it (fixed sample)",
     async () => {
       // Seed 20261127 with the kernel's revoke rule loosened (path
       // 49:0:0:0:0:0:0:4:3:5:5:7:7:7:8:9:1:20:20:20:9): f2 from 11-01 (#10); a revoke 11-05..11-07
@@ -3621,7 +3621,10 @@ describe("fixed histories through the delete operation's entry", () => {
     );
 
   /** The days checks of the property (`changesDaysInAsOf`) on a fixed history, after its deletions. */
-  const daysCheck = async (r: Awaited<ReturnType<typeof runFixed>>) => {
+  const daysCheck = async (
+    r: Awaited<ReturnType<typeof runFixed>>,
+    alter?: (changes: Json[]) => void,
+  ) => {
     const counts = {
       daysChecked: 0,
       endsLeftOut: 0,
@@ -3629,10 +3632,65 @@ describe("fixed histories through the delete operation's entry", () => {
       stretchesChecked: 0,
       itemDays: 0,
     };
-    await changesDaysInAsOf(r.store, counts);
+    await changesDaysInAsOf(r.store, counts, alter);
     expect(counts.daysChecked).toBeGreaterThan(0);
     expect(counts.asOfEndsChecked).toBeGreaterThan(0);
   };
+
+  it("the days check: an end left out where only the cell before it ends (state table)", async () => {
+    // Seed 20261127 (path 21:0:0:0:0:0:0:0:1:1:3:3:4:6:4:5:5:4:4:4:7:4:10:4:4:5:4:4:5:5:6:7:19):
+    // an insert from 10-01 (#1); a revoke 11-01..11-07, its dates their own source (#2); a write
+    // 11-03..11-05 seen at #1, a candidate (#3); the revoke's source deleted. The stretches it had
+    // taken away begin at 11-01, where the insert's cells ended: only the deleted revoke states that
+    // day, so it is left out. The check took the starts of cells only for the days a stretch may
+    // begin at, and called it hidden.
+    const r = await runFixed({
+      schema: STATE,
+      ops: [
+        sv(1, 0, "1", "2026-10-01", undefined, {
+          fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "a", sources: ["S1"] } },
+        } as Partial<Op>),
+        { kind: "revoke", op: 2, event: 3, seen: 1, ...span("2026-11-01", "2026-11-07") } as Op,
+        sv(3, 1, "2", "2026-11-03", "2026-11-05", {
+          fields: { f2: { value: "2", sources: ["S3"] }, f3: { value: "b", sources: ["S3"] } },
+          acknowledge: undefined,
+        } as Partial<Op>),
+      ],
+      deletions: [[2]],
+    });
+    expect(await endGiven(r.store, [20, 19], "existence", "2026-11-01")).toBe(false);
+    await daysCheck(r);
+    // The check itself, both ways. The day only the deleted revoke states, given: refused.
+    const stretches = (changes: Json[]) =>
+      changes.flatMap((e) =>
+        Object.values(e.fields as Record<string, Json>).flatMap((v) =>
+          Array.isArray(v) ? v.map((x: Json) => x.valid) : [],
+        ),
+      );
+    let altered = 0;
+    await expect(
+      daysCheck(r, (changes) => {
+        for (const v of stretches(changes))
+          if (!("valid_from" in v)) {
+            v.valid_from = "2026-11-01";
+            altered++;
+          }
+      }),
+    ).rejects.toThrow(/deeply equal/);
+    expect(altered).toBeGreaterThan(0);
+    // A day the kept insert states, left out: refused.
+    altered = 0;
+    await expect(
+      daysCheck(r, (changes) => {
+        for (const v of stretches(changes))
+          if (v.valid_from === "2026-10-01") {
+            delete v.valid_from;
+            altered++;
+          }
+      }),
+    ).rejects.toThrow(/deeply equal/);
+    expect(altered).toBeGreaterThan(0);
+  });
 
   it("the days check: a day a kept write states is given though a deleted one over it states it too (state table)", async () => {
     // X from 11-05 (kept); A from 11-05 over it (#2); the whole entity revoked (#3); A deleted. The

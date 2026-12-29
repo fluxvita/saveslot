@@ -1,0 +1,323 @@
+// Which ends of a state entity's stretches are given while a deletion is pending: only on a day a
+// request that is kept states itself, on that field (03-data-model/03-deletion «Version table»;
+// decision record days-a-kept-request-states.md, whose cases these are). On real deletions;
+// fictional data. Each history deletes the one write whose words start with "DEL".
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  history,
+  previewDeletion,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"3".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+
+const table = (granularity: "date" | "instant", more: Record<string, unknown> = {}) => ({
+  name: "plan",
+  kind: "base",
+  description: "a plan over time",
+  time: { type: "state", granularity },
+  fields: ["a", "b", "c"].map((name) => ({ name, type: "text", description: name })),
+  ...more,
+});
+
+let s: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+let n = 0;
+let entity: string | undefined;
+let ver: string | undefined;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-10T08:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-interval-ends-kept-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  entity = undefined;
+  ver = undefined;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-interval-ends-kept-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+}, T);
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const schema = async (tables: unknown[], base: number | null = null) => {
+  const r: Any = await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: base, timezone: "UTC", tables },
+  } as never);
+  if (r.item != null)
+    await resolve(s.store, ctx(), {
+      id: r.item.id,
+      decision: "confirm",
+      item_ver: r.item.item_ver,
+    } as never);
+};
+
+/** A write on the one entity (its first creates it), at the version last seen: its operation. */
+const put = async (words: string, op: Record<string, unknown>, seen = ver): Promise<number> => {
+  const r: Any = await write(s.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: words }],
+    idempotency_key: `k-${++n}`,
+    ops: [
+      {
+        table: "plan",
+        ...(entity === undefined
+          ? { intent: "insert" }
+          : { intent: "update", entity, ver: seen, acknowledge: ["overwrite"] }),
+        ...op,
+      },
+    ],
+  } as never);
+  entity = r.ops[0].target.entity as string;
+  ver = r.ops[0].ver as string;
+  return r.seq as number;
+};
+
+/** The write whose words start with "DEL" deleted, the deletion pending. */
+const deleteIt = async () => {
+  const found = await s.store.read((tx) =>
+    tx.query<{ source_id: string }>(
+      `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
+       WHERE c.path = 'text' AND c.body LIKE '"DEL%' OR c.path = 'text' AND c.body LIKE 'DEL%'`,
+    ),
+  );
+  expect(found.rows).toHaveLength(1);
+  const sources = [found.rows[0]?.source_id as string];
+  const { binding } = await previewDeletion(s.store, { sources });
+  await confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++n}` });
+};
+
+type Ends = (string | null)[];
+/** A stretch's start and end; "—" for an end left out. */
+const endsOf = (x: Any): Ends => [
+  "valid_from" in x ? x.valid_from : "—",
+  "valid_to" in x ? x.valid_to : "—",
+];
+/** The stretches of field `field` (`"*"`: existence) in the entry of operation `op`. */
+const entry = async (op: number, field: string): Promise<Ends[]> => {
+  const r: Any = await history(s.store, ctx(), {
+    table: "plan",
+    mode: "changes",
+    since: 0,
+  } as never);
+  const e = (r.changes as Any[]).find((x) => x.seq === op);
+  return ((e?.fields[field] ?? []) as Any[]).map((x) => endsOf(x.valid));
+};
+const asOf = async (op: number): Promise<Any> =>
+  history(s.store, ctx(), { table: "plan", entity, mode: "as_of", as_of: op } as never);
+const rows = async (op: number): Promise<Ends[]> => ((await asOf(op)).rows as Any[]).map(endsOf);
+
+const on = (from: string, to: string | undefined, set?: Record<string, string>) => ({
+  valid_from: `2026-11-${from}`,
+  ...(to === undefined ? {} : { valid_to: `2026-11-${to}` }),
+  ...(set === undefined ? { intent: "revoke" } : { set }),
+});
+
+describe("an end is given only on a day a kept request states on the field", () => {
+  beforeEach(() => schema([table("date")]), T);
+
+  it(
+    "a day a kept write states on the same field is given, though the deleted one states it too",
+    async () => {
+      await put("kept b", on("08", "19", { b: "1" }));
+      const x = await put("DEL a and b", on("15", "19", { a: "2", b: "2" }));
+      await deleteIt();
+      expect(await entry(x, "b")).toEqual([["—", "2026-11-19"]]);
+      expect(await entry(x, "a")).toEqual([["—", "—"]]);
+    },
+    T,
+  );
+
+  it(
+    "a day only another field's kept write states is not given on this one; a row's end by any field with one there",
+    async () => {
+      await put("kept a", on("08", "26", { a: "1" }));
+      const x = await put("DEL b", on("15", "26", { b: "2" }));
+      await deleteIt();
+      expect(await entry(x, "b")).toEqual([["—", "—"]]);
+      expect(await rows(x)).toEqual([
+        ["2026-11-08", "—"],
+        ["—", "2026-11-26"],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "three fields: a day stated on another of them is not given on the third",
+    async () => {
+      await put("kept a", on("08", "26", { a: "1" }));
+      await put("kept b", on("15", "20", { b: "1" }));
+      const x = await put("DEL c", on("15", "26", { c: "2" }));
+      await deleteIt();
+      expect(await entry(x, "c")).toEqual([["—", "—"]]);
+    },
+    T,
+  );
+
+  it(
+    "existence: a kept revoke's days, the values around it deleted",
+    async () => {
+      await put("DEL a", { valid_from: "2026-11-01", valid_to: "2026-12-10", set: { a: "1" } });
+      const x = await put("kept none", on("19", "26"));
+      await deleteIt();
+      expect(await entry(x, "*")).toEqual([["2026-11-19", "2026-11-26"]]);
+    },
+    T,
+  );
+
+  it(
+    "existence gets no end where only a field's value changes",
+    async () => {
+      await put("kept a", { valid_from: "2026-10-01", set: { a: "1" } });
+      await put("kept a again", on("05", undefined, { a: "2" }));
+      await put("DEL c", on("07", "09", { c: "2" }));
+      const x = await put("gone", { intent: "revoke" });
+      await deleteIt();
+      expect(await entry(x, "*")).toEqual([["2026-10-01", null]]);
+    },
+    T,
+  );
+
+  it(
+    "an open end only the deleted write states is left out, not null",
+    async () => {
+      await put("kept a", { valid_from: "2026-10-01", valid_to: "2026-10-20", set: { a: "1" } });
+      const x = await put("DEL a", { ...on("01", undefined, { a: "2" }), valid_to: "open" });
+      await deleteIt();
+      expect(await entry(x, "a")).toEqual([["—", "—"]]);
+      // Nothing of the deleted write's stretch is left to give: not listed, and the result says so.
+      const r = await asOf(x);
+      expect((r.rows as Any[]).map(endsOf)).toEqual([["2026-10-01", "2026-10-20"]]);
+      expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "a start of now is stated by the write that gave none",
+    async () => {
+      await put("kept a", { valid_from: "2026-10-01", set: { a: "1" } });
+      await put("DEL b", on("10", "20", { b: "2" }));
+      const x = await put("kept a until the 15th", { valid_to: "2026-11-15", set: { a: "3" } });
+      await deleteIt();
+      expect(await entry(x, "a")).toEqual([["2026-11-10", "2026-11-15"]]);
+    },
+    T,
+  );
+
+  it(
+    "a kept candidate states its days, though it did not take effect",
+    async () => {
+      const first = await put("kept a", on("08", undefined, { a: "1" }));
+      const seen = ver;
+      expect(first).toBeGreaterThan(0);
+      await put("DEL a", on("15", "26", { a: "2" }));
+      const c = await put("kept a, seen before", on("15", "20", { a: "3" }), seen);
+      await deleteIt();
+      // 11-15 the candidate states; 11-26 only the deleted write does.
+      expect(await rows(c)).toEqual([
+        ["2026-11-08", "2026-11-15"],
+        ["—", null],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a kept revoke states its days for a field first written after it",
+    async () => {
+      await put("kept a", { valid_from: "2026-10-01", set: { a: "1" } });
+      await put("kept none", on("19", "26"));
+      const x = await put("DEL c", on("19", "26", { c: "2" }));
+      await deleteIt();
+      expect(await entry(x, "c")).toEqual([["2026-11-19", "2026-11-26"]]);
+    },
+    T,
+  );
+});
+
+describe("fields judged together", () => {
+  const history1 = async () => {
+    await put("kept a", on("08", "26", { a: "1" }));
+    return put("DEL b", on("15", "26", { b: "2" }));
+  };
+  const together = { together: [["a", "b"]] };
+
+  it(
+    "a kept write of one field of a conflict unit states its days for the other",
+    async () => {
+      await schema([table("date", together)]);
+      const x = await history1();
+      await deleteIt();
+      expect(await entry(x, "b")).toEqual([["—", "2026-11-26"]]);
+    },
+    T,
+  );
+
+  it(
+    "two fields put together after the writes: the unit as it was when they were written",
+    async () => {
+      await schema([table("date")]);
+      const x = await history1();
+      await schema([table("date", together)], 1);
+      await deleteIt();
+      expect(await entry(x, "b")).toEqual([["—", "—"]]);
+    },
+    T,
+  );
+});
+
+it(
+  "a table by instant: a start of now is the operation's own instant",
+  async () => {
+    await schema([table("instant")]);
+    await put("kept a", { valid_from: "2026-10-01T00:00:00Z", set: { a: "1" } });
+    await put("DEL b", {
+      valid_from: "2026-11-09T00:00:00Z",
+      valid_to: "2026-11-20T00:00:00Z",
+      set: { b: "2" },
+    });
+    const x = await put("kept a from now", { valid_to: "2026-11-15T00:00:00Z", set: { a: "3" } });
+    const before = await entry(x, "a");
+    expect(before.flat()).not.toContain("—");
+    await deleteIt();
+    expect(await entry(x, "a")).toEqual(before);
+  },
+  T,
+);

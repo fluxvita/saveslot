@@ -634,6 +634,8 @@ export async function changesDaysInAsOf(
     stretchesChecked: number;
     itemDays: number;
   },
+  /** Changes what `changes` gave before it is checked, for the cases that try the check itself. */
+  alter?: (changes: Json[]) => void,
 ) {
   const ctx = READ_CTX();
   const ends = await endsOf(store, await store.read((tx) => cellsTable(tx, true)), ENTITY);
@@ -663,10 +665,11 @@ export async function changesDaysInAsOf(
       }
       seen.endsLeftOut++;
       const hidden = await ends.hidden(ats, scope, end === "valid_from" ? "from" : "to", other);
-      expect({ end, touched: ends.touched, hidden, where }).toEqual({
-        end,
+      // `leftOut` first: a printed difference shows the lines near it, not the whole entry.
+      const leftOut = hidden === undefined ? undefined : { stretch, scope, hidden };
+      expect({ leftOut, touched: ends.touched, where }).toEqual({
+        leftOut: undefined,
         touched: true,
-        hidden: undefined,
         where,
       });
     }
@@ -677,6 +680,7 @@ export async function changesDaysInAsOf(
     mode: "changes",
     since: 0,
   } as never);
+  alter?.(ch.changes as Json[]);
   const ops = new Set<number>();
   for (const e of ch.changes as Json[]) {
     if (e.target?.entity !== ENTITY) continue;

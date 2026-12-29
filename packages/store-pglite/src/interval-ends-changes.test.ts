@@ -255,8 +255,8 @@ describe("changes: an end from deleted content is left out, the entry marked", (
       expect(daysOf(r.changes)).not.toContain("2026-11-20");
       // The 3000's own change: its start stated, its end the removed write's change point.
       expect(stretches(r)).toContainEqual([c.seq, "2026-11-10", "—", true]);
-      // The removed write's own change: neither end given.
-      expect(stretches(r)).toContainEqual([b.seq, "—", "—", true]);
+      // The removed write's own change: its start left out; the open end the first write states.
+      expect(stretches(r)).toContainEqual([b.seq, "—", null, true]);
       // The first write, untouched: as ever.
       expect(stretches(r)).toContainEqual([a.seq, "2026-10-01", null, false]);
       // The days the two reads give of this history are the same.
@@ -392,7 +392,7 @@ describe("changes: the existence entry, a revocation, an insert and an open end 
   );
 
   it(
-    "a deleted write stated open: its change's end is left out, not null",
+    "a deleted write stated open, as a kept one on the field does: its start is left out, its open end given",
     async () => {
       const { entity, ver } = await base();
       const b = await w("DELETED 4000 from 11-01 on", {
@@ -406,10 +406,10 @@ describe("changes: the existence entry, a revocation, an insert and an open end 
       await deleteSources("DELETED 4000 from 11-01 on");
       const r = await changesSince(0);
       const mine = (r.changes as Any[]).find((e) => e.seq === b.seq);
-      for (const p of (mine?.fields.amount ?? []) as Any[]) {
-        expect(p.valid).not.toHaveProperty("valid_to");
-        expect(p.valid).not.toHaveProperty("valid_to_inclusive");
-      }
+      // (interval-ends-kept-requests.test.ts has an open end only the deleted write states.)
+      expect(((mine?.fields.amount ?? []) as Any[]).map((p) => p.valid)).toEqual([
+        { valid_to: null },
+      ]);
       expect(gives(r, "2026-11-01")).toBe(false);
     },
     T,
@@ -1223,11 +1223,7 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     async () => {
       // A (deleted) 1 from 10-01; X (kept) 2 for 11-01..11-03; F (deleted) 3 over X; the whole
       // entity revoked; A and F deleted together, which records the revoke's cell again as
-      // 11-01..11-03. The end 11-03 the revoke does not state goes with the cells just before the
-      // revoke (03-deletion «Version table»): F's, removed, so it is not given. X, kept, states the same
-      // day, but only as an item under the revoke, and its own entry gives the day already: this
-      // withholds more, leaks nothing (08-open-questions, the cases the test for an end withholds
-      // more).
+      // 11-01..11-03. X, kept, states both days, so d1's entry gives them.
       const a = await w("DELETED-A5 1 from 10-01", {
         intent: "insert",
         valid_from: "2026-10-01",
@@ -1258,16 +1254,12 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
         vf: "2026-11-01",
         vt: "2026-11-03",
       });
-      // By the spec, worked out by hand: the revoke's cell ends at 11-03, an end it does not state;
-      // it goes with the cells that gave it just before the revoke (03-deletion «Version table»): F's,
-      // an end F stated, its contribution taken away by d1: not given in d1's entry. X, kept, lies
-      // under the revoke with the same end, but the items under it are looked at only where
-      // nothing else gives the day. Just before d1, where the cell was recorded again, no cell
-      // meets 11-03 (the revoke's cell then ran from 10-01 on): read there, X would give it.
       const r = await changesSince(0);
       const e = (r.changes as Any[]).find((c) => c.seq === d1.seq);
       expect(e?.fields["*"]).toBeDefined();
-      expect(daysOf(e)).not.toContain("2026-11-03");
+      expect(daysOf(e)).toEqual(expect.arrayContaining(["2026-11-01", "2026-11-03"]));
+      // 10-01 only the deleted insert states.
+      expect(daysOf(e)).not.toContain("2026-10-01");
       expect(e?.partially_deleted).toBe(true);
     },
     T,
@@ -1696,11 +1688,10 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     T,
   );
   it(
-    "the fallback does not outvote the cells just before a revoke",
+    "a kept write under a deleted one states the days of a later revoke's stretch",
     async () => {
-      // X from 11-05 (kept); A from 11-05 over it (S11); the whole entity revoked; A deleted: the
-      // revoke's ends go with the cells just before it, A's, taken: not given, though X (in
-      // effect, superseded) has the same start.
+      // X from 11-05 (kept); A from 11-05 over it (S11); the whole entity revoked; A deleted: X
+      // states both ends of the stretch the revoke took away.
       const xw = await w("X 5 from 11-05", {
         intent: "insert",
         valid_from: "2026-11-05",
@@ -1718,7 +1709,9 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       await deleteSources("DELETED-A10 6 from 11-05");
       const days = await changesSince(0);
       const e = (days.changes as Any[]).find((c) => c.seq === r.seq);
-      expect(e?.fields["*"]?.map((c: Any) => c.valid)).toEqual([{}]);
+      expect(e?.fields["*"]?.map((c: Any) => c.valid)).toEqual([
+        { valid_from: "2026-11-05", valid_to: null },
+      ]);
     },
     T,
   );
@@ -1929,13 +1922,10 @@ describe("changes: an executed deletion's entry at c, another deletion pending",
 
 describe("changes: a revoke over no existence, a removed write starting at its day", () => {
   // The row from 11-05; a revoke 11-01..11-03, where the row does not exist, so it holds no cell;
-  // then `amount` from 11-01, its words deleted, pending. 11-01 is that write's start: the `note`
-  // cell no contribution gave starts there only because the write's existence does, and the revoke
-  // cuts nothing there. So only removed content states 11-01, and the deletion's entry does not give
-  // it (03-deletion «Version table», "Who gave an end decides"; the decision on interval ends of deleted
-  // content, §1).
+  // then `amount` from 11-01, its words deleted, pending. The revoke is kept and states 11-01 for
+  // every field (03-deletion «Version table»), so the deletion's entry gives it.
   it(
-    "the deletion's entry does not give the removed write's start, which the revoke's interval shares",
+    "the deletion's entry gives the removed write's start, which the kept revoke states",
     async () => {
       const a = await w("5000 from 11-05, a note", {
         intent: "insert",
@@ -1970,7 +1960,7 @@ describe("changes: a revoke over no existence, a removed write starting at its d
       const ch = await changesSince(0);
       const entry = (ch.changes as Any[]).find((e) => e.seq === del.seq);
       expect(entry?.partially_deleted).toBe(true);
-      expect(daysOf(entry)).not.toContain("2026-11-01");
+      expect(daysOf(entry)).toContain("2026-11-01");
       expect(text(ch)).not.toContain("6000");
     },
     T,

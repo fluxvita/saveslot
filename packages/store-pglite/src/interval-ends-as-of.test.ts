@@ -214,7 +214,7 @@ describe("an end from deleted content, read by record time", () => {
   );
 
   it(
-    "a removed write's stated end, open: left out, not null, and no valid_to_inclusive",
+    "a removed write's stretch with no value left is not listed, though its start is a kept end",
     async () => {
       const { entity, ver } = await base();
       const b = await w("DELETED 4000 from 11-01 on", {
@@ -243,13 +243,12 @@ describe("an end from deleted content, read by record time", () => {
       } as never);
       await deleteSource("DELETED 4000 from 11-01 on");
       const r = await asOf(entity, ok.write?.seq ?? ok.seq);
-      // Its value is left out, but its start is the 3000's stated end: listed, with no end.
+      // 11-10 is the 3000's stated end; the stretch from it has no value left to give.
       expect(shape(r)).toEqual([
         ["2026-10-01", "2026-10-15", "5000", false],
         ["2026-10-15", "2026-11-10", "3000", false],
-        ["2026-11-10", "—", "·", true],
       ]);
-      expect(r.rows[2]).not.toHaveProperty("valid_to_inclusive");
+      expect(r.partially_deleted).toBe(true);
       expect(daysIn(r)).not.toContain("2026-11-01");
     },
     T,
@@ -333,11 +332,11 @@ describe("an end from deleted content, read by record time", () => {
       });
       await deleteSource("DELETED 4000 from 11-05");
       const r = await asOf(entity, c.seq);
-      // Its end too: open as resolved, the block holding both ends listed (a resolved end is
-      // judged by its block: withheld more, as the decision says, §1).
+      // The correction gave neither end, so it states none. The open end the 5000 states, on this
+      // field.
       expect(shape(r)).toEqual([
         ["2026-10-01", "—", "5000", true],
-        ["—", "—", "4500", true],
+        ["—", null, "4500", true],
       ]);
       expect(daysIn(r)).not.toContain("2026-11-05");
     },
@@ -402,8 +401,9 @@ describe("an end from deleted content, read by record time", () => {
       await deleteSource("TWO 2000 from 12-01");
       const after2 = await asOf(entity, d1.seq);
       // The cell the first deletion recorded is given by its restatement, which the second lists:
-      // its value is withheld as well (03-deletion «Version table»), and its end with it.
-      expect(shape(after2)).toContainEqual(["2026-11-10", "—", "·", true]);
+      // its value is withheld (03-deletion «Version table»), and nothing else is left there to give.
+      expect(shape(after2)).toEqual([["2026-10-01", "2026-11-10", "5000", false]]);
+      expect(after2.partially_deleted).toBe(true);
       expect(daysIn(after2)).not.toContain("2026-12-01");
       expect(d.seq).toBeGreaterThan(0);
     },
@@ -473,7 +473,7 @@ describe("an end from deleted content, read by record time", () => {
   );
 
   it(
-    "only the value's evidence deleted, the sentence stating the dates kept: the dates are not given either",
+    "only the value's evidence deleted, the sentence stating the dates kept: the dates are given",
     async () => {
       const { entity, ver } = await base();
       const b = await write(s.store, ctx(), {
@@ -498,8 +498,11 @@ describe("an end from deleted content, read by record time", () => {
       } as never);
       await deleteSource("DELETED the amount is 4000");
       const r = await asOf(entity, (b as Any).seq);
-      expect(daysIn(r)).not.toContain("2026-11-10");
-      expect(daysIn(r)).not.toContain("2026-11-20");
+      expect(shape(r)).toEqual([
+        ["2026-10-01", "2026-11-10", "5000", false],
+        ["2026-11-20", null, "5000", false],
+      ]);
+      expect(text(r)).not.toContain("SECRET");
     },
     T,
   );
@@ -833,10 +836,8 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
 });
 
 describe("a kept revoke of an interval, a removed write's end at its day", () => {
-  // The revoke's day is given only where the revoke cut a field there (03-deletion «Version table», "a cut
-  // only in a field that write did not set"): a field's cell meeting the day whose item was
-  // recorded before the revoke. A cell a later write left meeting the day, because a removed write
-  // starts or ends there, is no cut of the revoke's.
+  // A revoke is of the whole row: kept, it states its days on every field, one written only after it
+  // too (03-deletion «Version table»). A field's end there is given, whichever write put it there.
   const setUp = async (
     revokeFrom: string,
     revokeTo: string,
@@ -877,17 +878,16 @@ describe("a kept revoke of an interval, a removed write's end at its day", () =>
   };
 
   it(
-    "the removed write starts at the revoke's start: the day is not given, its stretch not listed",
+    "the removed write starts at the revoke's start: the day is given, its stretch not listed",
     async () => {
       // A revoke over no existence (the row from 11-10), 11-01..11-03; 6000 for 10-25..11-06 kept,
-      // written after it; 7000 for 11-01..11-06 removed. 11-01 only the removed write states.
+      // written after it; 7000 for 11-01..11-06 removed. The revoke states 11-01.
       const { entity, seq } = await setUp("2026-11-01", "2026-11-03", "2026-11-01", "2026-11-06");
       const r = await asOf(entity, seq);
-      expect(daysIn(r)).not.toContain("2026-11-01");
       expect(text(r)).not.toContain("SECRET");
       // The removed write's own stretch is not listed; the row exists again from 11-10.
       expect(shape(r)).toEqual([
-        ["2026-10-25", "—", "6000", true],
+        ["2026-10-25", "2026-11-01", "6000", false],
         ["2026-11-10", null, "5000", false],
       ]);
     },
@@ -895,12 +895,15 @@ describe("a kept revoke of an interval, a removed write's end at its day", () =>
   );
 
   it(
-    "the removed write ends at the revoke's end: the day is not given",
+    "the removed write ends at the revoke's end: the day is given",
     async () => {
       const { entity, seq } = await setUp("2026-10-28", "2026-11-01", "2026-10-25", "2026-11-01");
       const r = await asOf(entity, seq);
-      expect(daysIn(r)).not.toContain("2026-11-01");
       expect(text(r)).not.toContain("SECRET");
+      expect(shape(r)).toEqual([
+        ["2026-11-01", "2026-11-06", "6000", false],
+        ["2026-11-10", null, "5000", false],
+      ]);
     },
     T,
   );
@@ -1071,14 +1074,17 @@ describe("a revoke request and a write of the same request", () => {
     T,
   );
   it(
-    "the update after the revoke: the revoke cut nothing it wrote, and the day is not given",
+    "the update after the revoke: the revoke, kept, states the day all the same",
     async () => {
       // The 6000 for 10-15..11-06 is written after the revoke in the request and restores existence
-      // over its gap: the revoke cut nothing of it. 11-01 is then only the removed write's start.
+      // over its gap; the removed write starts at 11-01, a day the revoke states.
       const { entity, seq } = await setUp(true);
       const got = await asOf(entity, seq);
       expect(text(got)).not.toContain("SECRET");
-      expect(daysIn(got)).not.toContain("2026-11-01");
+      expect(shape(got).slice(0, 2)).toEqual([
+        ["2026-10-01", "2026-10-15", "5000", false],
+        ["2026-10-15", "2026-11-01", "6000", false],
+      ]);
     },
     T,
   );
@@ -1225,12 +1231,11 @@ describe("a revoke and a write in one request: the order by event, not by operat
     ).ver;
 
   it(
-    "a kept revoke over no existence, then a kept write over it in the same request: the removed write's start is not given",
+    "a kept revoke over no existence, then a kept write over it in the same request: the revoke states the removed write's start",
     async () => {
       // The row from 11-10; one request: a revoke 11-01..11-03, then 6000 for 10-25..11-06; then
-      // 7000 for 11-01..11-06, removed. 6000 comes after the revoke: the revoke cut nothing of it,
-      // and 11-01 is only the removed write's start. (A comparison by operation with "at or
-      // before" would give it.)
+      // 7000 for 11-01..11-06, removed. 6000 comes after the revoke, which
+      // cut nothing; it is kept and states 11-01.
       const a = await w("5000 from 11-10", {
         intent: "insert",
         valid_from: "2026-11-10",
@@ -1266,7 +1271,7 @@ describe("a revoke and a write in one request: the order by event, not by operat
       });
       await deleteSource("DELETED 7000 for 11-01 to 11-06");
       const got = await asOf(entity, x.seq);
-      expect(daysIn(got)).not.toContain("2026-11-01");
+      expect(shape(got)[0]).toEqual(["2026-10-25", "2026-11-01", "6000", false]);
       expect(text(got)).not.toContain("SECRET");
     },
     T,
