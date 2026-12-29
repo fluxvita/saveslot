@@ -29,7 +29,7 @@ export interface PendingTargets {
   /** Whether any deletion is pending. */
   readonly any: boolean;
   on(table: string, row: string): PendingBlock | undefined;
-  /** What blocks a switch that rebuilds or drops one of `tables`: those affecting a row of one. */
+  /** What blocks a switch that rebuilds one of `tables`, or refers to it first: those affecting a row of one. */
   onTables(tables: readonly string[]): PendingBlock | undefined;
 }
 

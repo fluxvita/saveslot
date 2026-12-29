@@ -1,7 +1,8 @@
 // Deleting by source what was written to a table dropped since, and cancelling that deletion
 // (03-data-model/03-deletion.md «Rows of a table dropped since»), on each kind of table: the words
 // and days go, the log replays from empty and imports to the same tables before and after, nothing
-// is opened or put back among the items, and the events' `v` says which release replays them
+// is opened or put back among the items, whether the table was dropped before the deletion was
+// confirmed or in its grace period, and the events' `v` says which release replays them
 // (09-event-format.md «The `v` of a per-source deletion»). Fictional values.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -613,6 +614,178 @@ describe.each(["executed", "cancelled"] as const)("on a dropped table, the delet
     T,
   );
 });
+
+describe.each(KINDS)("a table of kind %s, dropped in the grace period of a deletion", (kind) => {
+  const gone = (words: string, value: string, day?: string) => [
+    words,
+    value,
+    ...(kind === "none" || day === undefined ? [] : [day]),
+  ];
+  describe.each(["executed", "cancelled"] as const)("the deletion %s", (how) => {
+    it(
+      "no item open: its words and days go, or come back; another table's row with them",
+      async () => {
+        await draft([RUNS, notes(kind)]);
+        const said = await w("we said secretword", [
+          added(kind, "marmalade"),
+          { table: "runs", intent: "insert", set: { route: "marmalade lane" } },
+        ]);
+        await w("we said otherword", [changed(kind, said, "honey")]);
+        const d = await confirm(await preview("secretword"));
+        const id = await tableId("notes");
+        await draft([RUNS], ["notes"]);
+        await same();
+        // Deletions still wait for their time with the table gone, and say so.
+        const item: Any = await pending(s.store, ctx(), { id: d.deletion.id } as never);
+        expect(item.status).toBe("open");
+        const r = await end(how, d.deletion.id);
+        await same();
+        expect(await versionsOf("deletion.confirmed")).toEqual([1]);
+        if (how === "executed") {
+          expect(await holding(gone("secretword", "marmalade", DAY))).toEqual([]);
+        } else {
+          expect(await versionsOf("deletion.cancelled")).toEqual([2]);
+          const t = said.ops[0].target;
+          expect(r.cancelled.rows.map((x: Any) => x.target)).toContainEqual({
+            table: "notes",
+            dropped_table: id,
+            ...(kind === "state" ? { entity: t.entity } : { row: t.row }),
+          });
+          expect((await holding(["marmalade"])).length).toBeGreaterThan(1);
+        }
+        expect((await holding(["honey"])).length).toBeGreaterThan(0);
+        // Free for a deletion of its own afterwards, the source still there or not.
+        if (how === "cancelled") {
+          const again = await confirm(await preview("secretword"), "dc_2");
+          await end("executed", again.deletion.id);
+          expect(await holding(gone("secretword", "marmalade", DAY))).toEqual([]);
+          await same();
+        }
+      },
+      T,
+    );
+
+    // The value a conflict stands against, one of its two candidates, or its only candidate.
+    it.each(["winner", "later", "both"] as const)(
+      "a conflict open at the confirmation, %s deleted: the drop closes it, and nothing opens it again",
+      async (which) => {
+        await draft([RUNS, notes(kind)]);
+        const a = await w("we said first", [added(kind, "plain")]);
+        await w("we said winner", [changed(kind, a, "honey", DAY)]);
+        await w("we said later", [changed(kind, a, "treacle", DAY)]);
+        if (which !== "both") await w("we said third", [changed(kind, a, "syrup", DAY)]);
+        const open = (await items()).filter((x) => x === "conflict open");
+        expect(open.length).toBeGreaterThan(0);
+        const words = which === "both" ? ["winner", "later"] : [which];
+        const d = await confirm(await preview(...words));
+        await draft([RUNS], ["notes"]);
+        const closed = await items();
+        expect(closed.filter((x) => x.endsWith(" open"))).toEqual([]);
+        await same();
+        await end(how, d.deletion.id);
+        expect(await items()).toEqual(closed);
+        if (how === "executed") {
+          const marks = words.flatMap((x) => [x, x === "winner" ? "honey" : "treacle"]);
+          expect(await holding(marks)).toEqual([]);
+        }
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "two deletions of the row, the table dropped between them",
+      async () => {
+        await draft([RUNS, notes(kind)]);
+        const said = await w("we said secretword", [added(kind, "marmalade")]);
+        await w("we said otherword", [changed(kind, said, "honey")]);
+        const first = await confirm(await preview("secretword"));
+        await draft([RUNS], ["notes"]);
+        const second = await confirm(await preview("otherword"), "dc_2");
+        await same();
+        await end(how, second.deletion.id);
+        await same();
+        await end(how, first.deletion.id);
+        if (how === "executed")
+          expect(await holding(["secretword", "marmalade", "otherword", "honey"])).toEqual([]);
+        await same();
+      },
+      T,
+    );
+  });
+});
+
+describe.each(["executed", "cancelled"] as const)(
+  "a state table dropped in the grace period, the deletion %s",
+  (how) => {
+    // `new`'s write awaits confirmation; one of the others' words deleted, it is judged again.
+    it.each(["low", "mid", "new"])(
+      "a write awaiting confirmation when %s's words were deleted: no item after the drop",
+      async (which) => {
+        await draft([RUNS, notes("state")]);
+        const low = await w("we said lowword", [added("state", "marmalade", "2026-01-04")]);
+        const mid = await w("we said midword", [changed("state", low, "honey", "2026-03-08")]);
+        await w("we said newword", [
+          {
+            ...changed("state", low, "treacle", "2026-02-10"),
+            ver: mid.ops[0].ver,
+            valid_to: "2026-05-20",
+          },
+        ]);
+        expect(await items()).toHaveLength(1);
+        const d = await confirm(await preview(`${which}word`));
+        await draft([RUNS], ["notes"]);
+        const closed = await items();
+        expect(closed.filter((x) => x.endsWith(" open"))).toEqual([]);
+        await same();
+        await end(how, d.deletion.id);
+        expect(await items()).toEqual(closed);
+        if (how === "executed") {
+          const marks = {
+            low: ["marmalade", "2026-01-04"],
+            mid: ["honey", "2026-03-08"],
+            new: ["treacle", "2026-02-10", "2026-05-20"],
+          }[which] as string[];
+          expect(await holding([`${which}word`, ...marks])).toEqual([]);
+        }
+        await same();
+      },
+      T,
+    );
+  },
+);
+
+// Only a revoke of the whole row awaits its referrers' confirmation, and its words are an operation
+// source: without them it still awaits (03-deletion «Operation source»), and the drop closes its item.
+it.each(["executed", "cancelled"] as const)(
+  "a revoke awaiting its referrers' confirmation, its own words deleted, then both tables dropped: the deletion %s",
+  async (how) => {
+    await draft([RUNS, MEALS, DISHES]);
+    const a = await w("we said rowword", [
+      { table: "meals", intent: "insert", set: { name: "lunch", note: "plain" } },
+    ]);
+    const on = { table: "meals", row: a.ops[0].target.row };
+    await w("we said referrerword", [
+      { table: "dishes", intent: "insert", set: { dish: "soup", meal: on.row } },
+    ]);
+    const r = await w("we said revokeword", [{ ...on, intent: "revoke", ver: a.ops[0].ver }]);
+    expect(r.pending[0].reason).toBe("referenced_row");
+    const d = await confirm(await preview("revokeword"));
+    expect(await items()).toEqual(["awaiting_confirmation open"]);
+    await same();
+    await draft([RUNS], ["meals", "dishes"]);
+    const closed = await items();
+    expect(closed).toEqual(["awaiting_confirmation superseded"]);
+    await same();
+    await end(how, d.deletion.id);
+    expect(await items()).toEqual(closed);
+    if (how === "executed") expect(await holding(["revokeword"])).toEqual([]);
+    else expect((await holding(["revokeword"])).length).toBeGreaterThan(0);
+    expect((await holding(["rowword"])).length).toBeGreaterThan(0);
+    await same();
+  },
+  T,
+);
 
 describe("the v of the events", () => {
   const minimal = async (table: string, row: string, v: number) => {
