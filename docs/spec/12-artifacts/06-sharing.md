@@ -154,7 +154,7 @@ Started from a web session or a console session, inviting and confirming have to
 | Operation | The confirmation page states |
 |---|---|
 | `artifact.share_invite` | Which Artifact, which slot it uses, which columns the other account will see, which parameters it can switch; that after the other account accepts, it takes effect only when confirmed once more |
-| `artifact.share_confirm` | The same, and the account that accepted with the short code (`code`, the same as on the page where it was accepted, so that the two can compare it elsewhere), saying to refuse when it is not the person meant. When resuming a paused share, also everything in `changes`, with the old and new SQL side by side; when a query changed, that the other account may see more rows |
+| `artifact.share_confirm` | The same, and the account that accepted with the short code (`code`, the same as on the page where it was accepted, so that the two can compare it elsewhere), saying to refuse when it is not the person meant. When resuming a paused share, also everything in `changes`, with the old SQL above the new; when a query changed, that the other account may see more rows |
 
 Both state three things: the other account sees live results, data written later included; titles and text an Agent changes later are shown to the other account at once; what was seen before a withdrawal cannot be taken back.
 
