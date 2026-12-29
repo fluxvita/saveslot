@@ -452,19 +452,8 @@ describe("the premise changed by another write since", () => {
 });
 
 describe("the keys of before (up to 0.6.0: the version taken by the fallback in the key)", () => {
-  /** The key of operation `seq` as recorded with the versions `vers` in it. */
-  const recordedBefore = (body: Any, seq: number, vers: readonly string[]) => {
-    const content = canonicalize([canonicalize(body), vers]);
-    const key = createHash("sha256")
-      .update(canonicalize([h.ctx().actor, "tidy", content]))
-      .digest("hex");
-    return h.store.write((tx) =>
-      tx.query("UPDATE request_keys SET key = $1 WHERE op = $2", [key, seq] as never),
-    );
-  };
-
   it(
-    "a write recorded with it is found; after another's change read since, it is not",
+    "a write recorded with one is not found: sent again, it is written again",
     async () => {
       const made = await setFood(1);
       const body = {
@@ -472,15 +461,22 @@ describe("the keys of before (up to 0.6.0: the version taken by the fallback in 
         evidence: [{ kind: "user_message", text: "once" }],
         ops: [jot()],
       };
-      const first = await send(body.ops, { text: "once" });
-      await recordedBefore(body, first.seq, [`0/0:${made.ops[0].ver}`]);
-      expect(await send(body.ops, { text: "once" })).toMatchObject({
-        seq: first.seq,
-        replayed: true,
-      });
-      await query(h.store, ctx({ actor: OTHER }), { table: "money.keyed" } as Any);
-      await setFood(5, { as: { actor: OTHER } });
-      await read();
+      await send(body.ops, { text: "once" });
+      const keyWith = (content: string) =>
+        createHash("sha256")
+          .update(canonicalize([h.ctx().actor, "tidy", content]))
+          .digest("hex");
+      const now = canonicalize(body);
+      const before = canonicalize([now, [`0/0:${made.ops[0].ver}`]]);
+      // The key replaced is the one computed here from the request alone, so what is put in its
+      // place differs from it by the version only.
+      const rekeyed = await h.store.write((tx) =>
+        tx.query("UPDATE request_keys SET key = $1 WHERE key = $2 RETURNING op", [
+          keyWith(before),
+          keyWith(now),
+        ] as never),
+      );
+      expect(rekeyed.rows).toHaveLength(1);
       expect((await send(body.ops, { text: "once" })).replayed).toBeUndefined();
       expect(await jots()).toBe(2);
     },

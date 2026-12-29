@@ -274,42 +274,6 @@ export async function premisesStand(
   return true;
 }
 
-/**
- * The version each premise rests on, as request keys had it up to 0.6.0: given, or what the
- * fallback gives now. Used to find a write recorded by such a version within the key's window
- * (04-contract §14 «Exception one»); to be dropped in 0.7.0. One that cannot be resolved (no such
- * target, no fallback) is left out. In request order.
- */
-export async function premiseVersForKey(
-  tx: ReadTx,
-  ops: OpPremises,
-  tableOf: (id: TableId) => CompiledBaseTable | undefined,
-  fallback: (
-    target: string,
-    verTable: string,
-  ) => Promise<{ found: number; restoreCount?: number } | undefined>,
-  restore: number,
-): Promise<string[]> {
-  const out: string[] = [];
-  for (const o of ops) {
-    for (const [j, p] of (o.premises ?? []).entries()) {
-      if (p.ver !== undefined) {
-        out.push(`${o.index}/${j}:v${p.ver.op}.${p.ver.restoreCount}`);
-        continue;
-      }
-      // A row this request binds by name: its version is the request's own, nothing to add.
-      if (p.target.kind === "name") continue;
-      const t = tableOf(p.table);
-      if (t === undefined) continue;
-      const id = await targetOf(tx, p, t, "");
-      if (typeof id !== "string") continue;
-      const f = await fallback(id, verTableOf(t));
-      if (f !== undefined) out.push(`${o.index}/${j}:v${f.found}.${f.restoreCount ?? restore}`);
-    }
-  }
-  return out;
-}
-
 /** An item as an edge keys it: event, field ID or `existence`, k. */
 export const itemKey = (x: ItemRef): string => `${x.event}/${x.target}/${x.k}`;
 
