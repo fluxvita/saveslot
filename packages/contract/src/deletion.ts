@@ -5,6 +5,7 @@
 // «Deleting a whole slot») has a preview and a receipt of its own shape, and is cancelled, queried and
 // listed by its own administrative operations (§8.8 to §8.10).
 
+import type { TableId } from "@fluxvita/saveslot-contract-core";
 import type {
   Actor,
   CommonParams,
@@ -68,8 +69,8 @@ export interface DeletionRowResult {
   result: DeletionRowResultCode;
   /**
    * The row or entity does not exist before the deletion and does after it: a revoke the deletion
-   * takes out of effect, for one. `result` is `fields_reverted`. Not given in a receipt rebuilt
-   * from the log.
+   * takes out of effect, for one. `result` is `fields_reverted`. A receipt rebuilt from the log
+   * gives it for an entity only.
    */
   absent_before?: true;
   /**
@@ -81,15 +82,24 @@ export interface DeletionRowResult {
   after?: { values?: Values; spans?: Span[] };
   gaps_opened?: Array<{ valid: Interval; cause: "required_field_removed" | "revocation_extended" }>;
   cleared?: FieldName[];
+  /**
+   * State tables: the stretches without a value before the deletion and with one after it, the
+   * counterpart of `gaps_opened`. Not given in a receipt rebuilt from the log.
+   */
+  gaps_closed?: Interval[];
+  /**
+   * Each field whose value becomes that of another write in effect before the deletion, one entry a
+   * stretch; `valid` on state tables. Not given in a receipt rebuilt from the log.
+   */
   reverted_to?: Record<
     FieldName,
-    {
+    Array<{
       value: Value;
       from_seq?: Seq;
       schema_const?: { sv: Sv };
       valid?: Interval;
-      reason: "later_write_removed" | "revert_source_removed";
-    }
+      reason: "later_write_removed" | "revert_source_removed" | "revoke_removed";
+    }>
   >;
   /** Each required field: the writes still giving it after the deletion (`[]`: none). */
   basis?: Record<FieldName, Seq[]>;
@@ -129,6 +139,18 @@ export interface NowRemovesOthers {
   item?: ItemId;
   decision?: Decision;
   writers: Actor[];
+}
+
+/**
+ * 04-contract-types §4.7 one entry of `history_erased`: a row that, once the deletion is carried
+ * out, can no longer be read as it was from operation `from` (the start o of 03-deletion) to the
+ * confirmation.
+ */
+export interface HistoryErased {
+  target: TargetRef;
+  from: Seq;
+  /** The row exists and its values stay as they are: only the history goes. */
+  values_unchanged?: true;
 }
 
 /**
@@ -177,6 +199,10 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
   now_removes_others_total?: number;
   /** Absent when none; never cut short. */
   now_overridden?: NowOverridden[];
+  /** Absent when none; at most 50, with the total and, by table, the number of all of them. */
+  history_erased?: HistoryErased[];
+  history_erased_total?: number;
+  history_erased_tables?: Array<{ table: TableName; dropped_table?: TableId; count: number }>;
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
   group_keys_cleared?: Array<{ table: TableName; count: number }>;
@@ -263,6 +289,9 @@ export interface DeleteResult extends CommonResult {
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
   now_overridden?: DeletionPreviewResult["now_overridden"];
+  history_erased?: Array<HistoryErased & { to: Seq }>;
+  history_erased_total?: number;
+  history_erased_tables?: DeletionPreviewResult["history_erased_tables"];
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];

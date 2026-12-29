@@ -92,6 +92,7 @@ import {
   writeHistory,
 } from "./delete-log.fixture.ts";
 import { endsOf, type Scope } from "./kept-days.fixture.ts";
+import { noneSaid, saysWhatChanges } from "./preview-says.fixture.ts";
 import { replaysAsLive } from "./replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./reusable-store.fixture.ts";
 
@@ -1005,6 +1006,8 @@ export function tableCheck(schema: TableSchema, isState: boolean) {
     /** Stale writes refused not_found naming the pending deletions. */
     staleGonePending: 0,
   };
+  /** The days each list of the previews accounts for (`saysWhatChanges`). */
+  const said = noneSaid();
   const refused: Record<string, number> = {};
   const unknownPaths = new Set<string>();
 
@@ -1429,6 +1432,8 @@ export function tableCheck(schema: TableSchema, isState: boolean) {
     const model = new BlockModel({ ...shape(schema), referable: false }, records);
     const entries: LogEntry[] = [...kept];
     const done: { id: string; seq: number }[] = [];
+    /** The rows each deletion's plan touches, by its ID. */
+    const touchedBy = new Map<string, Awaited<ReturnType<typeof planDeletionOf>>["touched"]>();
     /** Every deletion confirmed, cancelled since or not: its seq names it in the lists. */
     const confirmed: { id: string; seq: number }[] = [];
     const anchorDir = mkdtempSync(join(tmpdir(), "saveslot-delete-log-anchor-"));
@@ -1459,6 +1464,8 @@ export function tableCheck(schema: TableSchema, isState: boolean) {
         const out = await store.write(async (tx) => {
           try {
             const plan = await planDeletionOf(tx, { slot: SLOT, sources: [src as never] });
+            saysWhatChanges(plan, said);
+            touchedBy.set(id, plan.touched);
             const { seq } = await appendDeletion(tx, plan, {
               id,
               dueAt: DUE,
@@ -1629,6 +1636,18 @@ export function tableCheck(schema: TableSchema, isState: boolean) {
           refused[k] = (refused[k] ?? 0) + 1;
           executed = false;
         }
+        // The rows the preview said would lose a stretch of their history, and from where.
+        if (executed) {
+          const erased = await store.read((tx) =>
+            tx.query<{ row_id: string; rec_from: unknown }>(
+              "SELECT row_id, rec_from FROM erased_stretches WHERE rec_to = $1 ORDER BY row_id",
+              [first.seq],
+            ),
+          );
+          expect(erased.rows.map((x) => [x.row_id, Number(x.rec_from)])).toEqual(
+            (touchedBy.get(first.id) ?? []).map((x) => [x.row, x.o]).sort(),
+          );
+        }
         if (executed) await expectAsGiven(store, "after an execution");
         if (executed && !isState) await presenceReplays(store, seen);
         if (executed) {
@@ -1648,18 +1667,18 @@ export function tableCheck(schema: TableSchema, isState: boolean) {
     return sent;
   };
 
-  return { seen, refused, unknownPaths, checkSample };
+  return { seen, said, refused, unknownPaths, checkSample };
 }
 
 /** The property itself, on one table (delete-log-state, delete-log-event). */
 export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
-  const { seen, refused, unknownPaths, checkSample } = tableCheck(schema, isState);
+  const { seen, said, refused, unknownPaths, checkSample } = tableCheck(schema, isState);
   it("the store as applied, replayed from empty, and the reference evaluator agree; each list of positions is rule 1's", async () => {
     const stats = () => {
       if (process.env["DELETE_LOG_STATS"])
         appendFileSync(
           process.env["DELETE_LOG_STATS"],
-          `${schema.kind} ${JSON.stringify({ ...seen, refused, unknownPaths: [...unknownPaths] })}\n`,
+          `${schema.kind} ${JSON.stringify({ ...seen, said, refused, unknownPaths: [...unknownPaths] })}\n`,
         );
     };
     const replayedBefore = asGivenSeen.replayed;
@@ -1688,7 +1707,7 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
       // Written on a failure too: what the run reached before it.
       stats();
     }
-    const counts = JSON.stringify({ ...seen, refused, unknownPaths: [...unknownPaths] });
+    const counts = JSON.stringify({ ...seen, said, refused, unknownPaths: [...unknownPaths] });
     expect({ unknownPaths: [...unknownPaths], counts }).toEqual({ unknownPaths: [], counts });
     // Every item ref the stale writes' item events name is the reference's (rerun with
     // ITEM_REFS_OUT=<file> for each one that is not, with its history).

@@ -132,13 +132,19 @@ function rowLines(row: R, detailsOmitted = false): Line[] {
   );
   const cleared = arr(row["cleared"]);
   if (cleared.length > 0) out.push(t`  cleared: ${join(cleared.map(fieldOf), t`, `)}`);
-  for (const [f, v] of Object.entries(obj(row["reverted_to"]))) {
-    const x = obj(v);
+  const back = Object.entries(obj(row["reverted_to"])).flatMap(([f, v]) =>
+    arr(v).map((e) => [f, obj(e)] as const),
+  );
+  for (const [f, x] of back) {
     const from = isObj(x["schema_const"])
       ? t`the constant filled in at schema version ${count(x["schema_const"]["sv"])}`
       : t`the value of ${op(x["from_seq"])}`;
     const period = isObj(x["valid"]) ? t` ${periodOf(x["valid"])}` : [];
-    out.push(t`  ${fieldOf(f)}${period} goes back to ${fieldValue(x["value"])} (${from})`);
+    out.push(
+      x["reason"] === "revoke_removed"
+        ? t`  ${fieldOf(f)}${period} is ${fieldValue(x["value"])} again (${from}): the revoke there no longer applies`
+        : t`  ${fieldOf(f)}${period} goes back to ${fieldValue(x["value"])} (${from})${x["reason"] === "revert_source_removed" ? t`: what an undo had written back there is deleted` : []}`,
+    );
   }
   const after = obj(row["after"]);
   if (isObj(after["values"])) out.push(t`  after: ${namedValues(after["values"])}`);
@@ -162,6 +168,10 @@ function rowLines(row: R, detailsOmitted = false): Line[] {
         t`; `,
       )}`,
     );
+  }
+  const again = arr(row["gaps_closed"]);
+  if (again.length > 0) {
+    out.push(t`  the values for this period will reappear: ${join(again.map(periodOf), t`, `)}`);
   }
   for (const g of arr(row["gaps_opened"])) {
     const x = obj(g);
@@ -308,6 +318,26 @@ function sections(r: R, receipt: boolean): Line[] {
       const period = isObj(x["valid"]) ? t` · ${periodOf(x["valid"])}` : [];
       out.push(
         t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues({ [field]: x["before"] })} → ${namedValues({ [field]: x["after"] })}${period} · ${op(x["by"])} ${code(String(x["decision"] ?? ""), DECISION)}`,
+      );
+    }
+  }
+  const erased = arr(r["history_erased"]);
+  if (erased.length > 0) {
+    out.push(
+      t`Once the deletion is carried out, what these rows were from the operation named to the confirmation can no longer be read, fields not deleted included${moreOf(r, "history_erased")}:`,
+    );
+    for (const e of erased) {
+      const x = obj(e);
+      const kept = x["values_unchanged"] === true ? t` (its values do not change)` : [];
+      out.push(t`  ${targetOf(x["target"])} from ${op(x["from"])}${kept}`);
+    }
+    if ((int(r["history_erased_total"]) ?? 0) > erased.length) {
+      const tables = arr(r["history_erased_tables"]).map(obj);
+      out.push(
+        t`  all of them by table: ${join(
+          tables.map((x) => t`${tableOf(x["table"])} ${count(x["count"])}`),
+          t`, `,
+        )}`,
       );
     }
   }

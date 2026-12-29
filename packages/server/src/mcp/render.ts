@@ -4159,15 +4159,21 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
     out.push(t`${head} ${what}${ver}`);
     const cleared = arr(row["cleared"]);
     if (cleared.length > 0) out.push(t`  cleared: ${join(cleared.map(fieldOf), t`, `)}`);
-    for (const [f, v] of Object.entries(obj(row["reverted_to"]))) {
-      const x = obj(v);
+    const back = Object.entries(obj(row["reverted_to"])).flatMap(([f, v]) =>
+      arr(v).map((e) => [f, obj(e)] as const),
+    );
+    for (const [f, x] of back) {
       const from = isObj(x["schema_const"])
         ? t`the constant filled in at schema v${count(x["schema_const"]["sv"])}`
         : t`${op(x["from_seq"])}`;
       // The stretch it goes back over, when only part of the row's time (04-contract-types
       // `DeletionRowResult.reverted_to[f].valid`, an `Interval`).
       const period = isObj(x["valid"]) ? t` ${periodOf(x["valid"])}` : [];
-      out.push(t`  ${fieldOf(f)}${period} goes back to ${fieldValue(x["value"])} (from ${from})`);
+      out.push(
+        x["reason"] === "revoke_removed"
+          ? t`  ${fieldOf(f)}${period} is ${fieldValue(x["value"])} again (from ${from}): the revoke there no longer applies`
+          : t`  ${fieldOf(f)}${period} goes back to ${fieldValue(x["value"])} (from ${from})${x["reason"] === "revert_source_removed" ? t`: what an undo had written back there is deleted` : []}`,
+      );
     }
     const after = obj(row["after"]);
     if (isObj(after["values"])) out.push(t`  after: ${namedValues(after["values"])}`);
@@ -4186,6 +4192,10 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
         )}`,
       );
     }
+  }
+  const again = arr(row["gaps_closed"]);
+  if (again.length > 0) {
+    out.push(t`  The values for this period will reappear: ${join(again.map(periodOf), t`, `)}`);
   }
   for (const g of arr(row["gaps_opened"])) {
     const x = obj(g);
@@ -4310,6 +4320,7 @@ function deletionSections(r: R, receipt: boolean): Line[] {
   }
   out.push(...removesOthersLines(r, receipt));
   out.push(...overriddenLines(r, receipt));
+  out.push(...historyErasedLines(r));
   for (const s of arr(r["superseded"])) {
     const x = obj(s);
     out.push(
@@ -4417,6 +4428,33 @@ function overriddenLines(r: R, receipt: boolean): Line[] {
     const valid = isObj(x["valid"]) ? t` ${periodOf(x["valid"])}` : [];
     out.push(
       t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues({ [field]: x["before"] })} → ${namedValues({ [field]: x["after"] })}${valid} · ${op(x["by"])} ${codeIn(x["decision"], DECISIONS)}`,
+    );
+  }
+  return out;
+}
+
+/**
+ * The rows that lose a stretch of their history when the deletion is carried out (05 §6;
+ * 04-contract-types `history_erased`): from which operation, and whether their values stay.
+ */
+function historyErasedLines(r: R): Line[] {
+  const list = arr(r["history_erased"]).map(obj);
+  if (list.length === 0) return [];
+  const total = int(r["history_erased_total"]) ?? list.length;
+  const out: Line[] = [
+    t`Once the deletion is carried out, what these rows were from the operation named to the confirmation can no longer be read, fields not deleted included (${num(total)}):`,
+  ];
+  for (const x of list) {
+    const kept = x["values_unchanged"] === true ? t` (its values do not change)` : [];
+    out.push(t`  ${targetOf(x["target"])} from ${op(x["from"])}${kept}`);
+  }
+  if (total > list.length) {
+    const tables = arr(r["history_erased_tables"]).map(obj);
+    out.push(
+      t`  all of them by table: ${join(
+        tables.map((x) => t`${tableOf(x["table"])} ${count(x["count"])}`),
+        t`, `,
+      )}`,
     );
   }
   return out;

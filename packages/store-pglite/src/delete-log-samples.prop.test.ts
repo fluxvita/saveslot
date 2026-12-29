@@ -77,7 +77,7 @@ import { seenAsVersions } from "./testing/version.fixture.ts";
 useStores();
 
 describe.each(both)("%s table", (_, schema, isState) => {
-  const { seen, refused, unknownPaths, checkSample } = tableCheck(schema, isState);
+  const { seen, said, refused, unknownPaths, checkSample } = tableCheck(schema, isState);
   // No position of the samples below outside what the block model holds or `SKIPPED` names.
   afterAll(() => expect([...unknownPaths]).toEqual([]));
   /** Seed 20261127 of the days check, as the property builds it (the fixed samples below). */
@@ -301,6 +301,77 @@ describe.each(both)("%s table", (_, schema, isState) => {
       const before = seen.daysChecked + seen.asOfEndsChecked;
       await checkSample(ops, [], [0, 89780563], 769464002);
       expect(seen.daysChecked + seen.asOfEndsChecked).toBeGreaterThan(before);
+    },
+  );
+
+  it.runIf(isState)(
+    "the preview: a value an undo gave back, of a write that takes effect now",
+    async () => {
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          valid: { from: { mode: "given", value: "2026-10-01" }, to: { mode: "open" } },
+          fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "revoke",
+          op: 20,
+          event: 21,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-11-03" },
+            to: { mode: "given", value: "2026-11-09" },
+          },
+          validSources: ["S20"],
+        },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          seen: 10,
+          valid: {
+            from: { mode: "given", value: "2026-11-05" },
+            to: { mode: "given", value: "2026-11-07" },
+          },
+          fields: { f2: { value: "2", sources: ["S30"] }, f3: { value: "b", sources: ["S30"] } },
+        },
+        {
+          kind: "write",
+          op: 40,
+          event: 41,
+          seen: 30,
+          valid: {
+            from: { mode: "given", value: "2026-11-05" },
+            to: { mode: "given", value: "2026-11-07" },
+          },
+          fields: { f2: { value: "1", sources: ["S2"], explicit: false } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 50,
+          event: 51,
+          seen: 10,
+          valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
+          fields: { f2: { value: "9", sources: ["S6"], explicit: false } },
+        },
+        {
+          kind: "undo",
+          op: 60,
+          event: 61,
+          target: 40,
+          includeLater: false,
+          seen: 50,
+          acknowledge: ["overwrite"],
+        },
+      ] as unknown as Op[];
+      const { effective } = said;
+      await checkSample(ops, [], [0], 0);
+      expect(said.effective).toBeGreaterThan(effective);
     },
   );
   it.runIf(isState)(

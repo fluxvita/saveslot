@@ -46,7 +46,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { deletionVersion } from "../apply/deletion-version.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { lastTable, slotVersions, tableNaming } from "../apply/shapes.ts";
+import { lastTable, type NamedTable, slotVersions, tableNaming } from "../apply/shapes.ts";
 import { encodeDeletion } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import type { NewEvent } from "../log/build.ts";
@@ -63,6 +63,7 @@ import { derivedWritesOf } from "../read/deletion-item.ts";
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, DeletionEntry } from "../store/anchor.ts";
+import { touchedByDeletion } from "../store/erased.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
@@ -259,9 +260,24 @@ export interface DeletionPreview {
    * (04-contract-types `DeletionPreviewResult.now_overridden`). All of them; absent when none.
    */
   readonly now_overridden?: readonly NowOverriddenOut[];
+  /**
+   * The rows that lose a stretch of their history when the deletion is carried out (04-contract-types
+   * `DeletionPreviewResult.history_erased`). Absent when none.
+   */
+  readonly history_erased?: readonly HistoryErased[];
+  readonly history_erased_total?: number;
+  readonly history_erased_tables?: readonly (NamedTable & { readonly count: number })[];
   readonly not_deleted: readonly NotDeleted[];
   /** Local mode: the erasure falls to the next start when the service is not running at expiry. */
   readonly local_deferred?: true;
+}
+
+/** One entry of `history_erased`; `to` in the receipt only. */
+export interface HistoryErased {
+  readonly target: DeletionTarget;
+  readonly from: Seq;
+  readonly to?: Seq;
+  readonly values_unchanged?: true;
 }
 
 /** One entry of `now_removes_others`: the write or resolution, its target, the writers. */
@@ -497,7 +513,46 @@ function previewOf(
         }
       : {}),
     ...(overridden.length > 0 ? { now_overridden: overridden } : {}),
+    ...historyErasedOf(plan),
     not_deleted: notDeleted,
+  };
+}
+
+/** `history_erased`, its total and its tables: the rows the plan touches. */
+function historyErasedOf(
+  plan: DeletionPlan,
+): Pick<DeletionPreview, "history_erased" | "history_erased_total" | "history_erased_tables"> {
+  if (plan.touched.length === 0) return {};
+  const planned = new Map(plan.rows.map((r) => [`${r.table.id} ${r.id}`, r]));
+  const tables = new Map<string, NamedTable & { count: number }>();
+  // First those the rows of the preview do not show to change.
+  const first: HistoryErased[] = [];
+  const others: HistoryErased[] = [];
+  for (const x of plan.touched) {
+    // A row is touched by a contribution taken away or given again, on a row worked out here.
+    const r = planned.get(`${x.table} ${x.row}`);
+    if (r === undefined) {
+      throw new WriteError("internal", "a deletion touching a row it does not work out", {
+        reason: "inconsistent",
+      });
+    }
+    const target = targetOf(r);
+    const { row: _row, entity: _entity, ...named } = target;
+    tables.set(x.table, { ...named, count: (tables.get(x.table)?.count ?? 0) + 1 });
+    const { listed, existsAfter } = r.result.result;
+    const unseen = !listed || r.result.outcome === "sources_changed";
+    // Of a row revoked before and after, the values kept on it may change.
+    (unseen ? first : others).push({
+      target,
+      from: x.o,
+      ...(unseen && existsAfter ? { values_unchanged: true as const } : {}),
+    });
+  }
+  const all = [...first, ...others];
+  return {
+    history_erased: all.slice(0, LIST_LIMIT),
+    history_erased_total: all.length,
+    history_erased_tables: [...tables.values()],
   };
 }
 
@@ -647,7 +702,7 @@ function receiptOf(
   /** The derived values the deletion changed, all of them (first receipt). */
   derived: readonly DerivedChange[] = [],
 ): DeletionReceipt {
-  const { slot: _slot, rows, total: _total, now_awaiting, ...rest } = preview;
+  const { slot: _slot, rows, total: _total, now_awaiting, history_erased, ...rest } = preview;
   return {
     deletion: {
       id: d.id,
@@ -657,6 +712,9 @@ function receiptOf(
     },
     seq: d.seq,
     ...rest,
+    ...(history_erased !== undefined
+      ? { history_erased: history_erased.map((x) => ({ ...x, to: d.seq })) }
+      : {}),
     now_awaiting: now_awaiting.map((x, i) => ({
       seq: x.seq,
       target: x.target,
@@ -1083,6 +1141,7 @@ export async function confirmDeletion(
         // The derived writes it appended, one for each partition: the values they changed are not
         // in the log, so neither the first receipt's count of them nor `derived` is rebuilt.
         const derivedWritten = await derivedWritesOf(tx, was.seq);
+        const lostHistory = (await touchedByDeletion(tx, was.seq)).rows.length > 0;
         const preview: DeletionPreview = {
           ...replayedPreview(input.binding, await notDeletedOf(tx, input.binding.sources)),
           totals: { sources: was.sources, rows: rows.length, derived: derivedWritten },
@@ -1105,7 +1164,7 @@ export async function confirmDeletion(
             derived_total: derivedWritten,
             omitted: [
               "rows",
-              ...(lists.now_effective_known ? [] : (["lists"] as const)),
+              ...(lists.now_effective_known && !lostHistory ? [] : (["lists"] as const)),
               ...(derivedWritten > 0 ? (["derived_values"] as const) : []),
             ],
           },

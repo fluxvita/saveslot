@@ -91,6 +91,7 @@ export function PrivacyDeletionPreviewBody({
   const removesOthers = preview.now_removes_others ?? [];
   const removesOthersTotal = preview.now_removes_others_total ?? removesOthers.length;
   const overridden = preview.now_overridden ?? [];
+  const historyErased = preview.history_erased ?? [];
   const nowEffective = preview.now_effective ?? [];
   const nowEffectiveTotal = preview.now_effective_total;
   const nowAwaiting = preview.now_awaiting ?? [];
@@ -186,6 +187,36 @@ export function PrivacyDeletionPreviewBody({
         </section>
       )}
 
+      {historyErased.length > 0 && (
+        <section className="wv-source-section">
+          <div className="wv-section-head">
+            <h3>{s.privacyDeleteHistoryHeading}</h3>
+            <span className="wv-section-count num">
+              {preview.history_erased_total ?? historyErased.length}
+            </span>
+          </div>
+          <p className="wv-hint-text">{s.privacyDeleteHistoryNote}</p>
+          <div className="wv-produced-list">
+            {historyErased.map((entry) => (
+              <div
+                key={`${formatTargetTable(entry.target, locale)}-${formatTargetLabel(entry.target, locale)}`}
+                className="wv-rev-item"
+              >
+                <div className="wv-rev-top">
+                  <span className="wv-mono-text num">
+                    {formatTargetTable(entry.target, locale)} ·{" "}
+                    {formatTargetLabel(entry.target, locale)}
+                  </span>
+                  <span className="wv-mark-chip num">#{entry.from}</span>
+                </div>
+                {entry.values_unchanged === true && (
+                  <div className="wv-rev-meta">{s.privacyDeleteHistoryValuesStay}</div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {overridden.length > 0 && (
         <section className="wv-impact-warn-card" aria-label={s.privacyDeleteOverriddenHeading}>
           <div className="wv-section-head">
@@ -270,10 +301,43 @@ export function PrivacyDeletionPreviewBody({
               {row.cleared !== undefined && row.cleared.length > 0 && (
                 <div className="wv-rev-meta wv-mono-text">{row.cleared.join(", ")}</div>
               )}
-              {row.reverted_to !== undefined && Object.keys(row.reverted_to).length > 0 && (
-                <div className="wv-rev-meta wv-mono-text">
-                  {Object.keys(row.reverted_to).join(", ")}
+              {row.gaps_closed !== undefined && (
+                <div className="wv-rev-meta num">
+                  {s.privacyDeleteReappears(
+                    row.gaps_closed
+                      .map((x) =>
+                        s.rowSegmentHeading(
+                          x.valid_from ?? "—",
+                          x.valid_to === null
+                            ? s.spansOngoing
+                            : (x.valid_to_inclusive ?? x.valid_to),
+                        ),
+                      )
+                      .join(", "),
+                  )}
                 </div>
+              )}
+              {row.reverted_to !== undefined && Object.keys(row.reverted_to).length > 0 && (
+                <>
+                  {Object.entries(row.reverted_to).flatMap(([field, stretches]) =>
+                    stretches.map((x) => (
+                      <div
+                        key={`${field}-${x.valid?.valid_from ?? "open"}`}
+                        className="wv-rev-meta num"
+                      >
+                        {x.valid !== undefined &&
+                          `${s.rowSegmentHeading(
+                            x.valid.valid_from ?? "—",
+                            x.valid.valid_to === null
+                              ? s.spansOngoing
+                              : (x.valid.valid_to_inclusive ?? x.valid.valid_to),
+                          )} · `}
+                        {s.privacyDeleteGoesBack(field, formatRecordValue(x.value, locale))}
+                        {x.from_seq !== undefined && ` (#${x.from_seq})`}
+                      </div>
+                    )),
+                  )}
+                </>
               )}
             </div>
           ))}
