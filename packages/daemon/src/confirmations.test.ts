@@ -718,6 +718,8 @@ describe.each([
         "/v1/reads",
         "/v1/activity",
         "/v1/slots/{}/activity/tables",
+        // The names a user fills in are the server mode's too.
+        ...(d.browser !== undefined ? ["/v1/tenants"] : []),
         "/v1/sources",
         "/v1/confirmations/{}",
         "/v1/artifacts",
