@@ -101,7 +101,9 @@ function withSources(state: RowState, fill: FillItem): FillItem {
 /**
  * The constants of `fills` that stay where the contributions in `deleted` are taken away: one goes
  * whole with any of its sources, and one whose sources do not state its ends with any deletion of
- * the row. A source only restated takes nothing. Nothing in `spared` counts (`RowCrossing.spared`).
+ * the row. A source only restated takes nothing. Nothing in `spared` counts (`RowCrossing.spared`);
+ * a constant that stays all the same names none of what `deleted` takes, so that no block resting on
+ * it does (`endOrigins`).
  */
 export function fillsLeft(
   fills: readonly FillItem[],
@@ -110,9 +112,12 @@ export function fillsLeft(
 ): FillItem[] {
   const away = (k: string) => deleted.has(k) && !spared.has(k);
   const any = [...deleted].some((k) => !spared.has(k));
-  return fills.filter(
-    (f) =>
-      !(f.unstated === true && any) &&
-      !f.deps.some((d) => away(contributionKey(d.event, d.target))),
-  );
+  const taken = (d: ItemRef) => deleted.has(contributionKey(d.event, d.target));
+  return fills
+    .filter(
+      (f) =>
+        !(f.unstated === true && any) &&
+        !f.deps.some((d) => away(contributionKey(d.event, d.target))),
+    )
+    .map((f) => (f.deps.some(taken) ? { ...f, deps: f.deps.filter((d) => !taken(d)) } : f));
 }
