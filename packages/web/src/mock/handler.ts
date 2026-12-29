@@ -1732,7 +1732,8 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const deletionId = `pi_${String(nextNum).padStart(16, "0")}` as ItemId;
     const itemVer = `iv_del_${nextNum}`;
     const nowIso = new Date().toISOString();
-    const expiresAt = preview.grace_until;
+    // From now, as the service counts it: at a fixed moment, it could not be cancelled after that.
+    const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
     const states: DeleteResult["states"] = [
       { place: "store", state: "logically_deleted", since: nowIso, due: expiresAt },
       { place: "backups", state: "retained", since: nowIso, managed: false },
