@@ -830,7 +830,7 @@ export const TEXTS = {
     startRefused: (set: keyof typeof TABLES, reason: "not_initialized" | "format") =>
       `error: the control database's ${TABLES[set]} tables ${
         reason === "format"
-          ? "are of a format this SaveSlot does not know; nothing was changed"
+          ? "are of a format this SaveSlot does not know, most likely written by a later SaveSlot. Run that version or a later one on this database, not this one. Nothing was changed"
           : "are not there; run saveslot server init first"
       }`,
     listening: (host: string, port: number) =>

@@ -182,6 +182,8 @@ describe("saveslot server init", () => {
       const r = await server(["init"], { env: env(keyFile), openControl: other.open });
       expect(r.code).toBe(5);
       expect(r.err).toContain("a format this SaveSlot does not know");
+      // What to do next, for someone who went back to an earlier version.
+      expect(r.err).toContain("Run that version or a later one on this database");
       const format = await other.store.read(
         async (tx) =>
           (await tx.query("SELECT value FROM control_meta WHERE key = 'format'")).rows[0]?.[
