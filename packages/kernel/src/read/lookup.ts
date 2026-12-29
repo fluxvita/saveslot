@@ -57,6 +57,11 @@ export interface LookupInput {
   readonly params: unknown;
   /** A new read ID for each statement recorded. */
   readonly newRead: () => ReadEntry["read"];
+  /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`, a web session): no
+   * `possibly_affected` is worked out from what it read (13-web-viewer/02-sessions §1).
+   */
+  readonly readsUnrecorded?: true;
   /** `sql`'s time limit, for each statement. */
   readonly timeoutMs?: number;
   /** `sql`'s clock, passed on to each statement (tests inject one). */
@@ -734,6 +739,7 @@ export async function lookupInTx(tx: ReadTx, input: LookupInput): Promise<Lookup
       visibility: input.visibility,
       params: { sql: text, params, max_rows: maxRows },
       read: input.newRead(),
+      ...(input.readsUnrecorded === true ? { readsUnrecorded: true as const } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(input.clock !== undefined ? { clock: input.clock } : {}),
       ...(input.onDatabaseError !== undefined ? { onDatabaseError: input.onDatabaseError } : {}),

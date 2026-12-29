@@ -19,6 +19,7 @@ import {
   eventsOf,
   executeDeletion,
   loadRsql,
+  lookup,
   previewDeletion,
   query,
   resolve,
@@ -67,7 +68,7 @@ const DOCUMENT = {
 
 let s: ReusableStore;
 let minute = 0;
-const ctx = (actor: string = A, task: string | null = null) =>
+const ctx = (actor: string = A, task: string | null = null, more: object = {}) =>
   createOpsContext({
     tenant: TENANT,
     actor,
@@ -78,7 +79,10 @@ const ctx = (actor: string = A, task: string | null = null) =>
     idempotency_key_window: 86_400_000,
     now: `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
     confirmation: null,
+    ...more,
   });
+/** The web viewer's session: the user principal, its reads not recorded (13-web-viewer/02-sessions §1). */
+const web = (actor: string) => ctx(actor, null, { reads_unrecorded: true });
 
 type Receipt = {
   seq: number;
@@ -396,6 +400,80 @@ describe("possibly_affected marks", () => {
         marks_summary?: { possibly_affected?: number };
       };
       expect(mine.marks_summary?.possibly_affected).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "count the marked rows of a table sql reads whole, by the caller's marks only",
+    async () => {
+      const a = await run("2026-11-03", 15);
+      await run("2026-11-04", 8);
+      await reading({ table: "runs" }, B);
+      await writing([
+        { intent: "correct", table: "runs", row: a.target.row, ver: a.ver, set: { km: 5 } },
+      ]);
+      // A join is recorded whole (one record for the table, not its rows): its marks are counted
+      // for the whole table, as the open items' flags are.
+      const whole =
+        "SELECT r.km FROM health.runs r LEFT JOIN health.budgets b ON b.category = 'none'";
+      const summary = async (as: string) =>
+        (
+          (await sql(s.store, ctx(as), { sql: whole })) as {
+            marks_summary?: { possibly_affected?: number };
+          }
+        ).marks_summary?.possibly_affected;
+      expect(await summary(B)).toBe(1);
+      expect(await summary(A)).toBeUndefined();
+      // A table-level mark (one write's marks past the cap) stands for every row: all three, the
+      // revoked one not read.
+      const c = await run("2026-11-05", 3);
+      await writing([{ intent: "revoke", table: "runs", row: c.target.row, ver: c.ver }]);
+      await s.store.write((tx) =>
+        tx.query(
+          `INSERT INTO affected_marks (table_id, reason, since_op, actor, read_at)
+           SELECT table_id, 'correct', 1, $2, '2026-11-05T03:00:00.000Z' FROM row_origins WHERE row_id = $1`,
+          [a.target.row, A],
+        ),
+      );
+      expect(await summary(A)).toBe(2);
+      expect(await summary(B)).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "are not shown to a web session, though the user session of the same principal read the row",
+    async () => {
+      const a = await run("2026-11-03", 15);
+      await run("2026-11-04", 8);
+      // The user session (principal B) reads; a correction reaches its read.
+      await reading({ table: "runs" }, B);
+      await writing([
+        { intent: "correct", table: "runs", row: a.target.row, ver: a.ver, set: { km: 5 } },
+      ]);
+      const statement = { sql: "SELECT day, km FROM health.runs" };
+      // The user session sees the mark, in each read that gives it.
+      expect(reasonOn(await reading({ table: "runs" }, B), a.target.row)).toBe("correct");
+      const own = (await sql(s.store, ctx(B), statement)) as {
+        marks_summary?: { possibly_affected?: number };
+      };
+      expect(own.marks_summary?.possibly_affected).toBe(1);
+      expect(JSON.stringify(await lookup(s.store, ctx(B), { about: "runs" }))).toContain(
+        "possibly_affected",
+      );
+      // The web session of the same principal: none of them.
+      const seen = (await query(s.store, web(B), { table: "runs" })) as unknown as Rows;
+      expect(seen.rows.length).toBe(2);
+      expect(reasonOn(seen, a.target.row)).toBeUndefined();
+      const counted = (await sql(s.store, web(B), statement)) as {
+        marks_summary?: { possibly_affected?: number };
+      };
+      expect(counted.marks_summary).toBeDefined();
+      expect(counted.marks_summary?.possibly_affected).toBeUndefined();
+      expect(JSON.stringify(await lookup(s.store, web(B), { about: "runs" }))).not.toContain(
+        "possibly_affected",
+      );
     },
     T,
   );

@@ -352,6 +352,7 @@ async function queryDerivedOverLinked(
         params: p,
         read: newReadId(),
         linkedRows: rows,
+        ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
       });
     },
     (r) => r.rows.length,
@@ -488,6 +489,7 @@ export async function query(
         visibility: ctx.visibility,
         params: p,
         read: newReadId(),
+        ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
       });
     },
     (r) => r.rows.length,
@@ -844,6 +846,7 @@ export async function sql(
     now: ctx.now,
     visibility: ctx.visibility,
     read: newReadId(),
+    ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
     ...(sessionRoleOf(store) !== undefined ? { role: sessionRoleOf(store) as string } : {}),
   };
@@ -1014,6 +1017,7 @@ export async function lookup(
     now: ctx.now,
     visibility: ctx.visibility,
     newRead: newReadId,
+    ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
   };
   // A linked table taken, or a derived one whose rule reads one: the linked rows fetched first,
   // outside any transaction, as `sql` fetches them for the summary statement (the others read the

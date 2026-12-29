@@ -77,6 +77,7 @@ import {
   changedPremiseCovers,
   deletionChangedAt,
   logPosition,
+  markedRows,
   reachOf,
   readFlagsOf,
   readTableFlags,
@@ -122,6 +123,11 @@ export interface SqlInput {
   readonly visibility: Visibility;
   readonly params: unknown;
   readonly read: ReadEntry["read"];
+  /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`, a web session): no
+   * `possibly_affected` is worked out from what it read (13-web-viewer/02-sessions §1).
+   */
+  readonly readsUnrecorded?: true;
   /** The statement timeout in milliseconds, on a backend that enforces one; none when undefined. */
   readonly timeoutMs?: number;
   /** The clock of the call's one deadline, in milliseconds; the process's by default (tests inject one). */
@@ -528,9 +534,10 @@ async function identitiesOf(
   return [...ids];
 }
 
+/** `marked`: whose impact query's marks are counted; undefined for none (reads not recorded). */
 async function recordedOf(
   tx: ReadTx,
-  actor: string,
+  marked: string | undefined,
   tables: readonly TableRead[],
   restore: number,
   identities: ReadonlyMap<string, string[] | undefined>,
@@ -546,7 +553,8 @@ async function recordedOf(
   // Rows whose values rest on a changed premise, once each (`table/row`), on any field or segment
   // in effect, as the other kinds are counted here.
   const premised = new Set<string>();
-  // Rows the caller has an impact query's mark on (`possibly_affected`), once each, by entity.
+  // Rows the caller has an impact query's mark on (`possibly_affected`), once each, by entity; a
+  // table read whole counts its marked rows, as the other kinds are counted there.
   const affected = new Set<string>();
   const mark = (table: string, row: string, flags: readonly { flag: string; item: ItemId }[]) => {
     for (const f of flags) {
@@ -565,6 +573,9 @@ async function recordedOf(
         for (const [row, flags] of await readTableFlags(tx, id)) mark(id, row, flags);
         for (const row of (await changedPremiseCovers(tx, t.table as CompiledBaseTable)).keys())
           premised.add(`${id}/${row}`);
+        if (marked !== undefined)
+          for (const row of await markedRows(tx, marked, t.table as CompiledBaseTable))
+            affected.add(`${id}/${row}`);
       }
       continue;
     }
@@ -584,7 +595,8 @@ async function recordedOf(
     for (const [row, flags] of await readFlagsOf(tx, id, ids)) mark(id, row, flags);
     for (const row of (await changedPremiseCovers(tx, t.table as CompiledBaseTable, ids)).keys())
       premised.add(`${id}/${row}`);
-    const marks = await marksOn(tx, actor, id, ids);
+    if (marked === undefined) continue;
+    const marks = await marksOn(tx, marked, id, ids);
     for (const target of ids)
       if (shownReason(marks, target) !== undefined) affected.add(`${id}/${target}`);
   }
@@ -801,7 +813,13 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
         : {}),
   };
 
-  const recorded = await recordedOf(tx, input.actor, rewritten.tables, restore, identities);
+  const recorded = await recordedOf(
+    tx,
+    input.readsUnrecorded === true ? undefined : input.actor,
+    rewritten.tables,
+    restore,
+    identities,
+  );
   const readIds = [
     ...new Set([
       ...rewritten.tables.map((t) => t.table.id as string),

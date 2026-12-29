@@ -16,6 +16,11 @@ export interface QueryInput {
   /** The ID the read is recorded under. */
   readonly read: ReadId;
   /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`, a web session): no
+   * `possibly_affected` is worked out from what it read (13-web-viewer/02-sessions §1).
+   */
+  readonly readsUnrecorded?: true;
+  /**
    * A derived table computed when read whose rule reads linked tables: their rows, fetched before
    * the transaction (ops/read.ts), as cells by `f_<field ID>`, by table ID.
    */

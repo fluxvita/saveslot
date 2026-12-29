@@ -160,6 +160,29 @@ export async function marksOn(
 }
 
 /**
+ * The targets of a table a connection has marks in effect on (not those set aside), and whether it
+ * has a table-level one there, which stands for every row: for a read of the whole table. One
+ * statement.
+ */
+export async function markedTargets(
+  tx: ReadTx,
+  actor: string,
+  table: string,
+): Promise<{ readonly targets: readonly string[]; readonly whole: boolean }> {
+  const r = await tx.query<{ target: string | null }>(
+    // As `marksOn`: a read's marks by its connection instance, a table-level one by its own.
+    `SELECT m.target
+     FROM affected_marks m LEFT JOIN read_log l ON l.read_id = m.read_id
+     WHERE m.table_id = $2 AND m.lifted_by IS NULL
+       AND ((m.target IS NOT NULL AND l.actor = $1) OR (m.target IS NULL AND m.actor = $1))
+     GROUP BY m.target`,
+    [actor, table] as never,
+  );
+  const targets = r.rows.flatMap((x) => (x.target === null ? [] : [x.target]));
+  return { targets, whole: targets.length < r.rows.length };
+}
+
+/**
  * The reason a row shows (04-contract §7 `possibly_affected`): of the marks on its target and the
  * table-level ones, on a state table those whose stretch meets the segment `[from, to)`, the first
  * by `REASON_ORDER`; undefined for none.

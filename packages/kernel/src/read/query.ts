@@ -450,9 +450,10 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
     input.actor,
   );
   // `possibly_affected`: the caller's marks on the page's rows (02-integrity «Querying the reads a
-  // correction affects»), on the state in effect only, not one read as of a record time.
+  // correction affects»), on the state in effect only, not one read as of a record time; none for
+  // a caller whose reads are not recorded.
   const affected =
-    input.asOf === undefined && page.length > 0
+    input.asOf === undefined && input.readsUnrecorded !== true && page.length > 0
       ? await marksOn(
           tx,
           input.actor,
