@@ -112,6 +112,7 @@ export {
   restorePoint,
   seenOfVer,
 } from "./store/restore-point.ts";
+export { goesBackToSavepoint } from "./store/savepoint.ts";
 export { mergedSegments, type SegmentColumns, segmentColumns } from "./store/segments.ts";
 export * from "./store/session-role.ts";
 export { noteSqlReader, type SqlReader, sqlReaderOf } from "./store/sql-reader.ts";

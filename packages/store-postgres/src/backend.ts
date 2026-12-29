@@ -40,6 +40,7 @@ import {
   AppendListeners,
   countedCommit,
   formatV1Ddl,
+  goesBackToSavepoint,
   isReadsFlush,
   META_KEYS,
   markReadsNotWritten,
@@ -954,7 +955,7 @@ class TxHandle implements Tx {
   /** The connection its statements go to: the store's own, or one of its read-only connections. */
   readonly #conn: Connection;
   #active = true;
-  /** A statement of this transaction was refused: the database has aborted it. */
+  /** A statement of this transaction was refused, and not gone back over: the database has aborted it. */
   failed = false;
 
   constructor(store: PostgresTenantStore, conn: Connection) {
@@ -977,6 +978,7 @@ class TxHandle implements Tx {
     this.#check();
     try {
       const r = await this.#store._run(sql, params, false, this.#conn);
+      if (goesBackToSavepoint(sql)) this.failed = false;
       return { rows: r.rows as R[], affectedRows: affectedRows(r.command, r.rowCount) };
     } catch (e) {
       this.failed = true;
@@ -988,6 +990,7 @@ class TxHandle implements Tx {
     this.#check();
     try {
       await this.#store._run(sql, undefined, false, this.#conn);
+      if (goesBackToSavepoint(sql)) this.failed = false;
     } catch (e) {
       this.failed = true;
       throw e;

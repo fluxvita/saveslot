@@ -285,6 +285,44 @@ describe("transactions through the DB Worker", () => {
   );
 
   it(
+    "a statement that failed after a savepoint, the savepoint gone back to: commits what is left",
+    async () => {
+      await withStore(tenantDir(), async (s) => {
+        await s.write((tx) => tx.exec("CREATE TABLE t (k TEXT PRIMARY KEY)"));
+        await s.write(async (tx) => {
+          await tx.query("INSERT INTO t VALUES ('x')");
+          await tx.query("SAVEPOINT a");
+          await tx.query("INSERT INTO t VALUES ('y')");
+          await tx.query("INSERT INTO t VALUES ('x')").catch(() => {});
+          await tx.query("ROLLBACK TO SAVEPOINT a");
+          await tx.query("INSERT INTO t VALUES ('z')");
+        });
+        expect(await count(s, "t")).toBe(2);
+        // One that failed after going back is not forgiven by it.
+        const code = await codeOf(
+          s.write(async (tx) => {
+            await tx.query("SAVEPOINT a");
+            await tx.query("ROLLBACK TO SAVEPOINT a");
+            await tx.query("INSERT INTO t VALUES ('x')").catch(() => {});
+          }),
+        );
+        expect(code).toBe("transaction_failed");
+        // Nor one that failed before the savepoint could be set: there is nothing to go back to.
+        const before = await codeOf(
+          s.write(async (tx) => {
+            await tx.query("INSERT INTO t VALUES ('x')").catch(() => {});
+            await tx.query("SAVEPOINT a").catch(() => {});
+            await tx.query("ROLLBACK TO SAVEPOINT a").catch(() => {});
+          }),
+        );
+        expect(before).toBe("transaction_failed");
+        expect(await count(s, "t")).toBe(2);
+      });
+    },
+    T,
+  );
+
+  it(
     "runs reads and writes one at a time, in call order",
     async () => {
       await withStore(tenantDir(), async (s) => {

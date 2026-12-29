@@ -677,6 +677,58 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
 
     it(
+      "a statement refused after a savepoint, the savepoint gone back to: commits what is left",
+      async () => {
+        await withStore(pg.name(), async (s) => {
+          await s.write((tx) => tx.exec("CREATE TABLE t (x INT PRIMARY KEY)"));
+          await s.write(async (tx) => {
+            await tx.query("INSERT INTO t VALUES (1)");
+            await tx.query("SAVEPOINT a");
+            await tx.query("INSERT INTO t VALUES (2)");
+            await tx.query("SELECT 1 / 0").catch(() => {});
+            await tx.query("ROLLBACK TO SAVEPOINT a");
+            await tx.query("INSERT INTO t VALUES (3)");
+          });
+          expect(await count(s, "t")).toBe(2);
+          // One refused after going back is not forgiven by it.
+          expect(
+            await codeOf(
+              s.write(async (tx) => {
+                await tx.query("SAVEPOINT a");
+                await tx.query("ROLLBACK TO SAVEPOINT a");
+                await tx.query("SELECT 1 / 0").catch(() => {});
+              }),
+            ),
+          ).toBe("transaction_failed");
+          // Nor one refused before the savepoint could be set: there is nothing to go back to.
+          expect(
+            await codeOf(
+              s.write(async (tx) => {
+                await tx.query("INSERT INTO t VALUES (4)");
+                await tx.query("SELECT 1 / 0").catch(() => {});
+                await tx.query("SAVEPOINT a").catch(() => {});
+                await tx.query("ROLLBACK TO SAVEPOINT a").catch(() => {});
+              }),
+            ),
+          ).toBe("transaction_failed");
+          expect(await count(s, "t")).toBe(2);
+          // Nor a connection that ended after it was set.
+          expect(
+            await codeOf(
+              s.write(async (tx) => {
+                await tx.query("INSERT INTO t VALUES (5)");
+                await tx.query("SAVEPOINT a");
+                await tx.query("SELECT pg_terminate_backend(pg_backend_pid())").catch(() => {});
+                await tx.query("ROLLBACK TO SAVEPOINT a").catch(() => {});
+              }),
+            ),
+          ).toBe("connection_lost");
+        });
+      },
+      T,
+    );
+
+    it(
       "a refused statement carries its SQLSTATE; the transaction is not committed even if the callback swallowed it",
       async () => {
         await withStore(pg.name(), async (s) => {
