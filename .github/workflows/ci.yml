@@ -262,10 +262,10 @@ jobs:
   # longest took 36 minutes, and on a slow runner met the timeout of 45. Vitest splits the files by the
   # hash of their path, the same number in each, not by their times: of five, the longest is estimated
   # at 24 minutes, 32 on the slowest runner (of four, at 32 and 42). When one goes past 38, add a
-  # shard before raising the timeout. A shard more costs its install, about half a minute. On a pull request that changes
-  # nothing but documents and the web packages (packages/web, packages/ui), just the tests that can
-  # read them run, here and in test:prop, and a shard left without any says so and passes; when
-  # everything runs, the others cannot read them (scripts/doc-tests.ts).
+  # shard before raising the timeout. A shard more costs its install, about half a minute. On a pull
+  # request that changes nothing but documents and the web packages (packages/web, packages/ui), just
+  # the tests that can read them run, here and in test:prop, and a shard left without any says so and
+  # passes; when everything runs, the others cannot read them (scripts/doc-tests.ts).
   check-unit-shard:
     name: check-unit (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/5)
     if: inputs.postgres_only != true
