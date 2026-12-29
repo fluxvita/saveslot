@@ -24,6 +24,7 @@ export function TopBar({
   onThemeChange,
   onLocaleChange,
   onSignOut,
+  onOwnName,
 }: {
   readonly session: WebSession | undefined;
   readonly theme: ThemeMode;
@@ -35,6 +36,8 @@ export function TopBar({
   readonly onThemeChange: (mode: ThemeMode) => void;
   readonly onLocaleChange: (locale: ViewerLocale) => void;
   readonly onSignOut: () => void;
+  /** Opens the dialog of one's own name (server mode). */
+  readonly onOwnName: () => void;
 }) {
   const s = getStrings(locale);
   const brand = (
@@ -137,9 +140,15 @@ export function TopBar({
 
           {session?.mode === "server" && (
             <>
-              <span className="wv-user-pill" title={session.user.name}>
+              <button
+                type="button"
+                className="wv-user-pill"
+                aria-label={s.shared.own.open(session.user.name)}
+                title={s.shared.own.open(session.user.name)}
+                onClick={onOwnName}
+              >
                 {session.user.name}
-              </span>
+              </button>
               <button
                 type="button"
                 className="wv-btn wv-btn-sm wv-btn-ghost"

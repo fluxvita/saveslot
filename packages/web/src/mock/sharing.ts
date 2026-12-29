@@ -36,6 +36,8 @@ export interface MockSharing {
   invitations: ArtifactInvitation[];
   shares: ArtifactShare[];
   shared: SharedEntry[];
+  /** The name this account's user filled in. */
+  userName?: string;
 }
 
 export const createMockSharing = (): MockSharing => ({
@@ -150,6 +152,10 @@ function toShared(
 }
 
 /** The answer of a route of sharing; undefined when `path` is of no such route. */
+const TENANT = `tn_${id16("1")}`;
+const nameOf = ({ userName }: MockSharing) =>
+  userName === undefined ? {} : { user_name: userName };
+
 export function handleSharing(
   sharing: MockSharing,
   req: {
@@ -161,6 +167,14 @@ export function handleSharing(
   ask: (kind: string, run: () => void) => Answer,
 ): Answer | undefined {
   const { path, method } = req;
+  if (path === "/web/tenants" && method === "GET")
+    return { status: 200, body: { tenants: [{ tenant: TENANT, own: true, ...nameOf(sharing) }] } };
+  if (path === "/web/tenant" && method === "PATCH") {
+    const { user_name } = JSON.parse(req.body) as { user_name: string | null };
+    if (user_name === null) delete sharing.userName;
+    else sharing.userName = user_name;
+    return { status: 200, body: { tenant: TENANT, ...nameOf(sharing) } };
+  }
   if (path === "/web/shared" && method === "GET")
     return { status: 200, body: { shared: sharing.shared } };
   const evaluate = /^\/web\/shared\/([^/]+)\/evaluate$/.exec(path);

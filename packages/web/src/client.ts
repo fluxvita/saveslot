@@ -52,6 +52,8 @@ import type {
   SlotPolicy,
   SlotsRemoveResult,
   SourcesGetResult,
+  TenantsListResult,
+  TenantsRenameResult,
   TimelineParams,
   TimelineResult,
 } from "@fluxvita/saveslot-contract";
@@ -556,6 +558,22 @@ export class WebClient {
   /** `DELETE …/shares/{share or invitation}` (`artifact.unshare`). */
   unshare(artifact: string, id: string) {
     return this.#call<unknown>("DELETE", `${sharesPath(artifact)}/${encodeURIComponent(id)}`);
+  }
+
+  /** `GET /web/tenants` (`tenants.list`): the name this user filled in for themselves, if any. */
+  async ownName(signal?: AbortSignal): Promise<{ name?: string | undefined }> {
+    const r = await this.#call<TenantsListResult>("GET", "/web/tenants", {
+      ...(signal !== undefined ? { signal } : {}),
+    });
+    return { name: r.tenants.find((x) => x.own)?.user_name };
+  }
+
+  /** `PATCH /web/tenant` (`tenants.rename`): this user's name; null clears it. */
+  async setOwnName(name: string | null): Promise<{ name?: string | undefined }> {
+    const r = await this.#call<TenantsRenameResult>("PATCH", "/web/tenant", {
+      body: { user_name: name },
+    });
+    return { name: r.user_name };
   }
 
   /** `GET /web/shared` (`shared.list`): what others share with this account. */
