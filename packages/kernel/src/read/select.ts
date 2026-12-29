@@ -12,6 +12,7 @@ import type {
   FieldValue,
   ItemId,
 } from "@fluxvita/saveslot-contract-core";
+import { markedTargets } from "../audit/index.ts";
 import { anyPremise, type PremisesOn, premisesOn } from "../delta/index.ts";
 import { actorsNow, type PendingTargets } from "../pending/index.ts";
 import { decodeColumns as decode, type Visibility } from "../request/index.ts";
@@ -163,6 +164,34 @@ export async function changedPremiseCovers(
   }
   if (rows.length === 0) return new Map();
   return (await premisesOn(tx, t, rows, { decode, changed: true, checked: true })).covers;
+}
+
+/**
+ * The rows (entities on a state table) of table `t` a read of the whole of it would show
+ * `possibly_affected` on for `actor`, for the count of `sql` read as a table (04-contract §7
+ * `marks_summary`): those it has marks in effect on, or every one under a table-level mark; a
+ * revoked row is not read, as in `changedPremiseCovers`. Counted by entity, not by segment.
+ */
+export async function markedRows(
+  tx: ReadTx,
+  actor: string,
+  t: CompiledBaseTable,
+): Promise<readonly string[]> {
+  const { targets, whole } = await markedTargets(tx, actor, t.id);
+  if (!whole && targets.length === 0) return [];
+  const { business } = physical(t);
+  const only = whole
+    ? ""
+    : t.time.type === "state"
+      ? "WHERE entity_id = ANY($1)"
+      : "AND row_id = ANY($1)";
+  const live = await tx.query<{ id: string }>(
+    t.time.type === "state"
+      ? `SELECT entity_id AS id FROM ${business} ${only} GROUP BY entity_id`
+      : `SELECT row_id AS id FROM ${business} WHERE NOT revoked ${only}`,
+    (whole ? [] : [[...targets]]) as never,
+  );
+  return live.rows.map((x) => x.id);
 }
 
 /** A business time span `[from, to)`; `to` null: it runs on. */
