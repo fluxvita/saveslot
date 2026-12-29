@@ -7,23 +7,32 @@ import {
   createOpsContext,
   createTenant,
   loadRsql,
+  lookup,
   noteSqlReader,
   resumeMigrations,
   schemaDraft,
   sql,
+  sqlReaderOf,
+  type TenantRef,
   type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
+import { sqlInTx, startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
 import {
+  maintenanceDatabase,
   type RoleDatabase,
   roleDatabase,
   roleName,
+  serverAs,
 } from "../../test-backend/src/role-database.fixture.ts";
 import { ident } from "./app-storage.ts";
-import { MissingGrants, openSqlRole } from "./sql-role.ts";
+import type { ImportHolders } from "./import-holders.ts";
+import { initControlPlane } from "./server-control-plane.ts";
+import { createServerTenant } from "./server-tenant.ts";
+import { MissingGrants, openSqlRole, type SqlRoleOpened } from "./sql-role.ts";
+import { TenantPool } from "./tenant-pool.ts";
 
 const T = 120_000;
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -31,7 +40,7 @@ type Any = any;
 
 it("a table the role may not read is told once a minute for each tenant", () => {
   let now = 0;
-  const told: [string, number][] = [];
+  const told: [string, number | undefined][] = [];
   const m = new MissingGrants((tenant, n) => told.push([tenant, n]), { now: () => now });
   m.tell("a", 1);
   m.tell("a", 2);
@@ -58,10 +67,11 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
   }, T);
 
   let minute = 0;
-  const ctx = () =>
+  const USER = `u_${"4".repeat(26)}`;
+  const ctx = (actor = USER) =>
     createOpsContext({
       tenant: `tn_${"3".repeat(26)}`,
-      actor: `u_${"4".repeat(26)}`,
+      actor,
       trigger: null,
       task: null,
       visibility: { kind: "all" },
@@ -77,8 +87,8 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
     time: { type: "none" },
     fields: [{ name: "word", type: "text", description: "a word" }],
   });
-  const draft = (store: TenantStore, base: number | null, names: string[]) =>
-    schemaDraft(store, ctx(), {
+  const draft = (store: TenantStore, base: number | null, names: string[], as = USER) =>
+    schemaDraft(store, ctx(as), {
       document: { slot: "home", base_version: base, timezone: "UTC", tables: names.map(table) },
     } as never);
 
@@ -97,8 +107,8 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
     } as never);
     return { db, role, store };
   };
-  const ask = async (store: TenantStore, text = "SELECT word FROM notes") =>
-    ((await sql(store, ctx(), { sql: text } as never)) as Any).rows;
+  const ask = async (store: TenantStore, text = "SELECT word FROM notes", as = USER) =>
+    ((await sql(store, ctx(as), { sql: text } as never)) as Any).rows;
   /** The tables of the tenant the role may read. */
   const readable = async (db: RoleDatabase, role: string) =>
     (
@@ -134,7 +144,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
     async () => {
       const { db, role, store } = await tenant("sqlrole_b", true);
       expect(await openSqlRole(store, role)).toEqual({ enabled: true });
-      const missing: number[] = [];
+      const missing: (number | undefined)[] = [];
       noteSqlReader(store, { role, onMissing: (n) => missing.push(n) });
       await draft(store, 1, ["notes", "places"]);
       expect(await readable(db, role)).toEqual(["t_t1_v1", "t_t2_v2"]);
@@ -149,7 +159,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
     async () => {
       const { db, role, store } = await tenant("sqlrole_f", true);
       expect(await openSqlRole(store, role)).toEqual({ enabled: true });
-      const missing: number[] = [];
+      const missing: (number | undefined)[] = [];
       noteSqlReader(store, { role, onMissing: (n) => missing.push(n) });
       const counted = (rule: string) => ({
         name: "counted",
@@ -210,7 +220,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
     async () => {
       const { db, role, store } = await tenant("sqlrole_c", true);
       await openSqlRole(store, role);
-      const missing: number[] = [];
+      const missing: (number | undefined)[] = [];
       noteSqlReader(store, { role, onMissing: (n) => missing.push(n) });
       await db.asServer(`REVOKE SELECT ON t_t1_v1 FROM ${ident(role)}`);
       expect(await ask(store)).toEqual([["plum"]]);
@@ -282,6 +292,201 @@ describe.skipIf(TEST_BACKEND !== "postgres")("restricted SQL's role, on PostgreS
       } as never);
       await draft(store, 1, ["notes", "places"]);
       expect(await ask(store, "SELECT word FROM notes ORDER BY word")).toEqual([["fig"], ["plum"]]);
+    },
+    T,
+  );
+
+  /** A pool of server tenants under `login`, with what it reports of the role. */
+  const pools: (() => Promise<void>)[] = [];
+  afterAll(async () => {
+    for (const close of pools) await close();
+  }, T);
+  const served = async (name: string, login: string, role: string, drop: string[]) => {
+    const { backend, asServer } = serverAs(login);
+    const databases = [roleName(`${name}_ctl`)];
+    const control = await backend.open(
+      { kind: "postgres", cell: "c", database: databases[0] as string },
+      { create: true },
+    );
+    const cp = await initControlPlane(control);
+    const roles: SqlRoleOpened[] = [];
+    const missing: (number | undefined)[] = [];
+    const pool = new TenantPool({
+      control: cp,
+      backend,
+      idleMs: 600_000,
+      now: () => "2026-11-20T10:00:00.000Z",
+      discardStaging: async () => {},
+      discardScratch: async () => {},
+      sqlRole: role,
+      appRole: roleName(`${name}_app`),
+      // As a server has them: the store lent is then another object than the one opened, and the
+      // role is noted on both, for the statements and for the grants at a table's making.
+      holders: {
+        held: async () => false,
+        take: async () => undefined,
+      } as unknown as ImportHolders,
+      onSqlRole: (_, x) => roles.push(x),
+      onSqlRoleMissing: (_, n) => missing.push(n),
+    });
+    pools.push(async () => {
+      await pool.closeAll();
+      await control.close();
+      const at = maintenanceDatabase();
+      for (const d of databases) await asServer(at, `DROP DATABASE ${ident(d)} WITH (FORCE)`);
+      for (const r of [role, roleName(`${name}_app`), ...drop])
+        await asServer(at, `DROP ROLE IF EXISTS ${ident(r)}`);
+    });
+    let users = 0;
+    const tenant = async () => {
+      const t = await createServerTenant({
+        control: cp,
+        backend,
+        owner: `u_${String(++users).padStart(26, "0")}`,
+        cell: "c",
+        cells: new Set(["c"]),
+        now: "2026-11-01T00:00:00.000Z",
+      });
+      const { database } = t.ref as Extract<TenantRef, { kind: "postgres" }>;
+      databases.push(database);
+      return { id: t.id, owner: t.owner, on: (text: string) => asServer(database, text) };
+    };
+    return { pool, tenant, roles, missing };
+  };
+  const plum = async (store: TenantStore, as: string) => {
+    await draft(store, null, ["notes"], as);
+    await write(store, ctx(as), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "the word is plum" }],
+      ops: [{ intent: "insert", table: "notes", set: { word: "plum" } }],
+    } as never);
+  };
+
+  it(
+    "as the service opens a tenant: the statements of sql and lookup run as the role, and it is told",
+    async () => {
+      const login = roleName("sqlrole_h");
+      await serverAs(login).asServer(
+        maintenanceDatabase(),
+        `CREATE ROLE ${ident(login)} LOGIN CREATEDB CREATEROLE`,
+      );
+      const role = roleName("sqlrole_h_sql");
+      const { pool, tenant, roles, missing } = await served("sqlrole_h", login, role, [login]);
+      const t = await tenant();
+      await pool.use(t.id, async ({ store }) => {
+        await plum(store, t.owner);
+        const words = () => ask(store, undefined, t.owner);
+        const counted = async () =>
+          ((await lookup(store, ctx(t.owner), { about: "notes" } as never)) as Any).summary?.count;
+        expect(await words()).toEqual([["plum"]]);
+        expect(await counted()).toBe(1);
+        await t.on("ALTER TABLE t_t1_v1 ENABLE ROW LEVEL SECURITY");
+        expect(await words()).toEqual([]);
+        expect(await counted()).toBe(0);
+        expect(roles).toEqual([{ enabled: true }]);
+        // The role taken from the service's while it is open: answered as the service's, and told.
+        await t.on(`REVOKE ${ident(role)} FROM ${ident(login)} GRANTED BY ${ident(login)}`);
+        expect(await words()).toEqual([["plum"]]);
+        expect(missing).toEqual([undefined]);
+      });
+    },
+    T,
+  );
+
+  it(
+    "several tenants opened at once where the role is not made yet: every one has it",
+    async () => {
+      const login = roleName("sqlrole_i");
+      await serverAs(login).asServer(
+        maintenanceDatabase(),
+        `CREATE ROLE ${ident(login)} LOGIN CREATEDB CREATEROLE`,
+      );
+      const role = roleName("sqlrole_i_sql");
+      const { pool, tenant, roles } = await served("sqlrole_i", login, role, [login]);
+      const tenants = [];
+      for (let i = 0; i < 5; i++) tenants.push(await tenant());
+      const readers = await Promise.all(
+        tenants.map((t) => pool.use(t.id, async ({ store }) => sqlReaderOf(store)?.role)),
+      );
+      expect(readers).toEqual(tenants.map(() => role));
+      expect(roles).toEqual([{ enabled: true }]);
+    },
+    T,
+  );
+
+  it(
+    "a login that sets another role by default, a superuser: used, or not, by what the login may set",
+    async () => {
+      const [login, boss] = [roleName("sqlrole_j"), roleName("sqlrole_j_boss")];
+      const { asServer } = serverAs(login);
+      for (const x of [
+        `CREATE ROLE ${ident(boss)} NOLOGIN SUPERUSER`,
+        `CREATE ROLE ${ident(login)} LOGIN`,
+        `GRANT ${ident(boss)} TO ${ident(login)}`,
+        `ALTER ROLE ${ident(login)} SET role = '${boss}'`,
+      ])
+        await asServer(maintenanceDatabase(), x);
+      const role = roleName("sqlrole_j_sql");
+      const { pool, tenant, roles } = await served("sqlrole_j", login, role, [login, boss]);
+      const t = await tenant();
+      await pool.use(t.id, async ({ store }) => {
+        await plum(store, t.owner);
+        const words = () => ask(store, undefined, t.owner);
+        expect(await words()).toEqual([["plum"]]);
+        await t.on("ALTER TABLE t_t1_v1 ENABLE ROW LEVEL SECURITY");
+        expect(await words()).toEqual([]);
+        expect(roles).toEqual([{ enabled: true }]);
+      });
+    },
+    T,
+  );
+
+  it(
+    "out of time between two of its statements: the transaction goes on as the service's role",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_k", true);
+      await openSqlRole(store, role);
+      const { actor, visibility, now } = ctx();
+      let asked = 0;
+      await store.read(async (tx) => {
+        await expect(
+          sqlInTx(tx, {
+            reader: { role },
+            actor,
+            visibility,
+            now,
+            task: null,
+            params: { sql: "SELECT word FROM notes" },
+            read: `rd_${"5".repeat(26)}` as never,
+            timeoutMs: 1_000,
+            // Begun, armed for the statement, then past the limit.
+            clock: () => (++asked <= 2 ? 0 : 5_000),
+          }),
+        ).rejects.toMatchObject({ code: "sql_timeout" });
+        const r = await tx.query<{ me: string }>("SELECT current_user AS me");
+        expect(r.rows[0]?.me).toBe(db.role);
+      });
+    },
+    T,
+  );
+
+  it(
+    "a role that may read the log as well: not used, and why",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_l", true);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: true });
+      await db.asServer(`GRANT SELECT ON log_content TO ${ident(role)}`);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: false, why: "reads_more" });
+    },
+    T,
+  );
+
+  it(
+    "a role made by another, which the service's role may not grant itself: no_role",
+    async () => {
+      const { db, role, store } = await tenant("sqlrole_m", true);
+      await db.asServer(`CREATE ROLE ${ident(role)} NOLOGIN`);
+      expect(await openSqlRole(store, role)).toEqual({ enabled: false, why: "no_role" });
     },
     T,
   );

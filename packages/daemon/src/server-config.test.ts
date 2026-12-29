@@ -474,6 +474,14 @@ describe("the server mode's configuration", () => {
           what: "another role than SAVESLOT_APP_ROLE",
         },
       ]);
+    // Nor one of PostgreSQL's own.
+    expect(problems({ ...GOOD, SAVESLOT_SQL_ROLE: "pg_read_all_data" })).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_SQL_ROLE",
+        what: "a role name not beginning with pg_",
+      },
+    ]);
   });
 
   it("a whole tenant's deletion waits SAVESLOT_TENANT_DELETION_GRACE seconds, 7 days unset", () => {

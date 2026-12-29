@@ -753,7 +753,12 @@ export function readServerConfig(
   };
   const appRole = take("SAVESLOT_APP_ROLE", false, roleName) ?? DEFAULT_APP_ROLE;
   // Not one role for both: restricted SQL would own the application layer's tables.
-  const sqlRole = take("SAVESLOT_SQL_ROLE", false, roleName) ?? DEFAULT_SQL_ROLE;
+  const sqlRole =
+    take("SAVESLOT_SQL_ROLE", false, (s) => {
+      // PostgreSQL's own roles: each may do more than read a table.
+      if (/^pg_/.test(s)) throw new Bad("a role name not beginning with pg_");
+      return roleName(s);
+    }) ?? DEFAULT_SQL_ROLE;
   if (sqlRole === appRole)
     problems.push({
       kind: "malformed",

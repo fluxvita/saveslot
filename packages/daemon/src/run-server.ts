@@ -1049,7 +1049,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ...(!x.enabled && x.sqlState !== undefined ? { sqlstate: x.sqlState } : {}),
         }),
       onSqlRoleMissing: (tenant, tables) =>
-        warn("restricted_sql_role_missing", { tenant, tables: String(tables) }),
+        warn("restricted_sql_role_missing", {
+          tenant,
+          ...(tables === undefined ? { why: "no_role" } : { tables: String(tables) }),
+        }),
       // Its application-layer storage could not be opened: the tenant serves the kernel; only the
       // operations that use the storage are refused (02-architecture §9 `app_storage_unavailable`).
       onAppStorageUnavailable: (tenant, why) =>

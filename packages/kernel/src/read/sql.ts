@@ -647,8 +647,9 @@ export function refuseFieldLevel(v: Visibility): void {
 /**
  * Sets the session a caller's statement runs in, for the transaction, and gives what puts it back.
  * With a `reader`, its role too, where it may read every one of `tables`, those the statement as
- * rewritten names: asked once, here, before it runs. Where it may not, the statement runs as it
- * would without one, and the reader is told.
+ * rewritten names: asked once, here, before it runs. Whether the role may be set goes by the
+ * session's user, as the database judges it, not by a role the login sets by default. Where it may
+ * not, the statement runs as it would without one, and the reader is told.
  */
 async function enterSession(
   tx: ReadTx,
@@ -660,7 +661,7 @@ async function enterSession(
       ? await tx.query<{ search_path: string }>("SHOW search_path")
       : await tx.query<{ search_path: string; role: string; readable: number | null }>(
           `SELECT current_setting('search_path') AS search_path, current_setting('role') AS role, (
-             SELECT CASE WHEN pg_has_role(current_user, r.oid, 'SET')
+             SELECT CASE WHEN pg_has_role(session_user, r.oid, 'SET')
                  AND has_schema_privilege(r.oid, 'public', 'USAGE') THEN (
                SELECT count(*)::int FROM pg_catalog.pg_class c
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -673,7 +674,7 @@ async function enterSession(
   if (was?.search_path === undefined) throw new Error("the search path is not readable");
   const as = reader !== undefined && was.readable === tables.length ? reader.role : undefined;
   if (reader !== undefined && as === undefined)
-    reader.onMissing?.(tables.length - (was.readable ?? 0));
+    reader.onMissing?.(typeof was.readable === "number" ? tables.length - was.readable : undefined);
   const settings =
     "set_config('standard_conforming_strings', 'on', true), set_config('search_path', 'pg_catalog', true)";
   if (as === undefined) await tx.query(`SELECT ${settings}`);
@@ -836,13 +837,17 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   } catch (e) {
     // Not the database's: the transaction goes on taking statements, as the role it had.
     if (e instanceof ReadError) {
-      await session.leave();
+      // Cancelled by the last statement's limit: the transaction is aborted, and runs nothing more.
+      await session.leave().catch(() => {});
       throw e;
     }
     // Refused by the database, for want of a privilege too: never run again as another role.
     throw failed(e, clock() - begun, input.onDatabaseError ?? logDatabaseError);
   }
-  await session.leave();
+  // Under the last statement's limit still.
+  await session.leave().catch((e: unknown) => {
+    throw failed(e, clock() - begun, input.onDatabaseError ?? logDatabaseError);
+  });
 
   const shown = fetched.slice(0, rowsPerPage);
   // Linked tables read: one fetch a call, so no later page (04-contract «Reading linked tables»).

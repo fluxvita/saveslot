@@ -9,9 +9,10 @@ export interface SqlReader {
   readonly role: string;
   /**
    * Told that a statement ran without the role, as the role may not read every table it names
-   * (one an older process made): how many of them.
+   * (one an older process made): how many of them; undefined when the role itself is gone, or no
+   * longer one the session may set.
    */
-  readonly onMissing?: (missing: number) => void;
+  readonly onMissing?: (missing: number | undefined) => void;
 }
 
 const readers = new WeakMap<object, SqlReader>();

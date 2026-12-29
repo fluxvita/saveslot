@@ -232,10 +232,10 @@ export interface TenantPoolOptions {
    */
   readonly onSqlRole?: (tenant: TenantId, opened: SqlRoleOpened) => void;
   /**
-   * A statement ran as the service's role, as the other may not read every table it names: how many;
-   * at most once a minute for each tenant (02-architecture §9 `restricted_sql_role_missing`).
+   * A statement ran as the service's role, as the other may not read every table it names: how many,
+   * or undefined when that role is gone or no longer one the session may set; at most once a minute for each tenant (02-architecture §9 `restricted_sql_role_missing`).
    */
-  readonly onSqlRoleMissing?: (tenant: TenantId, tables: number) => void;
+  readonly onSqlRoleMissing?: (tenant: TenantId, tables: number | undefined) => void;
   /**
    * A tenant's application-layer storage made, or moved to the role, at its opening, with its
    * layers; or, once a process, one of the first layer that could have two and was not moved
@@ -1631,7 +1631,7 @@ export class TenantPool {
       const reader = reading.enabled
         ? {
             role: sqlRole,
-            onMissing: (tables: number) => {
+            onMissing: (tables: number | undefined) => {
               try {
                 this.#missingGrants.tell(tenant, tables);
               } catch {

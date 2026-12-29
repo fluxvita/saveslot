@@ -49,6 +49,27 @@ function serverCell(): PostgresCell {
   return cell;
 }
 
+/**
+ * A backend whose one cell is the test server, connected to as `login`, and one statement on a
+ * database of it as the server's own user: for a pool of server tenants under a role of its own.
+ */
+export function serverAs(login: string): {
+  readonly backend: PostgresBackend;
+  readonly asServer: (
+    database: string,
+    text: string,
+  ) => Promise<{ readonly rows: Record<string, unknown>[] }>;
+} {
+  const server = serverCell();
+  return {
+    backend: new PostgresBackend({ cells: { c: { ...server, user: login } } }),
+    asServer: async (database, text) =>
+      (await sqlOn(server, database, text)) as { rows: Record<string, unknown>[] },
+  };
+}
+/** Where a role is made or dropped: the server's maintenance database. */
+export const maintenanceDatabase = (): string => serverCell().maintenanceDatabase ?? "postgres";
+
 /** A role name of this run: the run's prefix and `rest`. */
 export const roleName = (rest: string): string => testDatabase(rest);
 
