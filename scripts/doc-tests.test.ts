@@ -13,6 +13,7 @@ import {
   isWebFile,
   plan,
   reach,
+  runAll,
   scriptArgs,
   shardOf,
   WEB_PACKAGES,
@@ -247,4 +248,15 @@ describe("shardOf", () => {
     expect(shards[0]?.args).toEqual(["--bail=1"]);
     expect(shardOf(["a", "b"], []).files).toEqual(["a", "b"]);
   });
+});
+
+it("a group that fails does not keep the ones after it from running, and is not covered by them", () => {
+  const ran: number[] = [];
+  const run = (code: number) => () => {
+    ran.push(code);
+    return code;
+  };
+  expect(runAll([run(0), run(1), run(0), run(2)])).toBe(1);
+  expect(ran).toEqual([0, 1, 0, 2]);
+  expect(runAll([run(0)])).toBe(0);
 });

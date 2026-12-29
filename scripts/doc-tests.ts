@@ -13,7 +13,10 @@
 //
 // That no other test reads them is not taken on trust: when everything runs, each test runs with what
 // it is not listed for made unreadable, so one that reads a document or a web package and is not
-// listed fails there, in the pull request that adds it.
+// listed fails there, in the pull request that adds it. One that passes over a file it cannot read
+// does not fail: those known to (check-company-name, check-conflict-markers, check-product-name,
+// old-log-tables) are listed by hand. What is made unreadable of a web package is each thing in it,
+// not its directory: a test that asks whether `src` is there is told so, and fails when it reads it.
 //
 // Usage: node scripts/doc-tests.ts <unit|prop> [vitest arguments, such as --shard=1/2]
 // In CI only: it changes the modes of the documents and the web packages while tests run (and puts
@@ -36,6 +39,8 @@ export const DOC_TESTS: readonly string[] = [
   "packages/kernel/src/store/format-v1.test.ts",
   "packages/kernel/src/write/literal.test.ts",
   "packages/server/src/mcp/tools.test.ts",
+  "scripts/check-company-name.test.ts",
+  "scripts/check-conflict-markers.test.ts",
   "scripts/check-product-name.test.ts",
   "scripts/check-spec-refs.test.ts",
   "scripts/checks.test.ts",
@@ -48,7 +53,16 @@ export const WEB_PACKAGES: readonly string[] = ["ui", "web"];
 /** The tests that read a file of a web package, by path, outside those packages and their dependents. */
 export const WEB_TESTS: readonly string[] = [
   "packages/daemon/src/server-web.test.ts",
+  "packages/kernel/src/content-readers.test.ts",
+  "packages/kernel/src/old-log-tables.test.ts",
+  "packages/kernel/src/principal-comparisons.test.ts",
+  "packages/service/src/identity.test.ts",
+  "scripts/check-company-name.test.ts",
+  "scripts/check-conflict-markers.test.ts",
+  "scripts/check-product-name.test.ts",
+  "scripts/check-spec-refs.test.ts",
   "scripts/checks.test.ts",
+  "scripts/doc-tests.test.ts",
   "scripts/release-line.test.ts",
   "scripts/shared-sources.test.ts",
   "scripts/smoke-install.test.ts",
@@ -197,15 +211,18 @@ function closing(root: string, paths: readonly string[], run: () => number): num
   }
 }
 
+/** Runs every one, also after one that failed; the first code that is not 0. */
+export function runAll(runs: readonly (() => number)[]): number {
+  const codes = runs.map((run) => run());
+  return codes.find((c) => c !== 0) ?? 0;
+}
+
 /** Runs `part` with `rest` passed on to Vitest; the exit code. */
 function main(root: string, part: Part, rest: readonly string[]): number {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
   const all = scriptArgs(scripts[`test:${part}`]);
   const env = {
     ...process.env,
-    // pnpm reads every package's package.json before it runs a command, to see whether the install is
-    // up to date, and cannot while a package is unreadable.
-    pnpm_config_verify_deps_before_run: "false",
     ...(part === "prop" ? { PROP_DEADLINE: String(Date.now() + PROP_TIME) } : {}),
   };
   const vitest = (...a: string[]): number =>
@@ -213,9 +230,13 @@ function main(root: string, part: Part, rest: readonly string[]): number {
 
   const paths = {
     docs: ["docs", ".changeset", ...readdirSync(root).filter((f) => f.endsWith(".md"))],
-    web: WEB_PACKAGES.map((p) => `packages/${p}`),
+    web: WEB_PACKAGES.flatMap((p) =>
+      readdirSync(join(root, "packages", p))
+        .map((f) => `packages/${p}/${f}`)
+        .filter((f) => isWebFile(f) && !f.endsWith("/node_modules")),
+    ),
   };
-  const names = { docs: "the documents", web: `the web packages (${paths.web.join(", ")})` };
+  const names = { docs: "the documents", web: `the web packages (${WEB_PACKAGES.join(", ")})` };
 
   const changed =
     process.env["GITHUB_EVENT_NAME"] === "pull_request" ? changedFiles(root) : undefined;
@@ -225,29 +246,23 @@ function main(root: string, part: Part, rest: readonly string[]): number {
       ? `All of test:${part} runs. A test that fails because it cannot read a document or a web package goes in DOC_TESTS or WEB_TESTS (scripts/doc-tests.ts).`
       : `The pull request changes only ${[to.docs ? names.docs : [], to.web ? names.web : []].flat().join(" and ")} (${changed?.length} files): of test:${part}, only the tests that can read them run.`,
   );
-  let failed = 0;
-  for (const { files, closed } of plan(root, part, changed)) {
+  const runs = plan(root, part, changed).map(({ files, closed }) => () => {
     const without =
       closed.length === 0 ? "" : `, ${closed.map((c) => names[c]).join(" and ")} unreadable`;
-    let run: () => number;
+    const shut = closed.flatMap((c) => paths[c]);
     if ("except" in files) {
       console.log(`\nEvery test file but the ${files.except.length} that read them${without}.`);
-      run = () => vitest(...all, ...files.except.flatMap((f) => ["--exclude", f]), ...rest);
-    } else {
-      const mine = shardOf(files, rest);
-      console.log(
-        `\n${mine.files.length} of ${files.length} test files in this shard${without}:${mine.files.map((f) => `\n  ${f}`).join("")}`,
-      );
-      if (mine.files.length === 0) continue;
-      run = () => vitest("run", ...mine.files, ...mine.args);
+      const except = files.except.flatMap((f) => ["--exclude", f]);
+      return closing(root, shut, () => vitest(...all, ...except, ...rest));
     }
-    failed ||= closing(
-      root,
-      closed.flatMap((c) => paths[c]),
-      run,
+    const mine = shardOf(files, rest);
+    console.log(
+      `\n${mine.files.length} of ${files.length} test files in this shard${without}:${mine.files.map((f) => `\n  ${f}`).join("")}`,
     );
-  }
-  return failed;
+    if (mine.files.length === 0) return 0;
+    return closing(root, shut, () => vitest("run", ...mine.files, ...mine.args));
+  });
+  return runAll(runs);
 }
 
 if (import.meta.main) {
