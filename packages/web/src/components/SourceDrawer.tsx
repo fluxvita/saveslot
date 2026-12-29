@@ -6,6 +6,7 @@ import type { SourcesGetResult } from "@fluxvita/saveslot-contract";
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { type WebClient, WebError } from "../client.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatTargetLabel } from "../record-format.ts";
 import { pendingItemPath } from "../routes.ts";
@@ -34,6 +35,7 @@ export function SourceDrawer({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const [source, setSource] = useState<SourcesGetResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -126,7 +128,7 @@ export function SourceDrawer({
                 </div>
                 <div className="wv-meta-kv">
                   <span className="wv-meta-k">{s.sourceActor}</span>
-                  <span className="wv-meta-v">{source.actor.name}</span>
+                  <span className="wv-meta-v">{who(source.actor)}</span>
                 </div>
                 <div className="wv-meta-kv">
                   <span className="wv-meta-k">{s.sourceRecordedAt}</span>

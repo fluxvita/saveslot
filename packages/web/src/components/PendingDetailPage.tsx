@@ -9,6 +9,7 @@
 //   deadline timestamp, disabling cancellation cleanly once expired or `item_closed`.
 
 import type {
+  Actor,
   AwaitingDetail,
   AwaitingImpact,
   ConflictDetail,
@@ -35,6 +36,7 @@ import {
 } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import {
   buildLocalResolveCommand,
@@ -105,11 +107,12 @@ function SpansList({
   spans,
   locale,
 }: {
-  readonly spans: readonly (Span & { seq?: number; actor?: { name: string } })[];
+  readonly spans: readonly (Span & { seq?: number; actor?: Actor })[];
   readonly locale: ViewerLocale;
 }) {
   const shape = useContext(Shape);
   const s = getStrings(locale);
+  const who = useWho(locale);
   return (
     <div className="wv-produced-list">
       {spans.map((sp) => (
@@ -122,7 +125,7 @@ function SpansList({
             {sp.seq !== undefined && (
               <span className="wv-meta-chip num">
                 #{sp.seq}
-                {sp.actor !== undefined ? ` · ${sp.actor.name}` : ""}
+                {sp.actor !== undefined ? ` · ${who(sp.actor)}` : ""}
               </span>
             )}
           </div>
@@ -146,6 +149,7 @@ function ImpactDetails({
 }) {
   const shape = useContext(Shape);
   const s = getStrings(locale);
+  const who = useWho(locale);
   const hasAny =
     (impact.overwritten?.length ?? 0) > 0 ||
     (impact.filled_gaps?.length ?? 0) > 0 ||
@@ -165,7 +169,7 @@ function ImpactDetails({
                 className="wv-rev-meta num"
               >
                 <span className="wv-mono-text">{ov.field}</span> ={" "}
-                {shown(shape, ov.field, ov.value, locale)} (#{ov.seq} · {ov.actor.name})
+                {shown(shape, ov.field, ov.value, locale)} (#{ov.seq} · {who(ov.actor)})
               </div>
             ))}
           </div>
@@ -196,7 +200,7 @@ function ImpactDetails({
           <div className="wv-produced-list">
             {impact.reverted.map((rv) => (
               <div key={`${rv.seq}-${rv.fields.join(",")}`} className="wv-rev-meta num">
-                #{rv.seq} · {rv.actor.name} ·{" "}
+                #{rv.seq} · {who(rv.actor)} ·{" "}
                 <span className="wv-mono-text">{rv.fields.join(", ")}</span>
               </div>
             ))}
@@ -262,13 +266,14 @@ function AwaitingSection({
 }) {
   const shape = useContext(Shape);
   const s = getStrings(locale);
+  const who = useWho(locale);
   return (
     <>
       <section className="wv-pending-card">
         <div className="wv-pending-card-head">
           <h2>{s.pendingAwaitingProposalHeading}</h2>
           <span className="wv-meta-chip num">
-            #{detail.proposal.seq} · {detail.proposal.intent} · {detail.proposal.actor.name}
+            #{detail.proposal.seq} · {detail.proposal.intent} · {who(detail.proposal.actor)}
           </span>
         </div>
         {detail.proposal.valid !== undefined && (
@@ -340,6 +345,7 @@ function ConflictSection({
 }) {
   const shape = useContext(Shape);
   const s = getStrings(locale);
+  const who = useWho(locale);
   return (
     <>
       <section className="wv-pending-card">
@@ -348,7 +354,7 @@ function ConflictSection({
           {detail.effective.seq !== undefined && (
             <span className="wv-meta-chip num">
               #{detail.effective.seq}
-              {detail.effective.actor !== undefined ? ` · ${detail.effective.actor.name}` : ""}
+              {detail.effective.actor !== undefined ? ` · ${who(detail.effective.actor)}` : ""}
             </span>
           )}
         </div>
@@ -404,7 +410,7 @@ function ConflictSection({
                     </button>
                   )}
                 </div>
-                <div className="wv-rev-meta">{cand.actor.name}</div>
+                <div className="wv-rev-meta">{who(cand.actor)}</div>
                 {cand.valid !== undefined && (
                   <div className="wv-rev-meta num">
                     {segmentText(cand.valid, locale, shape.timeZone)}
@@ -448,7 +454,7 @@ function ConflictSection({
             <div className="wv-produced-list">
               {detail.reverted_by_previous.map((rv) => (
                 <div key={`${rv.seq}-${rv.fields.join(",")}`} className="wv-rev-meta num">
-                  #{rv.seq} · {rv.actor.name} ·{" "}
+                  #{rv.seq} · {who(rv.actor)} ·{" "}
                   <span className="wv-mono-text">{rv.fields.join(", ")}</span>
                 </div>
               ))}
@@ -786,6 +792,7 @@ export function PendingDetailContent({
   readonly onOpenPendingItem: (itemId: string) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   // Keep cancel button available whenever the server reports the item open and offering `cancel`.
   const allSubmittable = viewerSubmittableDecisions(detail).filter(
     (d) => rejectedDecisions?.has(d) !== true,
@@ -843,7 +850,7 @@ export function PendingDetailContent({
           </div>
           <div className="wv-meta-kv">
             <span className="wv-meta-k">{s.pendingOpenedByLabel}</span>
-            <span className="wv-meta-v">{detail.opened_by.name}</span>
+            <span className="wv-meta-v">{who(detail.opened_by)}</span>
           </div>
           <div className="wv-meta-kv">
             <span className="wv-meta-k">{s.pendingOpenedAtLabel}</span>
@@ -915,7 +922,7 @@ export function PendingDetailContent({
                   )
                 : s.pendingResolvedBanner(
                     decisionLabel(s.pendingDecisionLabels, detail.resolution.decision),
-                    detail.resolution.actor.name,
+                    who(detail.resolution.actor, "within"),
                     formatInstantShort(detail.resolution.at, locale, { includeYear: true }),
                     detail.resolution.seq,
                   )}

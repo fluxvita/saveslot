@@ -8,6 +8,7 @@ import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-cont
 import type { WebClient } from "../client.ts";
 import { runTableDetailLoad } from "../detail-loaders.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
@@ -55,6 +56,7 @@ export function TableDetailPage({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
   const [table, setTable] = useState<BrowsingCatalogTable | null>(null);
   const [activeTab, setActiveTab] = useState<"fields" | "records">("records");
@@ -433,7 +435,7 @@ export function TableDetailPage({
 
           {table.described_by !== undefined && (
             <p className="wv-schema-foot">
-              {s.tableDescribedBy(table.described_by.actor.name, table.described_by.sv)}
+              {s.tableDescribedBy(who(table.described_by.actor, "within"), table.described_by.sv)}
             </p>
           )}
         </div>

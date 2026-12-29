@@ -502,6 +502,10 @@ export interface ViewerStrings extends UiStrings {
   healthSourceRemoved: string;
   revBadge: (rev: number) => string;
   updatedByAt: (actor: string, time: string) => string;
+  /** The person who looks, as who did something. */
+  you: string;
+  /** The same, inside a sentence. */
+  youWithin: string;
   slotLabel: (slot: string) => string;
   slotShort: (index: number, tail: string) => string;
   lastChecked: (time: string) => string;
@@ -1148,6 +1152,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     healthSourceRemoved: "来源已删除",
     revBadge: (rev) => `版本 ${rev}`,
     updatedByAt: (actor, time) => `${actor} · 更新于 ${time}`,
+    you: "你",
+    youWithin: "你",
     slotLabel: (slot) => `空间 ${slot}`,
     slotShort: (index, tail) => `空间 ${index} (···${tail})`,
     lastChecked: (time) => `刚检查于 ${time}`,
@@ -1826,6 +1832,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     healthSourceRemoved: "Source removed",
     revBadge: (rev) => `Rev ${rev}`,
     updatedByAt: (actor, time) => `${actor} · Updated ${time}`,
+    you: "You",
+    youWithin: "you",
     slotLabel: (slot) => `Slot ${slot}`,
     slotShort: (index, tail) => `Slot ${index} (···${tail})`,
     lastChecked: (time) => `Checked ${time}`,

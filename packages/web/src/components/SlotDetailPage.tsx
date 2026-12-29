@@ -12,6 +12,7 @@ import {
   runSlotDetailLoad,
 } from "../detail-loaders.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
+import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
@@ -66,6 +67,7 @@ export function SlotDetailPage({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
+  const who = useWho(locale);
   const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
   const [artifactsNextCursor, setArtifactsNextCursor] = useState<string | undefined>(undefined);
@@ -390,7 +392,7 @@ export function SlotDetailPage({
                     </div>
                     <div className="wv-artifact-card-meta">
                       <span title={formatInstantFull(a.updated_at, locale)}>
-                        {s.updatedByAt(a.updated_by.name, formatInstantShort(a.updated_at, locale))}
+                        {s.updatedByAt(who(a.updated_by), formatInstantShort(a.updated_at, locale))}
                       </span>
                       <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>
                     </div>
