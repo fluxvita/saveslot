@@ -52,9 +52,6 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
  * session's grant when the person last signed in (`oauth_grants.auth_time`), and adds
  * `pending_operations`, the operations waiting to be confirmed (./pending-operations.ts), and
  * `recent_login_issues`, the connections issued directly after a recent sign-in (./recent-login.ts).
- *
- * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
- * database a build of `main` made in between has to be made again.
  */
 export const OAUTH_FORMAT = 6;
 

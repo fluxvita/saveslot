@@ -42,9 +42,6 @@ import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
 /**
  * `control_meta.accounts_format`: the local accounts' tables. 2 records when a web login was
  * established (`web_logins.created_at`).
- *
- * Not sealed: until 0.7.0-rc.0 every change of 0.7.0 to these tables goes into this one step, so a
- * database a build of `main` made in between has to be made again.
  */
 export const ACCOUNTS_FORMAT = 2;
 
