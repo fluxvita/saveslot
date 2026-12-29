@@ -23,7 +23,7 @@ import {
   piecesOver as stretchesOver,
 } from "../pending/index.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { type EndCell, pointWithheld, type Stated } from "./ends.ts";
+import { type EndCell, rowEndGiven, type Stated } from "./ends.ts";
 import { decode, selectOf } from "./select.ts";
 
 /**
@@ -58,7 +58,7 @@ export interface Piece {
 }
 
 /** The fields a unit reads: its own, or every field for "existence". */
-function fieldsOf(t: CompiledBaseTable, unit: readonly string[]): CompiledBaseField[] {
+export function fieldsOf(t: CompiledBaseTable, unit: readonly string[]): CompiledBaseField[] {
   return unit.includes("existence") ? [...t.fields] : t.fields.filter((f) => unit.includes(f.id));
 }
 
@@ -119,15 +119,15 @@ export function piecesOver(
 }
 
 /**
- * `pieces` with those run together that meet at a day only removed content states
- * (03-data-model/03-deletion «Version table»; ends.ts `pointWithheld`): an item's interval has both
+ * `pieces` with those run together that meet at a day no request kept states
+ * (03-data-model/03-deletion «Version table»; ends.ts `rowEndGiven`, on the item's own fields): an item's interval has both
  * its ends, so a day not given takes its cut along. Of the two, what they have in common is kept: a
  * field with the same value in both, the write that gave both; the rest is left out and the piece
  * counts as withheld. The outer ends are the item's own spans, not the cells'.
  */
 export function joinWithheld(
-  t: CompiledBaseTable,
-  ends: readonly EndCell[],
+  fields: readonly string[],
+  cells: readonly EndCell[],
   pieces: readonly Piece[],
   stated: Stated,
 ): Piece[] {
@@ -135,7 +135,7 @@ export function joinWithheld(
   for (const p of pieces) {
     const last = out.at(-1);
     if (last === undefined || last.to === null || last.to !== p.from) out.push(p);
-    else if (!pointWithheld(t, ends, last.to, stated)) out.push(p);
+    else if (rowEndGiven(fields, cells, last.to, stated)) out.push(p);
     else out[out.length - 1] = joined(last, p);
   }
   return out;

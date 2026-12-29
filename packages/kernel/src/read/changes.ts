@@ -33,17 +33,15 @@ import { get, has, isJsonNumber, type Obj } from "../request/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import {
-  cellEnds,
   cellGiver,
   cellWithheld,
   readableContentOf,
+  revokeTaken,
   touchedByPending,
-  type UncelledItem,
-  uncelledItems,
   withholdingIn,
 } from "../store/readable-content.ts";
 import { type ValueOut, valueOut } from "../time/index.ts";
-import { type CellEnds, type EndCell, type Stated, targetEndWithheld } from "./ends.ts";
+import { existenceEndGiven, fieldEndGiven, type Stated } from "./ends.ts";
 import {
   type HistoryInput,
   type HistoryOutput,
@@ -97,8 +95,6 @@ type Cell = RowCell & {
   removed?: boolean | null;
   /** The operation of the event that gave it (`src_event`): a revoke's own, however often recorded. */
   src_op: unknown;
-  /** Where its ends came from (`cellEnds`): null when nothing is withheld, or not a state table. */
-  ends: CellEnds | null;
   /** The block that gave its value (`cellGiver`): null when nothing is withheld. */
   giver: string | null;
 };
@@ -373,9 +369,6 @@ export async function changesInTx(
   // end is read just before the revoke's own operation, which may lie before the window; with no
   // deletion nothing is withheld and the cells before are not needed).
   const byRow = new Map<string, Cell[]>();
-  // Existence a write-back restored, which has no cell, by row: it votes on the ends it cuts (ends.ts
-  // `restoreVotes`). Only where a deletion was ever confirmed: otherwise nothing is withheld.
-  const restores = new Map<string, UncelledItem[]>();
   // The days requests still kept state, of the rows a pending deletion touches (stated-days.ts).
   let days: ReadonlyMap<string, readonly StatedDay[]> = new Map();
   if (until > since) {
@@ -398,29 +391,15 @@ export async function changesInTx(
         `SELECT row_id, field_id, ${interval}, rec_from, rec_to, intent, src_event,
            (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op, revoked, no_value,
            ${cellWithheld("v", withholding, t)} AS withheld, ${cellGiver("v", withholding)} AS giver,
-           ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ${columns.join(", ")}
+           ${state ? revokeTaken("v", withholding) : "NULL::boolean"} AS removed, ${columns.join(", ")}
          FROM ${versions} v
-         WHERE row_id = ANY($3) AND rec_from <= $2 AND (${state && withholding ? "TRUE" : "rec_to IS NULL"} OR rec_to > $1)`,
+         WHERE row_id = ANY($3) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $1)`,
         [since, until, touched.rows.map((x) => x.row_id)] as never,
       );
       for (const row of r.rows) {
-        // A revoke with an interval is content: once a pending deletion took that interval, the
-        // revoke gives nothing (03-deletion «There are two kinds of revoke»), as `as_of` reads its ends (`cellEnds`).
-        const removed =
-          row.field_id === "existence" && row.revoked === true && row.ends !== null
-            ? row.ends.taken
-            : null;
-        const c = withheldAsPlaceholder({ ...row, removed });
+        const c = withheldAsPlaceholder(row);
         byRow.set(c.row_id, [...(byRow.get(c.row_id) ?? []), c]);
       }
-      if (state && withholding)
-        for (const x of await uncelledItems(
-          tx,
-          t.id,
-          touched.rows.map((x) => x.row_id),
-          until,
-        ))
-          restores.set(x.row_id, [...(restores.get(x.row_id) ?? []), x]);
       days = await statedDays(
         tx,
         t,
@@ -435,21 +414,17 @@ export async function changesInTx(
   const valid = (from: string | null, to: string | null): Interval =>
     intervalOf(open(from), open(to), byDate);
   /**
-   * A stretch's interval with an end left out where it came from content a deletion still
-   * pending removed, judged on the target's cells after the operation, else before it (the
-   * decision on interval ends, §3): the entry is marked then.
+   * A stretch's interval, an end left out where it is not given while a deletion is pending
+   * (`given`, by ./ends.ts): the entry is marked then.
    */
   const validOf = (
-    sides: readonly (readonly EndCell[])[],
-    target: string,
     from: string | null,
     to: string | null,
-    prior: (revoke: EndCell) => readonly EndCell[],
-    stated: Stated,
+    given: (p: string | null) => boolean,
   ): ChangeInterval => {
     const whole = valid(from, to);
-    const fromGone = from !== null && targetEndWithheld(sides, target, from, true, stated, prior);
-    const toGone = targetEndWithheld(sides, target, open(to), false, stated, prior);
+    const fromGone = open(from) !== null && !given(from);
+    const toGone = !given(open(to));
     if (!fromGone && !toGone) return whole;
     partial = true;
     const { valid_from, valid_to, valid_to_inclusive, ...rest } = whole as Interval & {
@@ -498,8 +473,6 @@ export async function changesInTx(
     asOf: (s: number) => Cell[],
     op: number,
     options: { readonly decode: typeof decodeOrPlaceholder },
-    endsAsOf: (s: number) => EndCell[],
-    prior: (revoke: EndCell) => readonly EndCell[],
     stated: Stated,
   ): Change["fields"] | undefined => {
     const cells = asOf(atC ? op : op - 1);
@@ -532,10 +505,10 @@ export async function changesInTx(
         }
         const list = runs.flatMap((g) => {
           const a = side(g.v);
-          // Each end judged as any entry's, on the side at c (03-deletion «Version table»).
+          // Each end judged as any entry's (03-deletion «Version table»).
           return a === undefined
             ? []
-            : [{ after: a, valid: validOf([endsAsOf(op)], f.id, g.from, g.to, prior, stated) }];
+            : [{ after: a, valid: validOf(g.from, g.to, (p) => fieldEndGiven(f.id, p, stated)) }];
         });
         if (list.length > 0) fields[f.name] = list;
       }
@@ -559,18 +532,6 @@ export async function changesInTx(
       const fields: Change["fields"] = Object.create(null);
       partial = false;
       const asOf = (s: number) => cells.filter((c) => effective(c, s));
-      // A revoke's end it does not state: the cells as they stood just before the revoke's own
-      // operation (read/ends.ts; 03-deletion «Version table»), not before a later operation that recorded its
-      // cell again. On a state table the rows' earlier cells are loaded above for this.
-      // The cells the ends are judged on: with the restored existence in effect then.
-      const endsAsOf = (s: number): EndCell[] => [
-        ...asOf(s),
-        ...(restores.get(row) ?? []).filter(
-          (c) => c.rec_from <= s && (c.rec_to === null || c.rec_to > s),
-        ),
-      ];
-      const prior = (c: EndCell) =>
-        endsAsOf(Number((c as Cell).src_op ?? (c as Cell).rec_from) - 1);
       const stated = statedBy(days.get(row), op);
       const options = { decode: decodeOrPlaceholder } as const;
       if (stretches.some((x) => x.from < op && op < x.to)) continue;
@@ -580,8 +541,6 @@ export async function changesInTx(
           asOf,
           op,
           options,
-          endsAsOf,
-          prior,
           stated,
         );
         if (end !== undefined)
@@ -661,14 +620,7 @@ export async function changesInTx(
             return {
               ...(p.hideBefore ? {} : { before: p.before }),
               ...(p.hideAfter ? {} : { after: p.after }),
-              valid: validOf(
-                [endsAsOf(op), endsAsOf(op - 1)],
-                "existence",
-                p.from,
-                p.to,
-                prior,
-                stated,
-              ),
+              valid: validOf(p.from, p.to, (x) => existenceEndGiven([after, before], x, stated)),
             };
           });
         for (const f of t.fields) {
@@ -676,7 +628,7 @@ export async function changesInTx(
           if (stretches !== undefined && stretches.length > 0)
             fields[f.name] = stretches.map((p) => ({
               ...changed(p.before ?? null, p.after ?? null),
-              valid: validOf([endsAsOf(op), endsAsOf(op - 1)], f.id, p.from, p.to, prior, stated),
+              valid: validOf(p.from, p.to, (x) => fieldEndGiven(f.id, x, stated)),
             }));
         }
       }

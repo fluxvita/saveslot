@@ -12,7 +12,7 @@
 import type { CompiledBaseTable, FieldId } from "@fluxvita/saveslot-contract-core";
 import { INSTANT_TEXT, physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellEnds, cellWithheld, withholdingIn } from "../store/readable-content.ts";
+import { cellWithheld, withholdingIn } from "../store/readable-content.ts";
 import type { Span } from "./detail.ts";
 
 /** A cell of one row or entity: field, business interval, revoke, its contribution, raw values. */
@@ -30,8 +30,6 @@ export type RowCell = {
   readonly src_k: number | null;
   /** Only when asked for (`withheld`): its value a deletion removed (`cellWithheld`). */
   readonly withheld?: boolean;
-  /** With `withheld`, on a state table: where its ends came from (`cellEnds`; ../read/ends.ts). */
-  readonly ends?: unknown;
 } & Readonly<Record<string, unknown>>;
 
 /**
@@ -62,7 +60,7 @@ export async function rowCellsAt(
   const r = await tx.query<RowCell>(
     `SELECT v.field_id, ${interval}, v.revoked, v.no_value, v.src_event, v.src_field, v.src_k,
        (SELECT e.op FROM log_events e WHERE e.seq = v.src_event) AS src_op,
-       ${o.withheld === true ? `${cellWithheld("v", withholding, t)} AS withheld, ${state ? cellEnds("v", withholding) : "NULL"} AS ends, ` : ""}${cols.join(", ")} FROM ${versions} v
+       ${o.withheld === true ? `${cellWithheld("v", withholding, t)} AS withheld, ` : ""}${cols.join(", ")} FROM ${versions} v
      WHERE v.row_id = $1 AND v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)`,
     [id, op],
   );
