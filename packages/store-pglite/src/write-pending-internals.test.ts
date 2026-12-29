@@ -340,9 +340,9 @@ const REFS = {
   ],
 };
 
-it(
-  "a row a pending deletion took away by a revoke, its table first referred to after: the replay answers as it did, and a write that missed the deletion is refused as before",
-  async () => {
+it.each(["never referred to", "first referred to after"])(
+  "a row a pending deletion took away by a revoke, its table %s: the replay answers, and a write that missed the deletion is judged",
+  async (referred) => {
     const { w, del } = await setup(ROWS);
     const r0 = await w(
       [{ table: "rows", intent: "insert", set: { day: "2026-11-01", b: "0" } }],
@@ -364,21 +364,19 @@ it(
         return (await rowRecords(tx, c, row, asWritten)) !== undefined;
       });
     expect(await replays()).toBe(true);
-    /** A write that missed the deletion: how it is refused. */
-    const missed = () =>
-      w([{ table: "rows", intent: "correct", row, ver: v0, set: { b: "7" } }], "S seven").then(
-        () => "taken",
-        (x: Any) => ({ code: x.code, ...x.detail }),
-      );
-    const before = await missed();
-    expect(before).toMatchObject({ code: expect.stringMatching(/^(revoked|not_found)$/) });
     // A table referring to rows, once the revoke is written: nothing referred to the row then, and
     // the replay puts the revoke in effect as before.
-    await schemaDraft(s.store, ctx(), {
-      document: { slot: "ledger", base_version: 1, timezone: "UTC", tables: [ROWS, REFS] },
-    });
-    expect(await replays()).toBe(true);
-    expect(await missed()).toEqual(before);
+    if (referred === "first referred to after") {
+      await schemaDraft(s.store, ctx(), {
+        document: { slot: "ledger", base_version: 1, timezone: "UTC", tables: [ROWS, REFS] },
+      });
+      expect(await replays()).toBe(true);
+    }
+    const out: Any = await w(
+      [{ table: "rows", intent: "correct", row, ver: v0, set: { b: "7" } }],
+      "S seven",
+    );
+    expect(out.ops[0].fields.b.result).toBe("candidate");
   },
   T,
 );

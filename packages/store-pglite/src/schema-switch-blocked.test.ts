@@ -561,7 +561,7 @@ describe("the first reference to a table a deletion affects", () => {
       expect((await submit(document(2, tables))).outcome).toBe("applied");
       expect(await seen(row)).toBeUndefined();
       await cancel(d.id);
-      expect(await seen(row)).toMatchObject({ title: before.title });
+      expect(await seen(row)).toMatchObject({ values: before.values });
       expect(await rowsOf("SELECT type FROM pending_items WHERE state = 'open'")).toEqual([
         { type: "conflict" },
       ]);
