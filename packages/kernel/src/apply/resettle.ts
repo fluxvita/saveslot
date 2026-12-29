@@ -188,7 +188,7 @@ export async function readResettled(
 }
 
 /** A row's open cells, with the value each holds. */
-async function withValues<T extends { readonly openCells: readonly OpenCell[] }>(
+export async function withValues<T extends { readonly openCells: readonly OpenCell[] }>(
   tx: ReadTx,
   t: CompiledBaseTable,
   rowId: string,

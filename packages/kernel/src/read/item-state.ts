@@ -24,6 +24,7 @@ import {
 } from "../pending/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { type EndCell, rowEndGiven, type Stated } from "./ends.ts";
+import { rightValue } from "./put-right.ts";
 import { decode, selectOf } from "./select.ts";
 
 /**
@@ -42,6 +43,7 @@ export function rowCellsAsOf(
 }
 
 const cellValue = (f: CompiledBaseField, c: RowCell): FieldValue =>
+  rightValue(c) ??
   decode(
     f,
     selectOf(f).map((_, i) => c[`c_${f.id}_${i}`]),

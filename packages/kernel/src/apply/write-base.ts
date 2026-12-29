@@ -332,6 +332,11 @@ export function settleRowChanges(
   renewed: ReadonlySet<string> = new Set(),
   /** Fields whose every cell closes and opens anew, whatever it held (./resettle.ts). */
   renewedFields: ReadonlySet<string> = new Set(),
+  /**
+   * What the open cells hold, by `cellKey`: one that holds another value than its item settles to
+   * closes and opens anew too (./deletion.ts). Absent: not looked at.
+   */
+  held?: ReadonlyMap<string, FieldValue>,
 ): { settled: Settled; changes: Change[] } {
   // Items on fields the table no longer has (a schema switch dropped them): they still decide
   // whether the row or entity exists, on every path that settles it (`SettleTable.gone`).
@@ -371,10 +376,22 @@ export function settleRowChanges(
   const renew = (field: string, src: ItemKey | null) =>
     renewedFields.has(field) ||
     (src !== null && renewed.has(`${src.event}/${src.target}/${src.k}`));
+  const stale = new Set(
+    settled.cells.flatMap((c) => {
+      const k = cellKey(c);
+      const was = held?.get(k);
+      return was !== undefined &&
+        canonicalize(was as JsonValue) !== canonicalize((c.value ?? null) as JsonValue)
+        ? [k]
+        : [];
+    }),
+  );
   const close = [...open]
-    .filter(([k, c]) => !now.has(k) || renew(c.field, c.src))
+    .filter(([k, c]) => !now.has(k) || stale.has(k) || renew(c.field, c.src))
     .map(([, c]) => c);
-  const added = [...now].filter(([k, c]) => !open.has(k) || renew(c.field, c.by)).map(([, c]) => c);
+  const added = [...now]
+    .filter(([k, c]) => !open.has(k) || stale.has(k) || renew(c.field, c.by))
+    .map(([, c]) => c);
   changes.push({
     kind: "cells",
     table: `${physical}__ver`,

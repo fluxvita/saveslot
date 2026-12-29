@@ -116,6 +116,8 @@ import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 
+import { misreadFields } from "./wrong-rows.ts";
+
 /** The kinds of deletion this version refuses (see the file's head). */
 export type RefusedKind =
   | "ops_after_deletion"
@@ -1440,6 +1442,7 @@ export async function planDeletionOf(
             : undefined,
           replayOthers,
           state,
+          await misreadFields(tx, slot, slotShapes, table, id),
         ),
       );
       if (ctx.dropped === true) result = { ...result, items: noItems(result.items) };
