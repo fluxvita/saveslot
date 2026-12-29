@@ -139,7 +139,7 @@ interface Interval {
   valid_to: BizTime | null;        // null = continues indefinitely
   valid_to_inclusive?: DateStr;    // given only when the granularity is date and valid_to is not null: the last day in the interval
 }
-/** The interval of a history changes entry: as Interval, but an end that came from content a deletion still pending removed leaves its key out (left out is not null, which is open; valid_to_inclusive is left out with valid_to), and the entry is marked partially_deleted. */
+/** The interval of a history changes entry: as Interval, but on a row a deletion still pending touches, an end on a day no kept request states for that field leaves its key out (left out is not null, which is open; valid_to_inclusive is left out with valid_to), and the entry is marked partially_deleted. */
 interface ChangeInterval { valid_from?: BizTime | null; valid_to?: BizTime | null; valid_to_inclusive?: DateStr }
 ```
 
@@ -403,7 +403,7 @@ interface Row extends TargetRef {
   historical?: true;             // a historical version read with as_of
   values: Values;                // field name → value. Contains only the requested fields (all by default)
   /** State table: the valid interval of this segment. One row per segment; the segments of the same entity have the same entity and ver.
-   *  In history's as_of, an end from content a deletion still pending removed leaves this key out (valid_to_inclusive is left out with valid_to), and the row is marked partially_deleted;
+   *  In history's as_of, on a row a deletion still pending touches, an end on a day no kept request states for a field read that ends there leaves this key out (valid_to_inclusive is left out with valid_to), and the row is marked partially_deleted;
    *  left out is not open: an open end is valid_to: null. */
   valid_from?: BizTime;
   valid_to?: BizTime | null;

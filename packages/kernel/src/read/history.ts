@@ -1153,7 +1153,7 @@ export async function asOfInTx(
           ver,
           historical: true,
           values: byName(shown.table, s.values),
-          // An end that came from content a deletion still pending removed is left out (§2).
+          // On a row a pending deletion touches, an end no kept request states is left out (§2).
           ...(fromWithheld ? {} : { valid_from: s.from as BizPoint }),
           ...(toWithheld ? {} : { valid_to: s.to as BizPoint | null }),
           ...(date && s.to !== null && !toWithheld
