@@ -89,6 +89,7 @@ import { withOwnEnds } from "../judge/write.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
+import { type TouchedRow, touchedBy } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { GIVING_AGAIN, givesItemsAgain } from "../store/restating.ts";
@@ -113,6 +114,7 @@ import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
+import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
 export type RefusedKind =
@@ -177,6 +179,8 @@ export interface RowPlan {
   readonly removesOthersNow: readonly RemovesOthersNow[];
   /** What stands and a person's choice covers only after the deletion. */
   readonly overridden: readonly NowOverridden[];
+  /** The stretches of its fields that go back to an earlier value. */
+  readonly reverted: readonly RevertedTo[];
 }
 
 /**
@@ -237,6 +241,8 @@ export interface DeletionPlan {
   /** The deletion event's own seq, if it were appended now. */
   readonly self: Seq;
   readonly positions: readonly BlockAddress[];
+  /** The rows and entities it touches: each loses its history from `o` to `self` at the execution. */
+  readonly touched: readonly (TouchedRow & { readonly target: DeletionTarget })[];
   /** The derived writes the deletion appends, as its trial worked them out; none without one. */
   readonly derived?: readonly DerivedWrite[];
   /**
@@ -1578,6 +1584,13 @@ export async function planDeletionOf(
       )),
       ...given,
     );
+    const overridden = nowOverridden(
+      records,
+      table.fields.map((f) => f.id),
+      result.before,
+      result.replay.state,
+      deleted,
+    );
     rows.push({
       table,
       dropped: ctx.dropped === true,
@@ -1596,12 +1609,19 @@ export async function planDeletionOf(
       removesOthersNow: everOthers
         ? await removesOthersNowOf(tx, records, result.before, result.replay.state, events)
         : [],
-      overridden: nowOverridden(
+      overridden,
+      reverted: revertedTo(
         records,
         table.fields.map((f) => f.id),
         result.before,
         result.replay.state,
         deleted,
+        new Set(
+          [...result.items.fates].flatMap(([key, fate]) =>
+            fate.kind === "now_effective" ? [key] : [],
+          ),
+        ),
+        overridden,
       ),
     });
   }
@@ -1714,6 +1734,19 @@ export async function planDeletionOf(
     restated,
     self,
     positions,
+    // Named by the slot's versions, not by `rows`: a row no `RowPlan` is worked out for has its name too.
+    touched: (await touchedBy(tx, positions, self)).map((x) => {
+      const t = lastTable(versions, x.table);
+      return {
+        ...x,
+        target: targetOf({
+          table: { id: x.table, name: t?.name ?? x.table },
+          dropped: droppedIn(versions, x.table),
+          id: x.row,
+          isState: t?.kind === "base" && t.time.type === "state",
+        }),
+      };
+    }),
     items,
     itemEvents,
     affected,
@@ -1752,8 +1785,24 @@ export interface PreviewRow {
    * why (04-contract-types §4.7 `DeletionRowResult.gaps_opened`).
    */
   readonly gaps_opened?: readonly { readonly valid: Interval; readonly cause: GapCause }[];
+  /** State tables: the stretches that have a value again (`gapsClosed`). */
+  readonly gaps_closed?: readonly Interval[];
+  /** Of all of them, when more than are listed. */
+  readonly gaps_closed_total?: number;
+  /** The fields whose value becomes that of another write, each stretch in the order of the days. */
+  readonly reverted_to?: Readonly<Record<string, readonly RevertedToOut[]>>;
+  /** Of all its entries, when more than are listed. */
+  readonly reverted_to_total?: number;
   /** Each required field: the writes (their `write.base` seq) still giving it. */
   readonly basis?: Readonly<Record<string, readonly Seq[]>>;
+}
+
+export interface RevertedToOut {
+  readonly value: FieldValue;
+  readonly from_seq?: Seq;
+  readonly schema_const?: { readonly sv: number };
+  readonly valid?: Interval;
+  readonly reason: RevertedTo["reason"];
 }
 
 type GapCause = "required_field_removed" | "revocation_extended";
@@ -1812,6 +1861,37 @@ function coveredBefore(before: RowState, revoke: Item, s: Stretch): boolean {
   );
 }
 
+/** How many stretches a row's `reverted_to` and `gaps_closed` list each, the earliest. */
+const STRETCHES_LISTED = 50;
+
+/** `reverted_to` of a row, by field name; nothing when no field goes back. */
+function revertedOut(
+  r: RowPlan,
+  name: (f: FieldId) => string,
+): Pick<PreviewRow, "reverted_to" | "reverted_to_total"> {
+  if (r.reverted.length === 0) return {};
+  const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
+  const out: Record<string, RevertedToOut[]> = {};
+  // The earliest over all the fields; an open beginning first. Of one day, in the fields' order.
+  const from = (x: RevertedTo) => x.valid.from ?? "";
+  const first = [...r.reverted].sort((a, b) =>
+    from(a) < from(b) ? -1 : from(a) > from(b) ? 1 : 0,
+  );
+  for (const x of first.slice(0, STRETCHES_LISTED)) {
+    out[name(x.field)] ??= [];
+    out[name(x.field)]?.push({
+      value: x.value,
+      ...("sv" in x.from ? { schema_const: { sv: x.from.sv } } : { from_seq: x.from.seq }),
+      ...(r.isState ? { valid: intervalOut(x.valid, byDate) } : {}),
+      reason: x.reason,
+    });
+  }
+  return {
+    reverted_to: out,
+    ...(first.length > STRETCHES_LISTED ? { reverted_to_total: first.length } : {}),
+  };
+}
+
 /** The preview's rows: each listed row's outcome, what it is after, and what it rests on. */
 export function previewRows(plan: DeletionPlan): PreviewRow[] {
   const out: PreviewRow[] = [];
@@ -1851,6 +1931,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       continue;
     }
     let after: PreviewRow["after"];
+    let gapsOut: Pick<PreviewRow, "gaps_opened" | "gaps_closed" | "gaps_closed_total"> = {};
     if (!r.isState) {
       const values: Record<string, FieldValue> = {};
       for (const [f, stretches] of fields) {
@@ -1896,12 +1977,24 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
         valid: intervalOut({ from: g.from, to: g.to }, byDate),
         cause: g.cause,
       }));
-      if (gaps.length > 0) {
-        out.push({ target, result: outcome, after, gaps_opened: gaps, basis });
-        continue;
-      }
+      const closed = r.result.result.existedBefore
+        ? gapsClosed(r.result.before, state).map((g) => intervalOut(g, byDate))
+        : [];
+      gapsOut = {
+        ...(gaps.length > 0 ? { gaps_opened: gaps } : {}),
+        ...(closed.length > 0 ? { gaps_closed: closed.slice(0, STRETCHES_LISTED) } : {}),
+        ...(closed.length > STRETCHES_LISTED ? { gaps_closed_total: closed.length } : {}),
+      };
     }
-    out.push({ target, result: outcome, ...back, after, basis });
+    out.push({
+      target,
+      result: outcome,
+      ...back,
+      after,
+      ...gapsOut,
+      ...revertedOut(r, name),
+      basis,
+    });
   }
   return out;
 }

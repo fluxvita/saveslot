@@ -41,7 +41,8 @@ export {
 } from "./delete/replay.fixture.ts";
 export { stateAt, targetDelta } from "./delta/index.ts";
 // One judgement on a state, for a test asking what a decision would do now.
-export { judgeOp } from "./judge/index.ts";
+// A row's state as a reader sees it, apart from what the preview works out of it.
+export { judgeOp, view } from "./judge/index.ts";
 export { removalOwnDepsOnlyForTests } from "./judge/others.ts";
 export { writeBackGiversOnlyForTests, writeBackRegistrarsOffForTests } from "./judge/revert.ts";
 export {

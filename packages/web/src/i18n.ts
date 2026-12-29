@@ -476,6 +476,11 @@ export interface ViewerStrings extends UiStrings {
   privacyDeleteRemovesOthersHeading: string;
   privacyDeleteRemovesOthersNote: string;
   privacyDeleteRemovesOthersWriters: (writers: readonly string[]) => string;
+  privacyDeleteGoesBack: (field: string, value: string) => string;
+  privacyDeleteReappears: (periods: string) => string;
+  privacyDeleteHistoryHeading: string;
+  privacyDeleteHistoryNote: string;
+  privacyDeleteHistoryValuesStay: string;
   privacyDeleteOverriddenHeading: string;
   privacyDeleteOverriddenNote: string;
   privacyDeleteOverriddenBy: (decision: string) => string;
@@ -1125,6 +1130,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteRemovesOthersNote:
       "删除这些源数据后，之前受限的撤回、撤销或裁决会随之生效，进而移除其他写者写入的数据。",
     privacyDeleteRemovesOthersWriters: (writers) => `受影响写者：${writers.join("、")}`,
+    privacyDeleteGoesBack: (field, value) => `${field} 回到 ${value}`,
+    privacyDeleteReappears: (periods) => `这段时间的值会重新出现：${periods}`,
+    privacyDeleteHistoryHeading: "会失去一段历史的行",
+    privacyDeleteHistoryNote:
+      "删除执行之后，这些行从标出的那次操作起、到确认这次删除为止是什么样，都读不到了，没被删的字段也一样。",
+    privacyDeleteHistoryValuesStay: "现在的值不变",
     privacyDeleteOverriddenHeading: "将被之前的冲突处理结果盖住的时段",
     privacyDeleteOverriddenNote:
       "这些时段现在的内容本身没有被删除：可能是一个值，也可能是有人撤销后没有值。删除这些源数据后，之前处理冲突时选定的值会延伸到这里，盖住它们。",
@@ -1807,6 +1818,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteRemovesOthersNote:
       "Deleting these sources lets an earlier undo, revoke, or decision take effect and remove data written by another writer.",
     privacyDeleteRemovesOthersWriters: (writers) => `Writers affected: ${writers.join(", ")}`,
+    privacyDeleteGoesBack: (field, value) => `${field} goes back to ${value}`,
+    privacyDeleteReappears: (periods) => `The values for this period will reappear: ${periods}`,
+    privacyDeleteHistoryHeading: "Rows that lose part of their history",
+    privacyDeleteHistoryNote:
+      "Once the deletion is carried out, what these rows were from the operation shown to the confirmation can no longer be read, fields not deleted included.",
+    privacyDeleteHistoryValuesStay: "Its values do not change",
     privacyDeleteOverriddenHeading: "Periods an earlier conflict decision will cover",
     privacyDeleteOverriddenNote:
       "What stands in these periods is not deleted itself: a value, or none where somebody revoked it. After these sources are deleted, the value chosen in an earlier conflict extends over them.",

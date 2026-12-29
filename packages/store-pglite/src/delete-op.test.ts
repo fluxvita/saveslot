@@ -807,6 +807,7 @@ describe("a deletion previewed and confirmed", () => {
           target: { table: "lunches", row },
           result: "fields_reverted",
           after: { values: { amount: "45" } },
+          reverted_to: { amount: [{ value: "45", from_seq: said, reason: "later_write_removed" }] },
           basis: { amount: [said] },
         },
       ]);
@@ -1339,8 +1340,15 @@ describe("at confirmation: replayed, then handle_expired, then preview_outdated"
       // The same receipt, rebuilt from the event: the rows' targets, outcomes and new `ver`; their
       // details omitted.
       const { replayed, omitted, rows, ...rest } = again;
-      const { rows: firstRows, ...firstRest } = first;
-      expect([replayed, omitted]).toEqual([true, ["rows"]]);
+      const {
+        rows: firstRows,
+        history_erased: _lost,
+        history_erased_total: lost,
+        history_erased_tables: _tables,
+        ...firstRest
+      } = first;
+      // Nor the rows that lose a stretch of their history (`lists`).
+      expect([replayed, omitted, lost]).toEqual([true, ["rows", "lists"], 1]);
       expect(rest).toEqual(firstRest);
       expect(rows).toEqual(
         firstRows.map((r) => ({ target: r.target, result: r.result, ver: r.ver })),

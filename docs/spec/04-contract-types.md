@@ -1007,6 +1007,12 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   /** Values that stand (before, given by the write seq) and that a choice made in a conflict (by: the resolve) covers only after the deletion: one entry for each stretch of a field, with the value it gets (after; null: no value).
    *  Computed, not in the deletion event. Not given when there are none; no cap, so there is no total. */
   now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value | null; after: Value | null }>;
+  /** The rows and entities that will lose a stretch of their history when the deletion is carried out (data-model "The version table when a deletion is executed"): from `from` (the start o defined there, an operation number: usually the earliest write deleted, or an earlier confirmation or cancellation of a deletion) to the confirmation, what they were then can no longer be read, fields not deleted included.
+   *  values_unchanged: the row exists and its values now stay as they are; only the history goes. A row that exists neither before nor after (revoked) does not carry it: the values kept on it may change.
+   *  Not given when there are none; at most 50, with the total. Rows that are not in the per-row results and rows whose result is sources_changed come first, then the others; each group by table ID, then row ID. history_erased_tables has the number of rows of each table (all of them), with dropped_table for a dropped one. Computed, not in the deletion event; not given for the deletion of a whole slot. */
+  history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: Array<{ table: TableName; dropped_table?: TableId; count: number }>;
   /** Items that will be superseded because of the deletion. */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
@@ -1049,9 +1055,17 @@ interface DeletionRowResult {
    *  a write that falls within the extended part does not carry all required fields and cannot support this segment. */
   gaps_opened?: Array<{ valid: Interval; cause: "required_field_removed" | "revocation_extended" }>;
   cleared?: FieldName[];             // kept_fields_cleared: the fields that become empty
-  /** fields_reverted: each field that goes back to an earlier value. */
-  /** Exactly one of from_seq and schema_const is present: either the value of a particular write is gone back to, or the value gone back to is a constant backfill filled in when schema version sv was switched (there is no write to point to). */
-  reverted_to?: Record<FieldName, { value: Value; from_seq?: Seq; schema_const?: { sv: Sv }; valid?: Interval; reason: "later_write_removed" | "revert_source_removed" }>;
+  /** Each field whose value becomes that of another write, one entry for each stretch, in the order of time; valid on state tables only. Not given when there are none, nor when the whole row is deleted.
+   *  A stretch is listed where the value after the deletion is different from the one before (or there was none), and the write that gives it was in effect before the deletion too. That write may be earlier than the one deleted, or later: a write given no end stopped at the deleted write, and extends over the stretch after the deletion.
+   *  Not listed: a stretch where the value is the same and only its giver changes; one where an optional field becomes empty (see after); a value of a write that takes effect because of the deletion (in now_effective); what a choice made in a conflict covers (in now_overridden). Adjacent stretches with the same value, origin and reason are one entry.
+   *  Exactly one of from_seq and schema_const is present: the value of a particular write, or a constant backfill filled in when schema version sv was switched to (there is no write to point to). from_seq is the write that said the value, also where an undo or a resolution wrote it back.
+   *  At most 50 entries for each row, the earliest of all its fields; when there are more, reverted_to_total gives the number of all of them.
+   *  reason says why the stretch was otherwise before, the first that applies: revert_source_removed, an undo had written back the value (or its absence); revoke_removed, a revoke left the entity without a value there; otherwise later_write_removed, a write that lay over it, or that another write's end stopped at, is deleted. */
+  reverted_to?: Record<FieldName, Array<{ value: Value; from_seq?: Seq; schema_const?: { sv: Sv }; valid?: Interval; reason: "later_write_removed" | "revert_source_removed" | "revoke_removed" }>>;
+  reverted_to_total?: number;
+  /** State tables only: the intervals without a value before the deletion and with one after it, the counterpart of gaps_opened; adjacent ones are one. Not given when there are none, nor for an entity that does not exist before the deletion. The values are in reverted_to or now_effective. Computed, not in the deletion event. At most 50, the earliest; when there are more, gaps_closed_total gives the number of all of them. */
+  gaps_closed?: Interval[];
+  gaps_closed_total?: number;
   /** For each required field, the contributions of the writes that remain after the deletion (an empty array = none): the row continues to exist because of them. */
   basis?: Record<FieldName, Seq[]>;
   /** This row is kept, but its external key is removed together with the deleted contributions: if a connector later syncs the same record again, it adds a different row. See also the warning external_key_resync. */
@@ -1079,7 +1093,7 @@ Example:
   "rows": [{
     "target": { "table": "ledger.expenses", "row": "r_01JC8Z…" }, "result": "fields_reverted",
     "after": { "values": { "date": "2026-11-10", "category": "Dining", "amount": { "value": "45", "unit": "CNY" } } },
-    "reverted_to": { "amount": { "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" } },
+    "reverted_to": { "amount": [{ "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" }] },
     "basis": { "date": [21], "category": [21], "amount": [21] }
   }],
   "now_effective": [], "now_effective_total": 0,
@@ -1095,7 +1109,7 @@ Example:
 When it goes back to a backfill value from a schema switch (there is no write to point to), an entry of `reverted_to` is:
 
 ```json
-{ "currency": { "value": "CNY", "schema_const": { "sv": 3 }, "reason": "later_write_removed" } }
+{ "currency": [{ "value": "CNY", "schema_const": { "sv": 3 }, "reason": "later_write_removed" }] }
 ```
 
 The preview result of **a whole-slot deletion** (`kind: "slot"`, data-model "Deleting a whole slot") has a shape of its own:
@@ -2342,6 +2356,10 @@ interface DeleteResult extends CommonResult {
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
   now_overridden?: DeletionPreviewResult["now_overridden"];
+  /** As in the preview, with the end of each stretch too: to is the confirmation, the seq of this receipt. Read as of an operation from `from` up to, not including, `to`, the row is not listed once the deletion is carried out. */
+  history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: DeletionPreviewResult["history_erased_tables"];
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];
@@ -2363,7 +2381,7 @@ interface DeleteResult extends CommonResult {
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
    *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target, its result, absent_before and its new ver (a replayed receipt has absent_before for entities only): the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
-   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total). */
+   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total); reverted_to and gaps_closed of the per-row results (as rows); history_erased with its total and tables (as lists). */
   omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
@@ -2383,7 +2401,7 @@ Example:
   "totals": { "sources": 1, "rows": 1, "derived": 1 },
   "rows": [{ "target": { "table": "ledger.expenses", "row": "r_01JC8Z…" }, "result": "fields_reverted",
     "after": { "values": { "date": "2026-11-10", "category": "Dining", "amount": { "value": "45", "unit": "CNY" } } },
-    "reverted_to": { "amount": { "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" } },
+    "reverted_to": { "amount": [{ "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" }] },
     "basis": { "date": [21], "category": [21], "amount": [21] },
     "ver": "v42.0" }],
   "rows_total": 1,

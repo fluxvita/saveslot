@@ -149,11 +149,13 @@ const DEL = (() => {
         result: "fields_reverted",
         after: { values: { date: "2026-11-10", amount: { value: "45", unit: "CNY" } } },
         reverted_to: {
-          amount: {
-            value: { value: "45", unit: "CNY" },
-            from_seq: 21,
-            reason: "later_write_removed",
-          },
+          amount: [
+            {
+              value: { value: "45", unit: "CNY" },
+              from_seq: 21,
+              reason: "later_write_removed",
+            },
+          ],
         },
         basis: { date: [21] },
         co_evidence: [{ seq: 21, fields: ["date"], sources: [S("C")] }],
@@ -3194,10 +3196,12 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
         ? {
             ...r,
             reverted_to: {
-              amount: {
-                ...r.reverted_to?.amount,
-                valid: { valid_from: "2026-11-01", valid_to: "2026-11-10" },
-              },
+              amount: [
+                {
+                  ...r.reverted_to?.amount?.[0],
+                  valid: { valid_from: "2026-11-01", valid_to: "2026-11-10" },
+                },
+              ],
             },
           }
         : r,
@@ -3277,6 +3281,61 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(renderStrict("deletion_apply", DEL.receipt)).toContain(
       "With the deletion, a choice made in a conflict now covers what stood here:",
     );
+  });
+
+  it("days that have a value again, why a value comes back, and the rows that lose history", () => {
+    const target = { table: "budgets", entity: ENT };
+    const more = {
+      rows: [
+        {
+          target,
+          result: "resegmented",
+          gaps_closed: [{ valid_from: "2026-11-01", valid_to: "2026-11-05" }],
+          gaps_closed_total: 52,
+          reverted_to_total: 62,
+          reverted_to: {
+            amount: [
+              {
+                value: "3000",
+                from_seq: 21,
+                valid: { valid_from: "2026-11-01", valid_to: "2026-11-05" },
+                reason: "revoke_removed",
+              },
+              {
+                value: "2000",
+                from_seq: 22,
+                valid: { valid_from: "2026-11-05", valid_to: "2026-11-09" },
+                reason: "revert_source_removed",
+              },
+            ],
+          },
+        },
+      ],
+      history_erased: [
+        { target: { table: "expenses", row: ROW("7") }, from: 24, values_unchanged: true },
+        { target, from: 21 },
+      ],
+      history_erased_total: 60,
+      history_erased_tables: [
+        { table: "expenses", count: 58 },
+        { table: "expenses", dropped_table: "t3", count: 2 },
+      ],
+    };
+    const text = outside(renderStrict("deletion_preview", { ...preview, ...more }));
+    expect(text).toMatch(
+      /The values for this period will reappear: 2026-11-01 .*2026-11-05.* \(51 more not listed\)/,
+    );
+    expect(text).toContain("and 60 more periods go back to an earlier value or have one again");
+    expect(text).toMatch(
+      /amount 2026-11-01 .* again \(from #21\): the revoke there no longer applies/,
+    );
+    expect(text).toMatch(
+      /amount 2026-11-05 .*goes back to .*\(from #22\): what an undo had written back there is deleted/,
+    );
+    expect(text).toContain("fields not deleted included (60):");
+    expect(text).toMatch(/expenses .* from #24 \(its values do not change\)/);
+    expect(text).toMatch(/budgets .* from #21\n/);
+    expect(text).toMatch(/all of them by table: expenses 58, expenses \(dropped, .*\) 2/);
   });
 
   it("the receipt's states: each place, its state and since when, never that every backup was erased", () => {

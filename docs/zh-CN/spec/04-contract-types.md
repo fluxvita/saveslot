@@ -1009,6 +1009,12 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 本身没被删的值（before，由写入 seq 给出），删除之后才被某次冲突处理（by：那次 resolve）选定的值盖住：每个字段的每一段一条，after 是删后的值（null：无值）。
    *  现算，不进删除事件。没有时不给；没有上限，所以不另给总数。 */
   now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value | null; after: Value | null }>;
+  /** 删除执行时会失去一段历史的行与实体（data-model「删除执行时的版本表」）：从 from（那里定义的起点 o，一个操作号：通常是最早一次被删的写入，也可以是更早的一次删除确认或撤回）起，到确认这次删除为止，当时是什么样读不到了，没被删的字段也一样。
+   *  values_unchanged：这一行存在，且现在的值不变，只是历史没了；删除前后都不存在（已撤销）的行不带，留在行上的值可能变。
+   *  没有时不给；最多 50 条，另给总数。先列逐行结果里没有的行和结论为 sources_changed 的行，再列其余；各自按表 ID、行 ID 排。history_erased_tables 按表给行数（全部），已去掉的表带 dropped_table。现算，不在删除事件里；整个 slot 的删除不给。 */
+  history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: Array<{ table: TableName; dropped_table?: TableId; count: number }>;
   /** 将因删除被取代的事项。 */
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
@@ -1051,9 +1057,17 @@ interface DeletionRowResult {
    *  落在延伸部分里的写入没带齐必填字段，撑不起这一段。 */
   gaps_opened?: Array<{ valid: Interval; cause: "required_field_removed" | "revocation_extended" }>;
   cleared?: FieldName[];             // kept_fields_cleared：变空的字段
-  /** fields_reverted：每个回到更早值的字段。 */
-  /** from_seq 与 schema_const 必有其一：回到的是哪次写入的值，或回到的是 schema 第 sv 版切换时常量 backfill 的补值（没有写入可指）。 */
-  reverted_to?: Record<FieldName, { value: Value; from_seq?: Seq; schema_const?: { sv: Sv }; valid?: Interval; reason: "later_write_removed" | "revert_source_removed" }>;
+  /** 值变成另一次写入的值的字段，每一段一条，按时间先后；valid 只在状态类表上给。没有时不给，整行删除时也不给。
+   *  列的是这样的段：删后的值与删前的不同（或删前无值），而给出删后那个值的写入在删除之前就已生效。那次写入可以比被删的早，也可以比它晚：没写终点的写入，终点原来停在被删的写入上，删除后延伸过来。
+   *  不列：值相同、只换了给出者的段；可选字段变成无值的段（看 after）；因删除才生效的写入给出的值（在 now_effective）；被某次冲突处理盖住的（在 now_overridden）。相邻两段的值、出处与 reason 都相同时合成一段。
+   *  from_seq 与 schema_const 二者必有其一：某次写入的值，或 schema 切换到 sv 那一版时补出的常量（没有写入可指）。from_seq 是说出这个值的那次写入，经撤回或处理写回的也一样。
+   *  每行最多列 50 条，取各字段合起来最早的；超出时 reverted_to_total 给出全部条数。
+   *  reason 说的是删前那一段为什么是另一个样子，依次取第一个符合的：revert_source_removed，那里的值（或无值）是某次撤回写回的；revoke_removed，实体在那里被一次撤销弄成无值；其余取 later_write_removed，即盖在那里的写入、或挡住了另一次写入终点的写入被删。 */
+  reverted_to?: Record<FieldName, Array<{ value: Value; from_seq?: Seq; schema_const?: { sv: Sv }; valid?: Interval; reason: "later_write_removed" | "revert_source_removed" | "revoke_removed" }>>;
+  reverted_to_total?: number;
+  /** 仅状态类表：删除前无值、删除后有值的区间，与 gaps_opened 相对；相邻的合成一段。没有时不给，删除前不存在的实体也不给。值写在 reverted_to 或 now_effective 里。现算，不在删除事件里。最多列最早的 50 段；超出时 gaps_closed_total 给出全部段数。 */
+  gaps_closed?: Interval[];
+  gaps_closed_total?: number;
   /** 每个必填字段删除后还剩哪些写入的贡献（空数组 = 没有了）：这一行靠它们继续存在。 */
   basis?: Record<FieldName, Seq[]>;
   /** 这一行保留下来，但它的来源键随被删的贡献一起去掉：之后连接器再同步同一条记录，会新增另一行。另见提醒 external_key_resync。 */
@@ -1081,7 +1095,7 @@ interface Span extends Interval { values: Values | null }
   "rows": [{
     "target": { "table": "ledger.expenses", "row": "r_01JC8Z…" }, "result": "fields_reverted",
     "after": { "values": { "date": "2026-11-10", "category": "餐饮", "amount": { "value": "45", "unit": "CNY" } } },
-    "reverted_to": { "amount": { "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" } },
+    "reverted_to": { "amount": [{ "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" }] },
     "basis": { "date": [21], "category": [21], "amount": [21] }
   }],
   "now_effective": [], "now_effective_total": 0,
@@ -1097,7 +1111,7 @@ interface Span extends Interval { values: Values | null }
 落回 schema 切换的补值时（没有写入可指），`reverted_to` 的一项是：
 
 ```json
-{ "currency": { "value": "CNY", "schema_const": { "sv": 3 }, "reason": "later_write_removed" } }
+{ "currency": [{ "value": "CNY", "schema_const": { "sv": 3 }, "reason": "later_write_removed" }] }
 ```
 
 **整个 slot 的删除**（`kind: "slot"`，data-model「整个 slot 的删除」）的预览结果另成一种形状：
@@ -2345,6 +2359,10 @@ interface DeleteResult extends CommonResult {
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
   now_overridden?: DeletionPreviewResult["now_overridden"];
+  /** 同预览，另给每一段的终点：to 是这次确认，即本回执的 seq。删除执行之后，按 from（含）到 to（不含）之间的操作读，这一行不列出。 */
+  history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
+  history_erased_total?: number;
+  history_erased_tables?: DeletionPreviewResult["history_erased_tables"];
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];
@@ -2366,7 +2384,7 @@ interface DeleteResult extends CommonResult {
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
    *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标、result、absent_before 与新 ver（重发得到的回执只对实体有 absent_before）：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
-   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）。 */
+   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）；逐行结果里的 reverted_to、gaps_closed（记作 rows）；history_erased 连同它的总数与逐表行数（记作 lists）。 */
   omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
@@ -2386,7 +2404,7 @@ interface DeleteResult extends CommonResult {
   "totals": { "sources": 1, "rows": 1, "derived": 1 },
   "rows": [{ "target": { "table": "ledger.expenses", "row": "r_01JC8Z…" }, "result": "fields_reverted",
     "after": { "values": { "date": "2026-11-10", "category": "餐饮", "amount": { "value": "45", "unit": "CNY" } } },
-    "reverted_to": { "amount": { "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" } },
+    "reverted_to": { "amount": [{ "value": { "value": "45", "unit": "CNY" }, "from_seq": 21, "reason": "later_write_removed" }] },
     "basis": { "date": [21], "category": [21], "amount": [21] },
     "ver": "v42.0" }],
   "rows_total": 1,
