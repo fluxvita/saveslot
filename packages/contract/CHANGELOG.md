@@ -1,5 +1,25 @@
 # @fluxvita/saveslot-contract
 
+## 0.7.0-rc.1
+
+### Minor Changes
+
+- 4225137: A source can now be deleted, and the deletion cancelled, when it wrote to a row that a schema change filled a constant `backfill` into. Until now such a deletion was refused whole. On a table that keeps values over time, a filled stretch is removed with any source that stated one of its ends, and comes back when the deletion is cancelled; on the other tables the constant stays for as long as the row does.
+  
+  One case is still refused (`not_in_this_version`, `kind` `item_numbered_anew`): a write was undone after the schema change while a filled constant lay over it, and the deletion would take that constant away, leaving the undo more to put back. Nothing is deleted then. The error names the undone operation in `undone`: deleting every source of that operation together with the others may go through. Cancelling a deletion can be refused for the same reason while a later deletion of the same rows is pending; the error then names in `deletions` those to cancel first.
+  
+  Releases before 0.7.0 did not always record who stated the day a filled stretch begins or ends on. A deletion finds those days in the log and clears them with the source. Should it meet one it cannot clear, it is refused whole (`kind` `day_without_source`), and nothing is deleted.
+  
+  Incompatible: `source_deletion_lost` is removed from `SchemaImpact` and from the `schema` part of the result of `pending_resolve`, with the lines that the MCP server, the CLI and the web viewer wrote for it. It listed the tables whose earlier sources a schema change made undeletable, and there are none now. A client that reads it should stop; drafts and decisions made with 0.6.x read as before, without it.
+- e152382: An Artifact is no longer marked as needing repair because a provider of linked tables could not be reached for a moment: its health stays what it was, and the health check says to check again later. A problem of the health check now also carries `reason` and `retry_after` when a query was `unavailable`.
+- 28947e6: The preview and the receipt of a deletion say when a row comes back. A deletion can take a revoke with an interval out of effect, when the interval's dates came only from what is deleted; the row is then there again. Until now it was listed as kept, with some fields going back to an earlier value. Its result now has `absent_before: true`, and the command line, the MCP text and the web page say that it did not exist before the deletion and does after it.
+- e745430: `saveslot verify` now lists values that read as something other than what the log gives, and `saveslot verify --repair` shows each one as it is and as it should be, and puts them all right once you confirm. Two kinds are left by earlier versions: totals of a derived table imported before 0.6.2 from a log with a deletion carried out, and rows whose unit or decimal places changed while a deletion was pending that was then cancelled, on 0.6.0 or earlier (5 kg read as 5 g). If either may have happened to you, run `saveslot verify` after the upgrade, and put the values right before you change the structure of the table: such a change fails while one of its rows is wrong. A row a pending deletion touches has to wait until that deletion is cancelled or carried out. A wrong row that makes the rule of a derived table fail is put right too, and the table is worked out after; until then it is named as not checked. Reads as of a moment before the repair still give what was read then. A connection that read one of the wrong values sees `possibly_affected` on that row afterwards.
+- 351ed97: A deletion's preview and receipt say which value each field goes back to and which write gave it, stretch by stretch on a state table (`reverted_to`, now a list for each field; no version gave it before), and in which intervals an entity has a value again, for example where a revoke no longer applies (`gaps_closed`). They also list the rows that lose a stretch of their history when the deletion is carried out, and whether a row's values stay as they are (`history_erased`). The command line, MCP and the web viewer show all three.
+
+### Patch Changes
+
+- @fluxvita/saveslot-contract-core@0.7.0-rc.1
+
 ## 0.7.0-rc.0
 
 ### Minor Changes

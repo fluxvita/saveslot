@@ -1,5 +1,27 @@
 # @fluxvita/saveslot-store-pglite
 
+## 0.7.0-rc.1
+
+### Patch Changes
+
+- c70b132: A transaction in which a statement failed, and which then went back to a savepoint set before it, can commit. The stores refused it with `transaction_failed`, though the database had taken it on again. In server mode, users' databases first opened at the same moment could each try to make the application layer's role: those that came second did without the role until they were opened again. Now they use the one just made.
+- Updated dependencies [c70b132]
+- Updated dependencies [631b6cd]
+- Updated dependencies [4225137]
+- Updated dependencies [e3c31b6]
+- Updated dependencies [351ed97]
+- Updated dependencies [9d59be5]
+- Updated dependencies [9d59be5]
+- Updated dependencies [e3c31b6]
+- Updated dependencies [eb1c710]
+- Updated dependencies [c70b132]
+- Updated dependencies [28947e6]
+- Updated dependencies [b998f06]
+- Updated dependencies [e745430]
+- Updated dependencies [351ed97]
+- Updated dependencies [8c3db68]
+  - @fluxvita/saveslot-kernel@0.7.0-rc.1
+
 ## 0.7.0-rc.0
 
 ### Patch Changes

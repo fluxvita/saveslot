@@ -1,5 +1,47 @@
 # @fluxvita/saveslot
 
+## 0.7.0-rc.1
+
+### Minor Changes
+
+- 4c6a997: The confirmation page of a server has the look of the authorization page, and shows the old and the new SQL of a share being resumed one above the other.
+- 4225137: A source can now be deleted, and the deletion cancelled, when it wrote to a row that a schema change filled a constant `backfill` into. Until now such a deletion was refused whole. On a table that keeps values over time, a filled stretch is removed with any source that stated one of its ends, and comes back when the deletion is cancelled; on the other tables the constant stays for as long as the row does.
+  
+  One case is still refused (`not_in_this_version`, `kind` `item_numbered_anew`): a write was undone after the schema change while a filled constant lay over it, and the deletion would take that constant away, leaving the undo more to put back. Nothing is deleted then. The error names the undone operation in `undone`: deleting every source of that operation together with the others may go through. Cancelling a deletion can be refused for the same reason while a later deletion of the same rows is pending; the error then names in `deletions` those to cancel first.
+  
+  Releases before 0.7.0 did not always record who stated the day a filled stretch begins or ends on. A deletion finds those days in the log and clears them with the source. Should it meet one it cannot clear, it is refused whole (`kind` `day_without_source`), and nothing is deleted.
+  
+  Incompatible: `source_deletion_lost` is removed from `SchemaImpact` and from the `schema` part of the result of `pending_resolve`, with the lines that the MCP server, the CLI and the web viewer wrote for it. It listed the tables whose earlier sources a schema change made undeletable, and there are none now. A client that reads it should stop; drafts and decisions made with 0.6.x read as before, without it.
+- 28947e6: The preview and the receipt of a deletion say when a row comes back. A deletion can take a revoke with an interval out of effect, when the interval's dates came only from what is deleted; the row is then there again. Until now it was listed as kept, with some fields going back to an earlier value. Its result now has `absent_before: true`, and the command line, the MCP text and the web page say that it did not exist before the deletion and does after it.
+- e745430: `saveslot verify` now lists values that read as something other than what the log gives, and `saveslot verify --repair` shows each one as it is and as it should be, and puts them all right once you confirm. Two kinds are left by earlier versions: totals of a derived table imported before 0.6.2 from a log with a deletion carried out, and rows whose unit or decimal places changed while a deletion was pending that was then cancelled, on 0.6.0 or earlier (5 kg read as 5 g). If either may have happened to you, run `saveslot verify` after the upgrade, and put the values right before you change the structure of the table: such a change fails while one of its rows is wrong. A row a pending deletion touches has to wait until that deletion is cancelled or carried out. A wrong row that makes the rule of a derived table fail is put right too, and the table is worked out after; until then it is named as not checked. Reads as of a moment before the repair still give what was read then. A connection that read one of the wrong values sees `possibly_affected` on that row afterwards.
+
+### Patch Changes
+
+- e3c31b6: A deletion on a row that an earlier release left in the unit or precision of before a schema change now gives the same tables online and when the log is replayed or imported. It puts the values of that row right, and the preview and the receipt say that they change.
+- e152382: An Artifact is no longer marked as needing repair because a provider of linked tables could not be reached for a moment: its health stays what it was, and the health check says to check again later. A problem of the health check now also carries `reason` and `retry_after` when a query was `unavailable`.
+- 9d59be5: An import that stops because the log does not replay now says at which event, that nothing was imported and what was there is unchanged, that the file is to be kept, and what to do next.
+- 9d59be5: A table whose required field was made optional, and which a later schema change rebuilt, could leave a log that did not replay once the write that gave the field was deleted: the slot read correctly, but its export could not be imported. Such logs replay and import now, those already written included. Two more things failed for the same reason and go through: a schema change that rebuilds the table after that write was undone, and a deletion on such a row before any rebuild.
+  
+  An undo or a write that waits for a person's confirmation no longer takes effect on its own when, after a required field was made optional, a source written on the same row is deleted or that deletion is cancelled: it keeps waiting. Up to now it was judged again by the new definition, by which it could be of no high impact any more.
+- a936e7c: The deletion dialog now gives every reason a source cannot be deleted in this version because of a premise: a record it produced is referenced as a premise by another record, or declared one itself, or the date of a premise came from the source. It named only the first, which was wrong for the other two.
+- e3c31b6: After `saveslot verify --repair`, a conflict with a write that saw the row before the repair shows the value put right as the one `take_previous` goes back to. It showed the wrong value of before, though the decision itself wrote the right one.
+- eb1c710: An export could not be imported ("apply stopped at this event") when a required field of a table had been made optional and the table rebuilt, a later schema change filled a constant into the same table, and the writes that gave a row that field were then deleted. The same happened without the constant, where another field of that row had been undone on days whose required value was then deleted. Such exports import now, those already written included.
+- f299b01: A server command refused because the control database's tables are of a format this version does not know, as after going back to an earlier version, now says what to do: run the later version that wrote them, or one later still, on that database.
+- b998f06: A value a schema switch filled in counts as seen by the reads and premises of that row. Correcting such a value now marks the earlier reads of it on every kind of table, and `possibly_affected` and `premise_changed` go when it is written back. They stayed, and a premise declared after that was recorded as changed at once.
+- Updated dependencies [c70b132]
+- Updated dependencies [4225137]
+- Updated dependencies [e152382]
+- Updated dependencies [9d59be5]
+- Updated dependencies [9d59be5]
+- Updated dependencies [eb1c710]
+- Updated dependencies [f299b01]
+- Updated dependencies [28947e6]
+- Updated dependencies [b998f06]
+- Updated dependencies [e745430]
+- Updated dependencies [351ed97]
+  - @fluxvita/saveslot-daemon@0.7.0-rc.1
+  - @fluxvita/saveslot-cli@0.7.0-rc.1
+
 ## 0.7.0-rc.0
 
 ### Minor Changes
