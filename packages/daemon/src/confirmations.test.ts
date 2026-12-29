@@ -1433,9 +1433,9 @@ describe("sharing an Artifact with another account, server mode", () => {
     expect(r.status, r.text).toBe(200);
     return code(r);
   };
-  /** Made and confirmed on the command line. */
-  const shared = async (): Promise<string> => {
-    await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
+  /** Made, unless its link is given, and confirmed on the command line. */
+  const shared = async (made?: string): Promise<string> => {
+    await accept(made ?? (await d.v1("POST", `/v1/${shares}`)).json.link);
     const [i] = (await listed()).invitations;
     const r = await d.v1("POST", `/v1/${shares}/confirm`, {
       body: { invitation: i.id, acceptance: i.acceptance },
@@ -1527,7 +1527,7 @@ describe("sharing an Artifact with another account, server mode", () => {
       await named(null);
       expect(await invitation()).toEqual([false, true]);
 
-      const share = await shared();
+      const share = await shared(link);
       const from = async () => {
         const list = (await sam("GET", "/v1/shared")).json.shared;
         const listedOne = list.find((x: { share: string }) => x.share === share);
