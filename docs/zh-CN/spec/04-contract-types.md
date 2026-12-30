@@ -3208,7 +3208,7 @@ type ValidationDetailCode =
 
 | `code` | `reason` | 其余附带字段 |
 |---|---|---|
-| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换或 `values.repair` 的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」；改动都在后来被删掉的字段上时附 `dropped_fields`）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `entity_key_shared`（给出的 `entity_key` 有两个以上有值的实体持有：按 ID 指明其中一个） / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；旧版本确认、仍待执行的删除留下的行与本版本重放的不一样时，写这一行或做碰到它的删除也报它；或确认一份切换会让待执行的删除不能再撤回的草稿，`param` 为 `decision`，不带 `target`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `migration_in_progress`（`delete`：整个 slot 的删除，这个 slot 里有进行中的迁移）/ `name_pending_deletion`（新建 slot，或 `rename_slot` 的草稿在提交或确认时：同名的 slot 在整个 slot 的删除的宽限期内；只对用户会话这样答，附 `deletion` 与 `expires_at`，宽限期已过、删除尚未执行时也一样；在请求键之后、编译文档之前判，所以先于 `duplicate_name` 与 `out_of_bounds`；确认时 `param` 为 `decision` 而不是 `id`：被拒的是这个决定，同一事项的 `reject` 照样可以）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `too_many_shares`、`share_withdrawn`、`share_unavailable`、`share_linked_table`（分享 Artifact，12-artifacts/06-sharing；最后一个另带 `tables`：`Array<{ name, via? }>`，外部只读表的名字，与经哪张派生表读到） / `actions_need_agent`（网页会话的 `artifact.update` / `restore` 新增或改动了操作区块）/ `queries_need_agent`（网页会话的 `artifact.update` / `restore` 改动了查询部分，04-contract §18）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） / `invitation_withdrawn` / `invitation_used` / `invitation_expired` / `invitation_not_accepted` / `invitee_unavailable` / `invitee_is_owner` / `already_has_access` / `invitation_unfinished`（确认邀请，architecture §9「邀请与确认」） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`entity_key_shared` 时 `entities: EntityId[]`（其中有值的，按 ID 升序）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项）；`name_pending_deletion` 时 `deletion: ItemId`、`expires_at: Instant`；`invitation_unfinished` 时 `invitation: InvitationId`（停在半途的那一份） |
+| `invalid_argument` | `missing` / `malformed`（含给出的 `valid_to` 不晚于区间的起点：起点没给、按"现在"算时也是）/ `ambiguous_table` / `mode_mismatch` / `mutually_exclusive` / `not_this_target` / `content_deleted` / `undo_target`（`undo` 的目标是插入或首次创建、从没生效过的候选或待确认写入、schema 切换或 `values.repair` 的操作号，或没有可撤回的改动：只做了同值佐证、全是无操作等，见 data-model「第 n 次写入是什么」；改动都在后来被删掉的字段上时附 `dropped_fields`）/ `event_table_valid_at` / `no_value_now`（状态类表上不带区间的纠错，"现在"那一点该字段无值）/ `no_time_table` / `not_state_table` / `state_table`（写入：状态类表上给了 `row`）/ `granularity` / `key_field_changed` / `entity_key_shared`（给出的 `entity_key` 有两个以上有值的实体持有：按 ID 指明其中一个） / `insert_with_entity_key` / `candidate_required` / `derived_table`（`history` 的 `changes` 以派生表为目标；`query` 在派生表上给了 `valid_at` / `valid_during`）/ `linked_table`（这个操作对外部只读表不适用：写入、撤销、`undo` 的目标是外部只读表；`history` 以它为目标，它没有历史；附 `table`）/ `linked_structure_changed`（读外部只读表时提供方已给不了登记时的结构版本：附 `table`、`registered_version`、`current_version`，在草稿里给它的 `link` 写 `"refresh": true` 重新解析；不可重试）/ `linked_target_not_found`（读外部只读表时提供方那边已经没有它的 `target`：附 `table`；不可重试：重新连上通道、`change_link_target` 改指向或删掉这张表）/ `pending_deletion_source` / `pending_deletion_target`（宽限期内对受删除影响的行 / 实体解决事项或 `undo`；旧版本确认、仍待执行的删除留下的行与本版本重放的不一样时，写这一行或做碰到它的删除也报它；或确认一份切换会让待执行的删除不能再撤回的草稿，`param` 为 `decision`，不带 `target`；附 `target: TargetRef`、`deletions: ItemId[]`（按操作号排序）、`expires_at: Instant`（其中最晚的到期时刻））/ `cross_slot`（预览的源数据跨 slot；前提指向别的 slot 里可见的表；写入的各 op 落在不同的 slot；证据的 `source_ref` 指向别的 slot 里可见的源数据。靠 `param` 区分是哪一种）/ `idempotency_key_reuse` / `index_out_of_range` / `empty_mapping` / `operator_type` / `missing_read_scope` / `empty_slots`（签发或改范围时 `slots` 是空数组）/ `connection_inactive`（`connections.update` 改范围：连接实例已吊销或已停用）/ `slot_not_empty`（`slots.remove`：slot 名下有记录，或有未结的结构变更事项）/ `migration_in_progress`（`delete`：整个 slot 的删除，这个 slot 里有进行中的迁移）/ `name_pending_deletion`（新建 slot，或 `rename_slot` 的草稿在提交或确认时：同名的 slot 在整个 slot 的删除的宽限期内；只对用户会话这样答，附 `deletion` 与 `expires_at`，宽限期已过、删除尚未执行时也一样；在请求键之后、编译文档之前判，所以先于 `duplicate_name` 与 `out_of_bounds`；确认时 `param` 为 `decision` 而不是 `id`：被拒的是这个决定，同一事项的 `reject` 照样可以）/ `duplicate_name`（`connections.issue`、`update`：连接实例重名；写入：同一请求里两个 op 的临时名 `as` 相同）/ `tenant_not_empty`（导入的目标租户不是空的）/ `too_many_artifacts`（`artifact.create`：租户已有 200 个 Artifact）/ `too_many_shares`、`own_email`、`no_verified_email`、`already_public`、`share_unavailable`、`share_linked_table`（分享 Artifact，12-artifacts/06-sharing、07-public-links；最后一个另带 `tables`：`Array<{ name, via? }>`，外部只读表的名字，与经哪张派生表读到） / `actions_need_agent`（网页会话的 `artifact.update` / `restore` 新增或改动了操作区块）/ `queries_need_agent`（网页会话的 `artifact.update` / `restore` 改动了查询部分，04-contract §18）/ `unknown_block_type`（`artifact.catalog`：不认识的 `block_type`）/ 按来源键写入：`insert_with_external_key` / `no_external_key` / `duplicate_external_key` / `external_key_in_use` / `external_key_not_transferable` / `external_key_transferred` / `premises_with_external_key` / 写入的前提：`premise_self` / `premises_with_revert` / `premises_with_revoke` / `premise_historical_ver` / `premise_duplicate_target`（同一个 op 的两条前提解析到同一个目标） / `premise_target_pending`（前提指向本请求新建的行，而那次新建在本请求结束时没有生效；附 `as?` 与 `op`） / `no_change`（`schema_draft`：草稿与 slot 的当前版本相比没有改动） / `invitation_withdrawn` / `invitation_used` / `invitation_expired` / `invitation_not_accepted` / `invitee_unavailable` / `invitee_is_owner` / `already_has_access` / `invitation_unfinished`（确认邀请，architecture §9「邀请与确认」） | `param`；`candidates?: string[]`（`ambiguous_table` 的候选表名）；`candidate_required` 时 `candidate_choices: Array<{ index: number; seq: Seq; actor: Actor }>`（事项的各候选：下标、所在写入、写入者）；`example?: object`（该模式或该参数完整的正确示例）；`allowed_values?: string[]`（参数是有限的几个取值时：第一版收的取值）；`duplicate_external_key` 时 `ops: number[]`（同键的两个 op 的下标）；`premise_duplicate_target` 时 `premises: number[]`（指向同一目标的两条前提的下标）；`external_key_in_use` 时 `deletions?: ItemId[]`（键被冻结：冻结它的全部删除）或 `holder?: RowId`（占着它的未撤销的行）；`external_key_not_transferable`、`external_key_transferred` 时 `holder: RowId`（占着或现在持有这个键的行）；`entity_key_shared` 时 `entities: EntityId[]`（其中有值的，按 ID 升序）；`slot_not_empty` 只因未结的结构变更事项时 `cause: "open_schema_change"` 与 `item: ItemId`（先处理哪个事项）；`name_pending_deletion` 时 `deletion: ItemId`、`expires_at: Instant`；`invitation_unfinished` 时 `invitation: InvitationId`（停在半途的那一份） |
 | `unknown_table` / `unknown_field` | — | `name`、`nearest: string[]`（只取可见的名字，最多 3 个；别名与 `name` 按 `keymatch@1` 的折叠比较后相同的对象，其名字排在最前；其余按折叠之后的编辑距离从小到大，相同时按名字的 `C` 排序）；`history` 的 `unknown_table` 另可带 `dropped: {seq: Seq}`（给的名字下有一张后来删掉的表：删掉它的操作号，`as_of` 比它早时读得到，见 04-contract `history`） |
 | `not_found` | `row` / `entity` / `item` / `source` / `draft` / `connection` / `invitation` / `read` / `slot` / `channel`（`channels.tables`：提供方没有这个通道）/ `deletion`（`slots.cancel_deletion`、`slots.deletion_status`：没有这次整个 slot 的删除；`slots.cancel_deletion` 收到逐条删除的 ID 时另带附带字段 `use: "resolve_cancel"`）/ `skill`（`skills`：没有这个 skill，或部署把它隐藏了）/ `skill_file`（`skills`：这个 skill 没有这个文件）/ `artifact` / `revision`（Artifact 的修订已删掉，或修订号比当前的大）/ `share`（共享授权不存在；`shared.evaluate` 时还有已撤回的、不是给这个账户的）/ `route`（HTTP：没有这个端点） | `deletions?: ItemId[]`（被宽限期内的删除整行去掉时：全部碰到它的贡献的待执行删除，按操作号排序；不回显内容）。所在 slot 在整个 slot 的删除的宽限期内的行与源数据，`not_found` 与不存在时相同，不带 `deletions`，`sources[]` 里写 `unknown`、不带 `deletion`；`sources?: Array<{id, state: "unknown" \| "pending_deletion" \| "removed", deletion?}>` |
 | `revoked` | — | `target: TargetRef`、`revoked_by: Seq`（用 `revert: {undo}` 恢复） |
@@ -3228,7 +3228,7 @@ type ValidationDetailCode =
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
 | `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` / `span_changed` | `view`（12-artifacts/05-actions §3） |
-| `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "cli_session" \| "all_slots"`（`cli_session`：只有命令行登录的用户会话能做，工作台会话批准待确认的操作时报；`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
+| `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "cli_session" \| "web_session" \| "all_slots"`（`web_session`：只有网页会话能做，分享的几项，12-artifacts/06-sharing §8；另带 `url?: string`，查看界面里分享弹窗的地址；`cli_session`：只有命令行登录的用户会话能做，工作台会话批准待确认的操作时报；`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `reverification_required` | — | `pending`（记下的那项操作的 ID，`cf_…`）、`expires_at`、`confirm_url`（它的确认页，服务器模式）；13-web-viewer/08-reverification §3.4 |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限，或 `activity` 等待中的长轮询到了某一道上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`）；`current?: ActivityPosition`（`activity` 的位置因 `restored` 失效时：当前的恢复次数与调用方的末端，连接实例给它的可见末端） |
@@ -3271,8 +3271,10 @@ type ValidationDetailCode =
 | `artifact.catalog` | `invalid_argument`（`unknown_block_type`） |
 | `artifact.list` | `not_found`（`slot`：`slot` 过滤给的 slot 不存在或不可见） |
 | `artifact.create` / `update` / `restore` | `validation_failed`（`artifact`；含 `patch_test_failed`、`patch_path_missing`、`trial_budget_exceeded`）、`artifact_outdated`、`not_found`（`artifact`、`slot`；`restore` 的 `to_rev` 不在了：`revision`）、`insufficient_scope`（`saveslot.artifact`）、`invalid_argument`（含 `too_many_artifacts`；网页会话的 `update` / `restore`：`queries_need_agent`、`actions_need_agent`）、`unavailable`（`outdated`：存下的 Spec 有这个进程不认识的写法，12-artifacts/01-spec-format §7） |
-| `artifact.shares` / `share_invite` / `share_confirm` / `unshare` | `not_found`（`artifact`、`share`、`invitation`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）；`share_invite` 另有 `rate_limited`（`quota`）；`share_confirm` 另有 `confirmation_mismatch`（`changed`）与 `invalid_argument`（`already_has_access`、`invitee_is_owner`、`too_many_shares`、`share_withdrawn`，以及 `invitation_…` 各种与 `invitee_unavailable`）；两者都有 `invalid_argument`（`share_unavailable`、`share_linked_table`）与 `reverification_required`；`unshare` 另有 `invalid_argument`（`invitation_used`） |
-| `shared.list` / `evaluate` | `not_found`（`share`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）；两者都有 `rate_limited`；`list` 另有 `invalid_argument`（`limit`、`cursor`）；`evaluate` 另有 `invalid_argument`（`param` 指到不合法的参数）、`unavailable` |
+| `artifact.shares` / `unshare` | `not_found`（`artifact`、`share`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`unavailable` |
+| `artifact.share` / `share_preview` / `link` / `publish` / `reset_link` | `not_found`（`artifact`；`share` 与 `publish` 另有 `share`）、`insufficient_scope`（`web_session`）、`not_in_this_version`（本机模式）、`invalid_argument`（`share_unavailable`、`share_linked_table`；`share` 另有 `malformed`、`own_email`、`no_verified_email`、`too_many_shares`；`publish` 另有 `already_public`；`share_preview` 另有 `param` 指到的不合法的参数）、`unavailable`；`share` 与 `publish` 另有 `confirmation_mismatch`（`changed`） |
+| `shared.list` / `open` / `evaluate` | `not_found`（`share`；`open` 的这个会话没有已验证邮箱时另带 `no_verified_email: true`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`rate_limited`；`list` 另有 `invalid_argument`（`limit`、`cursor`）；`evaluate` 另有 `invalid_argument`（`param` 指到不合法的参数）；`open` 与 `evaluate` 另有 `unavailable` |
+| `public.evaluate` | `not_found`（`share`）、`rate_limited`、`unavailable` |
 | `artifact.delete` | `artifact_outdated`、`not_found`（`artifact`）、`insufficient_scope`（`saveslot.artifact`） |
 | `artifact.action_view` / `action_enable` / `action_disable` / `action_run` / `action_undo` | 只在 `/web` 上：`action_refused`（`action_enable` 只有 `changed`、`unavailable`）、`not_found`（`artifact`；区块或记录不存在也是它）、`insufficient_scope`（`saveslot.write`）；`action_run`、`action_undo` 另有 `write` 的各种错误与 `idempotency_key_reuse` |
 | `artifact.get` / `evaluate` / `health` | `not_found`（`artifact`；`get` 的 `rev` 不在了：`revision`）、`invalid_argument`（`param` 指到不合法的参数）、`rate_limited`（`min_interval`：只对带 `if_none_match` 的 `evaluate`）、`unavailable`（`outdated`：同上，附带求值或检查时） |
@@ -3484,9 +3486,10 @@ type ViewerId = string;                // "vw_" + 16 个字符，租户内唯一
 
 interface ArtifactShare {
   share: ShareId;
-  state: "active" | "paused" | "source_removed" | "restored" | "account_unknown";
-  account?: UntrustedText;             // 对方接受时的账户名；account_unknown 时没有
-  confirmed_at?: Instant;              // 最近一次确认；restored 时没有
+  state: "active" | "not_opened" | "paused" | "expired" | "source_removed" | "restored" | "account_unknown";   // 几种都合时怎么取，见 12-artifacts/06-sharing §5
+  email?: string;                      // 所有者添加的邮箱，比较用的形式；只给所有者。升级之前就有的分享、account_unknown 时没有
+  account?: UntrustedText;             // 对方认领时的账户名；还没有打开过、account_unknown 时没有
+  added_at?: Instant;                  // 最近一次添加；account_unknown 时没有
   changes?: ShareChanges;              // paused 时给
   acceptance?: string;                 // paused 而此刻可以恢复时给，恢复时原样带回
   blocked?: "share_unavailable" | "share_linked_table";   // paused 而此刻不能恢复的原因
@@ -3501,36 +3504,57 @@ interface ShareChanges {
   timezone?: true;                     // slot 的时区变了
 }
 
-/** 没有写成授权的邀请；InvitationBase 见 8.1。 */
-interface ArtifactInvitation extends InvitationBase { artifact: ArtifactId }
-interface ArtifactShareInviteParams { id: ArtifactId }
-interface ArtifactShareInviteResult extends ArtifactInvitation { link: string }   // 只返回这一次
-
 interface ArtifactSharesParams { id: ArtifactId }
 interface ArtifactSharesResult {
-  invitations: ArtifactInvitation[];
-  shares: ArtifactShare[];             // 两样都是先建立的在前
-  gives?: ShareGives;                  // 此刻分享、确认或恢复，对方会看到什么；与答复里的每个 acceptance 出自同一个共享哈希。与 blocked 恰有一个
-  blocked?: "share_unavailable" | "share_linked_table";   // 此刻为什么不能分享；这时答复里没有 acceptance
+  shares: ArtifactShare[];             // 先添加的在前
+  access: "added" | "anyone";          // 谁能用链接打开：只有添加的人，或任何拿到链接的人
+  link?: string;                       // 还没有建立时、算不出来时（12-artifacts/07-public-links §6）没有
+  link_lost?: true;                    // 链接在，但算不出来，要换链接才能再复制
+  public?: PublicLink;                 // 公开着、暂停着或因恢复而停止的
+  can_add: boolean;                    // 能不能按邮箱添加人；不能是因为这个部署给不出已验证的邮箱
+  shown_as?: string;                   // 对方会看到的分享者，已脱敏；没有时对方看到「一位 SaveSlot 用户」。只对网页会话给
+  gives?: ShareGives;                  // 此刻添加、公开或恢复，对方会看到什么；与答复里的每个 acceptance 出自同一个共享哈希。与 blocked 恰有一个
+  acceptance?: string;                 // 添加与公开时原样带回；有 blocked 时没有
+  blocked?: "share_unavailable" | "share_linked_table";   // 此刻为什么不能分享；这时答复里没有任何 acceptance
+}
+interface PublicLink {
+  share: ShareId;                      // 公开授权的 ID，停止公开时指明它
+  state: "active" | "paused" | "source_removed" | "restored";
+  published_at?: Instant;              // restored 时没有
+  text_changed_at?: Instant;           // 公开之后标题或文字最近一次改动；没有改过时没有
+  changes?: ShareChanges; acceptance?: string; blocked?: "share_unavailable" | "share_linked_table";   // 同 ArtifactShare
 }
 interface ShareGives {
   columns: Record<QueryName, string[]>;   // 共享哈希盖住的绑定的列，按查询；没有绑定列的查询不出现
   params: ParamName[];                    // 对方可以切换的参数
 }
 
-type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & ({ invitation: InvitationId } | { share: ShareId });   // share：恢复暂停的
-type ArtifactShareConfirmResult = ArtifactShare;
+type ArtifactShareParams = { id: ArtifactId; acceptance: string } & ({ email: string } | { share: ShareId });   // share：恢复暂停的
+type ArtifactShareResult = ArtifactShare;
 
-type ArtifactUnshareParams = { id: ArtifactId } & ({ share: ShareId } | { invitation: InvitationId });
-type ArtifactUnshareResult = { withdrawn: true } & ({ share: ShareId } | { invitation: InvitationId });
+interface ArtifactSharePreviewParams { id: ArtifactId; params?: Record<ParamName, ParamValue> }
+type ArtifactSharePreviewResult = Omit<SharedEvaluation, "share" | "etag">;
+
+interface ArtifactLinkParams { id: ArtifactId }
+interface ArtifactLinkResult { link: string }
+interface ArtifactResetLinkParams { id: ArtifactId }
+type ArtifactResetLinkResult = ArtifactLinkResult;
+interface ArtifactPublishParams { id: ArtifactId; acceptance: string }
+type ArtifactPublishResult = PublicLink;
+
+interface ArtifactUnshareParams { id: ArtifactId; share: ShareId }
+interface ArtifactUnshareResult { withdrawn: true; share: ShareId; still_public?: true }   // still_public：移除的是一个人，而这个 Artifact 正公开着
+
+type SharedOpenParams = { token: string } | { share: ShareId };   // token：链接里的令牌
+type SharedOpenResult = { view: string; expires_at: Instant } | { own: ArtifactId };   // view：查看凭证；own：是调用方自己的
 
 interface SharedListParams { limit?: number; cursor?: string }  // limit 默认与上限都是 20
 interface SharedListResult { shared: SharedEntry[]; cursor?: string }
 interface SharedEntry {
   share: ShareId;
   title?: UntrustedText;               // available 与 unavailable 都没有给时才有
-  from?: UntrustedText;                // 分享者给自己填的名字；没填时没有
-  confirmed_at?: Instant;
+  from?: string;                       // 分享者，脱敏后的邮箱；没有时写「一位 SaveSlot 用户」
+  added_at?: Instant;
   available?: false;                   // 分享暂停或数据来源已不在，不说是哪一种
   unavailable?: true;                  // 所有者的租户暂时打不开
 }
@@ -3543,7 +3567,7 @@ type SharedEvaluateResult =
 
 interface SharedEvaluation {
   share: ShareId;
-  from?: UntrustedText;                // 分享者给自己起的名字，没有核实过；没有起过就不给
+  from?: string;                       // 分享者，脱敏后的邮箱；没有时不给
   at: Instant;
   view: SharedView;
   params: Record<ParamName, ResolvedParam>;
@@ -3555,6 +3579,12 @@ interface SharedEvaluation {
 
 /** Spec 里给对方的部分：没有 queries，没有操作区块与隐藏的区块；based_on 与 hero 的 query 里没有给出的查询去掉，based_on 可以为空。 */
 type SharedView = Omit<ArtifactSpec, "queries">;
+
+interface PublicEvaluateParams { token: string; if_none_match?: string }
+type PublicEvaluateResult =
+  | Omit<SharedEvaluation, "share" | "from" | "params">
+  | { not_modified: true; etag: string }
+  | { available: false };              // 暂停或数据来源不在，不说是哪一种
 
 type SharedOutcome =
   | {

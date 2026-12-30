@@ -23,12 +23,12 @@
 
 查看界面发现没有网页会话时：
 
-1. 生成一个 `code_verifier`（RFC 7636，43 到 128 个字符），连同当前要看的路径（如 `/artifacts/ar_…`）存在这个标签页里（`sessionStorage`）；整页跳转到服务来源的登录入口 `GET /oauth/web?code_challenge=<S256 摘要>`（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）。`code_challenge` 不是 43 个 base64url 字符时回 400。
+1. 生成一个 `code_verifier`（RFC 7636，43 到 128 个字符），连同当前要看的路径与片段（如 `/artifacts/ar_…`；中转页的片段里是链接的令牌，丢了登录之后就打不开）存在这个标签页里（`sessionStorage`）；整页跳转到服务来源的登录入口 `GET /oauth/web?code_challenge=<S256 摘要>`（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）。`code_challenge` 不是 43 个 base64url 字符时回 400。
 2. 服务来源：
    - 已经登录：签一个**一次性码**，绑定这次登录与 `code_challenge`，整页跳回 `SAVESLOT_WEB_ORIGIN/#code=…`。这次登录剩下的时间不到一个码的有效期（60 秒）时不签码，先让人重新登录，同授权页与设备码验证页（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）；
    - 没有登录：经身份提供者的 `beginLogin` 送去登录（本地账户的登录页，或外部登录的平台；不给发起登录的客户端，[`../02-architecture.md`](../02-architecture.md) §12），`returnTo` 就是这一次的 `/oauth/web?code_challenge=…`，登录后回到这里，再签码跳回。`beginLogin` 拒绝时（上一条「先让人重新登录」也一样），状态码、响应头与 cookie 照它给的，不带页面内容的换上与授权页相同的通用错误页（[`../02-architecture.md`](../02-architecture.md) §12 `paths` 一行）；
    - 账户已停用、用户没有启用的租户：不签码，显示与登录页相同的错误页。
-3. 查看界面用码与 `code_verifier` 换网页会话（`POST /web/session`，请求体 `{code, code_verifier}`），服务端核对摘要；然后用 `history.replaceState` 去掉片段，回到第 1 步存下的路径。**只兑换一次，不重试**：第二次兑换会作废第一次换出的会话，重试的请求会把人从刚拿到的会话里登出；兑换有任何失败，都丢掉片段与存下的 `code_verifier`，从第 1 步重来。
+3. 查看界面用码与 `code_verifier` 换网页会话（`POST /web/session`，请求体 `{code, code_verifier}`），服务端核对摘要；然后用 `history.replaceState` 去掉片段，回到第 1 步存下的路径与片段。**只兑换一次，不重试**：第二次兑换会作废第一次换出的会话，重试的请求会把人从刚拿到的会话里登出；兑换有任何失败，都丢掉片段与存下的 `code_verifier`，从第 1 步重来。
 
 - **码只能凭这个标签页兑换**：码泄漏到浏览器历史、扩展或别的地方，没有 `code_verifier` 也换不出会话；别人把他自己的码塞给用户，用户的标签页里没有对应的 `code_verifier`，同样换不出，用户不会被登进别人的账户。
 - 一次性码只能用一次，60 秒内过期；跳回的地址只能是配置的 `SAVESLOT_WEB_ORIGIN`。**同一个码第二次兑换**时，除了拒绝，还作废第一次用它换出的网页会话（同 RFC 6749 §4.1.2 的做法）。这一条只在码还在、也就是 60 秒有效期之内成立：定期清理会删掉过了 60 秒的码，用没用过都删；码已经不在时，再兑换按未知的码拒绝，第一次换出的会话不受影响。不为这一条把用过的码多留。
@@ -55,7 +55,7 @@
 - **平台的退出通知**（外部登录）：按（用户，平台会话 ID）找到要作废的网页会话与一次性码。网页会话记着派生它的那次登录的平台会话 ID，所以那次登录过期、它的行删掉之后，平台的退出通知照样作废得到它。
 - **改口令**：作废这个用户全部的网页会话与一次性码。
 - **停用账户**：不删，认证时拒绝；再启用后照常可用，同用户会话（[`../06-cli.md`](../06-cli.md) 4.1 `server user disable`）。
-- **控制面库从备份还原之后**：控制面库自己发现不了被还原，部署方要运行 `saveslot server web revoke-all`，作废全部网页会话与一次性码，以及全部等待确认的操作（[`../06-cli.md`](../06-cli.md) 4.1），否则已经退出的会话会随备份回来。
+- **控制面库从备份还原之后**：控制面库自己发现不了被还原，部署方要运行 `saveslot server web revoke-all`，作废全部网页会话与一次性码，以及全部等待确认的操作，并停止全部 Artifact 的公开（[`../06-cli.md`](../06-cli.md) 4.1），否则已经退出的会话、已经停止的公开会随备份回来。
 
 网页会话发起的、还在等待确认的操作随它一起作废（[`08-reverification.md`](08-reverification.md) §3.2）。
 
@@ -103,7 +103,7 @@
 - **在后台**：在后台的页面，以及上面开着抽屉或对话框的页面，不求值；回到前台或关上抽屉时，其间收到过与它相关的条目，就按上面的规则为它们一并求值一次，没有收到就不求值。每小时一次的检查（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7）在后台也不做；回到前台时，上一次检查已过一小时以上的页面做一次。
 - **看不到的变化**：`activity` 只列进了日志的操作（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`「它看不到的」）。外部只读表的行不在日志里，Artifact 读外部只读表时，它们的变化不会让页面刷新。Artifact 存在应用存储里、不进日志，`activity` 里也没有它的条目：只改了 Spec 而数据没变时，页面不会自己刷新，除非这个浏览器里显示同样内容的另一个页面其后求过值；重新求值的结果带修订号，所以数据一变，Spec 改了没有也一并看出来。
 - 查看界面不用 `include_principals` 与 `exclude_actor`。
-- `activity` 只给网页会话这一种属于用户本人的查看方式：分享给别人看的与以后的公开链接拿不到它，它们不该知道写入的时刻与频率；看别人分享来的 Artifact 的页面因此按固定间隔检查（[`05-browsing.md`](05-browsing.md) §13）（决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §3）。
+- `activity` 只给网页会话这一种属于用户本人的查看方式：分享给别人看的与公开链接拿不到它，它们不该知道写入的时刻与频率；看别人分享来的 Artifact 的页面因此按固定间隔检查（[`05-browsing.md`](05-browsing.md) §13）（决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §3）。
 
 ### 3.2 连接实例与 slot
 

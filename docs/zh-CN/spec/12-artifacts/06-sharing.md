@@ -6,7 +6,7 @@
 
 **共享授权**（`sh_…`）是一个 Artifact 对一个账户的许可。它不是凭证：单独拿着它什么也做不了，必须与对方自己的会话一起用。
 
-- **谁能分享**：租户的用户。**新增访问**（添加人、恢复，以及 [`07-public-links.md`](07-public-links.md) 的公开与换链接）只能经网页会话，直接生效，不到确认页，也不重新登录（§8）；用户会话报 `forbidden`（`web_only`），带查看界面里那个弹窗的地址。列出与移除，用户会话也能做。连接实例都不能，也不进 MCP。
+- **谁能分享**：租户的用户。**新增访问**（添加人、恢复，以及 [`07-public-links.md`](07-public-links.md) 的公开与换链接）只能经网页会话，直接生效，不到确认页，也不重新登录（§8）；用户会话报 `insufficient_scope`（`web_session`），带查看界面里那个弹窗的地址（`url`；没开查看界面的部署没有，这样的部署不能新增访问）。列出与移除，用户会话也能做。连接实例都不能，也不进 MCP。
 - **本机模式没有**：只有一个用户，这些操作报 `not_in_this_version`。
 - **对方在租户里没有别的访问**：不写租户日志，没有主体。
 
@@ -216,4 +216,4 @@
 | `GET /v1/shared` | `shared.list` | 任何用户会话 |
 | `POST /v1/shared/{share}/evaluate` | `shared.evaluate` | 授权给的那个账户的用户会话 |
 
-前两个与 `shared.list` 在 `/web` 上有同样的一个，由网页会话调用。查看界面里看别人分享的，由沙箱页凭查看凭证求值（[`07-public-links.md`](07-public-links.md) §8），`/web` 上没有 `shared.evaluate`。`POST /v1/artifacts/{id}/shares` 仍认得，一律答 `forbidden`（`web_only`）。求值的响应带 `Cache-Control: no-store`。
+前两个与 `shared.list` 在 `/web` 上有同样的一个，由网页会话调用。查看界面里看别人分享的，由沙箱页凭查看凭证求值（[`07-public-links.md`](07-public-links.md) §8），`/web` 上没有 `shared.evaluate`。`POST /v1/artifacts/{id}/shares` 仍认得，一律答 `insufficient_scope`（`web_session`）。求值的响应带 `Cache-Control: no-store`。
