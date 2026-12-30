@@ -17,6 +17,36 @@ export function propRuns(fallback: number): number {
   return Number.isInteger(runs) && runs > 0 ? runs : fallback;
 }
 
+/** Whether this is a soak run (scripts/soak-props.ts, which sets `PROP_COVERAGE`). */
+export const soaking = (): boolean => Boolean(process.env["PROP_COVERAGE"]);
+
+/**
+ * Whether to make a coverage check that holds only from a number of samples on, called when the
+ * property has run. Too few samples fail, rather than leave the check out without a word. It is
+ * left out in two cases only: one sample is replayed (`PROP_PATH`), which reaches nothing else; and
+ * for a check that holds at one seed (`seed`), another seed is used, which is printed.
+ */
+export function enoughSamples(o: {
+  /** What the check is about, as the failure names it. */
+  readonly check: string;
+  /** The least run count it holds from, and the file's: what `propRuns` gave. */
+  readonly needs: number;
+  readonly runs: number;
+  /** The seed it holds at, and the run's (undefined: fast-check's own). */
+  readonly seed?: { readonly at: number; readonly used: number | undefined };
+}): boolean {
+  if (process.env["PROP_PATH"]) return false;
+  if (o.seed !== undefined && o.seed.used !== o.seed.at) {
+    console.log(`Not checked: ${o.check}. It holds at seed ${o.seed.at} only.`);
+    return false;
+  }
+  if (o.runs < o.needs)
+    throw new Error(
+      `Too few samples to check: ${o.check}. It needs a run count of ${o.needs} (PROP_RUNS, or the file's default), and this run had ${o.runs}.`,
+    );
+  return true;
+}
+
 export class Hits {
   /** Samples skipped by `fc.pre`. */
   skipped = 0;

@@ -34,7 +34,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { propRuns } from "@fluxvita/saveslot-reference/testing";
+import { enoughSamples, propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { insertRows } from "./testing/copy-log.fixture.ts";
@@ -313,6 +313,7 @@ describe("backups of several timelines restored in turn, one deletion register",
     );
     console.log(`${restores} restores, ${parted} with a listed place's seq another event's`);
     // Only against the generator degrading as a whole: the fixed samples above cover it.
-    if (RUNS >= 25) expect(parted).toBeGreaterThan(0);
+    const check = "a listed place whose seq is another event's";
+    if (enoughSamples({ check, needs: 25, runs: RUNS })) expect(parted).toBeGreaterThan(0);
   });
 });
