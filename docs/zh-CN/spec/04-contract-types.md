@@ -3228,7 +3228,7 @@ type ValidationDetailCode =
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
 | `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` / `span_changed` | `view`（12-artifacts/05-actions §3） |
-| `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "cli_session" \| "web_session" \| "all_slots"`（`web_session`：只有网页会话能做，分享的几项，12-artifacts/06-sharing §8；另带 `url?: string`，查看界面里分享弹窗的地址；`cli_session`：只有命令行登录的用户会话能做，工作台会话批准待确认的操作时报；`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
+| `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "cli_session" \| "web_session" \| "all_slots"`（`web_session`：只有网页会话能做，分享的几项，12-artifacts/06-sharing §8；另带 `url?: string`，查看界面里分享弹窗的地址，客户端把它给用户，由 TA 在浏览器里打开；没有 `url` 就是这个部署没开查看界面；`cli_session`：只有命令行登录的用户会话能做，工作台会话批准待确认的操作时报；`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `reverification_required` | — | `pending`（记下的那项操作的 ID，`cf_…`）、`expires_at`、`confirm_url`（它的确认页，服务器模式）；13-web-viewer/08-reverification §3.4 |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限，或 `activity` 等待中的长轮询到了某一道上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`）；`current?: ActivityPosition`（`activity` 的位置因 `restored` 失效时：当前的恢复次数与调用方的末端，连接实例给它的可见末端） |
@@ -3272,7 +3272,7 @@ type ValidationDetailCode =
 | `artifact.list` | `not_found`（`slot`：`slot` 过滤给的 slot 不存在或不可见） |
 | `artifact.create` / `update` / `restore` | `validation_failed`（`artifact`；含 `patch_test_failed`、`patch_path_missing`、`trial_budget_exceeded`）、`artifact_outdated`、`not_found`（`artifact`、`slot`；`restore` 的 `to_rev` 不在了：`revision`）、`insufficient_scope`（`saveslot.artifact`）、`invalid_argument`（含 `too_many_artifacts`；网页会话的 `update` / `restore`：`queries_need_agent`、`actions_need_agent`）、`unavailable`（`outdated`：存下的 Spec 有这个进程不认识的写法，12-artifacts/01-spec-format §7） |
 | `artifact.shares` / `unshare` / `unpublish` | `not_found`（`artifact`；`unshare` 另有 `share`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`unavailable` |
-| `artifact.share` / `share_preview` / `link` / `publish` / `reset_link` | `not_found`（`artifact`；`share` 与 `publish` 另有 `share`）、`insufficient_scope`（`web_session`）、`not_in_this_version`（本机模式）、`invalid_argument`（`share_unavailable`、`share_linked_table`；`share` 另有 `malformed`、`own_email`、`no_verified_email`、`too_many_shares`；`publish` 另有 `already_public`；`share_preview` 另有 `param` 指到的不合法的参数）、`unavailable`；`share` 与 `publish` 另有 `confirmation_mismatch`（`changed`） |
+| `artifact.share` / `share_preview` / `link` / `publish` / `reset_link` | `not_found`（`artifact`；`share` 另有 `share`）、`insufficient_scope`（`web_session`）、`not_in_this_version`（本机模式）、`invalid_argument`（`share_unavailable`、`share_linked_table`；`share` 另有 `malformed`、`own_email`、`no_verified_email`、`too_many_shares`；`publish` 另有 `already_public`；`share_preview` 另有 `param` 指到的不合法的参数）、`unavailable`；`share` 与 `publish` 另有 `confirmation_mismatch`（`changed`） |
 | `shared.list` / `open` / `evaluate` | `not_found`（`share`；`open` 的这个会话没有已验证邮箱时另带 `no_verified_email: true`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`rate_limited`；`list` 另有 `invalid_argument`（`limit`、`cursor`）；`evaluate` 另有 `invalid_argument`（`param` 指到不合法的参数）；`open` 与 `evaluate` 另有 `unavailable` |
 | `public.evaluate` | `not_found`（`share`）、`rate_limited`、`unavailable` |
 | `artifact.delete` | `artifact_outdated`、`not_found`（`artifact`）、`insufficient_scope`（`saveslot.artifact`） |
@@ -3585,7 +3585,7 @@ type SharedView = Omit<ArtifactSpec, "queries">;
 
 interface PublicEvaluateParams { token: string; if_none_match?: string }
 type PublicEvaluateResult =
-  | Omit<SharedEvaluation, "share" | "from" | "params">
+  | (Omit<SharedEvaluation, "share" | "from" | "params" | "view"> & { view: Omit<SharedView, "params"> })
   | { not_modified: true; etag: string }
   | { available: false };              // 暂停或数据来源不在，不说是哪一种
 
