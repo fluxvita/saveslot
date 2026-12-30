@@ -26,7 +26,6 @@ import {
   preview,
   rows,
   s,
-  same,
   say,
   seenNow,
   T,
@@ -81,10 +80,15 @@ const erased = () =>
 describe.each(readdirSync(DIR).map((f) => f.replace(".json.gz", "")))("a log of %s", (release) => {
   /**
    * Up to the second deletion: the constant is filled at the switch returned, and the table built
-   * again by one after it. `twice`: the switch right after fills another field.
+   * again by one after it. `second`: another switch fills a constant before the last write, one that
+   * `stays` or one that `goes` with it. `besides`: the slot's other table; `before`: written before
+   * the switch.
    */
-  const made = async (twice = false) => {
-    const put = (fields: readonly Op[]) => draft([budget(fields)]);
+  const made = async (
+    o: { second?: "stays" | "goes"; besides?: Op; before?: () => Promise<unknown> } = {},
+  ) => {
+    const put = (fields: readonly Op[]) =>
+      draft([budget(fields), ...(o.besides === undefined ? [] : [o.besides])]);
     endsMayBeUnnamed("an interval of the release does not say who gave its end");
     const file = readFileSync(new URL(`${release}.json.gz`, DIR));
     const x = JSON.parse(gunzipSync(file).toString("utf8"))["written over a constant"];
@@ -95,8 +99,20 @@ describe.each(readdirSync(DIR).map((f) => f.replace(".json.gz", "")))("a log of 
     const [{ tail }] = await rows("SELECT max(seq) AS tail FROM log_events");
     await put([LOOSE, OWNER, text("place")]);
     await put([LOOSE, OWNER, text("place"), MORE]);
+    await o.before?.();
     await put([LOOSE, OWNER, PLACE, MORE]);
-    if (twice) await put([TIGHT, OWNER, PLACED, MORE]);
+    if (o.second === "stays") await put([TIGHT, OWNER, PLACED, MORE]);
+    if (o.second === "goes") {
+      // Left empty from a day on, which gives no end; filled again.
+      await put([LOOSE, OWNER, text("place"), MORE]);
+      const emptied = {
+        valid_from: "2026-04-20",
+        acknowledge: ["overwrite"],
+        set: { place: null },
+      };
+      await say("said empty", emptied, await seenNow());
+      await put([LOOSE, OWNER, PLACE, MORE]);
+    }
     await say(
       "said last",
       { valid_from: "2026-01-17", set: { amount: "secret9" } },
@@ -107,7 +123,7 @@ describe.each(readdirSync(DIR).map((f) => f.replace(".json.gz", "")))("a log of 
       [tail],
     );
     await end("cancelled", (await drop("said last")).id);
-    await put([twice ? AMOUNT : LOOSE, OWNER, PLACED, MORE, text("again")]);
+    await put([o.second === "stays" ? AMOUNT : LOOSE, OWNER, PLACED, MORE, text("again")]);
     return { seq: Number(filled.seq), op: Number(filled.op) };
   };
 
@@ -138,7 +154,7 @@ describe.each(readdirSync(DIR).map((f) => f.replace(".json.gz", "")))("a log of 
   it(
     "another switch filled a field right after, and its constant stays: from the one listed",
     async () => {
-      const filled = await made(true);
+      const filled = await made({ second: "stays" });
       const { id } = await drop("said last");
       const switches = (await listed()).filter((x) => x.path.startsWith("backfill/"));
       expect(switches.map((x) => x.seq)).toEqual([filled.seq]);
@@ -149,25 +165,107 @@ describe.each(readdirSync(DIR).map((f) => f.replace(".json.gz", "")))("a log of 
     T,
   );
 
-  // What the constant's block says of its entity is gone in a replay: the switch counts for each row
-  // of the table the deletion touches.
   it(
-    "with a write on another row: both from the switch",
+    "the constants of two switches go: from the earlier",
+    async () => {
+      const filled = await made({ second: "goes" });
+      const { id } = await drop("said last");
+      const cleared = await listed();
+      const switches = cleared.filter((x) => x.path.startsWith("backfill/")).map((x) => x.seq);
+      expect(switches).toHaveLength(2);
+      expect(Math.min(...switches)).toBe(filled.seq);
+      expect(Math.max(...switches)).toBeGreaterThan(filled.seq);
+      expect(cleared.filter((x) => x.seq < filled.seq)).toEqual([]);
+      await finish("executed", id, ["secret9"]);
+      expect((await erased()).map((x) => Number(x.rec_from))).toEqual([filled.op]);
+    },
+    T,
+  );
+
+  /** Another row, made by `words`; and a change to it. */
+  const another = async (words: string) => {
+    const set = { amount: "b1", owner: "o1", place: "p1" };
+    const op = { table: "budget", intent: "insert", valid_from: "2026-02-03", set };
+    return (await w(words, [op])).ops[0];
+  };
+  const change = async (words: string, was: Any) => {
+    const { entity } = was.target;
+    const op = {
+      table: "budget",
+      intent: "update",
+      entity,
+      ver: was.ver,
+      valid_from: "2026-02-10",
+    };
+    return opOf((await w(words, [{ ...op, set: { amount: "b2" } }])).ops[0].ver);
+  };
+  /** Carries out the deletion of `words`; where each row's or entity's history goes from. */
+  const goneFrom = async (...words: string[]) => {
+    const { id } = await drop(...words);
+    await finish("executed", id, ["secret9"]);
+    return new Map((await erased()).map((x) => [x.row_id, Number(x.rec_from)]));
+  };
+
+  // What the constant's block says of its entity is gone in a replay: the switch counts for each row
+  // of the table the deletion touches that was there to be filled, and for no other.
+  it(
+    "with a write on a row there at the switch, no constant on it: both from the switch",
+    async () => {
+      let was: Any;
+      const filled = await made({
+        before: async () => {
+          was = await another("said other");
+        },
+      });
+      expect(await change("said change", was)).toBeGreaterThan(filled.op);
+      const from = await goneFrom("said last", "said change");
+      expect(from.size).toBe(2);
+      expect(from.get(was.target.entity)).toBe(filled.op);
+      expect([...from.values()]).toEqual([filled.op, filled.op]);
+    },
+    T,
+  );
+
+  it(
+    "with a write on a row made after the switch: that one from the write",
     async () => {
       const filled = await made();
-      await w("said other", [
-        {
-          table: "budget",
-          intent: "insert",
-          valid_from: "2026-02-03",
-          set: { amount: "b1", owner: "o1", place: "p1" },
+      const was = await another("said other");
+      const changed = await change("said change", was);
+      const from = await goneFrom("said last", "said change");
+      expect(from.size).toBe(2);
+      expect(from.get(was.target.entity)).toBe(changed);
+      expect([...from.values()].sort((a, b) => a - b)).toEqual([filled.op, changed]);
+    },
+    T,
+  );
+
+  it(
+    "with a write on another table, on a row there at the switch: that one from the write",
+    async () => {
+      const notes = {
+        name: "notes",
+        kind: "base",
+        description: "notes",
+        time: { type: "none" },
+        fields: [text("body", { required: true })],
+      };
+      let was: Any;
+      const filled = await made({
+        besides: notes,
+        before: async () => {
+          const op = { table: "notes", intent: "insert", set: { body: "x1" } };
+          was = (await w("said note", [op])).ops[0];
         },
-      ]);
-      const { id } = await drop("said last", "said other");
-      await same();
-      await end("executed", id);
-      await same();
-      expect((await erased()).map((x) => Number(x.rec_from))).toEqual([filled.op, filled.op]);
+      });
+      const { row } = was.target;
+      const op = { table: "notes", intent: "correct", row, ver: was.ver, set: { body: "x2" } };
+      const changed = opOf((await w("said change", [op])).ops[0].ver);
+      const from = await goneFrom("said last", "said change");
+      expect(from.size).toBe(2);
+      expect(from.get(row)).toBe(changed);
+      expect(changed).toBeGreaterThan(filled.op);
+      expect([...from.values()].sort((a, b) => a - b)).toEqual([filled.op, changed]);
     },
     T,
   );
