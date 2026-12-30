@@ -110,7 +110,9 @@ describe("the repository", () => {
         : JSON.parse(readFileSync(made, "utf8"));
     expect(graph.unresolved).toEqual([]);
     const named = [...Object.keys(READS), ...Object.values(READS).flat(), ...AROUND];
-    expect(named.filter((p) => !existsSync(join(ROOT, p)))).toEqual([]);
+    // A file in a directory that cannot be read is not found there, but the graph has it.
+    const there = (p: string) => p in graph.imports || existsSync(join(ROOT, p));
+    expect(named.filter((p) => !there(p))).toEqual([]);
   });
 });
 
