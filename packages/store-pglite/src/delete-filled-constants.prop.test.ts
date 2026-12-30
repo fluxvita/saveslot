@@ -34,6 +34,7 @@ import {
   checkEndsNow,
   endsMayBeUnnamed,
 } from "../../test-backend/src/interval-ends-off.fixture.ts";
+import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -51,6 +52,7 @@ type Any = any;
 type Op = Record<string, unknown>;
 const TENANT = `tn_${"7".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
+takeFilledRows();
 let s: ReusableStore;
 let ra: ReusableStore;
 let rb: ReusableStore;

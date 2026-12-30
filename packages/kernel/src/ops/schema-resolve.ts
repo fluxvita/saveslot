@@ -60,6 +60,7 @@ import { itemVer, SWITCH_BLOCKED, switchBlock } from "../pending/index.ts";
 import { type VisibleSlot, visibleSlots, wholeSlot } from "../read/index.ts";
 import { restoreCount } from "../read/select.ts";
 import { RULESET_VERSION } from "../rules/index.ts";
+import { lostAtSwitch } from "../schema/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import {
   boundItemVer,
@@ -404,6 +405,7 @@ async function readSchemaResolution(
             switched: true,
             sv: to.to_version,
             ...(renamed !== undefined ? { slot: renamed } : {}),
+            ...(await lostAtSwitch(tx, head.slot, to.to_version)),
           }
         : migrating !== undefined
           ? { switched: false, migration: { ...migrating, item: t.item } }

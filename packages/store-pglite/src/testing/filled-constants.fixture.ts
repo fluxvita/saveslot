@@ -22,6 +22,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vitest";
+import { takeFilledRows } from "./filled-rows-taken.fixture.ts";
 import { replaysAsLive } from "./replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
 
@@ -164,8 +165,12 @@ export const end = (how: "executed" | "cancelled", id: string): Promise<Any> =>
           request: { content: "cancel" },
         } as never,
       );
-/** The stores and the tenant, for a file of these tests: call it once, at the top. */
-export function useFilledConstants(): void {
+/**
+ * The stores and the tenant, for a file of these tests: call it once, at the top. Deleting from the
+ * rows a switch filled is let through, unless the file is about its refusal.
+ */
+export function useFilledConstants(taken = true): void {
+  if (taken) takeFilledRows();
   beforeAll(async () => {
     s = await openReusable("saveslot-delete-filled-");
     ra = await openReusable("saveslot-delete-filled-a-");
