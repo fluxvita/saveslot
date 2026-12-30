@@ -40,6 +40,7 @@
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";
 import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
+import type { UncheckedRebuild } from "../apply/unchecked-rebuilds.ts";
 import {
   readEvents,
   readTail,
@@ -88,6 +89,8 @@ export interface ReconcileOptions {
   readonly batch?: number;
   /** Told where it is: replaying, catching up (writes wait on PGlite from here), comparing. */
   readonly onPhase?: (phase: "replay" | "catch_up" | "compare", seq: Seq) => void;
+  /** Told of each rebuilt table the replay could not hold to its switch's checksum. */
+  readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
   /** Rows a page takes on each side when tables are compared. */
   readonly page?: number;
 }
@@ -147,7 +150,7 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         await same(tx);
         return { ...(await batchOf(tx, done, end, batch)), cleared: await stretches(tx) };
       });
-      done = await copy(o.scratch, rows, deleted, rows.cleared, actors);
+      done = await copy(o.scratch, rows, deleted, rows.cleared, actors, o.onUnchecked);
     }
   }
   return o.live.read(async (live) => {
@@ -161,6 +164,7 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         deleted,
         await stretches(live),
         actors,
+        o.onUnchecked,
       );
     o.onPhase?.("compare", end);
     return o.scratch.read(async (scratch) => ({
@@ -223,8 +227,12 @@ async function copy(
   deleted: ReadonlySet<string>,
   cleared: ClearedStretches,
   actors: Map<string, number>,
+  onUnchecked: ((rebuild: UncheckedRebuild) => void) | undefined,
 ): Promise<Seq> {
+  // Of this batch, kept only once it is committed.
+  let found: UncheckedRebuild[] = [];
   await scratch.write(async (tx) => {
+    found = [];
     for (const [table, rows] of [
       ["log_events", b.events],
       ["log_content", b.content],
@@ -244,8 +252,10 @@ async function copy(
       await applyEvents(tx, await readEvents(tx, first, b.to), {
         deletedSlots: deleted,
         clearedStretches: cleared,
+        onUnchecked: (x) => found.push(x),
       });
   });
+  for (const x of found) onUnchecked?.(x);
   tallyActors(
     actors,
     b.events.map((e) => e["actor"]),

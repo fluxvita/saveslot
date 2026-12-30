@@ -25,6 +25,7 @@
 import type { ExportManifest, Seq } from "@fluxvita/saveslot-contract-core";
 import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
 import { ApplyError, applyEvents } from "../apply/index.ts";
+import type { UncheckedRebuild } from "../apply/unchecked-rebuilds.ts";
 import {
   appendExported,
   type ExportedEvent,
@@ -94,6 +95,8 @@ export async function importIntoStaging(o: {
   readonly body: AsyncIterable<Uint8Array>;
   /** Events per write transaction. */
   readonly batch?: number;
+  /** Told of each rebuilt table the replay could not hold to its switch's checksum. */
+  readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
 }): Promise<StagedImport> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
@@ -132,6 +135,7 @@ export async function importIntoStaging(o: {
       s.deletedSlots,
       cleared,
       actors,
+      o.onUnchecked,
     );
   return {
     manifest: s.manifest,
@@ -167,17 +171,26 @@ async function replay(
   deletedSlots: ReadonlySet<string>,
   cleared: ClearedStretches,
   actors: Map<string, number>,
+  onUnchecked: ((rebuild: UncheckedRebuild) => void) | undefined,
 ): Promise<void> {
   try {
+    // Of this batch, kept only once it is committed.
+    let found: UncheckedRebuild[] = [];
     tallyActors(
       actors,
       await store.write(async (tx) => {
+        found = [];
         const events = await readAppended(tx, from, to);
         for (const e of events)
-          await applyEvents(tx, [e], { deletedSlots, clearedStretches: cleared });
+          await applyEvents(tx, [e], {
+            deletedSlots,
+            clearedStretches: cleared,
+            onUnchecked: (x) => found.push(x),
+          });
         return events.map((e) => e.header["actor"]);
       }),
     );
+    for (const x of found) onUnchecked?.(x);
   } catch (err) {
     throw stopped(err);
   }

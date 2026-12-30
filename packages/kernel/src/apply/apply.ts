@@ -138,6 +138,7 @@ import {
   slotVersions,
   versionAt,
 } from "./shapes.ts";
+import { clearedSinceSwitch, type UncheckedRebuild } from "./unchecked-rebuilds.ts";
 import { type OpenCell, planWriteBase, storedValid, type WriteBaseInput } from "./write-base.ts";
 
 export type { ItemInput } from "./items.ts";
@@ -2850,12 +2851,18 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       });
       if (c.verify !== undefined) {
         const got = await tableChecksum(tx, c.to);
-        if (got.rows !== c.verify.rows || got.checksum !== c.verify.checksum)
-          throw new RebuildFailed(
-            "verify",
-            seq,
-            `table ${c.to.id} rebuilt to ${got.rows} rows, checksum ${got.checksum}; tables/${c.to.id} records ${c.verify.rows}, ${c.verify.checksum}`,
-          );
+        if (got.rows !== c.verify.rows || got.checksum !== c.verify.checksum) {
+          // Not an error where a later deletion cleared what went into the table, and an earlier
+          // release did not list the checksum with it.
+          const cleared_by = await clearedSinceSwitch(tx, seq, c.to.id);
+          if (cleared_by.length === 0)
+            throw new RebuildFailed(
+              "verify",
+              seq,
+              `table ${c.to.id} rebuilt to ${got.rows} rows, checksum ${got.checksum}; tables/${c.to.id} records ${c.verify.rows}, ${c.verify.checksum}`,
+            );
+          opts.onUnchecked?.({ switch: seq, table: c.to.id, cleared_by });
+        }
       }
       return;
     }
@@ -3017,6 +3024,11 @@ export interface ApplyOptions {
    * never does, and reads every row in full: what apply makes of the log never depends on it.
    */
   readonly fresh?: FreshRows;
+  /**
+   * Told of each rebuilt table a replay could not hold to its checksum
+   * (./unchecked-rebuilds.ts), for its result to name it.
+   */
+  readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
 }
 
 /** The row or entity an event's target block names, if any. */

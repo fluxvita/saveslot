@@ -46,6 +46,7 @@ import {
 import { ContractError } from "./contract-error.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import { appendImportEventCounted } from "./import-result.ts";
+import { logUnchecked } from "./unchecked-rebuild.ts";
 
 /** An import ID as the kernel makes it (`newImportId`): `im_` and 16 Crockford characters. */
 const IMPORT_ID = /^im_[0-9A-HJKMNP-TV-Z]{16}$/;
@@ -282,6 +283,7 @@ export async function importLocalTenant(o: {
     const staged = await importIntoStaging({
       staging,
       body: bodyWithin(o.body, o.bodyIdleMs ?? IMPORT_BODY_IDLE_MS, o.signal),
+      onUnchecked: logUnchecked("import", t.tenant),
     });
     const counted = await appendImportEventCounted(staging, {
       tenant: t.tenant,

@@ -74,6 +74,7 @@ import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
+import { everyRebuildChecked } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 600_000 });
@@ -1395,7 +1396,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     });
     // Replayed into an empty storage: the same tables.
     await scratch.reset();
-    const r = await reconcileLog({ live: store, scratch: scratch.store });
+    const r = await reconcileLog({
+      live: store,
+      scratch: scratch.store,
+      onUnchecked: everyRebuildChecked,
+    });
     expect(r.mismatches).toEqual([]);
 
     // Or every deletion pending carried out (03-deletion «The version table when a deletion is
@@ -1424,7 +1429,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       });
       seen.executed++;
       await scratch.reset();
-      const rx = await reconcileLog({ live: store, scratch: scratch.store });
+      const rx = await reconcileLog({
+        live: store,
+        scratch: scratch.store,
+        onUnchecked: everyRebuildChecked,
+      });
       expect(rx.mismatches).toEqual([]);
       return;
     }
@@ -1567,7 +1576,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     });
     seen.cancelled++;
     await scratch.reset();
-    const r2 = await reconcileLog({ live: store, scratch: scratch.store });
+    const r2 = await reconcileLog({
+      live: store,
+      scratch: scratch.store,
+      onUnchecked: everyRebuildChecked,
+    });
     expect(r2.mismatches).toEqual([]);
   };
 
