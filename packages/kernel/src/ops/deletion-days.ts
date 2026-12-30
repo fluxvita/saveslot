@@ -124,7 +124,8 @@ export function unsaidDaysOffForTests(on: boolean): void {
 /**
  * The row's blocks that keep a day a constant of `gone` stops or begins at, or a contribution of
  * `deleted` stated, where nothing they name, followed at that day (`deps` of `deps`), and no
- * contribution of their own event stated it. An interval of a contribution's own (`span/…`,
+ * contribution of their own event stated it. A constant of `gone` they name is no source, and is not
+ * followed: a block may name it alone, whose source goes. An interval of a contribution's own (`span/…`,
  * `restated/<k>`) only where the deletion gives it again (`again`, `<event>/<target>/<k>`): cleared
  * otherwise, the log would not have it at all.
  */
@@ -133,6 +134,7 @@ export function unsaidAt(input: DaysInput, again: ReadonlySet<string>): BlockAdd
   if (days.size === 0 || off) return [];
   const { state } = input;
   const items = new Map(state.items.map((x) => [refKey(refOf(x)), x]));
+  for (const x of input.gone) items.delete(refKey(x));
   const said = (e: StoredEvent, day: string, deps: readonly unknown[]): boolean => {
     if (state.items.some((x) => x.event === e.header.seq && states(x, day))) return true;
     const seen = new Set<string>();

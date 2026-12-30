@@ -1281,7 +1281,6 @@ export async function planDeletionOf(
   const resting = new Set<string>();
   /** Removal entries written before 0.5.1 whose ends rest on what this deletion takes away. */
   const removalEnds: BlockAddress[] = [];
-  const clearedConstants: Restatement[] = [];
   /** The rows with a constant this deletion clears, for the days it could leave behind. */
   const withDays: DaysInput[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -1584,8 +1583,8 @@ export async function planDeletionOf(
     const everGiven = decodeDeletionRecords(ctx, prior.events).flatMap((r) =>
       "restated" in r ? r.restated.filter((x) => rowSeqs.has(x.item.event)) : [],
     );
-    // A switch's constants this deletion alone clears, its other pending ones apart: their blocks go
-    // and, as with an item restated as dropped, every block that names one in its `deps`.
+    // A switch's constants this deletion alone clears, its other pending ones apart: their blocks go.
+    // Another block goes by its sources, those an older log leaves unsaid worked out below.
     const constantsGone: Restatement[] = [];
     for (const r of inputs.records) {
       if (r.kind !== "schema_switch") continue;
@@ -1597,7 +1596,6 @@ export async function planDeletionOf(
         constantsGone.push({ item, status: "dropped", deps: [] });
       }
     }
-    clearedConstants.push(...constantsGone);
     const goneAlone = [...restatedAlone, ...constantsGone];
     // Asked of every row a switch filled, whether or not a constant goes: a request deleted may lie over
     // one that stays, and an older log keeps its days unsaid just so.
@@ -1684,7 +1682,9 @@ export async function planDeletionOf(
   }
 
   const restated = rows.flatMap((r) => r.result.replay.restated);
-  const alone = [...rows.flatMap((r) => r.restatedAlone), ...clearedConstants];
+  // Without the constants that go: a dep on one does not say which row's it is, and is no source
+  // (09-event-format «3.5 Computed content is its own block, with `deps`»).
+  const alone = rows.flatMap((r) => r.restatedAlone);
   const self = (tail + 1) as Seq;
   const index = await readPositionIndex(tx, {
     slot,
