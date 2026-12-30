@@ -2,20 +2,20 @@
 
 [English](../../../spec/12-artifacts/07-public-links.md) · 简体中文
 
-> 公开一个 Artifact：任何拿到链接的人不用登录就能看到它的实时结果，看不到 SQL，也读不了 slot。分享给指定账户见 [`06-sharing.md`](06-sharing.md)；为什么这样做，见决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §5。
+> 公开一个 Artifact：任何拿到链接的人不用登录就能看到它的实时结果，看不到 SQL，也读不了 slot。分享给指定账户见 [`06-sharing.md`](06-sharing.md)；为什么这样做，见决定记录 [`../../process/decisions/sharing-in-one-go.md`](../../process/decisions/sharing-in-one-go.md)。
 
 **公开链接**（`pl_…`）是一个 Artifact 对任何持有链接的人的许可。链接里的令牌就是凭证：拿到的人都能看，不需要接受，也不需要谁再确认。
 
 - **谁能公开**：租户的用户，经用户会话或网页会话。连接实例不能，也不进 MCP。
-- **本机模式没有**：没有对外地址，这些操作报 `not_in_this_version`。
+- **本机模式没有**：没有对外地址，这些操作报 `not_in_this_version`。服务器模式要配了公开来源才有（§8）。
 - **一个 Artifact 至多一个**在效的公开链接。它与分享给指定账户互不影响，撤回一个不动另一个。
 - **访问者不触发查询**：服务端以所有者的身份求值，结果放在进程的内存里，访问者读这份缓存（§4）。
 
 ## 1. 公开、恢复与撤回
 
 - **公开**（`artifact.publish`）：指明 Artifact，带回所有者看到的 `acceptance`。`acceptance` 含 Artifact ID 与共享哈希（[`06-sharing.md`](06-sharing.md) §3），与此刻的不符就不公开，报 `confirmation_mismatch`（`changed`）。此刻不能分享的（[`06-sharing.md`](06-sharing.md) §2）同样不能公开，报的错误相同。
-- **链接只在结果里给一次**。没抄下来的，撤回再公开，得到新的链接。
-- **已经公开的**：在效的再公开一次，报 `invalid_argument`（`already_public`）；暂停的（§2），是**恢复**：改记新的共享哈希，链接不变，结果里不再给链接。
+- **链接可以再看**：结果里给链接，之后 `artifact.shares` 也给，所有者随时能再复制。令牌不存原文，由公开链接的 ID 与句柄签名密钥算出（§6）；算不出来时（那把密钥已从密钥文件里去掉）不给链接，已发出去的照样能用。
+- **已经公开的**：在效的再公开一次，报 `invalid_argument`（`already_public`）；暂停的（§2），是**恢复**：改记新的共享哈希，链接不变。
 - **撤回**（`artifact.unshare`，指明 `pl_` 的 ID）：直接执行，不必重新验证。已撤回的再撤回返回同一结果。撤回返回之后至多一秒，没有进程再给出结果（§3）。已经看过的收不回来。
 - **列出**：`artifact.shares` 另给公开链接的 ID、公开的时刻与状态；状态是 [`06-sharing.md`](06-sharing.md) §5 的 `active`、`paused`、`source_removed`、`restored`，暂停的照那里给 `changes` 与 `acceptance`。没有公开过的，只给公开要带回的 `acceptance`。
 
@@ -23,7 +23,7 @@
 
 ## 2. 共享哈希与暂停
 
-用 [`06-sharing.md`](06-sharing.md) §3 的共享哈希与同一套比较。查询、参数、绑定的列、引用的表的定义或时区变了，下一次刷新时发现，链接**暂停**，访问者看到「现在看不到」，直到内容回到相符，或所有者看过改动、重新公开。
+用 [`06-sharing.md`](06-sharing.md) §3 的共享哈希与同一套比较。查询、参数、绑定的列、引用的表的定义或时区变了，下一次刷新时发现，链接**暂停**，访问者看不到它，直到内容回到相符，或所有者看过改动、重新公开。
 
 **发现得比分享晚**：分享每次查看都求值，公开链接至多每 5 分钟求值一次。改动之后、下一次刷新之前，访问者看到的仍是所有者确认过的那份定义下求出的结果。标题、说明、文字与版式的改动不暂停，同样在下一次刷新时出现。
 
@@ -77,8 +77,7 @@
 
 | 情形 | 回答 |
 |---|---|
-| 令牌不对、已撤回、因恢复而失效、Artifact 已删除、所有者的账户已停用、租户在删除中 | `not_found`（`share`），彼此分不出来 |
-| 暂停、引用的 slot 已不在 | `{"available": false}`，不说是哪一种，不给标题 |
+| 令牌不对、已撤回、因恢复而失效、Artifact 已删除、所有者的账户已停用、租户在删除中、暂停、引用的 slot 已不在 | `not_found`（`share`），彼此分不出来；页面写「这个页面不存在，或现在看不到」 |
 | 租户或控制面库暂时读不了 | `unavailable`，带 `retry_after` |
 | 超出限流 | `rate_limited`，带 `retry_after` |
 
@@ -99,7 +98,7 @@
 ## 6. 存在哪里
 
 - **授权**在所有者租户的应用层存储里，表 `artifact_shares`，种类 `public`：没有查看者，查看者 ID 那一栏固定写 `public`，所以（Artifact，查看者 ID）在有效的授权里唯一，也就保证了至多一个。选项里记刷新间隔。撤回、保留 30 天、随 Artifact 删除、恢复时作废，都照 [`06-sharing.md`](06-sharing.md) §5 到 §7。
-- **索引**在控制面库里，表 `public_links`：令牌的 SHA-256（主键）、公开链接的 ID、租户、Artifact ID、恢复次数、建立的时刻；（租户，Artifact）唯一。令牌是 256 位随机数，原文不存。它属于控制面自己的那一组，不论查看界面开没开都有。
+- **索引**在控制面库里，表 `public_links`：令牌的 SHA-256（主键）、公开链接的 ID、租户、Artifact ID、恢复次数、建立的时刻；（租户，Artifact）唯一。令牌是 HMAC-SHA256，输入是公开链接的 ID，密钥由句柄签名密钥派生（[`../02-architecture.md`](../02-architecture.md) §5「控制面存储」），用途标签与别的都不同；用了哪一把密钥，记在授权的选项里。原文不存在任何库里，所以拿到库或备份的人得不到能用的链接。核对只凭哈希，不重算。它属于控制面自己的那一组，不论查看界面开没开都有。
 - **删除计数**是锚点的一栏（`anchors` 的 `deletion_count`）：这个租户的删除登记每变一次就加 1，与那次改登记在同一个控制面库事务里。写下 `intent`、改成别的状态、移除登记项都算。它只增不减：恢复、导入重建锚点时照样往上加。
 - **以两处都在为准**：闸门认索引行，刷新时另核应用层存储里有同一个 ID 的有效授权，没有就是 `not_found`。
 - **索引行的清理**：删除 Artifact 时，提交之后删掉它的索引行；删除租户时，在清凭证的那个事务里删掉（[`../02-architecture.md`](../02-architecture.md) §9「删除整个租户（服务器模式）」）；租户的定期清理删掉没有对应有效授权、建立已超过 15 分钟的，恢复次数较旧而 Artifact 还在的除外，那种列为 `restored`。15 分钟之内的可能是正在公开、授权还没写下。清理时也结束没有索引行的公开授权。
@@ -112,22 +111,29 @@
 
 ## 7. 重新验证与删除预览
 
-由网页会话或工作台会话发起时，公开与恢复要在页面之外重新验证（[`../13-web-viewer/08-reverification.md`](../13-web-viewer/08-reverification.md)）；命令行登录的用户会话直接执行。撤回不必。
+由网页会话或工作台会话发起时，公开与恢复要在页面之外重新验证（[`../13-web-viewer/08-reverification.md`](../13-web-viewer/08-reverification.md)）；命令行登录的用户会话直接执行。撤回不必。人在 `SAVESLOT_RECENT_LOGIN_SECONDS` 之内登录过的，确认页不要求再登录一次，但仍要在确认页上点一次：查看界面里被注入的页面点不到那里。
 
 确认页写明：哪个 Artifact；任何拿到链接的人不用登录就能看到，也能转发；看到的是实时结果，包括以后写入的数据，并能看出数据在变；会看到哪些列；Agent 以后改的标题与文字会直接显示；随时可以停止，停止之前看过的收不回来。恢复时另写 `changes` 的全部内容，照 [`06-sharing.md`](06-sharing.md) §8。
 
 **删除预览**在列出的 Artifact 上标明它正在公开：标题与文字不在级联内（[`04-lifecycle.md`](04-lifecycle.md) §4），转述过的内容仍会显示给任何拿到链接的人。
 
-## 8. 地址与端点
+## 8. 公开来源与端点
 
-- **链接**是页面的前段加 `/s/#t=<令牌>`。令牌在片段里，浏览器不把它发给服务器，所以不进访问日志，也不进 `Referer`。前段的取法同回执的 `link`：`SAVESLOT_VIEWER_URL`，否则 `SAVESLOT_WEB_ORIGIN`（[`../13-web-viewer/01-origins.md`](../13-web-viewer/01-origins.md) §2）；都没有时不能公开，报 `invalid_argument`（`no_public_page`）。
-- **页面**不要求登录，不读也不带网页会话；响应头照查看界面的页面，另加 `X-Robots-Tag: noindex`。
-- **读取**：
+公开页在自己的来源上，与服务来源、查看界面的来源都不同：**公开来源**（`SAVESLOT_PUBLIC_ORIGIN`），由部署方另配一个主机名。没配时不能公开，报 `invalid_argument`（`no_public_origin`）；它不靠查看界面打开。
 
-  | 端点 | 操作 | 谁 |
-  |---|---|---|
-  | `POST /v1/artifacts/{id}/public` | `artifact.publish`：`{acceptance}` | 租户的用户会话 |
-  | `DELETE /v1/artifacts/{id}/shares/{pl_…}` | `artifact.unshare` | 同上 |
-  | `POST /v1/public/evaluate` | `public.evaluate`：`{token, if_none_match?}` | 任何人，不带凭证；带了也不看 |
+**为什么分开**：公开页的内容是别人的 Agent 写的。放在查看界面的来源上，已登录的访问者打开它时，页面与访问者自己的网页会话同源，渲染一旦出错，丢的是访问者的会话。
 
-  令牌放在请求体里，不放在地址里。响应带 `Cache-Control: no-store`。`/web` 上有同样的一组，读取的那个不核会话与 CSRF 令牌：它不读 Cookie，也不改变状态。服务的日志不记令牌，也不记它的哈希。
+- **只有公开页与它的一个端点**。`/v1`、`/web`、登录页、确认页都不在这里。按 `Host` 分流，规则同 [`../13-web-viewer/01-origins.md`](../13-web-viewer/01-origins.md) §1。
+- **不设也不读任何 Cookie**；带 `Authorization` 的请求拒绝。
+- **启动时核**：它的主机名与服务来源、查看界面的来源、`SAVESLOT_API_ALIASES`、`SAVESLOT_ALLOWED_ORIGINS` 的每一项都不同，否则不启动。它是各进程必须相同的设置。建议放在另一个注册域下，同站时照样能用。
+- **链接**是公开来源加 `/s/#t=<令牌>`。令牌在片段里，浏览器不把它发给服务器，所以不进访问日志，也不进 `Referer`。
+- **响应头**照查看界面的页面，只有两处不同：`frame-ancestors` 放开，任何网站都能嵌入，因为页面上没有会话，也没有操作；另加 `X-Robots-Tag: noindex`。
+- **页面上固定写明**这是用户发布的内容，不代表本站，并与用户的内容在视觉上分开。
+
+| 来源 | 端点 | 操作 | 谁 |
+|---|---|---|---|
+| 服务来源 | `POST /v1/artifacts/{id}/public` | `artifact.publish`：`{acceptance}` | 租户的用户会话 |
+| 服务来源 | `DELETE /v1/artifacts/{id}/shares/{pl_…}` | `artifact.unshare` | 同上 |
+| 公开来源 | `POST /s/evaluate` | `public.evaluate`：`{token, if_none_match?}` | 任何人，不带凭证 |
+
+前两个在 `/web` 上有同样的一组，由网页会话调用。令牌放在请求体里，不放在地址里。响应带 `Cache-Control: no-store`。服务的日志不记令牌，也不记它的哈希。
