@@ -1,5 +1,26 @@
 # @fluxvita/saveslot-cli
 
+## 0.7.0-rc.1
+
+### Minor Changes
+
+- e745430: `saveslot verify` now lists values that read as something other than what the log gives, and `saveslot verify --repair` shows each one as it is and as it should be, and puts them all right once you confirm. Two kinds are left by earlier versions: totals of a derived table imported before 0.6.2 from a log with a deletion carried out, and rows whose unit or decimal places changed while a deletion was pending that was then cancelled, on 0.6.0 or earlier (5 kg read as 5 g). If either may have happened to you, run `saveslot verify` after the upgrade, and put the values right before you change the structure of the table: such a change fails while one of its rows is wrong. A row a pending deletion touches has to wait until that deletion is cancelled or carried out. A wrong row that makes the rule of a derived table fail is put right too, and the table is worked out after; until then it is named as not checked. Reads as of a moment before the repair still give what was read then. A connection that read one of the wrong values sees `possibly_affected` on that row afterwards.
+- 351ed97: A deletion's preview and receipt say which value each field goes back to and which write gave it, stretch by stretch on a state table (`reverted_to`, now a list for each field; no version gave it before), and in which intervals an entity has a value again, for example where a revoke no longer applies (`gaps_closed`). They also list the rows that lose a stretch of their history when the deletion is carried out, and whether a row's values stay as they are (`history_erased`). The command line, MCP and the web viewer show all three.
+
+### Patch Changes
+
+- e152382: An Artifact is no longer marked as needing repair because a provider of linked tables could not be reached for a moment: its health stays what it was, and the health check says to check again later. A problem of the health check now also carries `reason` and `retry_after` when a query was `unavailable`.
+- 9d59be5: An import that stops because the log does not replay now says at which event, that nothing was imported and what was there is unchanged, that the file is to be kept, and what to do next.
+- 9d59be5: A table whose required field was made optional, and which a later schema change rebuilt, could leave a log that did not replay once the write that gave the field was deleted: the slot read correctly, but its export could not be imported. Such logs replay and import now, those already written included. Two more things failed for the same reason and go through: a schema change that rebuilds the table after that write was undone, and a deletion on such a row before any rebuild.
+  
+  An undo or a write that waits for a person's confirmation no longer takes effect on its own when, after a required field was made optional, a source written on the same row is deleted or that deletion is cancelled: it keeps waiting. Up to now it was judged again by the new definition, by which it could be of no high impact any more.
+- eb1c710: An export could not be imported ("apply stopped at this event") when a required field of a table had been made optional and the table rebuilt, another field of a row had been undone on some days, and the writes that gave the row the required field on those days were then deleted. Such exports import now, those already written included.
+- 28947e6: The preview and the receipt of a deletion say when a row comes back. A deletion can take a revoke with an interval out of effect, when the interval's dates came only from what is deleted; the row is then there again. Until now it was listed as kept, with some fields going back to an earlier value. Its result now has `absent_before: true`, and the command line, the MCP text and the web page say that it did not exist before the deletion and does after it.
+- b998f06: A value a schema switch filled in counts as seen by the reads and premises of that row. Correcting such a value now marks the earlier reads of it on every kind of table, and `possibly_affected` and `premise_changed` go when it is written back. They stayed, and a premise declared after that was recorded as changed at once.
+- f269d62: A write to a row was refused as an internal error while a deletion was pending, when the deletion took the value of a required field of the row and that field was made optional afterwards. The write is accepted now. As with any row written while a deletion on it is pending, that deletion can then no longer be cancelled.
+- Updated dependencies [e745430]
+  - @fluxvita/saveslot-client@0.7.0-rc.1
+
 ## 0.7.0-rc.0
 
 ### Minor Changes

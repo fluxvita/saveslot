@@ -1,5 +1,16 @@
 # @fluxvita/saveslot-ui
 
+## 0.7.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [e152382]
+- Updated dependencies [28947e6]
+- Updated dependencies [e745430]
+- Updated dependencies [351ed97]
+  - @fluxvita/saveslot-contract@0.7.0-rc.1
+  - @fluxvita/saveslot-artifact@0.7.0-rc.1
+
 ## 0.7.0-rc.0
 
 ### Minor Changes
