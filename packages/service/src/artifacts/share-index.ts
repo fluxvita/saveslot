@@ -4,9 +4,15 @@
 
 import { type ReadTx, restorePoint, type TenantStore, type Tx } from "@fluxvita/saveslot-kernel";
 import { withAppStorage } from "../app-storage.ts";
-import { dropLinks, linksOf, publicArtifacts } from "../artifact-links.ts";
+import { clearPublic, dropLinks, linkRowSoon, linksOf, publicNamed } from "../artifact-links.ts";
 import type { ArtifactShareRows, TenantId, UserId } from "../control-plane.ts";
-import { endShare, inForce, publicSharesBefore, readShare } from "./share-storage.ts";
+import {
+  endUnnamed,
+  inForce,
+  publicSharesBefore,
+  publicStanding,
+  readShare,
+} from "./share-storage.ts";
 import { artifactsThere, readArtifact } from "./storage.ts";
 
 /** The control database's transactions: what this needs of `ControlDb` (../server-control-plane.ts). */
@@ -95,7 +101,7 @@ export const artifactShareRows = (db: IndexDb): ArtifactShareRows => ({
     if (rows.length > 0) await dropRows(db, rows);
     await db.write((tx) => dropLinks(tx, tenant, [artifact]));
   },
-  anyone: (tenant) => db.read((tx) => publicArtifacts(tx, tenant)),
+  publicNamed: (tenant) => db.read((tx) => publicNamed(tx, tenant)),
   tidy: async (tenant, store, role) => {
     await standingOf({ db, role }, store, await indexedShares(db, { tenant }));
     await tidyLinks(db, tenant, store, role);
@@ -114,29 +120,49 @@ async function tidyLinks(
   // The links before the Artifacts: one made since is not judged.
   const linked = await db.read((tx) => linksOf(tx, tenant));
   const now = new Date();
-  const { gone, old } = await store.read((tx) =>
-    withAppStorage(tx, role, async (a) => {
+  const { gone, ended, old } = await store.read(async (tx) => {
+    const { restoreCount } = await restorePoint(tx);
+    return withAppStorage(tx, role, async (a) => {
       const there = await artifactsThere(
         a,
         linked.map((l) => l.artifact),
       );
+      const standing = await publicStanding(
+        a,
+        linked.flatMap((l) => l.public?.share ?? []),
+      );
       return {
         gone: linked.filter((l) => !there.has(l.artifact)).map((l) => l.artifact),
+        // Named, and ended: the control database was put back from before a stop. One from before
+        // a restore stays, for the owner to be told.
+        ended: linked.flatMap((l) =>
+          there.has(l.artifact) && l.public?.restores === restoreCount && !standing.has(l.artifact)
+            ? [{ artifact: l.artifact, share: l.public.share }]
+            : [],
+        ),
         old: await publicSharesBefore(a, new Date(now.getTime() - PUBLISHING_MS).toISOString()),
       };
-    }),
-  );
+    });
+  });
   if (gone.length > 0) await db.write((tx) => dropLinks(tx, tenant, gone));
-  if (old.length === 0) return;
-  // The shares before the links here: a link names its share after the share is written.
-  const named = new Set((await db.read((tx) => linksOf(tx, tenant))).map((l) => l.public?.share));
-  const left = old.filter((id) => !named.has(id));
-  if (left.length === 0) return;
-  await store.write((tx) =>
-    withAppStorage(tx, role, async (a) => {
-      for (const id of left) await endShare(a, id, now.toISOString());
-    }),
-  );
+  if (ended.length > 0)
+    await db.write(async (tx) => {
+      for (const { artifact, share } of ended)
+        await clearPublic(tx, { tenant, artifact }, { naming: share });
+    });
+  const named = new Set(linked.map((l) => l.public?.share));
+  for (const { id, artifact } of old) {
+    if (named.has(id)) continue;
+    await store.write((tx) =>
+      withAppStorage(tx, role, (a) =>
+        endUnnamed(a, artifact, {
+          now: now.toISOString(),
+          only: id,
+          named: async () => (await linkRowSoon(db, { tenant, artifact }))?.public?.share,
+        }),
+      ),
+    );
+  }
 }
 
 const dropRows = (db: Pick<IndexDb, "write">, rows: readonly { readonly share: string }[]) =>

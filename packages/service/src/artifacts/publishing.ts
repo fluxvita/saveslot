@@ -15,6 +15,7 @@ import {
   ensureLink,
   LINK_PURPOSE,
   linkRow,
+  linkRowSoon,
   namePublic,
   resetLink,
   tokenOf,
@@ -29,6 +30,7 @@ import { restoresOf, seen, type TenantCall } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
 import { BUSY_RETRY_AFTER } from "./share-evaluate.ts";
 import { acceptanceOfArtifact, changed, type Offer, offerNow } from "./share-owner.ts";
+import { tenantUnread } from "./shared.ts";
 
 export interface PublishingDeps {
   readonly db: Pick<ControlDb, "read" | "write">;
@@ -78,6 +80,18 @@ export class ArtifactPublishing {
     return this.#as(tenant, (c) => seen(c, { role: this.#d.role }, artifact));
   }
 
+  /**
+   * What is left once the row of the link says what the owner asked for: done already when the
+   * tenant cannot be opened now, and the cleanup does the rest.
+   */
+  async #after(f: () => Promise<unknown>): Promise<void> {
+    try {
+      await f();
+    } catch (e) {
+      if (!tenantUnread(e)) throw e;
+    }
+  }
+
   #ensured(tenant: TenantId, artifact: string): Promise<ArtifactLink> {
     return this.#d.db.write((tx) =>
       ensureLink(tx, this.#d.keys.derive(LINK_PURPOSE), {
@@ -94,13 +108,21 @@ export class ArtifactPublishing {
     return this.#given(await this.#ensured(tenant, artifact));
   }
 
-  /** `artifact.reset_link`: the old link opens nothing from the commit on. */
-  async reset(tenant: TenantId, artifact: string): Promise<ArtifactLinkResult> {
-    await this.#there(tenant, artifact);
-    const l = await this.#d.db.write((tx) =>
+  /**
+   * `artifact.reset_link`: the old link opens nothing from the commit on, which comes first: it
+   * holds also when the tenant cannot be opened now.
+   */
+  async reset(tenant: TenantId, artifact: string): Promise<{ readonly link: string }> {
+    const was = await this.#d.db.write((tx) =>
       resetLink(tx, this.#d.keys.derive(LINK_PURPOSE), { tenant, artifact }),
     );
-    return l === undefined ? this.link(tenant, artifact) : this.#given(l);
+    const there = () => this.#there(tenant, artifact);
+    // None is made for an Artifact not known to be there.
+    await (was !== undefined ? this.#after(there) : there());
+    // Computed with the key of now, or just made: never lost.
+    const link = this.#urlOf(was ?? (await this.#ensured(tenant, artifact)));
+    if (link === undefined) throw new Error("no address for links: the web viewer is off");
+    return { link };
   }
 
   /** `artifact.publish`: publishes it as the owner was shown it, or resumes it. */
@@ -114,21 +136,25 @@ export class ArtifactPublishing {
         acceptance,
         share: `sh_${randomCrockford(16)}`,
         current: async () =>
-          (await this.#d.db.read((tx) => linkRow(tx, { tenant, artifact })))?.generation ===
-          l.generation,
+          (await linkRowSoon(this.#d.db, { tenant, artifact }))?.generation === l.generation,
         ...(l.public !== undefined ? { named: l.public.share } : {}),
       }),
     );
-    const generation = await this.#d.db.write((tx) =>
-      namePublic(tx, l.link, l.generation, { share: share.id, restores: share.restores }),
-    );
-    if (generation === undefined) {
-      await this.#as(tenant, (c) => endPublicShares(c, artifact, share.id));
+    let at: ArtifactLink | undefined = l;
+    while (
+      !(await this.#d.db.write((tx) =>
+        namePublic(tx, at as ArtifactLink, { share: share.id, restores: share.restores }),
+      ))
+    ) {
+      at = await this.#d.db.read((tx) => linkRow(tx, { tenant, artifact }));
+      // Resumed, and named all along: the link was reset meanwhile, or another resumed it too.
+      if (at?.public?.share === share.id) continue;
+      await this.#end(tenant, artifact, share.id);
       throw changed();
     }
     // The cleanup, a restore or a stop may have ended the share before the row named it.
-    if (!(await this.#as(tenant, (c) => publicStands(c, share.id)))) {
-      await this.#d.db.write((tx) => clearPublic(tx, { tenant, artifact }, { while: generation }));
+    if (!(await this.#as(tenant, (c) => publicStands(c, artifact, share.id)))) {
+      await this.#d.db.write((tx) => clearPublic(tx, { tenant, artifact }, { naming: share.id }));
       throw busy();
     }
     const { public: now } = await this.state(tenant, artifact);
@@ -137,11 +163,26 @@ export class ArtifactPublishing {
     return now;
   }
 
-  /** `artifact.unpublish`: only the people added, from the first commit on. */
+  /** Ends the public shares the link does not name: all, or `only` this one. */
+  #end(tenant: TenantId, artifact: string, only?: string): Promise<void> {
+    return this.#as(tenant, (c) =>
+      endPublicShares(c, artifact, {
+        named: async () => (await linkRowSoon(this.#d.db, { tenant, artifact }))?.public?.share,
+        ...(only !== undefined ? { only } : {}),
+      }),
+    );
+  }
+
+  /**
+   * `artifact.unpublish`: only the people added, from the first commit on, which needs nothing of
+   * the tenant: it stops also when that cannot be opened now, and the cleanup ends the share.
+   */
   async unpublish(tenant: TenantId, artifact: string): Promise<void> {
-    await this.#there(tenant, artifact);
     await this.#d.db.write((tx) => clearPublic(tx, { tenant, artifact }));
-    await this.#as(tenant, (c) => endPublicShares(c, artifact));
+    await this.#after(async () => {
+      await this.#there(tenant, artifact);
+      await this.#end(tenant, artifact);
+    });
   }
 
   /** The link and who can open it, for `artifact.shares`: it makes nothing. */

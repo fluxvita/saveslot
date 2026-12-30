@@ -13,12 +13,14 @@ import {
   clearAllPublic,
   LINK_PURPOSE,
   linkRow,
+  linkRowSoon,
   linkTokenHash,
   tokenOf,
 } from "../artifact-links.ts";
 import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
 import { ContractError } from "../contract-error.ts";
 import { CursorKeys } from "../cursor.ts";
+import type { InvitationAccess } from "../invitation-access.ts";
 import { type HomeLock, initLocalHome } from "../local-init.ts";
 import {
   closeLocalTenant,
@@ -28,10 +30,12 @@ import {
 } from "../local-tenant.ts";
 import { initControlPlane } from "../server-control-plane.ts";
 import type { OpenTenant, TenantPool } from "../tenant-pool.ts";
+import { deletionArtifacts } from "./affected.ts";
 import { CheckIntervals } from "./interval.ts";
 import { ArtifactPublishing } from "./publishing.ts";
-import type { ArtifactCall } from "./reads.ts";
+import { type ArtifactCall, artifactGet, artifactList } from "./reads.ts";
 import { artifactShareRows } from "./share-index.ts";
+import { ArtifactSharing } from "./sharing.ts";
 import { artifactCreate, artifactDelete, artifactUpdate } from "./writes.ts";
 
 type Loose = ReturnType<typeof JSON.parse>;
@@ -66,6 +70,7 @@ const call = (params: Record<string, unknown> = {}): ArtifactCall => ({
       role: DEFAULT_APP_ROLE,
       intervals: new CheckIntervals(),
       register,
+      publicNamed: () => artifactShareRows(db).publicNamed(t.tenant),
     },
   },
   ctx: { ...localUserContext(t, { now: NOW }), task: `task-${++n}` },
@@ -127,6 +132,74 @@ const publishWith = async (use: number, what: () => Promise<unknown>) => {
   at = { [use]: what };
   return refusal(publishing.publish(t.tenant, artifact, acceptance));
 };
+
+const tidy = () => artifactShareRows(db).tidy(t.tenant, t.store, DEFAULT_APP_ROLE);
+/** Whether it is public, as each place that tells it says: all of them the same. */
+const isPublic = async (): Promise<boolean> => {
+  const list = ((await artifactList(call({ limit: 100 }))) as Loose).artifacts;
+  const got = ((await artifactGet(call({ artifact }))) as Loose).artifact;
+  const { rows } = await t.store.write((tx) =>
+    withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+      a.query<{ slot_id: string }>(`SELECT slot_id FROM ${S}.artifacts WHERE id = $1`, [artifact]),
+    ),
+  );
+  const deleted = await deletionArtifacts(
+    call().tenant,
+    rows[0]?.slot_id ?? "",
+    "deletion_preview",
+    (e, f) => {
+      throw new Error(`${e} ${JSON.stringify(f)}`);
+    },
+  );
+  const of = (l: Loose[]) => l.find((x) => x.id === artifact)?.public === true;
+  const said = [
+    of(list),
+    got.public === true,
+    of(deleted as Loose[]),
+    (await state()).access === "anyone",
+  ];
+  expect(new Set(said).size, JSON.stringify(said)).toBe(1);
+  return said[0] as boolean;
+};
+/** A publishing that waits where the link is about to name its share. */
+const halfWay = async () => {
+  const [here, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let writes = 0;
+  const own = new ArtifactPublishing({
+    db: {
+      read: (f) => db.read(f),
+      write: async (f) => {
+        if (++writes === 2) {
+          here.resolve();
+          await go.promise;
+        }
+        return db.write(f);
+      },
+    },
+    pool,
+    keys,
+    role: DEFAULT_APP_ROLE,
+    address: (token) => `${ORIGIN}${token}`,
+  });
+  const done = refusal(own.publish(t.tenant, artifact, (await state()).acceptance ?? ""));
+  await Promise.race([here.promise, done]);
+  return () => {
+    go.resolve();
+    return done;
+  };
+};
+const V2 = "SELECT item, amount FROM spend";
+const V3 = "SELECT item, amount FROM spend ORDER BY amount";
+/** Confirmed this long ago. */
+const aged = (ms: number) =>
+  t.store.write((tx) =>
+    withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+      a.query(`UPDATE ${S}.artifact_shares SET confirmed_at = $2 WHERE artifact_id = $1`, [
+        artifact,
+        new Date(Date.now() - ms).toISOString(),
+      ]),
+    ),
+  );
 
 beforeAll(async () => {
   const home = join(root, "home");
@@ -407,18 +480,9 @@ it(
 it(
   "the cleanup ends a public share no link names once it is 15 minutes old, and no other",
   async () => {
-    const tidy = () => artifactShareRows(db).tidy(t.tenant, t.store, DEFAULT_APP_ROLE);
-    const written = (at: string) =>
-      t.store.write((tx) =>
-        withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
-          a.query(`UPDATE ${S}.artifact_shares SET confirmed_at = $2 WHERE artifact_id = $1`, [
-            artifact,
-            at,
-          ]),
-        ),
-      );
+    const MINUTE = 60_000;
     const { share } = await publish();
-    await written("2020-01-01T00:00:00.000Z");
+    await aged(24 * 60 * MINUTE);
     await tidy();
     expect(await inForce()).toEqual([share]);
     await db.write((tx) =>
@@ -427,10 +491,10 @@ it(
         [artifact],
       ),
     );
-    await written(new Date().toISOString());
+    await aged(14 * MINUTE);
     await tidy();
     expect(await inForce()).toEqual([share]);
-    await written(new Date(Date.now() - 16 * 60 * 1000).toISOString());
+    await aged(16 * MINUTE);
     await tidy();
     expect(await inForce()).toEqual([]);
   },
@@ -448,6 +512,241 @@ it(
     // The share left in the tenant gives nothing: no link names it, and the cleanup ends it.
     expect((await row()).public).toBeUndefined();
     expect((await state()).access).toBe("added");
+  },
+  T,
+);
+
+it(
+  "everything stopped at once between the two writes of a publishing, one never public before: it does not become public",
+  async () => {
+    const go = await halfWay();
+    expect(await db.write(clearAllPublic)).toBe(0);
+    expect(await go()).toBe("changed");
+    expect(await isPublic()).toBe(false);
+    expect(await inForce()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "the link reset while it is being resumed: resumed, with the new link",
+  async () => {
+    const { share } = await publish();
+    await update(1, spec(V2));
+    const go = await halfWay();
+    const { link } = await publishing.reset(t.tenant, artifact);
+    expect(await go()).toBe("done");
+    expect(await state()).toMatchObject({ link, public: { share, state: "active" } });
+    expect(await isPublic()).toBe(true);
+  },
+  T,
+);
+
+it(
+  "resumed twice at once, the query changed between: neither ends the share",
+  async () => {
+    const { share } = await publish();
+    await update(1, spec(V2));
+    const first = await halfWay();
+    await update(2, spec(V3));
+    const second = await halfWay();
+    expect(await first()).toBe("done");
+    expect(await second()).toBe("done");
+    expect((await state()).public).toMatchObject({ share, state: "active" });
+    expect(await isPublic()).toBe(true);
+  },
+  T,
+);
+
+it(
+  "stopped while it is being resumed: it stays stopped",
+  async () => {
+    await publish();
+    await update(1, spec(V2));
+    const go = await halfWay();
+    await unpublish();
+    expect(await go()).toBe("changed");
+    expect(await isPublic()).toBe(false);
+    expect(await inForce()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "published by another between the two writes of a stop: that one stays",
+  async () => {
+    await publishing.link(t.tenant, artifact);
+    const { acceptance } = await state();
+    uses = 0;
+    at = { 2: () => publish(acceptance) };
+    await unpublish();
+    expect(await isPublic()).toBe(true);
+    expect(await inForce()).toEqual([(await row()).public?.share]);
+  },
+  T,
+);
+
+it(
+  "the cleanup beside a publishing it takes for a stopped one: never a success that is then ended",
+  async () => {
+    for (const named of ["before", "after"]) {
+      artifact = await create();
+      const go = await halfWay();
+      await aged(16 * 60_000);
+      let done: unknown;
+      await artifactShareRows(db).tidy(
+        t.tenant,
+        {
+          read: (f) => t.store.read(f),
+          write: async (f) => {
+            if (named === "before") done = await go();
+            return t.store.write(f);
+          },
+        },
+        DEFAULT_APP_ROLE,
+      );
+      done ??= await go();
+      expect([named, done, await isPublic()]).toEqual(
+        named === "before" ? [named, "done", true] : [named, "busy", false],
+      );
+    }
+  },
+  T,
+);
+
+it(
+  "the control database put back from before a stop: told as not public, and the cleanup takes it off the link",
+  async () => {
+    await publish();
+    const was = await row();
+    await unpublish();
+    await db.write((tx) =>
+      tx.query(
+        `UPDATE artifact_links SET public_share = $2, public_restore_count = $3, generation = $4
+          WHERE artifact = $1`,
+        [artifact, was.public?.share ?? "", was.public?.restores ?? 0, was.generation],
+      ),
+    );
+    expect(await isPublic()).toBe(false);
+    await tidy();
+    expect((await row()).public).toBeUndefined();
+    expect((await row()).generation).toBeGreaterThan(was.generation);
+  },
+  T,
+);
+
+it(
+  "made before a restore: no place tells it as public",
+  async () => {
+    await publish();
+    await db.write((tx) =>
+      tx.query("UPDATE artifact_links SET public_restore_count = -1 WHERE artifact = $1", [
+        artifact,
+      ]),
+    );
+    await t.store.write((tx) =>
+      withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+        a.query(`UPDATE ${S}.artifact_shares SET restore_count = -1 WHERE artifact_id = $1`, [
+          artifact,
+        ]),
+      ),
+    );
+    expect(await isPublic()).toBe(false);
+    // Kept for its owner to be told.
+    await tidy();
+    expect((await state()).public?.state).toBe("restored");
+  },
+  T,
+);
+
+it(
+  "artifact.unshare takes no public share",
+  async () => {
+    const { share } = await publish();
+    const sharing = new ArtifactSharing({
+      db,
+      pool,
+      role: DEFAULT_APP_ROLE,
+      invitations: {} as never,
+      access: {} as InvitationAccess,
+    });
+    expect(await refusal(sharing.unshare(t.tenant, artifact, { share }))).toBe("share");
+    expect(await isPublic()).toBe(true);
+  },
+  T,
+);
+
+it(
+  "the tenant cannot be opened: stopped, and the link reset, all the same",
+  async () => {
+    await publish();
+    const { tokenHash } = await row();
+    const shut = new ArtifactPublishing({
+      db,
+      pool: {
+        use: async () => {
+          throw new ContractError("unavailable", "x", { reason: "busy" });
+        },
+      },
+      keys,
+      role: DEFAULT_APP_ROLE,
+      address: (token) => `${ORIGIN}${token}`,
+    });
+    const { link } = await shut.reset(t.tenant, artifact);
+    expect(link).toBe((await state()).link);
+    expect((await row()).tokenHash).not.toBe(tokenHash);
+    await shut.unpublish(t.tenant, artifact);
+    expect(await isPublic()).toBe(false);
+  },
+  T,
+);
+
+it(
+  "the control database slow while the tenant waits for it: given up",
+  async () => {
+    const never = { read: () => new Promise<never>(() => {}) };
+    await expect(linkRowSoon(never, { tenant: t.tenant, artifact }, 20)).rejects.toMatchObject({
+      code: "unavailable",
+      detail: { reason: "busy" },
+    });
+  },
+  T,
+);
+
+it(
+  "the Artifact changed between what was read and what is written: what is written is of the change",
+  async () => {
+    // The words alone: the share hash stays, and so does what the owner was shown.
+    const store = t.store;
+    let once = true;
+    const own = new ArtifactPublishing({
+      db,
+      pool: {
+        use: (tenant, fn) =>
+          fn({
+            tenant,
+            owner: t.user,
+            anchor: t.anchor,
+            store: Object.assign(Object.create(store), {
+              read: store.read.bind(store),
+              write: async (f: never) => {
+                if (once) {
+                  once = false;
+                  await update(1, spec(ORDERED, "Renamed"));
+                }
+                return store.write(f);
+              },
+            }),
+          } as unknown as OpenTenant),
+      },
+      keys,
+      role: DEFAULT_APP_ROLE,
+      address: (token) => `${ORIGIN}${token}`,
+    });
+    const p = await own.publish(t.tenant, artifact, (await state()).acceptance ?? "");
+    expect(p).toMatchObject({ state: "active" });
+    // The words hash kept is of the new title: nothing changed since the confirmation.
+    expect(p).not.toHaveProperty("text_changed_at");
   },
   T,
 );

@@ -3,7 +3,8 @@
 // which no database holds.
 
 import { createHmac } from "node:crypto";
-import { type ReadTx, randomCrockford, type Tx } from "@fluxvita/saveslot-kernel";
+import { type ReadTx, randomCrockford, type TenantStore, type Tx } from "@fluxvita/saveslot-kernel";
+import { ContractError } from "./contract-error.ts";
 import type { TenantId } from "./control-plane.ts";
 import type { DerivedKeys } from "./derived-keys.ts";
 import { tokenHash } from "./tokens.ts";
@@ -84,6 +85,38 @@ export async function linkRow(
   return r.rows[0] === undefined ? undefined : linkOf(r.rows[0]);
 }
 
+/** How long a tenant's transaction waits for the control database, which one slow reader holds up. */
+const CONTROL_WAIT_MS = 5_000;
+
+/**
+ * The link's row, read with the Artifact's row locked in its tenant: every write there of the
+ * tenant waits meanwhile, so it is given up (`busy`) once `CONTROL_WAIT_MS` have passed.
+ */
+export async function linkRowSoon(
+  db: Pick<TenantStore, "read">,
+  of: { readonly tenant: TenantId; readonly artifact: string },
+  waitMs = CONTROL_WAIT_MS,
+): Promise<ArtifactLink | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new ContractError("unavailable", "the control database is slow to answer; try again", {
+            reason: "busy",
+            retry_after: 1,
+          }),
+        ),
+      waitMs,
+    );
+  });
+  try {
+    return await Promise.race([db.read((tx) => linkRow(tx, of)), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Stops everything public, of every tenant, and voids what is being published; how many were. The
  * shares left in the tenants give nothing, and their cleanup ends them.
@@ -108,15 +141,18 @@ export async function linksOf(tx: ReadTx, tenant: TenantId): Promise<ArtifactLin
   return r.rows.map(linkOf);
 }
 
-/** The tenant's Artifacts whose link names a public share made since the tenant's last restore. */
-export async function publicArtifacts(tx: ReadTx, tenant: TenantId): Promise<ReadonlySet<string>> {
-  const r = await tx.query<{ artifact: string }>(
-    `SELECT l.artifact FROM artifact_links l LEFT JOIN anchors a ON a.tenant = l.tenant
+/**
+ * The public shares the links of the tenant's Artifacts name, made since its last restore, by ID.
+ * Whether each still stands is its tenant's to tell.
+ */
+export async function publicNamed(tx: ReadTx, tenant: TenantId): Promise<readonly string[]> {
+  const r = await tx.query<{ public_share: string }>(
+    `SELECT l.public_share FROM artifact_links l LEFT JOIN anchors a ON a.tenant = l.tenant
       WHERE l.tenant = $1 AND l.public_share IS NOT NULL
         AND l.public_restore_count = COALESCE(a.restore_count, 0)`,
     [tenant],
   );
-  return new Set(r.rows.map((x) => x.artifact));
+  return r.rows.map((x) => x.public_share);
 }
 
 /** Deletes the links of these Artifacts, which are gone. */
@@ -165,37 +201,37 @@ export async function resetLink(
 }
 
 /**
- * Names the public share on the link's row, while its publication count is still `was`; answers the
- * new count, or undefined when someone stopped, published or reset it since.
+ * Names the public share on the link's row, while the row is still as `was`; false when someone
+ * stopped, published or reset it since.
  */
 export async function namePublic(
   tx: Tx,
-  link: string,
-  was: number,
+  was: Pick<ArtifactLink, "link" | "generation">,
   share: { readonly share: string; readonly restores: number },
-): Promise<number | undefined> {
-  const r = await tx.query<{ generation: number | string }>(
+): Promise<boolean> {
+  const r = await tx.query(
     `UPDATE artifact_links
         SET public_share = $3, public_restore_count = $4, generation = generation + 1
-      WHERE link = $1 AND generation = $2 RETURNING generation`,
-    [link, was, share.share, share.restores],
+      WHERE link = $1 AND generation = $2 RETURNING link`,
+    [was.link, was.generation, share.share, share.restores],
   );
-  return r.rows[0] === undefined ? undefined : Number(r.rows[0].generation);
+  return r.rows.length > 0;
 }
 
 /**
- * Back to only the people added. `while`: only while the publication count is this one. Without it
- * always, and the count goes up even when nothing is public: a publishing half way is voided.
+ * Back to only the people added. `naming`: only while the row names this share, which has ended and
+ * so never stands again. Without it always, and the count goes up even when nothing is public: a
+ * publishing half way is voided.
  */
 export async function clearPublic(
   tx: Tx,
   of: { readonly tenant: TenantId; readonly artifact: string },
-  o: { readonly while?: number } = {},
+  o: { readonly naming?: string } = {},
 ): Promise<void> {
   await tx.query(
     `UPDATE artifact_links
         SET public_share = NULL, public_restore_count = NULL, generation = generation + 1
-      WHERE tenant = $1 AND artifact = $2 AND ($3::bigint IS NULL OR generation = $3)`,
-    [of.tenant, of.artifact, o.while ?? null],
+      WHERE tenant = $1 AND artifact = $2 AND ($3::text IS NULL OR public_share = $3)`,
+    [of.tenant, of.artifact, o.naming ?? null],
   );
 }

@@ -22,8 +22,9 @@ export interface ArtifactSetting {
    */
   readonly deleted?: (artifact: string) => Promise<void>;
   /**
-   * The Artifacts anyone with the link can open as their owner set it, paused ones too
-   * (12-artifacts/07-public-links): for the owner alone. Absent where there are no links (local mode).
+   * The public shares the links of its Artifacts name, paused ones too (12-artifacts/
+   * 07-public-links): for the owner alone, who is told of those that stand (`publicStanding`).
+   * Absent where there are no links (local mode).
    */
-  readonly anyone?: () => Promise<ReadonlySet<string>>;
+  readonly publicNamed?: () => Promise<readonly string[]>;
 }

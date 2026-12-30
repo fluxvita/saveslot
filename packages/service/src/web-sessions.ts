@@ -521,9 +521,11 @@ export async function revokeAllWebSessions(db: ControlDb): Promise<{
       return {
         sessions: 0,
         codes: 0,
-        pending: await voidAllPending(tx),
         public: await clearAllPublic(tx),
+        pending: await voidAllPending(tx),
       };
+    // The links before all of them, as a tenant's deletion takes them (02-architecture §12).
+    const stopped = await clearAllPublic(tx);
     // The codes first, as a sign-out deletes them: none is redeemed into a session after.
     const c = await tx.query<{ n: number }>(
       "WITH gone AS (DELETE FROM web_codes RETURNING 1) SELECT count(*)::int AS n FROM gone",
@@ -536,7 +538,7 @@ export async function revokeAllWebSessions(db: ControlDb): Promise<{
       sessions: Number(s.rows[0]?.n ?? 0),
       // After the sessions, as a sign-out has it.
       pending: await voidAllPending(tx),
-      public: await clearAllPublic(tx),
+      public: stopped,
     };
   });
 }

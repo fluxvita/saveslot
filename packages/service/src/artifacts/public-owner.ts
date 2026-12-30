@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { sharedWords } from "@fluxvita/saveslot-artifact";
 import type { PublicLink } from "@fluxvita/saveslot-contract";
 import { visibleSlots } from "@fluxvita/saveslot-kernel";
-import { APP_SCHEMA, type AppTx, withAppStorage } from "../app-storage.ts";
+import { type AppTx, withAppStorage } from "../app-storage.ts";
 import { ContractError } from "../contract-error.ts";
 import {
   liveSlot,
@@ -21,7 +21,9 @@ import { parseShareContent, shareChanges, shareContentText } from "./share-conte
 import { acceptanceOfArtifact, changed, type Offer, shareable } from "./share-owner.ts";
 import {
   endShare,
+  endUnnamed,
   insertShare,
+  lockArtifact,
   PUBLIC_VIEWER,
   publicInForce,
   publicSharesOf,
@@ -69,9 +71,7 @@ export async function writePublicShare(
     const done = await c.tenant.store.write(async (tx) => {
       const slot = await liveSlot(tx, found.artifact.slot);
       return withAppStorage(tx, s.role, async (a) => {
-        await a.query(`SELECT 1 FROM ${APP_SCHEMA}.artifacts WHERE id = $1 FOR UPDATE`, [
-          o.artifact,
-        ]);
+        await lockArtifact(a, o.artifact);
         const as = await readArtifact(a, o.artifact);
         if (as?.rev !== found.artifact.rev || slot?.sv !== shared.sv) return undefined;
         // Another publishing that finished since is not to be ended by this one.
@@ -105,31 +105,28 @@ export async function writePublicShare(
   }
 }
 
-/** Whether the public share `id` is in force now. */
-export async function publicStands(c: TenantCall, id: string): Promise<boolean> {
+/** Whether the Artifact's public share `id` is in force, once whoever is ending it has done so. */
+export async function publicStands(c: TenantCall, artifact: string, id: string): Promise<boolean> {
   const s = settingOf(c.tenant);
   const restores = await restoresOf(c);
-  const share = await c.tenant.store.read((tx) =>
-    withAppStorage(tx, s.role, (a) => readShare(a, id)),
+  const share = await c.tenant.store.write((tx) =>
+    withAppStorage(tx, s.role, async (a) => {
+      await lockArtifact(a, artifact);
+      return readShare(a, id);
+    }),
   );
   return share !== undefined && publicInForce(share, restores);
 }
 
-/** Ends the Artifact's public shares: all, or `only` the one of this ID. */
+/** Ends the Artifact's public shares its link does not name (`endUnnamed`). */
 export async function endPublicShares(
   c: TenantCall,
   artifact: string,
-  only?: string,
+  o: { readonly named: () => Promise<string | undefined>; readonly only?: string },
 ): Promise<void> {
   const s = settingOf(c.tenant);
   await c.tenant.store.write((tx) =>
-    withAppStorage(tx, s.role, async (a) => {
-      // The lock a publishing writes under: one before this is seen, one after it is conditioned
-      // on the publication count.
-      await a.query(`SELECT 1 FROM ${APP_SCHEMA}.artifacts WHERE id = $1 FOR UPDATE`, [artifact]);
-      for (const x of await publicSharesOf(a, artifact))
-        if (only === undefined || x.id === only) await endShare(a, x.id, c.ctx.now);
-    }),
+    withAppStorage(tx, s.role, (a) => endUnnamed(a, artifact, { ...o, now: c.ctx.now })),
   );
 }
 

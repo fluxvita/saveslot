@@ -309,7 +309,8 @@ export class ArtifactSharing {
       const was = await this.#d.pool.use(tenant, (t) =>
         t.store.read((tx) => withAppStorage(tx, this.#d.role, (a) => readShare(a, id))),
       );
-      if (was?.artifact !== artifact) throw noShare();
+      // Making it public is ended by `artifact.unpublish` alone, which takes it off the link too.
+      if (was?.artifact !== artifact || was.kind !== "account") throw noShare();
     }
     await this.#d.access.takeAway({
       tenant,

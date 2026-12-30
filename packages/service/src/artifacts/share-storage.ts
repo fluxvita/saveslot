@@ -67,13 +67,56 @@ export const publicInForce = (s: StoredShare, restores: number): boolean =>
   s.withdrawnAt === null && s.kind === "public" && s.restores === restores;
 
 /** The tenant's public shares not withdrawn that were last confirmed before `at`, by ID. */
-export async function publicSharesBefore(a: AppTx, at: string): Promise<string[]> {
-  const r = await a.query<{ id: string }>(
-    `SELECT id FROM ${S}.artifact_shares
+export async function publicSharesBefore(
+  a: AppTx,
+  at: string,
+): Promise<readonly { readonly id: string; readonly artifact: string }[]> {
+  const r = await a.query<{ id: string; artifact: string }>(
+    `SELECT id, artifact_id AS artifact FROM ${S}.artifact_shares
       WHERE kind = 'public' AND withdrawn_at IS NULL AND confirmed_at < $1 ORDER BY id`,
     [at],
   );
-  return r.rows.map((x) => x.id);
+  return r.rows;
+}
+
+/** The Artifacts of those of the public shares `ids` that have not ended. */
+export async function publicStanding(
+  a: AppTx,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (ids.length === 0) return new Set();
+  const r = await a.query<{ artifact: string }>(
+    `SELECT artifact_id AS artifact FROM ${S}.artifact_shares
+      WHERE kind = 'public' AND withdrawn_at IS NULL
+        AND id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
+    [JSON.stringify(ids)],
+  );
+  return new Set(r.rows.map((x) => x.artifact));
+}
+
+/**
+ * Holds the Artifact's row until the transaction ends: what makes its public share and what ends
+ * one take turns. Whoever ends one asks, holding it, which the link names, and leaves that one;
+ * whoever made one, once the link names it, looks again holding it (07-public-links §1).
+ */
+export const lockArtifact = (a: AppTx, artifact: string) =>
+  a.query(`SELECT 1 FROM ${S}.artifacts WHERE id = $1 FOR UPDATE`, [artifact]);
+
+/** Ends the Artifact's public shares its link does not name: all of them, or `only` this one. */
+export async function endUnnamed(
+  a: AppTx,
+  artifact: string,
+  o: {
+    readonly now: string;
+    readonly only?: string;
+    /** The public share the link names now. */
+    readonly named: () => Promise<string | undefined>;
+  },
+): Promise<void> {
+  await lockArtifact(a, artifact);
+  const named = await o.named();
+  for (const x of await publicSharesOf(a, artifact))
+    if (x.id !== named && (o.only === undefined || x.id === o.only)) await endShare(a, x.id, o.now);
 }
 
 /** The hash of the words shown when the public share was last confirmed; none is kept of others. */

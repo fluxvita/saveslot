@@ -59,6 +59,7 @@ import {
   sameHash,
 } from "./hashes.ts";
 import type { ArtifactSetting } from "./setting.ts";
+import { publicStanding } from "./share-storage.ts";
 import {
   countArtifacts,
   countRevisions,
@@ -266,8 +267,11 @@ export async function summaryOf(
 const anyoneOf = async (
   c: ArtifactCall,
   s: ArtifactSetting,
-): Promise<ReadonlySet<string> | undefined> =>
-  c.principal === "user" ? await s.anyone?.() : undefined;
+): Promise<ReadonlySet<string> | undefined> => {
+  const named = c.principal === "user" ? await s.publicNamed?.() : undefined;
+  if (named === undefined || named.length === 0) return undefined;
+  return c.tenant.store.read((tx) => withAppStorage(tx, s.role, (a) => publicStanding(a, named)));
+};
 
 export const restoresOf = async (c: Pick<TenantCall, "tenant">): Promise<number> =>
   (await c.tenant.anchor.read(c.tenant.tenant)).restoreCount;

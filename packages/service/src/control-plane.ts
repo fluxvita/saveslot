@@ -135,8 +135,8 @@ export interface TenantNaming {
 export interface ArtifactShareRows {
   /** The rows of an Artifact that was deleted, its link's too: its shares went with it. */
   dropArtifact(tenant: TenantId, artifact: string): Promise<void>;
-  /** The tenant's Artifacts set to be opened by anyone with the link, since its last restore. */
-  anyone(tenant: TenantId): Promise<ReadonlySet<string>>;
+  /** The public shares its Artifacts' links name, made since its last restore. */
+  publicNamed(tenant: TenantId): Promise<readonly string[]>;
   /**
    * The rows of `tenant` compared with its shares and its Artifacts once more, those missed
    * deleted; and the public shares no link names, left by a publishing stopped half way, ended.

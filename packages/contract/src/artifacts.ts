@@ -424,7 +424,7 @@ export type ArtifactLinkResult = { link: string } | { link_lost: true };
 export interface ArtifactResetLinkParams {
   id: ArtifactId;
 }
-export type ArtifactResetLinkResult = ArtifactLinkResult;
+export type ArtifactResetLinkResult = { link: string };
 
 /** artifact.publish; one paused is resumed */
 export interface ArtifactPublishParams {
