@@ -24,7 +24,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/07-public-links.md)
 - **Resetting the link** (`artifact.reset_link`): nobody can open the old link any more, and the people added need the new one too; the setting of who can open it stays. It is for a link that reached the wrong people, or when the key links are computed from has leaked (§6).
 - **Listing**: `artifact.shares` only reads and makes no link; it gives the link (when there is one), who can open it, the public share's ID, the instant it was published and its state, one of `active`, `paused`, `source_removed` and `restored` of [`06-sharing.md`](06-sharing.md) §5; a paused one comes with `changes` and `acceptance` as there. When the title or the text has changed since it was published or resumed, `text_changed_at` gives the instant of the revision from which they are as they are now, or of the oldest revision kept when that one is gone; a change of the layout only, and words changed back, do not count. When it is not public, the `acceptance` to publish with is given. When the link cannot be computed (that key is no longer in the key file), it is not given, and the answer says that the link has to be reset before it can be copied again.
 
-**The publication count** is on the link's index row and never goes down: publishing, resuming, stopping and resetting the link each raise it by 1, and so does stopping when nothing is public.
+**The publication count** is on the link's index row and never goes down: publishing, resuming, stopping and resetting the link each raise it by 1, and so does stopping when nothing is public. **Saving a new revision of the Artifact** raises it by 1 as well, while it is public: the control database is written separately, after the revision's transaction has committed; when that write fails, the revision is saved all the same, and it is not tried again.
 
 **Order of writing.**
 
@@ -39,7 +39,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/07-public-links.md)
 
 It uses the share hash of [`06-sharing.md`](06-sharing.md) §3 and the same comparison. When the queries, the parameters, the bound columns, the definitions of the referenced tables or the time zone change, the next refresh finds it and the link is **paused**: visitors cannot see it, until the content matches again, or the owner looks at the changes and publishes again.
 
-**It is found later than for a share**: a share is evaluated at every view, a public link at most every 5 minutes. After a change and before the next refresh, visitors still see a result computed under the definition the owner confirmed, at most 15 minutes ago (§4). That is so for a column taken out of a query as well: to take it back at once, stop first. Changes to the title, the description, the text and the layout do not pause it, and appear at the next refresh as well.
+**It is found later than for a share**: a share is evaluated at every view, a public link at most every 5 minutes. After a change and before the next refresh, visitors still see a result computed under the definition the owner confirmed, at most 15 minutes ago (§4). **A change of the Artifact itself usually shows within one second**: saving a new revision raises the publication count by 1 (§1), and the result kept can no longer be used. When that write failed, 15 minutes is still the limit, so to be sure that a column is taken back at once, stop first. Changes to the title, the description, the text and the layout do not pause it, and appear at the next refresh as well.
 
 ## 3. The gate every visit passes first
 
@@ -79,7 +79,8 @@ A process has at most one cached result for a public link. With it are kept the 
 | A privacy deletion is confirmed | Within one second of its commit. Results after that do not have the content, in the grace period and after it is carried out, and visitors are not told of a deletion |
 | A deletion is cancelled | It is evaluated again within one second, and the content is back |
 | The Artifact is deleted | Within one second: that raises the deletion count by 1 too (§6) |
-| New data is written, a query or a table definition changes, the referenced slot is removed | After the next refresh. It comes with the first visit once 5 minutes have passed, so visitors until then see a result computed at most 15 minutes ago; 15 minutes is the limit when a refresh fails, too |
+| A new revision of the Artifact is saved (queries, title, text, layout) | Usually within one second; when the publication count could not be written, as in the next row |
+| New data is written, a table definition changes, the referenced slot is removed | After the next refresh. It comes with the first visit once 5 minutes have passed, so visitors until then see a result computed at most 15 minutes ago; 15 minutes is the limit when a refresh fails, too |
 
 The deletion of a whole slot is in the same row as a privacy deletion: it writes the deletion register too.
 
