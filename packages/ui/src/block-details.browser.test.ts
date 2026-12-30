@@ -1,6 +1,6 @@
 // How the blocks of an Artifact are laid out, in a real browser (12-artifacts/02-blocks «Core blocks» and the
 // component's own look): what shows that a calendar goes on, where an insight's text folds, the lines of
-// a stats block, and a line chart that has no line to draw.
+// a stats block, a line chart that has no line to draw, and the first columns of a table on a phone.
 // Runs where the browser is installed; skipped elsewhere unless SAVESLOT_TEST_BROWSER_REQUIRED=1, as in
 // CI, which fails.
 
@@ -260,6 +260,101 @@ it(
       "few_two 2026-12-20 Weight 71.8 kg 2026-12-21 Target 70.2 kg Healthy range 68 kg – 71 kg Not enough data for a trend 1 row has no date and is not drawn",
     );
     await page.close();
+  },
+  T,
+);
+
+// biome-ignore lint/suspicious/noExplicitAny: an element of the page; there is no DOM library here
+type El = any;
+/** Of each column: where it ends from the block's left edge, and whether a cell of it is cut. */
+const columnsOf = (page: Page) =>
+  page.locator(".ss-tbl-wrap").evaluate((e) => {
+    const el = e as El;
+    const left = el.getBoundingClientRect().left;
+    const rows = [...el.querySelectorAll("tr")] as El[];
+    return {
+      room: el.clientWidth as number,
+      all: el.scrollWidth as number,
+      columns: [...rows[0].cells].map((th: El, i: number) => ({
+        label: (() => {
+          const t = th.querySelector(".ss-trunc") as El;
+          return t.scrollHeight <= t.clientHeight + 1 && t.scrollWidth <= t.clientWidth + 1;
+        })(),
+        ends: Math.round(th.getBoundingClientRect().right - left),
+        lines: rows.slice(1).map((r) => {
+          const t = r.cells[i].querySelector(".ss-trunc") as El;
+          // A line is about 1.3 of the letters' height.
+          const { fontSize } = el.ownerDocument.defaultView.getComputedStyle(t);
+          return Math.round(t.clientHeight / (Number.parseFloat(fontSize) * 1.3));
+        }),
+        cut: rows.slice(1).map((r) => {
+          const t = r.cells[i].querySelector(".ss-trunc") as El;
+          return t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1;
+        }),
+      })),
+    };
+  });
+
+it.each([390, 360])(
+  "a table of five columns, %i wide: the first three are on the screen before any scrolling, and long text opens",
+  async (width) => {
+    if (skip) return;
+    const page = await show("table", width);
+    await expect.poll(() => page.locator(".ss-tbl.is-fitted").count()).toBe(1);
+    const { room, all, columns } = await columnsOf(page);
+    expect(columns[2]?.ends).toBeLessThanOrEqual(room);
+    // Each label is whole, on two lines at most.
+    expect(columns.map((c) => c.label)).toEqual([true, true, true, true, true]);
+    // There is more, and it shows: the fourth begins on the screen and goes past its edge.
+    expect(all).toBeGreaterThan(room);
+    expect((columns[2]?.ends as number) + 20).toBeLessThan(room);
+    expect(columns[3]?.ends).toBeGreaterThan(room);
+    // No date and no number is cut, or on a second line; only the text that two lines do not hold is.
+    for (const i of [0, 2]) {
+      expect(columns[i]?.cut).toEqual([false, false, false]);
+      expect(columns[i]?.lines).toEqual([1, 1, 1]);
+    }
+    expect(columns[1]?.cut[1]).toBe(true);
+    expect(columns[1]?.lines[1]).toBe(2);
+    const long = page.getByRole("button", { name: /^Train tickets/ });
+    expect(await long.getAttribute("aria-expanded")).toBe("false");
+    await long.click();
+    expect(await long.getAttribute("aria-expanded")).toBe("true");
+    const opened = (await columnsOf(page)).columns;
+    expect(opened[1]?.cut[1]).toBe(false);
+    expect(opened.map((c) => c.ends)).toEqual(columns.map((c) => c.ends));
+    await long.click();
+    expect((await columnsOf(page)).columns[1]?.cut[1]).toBe(true);
+    // The page itself never scrolls sideways.
+    expect(
+      await page.locator("html").evaluate((e) => (e as El).scrollWidth - (e as El).clientWidth),
+    ).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a table on a phone turned to where there is room, and back; numbers too long for the screen are scrolled to, not cut",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await show("table", 390);
+    const fitted = () => page.locator(".ss-tbl.is-fitted").count();
+    await expect.poll(fitted).toBe(1);
+    const before = await columnsOf(page);
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await expect.poll(fitted).toBe(0);
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect.poll(fitted).toBe(1);
+    expect(await columnsOf(page)).toEqual(before);
+    await page.close();
+
+    const wide = await show("table_wide", 390);
+    await expect.poll(() => wide.locator(".ss-tbl.is-fitted").count()).toBe(1);
+    const { room, all, columns } = await columnsOf(wide);
+    expect(all).toBeGreaterThan(room);
+    for (const i of [0, 1, 2]) expect(columns[i]?.cut).toEqual([false]);
+    await wide.close();
   },
   T,
 );
