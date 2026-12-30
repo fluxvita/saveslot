@@ -592,12 +592,13 @@ export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string |
 /**
  * The `tables/<t>` blocks of the switches whose recorded checksum may no longer hold (09 §5.9
  * `positions`, "those that become invalid as a consequence"): a replay from empty storage builds the
- * table without what the deletion cleared. A switch that rebuilt a table
+ * table without what the deletion cleared. That is each switch that rebuilt a table no earlier than a
+ * block of an item of it that is among `cleared`:
  *
- * - after an operation the deletion takes something of (`touched`, by table: its rows' earliest), or
- * - no earlier than a block of an item of it that is among `cleared`: a value or an interval of a
- *   write, cleared too where the item is only given again; a constant's stretch, of the switch that
- *   filled it as well; what an earlier deletion or a cancellation gave an item.
+ * - a value or an interval of a write. Whatever the deletion takes has one, and an item it only gives
+ *   again too;
+ * - a constant's stretch, for the switch that filled it as well;
+ * - what an earlier deletion or a cancellation gave an item.
  *
  * Every other checksum still holds, and an import holds the table to it. One of these may hold too
  * (what the deletion takes was written over since); it is listed all the same, without rebuilding.
@@ -605,11 +606,10 @@ export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string |
 async function checksumsInvalidated(
   tx: ReadTx,
   slot: string,
-  touched: ReadonlyMap<string, number>,
   cleared: readonly BlockAddress[],
 ): Promise<BlockAddress[]> {
-  /** By table: the first switch event whose table is built otherwise. */
-  const since = new Map([...touched].map(([t, op]) => [t, op + 1]));
+  /** By table: the first event a block is cleared of. */
+  const since = new Map<string, number>();
   const from = (table: string, seq: number) =>
     since.set(table, Math.min(seq, since.get(table) ?? seq));
   const items = cleared.filter((p) => /^(fields|span|restated)\//.test(p.path));
@@ -1665,10 +1665,6 @@ export async function planDeletionOf(
     restated: alone,
     resting,
   });
-  const earliest = new Map<string, number>();
-  for (const b of bases)
-    if (b.targets.some((t) => deleted.has(`${b.event}/${t}`)))
-      earliest.set(b.table, Math.min(b.op, earliest.get(b.table) ?? b.op));
   const positions = positionsOf({
     sources: seqs,
     deleted,
@@ -1684,7 +1680,7 @@ export async function planDeletionOf(
   };
   besides([...new Map(removalEnds.map((p) => [`${p.seq} ${p.path}`, p])).values()]);
   // By the whole list: what is cleared besides the contributions deleted counts too.
-  besides(await checksumsInvalidated(tx, slot, earliest, positions));
+  besides(await checksumsInvalidated(tx, slot, positions));
   // For the preview and for the confirmation, which both plan here; with what stops it.
   await refusePremiseTime(positions, async (p) => {
     const row = await rowOfOp(tx, p.seq, p.path.split("/")[1] as string);

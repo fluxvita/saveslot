@@ -125,6 +125,31 @@ describe("a log of this version", () => {
     T,
   );
 
+  // The undo stands as recorded, whoever asked for it: every table is built as it was.
+  it.each(HOW)(
+    "the source of an undo before a switch, %s: every checksum is kept",
+    async (how) => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("said one", "2026-03-04", { amount: "a1" });
+      await say("said two", { valid_from: "2026-05-06", set: { owner: "o2" } });
+      const [two] = await rows(
+        "SELECT e.op FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.path = 'text' AND c.body LIKE '%said two%'",
+      );
+      await say("said undo", {
+        intent: undefined,
+        acknowledge: ["overwrite"],
+        revert: { undo: Number(two.op) },
+      });
+      await draft([budget([AMOUNT, text("owner"), MORE])]);
+      const all = await rebuilt();
+      const { id } = await drop("said undo");
+      expect(await listed(/^tables\//)).toEqual([]);
+      await finish(how, id);
+      expect(await rebuilt()).toEqual(all);
+    },
+    T,
+  );
+
   it(
     "a write between two switches: the checksum of the one after it only",
     async () => {

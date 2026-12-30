@@ -1,5 +1,6 @@
 ---
 "@fluxvita/saveslot-kernel": patch
+"@fluxvita/saveslot-service": patch
 "@fluxvita/saveslot": patch
 ---
 

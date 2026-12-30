@@ -16,6 +16,7 @@ import { bodyOf } from "./testing/export-file.fixture.ts";
 import {
   AMOUNT,
   budget,
+  clockFrom,
   draft,
   drop,
   end,
@@ -51,6 +52,7 @@ describe("a deletion of 0.7.0-rc.0 that left the checksum out", () => {
   /** The sample taken in; the tables the import did not compare. */
   const load = async (which: keyof typeof SAMPLE) => {
     endsMayBeUnnamed("the release's own");
+    clockFrom("2026-11-10T12:00:00.000Z"); // the pending one is due a day after its confirmation
     const heard: UncheckedRebuild[] = [];
     await s.reset();
     const { manifest } = await importIntoStaging({
