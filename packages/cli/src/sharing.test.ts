@@ -131,7 +131,7 @@ describe("share", () => {
     expect(r.asked).toHaveLength(1);
     for (const x of [TEXTS.shareSees, "rows", "day", "period", TEXTS.shareAsk])
       expect(r.asked[0]).toContain(x);
-    expect(changes()).toEqual([{ method: "POST", url: `/v1/artifacts/${AR}/shares`, body: "{}" }]);
+    expect(changes()).toEqual([{ method: "POST", url: `/v1/artifacts/${AR}/shares`, body: "" }]);
     expect(r.out).toContain(LINK);
     expect(r.err).toContain(TEXTS.shareLinkOnce);
   });

@@ -5,7 +5,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { GET_PATHS } from "@fluxvita/saveslot-server";
 import {
@@ -23,6 +24,13 @@ import {
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { run as runCli } from "../../cli/src/run.ts";
+import {
+  addProfile,
+  type Client,
+  createClient,
+  writeProfileCredentials,
+} from "../../client/src/index.ts";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { httpRequest } from "./http-driver.fixture.ts";
 import { runServer } from "./run-server.ts";
@@ -63,6 +71,8 @@ interface Deployment {
   readonly host?: Host;
   /** `/v1` as another account, sam, signed in from the command line (server mode). */
   readonly sam?: Call;
+  /** Where the server is reached, and the user session: for the client itself (server mode). */
+  readonly own?: { readonly server: string; readonly token: string };
 }
 interface Host {
   /**
@@ -269,6 +279,27 @@ async function server(at_ = "server"): Promise<Deployment> {
     });
   const host = new URL(VIEWER).host;
   const own = new URL(PUBLIC).host;
+  // The reverse proxy before it: a client that names its own host reaches it under the public one.
+  // Everything else goes on as it was sent.
+  const front = createServer((req, res) => {
+    const on = request(
+      { ...s.address, method: req.method, path: req.url, headers: { ...req.headers, host: own } },
+      (back) => {
+        res.writeHead(back.statusCode ?? 0, back.headers);
+        back.pipe(res);
+      },
+    );
+    on.on("error", () => res.destroy());
+    req.pipe(on);
+  });
+  await new Promise<void>((done) => front.listen(0, "127.0.0.1", done));
+  tmp.track("the proxy", {
+    close: () =>
+      new Promise<void>((done) => {
+        front.close(() => done());
+        front.closeAllConnections();
+      }),
+  } as never);
   const { user: other } = await addLocalUser(accounts, {
     control,
     backend,
@@ -400,6 +431,7 @@ async function server(at_ = "server"): Promise<Deployment> {
   return {
     log,
     browser,
+    own: { server: `http://127.0.0.1:${(front.address() as AddressInfo).port}`, token: session },
     sam: async (method, path, o = {}) =>
       answer(await at(method, path, o, { host: own, authorization: `Bearer ${otherSession}` })),
     host: host_,
@@ -1708,6 +1740,252 @@ describe("sharing an Artifact with another account, server mode", () => {
           code: "insufficient_scope",
           required_scope: "user_session",
         });
+    },
+    T,
+  );
+
+  it(
+    "from the command line: share, share-confirm and unshare, the other account seeing it in between",
+    async () => {
+      const { server: at, token } = d.own as { server: string; token: string };
+      const home = join(tmp.root, "cli-home");
+      mkdirSync(home, { mode: 0o700 });
+      await addProfile(home, "lab", at);
+      await writeProfileCredentials(home, "lab", {
+        server: at,
+        access_token: token,
+        access_expires_at: "2099-01-01T00:00:00.000Z",
+        refresh_token: `slr_${"r".repeat(43)}`,
+      });
+      /** `saveslot artifact …`, answered `y` where it asks. */
+      const cli = async (...argv: string[]) => {
+        let [out, err] = ["", ""];
+        const asked: string[] = [];
+        const code = await runCli(
+          ["--home", home, "--profile", "lab", "artifact", ...argv],
+          { NO_COLOR: "1" },
+          {
+            out: (x) => {
+              out += x;
+            },
+            err: (x) => {
+              err += x;
+            },
+            stdoutIsTTY: false,
+            stderrIsTTY: true,
+            stdinIsTTY: true,
+            ask: async (prompt) => {
+              asked.push(prompt);
+              return "y";
+            },
+          },
+        );
+        expect(code, err).toBe(0);
+        return { out, asked };
+      };
+      const invited = await cli("share", artifact);
+      expect(invited.asked).toHaveLength(1);
+      const link = /http\S+\/invite#[\w-]+/.exec(invited.out)?.[0] as string;
+      const said = await accept(link);
+      const [i] = (await listed()).invitations;
+      const listing = await cli("shares", artifact);
+      for (const x of [i.id, "sam", said]) expect(listing.out).toContain(x);
+
+      const confirmed = await cli("share-confirm", "--id", artifact, i.id);
+      expect(confirmed.asked[0]).toContain("sam");
+      const [{ share }] = (await sam("GET", "/v1/shared")).json.shared;
+      expect(confirmed.out).toContain(share);
+      expect((await see(share)).json.queries.rows.rows).toEqual([["open: fix the gate"]]);
+
+      await cli("unshare", "--id", artifact, share);
+      expect(refused(await see(share))).toEqual([404, "not_found", "share"]);
+      // One not accepted yet, by its invitation.
+      const again = /in_[0-9A-Z]{16}/.exec((await cli("share", artifact)).out)?.[0] as string;
+      await cli("unshare", "--id", artifact, again);
+      expect(await listed()).toMatchObject({ invitations: [], shares: [] });
+    },
+    T,
+  );
+
+  it(
+    "every request of the client that is not a plain read is one the service takes: sent by the client itself, whose bodies a test that writes its own does not see",
+    async () => {
+      const called = new Set<string>();
+      /** The client, noting the operations called: `artifacts.invite`. */
+      const noting = <X extends object>(on: X, at = ""): X =>
+        new Proxy(on, {
+          get: (o, name) => {
+            const f = Reflect.get(o, name);
+            const path = `${at}${String(name)}`;
+            if (typeof f === "object" && f !== null) return noting(f, `${path}.`);
+            return (...a: unknown[]) => {
+              called.add(path);
+              return (f as (...x: unknown[]) => unknown)(...a);
+            };
+          },
+        });
+      const plain = createClient(d.own as { server: string; token: string });
+      const c: Client = noting(plain);
+      /** What it is refused for: never its form. */
+      const refusal = (p: Promise<unknown>) =>
+        p.then(
+          () => "answered",
+          (e: Any) => [e.code, e.body?.reason],
+        );
+      const evidence = [{ kind: "user_message" as const, text: "a third note" }];
+
+      // Records and their reads.
+      const table = "ledger.notes";
+      const wrote = await c.write({
+        sv: 1,
+        evidence,
+        ops: [{ intent: "insert", table, set: { b: "open: oil the hinge" } }],
+        idempotency_key: "all-write",
+        task: "all",
+      } as never);
+      const row = (wrote as Any).ops[0].target.row as string;
+      expect((await c.query({ table, row, task: "all" } as never)).rows).toHaveLength(1);
+      await c.sql({ sql: "SELECT b FROM notes", task: "all" });
+      expect(await refusal(c.lookup({ about: "gate" }))).toEqual([
+        "not_in_this_version",
+        "operation",
+      ]);
+      const past: Any = await c.history({
+        mode: "timeline",
+        table,
+        row,
+        expand_sources: true,
+      } as never);
+      const source = /s_[0-9A-Z]{16}/.exec(JSON.stringify(past.entries))?.[0] as string;
+
+      // A deletion previewed, confirmed and cancelled; a draft; a whole slot's deletion.
+      const preview = await c.deletionPreview({ kind: "privacy", sources: [source] } as never);
+      const { deletion } = await c.delete({ confirm: preview.confirm } as never);
+      const item: Any = await c.pending({ id: deletion.id } as never);
+      await c.resolve({ id: deletion.id, item_ver: item.item_ver, decision: "cancel" } as never);
+      const slot = async (name: string): Promise<string> =>
+        (
+          (await c.schemaDraft({
+            document: {
+              slot: name,
+              base_version: null,
+              timezone: "UTC",
+              tables: [
+                {
+                  name: "tools",
+                  kind: "base",
+                  description: "tools",
+                  time: { type: "none" },
+                  fields: [{ name: "name", type: "text", required: true, description: "its name" }],
+                },
+              ],
+            },
+          } as never)) as Any
+        ).slot_id;
+      await c.slots.remove({ slot_id: (await slot("attic")) as never });
+      const shed = await slot("shed");
+      await c.write({
+        sv: 1,
+        evidence,
+        ops: [{ intent: "insert", table: "shed.tools", set: { name: "rake" } }],
+      } as never);
+      const whole = await c.deletionPreview({ kind: "slot", slot_id: shed } as never);
+      const going = await c.delete({ confirm: whole.confirm } as never);
+      await c.slots.cancelDeletion({ deletion: going.deletion.id });
+      const policy: Any = await plain.slots.policy({ slot: "ledger" });
+      await c.slots.setPolicy({ slot: "ledger", undo_revoke_others: policy.undo_revoke_others });
+
+      // Connections.
+      const issued = await c.connections.issue({
+        name: "Shed",
+      } as never);
+      await c.connections.update({ id: issued.id, name: "Barn" } as never);
+      await c.connections.revoke({ id: issued.id });
+
+      // Artifacts, and sharing one.
+      const made: Any = await c.artifacts.create({
+        slot: "ledger",
+        spec: spec(SQL),
+        idempotency_key: "all-made",
+      } as never);
+      const { id } = made.artifact;
+      const rev = async () =>
+        ((await plain.artifacts.get({ artifact: id })) as Any).artifact.rev_token;
+      await c.artifacts.evaluate({ artifact: id, params: {} } as never);
+      await c.artifacts.update({
+        artifact: id,
+        base_rev: await rev(),
+        patch: [{ op: "replace", path: "/title", value: "Open notes" }],
+      } as never);
+      await c.artifacts.restore({ artifact: id, base_rev: await rev(), to_rev: 1 } as never);
+      const invited = await c.artifacts.invite({ id });
+      expect(invited.link).toContain("/invite#");
+      const [accepted] = await (async () => {
+        await accept(invited.link);
+        return (await plain.artifacts.shares({ id })).invitations;
+      })();
+      const share = await c.artifacts.confirmShare({
+        id,
+        invitation: accepted?.id,
+        acceptance: accepted?.acceptance,
+      } as never);
+      expect(await refusal(c.shared.evaluate({ share: share.share, params: {} } as never))).toEqual(
+        ["not_found", "share"],
+      );
+      expect(await c.artifacts.unshare({ id, share: share.share })).toMatchObject({
+        withdrawn: true,
+      });
+      await c.artifacts.delete({ artifact: id, base_rev: await rev() } as never);
+
+      // What waits to be confirmed, the rest.
+      const none = `po_${"0".repeat(16)}`;
+      const NONE = ["not_found", "item"];
+      expect(await refusal(c.confirmations.approve(none))).toEqual(NONE);
+      expect(await refusal(c.confirmations.approveExport(none))).toEqual(NONE);
+      expect(await refusal(c.confirmations.reject(none))).toEqual(NONE);
+      await c.confirmations.rejectAll();
+      await c.repairValues();
+      await c.web.open();
+      expect(await refusal(c.import((async function* () {})() as never))).toEqual([
+        "invalid_argument",
+        "tenant_not_empty",
+      ]);
+
+      const operations = (on: object, at = ""): string[] =>
+        Object.entries(on).flatMap(([k, v]) =>
+          typeof v === "function" ? [at + k] : operations(v as object, `${at}${k}.`),
+        );
+      expect(
+        operations(plain)
+          .filter((x) => !called.has(x))
+          .sort(),
+        "an operation of the client neither called here nor known to be a GET",
+      ).toEqual([
+        "activity",
+        "activityTables",
+        "artifacts.catalog",
+        "artifacts.get",
+        "artifacts.health",
+        "artifacts.list",
+        "artifacts.shares",
+        "catalog",
+        "channelTables",
+        "channels",
+        "confirmations.list",
+        "confirmations.status",
+        "connections.list",
+        "deletion",
+        "deletions.overdue",
+        "export",
+        "logEnd",
+        "logVerify",
+        "readsList",
+        "shared.list",
+        "skills",
+        "slots.listDeletions",
+        "slots.policy",
+        "sources",
+      ]);
     },
     T,
   );
