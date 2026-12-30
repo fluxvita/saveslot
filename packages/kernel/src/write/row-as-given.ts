@@ -307,6 +307,49 @@ export async function readRowRecords(
 }
 
 /**
+ * A row as the log last gave it but for the deletions still pending, on a row a carried-out one
+ * cleared blocks of: neither what the pending ones list nor what they restated counts. `events`: the
+ * row's own, with the blocks pending deletions list.
+ */
+export async function recordsWithoutPending(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  events: readonly StoredEvent[],
+): Promise<{
+  readonly records: readonly OpRecord[];
+  /**
+   * Whether that is the row without them: no other deletion event, nor values settled again, judged
+   * the row while one of them was pending, and every item left has its interval.
+   */
+  readonly settled: boolean;
+  /** Every item with content left, whatever its status, those with no interval left included. */
+  readonly possible: readonly RecordedItem[];
+}> {
+  const first = events[0]?.header.seq;
+  if (first === undefined) return { records: [], settled: true, possible: [] };
+  const prior = await priorOf(tx, first as number);
+  const pending = new Set(
+    prior.deletions.filter((d) => d.state === "pending").map((d) => d.seq as number),
+  );
+  const given = recordsAsGiven(ctx, id, events, {
+    ...prior,
+    deletions: prior.deletions.map((d) =>
+      d.state === "pending" ? { ...d, state: "cancelled" } : d,
+    ),
+  });
+  const since = Math.min(...given.touchedBy.filter((at) => pending.has(at)));
+  const itemsOf = (records: readonly OpRecord[]) =>
+    records.flatMap((r) => ("items" in r ? r.items : []));
+  return {
+    records: given.records,
+    settled:
+      given.unknown === undefined && !given.touchedBy.some((at) => at > since && !pending.has(at)),
+    possible: [...itemsOf(decodeRecords(ctx, events, new Set())), ...itemsOf(given.records)],
+  };
+}
+
+/**
  * The slot's deletions and deletion events (`priorDeletions`), once per transaction and slot, of
  * the slot of the event `first`; those before `before` when given.
  */

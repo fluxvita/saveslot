@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AMOUNT,
+  B,
   budget,
   draft,
   drop,
@@ -232,6 +233,142 @@ describe.each([
       expect(await shown()).toEqual(before);
       expect(await holding(["secretword"])).not.toEqual([]);
       await same();
+    },
+    T,
+  );
+});
+
+const both = () => draft([budget([AMOUNT, text("owner", { required: true })])]);
+const ask = async (op: Op, seen: string) =>
+  w("we said later", [{ table: "budget", entity, ver: seen, intent: "update", ...op }]);
+
+// The first write and one of `owner` deleted, a candidate the deletion puts in effect gives the owner.
+it.each([
+  ["the write overtaking the candidate carried out", "we said overtaking"],
+  ["the creating write carried out", "secretword"],
+] as const)(
+  "a row a candidate put in effect holds up is judged, %s and the other pending",
+  async (_, first) => {
+    await both();
+    const open = { valid_from: "2026-10-10", valid_to: "open", acknowledge: ["overwrite"] };
+    await say("we said secretword", {
+      intent: "insert",
+      valid_from: "2026-10-01",
+      valid_to: "open",
+      set: { amount: "1", owner: "al" },
+    });
+    const created = ver;
+    await say("we said overtaking", { ...open, set: { owner: "eve" } });
+    const overtaking = ver;
+    await say("we said candidate", { ...open, set: { owner: "cy" } }, created, B);
+    expect(await rows("SELECT type FROM pending_items WHERE state = 'open'")).toEqual([
+      { type: "conflict" },
+    ]);
+    await say("we said amount", { ...open, set: { amount: "3" } }, overtaking);
+    const ids = {
+      "we said overtaking": (await drop("we said overtaking")).id,
+      secretword: (await drop("secretword")).id,
+    };
+    expect(await rows("SELECT 1 FROM row_origins WHERE row_id = $1", [entity])).toEqual([]);
+    const was = await shown();
+    expect(was).toEqual([expect.stringContaining("cy")]);
+    await finish("executed", ids[first]);
+    expect(await shown()).toEqual(was);
+    for (const [, op] of REQUESTS) {
+      const r = await ask(op, await seenNow());
+      expect(Object.values(r.ops[0].fields as Record<string, Op[]>).flat()).toMatchObject([
+        { result: "applied" },
+      ]);
+      expect(r.warnings).toEqual([expect.objectContaining({ code: "pending_deletion_on_target" })]);
+      await same();
+    }
+    const other = first === "secretword" ? "we said overtaking" : "secretword";
+    await finish("executed", ids[other], ["secretword", "we said overtaking"]);
+  },
+  T,
+);
+
+describe("a row two deletions take between them, one carried out", () => {
+  /** The writes' history, the deletions of the first write and of the amount's, confirmed as listed. */
+  const taken = async (...order: readonly ("secretword" | "we said amount")[]) => {
+    await writes();
+    const ids: Record<string, string> = {};
+    for (const words of order) ids[words] = (await drop(words)).id;
+    expect(await shown()).toEqual([]);
+    return ids as Record<"secretword" | "we said amount", string>;
+  };
+  const answers = async () => {
+    const at = async () => (await rows("SELECT count(*) AS n FROM log_events"))[0].n;
+    const before = await at();
+    const out: unknown[] = [];
+    for (const [, op] of REQUESTS)
+      out.push(
+        await ask(op, ver).then(
+          () => "taken",
+          (e) => [e.code, e.detail.reason, e.detail.kind, e.detail.deletions],
+        ),
+      );
+    expect(await at()).toBe(before);
+    return out;
+  };
+  const each = (x: unknown) => REQUESTS.map(() => x);
+
+  it(
+    "gone by the pending one, confirmed later: not_found names it, and no longer once it is carried out",
+    async () => {
+      const ids = await taken("secretword", "we said amount");
+      await finish("executed", ids["secretword"]);
+      expect(await answers()).toEqual(
+        each(["not_found", "entity", undefined, [ids["we said amount"]]]),
+      );
+      await finish("executed", ids["we said amount"], [
+        "secretword",
+        "2026-10-01",
+        "we said amount",
+      ]);
+      expect(await answers()).toEqual(each(["not_found", "entity", undefined, undefined]));
+    },
+    T,
+  );
+
+  // What the one carried out made of the amount was worked out with the other pending: how far the
+  // amount would reach without that one is not in the log (07-scope-v1 §3.4).
+  it(
+    "the pending one confirmed first: refused, not told as gone for good",
+    async () => {
+      const ids = await taken("we said amount", "secretword");
+      await finish("executed", ids["secretword"]);
+      expect(await answers()).toEqual(
+        each(["internal", "not_implemented", "executed_deletion_on_row", undefined]),
+      );
+      await finish("executed", ids["we said amount"], [
+        "secretword",
+        "2026-10-01",
+        "we said amount",
+      ]);
+      expect(await answers()).toEqual(each(["not_found", "entity", undefined, undefined]));
+    },
+    T,
+  );
+
+  it.each([
+    ["first", ["we said note", "secretword"]],
+    ["later", ["secretword", "we said note"]],
+  ] as const)(
+    "gone by the one carried out, the pending one confirmed %s: not_found, naming none",
+    async (_, order) => {
+      await draft([budget([AMOUNT, text("owner"), text("note")])]);
+      await say("we said secretword", {
+        intent: "insert",
+        valid_from: "2026-10-01",
+        valid_to: "2026-12-20",
+        set: { amount: "1" },
+      });
+      await say("we said note", { valid_from: "2026-10-10", set: { note: "n" } });
+      const ids: Record<string, string> = {};
+      for (const words of order) ids[words] = (await drop(words)).id;
+      await finish("executed", ids["secretword"] as string);
+      expect(await answers()).toEqual(each(["not_found", "entity", undefined, undefined]));
     },
     T,
   );

@@ -605,5 +605,8 @@ describe.each([
           made: true,
         });
       }
+    // Held up by later writes alone, the deletion carried out: a count of all could be without one.
+    if (both && enoughSamples({ check: "a row held up after it", needs: 20, runs: RUNS, seed }))
+      expect(seen["held, executed"] ?? 0).toBeGreaterThan(0);
   });
 });

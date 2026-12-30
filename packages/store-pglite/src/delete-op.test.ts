@@ -3240,16 +3240,15 @@ describe("not_found names the pending deletions only when taking them out brings
 
 describe("existence without the pending deletions, resting on what a carried-out deletion restated", () => {
   it(
-    "a candidate a carried-out deletion put in effect holds the row up without the pending one: not_implemented, nothing written",
+    "a candidate a carried-out deletion put in effect holds the row up without the pending one: not_found, naming that one",
     async () => {
       // #1 45 ("lunch was 45"), #2 35 ("no, lunch was 35"), #3 30 at #1's version ("it was 30"):
       // a candidate against #2. E deletes #1's and #2's words: #3 takes effect, restated as in
       // effect. P, confirmed while E is pending, deletes #3's words: the row is gone. E is carried
       // out (a deletion confirmed after it, on this row, is refused in this version). Taken out, P
       // leaves the row held up by #3 in effect, which only E's restatement says (#3 was a candidate
-      // when written): by 03-deletion «Cancelling a deletion and the grace period» a write to it is `not_found` naming P. This
-      // version does not read a carried-out deletion's restatements there; it does not answer by
-      // the judgements as written either, but refuses, `not_implemented`.
+      // when written): by 03-deletion «Cancelling a deletion and the grace period» a write to it is `not_found` naming P. By
+      // the judgements as written the row would not be there without P either, and P not be named.
       const { row, first } = await lunch();
       await w(
         [
@@ -3273,7 +3272,7 @@ describe("existence without the pending deletions, resting on what a carried-out
       expect(
         (await query(s.store, ctx(), { table: "lunches" })).rows.map((x: Any) => x.values.amount),
       ).toEqual(["30"]);
-      await confirm(
+      const p = await confirm(
         (await previewDeletion(s.store, { sources: [await sourceId("it was 30")] })).binding,
         "dc_second",
       );
@@ -3283,7 +3282,11 @@ describe("existence without the pending deletions, resting on what a carried-out
       const e = await thrown(() =>
         w([{ intent: "correct", table: "lunches", row, set: { amount: "25" } }], "25 then"),
       );
-      expect([e?.code, e?.detail?.reason]).toEqual(["internal", "not_implemented"]);
+      expect([e?.code, e?.detail?.reason, e?.detail?.deletions]).toEqual([
+        "not_found",
+        "row",
+        [p.deletion.id],
+      ]);
       expect(await tail()).toBe(at);
     },
     T,
