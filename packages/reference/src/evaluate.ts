@@ -3030,9 +3030,13 @@ class Replay {
           const constant = this.opsByEvent.get(event)?.kind === "switch";
           if (!constant) sources.add(key);
           const by = this.opsByEvent.get(event);
+          // An undo that waited takes effect by its confirmation, which has its write-back.
+          const undoes =
+            by?.kind === "undo" ||
+            (by?.kind === "confirm" && this.opsByEvent.get(by.target)?.kind === "undo");
           // What a decision or an undo wrote back is followed below: `lines` has all it settled, the
           // candidates not taken too, for whether a day is still given.
-          if (line !== undefined && by?.kind !== "resolve" && by?.kind !== "undo") {
+          if (line !== undefined && by?.kind !== "resolve" && !undoes) {
             if (!line.own) for (const k of line.by) add(k, p);
             // What gave it its other end is followed too where it has this day as an end of its own
             // (03-deletion «Other»: along the dependencies, to an item with the same instant).
@@ -3067,7 +3071,8 @@ class Replay {
           const target = key.slice(cut + 1);
           const cutBy = ending.filter(
             (x) =>
-              by?.kind === "undo" &&
+              by !== undefined &&
+              undoes &&
               x.op < by.op &&
               // Who gives the state there: a write that only repeated the value gives none.
               x.status === "applied" &&
@@ -3075,18 +3080,25 @@ class Replay {
           );
           for (const x of own.length > 0 ? own : cutBy) add(etKey(x.event, x.target), p);
         };
-        if (this.isState)
-          for (const [p, line] of this.linesOf(
+        if (this.isState) {
+          const ends = this.linesOf(
             o,
             f,
             [[s]],
             { from: null, explicitEnds: [], valid: [s] },
             INF,
             INF,
-          )) {
-            for (const k of line.by) add(k, p);
-            lines.set(p, line);
+          );
+          for (const [p, line] of ends) for (const k of line.by) add(k, p);
+          // A day is stated while any source of the stretch that states it stands, also one that is
+          // a source by the other end (03-deletion «Carried values»).
+          for (const [p, line] of ends) {
+            const stating = this.items
+              .filter((x) => endsAt(x, p) && sources.has(etKey(x.event, x.target)))
+              .map((x) => etKey(x.event, x.target));
+            lines.set(p, { ...line, by: new Set([...line.by, ...stating]) });
           }
+        }
         out.push({ field: f, value, valid: [s], sources });
       }
       this.fillLines.set(etKey(o.event, f), lines);

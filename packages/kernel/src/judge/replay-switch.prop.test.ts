@@ -766,4 +766,56 @@ describe("a state table, two switches each filling a constant", () => {
     expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 1 });
     expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 1, left: 0 });
   });
+
+  // The write of S5 fills the hole of the revoke from the day it states itself, and the undo of the
+  // revoke, which waited for its confirmation, takes that write back with it: it is a source too.
+  it("a stretch ending where an undo that was confirmed put the entity back", () => {
+    const all = [
+      wrote(1, days("2026-11-05"), F3, "a"),
+      {
+        kind: "revoke",
+        op: 20,
+        event: 21,
+        seen: 10,
+        valid: days("2026-11-05", "2026-11-11"),
+        validSources: ["S2"],
+      },
+      wrote(3, days("2026-11-01", "2026-11-07"), F2, "2"),
+      wrote(5, days("2026-11-05"), F2, "1"),
+      { kind: "undo", op: 53, event: 54, target: 20, includeLater: true, seen: 52 },
+      { kind: "confirm", op: 55, event: 56, target: 54 },
+    ] as unknown as Op[];
+    const fill = [{ after: 6, to: requiring(), field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 1, left: 0 });
+  });
+
+  // The write of S4 gives the constant its first day and states 11-07 too, where the one of S2 ends
+  // it. The candidate of S5 has 11-07 through the constant: with S2 deleted, S4 still states it, and
+  // the decision stops there.
+  it("a day reached through a constant: stated by a source of its other end", () => {
+    const all = [
+      wrote(2, days("2026-11-07", "2026-11-09"), F3, "2"),
+      wrote(4, days("2026-11-01", "2026-11-07"), F2, "3"),
+      {
+        ...wrote(5, { ...days("2026-11-03"), to: { mode: "next_change" } }, F2, "9", 1),
+        acknowledge: undefined,
+      },
+      wrote(6, days("2026-11-03"), F2, "2"),
+      {
+        ...wrote(8, days("2026-11-07", "2026-11-09"), F2, "9", 4),
+        acknowledge: undefined,
+      },
+      {
+        kind: "resolve",
+        op: 83,
+        event: 84,
+        decision: "take_candidate",
+        candidates: [51, 81],
+        unit: F2,
+        take: 51,
+      },
+    ] as unknown as Op[];
+    const fill = [{ after: 2, to: requiring(), field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 1, left: 0 });
+  });
 });
