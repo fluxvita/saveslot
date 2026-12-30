@@ -640,6 +640,11 @@ function RemoveDialog({
           // Removed somewhere else meanwhile: it is as was asked.
           if (!(e instanceof WebError && e.code === "not_found" && e.reason === "share")) throw e;
         }
+        // Added again somewhere else, they have another share, and can still see it.
+        const left = await client.listShares(artifactId).catch(() => undefined);
+        const again =
+          x.email !== undefined && left?.shares.some((y) => y.email === x.email && !unusable(y));
+        if (again) return onDone(t.addedAgain(name));
         onDone(
           off ? t.takenOff : [t.removed(name), ...(open ? [t.removeStillPublic] : [])].join(" "),
         );

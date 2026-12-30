@@ -49,6 +49,7 @@ export interface SharedStrings {
   readonly removeWhat: (who: string) => string;
   readonly removeStillPublic: string;
   readonly removed: (who: string) => string;
+  readonly addedAgain: (who: string) => string;
   readonly removeGone: string;
   readonly removeNoAnswer: string;
   readonly takeOff: string;
@@ -233,6 +234,7 @@ export const SHARED_ZH: SharedStrings = {
   removeWhat: (x) => `从此 ${x} 看不到这个页面。已经看过的收不回来。`,
   removeStillPublic: "这个页面现在知道链接的任何人都能看，所以对方凭链接照样看得到。",
   removed: (x) => `已移除 ${x}。`,
+  addedAgain: (x) => `${x} 刚刚在别处又被添加了，现在仍能看。要移除，请再移除一次。`,
   removeGone: "没有添加上：对方刚刚在别处被移除了。",
   removeNoAnswer: "没有收到回答，可能已经移除了。请关闭后看名单。",
   takeOff: "从列表去掉",
@@ -403,6 +405,8 @@ export const SHARED_EN: SharedStrings = {
   removeStillPublic:
     "Anyone with the link can see this Artifact now, so they can still see it with the link.",
   removed: (x) => `Removed ${x}.`,
+  addedAgain: (x) =>
+    `${x} was added again somewhere else just now, and can still see it. Remove them once more.`,
   removeGone: "Not added: they were removed somewhere else just now.",
   removeNoAnswer:
     "No answer came, and they may have been removed already. Close this and look at the list.",

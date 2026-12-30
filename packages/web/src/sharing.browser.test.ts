@@ -393,3 +393,22 @@ it(
   },
   T,
 );
+
+it(
+  "someone removed from an old list, and added again meanwhile, is not said to be gone",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(HOME);
+    await openSharing(page);
+    await page.route(`**${SHARES}/*`, (r) => r.fulfill({ json: { withdrawn: true, share: "x" } }));
+    await person(page, "robin@")
+      .getByRole("button", { name: t.removeWho("robin@example.com") })
+      .click();
+    const remove = dialog(page, t.removeWho("robin@example.com"));
+    await remove.getByRole("button", { name: t.remove, exact: true }).click();
+    await told(page, t.addedAgain("robin@example.com"));
+    await person(page, "robin@").waitFor();
+    await page.context().close();
+  },
+  T,
+);
