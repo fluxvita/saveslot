@@ -9,6 +9,7 @@ import {
   AROUND,
   codeFiles,
   covers,
+  coversRun,
   dependenciesOf,
   type Graph,
   importGraph,
@@ -84,6 +85,10 @@ describe("dependenciesOf", () => {
     const dir = dependenciesOf(test, graph, { "packages/a/src/deep.ts": ["packages/c/"] });
     expect(covers(dir, "packages/c/src/new.ts")).toBe(true);
     expect(covers(dir, "packages/cc/src/new.ts")).toBe(false);
+    // A program in it has imports that the directory does not bring.
+    expect(coversRun(dir, "packages/c/src/new.ts")).toBe(false);
+    expect(coversRun(worker, "packages/a/src/worker.ts")).toBe(true);
+    expect(coversRun(dependenciesOf(test, graph, { [test]: ["./"] }), "evals/x.ts")).toBe(true);
     expect(covers(dependenciesOf(test, graph, { [test]: ["./"] }), "evals/x.ts")).toBe(true);
   });
 });
@@ -121,7 +126,14 @@ describe("a run with the check on", () => {
   const run = (name: string) => {
     const r = spawnSync(
       "pnpm",
-      ["exec", "vitest", "run", "--config", "scripts/test-reads-cases/vitest.config.ts", name],
+      [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "scripts/test-reads-cases/vitest.config.ts",
+        `/${name}.case.ts`,
+      ],
       { cwd: ROOT, encoding: "utf8", env: { ...process.env, TEST_READS: "1" } },
     );
     return { status: r.status, said: `${r.stdout}${r.stderr}` };
@@ -135,6 +147,9 @@ describe("a run with the check on", () => {
     ["reads", '"scripts/gen-currencies.ts"'],
     ["lists", '"scripts/test-reads-cases/"'],
     ["starts", '"scripts/test-reads-cases/program.ts"'],
+    ["starts-later", '"scripts/test-reads-cases/program.ts"'],
+    // In a directory that is declared: the program itself is not.
+    ["starts-in", '"scripts/test-reads-cases/program.ts"'],
     ["loads", '"scripts/test-reads-cases/program.ts"'],
   ])("fails one that %s other code, and says which", (name, missing) => {
     const { status, said } = run(name);

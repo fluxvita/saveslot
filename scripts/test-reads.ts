@@ -18,13 +18,15 @@ import ts from "typescript";
 /**
  * By a test file, or a file tests import: the code it depends on without importing it. A path that
  * ends in `/` is every file under it, and `./` the whole repository. A file named here counts with all
- * it imports.
+ * it imports, a directory without what its files import: so a program that is started or loaded is named
+ * itself, also when it is in a directory named here.
  */
 export const READS: Readonly<Record<string, readonly string[]>> = {
   // Programs and workers whose address is put together.
   "packages/daemon/src/start.ts": ["packages/daemon/src/bin.ts"],
   "packages/store-pglite/src/backend.ts": ["packages/store-pglite/src/db-worker.ts"],
   "scripts/mark-bins.test.ts": ["packages/saveslot/src/bin.ts"],
+  "scripts/test-reads-cases/starts-in.case.ts": ["scripts/test-reads-cases/"],
   "scripts/test-reads.test.ts": ["./"],
   "scripts/test-tmp.test.ts": ["scripts/test-tmp-cases/"],
   // Tests served by Vite, or that read the sources beside them.
@@ -50,6 +52,12 @@ export const READS: Readonly<Record<string, readonly string[]>> = {
   ],
   "packages/store-pglite/src/host-fsync-crash.test.ts": [
     "packages/store-pglite/src/testing/crash-writer.fixture.ts",
+  ],
+  "packages/store-pglite/src/open-tenant.test.ts": [
+    "packages/store-pglite/src/testing/derived-tenant.fixture.ts",
+  ],
+  "packages/store-pglite/src/restore-derived.test.ts": [
+    "packages/store-pglite/src/testing/restore-derived.fixture.ts",
   ],
   "packages/test-backend/src/store-template.test.ts": [
     "packages/test-backend/src/make-template.fixture.ts",
@@ -228,6 +236,11 @@ export function dependenciesOf(
 /** Whether `path` (a directory when it ends in `/`) is among `d`. */
 export function covers(d: Dependencies, path: string): boolean {
   return d.files.has(path) || d.directories.some((x) => x === "./" || path.startsWith(x));
+}
+
+/** The same of a program that is started or loaded: with what it imports, which a directory leaves out. */
+export function coversRun(d: Dependencies, path: string): boolean {
+  return d.files.has(path) || d.directories.includes("./");
 }
 
 /**

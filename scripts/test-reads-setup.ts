@@ -10,9 +10,10 @@ import childProcess from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join, relative, sep } from "node:path";
+import { promisify } from "node:util";
 import worker from "node:worker_threads";
 import { afterAll, expect } from "vitest";
-import { covers, dependenciesOf, type Graph, isCode, pathIn } from "./test-reads.ts";
+import { covers, coversRun, dependenciesOf, type Graph, isCode, pathIn } from "./test-reads.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -21,13 +22,16 @@ const IN_PLACE = /(?:^|\/)(?:git|pnpm|npm|npx)$/;
 
 type Call = (...args: unknown[]) => unknown;
 
-/** Watches the calls of this process; `seen` gets each path from the root, a directory's with a `/`. */
-function watch(seen: Set<string>): void {
+/**
+ * Watches the calls of this process; `seen` gets each path from the root, a directory's with a `/`, and
+ * `run` those of the programs started.
+ */
+function watch(seen: Set<string>, run: Set<string>): void {
   const statSync = fs.statSync;
   const list = fs.readdirSync as (dir: string) => string[];
   const isDirectory = (path: string) =>
     statSync(join(ROOT, path), { throwIfNoEntry: false })?.isDirectory() === true;
-  const see = (at: unknown, cwd?: string, one = false) => {
+  const see = (at: unknown, cwd?: string, one = false, started = false) => {
     let path: string | undefined;
     try {
       path = pathIn(ROOT, at, cwd);
@@ -37,8 +41,10 @@ function watch(seen: Set<string>): void {
         /^(packages\/[^/]+)\/dist\/(.*?)(?:\.d\.ts|\.js)?$/,
         (_, p, f) => `${p}/src/${f}.ts`,
       );
-      if (isCode(path)) seen.add(path);
-      else if (path === "./" || isDirectory(path)) {
+      if (isCode(path)) {
+        seen.add(path);
+        if (started) run.add(path);
+      } else if (path === "./" || isDirectory(path)) {
         const dir = path.endsWith("/") ? path : `${path}/`;
         // Of a directory listed without those in it, only the code right there counts.
         if (!one) seen.add(dir);
@@ -52,7 +58,23 @@ function watch(seen: Set<string>): void {
   const over = (on: object, name: string, before: (args: unknown[]) => void) => {
     const real = (on as Record<string, Call>)[name];
     if (real === undefined) return;
-    // A proxy keeps what hangs on the function (`promisify.custom`).
+    const custom = (real as unknown as Record<symbol, Call | undefined>)[promisify.custom];
+    if (custom !== undefined) {
+      // What `promisify` gives of it calls the original by itself, and cannot be replaced on it: a
+      // function with one of its own.
+      const own = function (this: unknown, ...args: unknown[]) {
+        before(args);
+        return Reflect.apply(real, this, args);
+      };
+      Object.defineProperty(own, promisify.custom, {
+        value: (...args: unknown[]) => {
+          before(args);
+          return custom(...args);
+        },
+      });
+      (on as Record<string, unknown>)[name] = own;
+      return;
+    }
     (on as Record<string, unknown>)[name] = new Proxy(real, {
       apply(f, self, args) {
         before(args);
@@ -89,16 +111,16 @@ function watch(seen: Set<string>): void {
         const cwd = at instanceof URL ? at.pathname : String(at);
         const words = [program, ...(list ?? [])].map(String);
         for (const w of words) {
-          if (/^\S*[/.]\S+$/.test(w)) see(w, cwd);
+          if (/^\S*[/.]\S+$/.test(w)) see(w, cwd, false, true);
           // A path inside of a longer text: a script for a shell, `--import=<file>`.
           for (const [path] of w.matchAll(
             new RegExp(`${ROOT.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}/[^\\s"'\`;,)]+`, "g"),
           ))
-            see(path);
+            see(path, undefined, false, true);
         }
         if (IN_PLACE.test(words[0] ?? "")) see(cwd);
       });
-  over(worker, "Worker", ([at]) => see(at));
+  over(worker, "Worker", ([at]) => see(at, undefined, false, true));
   syncBuiltinESMExports();
 }
 
@@ -106,7 +128,8 @@ const graphFile = process.env["TEST_READS_GRAPH"];
 if (graphFile !== undefined) {
   const graph = JSON.parse(fs.readFileSync(graphFile, "utf8")) as Graph;
   const seen = new Set<string>();
-  watch(seen);
+  const run = new Set<string>();
+  watch(seen, run);
   afterAll(() => {
     const test = relative(ROOT, expect.getState().testPath ?? "")
       .split(sep)
@@ -122,16 +145,21 @@ if (graphFile !== undefined) {
     if (loaded === undefined) throw new Error("Vitest no longer says which modules it loaded");
     for (const f of loaded.keys()) {
       const path = pathIn(ROOT, f);
-      if (path !== undefined && isCode(path)) seen.add(path);
+      if (path === undefined || !isCode(path)) continue;
+      seen.add(path);
+      run.add(path);
     }
     const code = Object.keys(graph.imports);
+    // A program made by a test, which the graph does not have, has no imports to be told.
+    const alone = (p: string) => run.has(p) && p in graph.imports && !coversRun(of, p);
     const missing = [...seen]
-      .filter((p) => !covers(of, p))
+      .filter((p) => !covers(of, p) || alone(p))
       .filter((p) => !p.endsWith("/") || p === "./" || code.some((c) => c.startsWith(p)))
       .sort()
       // What is under a directory that is missing too is said once, by the directory.
       .filter(
         (p, _, all) =>
+          alone(p) ||
           !all.some((d) => d !== p && d.endsWith("/") && (d === "./" || p.startsWith(d))),
       );
     if (missing.length === 0) return;
