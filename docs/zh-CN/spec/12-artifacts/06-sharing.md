@@ -211,7 +211,7 @@
 | `GET /v1/artifacts/{id}/shares` | `artifact.shares` | 租户的用户会话 |
 | `DELETE /v1/artifacts/{id}/shares/{share}` | `artifact.unshare` | 同上 |
 | `POST /web/artifacts/{id}/shares` | `artifact.share`：添加人 `{email, acceptance}`；恢复 `{share, acceptance}` | 租户的网页会话 |
-| `GET /web/artifacts/{id}/shares/preview` | `artifact.share_preview` | 同上 |
+| `POST /web/artifacts/{id}/shares/preview` | `artifact.share_preview`：`{params?}`，与别的求值一样放在请求体里 | 同上 |
 | `POST /web/shared/open` | `shared.open`：`{token}` 或 `{share}` | 任何账户的网页会话 |
 | `GET /v1/shared` | `shared.list` | 任何用户会话 |
 | `POST /v1/shared/{share}/evaluate` | `shared.evaluate` | 授权给的那个账户的用户会话 |

@@ -211,7 +211,7 @@ Adding, removing and resuming start from the dialog in the viewer and run direct
 | `GET /v1/artifacts/{id}/shares` | `artifact.shares` | The tenant user's user session |
 | `DELETE /v1/artifacts/{id}/shares/{share}` | `artifact.unshare` | The same |
 | `POST /web/artifacts/{id}/shares` | `artifact.share`: to add a person, `{email, acceptance}`; to resume, `{share, acceptance}` | The tenant user's web session |
-| `GET /web/artifacts/{id}/shares/preview` | `artifact.share_preview` | The same |
+| `POST /web/artifacts/{id}/shares/preview` | `artifact.share_preview`: `{params?}`, in the body as for the other evaluations | The same |
 | `POST /web/shared/open` | `shared.open`: `{token}` or `{share}` | The web session of any account |
 | `GET /v1/shared` | `shared.list` | Any user session |
 | `POST /v1/shared/{share}/evaluate` | `shared.evaluate` | A user session of the account the share is for |

@@ -1036,7 +1036,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   local_deferred?: true;
   /** 引用这个 slot 的 Artifact（由服务层按应用层存储算出，12-artifacts/04-lifecycle §4）。它们的 Spec 不在级联范围内，旧修订保留原文；
    *  要去掉全部修订只能删除那个 Artifact（artifact.delete）。没有时不给。 */
-  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number }>;   // shared_with：正在分享给几个账户，没有时不给（12-artifacts/06-sharing）
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number; public?: true }>;   // shared_with：正在分享给几个账户，没有时不给（12-artifacts/06-sharing）；public：正公开着（12-artifacts/07-public-links）
   reextract?: Array<{ target: TargetRef; fields: FieldName[] }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;     // @later
   collateral_rows?: TargetRef[];                                   // @later
@@ -1134,7 +1134,7 @@ interface SlotDeletionPreviewResult extends CommonResult {
   scoped_connections_total: number;
   /** 读这个 slot 的 Artifact（服务层从应用层存储算出）：保留；它们的 Spec 不在级联里，旧修订保留原文；
    *  确认之后（宽限期内与执行后）健康状态为 source_removed（12-artifacts/04-lifecycle §2、§3）。没有时不给。 */
-  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number }>;   // shared_with：正在分享给几个账户，没有时不给（12-artifacts/06-sharing）
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number; public?: true }>;   // shared_with：正在分享给几个账户，没有时不给（12-artifacts/06-sharing）；public：正公开着（12-artifacts/07-public-links）
   /** 宽限期的到期时刻（假如此刻确认）；确认时可以选 immediate，没有宽限期。 */
   grace_until: Instant;
   /** 不会删除的：外部文件、连接实例的名称、删除后保留的元数据（事件头与元数据块）。schema 文字与操作自报的标识在这里清得到，不列。 */

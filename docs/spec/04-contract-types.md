@@ -1034,7 +1034,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   local_deferred?: true;
   /** The Artifacts that reference this slot (worked out by the service layer from application-layer storage, 12-artifacts/04-lifecycle §4). Their Specs are not in the cascade, and old revisions keep the original text;
    *  removing all revisions can only be done by deleting that Artifact (artifact.delete). Absent when there are none. */
-  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number }>;   // shared_with: the number of accounts it is shared with now, left out when none (12-artifacts/06-sharing)
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number; public?: true }>;   // shared_with: the number of accounts it is shared with now, left out when none (12-artifacts/06-sharing); public: anyone with the link can see it now (12-artifacts/07-public-links)
   reextract?: Array<{ target: TargetRef; fields: FieldName[] }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;     // @later
   collateral_rows?: TargetRef[];                                   // @later
@@ -1132,7 +1132,7 @@ interface SlotDeletionPreviewResult extends CommonResult {
   scoped_connections_total: number;
   /** The Artifacts that read this slot (worked out by the service layer from application-layer storage): kept; their Specs are not in the cascade and old revisions keep the original text;
    *  once the deletion is confirmed (in the grace period and after execution) their health state is source_removed (12-artifacts/04-lifecycle §2, §3). Absent when there are none. */
-  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number }>;   // shared_with: the number of accounts it is shared with now, left out when none (12-artifacts/06-sharing)
+  affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText; shared_with?: number; public?: true }>;   // shared_with: the number of accounts it is shared with now, left out when none (12-artifacts/06-sharing); public: anyone with the link can see it now (12-artifacts/07-public-links)
   /** When the grace period would end if confirmed now; at confirmation immediate can be chosen, with no grace period. */
   grace_until: Instant;
   /** What will not be deleted: external files, connection instance names, the metadata kept after deletion (event headers and metadata blocks). The schema text and the self-reported labels of operations are cleared here, so they are not listed. */
