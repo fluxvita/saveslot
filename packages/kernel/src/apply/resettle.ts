@@ -11,7 +11,10 @@
 // is not in the log, and a replay may never have had it, so comparing would leave a replay with
 // other cells than the store the log is of (K12). A field not listed is compared, and must settle
 // to what its open cells hold: the business row takes every field's value anew, and its cell would
-// keep the old one.
+// keep the old one. But where only a definition later than its cells has the row exist, or says why it
+// does not (./loosened.ts), a field not listed may come to show, or such an empty cell go: in a
+// replay a write that gave a field required before can be cleared already, on a row that existed in
+// the store all along.
 //
 // No row a deletion still pending touched is listed. What the row holds then is what that deletion
 // leaves of it, and an item can have been given by a block a later deletion clears while the copy
@@ -30,8 +33,18 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { canonical } from "../time/index.ts";
+import {
+  canonical,
+  type IntervalSet,
+  interval,
+  meet,
+  minus,
+  unionOf,
+  WHOLE,
+} from "../time/index.ts";
+import { movedOutside } from "./deletion.ts";
 import { pendingByRow } from "./deletion-version.ts";
+import { definitionsSettling, gainedByDefinition, gainedEmpties, lostEmpties } from "./loosened.ts";
 import { ApplyError, type Change } from "./model.ts";
 import { asText, decodeStored } from "./rebuild.ts";
 import { constsOf, type RestatedHere, type RowItem, rowItems } from "./row-items.ts";
@@ -52,6 +65,8 @@ export interface ResettledRow {
   readonly items: Parameters<typeof settleRowChanges>[2];
   readonly openCells: readonly OpenCell[];
   readonly count: number;
+  /** The definitions its open cells may be settled by, before the current one. */
+  readonly before: readonly CompiledBaseTable[];
   /** The value of each open cell, by its identity (`cellKey`). */
   readonly openValues: ReadonlyMap<string, FieldValue>;
   /** The items of the row this event gives a content, by their block's path. */
@@ -167,6 +182,15 @@ export async function readResettled(
       fields: new Set(fields),
       items: shaped.items,
       given,
+      before: await definitionsSettling(
+        tx,
+        versions,
+        table,
+        table.physical.table,
+        now.sv,
+        rowId,
+        seq,
+      ),
       ...(await withValues(tx, table, rowId, await cells(tx, table, rowId))),
     });
   }
@@ -267,7 +291,8 @@ export function planResettled(seq: Seq, rows: readonly ResettledRow[]): Change[]
 
 /**
  * Stops where what the event does not list would change: a cell of another field (or of the row's
- * existence) closed or opened, or one kept that holds another value than the business row now takes.
+ * existence) closed or opened, or one kept that holds another value than the business row now takes;
+ * outside the stretches the change of definition alone gives the row.
  */
 function holdUnlisted(
   seq: Seq,
@@ -278,6 +303,43 @@ function holdUnlisted(
 ): void {
   const stop = (field: string) =>
     inconsistent(seq, `rows/${n}: ${field} changes and is not in its fields`);
+  const values = gainedByDefinition(row.before, row.table, row.items, settled, row.openCells);
+  const empties = gainedEmpties(row.before, row.table, row.items, settled, row.openCells);
+  const lost = lostEmpties(row.before, row.table, row.items, settled, row.openCells);
+  /** Where the field has a value: a definition gives no empty cell in its place. */
+  const held = (field: string): IntervalSet =>
+    unionOf(
+      ...row.openCells
+        .filter((c) => c.field === field && c.src !== null && !c.no_value && !c.revoked)
+        .map((c) => interval(c.valid_from as never, c.valid_to as never)),
+    );
+  const gained = (field: string): IntervalSet =>
+    canonical([...values, ...minus(empties(field), held(field)), ...lost(field)]);
+  if ([...row.table.fields.map((f) => f.id), "existence"].some((f) => gained(f).length > 0)) {
+    const moved = movedOutside(
+      row,
+      settled,
+      (f) => (row.fields.has(f) ? [WHOLE] : gained(f)),
+      true,
+    );
+    if (moved !== undefined)
+      throw inconsistent(seq, `rows/${n}: ${moved} and is not in its fields`);
+    for (const c of settled.cells) {
+      if (row.fields.has(c.field)) continue;
+      const at = minus([c.valid ?? WHOLE], gained(c.field));
+      for (const o of row.openCells)
+        if (
+          o.field === c.field &&
+          // An empty cell no item gives says nothing.
+          (o.src !== null || o.no_value) &&
+          meet(at, interval(o.valid_from as never, o.valid_to as never)).length > 0 &&
+          canonicalize((row.openValues.get(cellKey(o)) ?? null) as JsonValue) !==
+            canonicalize((c.value ?? null) as JsonValue)
+        )
+          throw stop(c.field);
+    }
+    return;
+  }
   for (const c of changes) {
     if (c.kind !== "cells") continue;
     const field = c.columns.indexOf("field_id");
