@@ -1997,7 +1997,8 @@ describe("sharing an Artifact with another account, server mode", () => {
       const { access, acceptance, link } = await listed();
       expect([access, link]).toEqual(["added", undefined]);
       const body = { acceptance };
-      const c = (await d.v1("POST", "/v1/connections", { body: { name: "an agent" } })).json;
+      const c = (await d.v1("POST", "/v1/connections", { body: { name: "another agent" } })).json;
+      expect(c.token).toEqual(expect.any(String));
       for (const [path, sent] of [
         ["public", { body }],
         ["link", {}],
@@ -2027,7 +2028,22 @@ describe("sharing an Artifact with another account, server mode", () => {
         link: made,
         public: published.json,
       });
+      // The list and the page say so to the owner, and to no connection.
+      const reader = (
+        await d.v1("POST", "/v1/connections", {
+          body: { name: "a reader", scopes: ["saveslot.read"] },
+        })
+      ).json.token;
+      expect(reader).toEqual(expect.any(String));
+      const said = async (o?: Sent) => {
+        const all = (await d.v1("GET", "/v1/artifacts?limit=100", o)).json.artifacts;
+        const of = all.filter((x: { public?: true }) => x.public).map((x: { id: string }) => x.id);
+        return [of, (await d.v1("GET", `/v1/${at}`, o)).json.artifact.public];
+      };
+      expect(await said()).toEqual([[artifact], true]);
+      expect(await said({ token: reader })).toEqual([[], undefined]);
       expect((await d.v1("DELETE", `/v1/${at}/public`)).json).toEqual({ unpublished: true });
+      expect(await said()).toEqual([[], undefined]);
       expect((await web("DELETE", `/web/${at}/public`)).json).toEqual({ unpublished: true });
       const reset = (await web("POST", `/web/${at}/link/reset`)).json.link;
       expect(reset).not.toBe(made);

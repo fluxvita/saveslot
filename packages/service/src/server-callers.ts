@@ -167,6 +167,7 @@ function servedTenant(
       deleted: async (artifact) => {
         await o.control.artifactShares?.dropArtifact(tenant, artifact).catch(() => {});
       },
+      anyone: async () => (await o.control.artifactShares?.anyone(tenant)) ?? new Set(),
       ...(o.artifactLink !== undefined ? { link: o.artifactLink } : {}),
     },
     ...(o.viewerLink !== undefined ? { viewer: o.viewerLink } : {}),

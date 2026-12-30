@@ -56,6 +56,11 @@ export interface ArtifactSummary {
   health: ArtifactHealth;
   /** The address to view it at; none in local mode. */
   link?: string;
+  /**
+   * Its owner let anyone with the link open it (12-artifacts/07-public-links), paused or not: in
+   * `artifact.list` and `artifact.get`, to the owner's own sessions only.
+   */
+  public?: true;
 }
 
 export type { ArtifactColumn } from "./validation.ts";

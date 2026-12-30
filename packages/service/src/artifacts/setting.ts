@@ -21,4 +21,9 @@ export interface ArtifactSetting {
    * misses, the tenant's clean-up finds. Absent where nothing is shared (local mode).
    */
   readonly deleted?: (artifact: string) => Promise<void>;
+  /**
+   * The Artifacts anyone with the link can open as their owner set it, paused ones too
+   * (12-artifacts/07-public-links): for the owner alone. Absent where there are no links (local mode).
+   */
+  readonly anyone?: () => Promise<ReadonlySet<string>>;
 }

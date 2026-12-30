@@ -108,6 +108,17 @@ export async function linksOf(tx: ReadTx, tenant: TenantId): Promise<ArtifactLin
   return r.rows.map(linkOf);
 }
 
+/** The tenant's Artifacts whose link names a public share made since the tenant's last restore. */
+export async function publicArtifacts(tx: ReadTx, tenant: TenantId): Promise<ReadonlySet<string>> {
+  const r = await tx.query<{ artifact: string }>(
+    `SELECT l.artifact FROM artifact_links l LEFT JOIN anchors a ON a.tenant = l.tenant
+      WHERE l.tenant = $1 AND l.public_share IS NOT NULL
+        AND l.public_restore_count = COALESCE(a.restore_count, 0)`,
+    [tenant],
+  );
+  return new Set(r.rows.map((x) => x.artifact));
+}
+
 /** Deletes the links of these Artifacts, which are gone. */
 export async function dropLinks(
   tx: Tx,

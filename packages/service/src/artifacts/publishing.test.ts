@@ -138,14 +138,6 @@ beforeAll(async () => {
   register = new FileArtifactRegister(artifactRegisterFile(join(home, "control")));
   db = await backend.open({ kind: "pglite", dir: join(root, "control") }, { create: true });
   await initControlPlane(db);
-  // TEMP-TABLE
-  await db.write((tx) =>
-    tx.query(`CREATE TABLE artifact_links (token_hash text PRIMARY KEY, link text NOT NULL UNIQUE,
-      tenant text NOT NULL REFERENCES tenants (id), artifact text NOT NULL, public_share text,
-      public_restore_count bigint, generation bigint NOT NULL DEFAULT 0, created_at text NOT NULL,
-      UNIQUE (tenant, artifact),
-      CHECK ((public_share IS NULL) = (public_restore_count IS NULL)))`),
-  );
   await db.write((tx) =>
     tx.query(
       "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'c', 'd', 'active')",

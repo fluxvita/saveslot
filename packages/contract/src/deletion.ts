@@ -223,7 +223,12 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
    * the cascade, and old revisions keep the original text. Absent when none. `shared_with`: the
    * number of accounts it is shared with now, left out when none. `id` is an `ArtifactId` (./artifacts.ts, a string), not imported: artifacts.ts reaches this module.
    */
-  affected_artifacts?: Array<{ id: string; title: UntrustedText; shared_with?: number }>;
+  affected_artifacts?: Array<{
+    id: string;
+    title: UntrustedText;
+    shared_with?: number;
+    public?: true;
+  }>;
 }
 
 /** 04-contract-types §4.7 `SlotDeletionPreviewResult.not_deleted[].kind`. */
@@ -249,7 +254,12 @@ export interface SlotDeletionPreviewResult extends CommonResult {
   scoped_connections?: Array<{ id: ConnectionId; name: string }>;
   scoped_connections_total: number;
   /** As `DeletionPreviewResult.affected_artifacts`; their health is `source_removed` once confirmed. */
-  affected_artifacts?: Array<{ id: string; title: UntrustedText; shared_with?: number }>;
+  affected_artifacts?: Array<{
+    id: string;
+    title: UntrustedText;
+    shared_with?: number;
+    public?: true;
+  }>;
   /** When the grace period (7 days) would end if confirmed now. */
   grace_until: Instant;
   not_deleted: Array<{ kind: (typeof SLOT_NOT_DELETED_KINDS)[number] }>;
