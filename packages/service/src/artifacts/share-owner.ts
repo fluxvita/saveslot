@@ -1,5 +1,5 @@
 // Shares as their owner makes, sees and ends them, in the owner's tenant (12-artifacts/06-sharing
-// «1. How a share is made», «2. What cannot be shared», «5. Listing and withdrawing»). Who the
+// «1. Adding a person, and opening the link», «2. What cannot be shared», «5. Listing and removing»). Who the
 // other account is, the invitations and the index rows are the control database's, and are not
 // known here.
 

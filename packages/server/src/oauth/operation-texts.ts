@@ -19,7 +19,7 @@ interface Started {
   readonly at: string;
 }
 
-/** What sharing an Artifact says besides (12-artifacts/06-sharing «8. Verifying again»). */
+/** What sharing an Artifact says besides (12-artifacts/06-sharing «8. In effect at once»). */
 export interface ShareTexts {
   readonly artifact: string;
   readonly columns: string;

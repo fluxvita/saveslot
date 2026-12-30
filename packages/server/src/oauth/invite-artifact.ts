@@ -1,5 +1,5 @@
 // What the page for accepting an invitation says of an Artifact (12-artifacts/06-sharing
-// «1. How a share is made»), in English and in Chinese as the page's own texts (invite-texts.ts).
+// «1. Adding a person, and opening the link»), in English and in Chinese as the page's own texts (invite-texts.ts).
 
 import { ContractError, tenantUnread } from "@fluxvita/saveslot-service";
 import type { InvitationPage } from "./invite-page.ts";

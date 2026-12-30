@@ -315,7 +315,7 @@ export type ViewerId = string;
 
 /**
  * What changed since a share was last confirmed (12-artifacts/06-sharing
- * «5. Listing and withdrawing»).
+ * «5. Listing and removing»).
  */
 export interface ShareChanges {
   /** No `before`: added; no `after`: removed. Each as the Spec declares it. */
@@ -338,7 +338,7 @@ export interface ShareChanges {
 
 /**
  * An Artifact shared with a named account, for its owner (12-artifacts/06-sharing
- * «5. Listing and withdrawing»). Server mode only, as all of this section.
+ * «5. Listing and removing»). Server mode only, as all of this section.
  */
 export interface ArtifactShare {
   share: ShareId;
