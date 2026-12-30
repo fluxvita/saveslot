@@ -602,6 +602,10 @@ export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string |
  * - a constant's stretch, for the switch that filled it as well;
  * - what an earlier deletion or a cancellation gave an item.
  *
+ * The last two are kept for safety: in every deletion the tests plan, a block of a write earlier than
+ * them is cleared as well, and the list is the same without them. A checksum left out makes the log
+ * unreadable; nothing says that such a block always is.
+ *
  * Every other checksum still holds, and an import holds the table to it. One of these may hold too
  * (what the deletion takes was written over since); it is listed all the same, without rebuilding.
  */
