@@ -5,7 +5,7 @@
 import { createHmac } from "node:crypto";
 import { type ReadTx, randomCrockford, type Tx } from "@fluxvita/saveslot-kernel";
 import type { TenantId } from "./control-plane.ts";
-import type { DerivedKeys } from "./cursor.ts";
+import type { DerivedKeys } from "./derived-keys.ts";
 import { tokenHash } from "./tokens.ts";
 
 /** The purpose of the keys tokens are computed with (`CursorKeys.derive`). */

@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { CONFIRM_NOT_GIVEN } from "@fluxvita/saveslot-kernel";
 import { ContractError } from "./contract-error.ts";
 import { ensureDir, readPrivate, writePrivate } from "./control-files.ts";
+import type { DerivedKeys } from "./derived-keys.ts";
 import { controlDir } from "./local-tenant.ts";
 import { readSecretFile, SecretFileError } from "./secret-file.ts";
 
@@ -76,11 +77,7 @@ const HANDLE_KEY_FILE_PROBLEM: Readonly<Record<SecretFileError["code"], string>>
   unreadable: "the handle key file cannot be read",
 };
 
-/** Keys derived for one use (`CursorKeys.derive`): by key ID, `current` the one to sign with. */
-export interface DerivedKeys {
-  readonly current: string;
-  readonly byId: ReadonlyMap<string, Buffer>;
-}
+export type { DerivedKeys };
 
 interface Key {
   readonly id: string;
