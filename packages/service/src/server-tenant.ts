@@ -33,6 +33,7 @@ import {
   type UserId,
 } from "./control-plane.ts";
 import type { ImportHolders } from "./import-holders.ts";
+import { creationForTests } from "./server-tenant-wait.ts";
 
 /** A tenant's database: its ID in lower case (`tn_` and 26 characters, a name PostgreSQL takes). */
 export const databaseOf = (tenant: TenantId): string => tenant.toLowerCase();
@@ -67,9 +68,6 @@ export function creatingBusy(e: unknown): boolean {
 
 /** How long a creation waits for its turn among this process's creations. */
 export const CREATION_WAIT_MS = 5_000;
-
-/** Tests only: the wait, in place of CREATION_WAIT_MS. */
-export const creationForTests = { waitMs: undefined as number | undefined };
 
 let creating = false;
 const creations: { go: () => void; timer: ReturnType<typeof setTimeout> }[] = [];

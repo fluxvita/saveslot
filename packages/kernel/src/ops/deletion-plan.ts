@@ -116,6 +116,7 @@ import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
+import { refusedForConstant } from "./filled-rows.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 import { misreadFields } from "./wrong-rows.ts";
 
@@ -1146,23 +1147,6 @@ async function writeBacksResting(
   return out;
 }
 
-let filledRowsTaken = false;
-/**
- * Tests only: plan a deletion, and a cancellation, on a row a schema switch filled a constant into as
- * on any other. This version refuses both (`schema_const`).
- */
-export function filledRowsForTests(on: boolean): void {
-  filledRowsTaken = on;
-}
-
-async function holdsSchemaConst(tx: ReadTx, id: string): Promise<boolean> {
-  const r = await tx.query<{ n: unknown }>(
-    "SELECT 1 AS n FROM base_sources WHERE row_id = $1 AND source_kind = 'schema_const' LIMIT 1",
-    [id],
-  );
-  return r.rows.length > 0;
-}
-
 /**
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
  * `external_key`, `premise`, `schema_const`. A cancellation refuses the same.
@@ -1183,7 +1167,7 @@ export async function refuseRowShapes(
       ...(await premises?.()),
     });
   }
-  if (!filledRowsTaken && (await holdsSchemaConst(tx, id))) {
+  if (await refusedForConstant(tx, id)) {
     throw refuse("schema_const", "on a row holding a schema constant", { row: id });
   }
 }
