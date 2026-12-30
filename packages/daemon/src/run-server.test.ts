@@ -651,14 +651,15 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { tables: "control", from: "1", to: "7" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "8" }],
         ["control_upgrade_step", { tables: "control", step: "1->2" }],
         ["control_upgrade_step", { tables: "control", step: "2->3" }],
         ["control_upgrade_step", { tables: "control", step: "3->4" }],
         ["control_upgrade_step", { tables: "control", step: "4->5" }],
         ["control_upgrade_step", { tables: "control", step: "5->6" }],
         ["control_upgrade_step", { tables: "control", step: "6->7" }],
-        ["control_upgraded", { tables: "control", from: "1", to: "7" }],
+        ["control_upgrade_step", { tables: "control", step: "7->8" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "8" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),

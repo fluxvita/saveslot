@@ -12,6 +12,19 @@ interface RegisterDb {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
 }
 
+/**
+ * Counts a change of the tenant's deletion registers, on its anchor's row, in the transaction that
+ * makes the change (12-artifacts/07-public-links §6). The row is made when it
+ * is not there yet, as the anchor store's first write makes it.
+ */
+export async function countDeletionChange(tx: Tx, tenant: string): Promise<void> {
+  await tx.query(
+    `INSERT INTO anchors (tenant, high_water, restore_count, deletion_count) VALUES ($1, 0, 0, 1)
+       ON CONFLICT (tenant) DO UPDATE SET deletion_count = anchors.deletion_count + 1`,
+    [tenant],
+  );
+}
+
 export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
   return {
     read: (tenant) =>
@@ -42,6 +55,7 @@ export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
       }),
     put: (tenant, entry) =>
       db.write(async (tx) => {
+        await countDeletionChange(tx, tenant);
         await tx.query(
           `INSERT INTO anchor_artifact_deletions (tenant, artifact, at, attempt, state) VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (tenant, artifact) DO UPDATE SET at = EXCLUDED.at, attempt = EXCLUDED.attempt, state = EXCLUDED.state
@@ -58,6 +72,7 @@ export function serverArtifactRegister(db: RegisterDb): ArtifactRegister {
       }),
     correct: (tenant, was, to) =>
       db.write(async (tx) => {
+        await countDeletionChange(tx, tenant);
         const r =
           to === undefined
             ? await tx.query(

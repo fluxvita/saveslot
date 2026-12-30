@@ -26,6 +26,7 @@ import {
   AS_CONTROL_FORMAT_3,
   AS_CONTROL_FORMAT_5,
   AS_CONTROL_FORMAT_6,
+  AS_CONTROL_FORMAT_7,
 } from "./control-format.fixture.ts";
 import {
   type ControlUpgradeEvent,
@@ -233,14 +234,15 @@ describe("the control database's upgrade (02-architecture §8 «The control data
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 7 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 8 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
         { event: "control_upgrade_step", tables: "control", step: "2->3" },
         { event: "control_upgrade_step", tables: "control", step: "3->4" },
         { event: "control_upgrade_step", tables: "control", step: "4->5" },
         { event: "control_upgrade_step", tables: "control", step: "5->6" },
         { event: "control_upgrade_step", tables: "control", step: "6->7" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 7 },
+        { event: "control_upgrade_step", tables: "control", step: "7->8" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 8 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
@@ -1115,7 +1117,7 @@ describe("the control database's format 6: the due-time index over `intent` entr
   );
 });
 
-describe("the control database's format 7: the names, the invitations and the index of shares", () => {
+describe("the control database's formats 7 and 8: the names, the invitations, the shares and the links", () => {
   const addTenant = (db: TenantStore) =>
     db.write((tx) =>
       tx.query(
@@ -1126,7 +1128,8 @@ describe("the control database's format 7: the names, the invitations and the in
   const shape = (db: TenantStore) =>
     db.read(async (tx) => {
       const of = async (sql: string) => (await tx.query<{ d: string }>(sql)).rows.map((r) => r.d);
-      const tables = "('artifact_share_index', 'invitations', 'principal_names', 'tenants')";
+      const tables =
+        "('anchors', 'artifact_links', 'artifact_share_index', 'invitations', 'principal_names', 'tenants')";
       return {
         columns: await of(
           `SELECT concat_ws(' ', table_name, column_name, data_type, is_nullable, column_default) AS d
@@ -1156,7 +1159,7 @@ describe("the control database's format 7: the names, the invitations and the in
       await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_6));
       const old = (await shape(db)).columns;
       expect(old).not.toContain("tenants name text YES");
-      expect(old.filter((c) => !c.startsWith("tenants "))).toEqual([]);
+      expect(old.filter((c) => !/^(tenants|anchors) /.test(c))).toEqual([]);
       const told: ControlUpgradeEvent[] = [];
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       expect(told).toContainEqual({
@@ -1167,6 +1170,148 @@ describe("the control database's format 7: the names, the invitations and the in
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await shape(db)).toEqual(made);
       expect(await cp.tenant(TENANT)).toEqual(before);
+    },
+    T,
+  );
+
+  it(
+    "upgraded from format 7: the shares and the counts kept, the invitations to an Artifact not finished withdrawn",
+    async () => {
+      const { db } = await database();
+      const cp = await initControlPlane(db);
+      const made = await shape(db);
+      await addTenant(db);
+      await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_7));
+      expect(await shape(db)).not.toEqual(made);
+      await db.write((tx) =>
+        tx.exec(`
+          INSERT INTO anchors (tenant, high_water, restore_count) VALUES ('${TENANT}', 7, 2);
+          INSERT INTO artifact_share_index VALUES ('sh_1', 'u_2', 'lin', '${TENANT}', 'ar_1', 'vw_1', 2, 'a');
+          INSERT INTO invitations (id, tenant, kind, token_hash, sent_by, status, created_at,
+              expires_at, accepted_by, account_name, result_id, written_at, member_label,
+              member_scopes, member_slots, artifact) VALUES
+            ('a_sent', '${TENANT}', 'artifact', '1', 'o', 'sent', 'a', 'b', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'ar_1'),
+            ('b_accepted', '${TENANT}', 'artifact', '2', 'o', 'accepted', 'a', 'b', 'u_2', 'lin', NULL, NULL, NULL, NULL, NULL, 'ar_1'),
+            ('c_half_way', '${TENANT}', 'artifact', '3', 'o', 'used', 'a', 'b', 'u_2', 'lin', 'sh_2', NULL, NULL, NULL, NULL, 'ar_1'),
+            ('d_done', '${TENANT}', 'artifact', '4', 'o', 'used', 'a', 'b', 'u_2', 'lin', 'sh_1', 'a', NULL, NULL, NULL, 'ar_1'),
+            ('e_member', '${TENANT}', 'member', '5', 'o', 'accepted', 'a', 'b', 'u_2', 'lin', NULL, NULL, 'l', '[]', 'all', NULL)`),
+      );
+      await upgradeTables(db, [CONTROL_TABLES]);
+      expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
+      expect(await shape(db)).toEqual(made);
+      const rows = async (sql: string) =>
+        (await db.read((tx) => tx.query<Record<string, unknown>>(sql))).rows;
+      expect(await rows("SELECT id, status, account_name FROM invitations ORDER BY id")).toEqual([
+        { id: "a_sent", status: "withdrawn", account_name: null },
+        { id: "b_accepted", status: "withdrawn", account_name: null },
+        { id: "c_half_way", status: "used", account_name: "lin" },
+        { id: "d_done", status: "used", account_name: "lin" },
+        { id: "e_member", status: "accepted", account_name: "lin" },
+      ]);
+      expect(await rows("SELECT * FROM artifact_share_index")).toMatchObject([
+        { share: "sh_1", user_id: "u_2", account_name: "lin", email: null, from_name: null },
+      ]);
+      expect(await rows("SELECT * FROM artifact_links")).toEqual([]);
+      expect(await cp.anchors.read(TENANT)).toMatchObject({ highWater: 7, restoreCount: 2 });
+    },
+    T,
+  );
+
+  it(
+    "holds a share to an account or an address, one of an address for an Artifact, and a link to one Artifact",
+    async () => {
+      const { db } = await database();
+      await initControlPlane(db);
+      await addTenant(db);
+      const share = (id: string, user: string | null, email: string | null, artifact = "ar_1") =>
+        db.write((tx) =>
+          tx.query(
+            `INSERT INTO artifact_share_index
+               (share, user_id, email, tenant, artifact, viewer, restore_count, created_at)
+               VALUES ($1, $2, $3, $4, $5, 'vw', 0, 'a')`,
+            [id, user, email, TENANT, artifact],
+          ),
+        );
+      await share("sh_1", null, "lin@example.com");
+      await share("sh_2", null, "wei@example.com");
+      await share("sh_3", null, "lin@example.com", "ar_2");
+      await share("sh_4", "u_2", null);
+      await share("sh_5", "u_3", null);
+      await expect(share("sh_6", null, null)).rejects.toThrow(/artifact_share_index_whose/);
+      await expect(share("sh_6", null, "lin@example.com")).rejects.toThrow(
+        /artifact_share_index_email/,
+      );
+      await expect(share("sh_6", "u_2", "yan@example.com")).rejects.toThrow(
+        /artifact_share_index_tenant/,
+      );
+      const link = (id: string, artifact: string, isPublic: string | null, count: number | null) =>
+        db.write((tx) =>
+          tx.query(
+            `INSERT INTO artifact_links
+               (token_hash, link, tenant, artifact, public_share, public_restore_count, created_at)
+               VALUES ($1, $1, $2, $3, $4, $5, 'a')`,
+            [id, TENANT, artifact, isPublic, count],
+          ),
+        );
+      await link("l1", "ar_1", null, null);
+      await link("l2", "ar_2", "sh_p", 0);
+      await expect(link("l3", "ar_1", null, null)).rejects.toThrow(
+        /artifact_links_tenant_artifact/,
+      );
+      await expect(link("l3", "ar_3", "sh_p", null)).rejects.toThrow(/artifact_links_public/);
+    },
+    T,
+  );
+
+  it(
+    "counts every change of the deletion registers, and nothing else; the count never goes down",
+    async () => {
+      const { db } = await database();
+      const cp = await initControlPlane(db);
+      const count = async (tenant: string = TENANT) => {
+        const r = await db.read((tx) =>
+          tx.query<{ n: unknown }>("SELECT deletion_count AS n FROM anchors WHERE tenant = $1", [
+            tenant,
+          ]),
+        );
+        return r.rows[0] === undefined ? undefined : Number(r.rows[0].n);
+      };
+      const { anchors, artifactRegister } = cp;
+      await anchors.advanceHighWater(TENANT, 5);
+      await anchors.putPrincipals(TENANT, [principalEntry(1)]);
+      expect(await count()).toBe(0);
+      await anchors.putDeletion(TENANT, { ...deletionEntry(1), state: "intent" });
+      expect(await count()).toBe(1);
+      await anchors.putDeletion(TENANT, deletionEntry(1));
+      expect(await count()).toBe(2);
+      await anchors.advanceHighWater(TENANT, 9);
+      await anchors.beginRestore(TENANT, "r1");
+      await anchors.endRestore(TENANT, "r1", 9);
+      await anchors.removeDeletion(TENANT, "not_there");
+      expect(await count()).toBe(2);
+      await anchors.removeDeletion(TENANT, deletionEntry(1).deletion);
+      expect(await count()).toBe(3);
+      const e = { artifact: "ar_1", at: "2026-12-31T00:00:00.000Z", attempt: "a1" };
+      await artifactRegister.put(TENANT, { ...e, state: "intent" });
+      expect(await count()).toBe(4);
+      await artifactRegister.correct(TENANT, { ...e, state: "intent" }, "deleted");
+      expect(await count()).toBe(5);
+      // A tenant whose anchor has no row yet; and what the count's row makes is an empty anchor.
+      const other = `tn_${"7".repeat(26)}` as const;
+      const empty = await anchors.read(other);
+      await artifactRegister.put(other, { ...e, state: "deleted" });
+      expect(await count(other)).toBe(1);
+      expect(await anchors.read(other)).toEqual(empty);
+      // An import writes the register anew.
+      const third = `tn_${"6".repeat(26)}` as const;
+      await anchors.beginImport(third, "i1");
+      expect(await count(third)).toBe(0);
+      await anchors.endImport(third, "i1", {
+        deletions: [deletionEntry(1)],
+        highWater: 1,
+        restoreCount: 0,
+      });
+      expect(await count(third)).toBe(1);
     },
     T,
   );
