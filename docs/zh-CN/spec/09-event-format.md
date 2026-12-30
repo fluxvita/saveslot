@@ -1669,6 +1669,8 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 随之失效的 | `item.resolved` 的 `confirmation`；派生写入的 `key`、`checksum`；`schema.switched` 的 `tables/*` |
 | 本事件自己的 | `summary` |
 
+列入的 `tables/<表ID>`，是这次删除的块清空后重建结果会变的每一次切换的，且只有这些：在这次删除拿走其贡献的写入之后的；在 `fields/*/*`、`span/*/*` 因为贡献要重述而被列入的写入之后的；补出了被列入的回填段的那次切换及其后的；在 `restated/*` 被列入的删除事件之后的。漏列一次，每次重放都会停在那次切换；多列一次，重建出来的表就少了核对。
+
 受影响的行或实体的 `ver` 换成本操作号。
 
 `apply`：

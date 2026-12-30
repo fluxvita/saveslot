@@ -1669,6 +1669,8 @@ A state table also carries `valid` and `deps`:
 | those that become invalid as a consequence | `confirmation` of `item.resolved`; `key`, `checksum` of a derived write; `tables/*` of `schema.switched` |
 | this event's own | `summary` |
 
+The `tables/<table ID>` listed are those of every switch that rebuilds the table otherwise once this deletion's blocks are emptied, and no others: a switch after a write the deletion takes a contribution of, or after one whose `fields/*/*` or `span/*/*` it lists because the contribution is only given again; a switch that filled a segment it lists, and those after it; a switch after a deletion event whose `restated/*` it lists. One left out would stop every replay at that switch; one listed for nothing would leave the rebuilt table unchecked.
+
 The `ver` of an affected row or entity is replaced with this operation number.
 
 `apply`:
