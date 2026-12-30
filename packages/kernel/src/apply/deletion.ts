@@ -774,11 +774,15 @@ const giverOf = (by: { event: Seq; target: string; k: number } | null, noValue: 
     ? "none"
     : `${by === null ? "-" : key(by.event, by.target, by.k)}|${noValue}`;
 
+/** Which item gives `piece`, one cut at every end of `cells` (`piecesOf`). */
 const giverAt = (cells: readonly Given[], piece: Interval): string =>
   // A constant a switch gave lies over the empty cell there, which the switch leaves open
   // (./rebuild.ts, `withoutEmpty`).
   cells.find(
-    (c) => c.giver !== "none" && meet([{ from: c.from, to: c.to } as Interval], [piece]).length > 0,
+    (c) =>
+      c.giver !== "none" &&
+      (c.from === null || piece.to === null || c.from < piece.to) &&
+      (c.to === null || piece.from === null || piece.from < c.to),
   )?.giver ?? "none";
 
 const givenIn = (s: Settled, field: string): Given[] =>
@@ -897,17 +901,11 @@ function planRows(
     const isState = row.table.time.type === "state";
     // Where the row exists by a definition later than the one its cells are settled by, not by this
     // event (./loosened.ts): no result lists it.
-    // Told from the row as this event met it, too: what the deletion puts in effect may give the row
-    // a value there by the definition before as well, and the results compare with a row that had
-    // one. Not in a replay with a write already cleared: that is not the row the event met.
+    // Told from the row as this event met it: what the deletion puts in effect may give the row a
+    // value there by the definition before as well, and the results compare with a row that had one.
+    // Not in a replay with a write already cleared: that is not the row the event met, and nothing
+    // below asks.
     const earlier = askingOtherwise(row.before ?? [], row.table);
-    // And the cells that say why it has no value there, which fields made optional alone bring, or
-    // take away, too.
-    const gainedBy = (xs: readonly SettleItem[], s: Settled) => ({
-      values: gainedByDefinition(earlier, row.table, xs, s, row.openCells),
-      empties: gainedEmpties(earlier, row.table, xs, s, row.openCells),
-      lost: lostEmpties(earlier, row.table, xs, s, row.openCells),
-    });
     /** The row as the event met it, settled by the definition of now. */
     const asMet = () => {
       const met = registered(
@@ -921,17 +919,22 @@ function planRows(
       };
     };
     const met = earlier.length === 0 || row.clearedLater || row.staleBefore ? undefined : asMet();
-    const byDefinition =
-      met === undefined ? gainedBy(items, settled) : gainedBy(met.items, met.settled);
+    // The values the definition alone brings, and the cells that say why the row has no value
+    // there, which it brings, or takes away, too.
+    const values =
+      met && gainedByDefinition(earlier, row.table, met.items, met.settled, row.openCells);
+    const empties = met && gainedEmpties(earlier, row.table, met.items, met.settled, row.openCells);
+    const lost = met && lostEmpties(earlier, row.table, met.items, met.settled, row.openCells);
     // Where the row would have changed so without the event. What the event itself gives or takes
     // there is given by another item than the definition alone would have it, and is to be listed.
     const gained = (field: string): IntervalSet => {
+      if (met === undefined) return [];
       const all = canonical([
-        ...byDefinition.values,
-        ...byDefinition.empties(field),
-        ...byDefinition.lost(field),
+        ...(values ?? []),
+        ...(empties?.(field) ?? []),
+        ...(lost?.(field) ?? []),
       ]);
-      return met === undefined ? all : meet(all, givenAlike(met.settled, settled, field));
+      return all.length === 0 ? all : meet(all, givenAlike(met.settled, settled, field));
     };
     const settledChanges = withoutAddedFields(settling, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty
@@ -984,15 +987,25 @@ function planRows(
       const gone = !isState && !exists && row.count === 0;
       // Only what a definition later than its cells gives it may change, and is settled now, as a
       // replay in which the write is already cleared settles it.
-      const gainedAny = [...settled.cells, ...row.openCells].some(
-        (c) => gained(c.field).length > 0,
-      );
-      if (
-        !row.staleBefore &&
-        !gone &&
-        changed &&
-        (!gainedAny || movedOutside(row, settled, gained, true))
-      )
+      // Nor may it where the event gave an item other content: the item that gives the value is the
+      // same one, and the value is another (§5.9 «Which to list»).
+      const byDefinitionAlone = () => {
+        if (
+          settled.cells.some(
+            (c) => c.by !== null && after.renewed.has(key(c.by.event, c.by.target, c.by.k)),
+          )
+        )
+          return false;
+        const by = new Map(
+          [...settled.cells, ...row.openCells].map((c) => [c.field, [] as IntervalSet]),
+        );
+        for (const f of by.keys()) by.set(f, gained(f));
+        return (
+          [...by.values()].some((x) => x.length > 0) &&
+          movedOutside(row, settled, (f) => by.get(f) ?? [], true) === undefined
+        );
+      };
+      if (!row.staleBefore && !gone && changed && !byDefinitionAlone())
         throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
       if (gone || changed || opens.length > 0) changes.push(...settledChanges);
       continue;

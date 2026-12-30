@@ -31,10 +31,28 @@ import {
 /** While `trying`, what a cancellation without each stretch of its results is refused for. */
 const omitted: { field: string; refused: string | undefined }[] = [];
 let trying = false;
+/** And what a confirmation that lists nothing of its rows is refused for. */
+const unlisted: (string | undefined)[] = [];
 vi.mock("../../kernel/src/apply/deletion.ts", async (original) => {
   const real: Any = await original();
   return {
     ...real,
+    planDeletionConfirmed: (seq: Any, present: Any, input: Any) => {
+      if (trying) {
+        let refused: string | undefined;
+        try {
+          real.planDeletionConfirmed(
+            seq,
+            Object.fromEntries(Object.entries(present).filter(([k]) => !k.startsWith("results/"))),
+            input,
+          );
+        } catch (e) {
+          refused = String((e as Error).message);
+        }
+        unlisted.push(refused);
+      }
+      return real.planDeletionConfirmed(seq, present, input);
+    },
     planDeletionCancelled: (seq: Any, present: Any, input: Any) => {
       for (const path of trying ? Object.keys(present) : []) {
         const field = /^results\/\d+\/fields\/(f\d+)\//.exec(path)?.[1];
@@ -408,6 +426,36 @@ describe("an entity, its writes on days of their own", () => {
       const own = omitted.filter((x) => (fields as readonly string[]).includes(x.field));
       expect([...new Set(own.map((x) => x.field))].sort()).toEqual([...fields]);
       expect(own.filter((x) => x.refused === undefined)).toEqual([]);
+      await same();
+    },
+    T,
+  );
+
+  // The write-back of the undo is given another value and stays what gives it. Elsewhere on the row
+  // the definition alone brings a cell: the undone `p` has one without a value.
+  it(
+    "a row whose item the deletion gave another value left out of its results is refused",
+    async () => {
+      await draft(table(false));
+      await say("said zero", {
+        intent: "insert",
+        valid_from: "2026-01-01",
+        valid_to: "2026-02-01",
+        set: { amount: "a0" },
+      });
+      await on("said one", "2026-01-01", "2026-02-01", { amount: "a1" });
+      await on("said over it", "2026-01-01", "2026-02-01", { amount: "a2" });
+      await undo("said over it");
+      await on("said big", "2026-03-25", undefined, { amount: "b1" });
+      await on("said p", "2026-05-03", "2026-08-11", { note: "p" });
+      await undo("said p");
+      await drop("said big");
+      await draft(table(true));
+      unlisted.length = 0;
+      trying = true;
+      await drop("said one");
+      trying = false;
+      expect(unlisted).toEqual([expect.stringContaining("the deletion does not list it")]);
       await same();
     },
     T,
